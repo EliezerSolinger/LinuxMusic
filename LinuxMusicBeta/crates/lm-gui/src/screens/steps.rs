@@ -113,6 +113,9 @@ pub struct StepEditor {
     drag: Option<Drag>,
     menu: Option<(Menu, Point<Pixels>)>,
     playing: Option<HostTime>,
+    /// The core plays the first item alone, in a loop (`item.audition`); `audio_ran`: its transport was seen running
+    item_audio: bool,
+    audio_ran: bool,
     ticks_per_sec: f64,
     cells: Rc<RefCell<HashMap<NodeId, Bounds<Pixels>>>>,
     /// the items read from the tree by revision, so a mouse event reads nothing again
@@ -149,6 +152,8 @@ impl StepEditor {
             drag: None,
             menu: None,
             playing: None,
+            item_audio: false,
+            audio_ran: false,
             ticks_per_sec: tps,
             cells: Rc::new(RefCell::new(HashMap::new())),
             clips: RefCell::new(clips),
@@ -590,10 +595,24 @@ impl Render for StepEditor {
         let core = self.scx.core.read(cx);
         let pos = core.port().telemetry().position;
         let map = core.port().tempo_map();
+        let first_start =
+            self.items.first().and_then(|id| self.clips.borrow_mut().get(core.port().root(), *id)).map(|c| c.start);
         let tick = match self.playing {
             Some(t0) => Some(now.since(t0) as f64 * 1e-9 * self.ticks_per_sec),
+            // the core's play of the item: the position in the item (the engine loops it)
+            None if self.item_audio => {
+                pos.playing.then(|| map.tick_at(pos.at(now) as i64) as f64 - first_start.unwrap_or(0) as f64)
+            }
             None => pos.playing.then(|| map.tick_at(pos.at(now) as i64) as f64),
         };
+        if self.item_audio {
+            if pos.playing {
+                self.audio_ran = true;
+            } else if self.audio_ran {
+                self.item_audio = false;
+                self.audio_ran = false;
+            }
+        }
         if tick.is_some() {
             window.request_animation_frame();
         }
@@ -647,6 +666,39 @@ impl Render for StepEditor {
 }
 
 impl StepEditor {
+    /// Play: the core plays the first item alone in a loop; a port that cannot gets the editor's own cursor
+    fn toggle_play(&mut self, cx: &mut Context<Self>) {
+        if self.item_audio || self.playing.is_some() {
+            self.playing = None;
+            self.stop_audio(cx);
+            cx.notify();
+            return;
+        }
+        if let Some(item) = self.items.first() {
+            let params = Value::object([("item", Value::text(item.to_string())), ("loop", Value::bool(true))]);
+            let ran = self
+                .scx
+                .core
+                .update(cx, |core, _| core.report(|pt| pt.run_action("item.audition".into(), params)).is_some());
+            if ran {
+                self.item_audio = true;
+                cx.notify();
+                return;
+            }
+        }
+        self.playing = Some(HostTime::now());
+        cx.notify();
+    }
+
+    fn stop_audio(&mut self, cx: &mut Context<Self>) {
+        self.audio_ran = false;
+        if std::mem::take(&mut self.item_audio) {
+            self.scx.core.update(cx, |core, _| {
+                core.report(|pt| pt.run_action("item.audition_stop".into(), Value::NULL));
+            });
+        }
+    }
+
     fn open_menu(m: Menu) -> impl Fn(&mut StepEditor, &MouseDownEvent, &mut Window, &mut Context<StepEditor>) {
         move |st, ev, _, cx| {
             st.menu =
@@ -665,7 +717,7 @@ impl StepEditor {
                 .px(px(6.))
                 .tooltip(tip(help))
         };
-        let playing = self.playing.is_some();
+        let playing = self.playing.is_some() || self.item_audio;
         let swing = self.items.first().and_then(|id| self.group(*id, cx)).map_or(0.0, |g| g.clip.swing);
         let step = self.items.first().and_then(|id| self.group(*id, cx)).map_or(BEAT / 4, |g| g.clip.step);
         div()
@@ -687,14 +739,12 @@ impl StepEditor {
                     playing,
                     "Play/pause current pattern (Space)",
                 )
-                .on_click(cx.listener(|st, _, _, cx| {
-                    st.playing = if st.playing.is_some() { None } else { Some(HostTime::now()) };
-                    cx.notify();
-                })),
+                .on_click(cx.listener(|st, _, _, cx| st.toggle_play(cx))),
             )
             .child(icon_button("st-stop", "stop", false, "Stop playback of current pattern (Space)").on_click(
                 cx.listener(|st, _, _, cx| {
                     st.playing = None;
+                    st.stop_audio(cx);
                     cx.notify();
                 }),
             ))

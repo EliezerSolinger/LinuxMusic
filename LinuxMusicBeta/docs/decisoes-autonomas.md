@@ -2385,3 +2385,21 @@ derruba ou trava o processo principal nem a thread de áudio.
   parte que a camada toca; a GUI as pinta em vermelho no item (pelo comp) e na camada.
 - **Ouvir uma camada.** Sem ação nova: o botão "Ouvir" no cabeçalho da camada escreve o `comp` do item como um trecho
   único (0 até o fim) apontando para ela; é uma edição comum, desfaz com um desfazer.
+
+## Paridade 1.0 (27/11): editores e modulação
+
+- **Tocar o item no editor é do núcleo (`item.audition`).** Problema: o Espaço do piano roll só animava um cursor local; o
+  áudio do clipe em laço não existia. Decisão: a ação `item.audition {item, from?, to?, loop?}` compila a música com os
+  outros itens mudos e o laço do item (`lm_compile::Audition` no `Environment`, nunca no documento) e liga o transporte
+  só quando esse programa foi instalado; `item.audition_stop`, o Parar e o Tocar da música devolvem o programa do
+  projeto. Porquê: o laço exato é do motor, a música não soa no meio e o cursor do editor vem da telemetria. O editor de
+  passos toca o primeiro item em laço; o de automação toca a música pelo transporte (a curva só tem sentido no contexto).
+- **Seguidor de pico: o ganho, o limiar e o Abs são lidos na grade.** O seguidor guarda a soma absoluta e a com sinal de
+  cada janela e termina a medida com os parâmetros do passo que a lê, não os do início do passe (a saída continua igual
+  para qualquer tamanho de bloco).
+- **Janela solta e aba lembradas no documento da interface** (`windows.<chave>` com x, y, w, h validados; `instrument.tab`).
+- **Arquivo de som solto na janela do instrumento abre no Sampler** (formato e arquivo num passo, importação pelo núcleo).
+- **Teclas REAPER sem certeza saem do preset** (ficam desligadas com lista vazia, sem voltar à tecla padrão); só ficam as
+  que eu afirmo (Ctrl+Alt+S, Ctrl+Alt+R, Ctrl+P, Ctrl+T, R, Ctrl+R, Ctrl+arrasto, Z/X, Cima/Baixo no editor de notas).
+- **Ligar dois controles** é o modulador (Macro com os dois como alvos, pela tela do modulador); o Ctrl+arrasto entre
+  controles não foi feito.

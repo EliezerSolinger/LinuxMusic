@@ -930,15 +930,33 @@ impl AutomationEditor {
         cx.notify();
     }
 
+    /// Space: the song plays from the editor's cursor with the curve at work (the core's transport, so the loop and
+    /// the metronome are the song's); playing, it stops. A port that cannot gets the editor's own cursor
     fn toggle_play(&mut self, cx: &mut Context<Self>) {
         let now = HostTime::now();
-        self.playing = match self.playing {
-            Some((t0, from)) => {
-                self.cursor = from + (now.since(t0) as f64 * 1e-9 * self.ticks_per_sec) as i64;
-                None
-            }
-            None => Some((now, self.cursor)),
+        if let Some((t0, from)) = self.playing.take() {
+            self.cursor = from + (now.since(t0) as f64 * 1e-9 * self.ticks_per_sec) as i64;
+            cx.notify();
+            return;
+        }
+        let (playing, at) = {
+            let core = self.scx.core.read(cx);
+            let pos = core.port().telemetry().position;
+            (pos.playing, core.port().tempo_map().tick_at(pos.at(now) as i64))
         };
+        let from = self.cursor;
+        let ran = self.scx.core.update(cx, |core, _| {
+            if playing {
+                return core.report(|pt| pt.run_action("transport.stop".into(), Value::NULL)).is_some();
+            }
+            core.report(|pt| pt.run_action("transport.locate".into(), Value::int(from))).is_some()
+                && core.report(|pt| pt.run_action("transport.play".into(), Value::NULL)).is_some()
+        });
+        if playing {
+            self.cursor = at;
+        } else if !ran {
+            self.playing = Some((now, self.cursor));
+        }
         cx.notify();
     }
 
@@ -1492,6 +1510,11 @@ impl AutomationEditor {
                 |ae, _, _, cx| {
                     ae.playing = None;
                     ae.cursor = 0;
+                    ae.scx.core.update(cx, |core, _| {
+                        if core.port().telemetry().position.playing {
+                            core.report(|pt| pt.run_action("transport.stop".into(), Value::NULL));
+                        }
+                    });
                     cx.notify();
                 },
             )))

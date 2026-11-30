@@ -2099,6 +2099,7 @@ impl InstrumentWindow {
         let shape = find(&format!("{t}LfoShape")).map_or(Arc::from("sine"), |x| x.choice);
         let (speed, x100, lamount) = (v("LfoSpeed"), v("LfoX100"), v("LfoAmount"));
         let speed = speed * if x100 > 0.5 { 100.0 } else { 1.0 };
+        let user_shape = &*shape == "user";
         out.push(
             div()
                 .h(px(40.))
@@ -2111,6 +2112,18 @@ impl InstrumentWindow {
                 .into_any_element(),
         );
         out.push(group_card(tr("LFO"), lfo.into_iter().map(|k| control(self, k, cx)).collect()));
+        if user_shape {
+            // the LFO's own wave: one cycle of an audio file, imported by the core into the field
+            let field = format!("{t}LfoWave");
+            out.push(
+                button("iw-lfo-wave", tr("User wave"), false, THEME.green)
+                    .h(px(22.))
+                    .px(px(10.))
+                    .debug_selector(|| "iw-lfo-wave".into())
+                    .on_click(cx.listener(move |w, _, _, cx| w.pick_lfo_wave(field.clone(), cx)))
+                    .into_any_element(),
+            );
+        }
         out.push(group_card(
             tr("Filter"),
             FILTER_KEYS.iter().filter_map(|k| find(k)).map(|k| control(self, k, cx)).collect(),
@@ -2658,6 +2671,31 @@ impl InstrumentWindow {
                     Value::object([("track", Value::text(track.to_string())), ("path", Value::text(path.as_str()))]);
                 let core = w.scx.core.clone();
                 run_action(&core, if keymap { "tuning.set_keymap" } else { "tuning.set_scale" }, params, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// An audio file for an LFO's user wave (`plugin.load_into_field` on the track's instrument)
+    fn pick_lfo_wave(&mut self, field: String, cx: &mut Context<Self>) {
+        let Some(track) = self.track else { return };
+        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn(async move |w, cx| {
+            let Ok(Ok(Some(paths))) = rx.await else { return };
+            let Some(path) = paths.first().and_then(|p| p.to_str()).map(str::to_string) else { return };
+            let _ = w.update(cx, |w, cx| {
+                let params = Value::object([
+                    ("node", Value::text(track.to_string())),
+                    ("field", Value::text(field.as_str())),
+                    ("path", Value::text(path.as_str())),
+                ]);
+                let core = w.scx.core.clone();
+                run_action(&core, "plugin.load_into_field", params, cx);
             });
         })
         .detach();
