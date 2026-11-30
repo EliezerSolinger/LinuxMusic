@@ -1005,6 +1005,7 @@ impl Session {
         // The audio system of the preferences wins when this build can open it (the screen's choice of backend)
         let system = self.preferences.text(&["audio", "system"]).unwrap_or("").to_owned();
         let real = !matches!(self.device_setup, DeviceSetup::Dummy(_));
+        let drift = self.preferences.bool(&["audio", "driftCorrection"]).unwrap_or(false);
         let from_system = match system.as_str() {
             _ if !real => None,
             "alsa" if cfg!(target_os = "linux") && !matches!(self.device_setup, DeviceSetup::Alsa { .. }) => {
@@ -1014,6 +1015,7 @@ impl Session {
                 Some(DeviceSetup::CoreAudio {
                     output: if audio("output").is_empty() { "default".to_owned() } else { audio("output") },
                     input: Some(audio("input")).filter(|i| !i.is_empty()),
+                    drift,
                 })
             }
             #[cfg(feature = "jack")]
@@ -1032,6 +1034,7 @@ impl Session {
                 DeviceSetup::CoreAudio { .. } => DeviceSetup::CoreAudio {
                     output: if audio("output").is_empty() { "default".to_owned() } else { audio("output") },
                     input: Some(audio("input")).filter(|i| !i.is_empty()),
+                    drift,
                 },
                 // The ports and the MIDI state stay; the server may change (`jack:<server>` in the preferences)
                 #[cfg(feature = "jack")]

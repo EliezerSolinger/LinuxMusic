@@ -23,7 +23,7 @@ use lm_port::{EditOp, Label, NodeId, PathStep, ROOT, Ref, Value};
 use super::composition::CompositionPage;
 use crate::core::Core;
 use crate::model::{self, MarkerView, RegionView};
-use crate::ui::{THEME, c, tr, track_color, trf};
+use crate::ui::{THEME, c, tr, trf};
 use crate::view::TimelineView;
 
 /// One lane's height; the two lanes sit under the ruler
@@ -636,29 +636,18 @@ impl MarksState {
         )
     }
 
-    /// The colours of a marker or a region: the eight of the theme and "none"
+    /// The colours of a marker or a region: the shared palette and "none"
     fn swatches(&self, id: NodeId, current: Option<u32>, cx: &Context<CompositionPage>) -> AnyElement {
-        let mut row = div()
+        let row = div()
             .px(px(10.))
             .py(px(4.))
             .flex()
             .items_center()
-            .gap(px(4.))
-            .child(div().text_size(px(12.)).mr(px(4.)).child(tr("Colour")));
-        for (n, col) in (0..8).map(|i| (i, track_color(i))).collect::<Vec<_>>() {
-            row = row.child(
-                div()
-                    .id(("mark-color", n))
-                    .debug_selector(move || format!("mark-color-{n}"))
-                    .w(px(14.))
-                    .h(px(14.))
-                    .rounded(px(3.))
-                    .bg(c(col))
-                    .cursor_pointer()
-                    .when(current == Some(col), |d| d.border_2().border_color(c(THEME.text)))
-                    .on_click(cx.listener(move |p, _, _, cx| p.marks.set_color(id, Some(col), cx))),
-            );
-        }
+            .gap(px(6.))
+            .child(div().text_size(px(12.)).mr(px(4.)).child(tr("Colour")))
+            .child(crate::ui::color::grid("mark-color", current, 14.0, 8, cx, move |p: &mut CompositionPage, col, _, cx| {
+                p.marks.set_color(id, Some(col), cx)
+            }));
         row.child(
             div()
                 .id("mark-color-none")

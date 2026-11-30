@@ -45,6 +45,17 @@ pub fn kind_of(path: &Path) -> Kind {
     }
 }
 
+/// The folder the last dialog ended in (F-GER-011): the next "save" dialog starts there. The dialog to open has no
+/// way to be given a folder (GPUI's `PathPromptOptions` has none) and the system's keeps its own
+static LAST_FOLDER: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn remember(path: &Path) {
+    let folder = if path.is_dir() { path } else { path.parent().unwrap_or(path) };
+    if let Ok(mut last) = LAST_FOLDER.lock() {
+        *last = Some(folder.to_path_buf());
+    }
+}
+
 /// The system's dialog to choose files (or folders); `then` gets the paths chosen (nothing if cancelled)
 pub fn choose(
     cx: &mut App,
@@ -61,6 +72,9 @@ pub fn choose(
     });
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(paths))) = rx.await {
+            if let Some(first) = paths.first() {
+                remember(first);
+            }
             cx.update(|cx| then(paths, cx));
         }
     })
@@ -69,9 +83,12 @@ pub fn choose(
 
 /// The system's dialog to choose where to save; `then` gets the path
 pub fn choose_new(cx: &mut App, folder: &Path, name: &str, then: impl FnOnce(PathBuf, &mut App) + 'static) {
-    let rx = cx.prompt_for_new_path(folder, Some(name));
+    // where the last dialog ended wins over the caller's guess, while that folder is still there
+    let last = LAST_FOLDER.lock().ok().and_then(|l| l.clone()).filter(|f| f.is_dir());
+    let rx = cx.prompt_for_new_path(last.as_deref().unwrap_or(folder), Some(name));
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = rx.await {
+            remember(&path);
             cx.update(|cx| then(path, cx));
         }
     })
@@ -138,12 +155,11 @@ pub fn import_audio(core: &Entity<Core>, path: PathBuf, tick: i64, cx: &mut App)
 /// One look at a resource's length (it comes with its peaks): `Some(Some(n))` known, `Some(None)` failed (the error
 /// is shown), `None` not there yet
 pub(super) fn length_now(c: &mut Core, res: &Resource) -> Option<Option<u64>> {
-    match c.port_mut().peaks(res, 12, 0, 1) {
+    // the call goes through the Core: an error is shown by `settle`, a request that waits is polled again
+    let asked = c.port_mut().peaks(res, 12, 0, 1);
+    match c.settle(asked) {
         Pending::Ready(Ok(b)) => Some(Some(b.length)),
-        Pending::Ready(Err(e)) => {
-            c.fail(e);
-            Some(None)
-        }
+        Pending::Ready(Err(_)) => Some(None),
         Pending::Waiting(_) => None,
     }
 }

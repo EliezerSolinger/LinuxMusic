@@ -26,7 +26,6 @@ pub fn defaults() -> Value {
                 ("system", Value::text(if cfg!(target_os = "macos") { "coreaudio" } else { "alsa" })),
                 ("input", Value::text("")),
                 ("output", Value::text("")),
-                ("rate", Value::int(48_000)),
                 ("block", Value::int(256)),
                 ("driftCorrection", Value::bool(false)),
                 // The hand-set offset per device pair: `[{devices: "<input>|<output>", frames}]`
@@ -59,7 +58,7 @@ pub fn defaults() -> Value {
                 ("channelMeter", Value::text("peak")),
             ]),
         ),
-        ("metronome", o(vec![("when", Value::text("recording")), ("countInBars", Value::int(1))])),
+        ("metronome", o(vec![("when", Value::text("recording"))])),
         (
             "recording",
             o(vec![("format", Value::text("rf64-24")), ("folder", Value::text("")), ("lanes", Value::bool(true))]),

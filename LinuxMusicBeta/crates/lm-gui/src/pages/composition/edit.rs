@@ -113,23 +113,6 @@ enum ColorTarget {
     Track(NodeId),
 }
 
-/// The 48 colours of the palette: twelve hues in four shades
-fn palette48() -> Vec<u32> {
-    let mut out = Vec::with_capacity(48);
-    for (sat, val) in [(0.55, 0.95), (0.8, 0.9), (0.9, 0.7), (0.4, 0.6)] {
-        for k in 0..12 {
-            let (h, s, v) = (k as f32 * 30.0, sat, val);
-            let f = |n: f32| {
-                let kk = (n + h / 60.0) % 6.0;
-                v - v * s * kk.min(4.0 - kk).clamp(0.0, 1.0)
-            };
-            let to = |x: f32| (x * 255.0).round() as u32;
-            out.push(to(f(5.0)) << 16 | to(f(3.0)) << 8 | to(f(1.0)));
-        }
-    }
-    out
-}
-
 /// The `ports` list of a MIDI input or output with `alias` put in, or out when it was there
 fn toggled(node: &Value, alias: &str) -> Value {
     let mut list: Vec<Value> = node.get("ports").map(|l| l.items().cloned().collect()).unwrap_or_default();
@@ -1421,7 +1404,7 @@ impl CompositionPage {
             ClipCmd::ColorDefault => self.set_colors(&targets, 0, cx),
             ClipCmd::ColorRandom => {
                 let n = random_seed();
-                let colors = palette48();
+                let colors = crate::ui::color::palette();
                 let ops = targets
                     .iter()
                     .enumerate()
@@ -1689,7 +1672,7 @@ impl CompositionPage {
             TrackCmd::Color => self.ed.palette = Some((ColorTarget::Track(track), window.mouse_position())),
             TrackCmd::ColorDefault => self.set_colors(&[track], 0, cx),
             TrackCmd::ColorRandom => {
-                let colors = palette48();
+                let colors = crate::ui::color::palette();
                 self.set_colors(&[track], colors[random_seed() % colors.len()], cx);
             }
             TrackCmd::ResetClipColors => {
@@ -1957,38 +1940,18 @@ impl CompositionPage {
     /// The 48 colours, for a clip, the clips selected or a track
     pub(super) fn render_palette(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (target, pos) = self.ed.palette.clone()?;
-        let swatches: Vec<AnyElement> = palette48()
-            .into_iter()
-            .enumerate()
-            .map(|(n, color)| {
-                let target = target.clone();
-                div()
-                    .id(("swatch", n))
-                    .debug_selector(move || format!("swatch-{n}"))
-                    .size(px(18.))
-                    .m(px(2.))
-                    .rounded(px(3.))
-                    .bg(c(color))
-                    .cursor_pointer()
-                    .hover(|d| d.border_1().border_color(c(THEME.text)))
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        let ids = match &target {
-                            ColorTarget::Items(v) => v.clone(),
-                            ColorTarget::Track(t) => vec![*t],
-                        };
-                        p.ed.close_menus();
-                        p.set_colors(&ids, color, cx);
-                    }))
-                    .into_any_element()
-            })
-            .collect();
         Some(
-            self.menu_box("palette", pos, 12.0 * 22.0 + 8.0, cx)
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .px(px(4.))
-                .children(swatches)
+            self.menu_box("palette", pos, 8.0 * 20.0 + 16.0, cx)
+                .px(px(6.))
+                .py(px(6.))
+                .child(crate::ui::color::grid("swatch", None, 18.0, 8, cx, move |p: &mut Self, color, _, cx| {
+                    let ids = match &target {
+                        ColorTarget::Items(v) => v.clone(),
+                        ColorTarget::Track(t) => vec![*t],
+                    };
+                    p.ed.close_menus();
+                    p.set_colors(&ids, color, cx);
+                }))
                 .into_any_element(),
         )
     }

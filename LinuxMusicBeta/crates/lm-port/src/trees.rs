@@ -42,7 +42,7 @@
 //! projectsFolder:    text
 //! askBeforeClosing:  bool
 //! audio:     { system: text ("alsa", "jack", "coreaudio"), input: text (device id), output: text (device id),
-//!              rate: int, block: int, driftCorrection: bool,
+//!              block: int, driftCorrection: bool,
 //!              manualOffsets: [ { devices: "<input>|<output>", frames: int } ],
 //!              calibrations: [ { devices: "<input>|<output>", rate: int, edgeConverter: bool, residual: int,
 //!                                spread: int, measured: text } ] }                    (H19)
@@ -57,7 +57,7 @@
 //!              "handles"), scrollMode: text ("page", "continuous"; with followCursor), stopBehavior: text ("start",
 //!              "origin", "stay": where the cursor goes on stop, F-REG-004), channelMeter: text ("peak", "rms", "vu",
 //!              "k20", "k14", "k12": what a mixer channel's meter reads) }
-//! metronome: { when: text ("always", "recording", "never"), countInBars: int }
+//! metronome: { when: text ("always", "recording", "never") } (the count-in is the project's: transport.countIn)
 //! recording: { format: text ("rf64-24", "rf64-32f"), folder: text }
 //! keymaps:   { <context>: { preset: text, keys: { <action id>: text|[text] }, mouse: { <mouse action id>: text|[text] } } }
 //!            the preset chosen for each screen context and the user's own changes on top of it (keys as

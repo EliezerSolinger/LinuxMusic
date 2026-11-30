@@ -88,6 +88,10 @@ pub struct Workspace {
     save_flash: Option<Instant>,
     /// The window's title as last set (it is set again only when it changes)
     window_title: String,
+    /// The recent projects and templates the native menu bar was last set with (it is set again when they change)
+    native_menus: String,
+    /// A fresh error about the audio device came: Settings opens on the Audio page (F-JAN-003)
+    device_failed: bool,
     /// The pages and screens in a window of their own (F-JAN-006), with the window
     detached: Vec<(Detachable, gpui::AnyWindowHandle)>,
 }
@@ -263,6 +267,8 @@ impl Workspace {
             autosave_seen: String::new(),
             save_flash: None,
             window_title: String::new(),
+            native_menus: String::new(),
+            device_failed: false,
             detached: Vec::new(),
             _activation: activation,
         };
@@ -519,6 +525,9 @@ impl Workspace {
             if self.seen_notices.get(&n.id) != Some(&n.repeats) {
                 self.seen_notices.insert(n.id, n.repeats);
                 if !n.read {
+                    if n.severity == lm_port::Severity::Error && n.target == Some(lm_port::Target::Device) {
+                        self.device_failed = true;
+                    }
                     fresh.push(n.clone());
                 }
             }
@@ -783,6 +792,14 @@ impl Render for Workspace {
         }
         self.sync_title(window, cx);
         self.watch_autosave(cx);
+        if !crate::menus::in_window() {
+            let status = self.core.read(cx).port().status().clone();
+            let key = crate::menus::dynamic_key(&status);
+            if key != self.native_menus {
+                self.native_menus = key;
+                cx.defer(move |cx| crate::menus::install_native(cx, &status));
+            }
+        }
         {
             let interface = self.core.read(cx).port().preferences().get("interface");
             let flag = |k: &str| interface.and_then(|i| i.get(k)).and_then(Value::as_bool).unwrap_or(true);
@@ -802,6 +819,10 @@ impl Render for Workspace {
         }
         self.run_midi_actions(window, cx);
         self.collect_toasts(cx);
+        if std::mem::take(&mut self.device_failed) && !self.is_open(Screen::Settings) {
+            cx.set_global(screens::palette::ScreenArg(Some("audio")));
+            self.open(Screen::Settings, None, window, cx);
+        }
         if animate || !self.toasts.is_empty() || self.save_flash.is_some() {
             window.request_animation_frame();
         }
@@ -870,6 +891,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &OpenPalette, window, cx| ws.toggle_screen(Screen::Palette, window, cx)))
             .on_action(cx.listener(|ws, _: &OpenSettings, window, cx| ws.toggle_screen(Screen::Settings, window, cx)))
             .map(|d| screens::palette::screen_actions(d, cx))
+            .map(|d| crate::menus::dynamic_actions(d, cx))
             .on_action(cx.listener(|ws, _: &Undo, _, cx| {
                 ws.core.update(cx, |core, _| {
                     core.report(|pt| pt.undo());
@@ -1177,7 +1199,7 @@ pub fn start(cx: &mut App, preferences: &Value) {
     };
     gpui_component::Theme::change(mode, None, cx);
     let _ = bind_keys(cx, preferences);
-    crate::menus::install_native(cx);
+    crate::menus::install_native(cx, &Value::NULL);
 }
 
 // --- the docks' splitters ----------------------------------------------------------------------------------------

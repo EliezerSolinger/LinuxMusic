@@ -3,7 +3,7 @@
 //! registry (and the user's preferences) give it. On macOS the system's menu bar is set (`install_native`); elsewhere
 //! the workspace draws the bar in the window (`render_bar`). Both dispatch the GPUI action, the same path as the keys.
 
-use gpui::{App, Context, Menu, MenuItem, Window, deferred, div, prelude::*, px};
+use gpui::{Action as _, App, Context, Div, Menu, MenuItem, Window, actions, deferred, div, prelude::*, px};
 use lm_port::Value;
 
 use crate::actions::{self, ActionDef};
@@ -108,6 +108,84 @@ pub const MENUS: &[MenuDef] = &[
     MenuDef { title: "Help", entries: &[Action("help.manual"), Action("help.about")] },
 ];
 
+
+/// The most items a dynamic submenu of the native bar shows
+pub const SLOTS: usize = 10;
+
+// The system's bar takes an action per item, and an action here carries no arguments: one per slot
+actions!(
+    lm_menu,
+    [
+        Recent0, Recent1, Recent2, Recent3, Recent4, Recent5, Recent6, Recent7, Recent8, Recent9, Template0, Template1,
+        Template2, Template3, Template4, Template5, Template6, Template7, Template8, Template9,
+    ]
+);
+
+fn slot_action(kind: Dynamic, n: usize) -> Box<dyn gpui::Action> {
+    let recent: [fn() -> Box<dyn gpui::Action>; SLOTS] = [
+        || Recent0.boxed_clone(),
+        || Recent1.boxed_clone(),
+        || Recent2.boxed_clone(),
+        || Recent3.boxed_clone(),
+        || Recent4.boxed_clone(),
+        || Recent5.boxed_clone(),
+        || Recent6.boxed_clone(),
+        || Recent7.boxed_clone(),
+        || Recent8.boxed_clone(),
+        || Recent9.boxed_clone(),
+    ];
+    let template: [fn() -> Box<dyn gpui::Action>; SLOTS] = [
+        || Template0.boxed_clone(),
+        || Template1.boxed_clone(),
+        || Template2.boxed_clone(),
+        || Template3.boxed_clone(),
+        || Template4.boxed_clone(),
+        || Template5.boxed_clone(),
+        || Template6.boxed_clone(),
+        || Template7.boxed_clone(),
+        || Template8.boxed_clone(),
+        || Template9.boxed_clone(),
+    ];
+    match kind {
+        Dynamic::Recent => recent[n](),
+        Dynamic::Templates => template[n](),
+    }
+}
+
+/// The workspace answers the slots of the native bar: the n-th recent project opens, the n-th template starts a project
+pub fn dynamic_actions(d: Div, cx: &mut Context<Workspace>) -> Div {
+    fn run(ws: &mut Workspace, kind: Dynamic, n: usize, window: &mut Window, cx: &mut Context<Workspace>) {
+        let status = ws.core.read(cx).port().status().clone();
+        let Some((_, folder)) = kind.items(&status).into_iter().nth(n) else { return };
+        match kind {
+            Dynamic::Recent => ws.core.update(cx, |core, _| {
+                core.run_guarded("project.open", Value::object([("folder", Value::text(folder.as_str()))]))
+            }),
+            Dynamic::Templates => {
+                cx.set_global(crate::screens::new_project::TemplateArg(Some(folder)));
+                ws.open(crate::screens::Screen::NewProject, None, window, cx);
+            }
+        }
+        cx.notify();
+    }
+    macro_rules! on {
+        ($d:ident, $kind:expr, $($ty:ident $n:literal),*) => {
+            $d$(.on_action(cx.listener(|ws, _: &$ty, window, cx| run(ws, $kind, $n, window, cx))))*
+        };
+    }
+    let d = on!(d, Dynamic::Recent, Recent0 0, Recent1 1, Recent2 2, Recent3 3, Recent4 4, Recent5 5, Recent6 6, Recent7 7, Recent8 8, Recent9 9);
+    on!(d, Dynamic::Templates, Template0 0, Template1 1, Template2 2, Template3 3, Template4 4, Template5 5, Template6 6, Template7 7, Template8 8, Template9 9)
+}
+
+/// What the native bar shows of the core's lists, to tell when it must be set again
+pub fn dynamic_key(status: &Value) -> String {
+    [Dynamic::Recent, Dynamic::Templates]
+        .iter()
+        .flat_map(|k| k.items(status).into_iter().take(SLOTS).map(|(n, f)| format!("{n}\u{1}{f}")))
+        .collect::<Vec<_>>()
+        .join("\u{2}")
+}
+
 /// An item's text: the registry's label translated
 fn label(def: &ActionDef) -> &'static str {
     tr(def.label)
@@ -115,7 +193,7 @@ fn label(def: &ActionDef) -> &'static str {
 
 /// The macOS menu bar: the system's own, set once at the start
 #[cfg(target_os = "macos")]
-pub fn install_native(cx: &mut App) {
+pub fn install_native(cx: &mut App, status: &Value) {
     let menus = MENUS
         .iter()
         .map(|m| Menu {
@@ -126,8 +204,23 @@ pub fn install_native(cx: &mut App) {
                 .iter()
                 .filter_map(|e| match e {
                     Separator => Some(MenuItem::Separator),
-                    // the system's bar is static: the recent projects and the templates are in the Open and New dialogs
-                    Submenu(_) => None,
+                    // the submenus are set again when the core's lists change (`install_native` with the status)
+                    Submenu(kind) => {
+                        let items = kind
+                            .items(status)
+                            .into_iter()
+                            .take(SLOTS)
+                            .enumerate()
+                            .map(|(n, (name, _))| MenuItem::Action {
+                                name: name.into(),
+                                action: slot_action(*kind, n),
+                                os_action: None,
+                                checked: false,
+                                disabled: false,
+                            })
+                            .collect::<Vec<_>>();
+                        Some(MenuItem::Submenu(Menu { name: tr(kind.title()).into(), disabled: items.is_empty(), items }))
+                    }
                     Action(id) => {
                         let def = actions::find(id)?;
                         let action = cx.build_action(def.gpui, None).ok()?;
@@ -147,7 +240,7 @@ pub fn install_native(cx: &mut App) {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn install_native(_cx: &mut App) {}
+pub fn install_native(_cx: &mut App, _status: &Value) {}
 
 /// Whether the window draws its own bar
 pub const fn in_window() -> bool {

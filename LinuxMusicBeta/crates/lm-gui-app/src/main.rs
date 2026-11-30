@@ -86,7 +86,8 @@ fn device(prefs: &lm_session::prefs::Preferences) -> Option<DeviceSetup> {
     }
     if cfg!(target_os = "macos") && system == "coreaudio" {
         let input = prefs.text(&["audio", "input"]).filter(|i| !i.is_empty()).map(str::to_owned);
-        return Some(DeviceSetup::CoreAudio { output, input });
+        let drift = prefs.bool(&["audio", "driftCorrection"]).unwrap_or(false);
+        return Some(DeviceSetup::CoreAudio { output, input, drift });
     }
     #[cfg(feature = "jack")]
     if system == "jack" {

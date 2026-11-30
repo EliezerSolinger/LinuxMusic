@@ -2711,10 +2711,7 @@ impl MixingPage {
             menu_item("menu-color-random", tr("Pick random"))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.menu = None;
-                    let n = std::time::SystemTime::now()
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |d| d.subsec_nanos()) as usize;
-                    let color = desk::mixer_palette()[n % 48];
+                    let color = crate::ui::color::random(crate::ui::color::random_seed());
                     p.apply("Color", vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))], cx);
                 }))
                 .into_any_element(),
@@ -2723,25 +2720,9 @@ impl MixingPage {
             div()
                 .px(px(10.))
                 .py(px(3.))
-                .grid()
-                .grid_cols(8)
-                .gap(px(2.))
-                .children(desk::mixer_palette().into_iter().enumerate().map(|(n, color)| {
-                    div()
-                        .id(SharedString::from(format!("menu-color-{n}")))
-                        .debug_selector(move || format!("menu-color-{n}"))
-                        .size(px(14.))
-                        .rounded(px(2.))
-                        .bg(rgb(color))
-                        .cursor_pointer()
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            p.menu = None;
-                            p.apply(
-                                "Color",
-                                vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))],
-                                cx,
-                            );
-                        }))
+                .child(crate::ui::color::grid("menu-color", None, 14.0, 8, cx, move |p: &mut Self, color, _, cx| {
+                    p.menu = None;
+                    p.apply("Color", vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))], cx);
                 }))
                 .into_any_element(),
         );

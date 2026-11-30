@@ -628,7 +628,6 @@ impl Settings {
         let output = self.get_text(cx, &["audio", "output"], "");
         let drift = self.get_bool(cx, &["audio", "driftCorrection"], false);
         let block = self.get_int(cx, &["audio", "block"], 256);
-        let rate = self.get_int(cx, &["audio", "rate"], 48_000);
         let offsets: Vec<Value> =
             self.get(cx, &["audio", "manualOffsets"]).map(|l| l.items().cloned().collect()).unwrap_or_default();
         let device_pair = format!("{input}|{output}");
@@ -641,6 +640,8 @@ impl Settings {
         let opened = status.get("device").filter(|d| !d.is_null()).cloned();
         let port = self.scx.core.read(cx).port();
         let project_rate = crate::model::sample_rate(port.root()) as i64;
+        // the rate the device runs at: the opened one, else the project's
+        let rate = opened.as_ref().and_then(|o| o.get("rate")).and_then(Value::as_int).unwrap_or(project_rate);
         let measuring = port.activity().iter().any(|a| a.label.key == "Measuring the latency");
         let recording = port.telemetry().position.recording;
         let device_loading = target_loading(&self.scx, "device-loading", Target::Device, cx);
@@ -767,38 +768,6 @@ impl Settings {
         {
             rows.push(wide("Bluetooth microphone", None, note(tr("The microphone adds over 150 ms"), THEME.orange)));
         }
-        let out_rates: Vec<u32> =
-            devices.iter().find(|d| *d.id == *output).map(|d| d.rates.clone()).unwrap_or_default();
-        rows.push(
-            row(
-                "Sample rate",
-                Apply::Now,
-                segmented(
-                    "device-rate",
-                    RATES
-                        .iter()
-                        .map(|r| {
-                            let label: SharedString =
-                                if *r == project_rate { trf("{0} (project)", &[&khz(*r)]).into() } else { khz(*r).into() };
-                            (label, *r == rate, out_rates.is_empty() || out_rates.contains(&(*r as u32)))
-                        })
-                        .collect(),
-                    cx,
-                    |s, i, _, cx| {
-                        s.set(cx, &["audio", "rate"], Value::int(RATES[i]));
-                        s.reopen_soon(cx);
-                    },
-                ),
-            )
-            .hint(if rate != project_rate {
-                trf(
-                    "The device runs at {0}; the project's {1} is converted at the edge, one high-quality converter each way",
-                    &[&khz(rate), &khz(project_rate)],
-                )
-            } else {
-                tr("The device opens at the project's rate; a rate it does not take is greyed").to_string()
-            }),
-        );
         let out_latency = opened.as_ref().and_then(|o| o.get("latencyOut")).and_then(Value::as_int).unwrap_or(block);
         let ms = |f: i64| format!("{:.1}", f as f64 * 1000.0 / rate.max(1) as f64);
         let mut block_hint =
@@ -1194,7 +1163,6 @@ impl Settings {
 
     fn recording(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
         let when = self.get_text(cx, &["metronome", "when"], "recording");
-        let count_in = self.get_int(cx, &["metronome", "countInBars"], 1);
         let format = self.get_text(cx, &["recording", "format"], "rf64-24");
         vec![
             row(
@@ -1210,13 +1178,6 @@ impl Settings {
                     cx,
                     |s, i, _, cx| s.set(cx, &["metronome", "when"], Value::text(["never", "recording", "always"][i])),
                 ),
-            ),
-            row(
-                "Count-in",
-                Apply::Now,
-                stepper("count-in", trf("{0} bars", &[&count_in]), cx, move |s, d, cx| {
-                    s.set(cx, &["metronome", "countInBars"], Value::int((count_in + d).clamp(0, 4)))
-                }),
             ),
             self.toggle("Takes in lanes", "lanes", &["recording", "lanes"], true, cx).hint(tr(
                 "Each pass on a lane of its own, the latest on top; off: the simple recorder, the new take replaces what it covers",

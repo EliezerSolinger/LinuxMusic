@@ -69,7 +69,8 @@ pub enum DeviceSetup {
     /// A CoreAudio device on macOS: `output` is a UID, a name or `"default"`; `input` is opened only when named
     /// (macOS asks for the microphone permission the first time an input is read). An input on a different
     /// device than the output is an explicit private aggregate the user chose (U7)
-    CoreAudio { output: String, input: Option<String> },
+    /// `drift` is `audio.driftCorrection`: the user's consent to that aggregate
+    CoreAudio { output: String, input: Option<String>, drift: bool },
     /// A JACK server (feature `jack`): one client with audio and MIDI ports. `device` is `jack` (the default server)
     /// or `jack:<server>`; `inputs` and `outputs` are the audio ports registered; `midi` is the state the session's
     /// MIDI link shares with the backend (I-21.1)
@@ -569,11 +570,11 @@ fn open_device(
     };
     let config = match setup {
         // The input only when one is named: opening it triggers the microphone permission
-        DeviceSetup::CoreAudio { output, input } => {
+        DeviceSetup::CoreAudio { output, input, drift } => {
             let mut c = DeviceConfig::duplex(output, rate, block);
             c.capture = input.clone().filter(|i| !i.is_empty());
-            // Two named devices that differ are the user's explicit combination (U7)
-            c.drift_correction = c.capture.as_ref().is_some_and(|i| i != output);
+            // Two named devices that differ join only when the user allowed it (U7, `audio.driftCorrection`)
+            c.drift_correction = *drift && c.capture.as_ref().is_some_and(|i| i != output);
             c
         }
         _ => DeviceConfig::duplex(&name, rate, block),

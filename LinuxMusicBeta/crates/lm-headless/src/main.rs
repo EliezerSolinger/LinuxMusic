@@ -387,7 +387,7 @@ fn platform_device(device: String) -> DeviceSetup {
         return DeviceSetup::jack(&device);
     }
     if cfg!(target_os = "macos") {
-        DeviceSetup::CoreAudio { output: device, input: None }
+        DeviceSetup::CoreAudio { output: device, input: None, drift: false }
     } else {
         DeviceSetup::Alsa { device }
     }
