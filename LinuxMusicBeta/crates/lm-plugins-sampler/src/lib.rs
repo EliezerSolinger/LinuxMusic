@@ -4,7 +4,8 @@
 //! until the new one is ready).
 //!
 //! State, version 1:
-//! - `format`: `none`, `sf2`, `sfz`, `pat`, `audio`, `kit` or `gig` (a `.gig` file read in pure Rust; `bank` and `program` choose the
+//! - `format`: `none`, `sf2`, `sfz`, `pat`, `audio`, `kit`, `gig` or `pads` (sixteen sample pads, `pad0` to `pad15`,
+//!   from the key `padBase`, 36 by default) (a `.gig` file read in pure Rust; `bank` and `program` choose the
 //!   instrument; a compressed sample fails the build with `sampler.gig.compressed`);
 //! - the source, one nullable resource field for each format: `soundfont` (`.sf2`, `.sf3`), `sfz`, `patch` (`.pat`),
 //!   `sample` (an audio file) and `gig`; `kit` is one of the shipped kits (the AVL drum kits and the DrumMachines'),
@@ -42,7 +43,14 @@ pub use source::{Format, Source};
 
 pub const ID: &str = "sampler";
 
-pub const FORMAT_KEYS: [&str; 7] = ["none", "sf2", "sfz", "pat", "audio", "kit", "gig"];
+pub const FORMAT_KEYS: [&str; 8] = ["none", "sf2", "sfz", "pat", "audio", "kit", "gig", "pads"];
+/// The sample pads of the `pads` format (F-PAD-004, P-23): `pad0` to `pad15` are audio resources, the pad `n` plays
+/// the key `padBase + n` as it is (a one-shot drum, no pitch); the pads are the rows of the step editor
+pub const PADS: usize = 16;
+pub const PAD_KEYS: [&str; PADS] = [
+    "pad0", "pad1", "pad2", "pad3", "pad4", "pad5", "pad6", "pad7", "pad8", "pad9", "pad10", "pad11", "pad12", "pad13",
+    "pad14", "pad15",
+];
 pub const OUTPUT_KEYS: [&str; 2] = ["main", "groups"];
 pub const LOOP_KEYS: [&str; 3] = ["off", "on", "pingPong"];
 pub const INTERPOLATION_KEYS: [&str; 3] = ["linear", "cubic", "sinc"];
@@ -152,6 +160,7 @@ fn schemas() -> Vec<NodeSchema> {
         .field(resource("sample", "audio"))
         .field(resource("gig", "gig"))
         .field(FieldSpec::choice("kit", &KITS, kits::AVL_KITS[0].key))
+        .field(FieldSpec::int("padBase", 0, 111, 36).optional())
         .field(FieldSpec::int("bank", 0, 16383, 0))
         .field(FieldSpec::int("program", 0, 127, 0))
         .field(FieldSpec::choice("outputs", &OUTPUTS, "main"))
@@ -159,6 +168,9 @@ fn schemas() -> Vec<NodeSchema> {
         .field(FieldSpec::choice("loop", &LOOPS, "off"))
         .field(FieldSpec::bool("patchTuned", true))
         .field(FieldSpec::bool("patchLooped", true));
+    for key in PAD_KEYS {
+        s = s.field(resource(key, "audio").optional());
+    }
     for p in own_params() {
         s = s.param(p);
     }

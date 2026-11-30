@@ -211,7 +211,7 @@ fn draw_wave(c: &mut Canvas, cx: &SurfaceCx<'_>) {
 
 // ---- the panel ----
 
-const FORMATS: [(&str, &str); 7] = [
+const FORMATS: [(&str, &str); 8] = [
     ("none", "None"),
     ("sf2", "SF2"),
     ("sfz", "SFZ"),
@@ -219,6 +219,7 @@ const FORMATS: [(&str, &str); 7] = [
     ("audio", "Audio"),
     ("kit", "Kit"),
     ("gig", "GIG"),
+    ("pads", "Pads"),
 ];
 
 const KITS: [(&str, &str); 18] = [
@@ -280,6 +281,32 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                 .only_while("format", format),
         );
         controls.push(readout(field, 150.0, 12.0, 400.0, 0xd1d8e4, "").small().only_while("format", format));
+    }
+    // the sample pads (F-PAD-004): sixteen files, two columns, each on the key from `padBase`
+    const PAD_OPEN: [&str; 16] = [
+        "openPad0", "openPad1", "openPad2", "openPad3", "openPad4", "openPad5", "openPad6", "openPad7", "openPad8",
+        "openPad9", "openPad10", "openPad11", "openPad12", "openPad13", "openPad14", "openPad15",
+    ];
+    const PAD_FIELDS: [&str; 16] = [
+        "pad0", "pad1", "pad2", "pad3", "pad4", "pad5", "pad6", "pad7", "pad8", "pad9", "pad10", "pad11", "pad12",
+        "pad13", "pad14", "pad15",
+    ];
+    for (n, field) in PAD_FIELDS.iter().copied().enumerate() {
+        let (x, y) = (VIEW.0 + (n / 8) as f32 * 270.0, VIEW.1 + (n % 8) as f32 * 20.0);
+        controls.push(
+            button(
+                Bind::Open { field, action: None, extensions: &[] },
+                PAD_OPEN[n],
+                x,
+                y,
+                &SELECT_FILE_ON,
+                &SELECT_FILE,
+                "Open",
+            )
+            .tip("Open")
+            .only_while("format", "pads"),
+        );
+        controls.push(readout(field, x + 34.0, y + 4.0, 220.0, 0xd1d8e4, "").small().only_while("format", "pads"));
     }
     controls.push(
         combo("kit", 116.0, 8.0, 200.0, "Kit", KITS.iter().copied().map(item).collect()).only_while("format", "kit"),

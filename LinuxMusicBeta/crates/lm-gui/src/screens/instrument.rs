@@ -2799,10 +2799,25 @@ impl InstrumentWindow {
         }
     }
 
+    /// The first pad without a sample of the track's Sampler when it is in the pads format
+    fn next_pad(&self, cx: &Context<Self>) -> Option<String> {
+        let track = self.track?;
+        let root = self.scx.core.read(cx).port().root().clone();
+        let t = root.get("tracks")?.items().find(|t| t.get("id").and_then(Value::as_text) == Some(&track.to_string()))?;
+        let state = t.get("instrument")?.get("state")?;
+        if state.get("format").and_then(Value::as_text) != Some("pads") {
+            return None;
+        }
+        (0..16).map(|n| format!("pad{n}")).find(|k| state.get(k).is_none_or(Value::is_null))
+    }
+
     /// A sound file of the Sampler's kinds is loaded into the track's Sampler (the instrument becomes one when it is
     /// another plugin): the format and the file in one go, the file imported by the core (`plugin.load_into_field`)
     fn open_in_sampler(&mut self, kind: &str, path: &str, plugin: &str, cx: &mut Context<Self>) {
+        // (a Sampler of pads takes a sample on its first empty pad, F-PAD-004)
+        let pad = (kind == "audio" && plugin == "sampler").then(|| self.next_pad(cx)).flatten();
         let (field, format) = match kind {
+            "audio" if pad.is_some() => (pad.as_deref().unwrap_or("sample"), "pads"),
             "soundfont" => ("soundfont", "sf2"),
             "sfz" => ("sfz", "sfz"),
             "patch" => ("patch", "pat"),

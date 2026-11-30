@@ -235,7 +235,7 @@ pub fn tracks(root: &Value) -> Vec<TrackView> {
                     .and_then(|i| Some((id_of(i)?, text(i, "plugin")))),
                 kit: t.get("instrument").filter(|i| !i.is_null()).is_some_and(|i| match text(i, "plugin").as_ref() {
                     "avldrums" | "drummachines" => true,
-                    "sampler" => i.get("state").and_then(|s| s.get("format")).and_then(Value::as_text) == Some("kit"),
+                    "sampler" => i.get("state").and_then(|s| s.get("format")).and_then(Value::as_text).is_some_and(|f| f == "kit" || f == "pads"),
                     _ => false,
                 }),
                 outputs: list(t, "outputs")

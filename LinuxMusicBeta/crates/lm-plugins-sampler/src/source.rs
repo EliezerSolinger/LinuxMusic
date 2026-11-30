@@ -26,6 +26,7 @@ pub enum Format {
     Audio,
     Kit,
     Gig,
+    Pads,
 }
 
 impl Format {
@@ -38,6 +39,7 @@ impl Format {
             "audio" => Format::Audio,
             "kit" => Format::Kit,
             "gig" => Format::Gig,
+            "pads" => Format::Pads,
             _ => return None,
         })
     }
@@ -174,6 +176,20 @@ pub fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Built> {
             } else {
                 return Err(Error::new("plugin.state.choice").arg("key", "kit").arg("value", key));
             }
+        }
+        Format::Pads => {
+            // the pads that have a sample: a one-shot drum each, on the key padBase + n (F-PAD-004)
+            let base = state.get("padBase").and_then(Value::as_int).unwrap_or(36).clamp(0, 111) as u8;
+            let mut pieces = Vec::new();
+            for (n, key) in crate::PAD_KEYS.iter().enumerate() {
+                let Some(r) = state.get(key).and_then(Value::as_resource) else { continue };
+                let data = cx.resources.audio(r)?;
+                pieces.push(Piece { note: base + n as u8, choke: 0, pcm: Arc::new(pcm_of(&data)) });
+            }
+            if pieces.is_empty() {
+                return Ok(empty(source));
+            }
+            drums::import(&pieces, false)?
         }
         Format::Gig => {
             let Some(r) = s.resource("gig")? else { return Ok(empty(source)) };

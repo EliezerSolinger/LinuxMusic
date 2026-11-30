@@ -180,7 +180,7 @@ a ação contam como parcial.
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
 | F-PAD-002 | Passos | feito |  | lm-gui/src/screens/steps.rs |
-| F-PAD-004 | Amostras na grade do padrão | falta | aberto: respondido em P-23 (instrumento de pads de amostras tocado pelo editor de passos); esse instrumento não existe (só AudioFileProcessor, DrumMachines e AvlDrums) | lm-plugins-instruments/src/audio_file_processor.rs,lm-plugins-instruments/src/drum_machines.rs |
+| F-PAD-004 | Amostras na grade do padrão | feito | formato `pads` do Sampler (P-23): 16 pads de amostra (pad0 a pad15, tocam as teclas a partir de padBase, 36), um por linha do editor de passos com os nomes GM; o painel abre um arquivo por pad e uma amostra solta na janela do instrumento vai ao primeiro pad vazio | lm-plugins-sampler/src/lib.rs,lm-plugins-sampler/src/source.rs,lm-gui-plugins/src/panels/sampler.rs,lm-gui/src/screens/instrument.rs |
 
 ## F-AUT: Curvas de automação
 
@@ -219,7 +219,7 @@ a ação contam como parcial.
 | F-TRK-031 | Menu da faixa | feito | clonar, remover, limpar, exportar como MIDI e como áudio, submenu de cor e zerar as cores dos clipes; a gravação de automação é o modo de cada lane | lm-gui/src/pages/composition/edit.rs,lm-session/src/clips.rs |
 | F-TRK-032 | Soltar coisas numa faixa | feito | o navegador interno solta amostra, MIDI, preset e instrumento na faixa sob o ponteiro | lm-gui/src/pages/composition.rs,lm-gui/src/screens/browser.rs |
 | F-TRK-033 | Clique na linha vazia | feito | duplo clique na linha vazia cria o item (MIDI ou áudio) e o abre | lm-gui/src/pages/composition/edit.rs,lm-gui/src/pages/composition.rs |
-| F-TRK-034 | Menu do botão armar (instrumento) | parcial | o campo recordMode (overdub/substituir/camadas) existe no documento e a gravação o usa, mas não há menu no botão armar nem quantizar ao gravar na interface | lm-doc/src/schemas.rs,lm-session/src/midi/record.rs,lm-gui/src/pages/composition.rs |
+| F-TRK-034 | Menu do botão armar (instrumento) | feito | o botão armar abre o menu (botão direito): modo (sobrepor, substituir, camada) e quantizar ao gravar (grade, força, só inícios), gravados em transport.recordMode e recordQuantize | lm-doc/src/schemas.rs,lm-session/src/midi/record.rs,lm-gui/src/pages/composition.rs |
 
 ## F-CLP: Clipes e itens
 
@@ -234,7 +234,7 @@ a ação contam como parcial.
 | F-CLP-007 | Faca | feito | Shift com a faca corta as notas MIDI do clipe (arrange.split com cutNotes) | lm-gui/src/pages/composition/edit.rs |
 | F-CLP-008 | Menu comum | feito | exportar como áudio e MIDI, cor, tamanho automático (ajustar às notas) e "Ouvir o take N" (o item toca só aquela camada, sem comp) | lm-gui/src/pages/composition/edit.rs |
 | F-CLP-009 | Aparência | feito |  | lm-gui/src/pages/composition.rs |
-| F-CLP-010 | Área de transferência | parcial | a área de transferência é a da sessão (arrange.copy), não a do sistema: não cola em outro projeto ou instância como texto | lm-session/src/arrange.rs,lm-gui/src/pages/composition/edit.rs |
+| F-CLP-010 | Área de transferência | feito | copiar e cortar escrevem os itens como texto (`linuxmusic-items/1` e um JSON) na área do sistema; colar lê esse texto (arrange.paste com `text`), então cola em outro projeto ou instância | lm-session/src/arrange.rs,lm-gui/src/pages/composition/edit.rs |
 | F-CLP-011 | Desfazer | feito |  | lm-gui/src/pages/composition/edit.rs |
 | F-CLP-020 | Abrir no editor de notas | feito |  | lm-gui/src/pages/composition/edit.rs |
 | F-CLP-021 | Fantasma | feito |  | lm-gui/src/screens/piano_roll.rs,lm-gui/src/screens/automation.rs |
