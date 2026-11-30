@@ -936,14 +936,30 @@ impl CorePort for LocalPort {
     }
 
     fn prepare_preview(&mut self, entry: EntryId) -> Pending<Preview> {
-        let Some(known) = self.session.browser.known.get(&entry).cloned() else {
-            return Pending::Ready(Err(err("port.preview.not_audio")));
+        // An effect or an instrument of the plugin pages: by its id (these entries have no file)
+        let plugin_source = self.session.registry().entries().find_map(|d| {
+            let instrument = entry_id(BrowsePage::Instruments, d.id) == entry && d.kind == lm_plugin::PluginKind::Instrument;
+            let effect = entry_id(BrowsePage::Effects, d.id) == entry && d.kind == lm_plugin::PluginKind::Effect;
+            if instrument {
+                Some(crate::preview::Source::Instrument(d.id.to_owned()))
+            } else if effect {
+                Some(crate::preview::Source::Effect(d.id.to_owned(), None))
+            } else {
+                None
+            }
+        });
+        let known = self.session.browser.known.get(&entry).cloned();
+        let path = match (&plugin_source, known.as_ref().and_then(|k| k.path.clone())) {
+            (_, Some(p)) => p,
+            // the preview's resource is named by the entry, there being no file
+            (Some(_), None) => PathBuf::from(format!("plugin:{}", entry.0)),
+            (None, None) => return Pending::Ready(Err(err("port.preview.not_audio"))),
         };
-        let Some(path) = known.path.clone() else {
-            return Pending::Ready(Err(err("port.preview.not_audio")));
-        };
+        let page = known.map(|k| k.page);
         let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
-        let source = if known.page == BrowsePage::Presets && ext == "json" {
+        let source = if plugin_source.is_some() {
+            plugin_source
+        } else if page == Some(BrowsePage::Presets) && ext == "json" {
             Some(crate::preview::Source::Preset(path.clone()))
         } else if matches!(ext.as_str(), "sf2" | "sf3") {
             Some(crate::preview::Source::SoundFont(path.clone()))

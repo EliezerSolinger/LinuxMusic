@@ -364,7 +364,7 @@ impl Browser {
             self.toggle_folder(e.id, None, cx);
             return;
         }
-        if preview && matches!(e.kind, EntryKind::Audio | EntryKind::Preset) {
+        if preview && matches!(e.kind, EntryKind::Audio | EntryKind::Preset | EntryKind::Plugin) {
             self.start_preview(e.clone(), cx);
         }
         cx.notify();

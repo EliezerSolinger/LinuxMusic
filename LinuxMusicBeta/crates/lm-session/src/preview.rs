@@ -1,5 +1,5 @@
 //! The browser's previews of what is not audio (F-BRW-005): a preset, a SoundFont and a MIDI file are played by the
-//! plugin that opens them, rendered in a worker (an Operation of the port) into a sample the preview engine plays
+//! plugin that opens them, an effect (or a preset of one) processes a short built-in test signal, rendered in a worker (an Operation of the port) into a sample the preview engine plays
 //! like any other; its waveform comes from the same data. Nothing here touches the audio thread or the project.
 
 use std::collections::{HashMap, VecDeque};
@@ -22,8 +22,12 @@ const BLOCK: usize = 256;
 const KEY: u8 = 60;
 const HOLD_SECONDS: f64 = 1.5;
 const TAIL_SECONDS: f64 = 1.5;
-/// The longest part of a MIDI file that is played
-const MIDI_SECONDS: f64 = 20.0;
+/// The longest part of a MIDI file that is played: the whole of almost any file ("play to the end"); the render
+/// is an operation with cancel, so a long file only takes longer to prepare
+const MIDI_SECONDS: f64 = 120.0;
+/// The test signal an effect processes: plucks and noise hits for this long, then the effect's tail
+const DEMO_SECONDS: f64 = 4.0;
+const EFFECT_TAIL_SECONDS: f64 = 3.0;
 const PRESET_MAX: u64 = 4 << 20;
 
 /// What a preview plays
@@ -35,6 +39,26 @@ pub enum Source {
     SoundFont(PathBuf),
     /// A MIDI file, on this SoundFont (none: the first the browser finds, else the preset's default)
     Midi(PathBuf, Option<PathBuf>),
+    /// An effect of the registry on the test signal, with the state of a preset file when there is one
+    Effect(String, Option<PathBuf>),
+    /// An instrument of the registry with its default state: one note
+    Instrument(String),
+}
+
+/// The test signal of an effect preview, stereo: a plucked sine on three notes and a short noise hit on each beat
+/// (deterministic: the same samples for every block size)
+fn demo_signal(rate: u32, frame: u64) -> (f32, f32) {
+    let t = frame as f64 / f64::from(rate);
+    if t >= DEMO_SECONDS {
+        return (0.0, 0.0);
+    }
+    let beat = t % 0.5;
+    let note = [220.0, 330.0, 440.0][((t / 0.5) as usize) % 3];
+    let pluck = (std::f64::consts::TAU * note * t).sin() * (-beat * 6.0).exp() * 0.4;
+    // a hash of the frame number: noise without state
+    let h = (frame.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f64 / f64::from(1u32 << 24) * 2.0 - 1.0;
+    let hit = if beat < 0.05 { h * (1.0 - beat / 0.05) * 0.3 } else { 0.0 };
+    ((pluck + hit) as f32, (pluck * 0.8 - hit) as f32)
 }
 
 /// One thing to send to the processor, at a frame
@@ -170,10 +194,28 @@ fn prepare(
                 .ok_or_else(|| Error::new("plugin.preset.invalid"))?
                 .to_owned();
             let state = saved.get("state").cloned().ok_or_else(|| Error::new("plugin.preset.invalid"))?;
-            if registry.kind(&plugin) != Some(lm_plugin::PluginKind::Instrument) {
+            let events = match registry.kind(&plugin) {
+                Some(lm_plugin::PluginKind::Instrument) => one_note(rate),
+                Some(lm_plugin::PluginKind::Effect) => Vec::new(),
+                _ => return Err(Error::new("port.preview.unsupported")),
+            };
+            Ok((plugin, state, ResourceView::new(), events))
+        }
+        Source::Effect(plugin, file) => {
+            if registry.kind(plugin) != Some(lm_plugin::PluginKind::Effect) {
                 return Err(Error::new("port.preview.unsupported"));
             }
-            Ok((plugin, state, ResourceView::new(), one_note(rate)))
+            let state = match file {
+                Some(f) => prepare(registry, &Source::Preset(f.clone()), rate, None)?.1,
+                None => registry.defaults(plugin)?,
+            };
+            Ok((plugin.clone(), state, ResourceView::new(), Vec::new()))
+        }
+        Source::Instrument(plugin) => {
+            if registry.kind(plugin) != Some(lm_plugin::PluginKind::Instrument) {
+                return Err(Error::new("port.preview.unsupported"));
+            }
+            Ok((plugin.clone(), registry.defaults(plugin)?, ResourceView::new(), one_note(rate)))
         }
         Source::SoundFont(path) => {
             let (state, view) = soundfont_state(registry, path)?;
@@ -210,16 +252,22 @@ pub fn render(
     let (plugin, state, view, mut events) = prepare(registry, source, rate, first_soundfont)?;
     let spec = ProcessSpec { sample_rate: rate, max_block: BLOCK };
     let mut processor = registry.build(&plugin, &state, &BuildContext { spec, resources: &view, channels: 0, offline: true })?;
+    let effect = registry.kind(&plugin) == Some(lm_plugin::PluginKind::Effect);
+    let ins = if effect { 2 } else { 0 };
     let outputs: usize = registry
         .ports(&plugin, &state)
         .map_or(2, |p| p.outputs.iter().map(|o| o.channels as usize).sum::<usize>())
         .max(1);
     events.sort_by_key(|e| (e.frame, e.kind.rank()));
     let last = events.iter().map(|e| e.frame).max().unwrap_or(0);
-    let total = (last as f64 + TAIL_SECONDS * f64::from(rate)) as u64;
+    let total = if effect {
+        ((DEMO_SECONDS + EFFECT_TAIL_SECONDS) * f64::from(rate)) as u64
+    } else {
+        (last as f64 + TAIL_SECONDS * f64::from(rate)) as u64
+    };
     let mut left = Vec::with_capacity(total as usize);
     let mut right = Vec::with_capacity(total as usize);
-    let mut data = vec![0.0f32; outputs * BLOCK];
+    let mut data = vec![0.0f32; (ins + outputs) * BLOCK];
     let mut rng = Rng::new(1);
     let mut host = HostOutbox::default();
     let mut at = 0u64;
@@ -233,6 +281,13 @@ pub fn render(
             next += 1;
         }
         data.iter_mut().for_each(|x| *x = 0.0);
+        if effect {
+            for i in 0..frames {
+                let (l, r) = demo_signal(rate, at + i as u64);
+                data[i] = l;
+                data[BLOCK + i] = r;
+            }
+        }
         let transport = TransportInfo {
             sample_rate: rate,
             playing: true,
@@ -249,7 +304,7 @@ pub fn render(
                 &mut data,
                 BLOCK,
                 frames,
-                BlockShape { inputs: 0, outputs, sidechain: 0, in_place: false },
+                BlockShape { inputs: ins, outputs, sidechain: 0, in_place: false },
             );
             let mut cx = ProcessContext {
                 frames,
@@ -263,9 +318,10 @@ pub fn render(
             processor.process(&mut cx);
         }
         let _ = host.drain().count();
-        left.extend_from_slice(&data[..frames]);
+        let base = ins * BLOCK;
+        left.extend_from_slice(&data[base..base + frames]);
         // A mono instrument is spread to both sides
-        let second = if outputs > 1 { BLOCK } else { 0 };
+        let second = base + if outputs > 1 { BLOCK } else { 0 };
         right.extend_from_slice(&data[second..second + frames]);
         at += frames as u64;
     }
@@ -321,6 +377,13 @@ mod tests {
     #[test]
     fn the_part_played_is_limited() {
         assert!(midi_events(&smf(), 48_000, 0.1).iter().all(|e| e.frame <= 4_800));
+    }
+
+    #[test]
+    fn the_test_signal_is_deterministic_and_ends() {
+        assert_eq!(demo_signal(48_000, 1234), demo_signal(48_000, 1234));
+        assert_ne!(demo_signal(48_000, 100), (0.0, 0.0));
+        assert_eq!(demo_signal(48_000, (DEMO_SECONDS * 48_000.0) as u64 + 1), (0.0, 0.0));
     }
 
     #[test]

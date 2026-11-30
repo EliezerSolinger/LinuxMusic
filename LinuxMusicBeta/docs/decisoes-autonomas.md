@@ -2368,6 +2368,13 @@ derruba ou trava o processo principal nem a thread de áudio.
   trocava o instrumento e o arquivo nunca era carregado. `.ds` saiu da tabela (o Sampler não o abre: os kits são os
   `drumsynth` convertidos). `.scl`/`.kbm` são reconhecidos e vão à afinação da faixa ativa. Shift+Enter e "Nova faixa"
   criam a faixa do instrumento e carregam nela.
+- **Prévia de efeito e "até o fim".** Um efeito (ou um preset de efeito) processa um sinal de teste fixo (notas
+  dedilhadas e estalos de ruído por 4 s, determinístico) mais 3 s de cauda; os instrumentos das páginas de plugins tocam
+  uma nota com o estado padrão. Em vez de um botão "até o fim", a prévia de MIDI toca o arquivo inteiro até 2 minutos
+  (antes eram 20 s): é uma operação com cancelar e estado de carregando, e quase nenhum arquivo passa disso.
+- **Notas do projeto no limite do núcleo.** `notes` acima de `NOTES_MAX` (64 KiB) é recusado por uma regra do
+  documento (`doc.notes.too_long`, a edição inteira volta) e, num arquivo que já chega assim, é cortado numa
+  fronteira de caractere ao abrir, com o aviso `doc.load.notes_cut`.
 
 ## Paridade 1.0 (27/11): instrumentos e efeitos
 
