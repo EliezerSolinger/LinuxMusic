@@ -36,6 +36,8 @@ use crate::activity::OpList;
 const SLOW_STATUS: u64 = 3_000_000_000;
 /// A file this recent may belong to an import or a take not yet in the tree: never cleaned
 const RECENT_SECONDS: u64 = 60;
+/// The name of the template that "Save as the default template" writes: the New dialog starts on it
+pub const DEFAULT_TEMPLATE: &str = "Default";
 /// The largest preset file read
 const PRESET_MAX: u64 = 16 << 20;
 
@@ -68,7 +70,7 @@ pub(crate) static ACTIONS: &[ActionSpec] = &[
     ActionSpec {
         id: "project.save_template",
         label: "action.project.save_template",
-        run: |s, _| s.save_template(),
+        run: |s, p| s.save_template(p.get("default").and_then(Value::as_bool).unwrap_or(false)),
         enabled: always,
     },
     ActionSpec {
@@ -534,7 +536,12 @@ fn reveal(path: &Path) -> Result<()> {
     let mut command;
     if cfg!(target_os = "macos") {
         command = std::process::Command::new("open");
-        command.arg("-R").arg(path);
+        // a folder opens; a file is shown in its folder
+        if path.is_dir() {
+            command.arg(path);
+        } else {
+            command.arg("-R").arg(path);
+        }
     } else {
         command = std::process::Command::new("xdg-open");
         command.arg(if path.is_dir() { path } else { path.parent().unwrap_or(path) });
@@ -667,7 +674,11 @@ impl Session {
             .collect();
         found.sort();
         Value::list(found.into_iter().map(|(name, path)| {
-            Value::object([("name", Value::text(name)), ("folder", Value::text(path.display().to_string()))])
+            Value::object([
+                ("default", Value::bool(name == DEFAULT_TEMPLATE)),
+                ("name", Value::text(name)),
+                ("folder", Value::text(path.display().to_string())),
+            ])
         }))
     }
 
@@ -797,13 +808,14 @@ impl Session {
         self.save_as(parent.join(next))
     }
 
-    /// `project.save_template`: the project (as it is now) and the files it cites, as a template for new projects
-    pub(crate) fn save_template(&mut self) -> Result<()> {
+    /// `project.save_template`: the project (as it is now) and the files it cites, as a template for new projects;
+    /// `default`: the template named [`DEFAULT_TEMPLATE`], which the New dialog offers first (F-PRJ-002)
+    pub(crate) fn save_template(&mut self, default: bool) -> Result<()> {
         if self.project.untitled {
             return Err(Error::new("session.project.untitled"));
         }
         let dir = self.templates_dir().ok_or_else(|| Error::new("session.template.no_folder"))?;
-        let name = file_part(&self.project.folder.name());
+        let name = if default { DEFAULT_TEMPLATE.to_owned() } else { file_part(&self.project.folder.name()) };
         let tree = self.document.saved();
         let files = self.cited_files();
         let faults = self.faults.clone();

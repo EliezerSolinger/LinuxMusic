@@ -127,6 +127,8 @@ pub fn file_type(path: &Path) -> Option<FileType> {
         "mid" | "midi" | "rmi" => t(EntryKind::Midi, "midi", false),
         "sf2" | "sf3" => t(EntryKind::Other, "soundfont", true),
         "sfz" => t(EntryKind::Other, "sfz", true),
+        "scl" => t(EntryKind::Other, "scale", true),
+        "kbm" => t(EntryKind::Other, "keymap", true),
         "pat" => t(EntryKind::Other, "patch", true),
         "gig" => t(EntryKind::Other, "gig", true),
         "nam" => t(EntryKind::Other, "nam", true),
@@ -142,20 +144,29 @@ pub fn file_type(path: &Path) -> Option<FileType> {
 
 // ---- the instrument a file goes to (item 3 of 26/11: one Sampler plugin) ----
 
-/// The plugin that opens a type of file: "send to the instrument" for these loads the file there. The one table
-pub const OPENED_BY: &[(&str, &str)] = &[
-    ("soundfont", "sampler"),
-    ("gig", "sampler"),
-    ("patch", "sampler"),
-    ("sfz", "sampler"),
-    ("audio", "sampler"),
-    ("drumsynth", "sampler"),
-    ("nam", "ampandir"),
+/// What opens a type of file, the one table: (`info.type`, the plugin, the source `format` it sets there, the resource
+/// `field` the file is loaded into). "Send to the instrument" loads the file there; an empty `format` leaves the
+/// plugin's choice of source alone
+pub const LOADS: &[(&str, &str, &str, &str)] = &[
+    ("soundfont", "sampler", "sf2", "soundfont"),
+    ("gig", "sampler", "gig", "gig"),
+    ("patch", "sampler", "pat", "patch"),
+    ("sfz", "sampler", "sfz", "sfz"),
+    ("audio", "sampler", "audio", "sample"),
+    ("nam", "ampandir", "", "nam"),
 ];
 
 /// The plugin id that opens files of this type (`info.type`)
 pub fn opened_by(file_type: &str) -> Option<&'static str> {
-    OPENED_BY.iter().find(|(t, _)| *t == file_type).map(|(_, p)| *p)
+    LOADS.iter().find(|l| l.0 == file_type).map(|l| l.1)
+}
+
+/// `info` with what the browser needs to send a file of `ty` to its plugin: `opened_by`, the source `format` and the
+/// `field` (the GUI never carries the table)
+pub fn with_opener(info: Value, ty: &str) -> Value {
+    let Some(&(_, plugin, format, field)) = LOADS.iter().find(|l| l.0 == ty) else { return info };
+    let info = info.with("opened_by", Value::text(plugin)).with("field", Value::text(field));
+    if format.is_empty() { info } else { info.with("format", Value::text(format)) }
 }
 
 // ---- plugin categories (F-BRW-009/010, F-FX-036) ----
@@ -313,6 +324,21 @@ mod tests {
         assert_eq!(opened_by("soundfont"), Some("sampler"));
         assert_eq!(opened_by("gig"), Some("sampler"));
         assert_eq!(opened_by("midi"), None);
+    }
+
+    #[test]
+    fn tuning_files_are_recognised_and_a_bank_says_where_it_loads() {
+        let t = |p: &str| file_type(Path::new(p)).map(|f| (f.kind, f.name, f.sample));
+        assert_eq!(t("/x/a.SCL"), Some((EntryKind::Other, "scale", true)));
+        assert_eq!(t("/x/a.kbm"), Some((EntryKind::Other, "keymap", true)));
+        let info = with_opener(Value::empty_object(), "soundfont");
+        assert_eq!(info.get("opened_by").and_then(Value::as_text), Some("sampler"));
+        assert_eq!(info.get("format").and_then(Value::as_text), Some("sf2"));
+        assert_eq!(info.get("field").and_then(Value::as_text), Some("soundfont"));
+        let nam = with_opener(Value::empty_object(), "nam");
+        assert!(nam.get("format").is_none(), "the amp has no source format");
+        assert_eq!(nam.get("field").and_then(Value::as_text), Some("nam"));
+        assert!(with_opener(Value::empty_object(), "midi").get("opened_by").is_none());
     }
 
     #[test]

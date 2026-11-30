@@ -22,7 +22,7 @@ use lm_port::{BrowseEntry, BrowsePage, EditOp, EntryId, EntryKind, Pending, Ref,
 use super::ScreenCx;
 use super::instrument::{apply_ops, cancel_target, run_action};
 use crate::actions::{
-    BrowserCloseFolder, BrowserDown, BrowserFind, BrowserOpenFolder, BrowserRefresh, BrowserSend, BrowserUp,
+    BrowserCloseFolder, BrowserDown, BrowserFind, BrowserOpenFolder, BrowserRefresh, BrowserSend, BrowserSendNew, BrowserUp,
 };
 use crate::model;
 use crate::ui::{THEME, c, loading_component, tr, trf};
@@ -82,9 +82,27 @@ fn page_title(p: BrowsePage) -> &'static str {
 
 /// The legacy's file icons by kind (FileBrowser's): an open or closed folder, a sample, a MIDI file, a preset, a
 /// project, a plugin
+/// What a file loads into, from the core's table (`info.opened_by`, `info.format`, `info.field`)
+struct Opener {
+    plugin: Arc<str>,
+    format: Option<String>,
+    field: String,
+    path: String,
+}
+
+fn opener(e: &BrowseEntry) -> Option<Opener> {
+    let text = |k: &str| e.info.get(k).and_then(Value::as_text);
+    Some(Opener {
+        plugin: e.info.get("opened_by").and_then(Value::as_shared_text)?.clone(),
+        format: text("format").map(str::to_owned),
+        field: text("field")?.to_owned(),
+        path: text("path")?.to_owned(),
+    })
+}
+
 fn kind_icon_of(k: EntryKind, open: bool, ty: Option<&str>) -> &'static str {
     match (k, ty) {
-        (EntryKind::Other, Some("soundfont" | "sfz" | "gig" | "patch")) => return "soundfont_file",
+        (EntryKind::Other, Some("soundfont" | "sfz" | "gig" | "patch" | "scale" | "keymap")) => return "soundfont_file",
         (EntryKind::Other, Some("drumsynth" | "voc" | "nam")) => return "sample_file",
         _ => {}
     }
@@ -489,17 +507,123 @@ impl Browser {
                     super::files::import_paths(&core, &[std::path::PathBuf::from(path)], tick, cx);
                 }
             }
-            // a bank: the instrument that opens it (the one table of the core, `info.opened_by`) on the active track
+            // a tuning file goes to the active track; a bank or a sample is loaded in the instrument that opens it
             EntryKind::Other => {
-                let Some(id) = e.info.get("opened_by").and_then(Value::as_shared_text).cloned() else { return };
-                if plugins.iter().any(|x| x.id == id && x.instrument)
-                    && let Some((track, _)) = self.active_track(cx)
-                {
-                    let node = Value::object([("plugin", Value::text(id)), ("state", Value::empty_object())]);
-                    apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx);
+                let Some(path) = e.info.get("path").and_then(Value::as_text).map(str::to_owned) else { return };
+                let Some((track, current)) = self.active_track(cx) else { return };
+                match e.info.get("type").and_then(Value::as_text) {
+                    Some(kind @ ("scale" | "keymap")) => {
+                        let action = if kind == "scale" { "tuning.set_scale" } else { "tuning.set_keymap" };
+                        let params =
+                            Value::object([("track", Value::text(track.to_string())), ("path", Value::text(path))]);
+                        run_action(&core, action, params, cx);
+                    }
+                    _ => {
+                        let Some(o) = opener(e) else { return };
+                        if plugins.iter().any(|x| x.id == o.plugin && x.instrument) {
+                            self.load_bank(track, current, &o, cx);
+                        }
+                    }
                 }
             }
             EntryKind::Folder => {}
+        }
+    }
+
+    /// A bank, an SFZ, a patch or a sample into the instrument of `track`: that plugin (swapped in when the track plays
+    /// another), the source it needs, and the file in its field (`plugin.load_into_field`: one undo step)
+    fn load_bank(&mut self, track: lm_port::NodeId, current: Option<Instrument>, o: &Opener, cx: &mut Context<Self>) {
+        let core = self.scx.core.clone();
+        let same = current.is_some_and(|(_, p)| p == o.plugin);
+        let state = match &o.format {
+            Some(f) => Value::object([("format", Value::text(f.as_str()))]),
+            None => Value::empty_object(),
+        };
+        let ok = if !same {
+            let node = Value::object([("plugin", Value::text(o.plugin.clone())), ("state", state)]);
+            apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx)
+        } else if let Some(f) = &o.format {
+            let op = EditOp::set(track, &["instrument", "state", "format"], Value::text(f.as_str()));
+            apply_ops(&core, "Choose the source", vec![op], cx)
+        } else {
+            true
+        };
+        if ok {
+            let params = Value::object([
+                ("node", Value::text(track.to_string())),
+                ("field", Value::text(o.field.as_str())),
+                ("path", Value::text(o.path.as_str())),
+            ]);
+            run_action(&core, "plugin.load_into_field", params, cx);
+        }
+    }
+
+    /// A new instrument track with `plugin`, made active; `None` when the core did not make it at once
+    fn new_track(&mut self, name: &str, plugin: &str, cx: &mut Context<Self>) -> Option<lm_port::NodeId> {
+        let core = self.scx.core.clone();
+        let index = model::tracks(core.read(cx).port().root()).len();
+        let node = Value::object([
+            ("name", Value::text(name)),
+            ("instrument", Value::object([("plugin", Value::text(plugin))])),
+        ]);
+        let op = EditOp::Insert { temp: 1, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index, node };
+        if !apply_ops(&core, "Add instrument track", vec![op], cx) {
+            return None;
+        }
+        let id = model::tracks(core.read(cx).port().root()).get(index).map(|t| t.id)?;
+        cx.set_global(ActiveTrack(id));
+        Some(id)
+    }
+
+    /// Shift+Enter and "New track" (F-BRW-006, F-BRW-008): the entry on a new instrument track of its own. A sample or
+    /// a MIDI file already becomes a track at the playhead
+    fn send_new(&mut self, e: &BrowseEntry, cx: &mut Context<Self>) {
+        let plugins = self.scx.core.read(cx).port().plugins();
+        let plugin = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
+        match e.kind {
+            EntryKind::Plugin => {
+                if let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id && x.instrument)) {
+                    self.new_track(&e.name, &p.id, cx);
+                }
+            }
+            EntryKind::Preset => {
+                if let Some(plugin) = plugin
+                    && plugins.iter().any(|x| x.id == plugin && x.instrument)
+                    && self.new_track(&e.name, &plugin, cx).is_some()
+                {
+                    self.send(e, cx);
+                }
+            }
+            EntryKind::Other => {
+                if let Some(o) = opener(e)
+                    && plugins.iter().any(|x| x.id == o.plugin && x.instrument)
+                    && let Some(track) = self.new_track(&e.name, &o.plugin, cx)
+                {
+                    self.load_bank(track, Some((track, o.plugin.clone())), &o, cx);
+                }
+            }
+            _ => self.send(e, cx),
+        }
+    }
+
+    /// A sample in a plugin that plays one (a Sampler, SlicerT) on a new track (F-BRW-008)
+    fn sample_in(
+        &mut self,
+        e: &BrowseEntry,
+        plugin: &'static str,
+        format: Option<&str>,
+        field: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(path) = e.info.get("path").and_then(Value::as_text) else { return };
+        let o = Opener {
+            plugin: Arc::from(plugin),
+            format: format.map(str::to_owned),
+            field: field.to_owned(),
+            path: path.to_owned(),
+        };
+        if let Some(track) = self.new_track(&e.name, plugin, cx) {
+            self.load_bank(track, Some((track, o.plugin.clone())), &o, cx);
         }
     }
 
@@ -682,21 +806,61 @@ impl Browser {
         let (e, at) = self.menu.clone()?;
         let mut items: Vec<(SharedString, bool, RowAction)> = Vec::new();
         let is_plugin = e.kind == EntryKind::Plugin;
-        let send_label = match e.kind {
-            EntryKind::Plugin if e.info.get("blocked").and_then(Value::as_bool) == Some(true) => None,
-            EntryKind::Plugin => Some(tr("Send to the active track or channel")),
-            EntryKind::Preset => Some(tr("Load on its plugin")),
-            EntryKind::Project => Some(tr("Open")),
-            _ => None,
-        };
-        if let Some(l) = send_label {
-            let x = e.clone();
-            items.push((l.into(), true, std::rc::Rc::new(move |b, cx| b.send(&x, cx))));
+        let plugins = self.scx.core.read(cx).port().plugins();
+        let plugin_id = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
+        let instrument = plugin_id.as_ref().is_some_and(|id| plugins.iter().any(|p| &p.id == id && p.instrument));
+        let blocked = e.info.get("blocked").and_then(Value::as_bool) == Some(true);
+        let ty = e.info.get("type").and_then(Value::as_text).map(str::to_owned);
+        let loads = opener(&e).is_some_and(|o| plugins.iter().any(|p| p.id == o.plugin && p.instrument));
+        let mut add = |label: &'static str, run: RowAction| items.push((tr(label).into(), true, run));
+        let x = e.clone();
+        match e.kind {
+            EntryKind::Plugin if blocked => {}
+            EntryKind::Plugin => {
+                add("Send to the active track or channel", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
+                if instrument {
+                    let x = e.clone();
+                    add("New track", std::rc::Rc::new(move |b, cx| b.send_new(&x, cx)));
+                }
+            }
+            EntryKind::Preset => {
+                add("Load on its plugin", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
+                if instrument {
+                    let x = e.clone();
+                    add("New track", std::rc::Rc::new(move |b, cx| b.send_new(&x, cx)));
+                }
+            }
+            EntryKind::Project => add("Open", std::rc::Rc::new(move |b, cx| b.send(&x, cx))),
+            EntryKind::Midi => add("Import as a new track", std::rc::Rc::new(move |b, cx| b.send(&x, cx))),
+            EntryKind::Audio => {
+                add("New audio track", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
+                let x = e.clone();
+                add(
+                    "New Sampler track",
+                    std::rc::Rc::new(move |b, cx| b.sample_in(&x, "sampler", Some("audio"), "sample", cx)),
+                );
+                let x = e.clone();
+                add("New SlicerT track", std::rc::Rc::new(move |b, cx| b.sample_in(&x, "slicert", None, "sample", cx)));
+            }
+            EntryKind::Other if matches!(ty.as_deref(), Some("scale" | "keymap")) => {
+                add("Use as the active track's tuning", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
+            }
+            EntryKind::Other if loads => {
+                add("Load in the active instrument", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
+                let x = e.clone();
+                add("New track", std::rc::Rc::new(move |b, cx| b.send_new(&x, cx)));
+            }
+            _ => {}
         }
         if !is_plugin {
             let x = e.clone();
+            let label = if e.kind == EntryKind::Folder {
+                "Open the folder in the file manager"
+            } else {
+                "Show in the file manager"
+            };
             items.push((
-                tr("Show in the file manager").into(),
+                tr(label).into(),
                 true,
                 std::rc::Rc::new(move |b, cx| {
                     let core = b.scx.core.clone();
@@ -916,6 +1080,11 @@ impl Render for Browser {
             .on_action(cx.listener(|b, _: &BrowserSend, _, cx| {
                 if let Some(e) = b.selected(cx) {
                     b.send(&e, cx);
+                }
+            }))
+            .on_action(cx.listener(|b, _: &BrowserSendNew, _, cx| {
+                if let Some(e) = b.selected(cx) {
+                    b.send_new(&e, cx);
                 }
             }))
             .on_action(cx.listener(|b, _: &BrowserOpenFolder, _, cx| {

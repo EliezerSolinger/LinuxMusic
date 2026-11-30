@@ -2359,7 +2359,15 @@ derruba ou trava o processo principal nem a thread de áudio.
   `backup.kept` e `backup.onSave` já existiam na tela e ninguém as lia). O número cresce, em vez de usar a data: a ordem
   é a idade e não há relógio de parede. Se a cópia falha (disco cheio), o salvar segue e um aviso diz o que faltou: a
   cópia é conforto, o arquivo novo é o que importa.
-
+- **Exportar a amostra de um clipe.** `clip.export_sample` escreve o que o item de áudio toca (primeira faixa do item, a
+  partir do deslocamento, do tamanho que o mapa de andamento dá ao item) como FLAC de 24 bits, numa operação que cancela.
+  Não aplica ganho, fades nem comp: quem quer o resultado soado exporta a faixa ou o clipe pela tela de Exportar.
+- **Navegador: uma tabela diz onde cada arquivo carrega.** `browser::LOADS` (tipo, plugin, fonte, campo) é a única
+  fonte; o núcleo põe `opened_by`, `format` e `field` no `info` da entrada (árvore e índice), e a GUI só lê. Enter num
+  banco troca o instrumento (se for outro), escolhe a fonte e carrega o arquivo com `plugin.load_into_field`; antes só
+  trocava o instrumento e o arquivo nunca era carregado. `.ds` saiu da tabela (o Sampler não o abre: os kits são os
+  `drumsynth` convertidos). `.scl`/`.kbm` são reconhecidos e vão à afinação da faixa ativa. Shift+Enter e "Nova faixa"
+  criam a faixa do instrumento e carregam nela.
 
 ## Paridade 1.0 (27/11): instrumentos e efeitos
 

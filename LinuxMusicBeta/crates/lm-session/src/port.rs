@@ -126,7 +126,7 @@ fn list_folder(
                 info: {
                     let info = Value::object([("path", Value::text(text)), ("bytes", Value::int(size as i64))]);
                     match file_type {
-                        Some(t) => info.with("type", Value::text(t.name)),
+                        Some(t) => crate::browser::with_opener(info.with("type", Value::text(t.name)), t.name),
                         None => info,
                     }
                 },

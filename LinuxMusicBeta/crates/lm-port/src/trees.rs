@@ -10,7 +10,7 @@
 //!                     migratedFrom: null | int,                                       (H11: the .bak kept)
 //!                     unused: { files: int, mb: real } }                              (H4: files no root cites)
 //! recent:           [ { name: text, folder: text, opened: text } ]                    (most recent first)
-//! templates:        [ { name: text, folder: text, factory: bool } ]
+//! templates:        [ { name: text, folder: text, factory: bool, default: bool } ]
 //! interruptedTakes: [ { track: text, input: text, bar: int, file: text, seconds: real } ]   (U5)
 //! safeMode:         bool                                                              (U21)
 //! safeModePlugins:  [ { node: text (NodeId), plugin: text, reason: text } ]           (U21)

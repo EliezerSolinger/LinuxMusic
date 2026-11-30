@@ -43,6 +43,7 @@ actions!(
         // the shell's menus (P3)
         SaveVersion,
         SaveTemplate,
+        SaveDefaultTemplate,
         ShowPianoRoll,
         ShowAutomation,
         ShowSteps,
@@ -200,7 +201,7 @@ actions!(
 
 actions!(
     browser,
-    [BrowserUp, BrowserDown, BrowserSend, BrowserOpenFolder, BrowserCloseFolder, BrowserRefresh, BrowserFind]
+    [BrowserUp, BrowserDown, BrowserSend, BrowserSendNew, BrowserOpenFolder, BrowserCloseFolder, BrowserRefresh, BrowserFind]
 );
 
 /// One entry of the registry
@@ -256,6 +257,7 @@ pub const REGISTRY: &[ActionDef] = &[
     a("view.notices", "lm::OpenNotices", "Notices and activities", "View", &[], None),
     a("file.save_version", "lm::SaveVersion", "Save as a new version", "Project", &["secondary-alt-s"], None),
     a("file.save_template", "lm::SaveTemplate", "Save as a template", "Project", &[], None),
+    a("file.save_default_template", "lm::SaveDefaultTemplate", "Save as the default template", "Project", &[], None),
     a("view.piano_roll", "lm::ShowPianoRoll", "Piano Roll", "View", &["secondary-4"], None),
     a("view.automation", "lm::ShowAutomation", "Automation", "View", &["secondary-5"], None),
     a("view.steps", "lm::ShowSteps", "Step editor", "View", &["secondary-6"], None),
@@ -617,6 +619,14 @@ pub const REGISTRY: &[ActionDef] = &[
         "Send to the active track or channel",
         "Browser",
         &["enter"],
+        Some("Browser"),
+    ),
+    a(
+        "browser.send_new",
+        "browser::BrowserSendNew",
+        "Send to a new track",
+        "Browser",
+        &["shift-enter"],
         Some("Browser"),
     ),
     a("browser.open_folder", "browser::BrowserOpenFolder", "Open the folder", "Browser", &["right"], Some("Browser")),

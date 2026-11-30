@@ -11,6 +11,9 @@
     "browser.send": [
       "enter"
     ],
+    "browser.send_new": [
+      "shift-enter"
+    ],
     "browser.open_folder": [
       "right"
     ],

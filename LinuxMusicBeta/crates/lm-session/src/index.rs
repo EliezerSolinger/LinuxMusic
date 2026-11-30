@@ -81,7 +81,9 @@ fn name_of(path: &Path) -> String {
 
 fn group_of(ty: &str) -> Option<&'static str> {
     match ty {
-        "audio" | "soundfont" | "sfz" | "patch" | "gig" | "nam" | "drumsynth" | "voc" => Some("sample"),
+        "audio" | "soundfont" | "sfz" | "patch" | "gig" | "nam" | "drumsynth" | "voc" | "scale" | "keymap" => {
+            Some("sample")
+        }
         "midi" => Some("midi"),
         "preset" => Some("preset"),
         "project" => Some("project"),
@@ -482,9 +484,7 @@ fn entry_of(item: &Item, favorite: bool, tags: &[String]) -> BrowseEntry {
     if !item.plugin.is_empty() {
         info = info.with("plugin", Value::text(item.plugin.as_str()));
     }
-    if let Some(p) = crate::browser::opened_by(&item.ty) {
-        info = info.with("opened_by", Value::text(p));
-    }
+    info = crate::browser::with_opener(info, &item.ty);
     BrowseEntry {
         id: entry_id(page, &item.path),
         parent: None,

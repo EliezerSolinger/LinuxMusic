@@ -50,7 +50,8 @@ impl NewProject {
         ];
         // the template asked for by the menu (an index of `status().templates`, shifted by the Empty choice)
         let wanted = cx.try_global::<TemplateArg>().and_then(|t| t.0.clone());
-        if wanted.is_some() {
+        let asked = wanted.is_some();
+        if asked {
             cx.set_global(TemplateArg(None));
         }
         let template = wanted
@@ -59,6 +60,16 @@ impl NewProject {
                 list.iter().position(|t| t.get("folder").and_then(Value::as_text) == Some(w.as_str())).map(|i| i + 1)
             })
             .unwrap_or(0);
+        // without a template asked for, the default one when there is one (F-PRJ-002)
+        let template = if asked {
+            template
+        } else {
+            let list = scx.core.read(cx).port().status().get("templates").map(|l| l.items().cloned().collect::<Vec<_>>());
+            let default = list.unwrap_or_default().iter().position(|t| {
+                t.get("default").and_then(Value::as_bool) == Some(true)
+            });
+            default.map_or(template, |i| i + 1)
+        };
         NewProject { scx, name, place, rate, template, _subs: subs }
     }
 

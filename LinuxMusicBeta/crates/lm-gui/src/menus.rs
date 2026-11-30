@@ -75,6 +75,7 @@ pub const MENUS: &[MenuDef] = &[
             Action("file.save_as"),
             Action("file.save_version"),
             Action("file.save_template"),
+            Action("file.save_default_template"),
             Separator,
             Action("file.import"),
             Action("file.export"),

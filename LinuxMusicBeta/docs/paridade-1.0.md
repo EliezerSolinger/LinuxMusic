@@ -475,7 +475,7 @@ a ação contam como parcial.
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
 | F-PRJ-001 | Novo projeto | feito |  | lm-gui/src/screens/new_project.rs,lm-session/src/actions.rs |
-| F-PRJ-002 | Modelos | parcial | só os modelos do usuário (pasta templates); sem modelos de fábrica (P-09, conversor à parte) e sem "salvar como modelo padrão" | lm-session/src/core_actions.rs,lm-gui/src/screens/new_project.rs |
+| F-PRJ-002 | Modelos | feito | modelos do usuário (pasta templates) e "Salvar como modelo padrão" (`project.save_template {default}`, modelo "Default", que a tela de Novo projeto oferece primeiro); modelos de fábrica ficam com o conteúdo de fábrica (F-BRW-012, P-09) | lm-session/src/core_actions.rs,lm-gui/src/screens/new_project.rs |
 | F-PRJ-003 | Abrir projeto | feito |  | lm-gui/src/screens/project.rs,lm-session/src/session.rs |
 | F-PRJ-005 | Recusar projeto perigoso | feito |  | lm-session/src/session.rs,lm-gui/src/screens/settings.rs |
 | F-PRJ-006 | Guardar o que não entende | feito |  | lm-doc/src/document.rs,lm-doc/src/edit.rs |
@@ -521,12 +521,12 @@ a ação contam como parcial.
 |---|---|---|---|---|
 | F-BRW-001 | Páginas do navegador | feito |  | lm-port/src/browse.rs,lm-session/src/port.rs,lm-gui/src/screens/browser.rs |
 | F-BRW-002 | Pastas do usuário e de fábrica juntas | feito | pastas de fábrica (`LINUXMUSIC_FACTORY`, `factory` ao lado do programa, `../share/linuxmusic/factory`) juntam-se às do usuário pelo nome (amostras, projetos, presets); `tools/factory.sh` empacota | lm-session/src/port.rs,lm-session/src/browser.rs |
-| F-BRW-003 | Tipos reconhecidos | feito | `browser::file_type`: áudio, MIDI, sf2/sf3, sfz, pat, gig, nam, ds, voc, lv2, vst3, clap; `info.type`; a tabela `OPENED_BY` liga o tipo ao plugin (sampler) | lm-session/src/browser.rs |
+| F-BRW-003 | Tipos reconhecidos | feito | `browser::file_type`: áudio, MIDI, sf2/sf3, sfz, pat, gig, nam, scl, kbm, ds, voc, lv2, vst3, clap, presets JSON (pastas de presets); `info.type`; a tabela `LOADS` liga tipo, plugin, fonte e campo | lm-session/src/browser.rs |
 | F-BRW-004 | Busca | feito | índice em segundo plano (Operation, incremental por mtime, em `browser-index.json` na pasta de dados) e busca instantânea: palavras, frases entre aspas, `type:`, `tag:`/`#`, `is:fav`; vista Índice com filtros no navegador. Falta: barra de progresso da indexação, ação para editar etiquetas do usuário | lm-session/src/index.rs,lm-gui/src/screens/browser.rs |
 | F-BRW-005 | Prévia | parcial | áudio, SoundFont, preset (instrumento) e MIDI (num SoundFont) renderizados num worker e tocados pelo motor de prévia; o MIDI usa `defaultSoundFont` ou o primeiro do índice; prévia de efeito e "até o fim" faltam | lm-session/src/preview.rs,lm-session/src/port.rs |
-| F-BRW-006 | Enter e duplo clique | parcial | Enter envia plugin, preset, projeto, amostra/MIDI (faixa nova no cursor) e banco (instrumento que o abre); o Sampler ainda não existe, então o arquivo não é carregado nele; sem Shift+Enter | lm-gui/src/screens/browser.rs |
+| F-BRW-006 | Enter e duplo clique | feito | Enter e duplo clique: plugin, preset, projeto, amostra/MIDI (faixa nova no cursor), banco/SFZ/patch/GIG (o Sampler, com a fonte certa, e o arquivo por `plugin.load_into_field`), .nam (Amp & IR), .scl/.kbm (afinação da faixa ativa); Shift+Enter (`browser.send_new`) usa uma faixa nova | lm-gui/src/screens/browser.rs |
 | F-BRW-007 | Arrastar do navegador | feito | soltar no arranjo ou numa faixa: áudio (item), MIDI (importa), preset (carrega na faixa), instrumento (troca) | lm-gui/src/screens/browser_drop.rs,lm-gui/src/pages/composition.rs |
-| F-BRW-008 | Menu do arquivo | parcial | tem caminho, mostrar no gerenciador, favoritar e enviar à faixa ativa; faltam faixa de instrumento/sampler/amostra/SlicerT novos e abrir pasta no gerenciador | lm-gui/src/screens/browser.rs,lm-session/src/core_actions.rs |
+| F-BRW-008 | Menu do arquivo | feito | menu por tipo: enviar à faixa ativa, nova faixa (instrumento, preset, banco), nova faixa de áudio, de Sampler e de SlicerT para uma amostra, importar MIDI, mostrar no gerenciador e abrir a pasta | lm-gui/src/screens/browser.rs,lm-session/src/core_actions.rs |
 | F-BRW-009 | Instrumentos | parcial | árvore por categoria (sintetizadores, chip, samplers, terceiros); sem subplugins nem descrição na dica | lm-session/src/port.rs,lm-session/src/browser.rs |
 | F-BRW-010 | Efeitos | feito | categorias de efeito (dinâmica, filtros, distorção, tempo, estéreo, afinação, terceiros) | lm-session/src/port.rs |
 | F-BRW-011 | Miniaturas de onda | feito | a prévia mostra a onda (serviço de picos) na linha de baixo | lm-gui/src/screens/browser.rs |

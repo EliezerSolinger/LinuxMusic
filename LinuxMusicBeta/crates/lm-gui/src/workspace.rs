@@ -886,6 +886,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &Quit, window, cx| ws.request(Pending::Quit, window, cx)))
             .on_action(cx.listener(|ws, _: &SaveVersion, _, cx| ws.run("project.save_version", Value::NULL, cx)))
             .on_action(cx.listener(|ws, _: &SaveTemplate, _, cx| ws.run("project.save_template", Value::NULL, cx)))
+            .on_action(cx.listener(|ws, _: &SaveDefaultTemplate, _, cx| {
+                ws.run("project.save_template", Value::object([("default", Value::bool(true))]), cx)
+            }))
             .on_action(cx.listener(|ws, _: &ShowPianoRoll, window, cx| ws.toggle_screen(Screen::PianoRoll, window, cx)))
             .on_action(
                 cx.listener(|ws, _: &ShowAutomation, window, cx| ws.toggle_screen(Screen::Automation, window, cx)),

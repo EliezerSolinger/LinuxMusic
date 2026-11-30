@@ -558,3 +558,15 @@ Range mode = Trecho
 session.crash_report = O programa fechou de forma inesperada da última vez; o relatório está em {path}
 Type the tempo = Digitar o andamento
 New from template = Novo a partir de modelo
+
+# Browser: send to a new track
+New track = Nova faixa
+Import as a new track = Importar como faixa nova
+New audio track = Nova faixa de áudio
+New Sampler track = Nova faixa de Sampler
+New SlicerT track = Nova faixa de SlicerT
+Load in the active instrument = Carregar no instrumento ativo
+Use as the active track's tuning = Usar como afinação da faixa ativa
+Open the folder in the file manager = Abrir a pasta no gerenciador de arquivos
+Send to a new track = Enviar para uma faixa nova
+Save as the default template = Salvar como modelo padrão
