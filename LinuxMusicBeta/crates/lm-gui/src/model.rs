@@ -95,6 +95,8 @@ pub struct ItemView {
     pub start: i64,
     pub length: i64,
     pub mute: bool,
+    /// The length follows the notes (F-CLP-025)
+    pub auto_length: bool,
     pub fade_in: i64,
     pub fade_out: i64,
     /// The fades' tension, -1..1 (0: straight)
@@ -192,6 +194,7 @@ fn item_view(v: &Value) -> Option<ItemView> {
         start: int(v, "start", 0),
         length: int(v, "length", 3840),
         mute: flag(v, "mute"),
+        auto_length: flag(v, "autoLength"),
         fade_in: int(v, "fadeIn", 0),
         fade_out: int(v, "fadeOut", 0),
         fade_in_curve: real(v, "fadeInCurve", 0.0).clamp(-1.0, 1.0),

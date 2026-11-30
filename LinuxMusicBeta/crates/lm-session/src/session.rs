@@ -1125,6 +1125,7 @@ impl Session {
             self.midi_diff(&diff);
             self.osc_diff(&diff);
             self.slicert_auto(&diff);
+            self.auto_length(&diff);
             if diff.structural {
                 self.needs_compile = true;
             }

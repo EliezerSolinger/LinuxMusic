@@ -451,7 +451,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::int("channels", 1, 64, 2))
             .field(reference("to", &[KIND_CHANNEL], OnRemove::Redirect(MASTER)).default(Value::text("m:0"))),
         // One type for both kinds; the fields of the other kind stay empty (a domain rule)
-        NodeSchema::new(ty::ITEM, 4)
+        NodeSchema::new(ty::ITEM, 5)
             .field(FieldSpec::id(KIND_ITEM))
             .field(FieldSpec::choice("kind", ITEM_KINDS, "midi"))
             .field(FieldSpec::text("name", ""))
@@ -476,6 +476,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::int("loop", 1, MAX, 3840).optional())
             .field(FieldSpec::real("swing", 0.0, 1.0, 0.0).optional())
             .field(FieldSpec::int("step", 1, MAX, 240).optional())
+            // The item's length follows its notes: after any change of the notes it ends on the whole bar after the
+            // last one [off] (F-CLP-025)
+            .field(FieldSpec::bool("autoLength", false).optional())
             // The control lanes of a MIDI item (I-21.4): controllers, pitch bend, aftertouch and program changes
             // recorded or drawn, played back with the notes [none]
             .field(
@@ -483,7 +486,8 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             )
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
-            .upgrade(3, unchanged),
+            .upgrade(3, unchanged)
+            .upgrade(4, unchanged),
         // kind and number (the controller, the key of a poly aftertouch; 0 otherwise), the channel; points: ticks from
         // the item's start, values 0..127 (pitch bend 0..16383, centre 8192)
         NodeSchema::new(ty::ITEM_CONTROL, 1)

@@ -607,6 +607,32 @@ impl Session {
             .map(|_| ())
     }
 
+    /// The items with `autoLength` on follow their notes (F-CLP-025): after a change that touched the notes of one
+    /// (the piano roll, the step editor, a paste, a recording), its length is fitted as `clip.fit` does, in a
+    /// transaction of its own. Not after an undo, a redo, the journal or a gesture's update
+    pub(crate) fn auto_length(&mut self, diff: &lm_doc::Diff) {
+        if !matches!(diff.origin, lm_doc::Origin::User | lm_doc::Origin::Plugin | lm_doc::Origin::Recording) {
+            return;
+        }
+        let items: Vec<NodeId> = diff
+            .changed
+            .iter()
+            .filter(|c| !c.notes.is_empty())
+            .map(|c| c.node)
+            .filter(|id| {
+                self.document().find(*id).is_some_and(|v| {
+                    v.get("autoLength").and_then(Value::as_bool) == Some(true)
+                        && v.get("kind").and_then(Value::as_text) != Some("audio")
+                })
+            })
+            .collect();
+        if !items.is_empty()
+            && let Err(e) = self.fit_items(&items)
+        {
+            self.notices.error(&e, None, None);
+        }
+    }
+
     /// "Auto size" (F-CLP-025): each MIDI item with notes ends on the whole bar after its last note (the tempo map's
     /// bars); the notes stay. One undo step
     pub fn fit_items(&mut self, items: &[NodeId]) -> Result<()> {
@@ -623,7 +649,13 @@ impl Session {
             let start = int(&v, "start", 0);
             let bar = map.bar_beat_tick((start + last - 1).max(0)).bar;
             let end = map.bar_start(bar + 1)?;
-            plan.push((*id, (end - start).max(1)));
+            // (an item already that long is left alone: no empty undo step)
+            if int(&v, "length", 0) != (end - start).max(1) {
+                plan.push((*id, (end - start).max(1)));
+            }
+        }
+        if plan.is_empty() {
+            return Ok(());
         }
         self.document_mut()
             .transact(Label::new("action.clip.fit"), |e| {

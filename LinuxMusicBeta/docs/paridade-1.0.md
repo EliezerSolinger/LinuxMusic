@@ -241,7 +241,7 @@ a ação contam como parcial.
 | F-CLP-022 | Limpar notas, juntar, cortar o que sobra | feito | juntar, limpar notas e cortar o que sobra (clip.trim_notes) | lm-session/src/clips.rs,lm-gui/src/pages/composition/edit.rs |
 | F-CLP-023 | Transpor | feito |  | lm-session/src/clips.rs,lm-gui/src/pages/composition/edit.rs |
 | F-CLP-024 | Nome | feito | renomear no lugar e voltar ao nome padrão | lm-doc/src/schemas.rs |
-| F-CLP-025 | Tamanho automático | parcial | só o editor de passos ajusta o tamanho do item ao conteúdo; o piano roll e a gravação não, e não há liga/desliga | lm-gui/src/screens/steps.rs |
+| F-CLP-025 | Tamanho automático | feito | campo autoLength do item (menu "Tamanho automático"): depois de qualquer mudança das notas (piano roll, passos, colar, gravação) o item termina no compasso inteiro depois da última nota; "Ajustar às notas" continua pontual | lm-doc/src/schemas.rs,lm-session/src/clips.rs,lm-gui/src/pages/composition/edit.rs |
 | F-CLP-026 | Desenho | feito |  | lm-gui/src/pages/composition.rs |
 | F-CLP-041 | Crossfades com tensão | feito | curvas com tensão: alça no meio de cada fade do item de áudio (arrasto vertical), `curve` no segmento do comp e crossfade automático de itens sobrepostos em potência igual; a tensão do crossfade de um comp só se edita pelo documento | lm-doc/src/schemas.rs,lm-compile/src/items.rs,lm-render/src/renderer.rs,lm-gui/src/pages/composition/edit.rs |
 | F-CLP-042 | Inverter a amostra | feito | clip.reverse escreve cada camada ao contrário como recurso novo (operação cancelável, o item mostra carregando) e espelha o comp e os fades; menu "Inverter" | lm-io/src/reverse.rs,lm-session/src/clips.rs,lm-gui/src/pages/composition/edit.rs |

@@ -174,6 +174,8 @@ enum ClipCmd {
     ColorRandom,
     TrimNotes,
     Fit,
+    /// The length follows the notes from now on (F-CLP-025)
+    AutoLength,
     Rename,
     DefaultName,
     /// Audio: the gain that brings the loudest sample to full scale (F-CLP-065)
@@ -1341,6 +1343,15 @@ impl CompositionPage {
                 self.action("clip.trim_notes", Value::object([("items", Self::ids_value(&targets))]), cx)
             }
             ClipCmd::Fit => self.action("clip.fit", Value::object([("items", Self::ids_value(&targets))]), cx),
+            ClipCmd::AutoLength => {
+                let tracks = self.tracks(cx);
+                let on = !item.is_some_and(|i| tracks.iter().flat_map(|t| &t.items).any(|x| x.id == i && x.auto_length));
+                let ops = targets.iter().map(|i| EditOp::set(*i, &["autoLength"], Value::bool(on))).collect();
+                self.apply("Auto size", ops, cx);
+                if on {
+                    self.action("clip.fit", Value::object([("items", Self::ids_value(&targets))]), cx);
+                }
+            }
             ClipCmd::Rename => {
                 if let Some(i) = targets.first() {
                     self.start_clip_rename(*i, window, cx);
@@ -1581,6 +1592,8 @@ impl CompositionPage {
                 rows.push(Some((tr_str("Clear all notes").to_string(), ClipCmd::ClearNotes, true)));
                 rows.push(Some((tr_str("Cut what is left over").to_string(), ClipCmd::TrimNotes, true)));
                 rows.push(Some((tr_str("Fit to the notes").to_string(), ClipCmd::Fit, true)));
+                let mark = if i.auto_length { "✓ " } else { "" };
+                rows.push(Some((format!("{mark}{}", tr_str("Auto size")), ClipCmd::AutoLength, true)));
             } else {
                 rows.push(Some((tr_str("Reset gain and fades").to_string(), ClipCmd::ResetGainFades, true)));
                 rows.push(Some((tr_str("Normalize").to_string(), ClipCmd::Normalize, true)));
