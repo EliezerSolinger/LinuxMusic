@@ -8,7 +8,9 @@
 //! arrange.duplicate  { item: text | items: [text] }             the group after itself, whole bars later
 //! arrange.copy       { items: [text] }                  the session's clipboard (F-ARR-006)
 //! arrange.cut        { items: [text] }                  copy, then remove them (one step)
-//! arrange.paste      { at: int (ticks), track?: text }  the copies at `at`, the first on `track` (one step)
+//! arrange.paste      { at: int (ticks), track?: text, text?: text }  the copies at `at`, the first on `track` (one
+//!                    step); `text`: the items copied by another project or instance, from the system clipboard
+//!                    (`linuxmusic-items/1` and a JSON, F-CLP-010), they become the session's clipboard first
 //! arrange.insert_bar { tick: int }                      a bar of the meter at `tick` (F-ARR-002)
 //! arrange.remove_bar { tick: int }
 //! mixer.create_channels_for_outputs { track: text (NodeId) }
@@ -35,6 +37,9 @@ fn node_list(p: &Value, key: &str) -> Result<Vec<NodeId>> {
 fn int_param(p: &Value, key: &str) -> Result<i64> {
     p.get(key).and_then(Value::as_int).ok_or_else(|| Error::new("action.params"))
 }
+
+/// The first line of the items on the system clipboard (F-CLP-010)
+pub const CLIP_HEAD: &str = "linuxmusic-items/1\n";
 
 /// An item on the arrangement's clipboard: the copy, the track it came from, its start in ticks
 #[derive(Clone)]
@@ -92,6 +97,9 @@ pub static ACTIONS: &[ActionSpec] = &[
         run: |s, p| {
             let at = p.get("at").and_then(Value::as_int).ok_or_else(|| Error::new("action.params"))?;
             let track = p.get("track").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
+            if let Some(text) = p.get("text").and_then(Value::as_text) {
+                s.load_clipboard_text(text)?;
+            }
             s.paste_items(at, track).map(|_| ())
         },
         enabled: writable,
@@ -474,6 +482,44 @@ impl Session {
         }
         if out.is_empty() {
             return Err(Error::new("arrange.copy.empty"));
+        }
+        out.sort_by_key(|c| c.start);
+        self.arrange_clipboard = out;
+        Ok(())
+    }
+
+    /// The items of the system clipboard's text (`linuxmusic-items/1`, then a JSON of `uuid` and `items`, each with
+    /// `track` (its index among the tracks), `start` and `node`) become the session's clipboard, so a copy made in
+    /// another project or instance pastes here (F-CLP-010). Error: `action.params` for any other text
+    pub fn load_clipboard_text(&mut self, text: &str) -> Result<()> {
+        let body = text.strip_prefix(CLIP_HEAD).ok_or_else(|| Error::new("action.params"))?;
+        let v = lm_state::from_json(body)?;
+        let uuid: std::sync::Arc<str> = std::sync::Arc::from(v.get("uuid").and_then(Value::as_text).unwrap_or(""));
+        let tracks: Vec<NodeId> = self
+            .document()
+            .root()
+            .get("tracks")
+            .map(|l| l.items().filter_map(|t| t.get("id")?.as_text().and_then(|x| NodeId::parse(x).ok())).collect())
+            .unwrap_or_default();
+        if tracks.is_empty() {
+            return Err(Error::new("arrange.paste.empty"));
+        }
+        let mut out = Vec::new();
+        for it in v.get("items").ok_or_else(|| Error::new("action.params"))?.items() {
+            let node = it.get("node").ok_or_else(|| Error::new("action.params"))?.clone();
+            let index = int(it, "track", 0).max(0) as usize;
+            let track = tracks[index.min(tracks.len() - 1)];
+            let raw = int(it, "start", 0);
+            let map = tempo_map(self.document().root())?;
+            let start = if node.get("timebase").and_then(Value::as_text) == Some("audio") { map.tick_at(raw) } else { raw };
+            out.push(Copied {
+                clip: lm_doc::Clip { type_name: lm_doc::schemas::types::ITEM, node, source_uuid: uuid.clone() },
+                track,
+                start,
+            });
+        }
+        if out.is_empty() {
+            return Err(Error::new("arrange.paste.empty"));
         }
         out.sort_by_key(|c| c.start);
         self.arrange_clipboard = out;

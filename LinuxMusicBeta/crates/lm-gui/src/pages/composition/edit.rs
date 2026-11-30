@@ -54,6 +54,9 @@ pub(super) enum LoopEdit {
     Handles,
 }
 
+/// The first line of the items on the system clipboard (the same as lm-session's `arrange::CLIP_HEAD`, F-CLP-010)
+const CLIP_HEAD: &str = "linuxmusic-items/1\n";
+
 impl LoopEdit {
     const ALL: [LoopEdit; 3] = [LoopEdit::Buttons, LoopEdit::Nearest, LoopEdit::Handles];
 
@@ -478,7 +481,32 @@ impl CompositionPage {
     pub(super) fn copy_sel(&mut self, cx: &mut Context<Self>) {
         let ids = self.sel_ids(cx);
         if !ids.is_empty() {
+            self.write_items_to_clipboard(&ids, cx);
             self.action("arrange.copy", Value::object([("items", Self::ids_value(&ids))]), cx);
+        }
+    }
+
+    /// The items as text on the system clipboard (F-CLP-010): `linuxmusic-items/1` and a JSON of the project's uuid
+    /// and each item's node, its track's index and its start, so another project or instance can paste them
+    fn write_items_to_clipboard(&self, ids: &[NodeId], cx: &mut Context<Self>) {
+        let root = self.core.read(cx).port().root().clone();
+        let uuid = model::at(&root, &["meta", "uuid"]).and_then(Value::as_text).unwrap_or("").to_string();
+        let id_of = |v: &Value| v.get("id").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
+        let mut items = Vec::new();
+        for (n, t) in root.get("tracks").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default().into_iter().enumerate() {
+            for it in t.get("items").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default() {
+                if id_of(it).is_some_and(|i| ids.contains(&i)) {
+                    items.push(Value::object([
+                        ("track", Value::int(n as i64)),
+                        ("start", Value::int(it.get("start").and_then(Value::as_int).unwrap_or(0))),
+                        ("node", it.clone()),
+                    ]));
+                }
+            }
+        }
+        let doc = Value::object([("uuid", Value::text(uuid)), ("items", Value::list(items))]);
+        if let Ok(json) = lm_state::to_json_compact(&doc) {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(format!("{}{json}", CLIP_HEAD)));
         }
     }
 
@@ -489,6 +517,7 @@ impl CompositionPage {
         }
         self.selected_item = None;
         self.ed.selection.clear();
+        self.write_items_to_clipboard(&ids, cx);
         self.action("arrange.cut", Value::object([("items", Self::ids_value(&ids))]), cx);
     }
 
@@ -508,6 +537,10 @@ impl CompositionPage {
         let mut p = vec![("at", Value::int(tick))];
         if let Some(t) = track {
             p.push(("track", Value::text(t.to_string())));
+        }
+        // items copied by another project or instance come as text on the system clipboard (F-CLP-010)
+        if let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()).filter(|t| t.starts_with(CLIP_HEAD)) {
+            p.push(("text", Value::text(text)));
         }
         self.action("arrange.paste", Value::object(p), cx);
     }
