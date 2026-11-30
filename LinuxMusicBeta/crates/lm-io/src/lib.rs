@@ -8,6 +8,8 @@ mod calibrate;
 mod choice;
 #[cfg(target_os = "macos")]
 mod coreaudio;
+#[cfg(target_os = "macos")]
+mod coremidi;
 mod device;
 mod disk;
 mod dummy;
@@ -46,6 +48,8 @@ pub use disk::{
 };
 pub use dummy::{DummyBackend, DummyControl, DummyOptions, DummySource, Pace, Silence};
 pub use edge::{Edge, EdgeStats, MAX_CHANNELS};
+#[cfg(target_os = "macos")]
+pub use coremidi::CoreMidiLink;
 #[cfg(feature = "jack")]
 pub use jack::{
     JACK_DEFAULT_INPUTS, JACK_MAX_CHANNELS, JackBackend, JackOptions, jack_device_present, jack_list_devices,

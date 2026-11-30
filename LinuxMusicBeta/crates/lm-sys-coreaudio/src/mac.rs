@@ -87,7 +87,7 @@ fn address(selector: u32, scope: u32) -> AudioObjectPropertyAddress {
 // ---- Core Foundation guards ----
 
 /// An owned Core Foundation object, released on drop
-struct Cf(CFTypeRef);
+pub(crate) struct Cf(pub(crate) CFTypeRef);
 
 impl Drop for Cf {
     fn drop(&mut self) {
@@ -98,7 +98,7 @@ impl Drop for Cf {
     }
 }
 
-fn cf_string(s: &str) -> Cf {
+pub(crate) fn cf_string(s: &str) -> Cf {
     // SAFETY: the bytes are valid for `len`; the encoding is UTF-8; the result is owned (Create rule).
     let r =
         unsafe { CFStringCreateWithBytes(kCFAllocatorDefault, s.as_ptr(), s.len() as isize, kCFStringEncodingUTF8, 0) };
@@ -136,7 +136,7 @@ fn cf_dictionary(entries: &[(&Cf, &Cf)]) -> Cf {
     Cf(r.cast())
 }
 
-fn string_of(s: CFStringRef) -> String {
+pub(crate) fn string_of(s: CFStringRef) -> String {
     if s.is_null() {
         return String::new();
     }
@@ -564,6 +564,12 @@ fn timebase() -> (u32, u32) {
 pub fn host_nanos(ticks: u64) -> u64 {
     let (n, d) = timebase();
     (u128::from(ticks) * u128::from(n) / u128::from(d)) as u64
+}
+
+/// Nanoseconds to `mach_absolute_time` ticks (the inverse of [`host_nanos`])
+pub fn host_ticks_of_nanos(nanos: u64) -> u64 {
+    let (n, d) = timebase();
+    (u128::from(nanos) * u128::from(d) / u128::from(n.max(1))) as u64
 }
 
 /// The current `mach_absolute_time`, in ticks. Real-time safe

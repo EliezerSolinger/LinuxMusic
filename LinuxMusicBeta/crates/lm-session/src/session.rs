@@ -743,6 +743,10 @@ impl Session {
         if matches!(s.device_setup, DeviceSetup::Alsa { .. }) {
             s.midi_open_devices();
         }
+        #[cfg(target_os = "macos")]
+        if matches!(s.device_setup, DeviceSetup::CoreAudio { .. }) {
+            s.midi_open_coremidi();
+        }
         #[cfg(feature = "jack")]
         if matches!(s.device_setup, DeviceSetup::Jack { .. }) {
             s.midi_open_jack();

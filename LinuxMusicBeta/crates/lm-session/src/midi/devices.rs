@@ -172,6 +172,37 @@ impl MidiDeviceLink for lm_io::MidiDevices {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl MidiDeviceLink for lm_io::CoreMidiLink {
+    fn set_settings(&mut self, settings: Vec<PortSettings>) -> Result<()> {
+        lm_io::CoreMidiLink::set_settings(self, settings)
+    }
+    fn poll(&mut self, f: &mut dyn FnMut(MidiDeviceEvent)) {
+        lm_io::CoreMidiLink::poll(self, f)
+    }
+    fn activity(&mut self, f: &mut dyn FnMut(lm_io::MidiActivity)) {
+        lm_io::CoreMidiLink::activity(self, f)
+    }
+    fn sysex(&mut self, f: &mut dyn FnMut(SysexIn)) {
+        lm_io::CoreMidiLink::sysex(self, f)
+    }
+    fn add_output_source(&mut self, source: lm_base::ring::Consumer<MidiOutEvent>) -> Result<()> {
+        lm_io::CoreMidiLink::add_output_source(self, source)
+    }
+    fn add_sysex_output(&mut self, source: lm_base::ring::Consumer<SysexOut>) -> Result<()> {
+        lm_io::CoreMidiLink::add_sysex_output(self, source)
+    }
+    fn wake(&self) {
+        lm_io::CoreMidiLink::wake(self)
+    }
+    fn ports(&self) -> Vec<PortInfo> {
+        lm_io::CoreMidiLink::ports(self)
+    }
+    fn rescan_raw(&mut self) {
+        lm_io::CoreMidiLink::rescan(self)
+    }
+}
+
 #[cfg(feature = "jack")]
 impl MidiDeviceLink for lm_io::JackMidiLink {
     fn set_settings(&mut self, settings: Vec<PortSettings>) -> Result<()> {
@@ -246,6 +277,21 @@ impl Session {
             )
         });
         self.midi.devices.opening = Some(handle);
+    }
+
+    /// Opens CoreMIDI (macOS): the machine's sources and destinations, a client of its own. Quick and not blocking
+    /// (listing the endpoints is a few calls)
+    #[cfg(target_os = "macos")]
+    pub fn midi_open_coremidi(&mut self) {
+        let settings = self.midi_port_settings();
+        match lm_io::CoreMidiLink::start(settings, lm_render::ProducerIndex(SEQ_PRODUCER)) {
+            Ok((link, input)) => {
+                if let Err(e) = self.attach_midi_devices(Box::new(link), input) {
+                    self.notices.error(&e, None, None);
+                }
+            }
+            Err(e) => self.notices.error(&e, None, None),
+        }
     }
 
     /// Starts the JACK MIDI link on the backend's client (the ports are the backend's: nothing here blocks)

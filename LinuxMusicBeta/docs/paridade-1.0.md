@@ -315,7 +315,7 @@ a ação contam como parcial.
 | F-REC-125 | JACK | feito | backend JACK em lm-io (um cliente, portas de áudio e MIDI, latências, xruns), DeviceSetup::Jack na sessão e a escolha "JACK" na tela de áudio quando o núcleo o lista; o build precisa da feature jack (libjack instalada) | lm-sys-jack/src/client.rs,lm-gui/src/screens/settings.rs |
 | F-REC-126 | CoreAudio (macOS) | feito |  | lm-io/src/coreaudio.rs,lm-gui-app/src/main.rs |
 | F-REC-128 | Dispositivo falso | feito |  | lm-io/src/dummy.rs,lm-session/src/session.rs |
-| F-REC-130 | MIDI | parcial | ALSA seq, ALSA raw e JACK MIDI prontos (core e GUI); falta CoreMIDI (o usuário usa Linux primeiro, P-linux-alsa; sem binding CoreMIDI em lm-sys-coreaudio) | lm-io/src/mididev.rs,lm-session/src/midi/devices.rs |
+| F-REC-130 | MIDI | feito | ALSA seq, ALSA raw e JACK MIDI (Linux) e CoreMIDI (macOS: lm-sys-coreaudio::midi e lm_io::CoreMidiLink, aberto com o dispositivo CoreAudio): portas pelo nome que o sistema mostra, conexão e hotplug a cada 2 s, SysEx, latências por porta; só compilado, sem teste com aparelho nesta máquina | lm-io/src/mididev.rs,lm-io/src/jackmidi.rs,lm-io/src/coremidi.rs,lm-sys-coreaudio/src/midi.rs,lm-session/src/midi/devices.rs |
 | F-REC-131 | "Controlador para a faixa selecionada" | feito |  | lm-session/src/midi/mod.rs,lm-gui/src/screens/instrument.rs |
 
 ## F-MIX: Mixer e mesa analógica
