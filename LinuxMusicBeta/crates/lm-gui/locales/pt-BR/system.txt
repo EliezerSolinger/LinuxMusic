@@ -573,3 +573,5 @@ Open the folder in the file manager = Abrir a pasta no gerenciador de arquivos
 Send to a new track = Enviar para uma faixa nova
 Save as the default template = Salvar como modelo padrão
 sampler.stream.miss = O Sampler não leu uma amostra do disco a tempo: houve falhas no som
+Tags… = Etiquetas…
+Tags, separated by commas = Etiquetas, separadas por vírgula

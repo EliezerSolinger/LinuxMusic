@@ -411,7 +411,7 @@ impl LocalPort {
         let mut cats: BTreeMap<&'static str, (&'static str, Vec<BrowseEntry>)> = BTreeMap::new();
         for d in self.session.registry().entries().filter(|d| d.kind == want) {
             let (key, label) = if d.third_party {
-                crate::browser::THIRD_PARTY_CATEGORY
+                crate::browser::third_party_category(d.id)
             } else {
                 crate::browser::plugin_category(d.id, instrument)
             };
@@ -423,11 +423,14 @@ impl LocalPort {
                 factory: false,
                 hidden: false,
                 favorite: false,
-                info: Value::object([
-                    ("plugin", Value::text(d.id)),
-                    ("category", Value::text(key)),
-                    ("third_party", Value::bool(d.third_party)),
-                ]),
+                info: plugin_info(
+                    Value::object([
+                        ("plugin", Value::text(d.id)),
+                        ("category", Value::text(key)),
+                        ("third_party", Value::bool(d.third_party)),
+                    ]),
+                    d.id,
+                ),
             });
         }
         cats.into_iter()
@@ -507,7 +510,7 @@ impl LocalPort {
             Target::Scan(lm_port::ScanKind::Library),
             true,
             "browser_index",
-            move |cancel, _| {
+            move |cancel, progress| {
                 let result = (|| {
                     let mut prev = slot.lock().map(|g| g.clone()).unwrap_or_default();
                     if prev.built == 0 {
@@ -516,7 +519,7 @@ impl LocalPort {
                             *g = prev.clone();
                         }
                     }
-                    let fresh = Arc::new(crate::index::Index::scan(&roots, &prev, cancel)?);
+                    let fresh = Arc::new(crate::index::Index::scan(&roots, &prev, cancel, progress)?);
                     if let Ok(mut g) = slot.lock() {
                         *g = fresh.clone();
                     }
@@ -539,6 +542,14 @@ impl LocalPort {
         for (e, p) in entries {
             remember_entry(&mut self.session.browser, page, e, p.clone());
         }
+    }
+}
+
+/// `info` of a plugin entry with its one-line description, when it has one
+fn plugin_info(info: Value, id: &str) -> Value {
+    match crate::browser::plugin_description(id) {
+        Some(d) => info.with("description", Value::text(d)),
+        None => info,
     }
 }
 

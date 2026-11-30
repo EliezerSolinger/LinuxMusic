@@ -25,7 +25,7 @@ use crate::actions::{
     BrowserCloseFolder, BrowserDown, BrowserFind, BrowserOpenFolder, BrowserRefresh, BrowserSend, BrowserSendNew, BrowserUp,
 };
 use crate::model;
-use crate::ui::{THEME, c, loading_component, tr, trf};
+use crate::ui::{THEME, c, loading_component, tr, tr_str, trf};
 
 /// What a row carries when dragged
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +179,10 @@ pub struct Browser {
     /// the waveform of the preview: its pairs, for the thumbnail
     thumb: Option<(EntryId, Arc<[(i16, i16)]>)>,
     menu: Option<(BrowseEntry, Point<Pixels>)>,
+    /// "Tags…" asked from the menu (the field is made when drawing, which has the window)
+    tags_wanted: Option<BrowseEntry>,
+    /// The tags being typed for a file: its path and the field (Enter keeps them)
+    tags: Option<(String, Entity<InputState>)>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
@@ -208,6 +212,8 @@ impl Browser {
             search_req: None,
             thumb: None,
             menu: None,
+            tags_wanted: None,
+            tags: None,
             focus: cx.focus_handle(),
             _subs: vec![sub, observe],
         }
@@ -696,6 +702,18 @@ impl Browser {
             .into_any_element()
     }
 
+    /// Enter in the tags field: the typed tags become the file's (`browser.set_tags`), and the search runs again
+    fn save_tags(&mut self, typed: &str, cx: &mut Context<Self>) {
+        let Some((path, _)) = self.tags.take() else { return };
+        let tags = typed.split(',').map(|t| Value::text(t.trim()));
+        let params = Value::object([("path", Value::text(path)), ("tags", Value::list(tags))]);
+        let core = self.scx.core.clone();
+        run_action(&core, "browser.set_tags", params, cx);
+        let q = self.query.clone();
+        self.start_search(q, cx);
+        cx.notify();
+    }
+
     fn set_view(&mut self, index: bool, cx: &mut Context<Self>) {
         cx.default_global::<BrowserState>().index = index;
         self.results = None;
@@ -787,6 +805,10 @@ impl Browser {
                     }
                 }),
             )
+            .when_some(
+                e.info.get("description").and_then(Value::as_text).map(|d| tr_str(d)),
+                |row, text| row.tooltip(move |window, cx| row_tip(text, window, cx)),
+            )
             .on_drag(drag, move |_, _, _, cx| cx.new(|_| DragLabel(label.clone())))
             .child(div().w(px(9.)).text_size(px(8.)).text_color(c(THEME.text3)).child(match e.kind {
                 EntryKind::Folder if open => "▾",
@@ -851,6 +873,13 @@ impl Browser {
                 add("New track", std::rc::Rc::new(move |b, cx| b.send_new(&x, cx)));
             }
             _ => {}
+        }
+        if !is_plugin && e.kind != EntryKind::Folder && e.info.get("path").is_some() {
+            let x = e.clone();
+            add("Tags…", std::rc::Rc::new(move |b, cx| {
+                b.tags_wanted = Some(x.clone());
+                cx.notify();
+            }));
         }
         if !is_plugin {
             let x = e.clone();
@@ -1003,6 +1032,21 @@ impl Browser {
 type Instrument = (lm_port::NodeId, Arc<str>);
 
 /// What an item of a row's menu does
+/// The tooltip of a row (a plugin's line), drawn only while `interface.tooltips` is on
+fn row_tip(text: &'static str, window: &mut Window, cx: &mut App) -> gpui::AnyView {
+    struct NoTip;
+    impl Render for NoTip {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+    if crate::ui::tooltips() {
+        gpui_component::tooltip::Tooltip::new(text).build(window, cx)
+    } else {
+        cx.new(|_| NoTip).into()
+    }
+}
+
 type RowAction = std::rc::Rc<dyn Fn(&mut Browser, &mut Context<Browser>)>;
 
 /// The chip under the mouse while dragging
@@ -1028,7 +1072,29 @@ impl Focusable for Browser {
 }
 
 impl Render for Browser {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(e) = self.tags_wanted.take()
+            && let Some(path) = e.info.get("path").and_then(Value::as_text).map(str::to_owned)
+        {
+            let current: Vec<String> = e
+                .info
+                .get("tags")
+                .map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect())
+                .unwrap_or_default();
+            let field = cx.new(|cx| {
+                InputState::new(window, cx).placeholder(tr("Tags, separated by commas")).default_value(current.join(", "))
+            });
+            let sub = cx.subscribe(&field, |b: &mut Browser, input, ev: &InputEvent, cx| {
+                if let InputEvent::PressEnter { .. } = ev {
+                    let typed = input.read(cx).value().to_string();
+                    b.save_tags(&typed, cx);
+                }
+            });
+            self._subs.push(sub);
+            let handle = field.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+            self.tags = Some((path, field));
+        }
         self.poll(cx);
         let index_view = cx.try_global::<BrowserState>().is_some_and(|s| s.index);
         let rows = self.rows(cx);
@@ -1183,6 +1249,14 @@ impl Render for Browser {
                     .py(px(4.))
                     .child(crate::ui::text_entry(Input::new(&self.search).small().cleanable(true))),
             )
+            .children(self.tags.as_ref().map(|(_, field)| {
+                div()
+                    .id("br-tags")
+                    .debug_selector(|| "br-tags".into())
+                    .px(px(4.))
+                    .pb(px(4.))
+                    .child(crate::ui::text_entry(Input::new(field).small()))
+            }))
             .child(div().id("br-list").flex_1().overflow_y_scroll().children(list))
             .children(self.status(cx))
             .children(self.menu_layer(cx))

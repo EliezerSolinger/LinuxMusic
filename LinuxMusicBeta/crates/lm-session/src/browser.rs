@@ -196,8 +196,74 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
     }
 }
 
-/// The category of a third-party plugin
+/// The category of a third-party plugin without a known format
 pub const THIRD_PARTY_CATEGORY: (&str, &str) = ("third_party", "Third party");
+
+/// The category of a third-party plugin by its id's format prefix (`clap-…`, `vst3-…`, `lv2-…`, `ladspa-…`): one
+/// folder per format, the plugin lists' sub-groups (F-BRW-009)
+pub fn third_party_category(id: &str) -> (&'static str, &'static str) {
+    match id.split('-').next() {
+        Some("clap") => ("third_party_clap", "CLAP"),
+        Some("vst3") => ("third_party_vst3", "VST3"),
+        Some("lv2") => ("third_party_lv2", "LV2"),
+        Some("ladspa") => ("third_party_ladspa", "LADSPA"),
+        _ => THIRD_PARTY_CATEGORY,
+    }
+}
+
+/// One line about a plugin of the program (an English key, translated by the screen), shown as the tooltip of its row
+/// in the plugin lists; none for a plugin without one
+pub fn plugin_description(id: &str) -> Option<&'static str> {
+    const LINES: &[(&str, &str)] = &[
+    ("ampandir", "Guitar amp models (NAM) and impulse responses"),
+    ("amplifier", "Gain, pan and phase in one stage"),
+    ("arpeggiator", "Plays the held chord note by note"),
+    ("bassbooster", "Adds weight to the low end"),
+    ("bitcrush", "Lowers the sample rate and the bit depth"),
+    ("bitinvader", "A synth drawn from a single wave"),
+    ("chords", "Turns each note into a chord"),
+    ("click", "The metronome click"),
+    ("compressor", "Evens out the loud and quiet parts"),
+    ("crossovereq", "Splits the sound in bands with their own gain"),
+    ("delay", "Echoes with feedback"),
+    ("dispersion", "Smears the phase of the sound"),
+    ("dualfilter", "Two filters in series or in parallel"),
+    ("dynamicsprocessor", "Compressor and expander with a drawn curve"),
+    ("eq", "Parametric equalizer with a spectrum"),
+    ("flanger", "A short, swept delay with feedback"),
+    ("freeboy", "The Game Boy sound chip"),
+    ("frequencyshifter", "Moves every frequency by a fixed amount"),
+    ("granularpitchshifter", "Shifts the pitch with grains"),
+    ("kicker", "A bass drum made of a sweeping sine"),
+    ("lb302", "A bass line synth"),
+    ("lomm", "A compressor with upward and downward bands"),
+    ("mallets", "Struck bars, tubes and bowed sounds"),
+    ("monstro", "A three-oscillator synth with a matrix"),
+    ("multitapecho", "An echo with many taps"),
+    ("nes", "The NES sound chip"),
+    ("opulenz", "An FM synth in the OPL2 chip style"),
+    ("organic", "An additive organ"),
+    ("oscilloscope", "Shows the wave as it goes"),
+    ("reverbsc", "A lush stereo reverb"),
+    ("sampler", "Plays SoundFonts, SFZ, GIG, patches, samples and kits"),
+    ("scale", "Keeps the notes inside a scale"),
+    ("sfxr", "Retro sound effects from a few knobs"),
+    ("sid", "The C64 sound chip"),
+    ("slewdistortion", "Distortion that limits how fast the wave moves"),
+    ("slicert", "Slices a loop and plays the slices by key"),
+    ("spectrumanalyzer", "Shows the frequencies as they go"),
+    ("stereoenhancer", "Widens the stereo image"),
+    ("stereomatrix", "Mixes the left and right channels"),
+    ("tripleoscillator", "Three oscillators that modulate each other"),
+    ("vectorscope", "Shows left against right"),
+    ("velocity", "Reshapes the velocity of the notes"),
+    ("vibed", "Plucked strings you draw"),
+    ("watsyn", "A four-wave synth"),
+    ("waveshaper", "Distortion by a drawn curve"),
+    ("xpressive", "A synth you write as formulas"),
+    ];
+    LINES.iter().find(|l| l.0 == id).map(|l| l.1)
+}
 
 // ---- the factory content (F-BRW-002, F-BRW-012) ----
 
@@ -324,6 +390,15 @@ mod tests {
         assert_eq!(opened_by("soundfont"), Some("sampler"));
         assert_eq!(opened_by("gig"), Some("sampler"));
         assert_eq!(opened_by("midi"), None);
+    }
+
+    #[test]
+    fn third_party_plugins_group_by_format_and_the_program_ones_have_a_line() {
+        assert_eq!(third_party_category("clap-abc").1, "CLAP");
+        assert_eq!(third_party_category("lv2-0123").0, "third_party_lv2");
+        assert_eq!(third_party_category("weird"), THIRD_PARTY_CATEGORY);
+        assert!(plugin_description("sampler").is_some());
+        assert!(plugin_description("clap-abc").is_none());
     }
 
     #[test]

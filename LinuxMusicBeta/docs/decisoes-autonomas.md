@@ -2375,6 +2375,14 @@ derruba ou trava o processo principal nem a thread de áudio.
 - **Notas do projeto no limite do núcleo.** `notes` acima de `NOTES_MAX` (64 KiB) é recusado por uma regra do
   documento (`doc.notes.too_long`, a edição inteira volta) e, num arquivo que já chega assim, é cortado numa
   fronteira de caractere ao abrir, com o aviso `doc.load.notes_cut`.
+- **Etiquetas do usuário.** `browser.set_tags {path, tags}` grava em `tags` das preferências (valem em todo projeto): minúsculas,
+  espaço vira `-`, sem `#`, sem repetidas, até 32 por arquivo e 40 caracteres cada. A tela é mínima: "Etiquetas…" no
+  menu do arquivo abre um campo sob a busca, Enter grava. O progresso do índice é a fração de pastas-raiz lidas, no
+  carregando de `Scan(Library)` que já existia.
+- **Subplugins e descrição.** Os plugins de terceiros se agrupam por formato (o prefixo do id: CLAP, VST3, LV2, LADSPA),
+  uma pasta por formato dentro das páginas de plugins. A descrição de uma linha de cada plugin do programa fica numa
+  tabela do núcleo (`plugin_description`, chave em inglês traduzida pela tela) e só aparece na dica; plugins de terceiros
+  não têm descrição (o `Descriptor` não tem campo, e acrescentá-lo mexeria em todos os crates de plugin).
 
 ## Paridade 1.0 (27/11): instrumentos e efeitos
 

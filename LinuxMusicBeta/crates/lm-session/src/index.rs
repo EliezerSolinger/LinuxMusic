@@ -99,7 +99,7 @@ fn tags_of(root: &Path, dir: &Path) -> Vec<String> {
 
 impl Index {
     /// Scans the roots, reusing what `prev` has for the folders whose mtime did not change. Cancellable
-    pub fn scan(roots: &[Root], prev: &Index, cancel: &Cancel) -> Result<Index> {
+    pub fn scan(roots: &[Root], prev: &Index, cancel: &Cancel, progress: &lm_base::Progress) -> Result<Index> {
         let mut by_dir: HashMap<&str, Vec<&Item>> = HashMap::new();
         for it in &prev.items {
             if let Some(parent) = Path::new(&it.path).parent().and_then(Path::to_str) {
@@ -107,8 +107,10 @@ impl Index {
             }
         }
         let mut out = Index::default();
-        for root in roots {
+        for (i, root) in roots.iter().enumerate() {
             cancel.check()?;
+            // the loading shows how many of the folders are read (the rule of 200 ms: this is an operation)
+            progress.set(i as f32 / roots.len().max(1) as f32);
             match root.kind {
                 RootKind::Files => {
                     walk(&root.dir, &root.dir, root.factory, 0, prev, &by_dir, &mut out, cancel)?;
@@ -547,7 +549,7 @@ impl Index {
             for p in &cx.plugins {
                 let group = if p.instrument { "instrument" } else { "effect" };
                 let (cat, _) = if p.third_party {
-                    crate::browser::THIRD_PARTY_CATEGORY
+                    crate::browser::third_party_category(&p.id)
                 } else {
                     plugin_category(&p.id, p.instrument)
                 };
@@ -571,13 +573,19 @@ impl Index {
                         factory: !p.third_party,
                         hidden: false,
                         favorite: false,
-                        info: Value::object([
-                            ("plugin", Value::text(p.id.as_str())),
-                            ("category", Value::text(cat)),
-                            ("group", Value::text(group)),
-                            ("page", Value::text(format!("{page:?}"))),
-                            ("third_party", Value::bool(p.third_party)),
-                        ]),
+                        info: {
+                            let info = Value::object([
+                                ("plugin", Value::text(p.id.as_str())),
+                                ("category", Value::text(cat)),
+                                ("group", Value::text(group)),
+                                ("page", Value::text(format!("{page:?}"))),
+                                ("third_party", Value::bool(p.third_party)),
+                            ]);
+                            match crate::browser::plugin_description(&p.id) {
+                                Some(d) => info.with("description", Value::text(d)),
+                                None => info,
+                            }
+                        },
                     },
                 ));
             }
@@ -689,12 +697,12 @@ mod tests {
             Root { dir: dir.join("presets"), factory: true, kind: RootKind::Presets },
         ];
         let cancel = Cancel::new();
-        let first = Index::scan(&roots, &Index::default(), &cancel).unwrap();
+        let first = Index::scan(&roots, &Index::default(), &cancel, &lm_base::Progress::new()).unwrap();
         assert!(first.items.iter().any(|i| i.name == "Kick" && i.tags.contains(&"drums".to_string())));
         assert!(first.items.iter().any(|i| i.group == "preset" && i.plugin == "monstro" && i.factory));
         assert!(!first.items.iter().any(|i| i.name == "notes"));
         // nothing changed: the same
-        let again = Index::scan(&roots, &first, &cancel).unwrap();
+        let again = Index::scan(&roots, &first, &cancel, &lm_base::Progress::new()).unwrap();
         assert_eq!(again.items, first.items);
         let _ = std::fs::remove_dir_all(&dir);
     }

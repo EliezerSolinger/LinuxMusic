@@ -15,6 +15,7 @@
 //! resource.locate_folder{ folder }                               every missing resource found in a folder
 //! plugin.load_preset    { node, path }                           (the port turns `entry` into `path`)
 //! plugin.save_preset    { node, name }
+//! browser.set_tags      { path, tags: [text] }                   the user's tags of a file (none: the tags go)
 //! browser.reveal        { path }                                 the file in the system's file manager
 //! ```
 
@@ -172,6 +173,17 @@ pub(crate) static ACTIONS: &[ActionSpec] = &[
         enabled: always,
     },
     ActionSpec {
+        id: "browser.set_tags",
+        label: "action.browser.set_tags",
+        run: |s, p| {
+            let path = need(p, "path")?;
+            let tags: Vec<String> =
+                p.get("tags").map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect()).unwrap_or_default();
+            s.set_file_tags(&path, &tags)
+        },
+        enabled: always,
+    },
+    ActionSpec {
         id: "browser.reveal",
         label: "action.browser.reveal",
         run: |_, p| reveal(Path::new(&need(p, "path")?)),
@@ -195,6 +207,46 @@ fn file_part(name: &str) -> String {
 
 fn io_err(key: &'static str, path: &Path, e: &std::io::Error) -> Error {
     crate::folder::io_error(key, path, e)
+}
+
+/// The most tags one file has, and the longest tag (a tag is a search word: lower case, no spaces)
+const TAGS_MAX: usize = 32;
+const TAG_LEN: usize = 40;
+
+/// The tags as stored: trimmed, lower case, spaces made `-`, no `#`, no empty or repeated ones, limited
+pub fn clean_tags(tags: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for t in tags {
+        let t: String = t
+            .trim()
+            .trim_start_matches('#')
+            .to_lowercase()
+            .chars()
+            .map(|c| if c.is_whitespace() || c.is_control() { '-' } else { c })
+            .take(TAG_LEN)
+            .collect();
+        if !t.is_empty() && !out.contains(&t) && out.len() < TAGS_MAX {
+            out.push(t);
+        }
+    }
+    out
+}
+
+impl Session {
+    /// `browser.set_tags`: the user's tags of a file (in the preferences, so every project sees them); the search
+    /// reads them when it runs. No tags removes the file's entry
+    pub(crate) fn set_file_tags(&mut self, path: &str, tags: &[String]) -> Result<()> {
+        if path.len() > 4096 || path.contains('\0') {
+            return Err(params());
+        }
+        let tags = clean_tags(tags);
+        let at = [PathStep::key("tags"), PathStep::key(path)];
+        if tags.is_empty() {
+            // an empty list says the same as no entry
+            return self.set_preference(&at, Value::empty_list());
+        }
+        self.set_preference(&at, Value::list(tags.into_iter().map(Value::text)))
+    }
 }
 
 /// Every resource the tree cites (kind and key), once
@@ -1567,7 +1619,16 @@ pub(crate) fn next_version_name(name: &str, exists: impl Fn(&str) -> bool) -> St
 
 #[cfg(test)]
 mod version_tests {
-    use super::next_version_name;
+    use super::{TAGS_MAX, TAG_LEN, clean_tags, next_version_name};
+
+    #[test]
+    fn tags_are_cleaned_and_limited() {
+        let t = |x: &[&str]| clean_tags(&x.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(t(&[" #Kick ", "kick", "warm pad", ""]), vec!["kick", "warm-pad"]);
+        let many: Vec<String> = (0..100).map(|i| format!("t{i}")).collect();
+        assert_eq!(clean_tags(&many).len(), TAGS_MAX);
+        assert_eq!(clean_tags(&["x".repeat(500)])[0].len(), TAG_LEN);
+    }
 
     #[test]
     fn versions_count_up_and_skip_existing() {
