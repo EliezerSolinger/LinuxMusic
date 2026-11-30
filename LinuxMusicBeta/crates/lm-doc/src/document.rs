@@ -450,6 +450,18 @@ impl Document {
         }
         // The counter is above every id and every note number
         let mut root = root;
+        // Notes past the limit (a file from elsewhere) are cut at a character, with a notice (a boundary)
+        if let Some(text) = root.get("notes").and_then(Value::as_text)
+            && text.len() > crate::schemas::NOTES_MAX
+        {
+            let mut cut = crate::schemas::NOTES_MAX;
+            while !text.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            let was = text.len() as i64;
+            root = root.with_path(&[PathStep::key("notes")], Value::text(&text[..cut]))?;
+            notices.push(Label::new("doc.load.notes_cut").arg("bytes", was));
+        }
         let max_id = index.ids.keys().map(|id| id.number).max().unwrap_or(0);
         let max_note = ctx.max_note(&FieldKind::Object(ctx.root_type), &root).unwrap_or(0);
         let needed = first_free(max_id.max(max_note))?;

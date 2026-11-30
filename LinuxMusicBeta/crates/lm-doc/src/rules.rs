@@ -145,6 +145,7 @@ pub fn project_rules() -> Vec<Rule> {
         ),
         Rule::new("items", RuleKind::Check, &[types::ITEM], check_items),
         Rule::new("tempo", RuleKind::Check, &[PROJECT], check_tempo),
+        Rule::new("notes", RuleKind::Check, &[PROJECT], check_notes),
         Rule::new("marks", RuleKind::Check, &[PROJECT, types::MARKER, types::REGION], check_marks),
         Rule::new("automation", RuleKind::Check, &[types::AUTOMATION], check_automation),
         Rule::new("limits", RuleKind::Check, &[], check_limits),
@@ -505,6 +506,18 @@ fn check_items(e: &mut Edit<'_>, touched: &Touched) -> Result<()> {
                 return Err(bad("comp_lane_elsewhere"));
             }
         }
+    }
+    Ok(())
+}
+
+/// The project's notes (F-PRJ-018) are at most `NOTES_MAX` bytes: an edit past it is refused whole
+fn check_notes(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
+    if e.type_of(ROOT)? != PROJECT {
+        return Ok(());
+    }
+    let len = e.root().get("notes").and_then(Value::as_text).map_or(0, str::len);
+    if len > crate::schemas::NOTES_MAX {
+        return Err(Error::new("doc.notes.too_long").arg("bytes", len as i64).arg("limit", crate::schemas::NOTES_MAX as i64));
     }
     Ok(())
 }

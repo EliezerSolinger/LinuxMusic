@@ -66,3 +66,13 @@ fn the_project_notes_are_set_and_undone() {
     doc.undo().unwrap();
     assert!(doc.root().get("notes").is_none());
 }
+
+/// Notes past the limit are refused by an edit (the boundary is the core's, not the window's)
+#[test]
+fn notes_over_the_limit_are_refused() {
+    let mut doc = new_doc();
+    let long = "a".repeat(lm_doc::schemas::NOTES_MAX + 1);
+    let r = doc.transact(label("notes"), |e| e.set(ROOT, &[lm_state::PathStep::key("notes")], text(&long)));
+    assert_eq!(r.unwrap_err().key(), "doc.notes.too_long");
+    assert!(doc.root().get("notes").is_none(), "refused whole");
+}
