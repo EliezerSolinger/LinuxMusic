@@ -480,6 +480,17 @@ session.node.stuck = Um plugin travou e foi silenciado até ser trocado ({node})
 session.master.protection = Proteção dos ouvidos: um pico de {peak} no master cortou a saída
 session.plugin.panicked = Um plugin caiu: {message}
 session.record.failed = A gravação parou no quadro {sample}: um trecho não pôde ser registrado
+session.record.no_input = A faixa {track} está armada sem entrada: escolha a entrada no botão E/S
+session.record.no_such_input = A faixa {track} pede a entrada {input}, que o dispositivo não tem
+session.record.no_track = Nenhuma faixa armada para gravar
+session.record.no_space = Sem espaço em disco para gravar
+session.record.low_space = Pouco espaço em disco para gravar
+session.record.disk_full = O disco encheu: a gravação parou e o que veio antes está salvo
+session.record.overflow = O disco não acompanhou: a gravação parou e o que veio antes está salvo
+session.record.busy = O gravador ainda está ocupado com a gravação anterior
+session.record.no_device = Não há dispositivo de áudio aberto para gravar
+session.record.no_disk = O gravador de disco não está funcionando
+midi.record.log_failed = Não foi possível abrir o registro da gravação MIDI: {error}
 session.audio.panicked = O motor de áudio teve um erro interno: {message}
 Turn on = Ligar
 
