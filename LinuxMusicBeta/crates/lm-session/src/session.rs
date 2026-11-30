@@ -2576,6 +2576,8 @@ impl Session {
         let device_inputs = self.device.as_ref().and_then(|d| d.info()).map(|i| i.inputs);
         let mut tracks: Vec<(NodeId, Vec<u16>)> = Vec::new();
         let mut refused = 0usize;
+        // The tracks recorded after their channel's effects read the renderer's taps, not the device (F-REC-011)
+        let wet = lm_compile::wet_taps(self.document.root());
         for t in self.document.root().get("tracks").map(|l| l.items().cloned().collect::<Vec<_>>()).unwrap_or_default()
         {
             let Some(id) = t.get("id").and_then(Value::as_text).and_then(|x| NodeId::parse(x).ok()) else { continue };
@@ -2612,6 +2614,10 @@ impl Session {
                 refused += 1;
                 continue;
             }
+            let channels = match wet.iter().find(|w| w.track == id) {
+                Some(w) => (w.first..w.first + w.count).map(|k| lm_render::TAP_BASE + k).collect(),
+                None => channels,
+            };
             tracks.push((id, channels));
         }
         if tracks.is_empty() {

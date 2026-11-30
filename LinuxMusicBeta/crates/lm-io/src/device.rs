@@ -148,7 +148,7 @@ impl DeviceCallback for Driver {
         if let Some(recorder) = self.recorder.as_mut() {
             let playing = self.renderer.is_playing();
             let position = self.renderer.position();
-            recorder.capture(frames, &self.spans[..count], gap, inputs, playing, position);
+            recorder.capture(frames, &self.spans[..count], gap, inputs, self.renderer.taps(), playing, position);
         }
     }
 

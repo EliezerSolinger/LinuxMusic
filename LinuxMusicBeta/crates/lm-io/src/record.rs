@@ -156,7 +156,9 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
         }
         let size = capacity_for(f64::from(plan.rate) * input.channels.len() as f64, f64::from(plan.seconds), 1024);
         let (tx, rx) = ring::<f32>(size);
-        max_channel = max_channel.max(input.channels.iter().map(|c| usize::from(*c) + 1).max().unwrap_or(0));
+        max_channel = max_channel.max(
+            input.channels.iter().filter(|c| **c < lm_render::TAP_BASE).map(|c| usize::from(*c) + 1).max().unwrap_or(0),
+        );
         inputs.push(SenderInput { tx, channels: input.channels.clone().into_boxed_slice(), enabled: true });
         data.push(rx);
     }
@@ -196,6 +198,7 @@ impl RecordSender {
         spans: &[RecordSpan],
         gap: Option<(i64, u32)>,
         inputs: &[&[f32]],
+        taps: &[Box<[f32]>],
         playing: bool,
         position: i64,
     ) {
@@ -267,9 +270,14 @@ impl RecordSender {
             let Ok(chunk) = input.tx.write_chunk_uninit(needed) else { continue };
             let channels = &input.channels;
             let samples = (0..frames).flat_map(|f| {
-                channels
-                    .iter()
-                    .map(move |&c| inputs.get(usize::from(c)).and_then(|ch| ch.get(f)).copied().unwrap_or(0.0))
+                channels.iter().map(move |&c| {
+                    // A channel from `TAP_BASE` is a tap of the renderer: the signal after a channel's effects
+                    let ch: Option<&[f32]> = match c.checked_sub(lm_render::TAP_BASE) {
+                        Some(k) => taps.get(usize::from(k)).map(|t| &t[..]),
+                        None => inputs.get(usize::from(c)).copied(),
+                    };
+                    ch.and_then(|ch| ch.get(f)).copied().unwrap_or(0.0)
+                })
             });
             chunk.fill_from_iter(samples);
         }

@@ -1408,6 +1408,8 @@ impl CompilerCore {
             plan.feed(preview, 0, 2, to, 0, m.width, false);
         }
 
+        // The tracks recorded after their effects (F-REC-011)
+        let wet = crate::wet::wet_taps(root);
         // ---- Tracks
         for (ordinal, t) in tracks.iter().enumerate() {
             let Some(tid) = id_of(t) else { continue };
@@ -1639,9 +1641,13 @@ impl CompilerCore {
             // Monitoring (H5)
             let monitor = text(t, "monitor", "auto");
             let armed = flag(t, "armed", false);
+            let wet_here = wet.iter().any(|w| w.track == tid);
             if let Some(input) = t.get("input").filter(|i| !i.is_null())
                 && let Some((out, out_ch)) = main_output
-                && (monitor == "on" || (monitor == "auto" && armed))
+                && (monitor == "on"
+                    || (monitor == "auto" && armed)
+                    // recorded after its effects: the input must run through the channel while it records
+                    || (armed && wet_here))
             {
                 let chans = device_channels(input.get("channels"));
                 if !chans.is_empty() {
@@ -1829,6 +1835,12 @@ impl CompilerCore {
                 }
             }
             let pre_tap = prev;
+            // The tracks recorded after their effects (F-REC-011): this channel's signal to their taps
+            for w in wet.iter().filter(|w| dest_of(w.to) == c.id) {
+                for k in 0..w.count {
+                    plan.outputs.push((pre_tap.0, k.min(pre_tap.1.saturating_sub(1)), lm_render::TAP_BASE + w.first + k));
+                }
+            }
             if wants_polarity {
                 add_rack(self, &mut plan, vec![Stage::Polarity], &mut prev);
             }

@@ -25,6 +25,7 @@ mod read;
 pub mod stretch;
 mod thread;
 mod types;
+mod wet;
 
 pub use crate::catalog::{NoResources, PluginCatalog, PluginShape, ResourceState, Resources};
 pub use crate::core::{CompilerConfig, CompilerCore, TAIL_NET_SECONDS, Usage};
@@ -35,6 +36,7 @@ pub use crate::map::{
 pub use crate::rack::{InsertPoint, RackParam, Stage, rack_params};
 pub use crate::read::id_number;
 pub use crate::thread::{CompileActivity, Compiler};
+pub use crate::wet::{WetTap, wet_taps};
 pub use crate::types::{
     Audition, Build, BuildRequest, Compiled, Environment, InstalledProcessor, InstalledTable, InstalledTail, MetronomeWhen,
     NodeInfo, NodeKey, Route, Ticket,

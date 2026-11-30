@@ -394,6 +394,8 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("keys", FieldKind::Object(ty::TRACK_KEYS)).optional().nullable())
             .field(FieldSpec::bool("armed", false))
             .field(FieldSpec::choice("monitor", MONITOR_MODES, "auto"))
+            // Records the signal after the channel's inserts, not the raw input (F-REC-011); absent = the input
+            .field(FieldSpec::new("recordWet", FieldKind::Bool).optional())
             .field(list_of("outputs", ty::OUTPUT))
             .field(list_of("items", ty::ITEM))
             .field(list_of("automation", ty::AUTOMATION))

@@ -216,6 +216,8 @@ enum IoCmd {
     Output(NodeId),
     PerOutput,
     Monitor,
+    /// Records the signal after the channel's effects, not the raw input (F-REC-011)
+    Wet,
 }
 
 pub(super) struct EditState {
@@ -2164,6 +2166,15 @@ impl CompositionPage {
                 let now = t.monitor.to_string();
                 self.cycle_monitor(track, &now, cx);
             }
+            IoCmd::Wet => {
+                let root = self.core.read(cx).port().root().clone();
+                let on = model::list(&root, "tracks")
+                    .find(|x| x.get("id").and_then(Value::as_text) == Some(track.to_string().as_str()))
+                    .and_then(|x| x.get("recordWet"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                self.apply("Record after the effects", vec![EditOp::set(track, &["recordWet"], Value::bool(!on))], cx);
+            }
         }
     }
 
@@ -2201,6 +2212,18 @@ impl CompositionPage {
             }
         }
         rows.push((tr_str("Monitoring").to_string(), Some(IoCmd::Monitor), true));
+        if t.instrument.is_none() {
+            let wet = model::list(root, "tracks")
+                .find(|x| x.get("id").and_then(Value::as_text) == Some(track.to_string().as_str()))
+                .and_then(|x| x.get("recordWet"))
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            rows.push((
+                format!("{} {}", if wet { "✓" } else { "  " }, tr_str("Record after the effects")),
+                Some(IoCmd::Wet),
+                true,
+            ));
+        }
         rows.push((tr_str("Output to").to_string(), None, false));
         let to = t.outputs.first().map(|o| o.to);
         for ch in &channels {

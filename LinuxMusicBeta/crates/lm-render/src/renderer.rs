@@ -332,8 +332,17 @@ pub(crate) struct Outbound {
     pub(crate) panics: Producer<PanicReport>,
 }
 
+/// The first device channel number that is not a device channel: an output route to `TAP_BASE + k` writes into tap
+/// `k`, a buffer the recorder reads next to the capture channels (F-REC-011: a track recorded after its channel's
+/// effects)
+pub const TAP_BASE: u16 = 0x4000;
+/// How many taps there are
+pub const MAX_TAPS: usize = 32;
+
 /// The audio half of the engine. Owned by the device callback (rule 1); only it calls [`Renderer::render`]
 pub struct Renderer {
+    /// The taps: what the routes to `TAP_BASE + k` summed in the block just rendered
+    taps: Box<[Box<[f32]>]>,
     spec: ProcessSpec,
     limits: Limits,
     program: Box<Program>,
@@ -467,6 +476,7 @@ impl Renderer {
             metronome: MetronomeState::default(),
             counting: None,
             input_peaks: vec![0.0; crate::telemetry::INPUT_METERS].into_boxed_slice(),
+            taps: (0..MAX_TAPS).map(|_| vec![0.0; spec.max_block].into_boxed_slice()).collect(),
             workers,
             gain: vec![0.0; spec.max_block].into_boxed_slice(),
             pan: vec![0.0; spec.max_block].into_boxed_slice(),
@@ -520,6 +530,11 @@ impl Renderer {
         self.transport.playing
     }
 
+    /// The taps of the block just rendered (each at least the block's frames long)
+    pub fn taps(&self) -> &[Box<[f32]>] {
+        &self.taps
+    }
+
     /// Renders one device block (any size; larger than `max_block` is split, C7)
     pub fn render(&mut self, block: DeviceBlock<'_, '_>) -> &BlockReport {
         let _render = RenderThreadGuard::enter();
@@ -532,6 +547,10 @@ impl Renderer {
         for out in outputs.iter_mut() {
             let n = frames.min(out.len());
             out[..n].fill(0.0);
+        }
+        for tap in self.taps.iter_mut() {
+            let n = frames.min(tap.len());
+            tap[..n].fill(0.0);
         }
         self.report.spans.clear();
         self.report.capture_gap = None;
@@ -2749,7 +2768,12 @@ impl Renderer {
 
     fn write_outputs(&mut self, outputs: &mut [&mut [f32]], off: usize, n: usize) {
         for r in self.program.outputs.iter() {
-            let Some(dst) = outputs.get_mut(usize::from(r.device_channel)) else { continue };
+            let dst = if r.device_channel >= TAP_BASE {
+                self.taps.get_mut(usize::from(r.device_channel - TAP_BASE)).map(|t| &mut t[..])
+            } else {
+                outputs.get_mut(usize::from(r.device_channel)).map(|o| &mut **o)
+            };
+            let Some(dst) = dst else { continue };
             let Some(i) = self.program.node_of(r.node) else { continue };
             let Some(io) = self.program.nodes[i as usize].io.as_ref() else { continue };
             let o = io.layout.output_offset(usize::from(r.channel));

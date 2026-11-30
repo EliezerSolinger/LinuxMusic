@@ -2401,6 +2401,8 @@ derruba ou trava o processo principal nem a thread de áudio.
 
 ## Paridade 1.0 (27/11): gravação
 
+- **Gravar depois dos efeitos (F-REC-011).** Problema: a gravação lia só canais da placa; para gravar com os efeitos de entrada a thread de áudio precisava dar o sinal pós-efeitos ao gravador. Decisão: a faixa tem `recordWet`; o compilador liga a saída pré-fader do canal de destino da faixa a uma tomada (`TAP_BASE + k`, até 32), o renderizador soma as rotas nessas tomadas, e o gravador lê o canal `TAP_BASE + k` como se fosse um canal da placa; `lm_compile::wet_taps` numera as tomadas e o compilador e a sessão a usam, então concordam. O sinal é o do canal inteiro (a mesa usual tem um canal por faixa de entrada) e a entrada passa a ser ouvida pelo canal enquanto a faixa está armada, mesmo com a escuta desligada. A latência de plugins do canal não é descontada além do que o ajuste de latência já faz.
+
 - **Ajuste manual de latência por dispositivo.** Problema: `audio.latencyFrames` era um número só da máquina e valia para
   qualquer placa. Decisão: `audio.manualOffsets`, uma lista `{devices: "<entrada>|<saída>", frames}` como as calibrações;
   a sessão soma o do par aberto (limitado a ±48 000 quadros) e a tela mostra dois passos (8 quadros e 1 ms). A chave
