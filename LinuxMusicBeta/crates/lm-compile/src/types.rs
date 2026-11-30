@@ -187,6 +187,10 @@ pub struct Environment {
     pub metronome_output: Option<Vec<u16>>,
     /// When the metronome sounds (`metronome.when`)
     pub metronome_when: MetronomeWhen,
+    /// The loudness of the click against the project's own (`metronome.volume`); none: 1
+    pub metronome_volume: Option<f32>,
+    /// The first beat of a bar sounds like any other (`metronome.accent` off)
+    pub metronome_flat: bool,
     /// The live MIDI input ports of the instrument role: an armed track with an instrument and no ports of its own
     /// takes all of them (I-7.1)
     pub midi_ports: Vec<PortIndex>,

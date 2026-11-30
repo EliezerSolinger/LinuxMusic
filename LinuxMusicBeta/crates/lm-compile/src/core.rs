@@ -1383,9 +1383,9 @@ impl CompilerCore {
             plan.metronome = Some((
                 metro,
                 Metronome {
-                    accent: accent.clone(),
+                    accent: if env.metronome_flat { beat.clone() } else { accent.clone() },
                     beat: beat.clone(),
-                    gain: real(&m, "volume", 0.8) as f32,
+                    gain: real(&m, "volume", 0.8) as f32 * env.metronome_volume.unwrap_or(1.0).clamp(0.0, 1.0),
                     enabled: flag(&m, "on", false),
                     only_recording: env.metronome_when == crate::types::MetronomeWhen::Recording,
                 },

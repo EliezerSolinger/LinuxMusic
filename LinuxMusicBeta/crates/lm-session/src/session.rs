@@ -1223,6 +1223,8 @@ impl Session {
                 self.preferences.text(&["metronome", "when"]).unwrap_or(""),
             ),
             metronome_output: self.metronome_output(),
+            metronome_volume: self.preferences.get(&["metronome", "volume"]).and_then(Value::as_real).map(|v| v as f32),
+            metronome_flat: self.preferences.bool(&["metronome", "accent"]) == Some(false),
             audition: self.midi.audition,
             ..Environment::default()
         }

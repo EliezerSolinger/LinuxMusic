@@ -58,7 +58,15 @@ pub fn defaults() -> Value {
                 ("channelMeter", Value::text("peak")),
             ]),
         ),
-        ("metronome", o(vec![("when", Value::text("recording"))])),
+(
+            "metronome",
+            o(vec![
+                ("when", Value::text("recording")),
+                // The click's loudness against the project's own (0 to 1) and whether the first beat of a bar is higher
+                ("volume", real(1.0)),
+                ("accent", Value::bool(true)),
+            ]),
+        ),
         (
             "recording",
             o(vec![("format", Value::text("rf64-24")), ("folder", Value::text("")), ("lanes", Value::bool(true))]),

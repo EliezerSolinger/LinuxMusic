@@ -148,6 +148,8 @@ pub(super) struct TempoLane {
     input: Option<(i64, Entity<InputState>, Subscription)>,
     /// How many items a tempo change left to render again
     rerender: Option<usize>,
+    /// The render asked for: how many items and since when; it ends when the core stops compiling
+    rendering: Option<(usize, std::time::Instant)>,
 }
 
 impl TempoLane {
@@ -664,6 +666,53 @@ impl CompositionPage {
 
     /// "Render N items" with Undo, after a tempo change that moves recorded audio tied to the tempo
     fn tempo_render_prompt(&self, cx: &Context<Self>) -> Option<AnyElement> {
+        // Rendering: the count, the seconds so far and Cancel (which undoes the change), until the core is done
+        if let Some((n, since)) = self.tempo.rendering {
+            let working = self.core.read(cx).port().activity().iter().any(|o| o.label.key == "session.compiling");
+            if working || since.elapsed() < std::time::Duration::from_millis(400) {
+                return Some(
+                    div()
+                        .id("tempo-rendering")
+                        .debug_selector(|| "tempo-rendering".into())
+                        .absolute()
+                        .top(px(LANE_TOP + 7.0))
+                        .right(px(10.))
+                        .h(px(20.))
+                        .px(px(6.))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .rounded(px(4.))
+                        .bg(c(THEME.bg3))
+                        .border_1()
+                        .border_color(c(THEME.orange))
+                        .text_size(px(11.))
+                        .text_color(c(THEME.text))
+                        .child(trf("Rendering {0} items, {1} s", &[&n, &since.elapsed().as_secs()]))
+                        .child(
+                            div()
+                                .id("tempo-render-cancel")
+                                .debug_selector(|| "tempo-render-cancel".into())
+                                .px(px(8.))
+                                .h(px(18.))
+                                .flex()
+                                .items_center()
+                                .rounded(px(3.))
+                                .bg(c(THEME.bg4))
+                                .cursor_pointer()
+                                .child(tr("Cancel"))
+                                .on_click(cx.listener(|p, _, _, cx| {
+                                    p.tempo.rendering = None;
+                                    p.core.update(cx, |core, _| {
+                                        core.report(|pt| pt.undo());
+                                    });
+                                    cx.notify();
+                                })),
+                        )
+                        .into_any_element(),
+                );
+            }
+        }
         let n = self.tempo.rerender?;
         let btn = |id: &'static str, label: String| {
             div()
@@ -698,8 +747,9 @@ impl CompositionPage {
                 .text_size(px(11.))
                 .text_color(c(THEME.text))
                 .child(trf("Render {0} items", &[&n]))
-                .child(btn("tempo-render-go", tr("Render").into()).on_click(cx.listener(|p, _, _, cx| {
+                .child(btn("tempo-render-go", tr("Render").into()).on_click(cx.listener(move |p, _, _, cx| {
                     p.tempo.rerender = None;
+                    p.tempo.rendering = Some((n, std::time::Instant::now()));
                     p.action("items.rerender", Value::NULL, cx);
                 })))
                 .child(btn("tempo-render-undo", tr("Undo").into()).on_click(cx.listener(|p, _, _, cx| {

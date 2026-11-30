@@ -17,6 +17,7 @@ Move the tempo point = Mover o ponto de andamento
 Time signature = Fórmula de compasso
 Render = Renderizar
 Render {0} items = Renderizar {0} itens
+Rendering {0} items, {1} s = Renderizando {0} itens, {1} s
 Re-render the recorded items = Renderizar de novo os itens gravados
 Tempo change at the cursor = Mudança de andamento no cursor
 Lock to the note = Travar na nota

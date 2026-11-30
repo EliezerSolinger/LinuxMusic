@@ -1164,6 +1164,7 @@ impl Settings {
     fn recording(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
         let when = self.get_text(cx, &["metronome", "when"], "recording");
         let format = self.get_text(cx, &["recording", "format"], "rf64-24");
+        let volume = self.get(cx, &["metronome", "volume"]).and_then(|v| v.as_real()).unwrap_or(1.0);
         vec![
             row(
                 "Metronome",
@@ -1179,6 +1180,14 @@ impl Settings {
                     |s, i, _, cx| s.set(cx, &["metronome", "when"], Value::text(["never", "recording", "always"][i])),
                 ),
             ),
+            row(
+                "Click volume",
+                Apply::Now,
+                stepper("metro-volume", format!("{} %", (volume * 100.0).round() as i64), cx, move |s, d, cx| {
+                    s.set(cx, &["metronome", "volume"], real(((volume * 10.0).round() / 10.0 + d as f64 * 0.1).clamp(0.0, 1.0)))
+                }),
+            ),
+            self.toggle("Accent on the first beat", "metro-accent", &["metronome", "accent"], true, cx),
             self.toggle("Takes in lanes", "lanes", &["recording", "lanes"], true, cx).hint(tr(
                 "Each pass on a lane of its own, the latest on top; off: the simple recorder, the new take replaces what it covers",
             )),
