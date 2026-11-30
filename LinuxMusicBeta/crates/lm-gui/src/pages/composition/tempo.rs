@@ -668,7 +668,16 @@ impl CompositionPage {
     fn tempo_render_prompt(&self, cx: &Context<Self>) -> Option<AnyElement> {
         // Rendering: the count, the seconds so far and Cancel (which undoes the change), until the core is done
         if let Some((n, since)) = self.tempo.rendering {
-            let working = self.core.read(cx).port().activity().iter().any(|o| o.label.key == "session.compiling");
+            let activity = self.core.read(cx).port().activity();
+            let renders: Vec<_> = activity.iter().filter(|o| o.label.key == "session.stretch.rendering").collect();
+            let working = !renders.is_empty()
+                || activity.iter().any(|o| matches!(o.label.key, "session.compiling" | "session.loading_resource"));
+            // The renderings' progress, when they publish it: the mean of the running ones
+            let done = if renders.is_empty() {
+                None
+            } else {
+                Some(renders.iter().map(|o| o.progress.unwrap_or(0.0)).sum::<f32>() / renders.len() as f32)
+            };
             if working || since.elapsed() < std::time::Duration::from_millis(400) {
                 return Some(
                     div()
@@ -688,7 +697,10 @@ impl CompositionPage {
                         .border_color(c(THEME.orange))
                         .text_size(px(11.))
                         .text_color(c(THEME.text))
-                        .child(trf("Rendering {0} items, {1} s", &[&n, &since.elapsed().as_secs()]))
+                        .child(match done {
+                            Some(p) => trf("Rendering {0} items, {1} %", &[&n, &((p * 100.0).round() as i64)]),
+                            None => trf("Rendering {0} items, {1} s", &[&n, &since.elapsed().as_secs()]),
+                        })
                         .child(
                             div()
                                 .id("tempo-render-cancel")

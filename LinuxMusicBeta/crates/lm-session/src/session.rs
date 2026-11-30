@@ -408,6 +408,8 @@ pub struct Session {
     builds_waiting: Vec<BuildRequest>,
     /// New nodes silent until built; nodes whose old processor plays while the new one builds (I-2.3, T7)
     waiting_nodes: BTreeSet<NodeKey>,
+    /// The tempo renderings asked for in this project (F-REC-090): rendering, loading, loaded or failed; asked once
+    stretching: BTreeSet<String>,
     replacing_nodes: BTreeSet<NodeKey>,
     /// Nodes whose last build failed (a plugin refusing a missing resource): nothing will come for them until the
     /// tree asks for another build, so they do not keep the session from being settled
@@ -703,6 +705,7 @@ impl Session {
             block: config.block,
             builds_waiting: Vec::new(),
             waiting_nodes: BTreeSet::new(),
+            stretching: BTreeSet::new(),
             replacing_nodes: BTreeSet::new(),
             failed_builds: BTreeSet::new(),
             compiling_since: None,
@@ -958,6 +961,7 @@ impl Session {
     pub fn settled(&self) -> bool {
         self.build_ops.is_empty()
             && self.load_ops.is_empty()
+            && !self.generic_ops.list.iter().any(|op| op.data == "stretch")
             && self.kind_ops.is_empty()
             && self.builds_waiting.is_empty()
             && self.waiting_nodes.is_empty()
@@ -1285,7 +1289,7 @@ impl Session {
     }
 
     fn installed(&mut self, c: Compiled) {
-        let Compiled { install, builds, cancelled, table, waiting, replacing, waiting_items, .. } = c;
+        let Compiled { install, builds, cancelled, table, waiting, replacing, waiting_items, stretches, .. } = c;
         if let Err(e) = self.engine.install(install) {
             self.notices.error(&e, Some(Target::Project), None);
             return;
@@ -1320,8 +1324,72 @@ impl Session {
                 self.request(&w.resource);
             }
         }
+        // The lanes that follow the tempo play their original until their rendering is there (F-REC-090)
+        for plan in stretches {
+            self.want_stretch(plan);
+        }
         self.start_ready_builds();
         // Write the tree's parameter values to the slots: a slot bound by this install starts from the tree (S20)
+    }
+
+    /// Asks for a tempo rendering once: loads it when the file is there, renders it in an operation (cancellable,
+    /// with progress) when not
+    fn want_stretch(&mut self, plan: lm_compile::stretch::StretchPlan) {
+        if !self.stretching.insert(plan.key.clone()) {
+            return;
+        }
+        let project = self.project.folder.root().to_path_buf();
+        if lm_io::stretch::render_path(&project, &plan.key).is_file() {
+            return self.request_render(&plan.key);
+        }
+        let source = match lm_io::resource_path_of(&project, plan.source.kind(), plan.source.key()) {
+            Ok(Some(path)) => path,
+            // The original is not here (yet): asked again at a later compilation
+            _ => {
+                self.stretching.remove(&plan.key);
+                return;
+            }
+        };
+        let job = lm_io::stretch::StretchJob {
+            source,
+            project,
+            key: plan.key.clone(),
+            key_frames: plan.key_frames.clone(),
+            output_frames: plan.output_frames,
+            rate: plan.rate,
+        };
+        let target = Target::Resource(plan.resource());
+        self.start(Label::new("session.stretch.rendering"), target, true, "stretch", move |cancel, progress| {
+            lm_io::stretch::render_stretch(&job, cancel, progress)?;
+            Ok(Value::object([("key", Value::text(job.key.clone()))]))
+        });
+    }
+
+    /// Loads a tempo rendering that is on disk (the same load as an audio resource, into the store's render slot)
+    fn request_render(&mut self, key: &str) {
+        let tag = format!("render/{key}");
+        if self.load_ops.list.iter().any(|op| op.data == tag) {
+            return;
+        }
+        let Ok(resource) = Resource::new(lm_compile::stretch::RENDER_KIND, key) else { return };
+        match self.resources.begin_load_render(key) {
+            Ok(job) => {
+                let target = Target::Resource(resource);
+                self.activity.clear(&target);
+                let handle = self.workers.start(move |cancel, progress| job.run(cancel, progress));
+                let started = self.clock.now();
+                self.load_ops.push(Op {
+                    handle,
+                    label: Label::new("session.loading_resource"),
+                    target,
+                    cancellable: true,
+                    started,
+                    data: tag,
+                });
+            }
+            Err(lm_io::ResourceState::Failed(e)) => self.activity.fail(Target::Resource(resource), e),
+            Err(_) => {}
+        }
     }
 
     /// Loads a resource in an operation on its target (I-12), once
@@ -1356,6 +1424,9 @@ impl Session {
     }
 
     fn request_one(&mut self, r: &Resource) {
+        if r.kind() == lm_compile::stretch::RENDER_KIND {
+            return self.request_render(r.key());
+        }
         if r.kind() != "audio" {
             return self.request_kind(r);
         }
@@ -1545,13 +1616,20 @@ impl Session {
             changed = true;
             match result {
                 Ok(loaded) => {
-                    self.resources.finish(&op.data, Ok(loaded));
+                    match op.data.strip_prefix("render/") {
+                        Some(key) => self.resources.finish_render(key, Ok(loaded)),
+                        None => self.resources.finish(&op.data, Ok(loaded)),
+                    }
                     self.needs_compile = true;
                 }
-                Err(e) if e.is_cancelled() => self.resources.finish(&op.data, Err(e)),
                 Err(e) => {
-                    self.activity.fail(op.target.clone(), e.clone());
-                    self.resources.finish(&op.data, Err(e));
+                    if !e.is_cancelled() {
+                        self.activity.fail(op.target.clone(), e.clone());
+                    }
+                    match op.data.strip_prefix("render/") {
+                        Some(key) => self.resources.finish_render(key, Err(e)),
+                        None => self.resources.finish(&op.data, Err(e)),
+                    }
                 }
             }
         }
@@ -1673,6 +1751,19 @@ impl Session {
                 | "devices.scan",
                 r,
             ) => self.core_op_finished(kind, target, r),
+            ("stretch", Ok(result)) => {
+                if let Some(key) = result.get("key").and_then(Value::as_text) {
+                    self.request_render(key);
+                }
+            }
+            ("stretch", Err(e)) => {
+                if e.is_cancelled() {
+                    // asked again by the next compilation that still wants it
+                    self.stretching.clear();
+                } else {
+                    self.notices.error(&e, Some(target), None);
+                }
+            }
             ("midi_import", Ok(result)) => self.midi_import_finished(result),
             ("resample", Ok(result)) => self.resample_finished(result),
             ("slicert.analyze", Ok(result)) => {
@@ -2243,6 +2334,7 @@ impl Session {
 
     fn replace_document(&mut self, mut document: Document, ui: Option<Value>) -> Result<()> {
         self.safe_mode_on = false;
+        self.stretching.clear();
         let _ = self.engine.commands().send(Command::Stop);
         self.feed = document.feed(Topic::All);
         self.document = document;

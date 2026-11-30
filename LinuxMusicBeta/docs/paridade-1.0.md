@@ -307,7 +307,7 @@ a ação contam como parcial.
 | F-REC-102 | Quantizar ao gravar | feito |  | lm-session/src/midi/record.rs,lm-gui/src/screens/settings.rs |
 | F-REC-103 | Entrada MIDI da faixa | feito |  | lm-gui/src/screens/instrument.rs,lm-session/src/midi/step.rs |
 | F-REC-104 | CC, pitch bend, aftertouch, program change na gravação; um t | feito |  | lm-session/src/midi/record.rs |
-| F-REC-090 | Re-renderizar takes quando o andamento muda | parcial | o aviso "Renderizar N itens" com Desfazer existe; agora o botão mostra "Renderizando N itens, X s" enquanto o núcleo compila e Cancelar desfaz a mudança; falta uma barra de progresso exata e a estimativa em segundos (a recompilação do stretch não publica progresso próprio) | lm-compile/src/stretch.rs,lm-io/src/stretch.rs |
+| F-REC-090 | Re-renderizar takes quando o andamento muda | feito | a compilação pede as renderizações das faixas presas ao andamento e a sessão as faz de verdade: uma operação cancelável com progresso por plano (render_stretch), depois a carga no repositório e uma nova compilação; até lá a faixa toca o original. A tela mostra "Renderizar N itens" com Desfazer e, rodando, "Renderizando N itens, X %" com Cancelar (que desfaz a mudança) | lm-session/src/session.rs,lm-io/src/stretch.rs,lm-compile/src/stretch.rs,lm-gui/src/pages/composition/tempo.rs |
 | F-REC-120 | Trocar de dispositivo sem reiniciar | feito |  | lm-gui/src/screens/settings.rs,lm-session/src/core_actions.rs |
 | F-REC-121 | Taxa de amostragem | feito |  | lm-gui/src/screens/settings.rs,lm-session/src/actions.rs |
 | F-REC-122 | Tamanho do bloco | feito |  | lm-gui/src/screens/settings.rs,lm-session/src/core_actions.rs |
