@@ -97,7 +97,7 @@ fn play(c: &Json, block: usize) -> Vec<Vec<f32>> {
     let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
     let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
     let mut events = Vec::new();
     for (i, n) in c["notes"].as_array().unwrap().iter().enumerate() {

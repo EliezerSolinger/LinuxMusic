@@ -46,7 +46,7 @@ fn build(seed: u32, channels: u16, block: usize) -> (Box<dyn Processor>, Process
         .with("ir", Value::resource(ir_key));
     let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
     let spec = ProcessSpec { sample_rate: RATE, max_block: block.max(1024) };
-    let cx = BuildContext { spec, resources: &resources, channels };
+    let cx = BuildContext { spec, resources: &resources, channels, offline: false };
     (registry.build(DESCRIPTOR.id, &state, &cx).unwrap(), spec)
 }
 

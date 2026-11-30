@@ -74,7 +74,7 @@ fn built_installed_played_and_replaced_while_playing() {
     let mut dummy = Dummy::new(renderer, 0, 2);
     let registry = Registry::new(&[&DESCRIPTOR]).expect("registry");
     let resources = ResourceView::new();
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let inst = NodeIndex::new(1, 1);
 
     let first = registry.build("testsine", &Value::empty_object(), &cx).expect("build");

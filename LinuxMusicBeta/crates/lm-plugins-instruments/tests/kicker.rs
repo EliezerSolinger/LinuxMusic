@@ -28,7 +28,7 @@ fn render_state(state: &Value, rate: u32, frames: usize, release_at: Option<u64>
     let complete = registry.complete("kicker", &state).unwrap();
     let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
     let resources = test_resources(registry.schemas(), "plugin:kicker", &complete, rate);
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let mut bench = Bench::instrument(registry.build("kicker", &state, &cx).unwrap(), spec, 2, SEED);
     let mut events = vec![note_on(0, 1, 45, 1.0)];
     if let Some(at) = release_at {

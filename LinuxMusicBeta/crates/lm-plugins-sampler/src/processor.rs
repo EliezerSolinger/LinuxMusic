@@ -9,7 +9,9 @@ use std::any::Any;
 
 use lm_base::Result;
 use lm_plugin::{BuildContext, StateView};
-use lm_render::{Adopted, ChannelsMut, Event, EventKind, Expression, ProcessContext, Processor};
+use lm_render::{
+    Adopted, ChannelsMut, Event, EventKind, Expression, PluginErrorKey, PluginRequest, ProcessContext, Processor,
+};
 use lm_sampler::{Engine, EngineConfig, EnvOverride, Params, Window};
 use lm_state::Value;
 
@@ -31,6 +33,9 @@ pub struct Sampler {
     /// The display frame: the hits of the keys, and the zone map of the instrument (made in the build)
     frame: Vec<f32>,
     frame_dirty: bool,
+    /// The stream misses already told to the host, and the frames until it may tell again
+    told_misses: u32,
+    quiet_until: u32,
 }
 
 impl std::fmt::Debug for Sampler {
@@ -87,7 +92,8 @@ impl Sampler {
         let frame = display_frame(&built.instrument);
         let mut engine = Engine::new(built.instrument, config);
         engine.set_params(engine_params(&values));
-        if engine.streams() {
+        // (an offline render reads the blocks itself: a thread that is late would leave holes in the file)
+        if engine.streams() && !cx.offline {
             // The long samples' tails are read by a thread of this processor (it ends when the processor is
             // dropped); if the thread cannot start, the engine reads the blocks itself
             let (link, mut feeder) = lm_sampler::stream::link(lm_sampler::stream::QUEUE);
@@ -113,6 +119,8 @@ impl Sampler {
             max_block: cx.spec.max_block,
             frame,
             frame_dirty: true,
+            told_misses: 0,
+            quiet_until: 0,
         })
     }
 
@@ -293,6 +301,20 @@ impl Processor for Sampler {
             self.event(e.kind);
         }
         self.render(&mut outs, position, frames - position);
+        self.quiet_until = self.quiet_until.saturating_sub(frames as u32);
+        if let Some(e) = self.current.as_ref()
+            && e.streams()
+        {
+            // A streamed block that was late is a hole in the sound: tell the host (at most once in ten seconds)
+            let misses = e.stream_misses();
+            if misses != self.told_misses
+                && self.quiet_until == 0
+                && cx.host.request(PluginRequest::Error(PluginErrorKey("sampler.stream.miss")))
+            {
+                self.told_misses = misses;
+                self.quiet_until = self.ghost_quiet_max.saturating_mul(100);
+            }
+        }
         if self.frame_dirty
             && let Some(d) = cx.display.as_deref_mut()
         {

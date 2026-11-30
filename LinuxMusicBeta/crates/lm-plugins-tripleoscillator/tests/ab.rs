@@ -122,7 +122,7 @@ fn the_plugin_plays_the_legacy_note() {
             }
             state =
                 state.with("modulation1", Value::text(algos[0].key())).with("modulation2", Value::text(algos[1].key()));
-            let cx = BuildContext { spec, resources: &resources, channels: 0 };
+            let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
             let processor = registry.build("tripleoscillator", &state, &cx).expect("build");
             let out = Bench::instrument(processor, spec, 2, SEED).render(FRAMES, 256, &[note_on(0, 1, 69, 1.0)], false);
             let reference = legacy(&knobs, shapes, algos, &wave);

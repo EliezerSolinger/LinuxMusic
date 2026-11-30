@@ -193,7 +193,7 @@ fn plugin(c: &Case) -> Vec<f32> {
     let state = registry.complete("mallets", &state).expect("complete");
     let resources = ResourceView::new();
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let processor = registry.build("mallets", &state, &cx).expect("build");
     let mut events = vec![note_on(0, 1, c.key, c.volume as f32 / 200.0)];
     for (frame, knob, v) in &c.changes {

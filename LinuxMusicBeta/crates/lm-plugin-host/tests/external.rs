@@ -68,7 +68,7 @@ fn a_mono_plugin_on_a_stereo_channel_runs_as_two_instances() {
     let registry = Registry::with_external(&[], vec![external(mono, Arc::clone(&config), None)]).unwrap();
     let id = plugin_id("test", "mono");
     let view = ResourceView::new();
-    let cx = BuildContext { spec: ProcessSpec { sample_rate: 48_000, max_block: 256 }, resources: &view, channels: 2 };
+    let cx = BuildContext { spec: ProcessSpec { sample_rate: 48_000, max_block: 256 }, resources: &view, channels: 2, offline: false };
     let state = registry.defaults(&id).unwrap();
     let mut p = registry.build(&id, &state, &cx).unwrap();
     let shape = BlockShape { inputs: 2, outputs: 2, sidechain: 0, in_place: true };

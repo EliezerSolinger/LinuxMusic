@@ -33,7 +33,7 @@ pub fn render(
     let complete = registry.complete(d.id, state).unwrap();
     let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
     let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let mut bench = Bench::instrument(registry.build(d.id, state, &cx).unwrap(), spec, 2, seed);
     bench.render(frames, 256, events, false)
 }

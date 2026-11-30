@@ -429,7 +429,7 @@ pub fn build(plugins: &Registry, b: &lm_compile::BuildRequest) -> Box<NodeCore> 
     let processor: Box<dyn Processor> = match &b.build {
         Build::Plugin { plugin, state, channels, .. } => {
             let view = ResourceView::new();
-            let cx = BuildContext { spec: b.spec, resources: &view, channels: *channels };
+            let cx = BuildContext { spec: b.spec, resources: &view, channels: *channels, offline: false };
             plugins.build(plugin, state, &cx).expect("build")
         }
         Build::Rack { .. } => Box::new(Pass),

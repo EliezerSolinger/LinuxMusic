@@ -67,7 +67,7 @@ fn bench(params: &[(&str, f64)], fields: &[(&str, &str)]) -> Bench {
     }
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
     let resources = ResourceView::new();
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     Bench::instrument(registry.build("probe", &state, &cx).expect("build"), spec, 2, 1)
 }
 
@@ -193,7 +193,7 @@ fn the_registry() {
     assert!(ports("nobody", &Value::empty_object()).is_none());
     let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
     let resources = ResourceView::new();
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let bad = Value::empty_object().with("voiceMode", Value::text("no-such-mode"));
     assert!(registry.build("probe", &bad, &cx).is_err(), "an invalid state is refused");
     let e = registry.build("panics", &Value::empty_object(), &cx).err().map(|e| e.key());

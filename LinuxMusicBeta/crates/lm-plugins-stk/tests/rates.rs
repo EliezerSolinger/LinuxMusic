@@ -21,7 +21,7 @@ fn render(state: &Value, rate: u32, key: u8, seconds: f64) -> Vec<f32> {
     let registry = Registry::new(&[&DESCRIPTOR]).expect("registry");
     let resources = ResourceView::new();
     let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let state = registry.complete("mallets", state).expect("complete");
     let p = registry.build("mallets", &state, &cx).expect("build");
     let frames = (seconds * f64::from(rate)) as usize;
@@ -142,7 +142,7 @@ fn a_bowed_note_keeps_its_pitch_for_thirty_minutes() {
     let resources = ResourceView::new();
     let rate = 48_000u32;
     let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let s = registry.complete("mallets", &state("tuned-bar", true)).expect("complete");
     let p = registry.build("mallets", &s, &cx).expect("build");
     let mut bench = Bench::instrument(p, spec, 2, 77);

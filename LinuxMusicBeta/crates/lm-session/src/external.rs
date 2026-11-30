@@ -417,6 +417,15 @@ impl Session {
                     vec![(ActionId::from("plugin.recreate"), Value::object([("node", node)]))],
                 );
             }
+            PluginRequest::Error(e) if e.0.starts_with("sampler.") => {
+                self.notices.push(
+                    e.0,
+                    vec![("node", Value::text(id.to_string()))],
+                    Severity::Warning,
+                    Some(Target::Node(id)),
+                    Vec::new(),
+                );
+            }
             PluginRequest::StateChanged => self.fetch_states(vec![key], false),
             PluginRequest::GestureBegin { .. } => {
                 self.external.open_edits = self.external.open_edits.saturating_add(1);

@@ -50,7 +50,7 @@ fn render(state: Value, resources: ResourceView, key: u8) -> Vec<Vec<f32>> {
     let registry = registry();
     let state = registry.complete("sampler", &state).expect("complete");
     let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let ports = registry.ports("sampler", &state).expect("ports");
     let channels: usize = ports.outputs.iter().map(|p| p.channels as usize).sum();
     let processor = registry.build("sampler", &state, &cx).expect("build");
@@ -119,7 +119,7 @@ fn a_file_that_is_not_a_gig_fails_with_a_clear_key() {
         .expect("complete");
     let view = ResourceView::new().with(r, Loaded::Bytes(Arc::from(vec![0u8; 4].into_boxed_slice())));
     let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
-    let cx = BuildContext { spec, resources: &view, channels: 0 };
+    let cx = BuildContext { spec, resources: &view, channels: 0, offline: false };
     let e = registry.build("sampler", &state, &cx).expect_err("not a gig");
     assert_eq!(e.key(), "sampler.gig.invalid");
 }

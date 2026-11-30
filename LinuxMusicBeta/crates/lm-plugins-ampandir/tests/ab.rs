@@ -166,7 +166,7 @@ fn run(name: &str) -> f32 {
     }
     let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
     let spec = ProcessSpec { sample_rate: rate, max_block: block };
-    let cx = BuildContext { spec, resources: &resources, channels: 2 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap_or_else(|e| panic!("{name}: {e}"));
 
     let mut events = Vec::new();

@@ -1488,7 +1488,7 @@ impl Session {
         };
         let handle = self.workers.start(move |cancel, _| {
             sleep_cancellable(delay, cancel)?;
-            build_processor(&plugins, &schemas, &build, spec, &resources, seed)
+            build_processor(&plugins, &schemas, &build, spec, &resources, seed, false)
         });
         let started = self.clock.now();
         self.build_ops.push(Op {
@@ -3077,10 +3077,11 @@ pub fn build_processor(
     spec: ProcessSpec,
     resources: &lm_plugin::ResourceView,
     seed: u64,
+    offline: bool,
 ) -> Result<Box<dyn Processor>> {
     match build {
         lm_compile::Build::Plugin { plugin, state, channels, .. } => {
-            let cx = lm_plugin::BuildContext { spec, resources, channels: *channels };
+            let cx = lm_plugin::BuildContext { spec, resources, channels: *channels, offline };
             plugins.build(plugin, state, &cx)
         }
         lm_compile::Build::Rack { master, stages, rack, channels, channel } => {

@@ -50,6 +50,9 @@ pub struct BuildContext<'a> {
     /// An effect: the channels of the channel it is inserted in (it works in place on all of them). An instrument:
     /// 0 (its outputs are its ports)
     pub channels: u16,
+    /// The processor is for a render that is not in real time (an export, a bounce): it must not give up exactness for
+    /// speed, e.g. a streaming sampler reads its blocks itself instead of from a thread that may be late
+    pub offline: bool,
 }
 
 /// Builds a processor from a state (complete: every field and every parameter present, see

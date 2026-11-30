@@ -51,7 +51,7 @@ fn level(d: &'static lm_plugin::Descriptor, rate: u32) -> f64 {
     let state = registry.defaults(d.id).expect("defaults");
     let resources = lm_plugin::ResourceView::new();
     let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
-    let cx = BuildContext { spec, resources: &resources, channels: 2 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let p = registry.build(d.id, &state, &cx).expect("build");
     let total = (1.4 * f64::from(rate)) as usize;
     let out = Bench::effect(p, spec, 2, 0, input).render(total, 256, &[], false);

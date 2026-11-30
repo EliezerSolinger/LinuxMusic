@@ -132,7 +132,7 @@ fn run(c: &Json) -> f32 {
     let state = state_for(unit, &c["settings"]);
     let spec = ProcessSpec { sample_rate: RATE as u32, max_block: block.max(32) };
     let resources = ResourceView::new();
-    let cx = BuildContext { spec, resources: &resources, channels: 2 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap_or_else(|e| panic!("{name}: {e}"));
     let latency = processor.latency() as usize;
 

@@ -119,7 +119,7 @@ fn the_sampler_plays_what_the_replaced_players_played() {
             assert!(font.is_file(), "{name}: the General MIDI SoundFont is not at {}", font.display());
             resources.insert(font_key.clone(), Loaded::File(Arc::from(font.as_path())));
         }
-        let cx = BuildContext { spec, resources: &resources, channels: 0 };
+        let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
         let ports = registry.ports("sampler", &state).expect("ports");
         let channels: usize = ports.outputs.iter().map(|p| p.channels as usize).sum();
         let processor = registry.build("sampler", &state, &cx).expect("build");

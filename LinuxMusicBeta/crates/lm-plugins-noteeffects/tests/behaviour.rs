@@ -11,7 +11,7 @@ fn bench(d: &'static Descriptor, state: Value) -> NoteBench {
     let registry = Registry::new(&[d]).expect("registry");
     let view = ResourceView::new();
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
-    let cx = BuildContext { spec, resources: &view, channels: 2 };
+    let cx = BuildContext { spec, resources: &view, channels: 2, offline: false };
     NoteBench::new(registry.build(d.id, &state, &cx).expect("build"), spec, 7)
 }
 

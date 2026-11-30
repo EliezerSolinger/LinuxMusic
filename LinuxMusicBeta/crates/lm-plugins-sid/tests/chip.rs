@@ -17,7 +17,7 @@ fn level(rate: u32, block: usize) -> f64 {
     let state = Value::empty_object().with(PARAMS_KEY, params);
     let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
     let resources = ResourceView::new();
-    let cx = BuildContext { spec, resources: &resources, channels: 0 };
+    let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
     let frames = rate as usize / 2;
     let out = Bench::instrument(processor, spec, 2, 0).render(frames, block, &[note_on(0, 1, 69, 1.0)], false);

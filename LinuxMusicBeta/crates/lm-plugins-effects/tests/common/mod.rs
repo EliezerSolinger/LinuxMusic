@@ -196,7 +196,7 @@ fn compare(
     let complete = registry.complete(d.id, &state).unwrap();
     let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
     let spec = ProcessSpec { sample_rate: rate, max_block: block.max(32) };
-    let cx = BuildContext { spec, resources: &resources, channels: 2 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap_or_else(|e| panic!("{name}: {e}"));
 
     let mut events = Vec::new();

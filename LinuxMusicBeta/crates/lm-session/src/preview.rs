@@ -209,7 +209,7 @@ pub fn render(
 ) -> Result<SampleData> {
     let (plugin, state, view, mut events) = prepare(registry, source, rate, first_soundfont)?;
     let spec = ProcessSpec { sample_rate: rate, max_block: BLOCK };
-    let mut processor = registry.build(&plugin, &state, &BuildContext { spec, resources: &view, channels: 0 })?;
+    let mut processor = registry.build(&plugin, &state, &BuildContext { spec, resources: &view, channels: 0, offline: true })?;
     let outputs: usize = registry
         .ports(&plugin, &state)
         .map_or(2, |p| p.outputs.iter().map(|o| o.channels as usize).sum::<usize>())

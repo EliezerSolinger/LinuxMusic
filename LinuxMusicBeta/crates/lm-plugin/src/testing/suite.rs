@@ -93,7 +93,7 @@ impl Plugin {
     fn build(&self, state: &Value, rate: u32) -> Box<dyn Processor> {
         let complete = self.complete(state);
         let resources = test_resources(self.registry.schemas(), &self.type_name, &complete, rate);
-        let cx = BuildContext { spec: spec(rate), resources: &resources, channels: 2 };
+        let cx = BuildContext { spec: spec(rate), resources: &resources, channels: 2, offline: false };
         self.registry
             .build(&self.id, state, &cx)
             .unwrap_or_else(|e| panic!("{}: the build of {} fails: {e}", self.id, to_json(state).unwrap_or_default()))

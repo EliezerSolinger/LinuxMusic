@@ -111,7 +111,7 @@ fn bench_of(state: &Value) -> Bench {
     let registry = Registry::new(&[&PROBE]).expect("registry");
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
     let r = crate::ResourceView::new();
-    let cx = BuildContext { spec, resources: &r, channels: 2 };
+    let cx = BuildContext { spec, resources: &r, channels: 2, offline: false };
     Bench::instrument(registry.build("streamprobe", state, &cx).expect("build"), spec, 2, 1)
 }
 
@@ -155,7 +155,7 @@ fn a_new_synth_lets_the_old_one_finish_its_notes() {
     let registry = Registry::new(&[&PROBE]).expect("registry");
     let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
     let r = crate::ResourceView::new();
-    let cx = BuildContext { spec, resources: &r, channels: 2 };
+    let cx = BuildContext { spec, resources: &r, channels: 2, offline: false };
     let new = registry.build("streamprobe", &b, &cx).expect("build");
     let (adopted, old) = bench.replace(new, true);
     assert_eq!(adopted, lm_render::Adopted::Yes);
