@@ -2420,3 +2420,30 @@ derruba ou trava o processo principal nem a thread de áudio.
   que eu afirmo (Ctrl+Alt+S, Ctrl+Alt+R, Ctrl+P, Ctrl+T, R, Ctrl+R, Ctrl+arrasto, Z/X, Cima/Baixo no editor de notas).
 - **Ligar dois controles** é o modulador (Macro com os dois como alvos, pela tela do modulador); o Ctrl+arrasto entre
   controles não foi feito.
+
+## Paridade 1.0 (27/11): casca e configurações
+
+- **Nenhuma preferência na tela sem leitor.** Percorri a tela de Configurações campo a campo; cada um tem quem o leia
+  (`general.reopenLast` na partida, `askBeforeClosing` e `interface.confirmTrackRemoval` na GUI, `newProjectRate` na tela Novo,
+  `plugins.windowsOnTop` ao criar a janela, `interface.tooltips`/`noteNames` por `ui::set_tooltips`/`set_note_names`,
+  `backup.*` na sessão, `folders.allowed`/`folders.soundfont` no núcleo, `audio.driftCorrection` ao abrir o CoreAudio).
+  Saíram, sem leitor possível: `general.longAudioSeconds`, `general.previewsToEnd`, `general.analogDesk`,
+  `interface.compactHeaders`, `plugins.oneInstrumentWindow`, `recording.quantizeMidi` (é `transport.recordQuantize`, do
+  projeto), `metronome.countInBars` (é `transport.metronome.countIn`, do projeto), `audio.rate` (o dispositivo abre na taxa
+  do projeto e converte na borda: escolher outra exigiria um pedido de taxa em cada backend de lm-io) e `advanced.sanitize`.
+- **Deriva entre placas.** `audio.driftCorrection` deixou de ser enfeite: `DeviceSetup::CoreAudio` ganhou `drift` e só
+  junta duas placas diferentes quando o usuário ligou a opção (U7); antes a sessão ligava sozinha quando os nomes diferiam.
+- **Dummy não é escolha.** O dispositivo Dummy é do `lm-headless` e dos testes; a tela lista só o que `status.backends` diz.
+- **Ao fechar.** Ação `session.closing {discard}`: para o que grava, leva o journal ao disco e, em "Não salvar", apaga journal
+  e autosave para o próximo Abrir não oferecê-los de volta.
+- **Erro do dispositivo abre Configurações** na página Áudio (um aviso de erro com alvo `Device`), uma vez por aviso.
+- **Um seletor de cor.** `ui::color` (paleta de 48 cores do legado e grade de amostras) é o único: faixa, clipe, marcador,
+  região e canal usam a mesma grade; os dados continuam como cada tipo os guarda (inteiro nos clipes, faixas e marcadores,
+  texto `#rrggbb` nos canais). A paleta de 8 cores do marcador e a de 12 matizes da composição saíram.
+- **Última pasta.** O diálogo de salvar começa onde o último terminou (memória do processo); o de abrir não aceita pasta
+  inicial no GPUI e fica com a memória do sistema.
+- **Menus dinâmicos na barra nativa.** A barra do macOS é refeita quando mudam os Recentes e os modelos: 10 posições fixas
+  (ações `Recent0..9` e `Template0..9`, sem argumentos), a n-ésima abre o n-ésimo item de `status`.
+- **Pollers de importação.** `files::length_now` passa a chamada de `peaks` por `Core::settle` (o erro é mostrado, o pedido que
+  espera é perguntado de novo), como `Core::report`; vale para `files.rs` e `browser_drop.rs`.
+
