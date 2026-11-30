@@ -95,6 +95,7 @@ pub const MENUS: &[MenuDef] = &[
             Action("view.automation"),
             Action("view.steps"),
             Action("view.browser"),
+            Action("file.notes"),
             Separator,
             Action("view.fullscreen"),
             Action("view.detach"),

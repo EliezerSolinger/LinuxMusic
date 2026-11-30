@@ -721,8 +721,14 @@ impl Workspace {
     fn finish(&mut self, what: Pending, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm = None;
         match what {
-            Pending::Quit => cx.quit(),
-            Pending::Close => window.remove_window(),
+            Pending::Quit => {
+                self.closing(false, cx);
+                cx.quit()
+            }
+            Pending::Close => {
+                self.closing(false, cx);
+                window.remove_window()
+            }
             Pending::Run(id, params) => self.run(&id, params, cx),
         }
     }
@@ -738,8 +744,19 @@ impl Workspace {
                 self.run("project.save", Value::NULL, cx);
                 self.finish(what, window, cx);
             }
-            Some(false) => self.finish(what, window, cx),
+            Some(false) => {
+                if matches!(what, Pending::Quit | Pending::Close) {
+                    self.closing(true, cx);
+                }
+                self.finish(what, window, cx)
+            }
         }
+    }
+
+    /// The routine on the way out (`session.closing`): the recording in progress, the journal on the disk and, when
+    /// the changes are thrown away, no journal or autosave left to be offered back
+    fn closing(&mut self, discard: bool, cx: &mut Context<Self>) {
+        self.run("session.closing", Value::object([("discard", Value::bool(discard))]), cx);
     }
 }
 

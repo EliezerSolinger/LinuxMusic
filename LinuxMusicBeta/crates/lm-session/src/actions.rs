@@ -101,6 +101,12 @@ pub static ACTIONS: &[ActionSpec] = &[
         },
         enabled: always,
     },
+    ActionSpec {
+        id: "session.closing",
+        label: "action.session.closing",
+        run: |s, p| s.closing(p.get("discard").and_then(Value::as_bool).unwrap_or(false)),
+        enabled: always,
+    },
     ActionSpec { id: "project.save", label: "action.project.save", run: |s, _| s.save(), enabled: writable },
     ActionSpec {
         id: "project.save_as",

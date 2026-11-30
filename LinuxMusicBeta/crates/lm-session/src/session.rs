@@ -2003,6 +2003,25 @@ impl Session {
         std::mem::take(&mut self.finished)
     }
 
+    /// The routine on the way out: stops what records, takes the journal to the disk and, when the changes are
+    /// being thrown away (`discard`), removes the journal and the autosave so the next opening does not offer them
+    pub fn closing(&mut self, discard: bool) -> Result<()> {
+        if self.record_start.is_some() {
+            self.stop();
+        }
+        self.sync_journal(Duration::from_secs(2));
+        if discard && !self.project.read_only {
+            for file in [self.project.folder.journal(), self.project.folder.autosave()] {
+                match std::fs::remove_file(&file) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(crate::folder::io_error("session.journal.read", &file, &e)),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Waits until the journal is on the disk (closing; the crash tests)
     pub fn sync_journal(&mut self, timeout: Duration) -> bool {
         if let Some(patch) = self.document.take_journal() {

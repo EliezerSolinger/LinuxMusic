@@ -1052,6 +1052,7 @@ impl CorePort for FakePort {
                 self.saved_serial = self.serial;
                 Ok(())
             }
+            "session.closing" => Ok(()),
             "take.reload" => match id_param().and(None::<Resource>).or_else(|| self.first_lane_of_track(2)) {
                 Some(res) => {
                     self.regenerate(res, Duration::from_millis(1500));
