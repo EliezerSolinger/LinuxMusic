@@ -17,6 +17,7 @@ mod guitarix_units;
 pub mod kicker;
 pub mod lb302;
 pub mod lomm;
+pub mod mallets;
 pub mod monstro;
 pub mod multitapecho;
 pub mod nes;
@@ -43,6 +44,7 @@ type SpecFn = fn() -> &'static PanelSpec;
 pub static ALL: &[(&str, SpecFn)] = &[
     (tripleoscillator::ID, || &tripleoscillator::PANEL),
     (ampandir::ID, || &ampandir::PANEL),
+    (mallets::ID, || &mallets::PANEL),
     (bitinvader::ID, || &bitinvader::PANEL),
     (kicker::ID, || &kicker::PANEL),
     ("bitcrush", || &effects::BITCRUSH_PANEL),
@@ -102,6 +104,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     frequencyshifter::ASSETS,
     granularpitchshifter::ASSETS,
     lomm::ASSETS,
+    mallets::ASSETS,
     crossovereq::ASSETS,
     delay::ASSETS,
     compressor::ASSETS,

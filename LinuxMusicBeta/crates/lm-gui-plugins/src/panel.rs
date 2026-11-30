@@ -94,6 +94,9 @@ struct SurfDrag {
     ctrl: usize,
     handle: usize,
     gesture: Gesture,
+    /// Where it began (surface-local) and the values of the parameters the surface reads then
+    press: (f32, f32),
+    base: Vec<(&'static str, f64)>,
 }
 
 /// A marker of a wave view being dragged: one gesture, the points as they are now
@@ -182,6 +185,8 @@ pub struct PluginPanel<H: PortHost> {
     /// The panel's own view (a selected tab, graph or string): not saved in the plugin
     view: u8,
     surf: Option<SurfDrag>,
+    /// The mouse over a surface: (the control, local x, local y)
+    cursor: Option<(usize, f32, f32)>,
     marker: Option<MarkerDrag>,
     /// The parameters a surface's drag has moved in the gesture still open (what the tree will hold at its commit)
     overrides: HashMap<&'static str, f64>,
@@ -241,6 +246,7 @@ impl<H: PortHost> PluginPanel<H> {
             graph: None,
             view: 0,
             surf: None,
+            cursor: None,
             marker: None,
             overrides: HashMap::new(),
             meters: HashMap::new(),
@@ -1008,6 +1014,12 @@ impl<H: PortHost> PluginPanel<H> {
         let field = |k: &str| self.field(k, cx);
         let range = |k: &str| self.schema.as_ref().and_then(|s| s.find_param(k)).map_or((0.0, 1.0), |p| (p.min, p.max));
         let wave = self.waves.get(&ctrl);
+        let (press, held) = match &self.surf {
+            Some(d) if d.ctrl == ctrl => (d.press, d.base.as_slice()),
+            _ => ((0.0, 0.0), &[][..]),
+        };
+        let base = |k: &str| held.iter().find(|(n, _)| *n == k).map_or_else(|| self.param(k, cx), |(_, v)| *v);
+        let hover = self.cursor.filter(|c| c.0 == ctrl).map(|c| (c.1, c.2));
         let sc = SurfaceCx {
             w: s.w,
             h: s.h,
@@ -1023,6 +1035,9 @@ impl<H: PortHost> PluginPanel<H> {
             tag: s.tag,
             zoom: self.zoom_of_ctrl(ctrl, s.tag),
             history: &[],
+            press,
+            base: &base,
+            hover,
         };
         Some(f(s, &sc))
     }
@@ -1070,7 +1085,11 @@ impl<H: PortHost> PluginPanel<H> {
         let Some((Some(handle), set_on_press)) = found else { return };
         let label = Label::new(c.name.key);
         let gesture = self.host.update(cx, |h, _| h.gesture_begin(label));
-        self.surf = Some(SurfDrag { ctrl, handle, gesture });
+        let base: Vec<(&'static str, f64)> = match &c.kind {
+            Kind::Surface(s) => s.reads.iter().map(|k| (*k, self.param(k, cx))).collect(),
+            _ => Vec::new(),
+        };
+        self.surf = Some(SurfDrag { ctrl, handle, gesture, press: (lx, ly), base });
         if set_on_press {
             self.surface_to(x, y, cx);
         }
@@ -1669,9 +1688,21 @@ impl<H: PortHost> PluginPanel<H> {
         }
         if inside && ev.pressed_button.is_none() {
             let over = self.control_at(x, y, cx);
+            // (a surface that reads the mouse: the spectrum's cursor)
+            let now = over.filter(|i| matches!(&self.spec.controls[*i].kind, Kind::Surface(_))).map(|i| {
+                let c = &self.spec.controls[i];
+                (i, x - c.x, y - c.y)
+            });
+            if now != self.cursor {
+                self.cursor = now;
+                cx.notify();
+            }
             self.hover(over, cx);
             self.hover_handle(over, x, y, cx);
         } else if !inside {
+            if self.cursor.take().is_some() {
+                cx.notify();
+            }
             self.hover(None, cx);
             self.hover_handle(None, x, y, cx);
         }
@@ -1746,6 +1777,23 @@ impl<H: PortHost> PluginPanel<H> {
             return;
         }
         if let Kind::Surface(s) = &self.spec.controls[ctrl].kind
+            && let Some(wheel) = s.wheel_at
+        {
+            // the wheel anywhere over the surface, with the cursor's place (the oscilloscope's zoom)
+            let lx = x - self.spec.controls[ctrl].x;
+            let frame = self.display_frame(cx);
+            let up = match ev.delta {
+                ScrollDelta::Lines(d) => d.y > 0.0,
+                ScrollDelta::Pixels(d) => d.y > px(0.),
+            };
+            let fine = ev.modifiers.control;
+            let edits = self
+                .with_surface(ctrl, &frame, None, cx, |_, sc| wheel(sc, lx, if up { 1.0 } else { -1.0 }, fine))
+                .unwrap_or_default();
+            self.apply_surface_edits(ctrl, edits, cx);
+            return;
+        }
+        if let Kind::Surface(s) = &self.spec.controls[ctrl].kind
             && let Some(wheel) = s.wheel_edit
         {
             // the wheel over a handle (`EqHandle::wheelEvent`): the nearest within reach
@@ -1770,29 +1818,7 @@ impl<H: PortHost> PluginPanel<H> {
                     near.map(|(i, _)| wheel(sc, i, if up { 1.0 } else { -1.0 }, fine)).unwrap_or_default()
                 })
                 .unwrap_or_default();
-            if !edits.is_empty() {
-                let label = Label::new(c.name.key);
-                let node = self.node;
-                let mut ops = Vec::new();
-                for (k, v) in &edits {
-                    let (lo, hi) = self
-                        .schema
-                        .as_ref()
-                        .and_then(|s| s.find_param(k))
-                        .map_or((f64::MIN, f64::MAX), |p| (p.min, p.max));
-                    if let Some(op) = self.param_op(k, widgets::fit_between(*v, lo, hi)) {
-                        ops.push(op);
-                    }
-                }
-                let live: Vec<(&'static str, f64)> = edits;
-                self.host.update(cx, |h, _| {
-                    for (k, v) in &live {
-                        h.port_mut().param_write(node, k, *v as f32);
-                    }
-                    h.report(|pt| pt.apply(label, ops));
-                });
-                cx.notify();
-            }
+            self.apply_surface_edits(ctrl, edits, cx);
             return;
         }
         if let Kind::Surface(s) = &self.spec.controls[ctrl].kind
@@ -1873,6 +1899,30 @@ impl<H: PortHost> PluginPanel<H> {
     }
 
     /// `Fader::wheelEvent`: a dB a notch (Shift 3, Ctrl 0.1, Alt none)
+    /// The parameters a surface's wheel moved, as one undo step (held to their ranges)
+    fn apply_surface_edits(&mut self, ctrl: usize, edits: Vec<(&'static str, f64)>, cx: &mut Context<Self>) {
+        if edits.is_empty() {
+            return;
+        }
+        let label = Label::new(self.spec.controls[ctrl].name.key);
+        let node = self.node;
+        let mut ops = Vec::new();
+        for (k, v) in &edits {
+            let (lo, hi) =
+                self.schema.as_ref().and_then(|s| s.find_param(k)).map_or((f64::MIN, f64::MAX), |p| (p.min, p.max));
+            if let Some(op) = self.param_op(k, widgets::fit_between(*v, lo, hi)) {
+                ops.push(op);
+            }
+        }
+        self.host.update(cx, |h, _| {
+            for (k, v) in &edits {
+                h.port_mut().param_write(node, k, *v as f32);
+            }
+            h.report(|pt| pt.apply(label, ops));
+        });
+        cx.notify();
+    }
+
     fn fader_wheel(&mut self, ctrl: usize, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let up = match ev.delta {
             ScrollDelta::Lines(d) => d.y > 0.0,
@@ -2421,6 +2471,7 @@ impl<H: PortHost> PluginPanel<H> {
                     Vec::new()
                 };
                 let zoom = self.zoom_of_ctrl(ctrl, sf.tag);
+                let hover = self.cursor.filter(|c| c.0 == ctrl).map(|c| (c.1, c.2));
                 let peaks = self.waves.get(&ctrl).and_then(|w| w.block.clone());
                 let window = self.waves.get(&ctrl).map_or((0.0, 1.0), |w| w.window);
                 let rate = self.project_rate(cx);
@@ -2449,6 +2500,7 @@ impl<H: PortHost> PluginPanel<H> {
                 }
                 active.hash(&mut h);
                 zoom.to_bits().hash(&mut h);
+                hover.map(|(x, y)| (x.to_bits(), y.to_bits())).hash(&mut h);
                 if fading {
                     // a light that fades: drawn again every 33 ms while the last change is recent
                     if history.last().is_some_and(|(age, _)| *age < 700.0) {
@@ -2484,6 +2536,9 @@ impl<H: PortHost> PluginPanel<H> {
                             tag: sf.tag,
                             zoom,
                             history: &history,
+                            press: (0.0, 0.0),
+                            base: &param,
+                            hover,
                         };
                         (sf.draw)(cv, &sc);
                     }),

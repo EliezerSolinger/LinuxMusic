@@ -172,6 +172,9 @@ fn snapshots() {
                             tag: sf.tag,
                             zoom: crate::spec::zoom_of(sf.tag).0,
                             history: &[],
+                            press: (0.0, 0.0),
+                            base: &param,
+                            hover: None,
                         };
                         (sf.draw)(&mut one, &sc);
                     }

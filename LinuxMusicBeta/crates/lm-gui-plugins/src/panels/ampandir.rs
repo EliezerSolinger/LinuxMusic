@@ -43,6 +43,7 @@ fn decoration(w: f32, h: f32, draw: crate::spec::SurfDrawFn) -> SurfaceSpec {
         live: false,
         wheel: false,
         wheel_edit: None,
+        wheel_at: None,
         peaks: None,
         tag: 0,
         markers: None,

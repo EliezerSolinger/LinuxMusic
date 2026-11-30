@@ -10,7 +10,8 @@
 //! radius 2, the two dotted diagonals, and the L and R labels (26 px; the legacy rotates them, here they sit where
 //! the rotation puts them). The colors are the Linux theme's (`VectorView`).
 //!
-//! Not ported: the wheel's zoom (20 to 1000 %, not saved by the legacy either) and the double click's color chooser.
+//! The wheel zooms from 20 to 1000 % (panel-local, not saved: the legacy did not either). Not ported: the double click's
+//! color chooser (the panels have no color dialog).
 
 use std::sync::LazyLock;
 
@@ -51,6 +52,8 @@ fn draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let (w, h) = (cx.w, cx.h);
     c.fill_rect(0.0, 0.0, w, h, Rgba::rgb(0, 0, 0));
     let (mx, my, scale) = geometry(w, h);
+    // the wheel's zoom: the tag's value is ten times the scale's inverse (10 is 100 %, 1 is 1000 %, 50 is 20 %)
+    let scale = scale * 10.0 / cx.zoom.max(1.0);
     let log = (cx.param)("logarithmic") >= 0.5;
     let lines = (cx.param)("linesMode") >= 0.5;
     let count = (cx.live(0, 0.0) as usize).min(POINTS);
@@ -130,9 +133,10 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| PanelSpec {
                 live: true,
                 wheel: false,
                 wheel_edit: None,
+                wheel_at: None,
                 peaks: None,
                 markers: None,
-                tag: 0,
+                tag: crate::spec::SURFACE_ZOOM | 10 | (1 << 8) | (50 << 16),
             },
             "view",
             0.0,

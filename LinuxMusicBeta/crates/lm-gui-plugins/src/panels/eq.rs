@@ -503,6 +503,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             live: true,
             wheel: false,
             wheel_edit: Some(wheel),
+            wheel_at: None,
             peaks: None,
             markers: None,
             tag: 0,

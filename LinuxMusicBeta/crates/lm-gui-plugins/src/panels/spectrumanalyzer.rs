@@ -8,7 +8,7 @@
 //! over it, on the legacy's grid and labels (the same tick series, a black field, `#1e2226` grid, `#c0cad4` labels);
 //! the waterfall as the history image scaled to its field, newest line on top, with its time labels.
 //!
-//! Not ported: the cursor's cross-hair with the frequency and level under it, and the two "resolution" knobs, which
+//! The cursor's cross-hair shows the frequency and level under the mouse. Not ported: the two "resolution" knobs, which
 //! are kept as parameters but have nothing to tune (the curves are drawn at one point per pixel). The section is a
 //! fixed size, not a splitter, and the waterfall's field is always there (black while the waterfall is off).
 
@@ -128,6 +128,36 @@ fn amp_y(amp: f32, (min, max): (f32, f32), log: bool, height: f32) -> f32 {
         let range = 10f32.powf(min / 10.0) - top;
         (amp - top) / range * height
     }
+}
+
+/// What the mouse is over in the spectrum field: its frequency in Hz and its level in dB (`SaSpectrumView`'s cursor
+/// readout), when it is inside the field
+fn under_cursor(cx: &SurfaceCx<'_>) -> Option<(f32, f32, f32, f32)> {
+    let (mx, my) = cx.hover?;
+    let g = spectrum_geometry(cx);
+    let (x, y) = (mx - g.left, my - g.top);
+    let (width, height) = (g.right - g.left, g.bottom);
+    if x < 0.0 || y < 0.0 || x > width || y > height {
+        return None;
+    }
+    let log_x = (cx.param)("logX") >= 0.5;
+    let log_y = (cx.param)("logY") >= 0.5;
+    let (lo, hi) = freq_range(cx, log_x);
+    let freq = if log_x {
+        let l = lo.log10();
+        10f32.powf(l + x / width * (hi.log10() - l))
+    } else {
+        lo + x / width * (hi - lo)
+    };
+    let (min, max) = amp_range(cx);
+    let db = if log_y {
+        max + y / height * (min - max)
+    } else {
+        let top = 10f32.powf(max / 10.0);
+        let range = 10f32.powf(min / 10.0) - top;
+        10.0 * (top + y / height * range).max(f32::MIN_POSITIVE).log10()
+    };
+    Some((freq, db, mx, my))
 }
 
 fn khz(f: i32) -> String {
@@ -290,6 +320,12 @@ fn draw_spectrum(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         }
     }
     outline(c, g.left, 1.0, width, height);
+    // the cursor's cross-hair
+    if let Some((_, _, mx, my)) = under_cursor(cx) {
+        let paint = Paint::Solid(Rgba::alpha(255, 255, 255, 90));
+        c.line((mx, g.top), (mx, g.bottom), 1.0, Cap::Flat, &paint);
+        c.line((g.left, my), (g.right, my), 1.0, Cap::Flat, &paint);
+    }
 }
 
 /// The display's 2 px rounded outline (drawn as four lines)
@@ -306,6 +342,18 @@ fn spectrum_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
     let g = spectrum_geometry(cx);
     let (freq, amp) = ticks(cx);
     let mut out = Vec::new();
+    if let Some((f, db, mx, my)) = under_cursor(cx) {
+        // the readout stays inside the field: to the left of the cursor in the right half
+        let left = mx > (g.left + g.right) / 2.0;
+        out.push(SurfText {
+            x: if left { mx - 6.0 } else { mx + 6.0 },
+            y: (my - 6.0).max(g.top + LABEL_PX),
+            px: LABEL_PX,
+            text: format!("{:.0} Hz  {:.1} dB", f, db),
+            color: 0xffffff,
+            centered: false,
+        });
+    }
     for (x, label) in freq {
         out.push(SurfText {
             x: g.left + x,
@@ -415,6 +463,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                 live: true,
                 wheel: false,
                 wheel_edit: None,
+                wheel_at: None,
                 peaks: None,
                 markers: None,
                 tag: 0,
@@ -440,6 +489,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                 live: true,
                 wheel: false,
                 wheel_edit: None,
+                wheel_at: None,
                 peaks: None,
                 markers: None,
                 tag: 0,

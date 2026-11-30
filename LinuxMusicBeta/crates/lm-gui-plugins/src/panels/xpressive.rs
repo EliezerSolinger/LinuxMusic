@@ -186,6 +186,7 @@ fn cover(tag: u32, w: f32, h: f32, texts: bool) -> SurfaceSpec {
         live: false,
         wheel: false,
         wheel_edit: None,
+        wheel_at: None,
         peaks: None,
         tag,
         markers: None,

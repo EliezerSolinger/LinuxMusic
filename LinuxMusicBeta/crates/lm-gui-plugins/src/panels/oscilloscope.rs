@@ -8,15 +8,15 @@
 //! the span the knobs ask for) as the legacy's `paintEvent` does: a line from each column's minimum to its maximum
 //! (to the next frame's, where a column is one frame). The wheel over it zooms the window (`Window Size`).
 //!
-//! Not ported: dragging the graph to scroll the offset (the Offset knob does it) and the wheel's zoom that keeps
-//! the point under the cursor (the wheel here steps the window's length).
+//! Dragging the graph scrolls the offset and the wheel zooms the window keeping the point under the cursor, as the
+//! legacy's `mouseMoveEvent` and `wheelEvent`.
 
 use std::sync::LazyLock;
 
 use crate::asset;
 use crate::assets::Asset;
 use crate::raster::{Canvas, Cap, Paint, Rgba};
-use crate::spec::{Bind, PanelSpec, SurfaceCx, SurfaceSpec, button, knob, led, surface};
+use crate::spec::{Bind, PanelSpec, SurfaceCx, SurfaceHandle, SurfaceSpec, button, knob, led, surface};
 use crate::widgets::{KnobStyle, LedColor};
 
 pub const ID: &str = "oscilloscope";
@@ -69,23 +69,54 @@ fn draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     }
 }
 
+/// The handle the drag takes: anywhere on the graph (`grab` is infinite), so one in the middle
+fn handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
+    vec![SurfaceHandle { x: cx.w / 2.0, y: cx.h / 2.0 }]
+}
+
+/// `OscilloscopeGraph::mouseMoveEvent`: dragging sideways moves where the window ends, by the fraction of the history
+/// the mouse crossed; the offset wraps
+fn drag(cx: &SurfaceCx<'_>, _handle: usize, x: f32, _y: f32) -> Vec<(&'static str, f64)> {
+    let (_, max) = (cx.range)("length");
+    let share = (cx.param)("length") / max.max(1.0);
+    let moved = f64::from(cx.press.0 - x) / f64::from(cx.w);
+    let phase = (cx.base)("phase") + moved * share;
+    vec![("phase", phase - phase.floor())]
+}
+
+/// `OscilloscopeGraph::wheelEvent`: the window's length zooms by 2^(notches / 2) and the offset moves so that the point
+/// under the cursor stays
+fn wheel(cx: &SurfaceCx<'_>, x: f32, notches: f64, _fine: bool) -> Vec<(&'static str, f64)> {
+    let (min, max) = (cx.range)("length");
+    let len = (cx.param)("length");
+    let zoom = (-notches / 2.0).exp2().clamp(min / len, max / len);
+    if (zoom > 1.0 && len >= max) || (zoom < 1.0 && len <= min) {
+        return Vec::new();
+    }
+    let under = (1.0 - f64::from(x / cx.w)) * (len / max);
+    let new_len = len * zoom;
+    let phase = ((cx.param)("phase") - under * (1.0 - zoom)).clamp((new_len / max).min(1.0), 1.0);
+    vec![("length", new_len), ("phase", phase)]
+}
+
 pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     let mut controls = vec![surface(
         SurfaceSpec {
             w: W,
             h: GRAPH_H,
             primary: "length",
-            reads: &["amp", "stereo"],
+            reads: &["amp", "stereo", "phase", "length"],
             field_reads: &[],
             draw,
             texts: None,
-            handles: None,
-            drag: None,
-            grab: 0.0,
+            handles: Some(handles),
+            drag: Some(drag),
+            grab: f32::INFINITY,
             set_on_press: false,
             live: true,
-            wheel: true,
+            wheel: false,
             wheel_edit: None,
+            wheel_at: Some(wheel),
             peaks: None,
             markers: None,
             tag: 0,

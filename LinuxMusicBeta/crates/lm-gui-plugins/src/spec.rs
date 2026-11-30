@@ -318,6 +318,12 @@ pub struct SurfaceCx<'a> {
     pub zoom: f32,
     /// What the live frame was in the last seconds, newest last: (age in ms, the frame); only for a live surface
     pub history: &'a [(f32, Vec<f32>)],
+    /// Where the drag in progress began (surface-local) and the parameters' values then, for a drag that moves by how
+    /// far the mouse went (the oscilloscope's offset); (0, 0) and the present values outside a drag
+    pub press: (f32, f32),
+    pub base: &'a dyn Fn(&str) -> f64,
+    /// The mouse over the surface, surface-local (the spectrum analyzer's cursor readout)
+    pub hover: Option<(f32, f32)>,
 }
 
 /// A bit of [`SurfaceSpec::tag`]: the wheel over the surface changes a panel-local zoom value (`SurfaceCx::zoom`, not
@@ -362,6 +368,8 @@ pub type SurfHandlesFn = fn(&SurfaceCx<'_>) -> Vec<SurfaceHandle>;
 /// The parameters a handle moves to when dragged to a local point
 pub type SurfDragFn = fn(&SurfaceCx<'_>, usize, f32, f32) -> Vec<(&'static str, f64)>;
 /// The parameters the wheel over a handle moves to: the handle, the notches (up positive) and whether Ctrl is held
+/// The parameters the wheel moves to at surface-local `x`: the notches (up positive) and whether Ctrl is held
+pub type SurfWheelAtFn = fn(&SurfaceCx<'_>, f32, f64, bool) -> Vec<(&'static str, f64)>;
 pub type SurfWheelFn = fn(&SurfaceCx<'_>, usize, f64, bool) -> Vec<(&'static str, f64)>;
 
 /// A drawn area fed by the plugin's parameters, fields and live frame, with handles the user drags: the XY pad, a
@@ -390,6 +398,8 @@ pub struct SurfaceSpec {
     pub wheel: bool,
     /// The wheel over a handle (the equalizer's bandwidth)
     pub wheel_edit: Option<SurfWheelFn>,
+    /// The wheel anywhere over the surface, with where the cursor is (the oscilloscope's zoom keeps the point under it)
+    pub wheel_at: Option<SurfWheelAtFn>,
     /// The surface shows a resource's waveform (the panel asks the port for its peaks and keeps the window; the wheel
     /// zooms it as the legacy `AudioFileProcessorWaveView` does)
     pub peaks: Option<PeaksSpec>,

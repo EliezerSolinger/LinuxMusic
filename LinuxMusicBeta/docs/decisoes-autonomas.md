@@ -2411,3 +2411,5 @@ derruba ou trava o processo principal nem a thread de áudio.
   que eu afirmo (Ctrl+Alt+S, Ctrl+Alt+R, Ctrl+P, Ctrl+T, R, Ctrl+R, Ctrl+arrasto, Z/X, Cima/Baixo no editor de notas).
 - **Ligar dois controles** é o modulador (Macro com os dois como alvos, pela tela do modulador); o Ctrl+arrasto entre
   controles não foi feito.
+- **Render offline e streaming (27/11).** `BuildContext` ganhou `offline`: a exportação e a prévia constroem os processadores com `offline: true`, e o Sampler então não liga a thread de leitura (o motor lê os blocos na própria chamada): a exportação não tem buracos. As faltas do modo ao vivo viram o aviso `sampler.stream.miss` (a thread de áudio pede `PluginRequest::Error`, no máximo uma vez a cada dez segundos; a sessão o mostra como aviso do nó).
+- **Mallets.** O legado tinha arte própria (três subpainéis que trocavam com o preset): painel próprio, com uma cópia dos knobs de cada modelo para cada preset, visível só enquanto o preset é do modelo.

@@ -289,6 +289,7 @@ fn ring(id: &'static str, x: f32, y: f32, large: bool) -> Control {
             live: false,
             wheel: false,
             wheel_edit: None,
+            wheel_at: None,
             peaks: None,
 
             markers: None,
@@ -319,6 +320,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             live: true,
             wheel: false,
             wheel_edit: None,
+            wheel_at: None,
             peaks: None,
             // the dB range: 36 at first, 3 dB a notch, from 3 to 96
             markers: None,
@@ -345,6 +347,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             live: false,
             wheel: false,
             wheel_edit: None,
+            wheel_at: None,
             peaks: None,
 
             markers: None,

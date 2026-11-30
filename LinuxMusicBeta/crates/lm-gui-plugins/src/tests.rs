@@ -967,3 +967,9 @@ fn the_slice_points_are_added_moved_and_removed_on_the_wave(cx: &mut TestAppCont
     o.settle();
     assert!(near(&slices_of(&mut o), &[0.0, 1.0]), "{:?}", slices_of(&mut o));
 }
+
+#[gpui::test]
+fn mallets(cx: &mut TestAppContext) {
+    let mut o = open(cx, &[(&lm_plugins_stk::DESCRIPTOR, true)], "mallets");
+    exercise(&mut o);
+}

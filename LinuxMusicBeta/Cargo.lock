@@ -3619,6 +3619,7 @@ dependencies = [
  "lm-plugins-opulenz",
  "lm-plugins-sampler",
  "lm-plugins-sid",
+ "lm-plugins-stk",
  "lm-plugins-tripleoscillator",
  "lm-port",
  "lm-port-fake",
