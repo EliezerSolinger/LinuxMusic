@@ -62,3 +62,7 @@ Denominator = Denominador
 Add target = Ligar a outro parâmetro
 Open audio file = Abrir arquivo de áudio
 Open in the Sampler = Abrir no Sampler
+Remove modulation = Tirar a modulação
+Link to another control = Ligar a outro controle
+Save .scl = Salvar .scl
+Save .kbm = Salvar .kbm

@@ -21,6 +21,9 @@
     "param.spin_coarse": [
       "shift-click"
     ],
-    "param.carry": []
+    "param.carry": [],
+    "param.link": [
+      "alt-click"
+    ]
   }
 }

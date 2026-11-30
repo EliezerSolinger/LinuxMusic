@@ -10,6 +10,9 @@
 //! modulator.remove_target { target: text }
 //! ```
 //!
+//! modulator.link         { node, param, to_node, to_param }          two controls tied: the first one's modulator (a new
+//!                         macro when it has none) gets the second as a target
+//!
 //! A parameter has at most one modulator (`modulator.param_taken`)
 
 use lm_base::{Error, Label, Result};
@@ -102,6 +105,39 @@ pub(crate) static ACTIONS: &[ActionSpec] = &[
                     ("targets", Value::list([target_value(owner, param, None)?])),
                 ]);
                 e.insert(owner, "modulators", n, m).map(|_| ())
+            })?;
+            Ok(())
+        },
+        enabled: writable,
+    },
+    ActionSpec {
+        id: "modulator.link",
+        label: "action.modulator.link",
+        run: |s, p| {
+            let from = node(p, "node")?;
+            let to = node(p, "to_node")?;
+            let param = p.get("param").and_then(Value::as_text).filter(|t| !t.is_empty()).ok_or_else(params)?;
+            let to_param = p.get("to_param").and_then(Value::as_text).filter(|t| !t.is_empty()).ok_or_else(params)?;
+            if (from, param) == (to, to_param) {
+                return Ok(());
+            }
+            if taken(s.document().root(), to, to_param).is_some() {
+                return Err(Error::new("modulator.param_taken").arg("param", to_param));
+            }
+            let existing = taken(s.document().root(), from, param);
+            s.document_mut().transact(Label::new("modulator.link"), |e| match existing {
+                Some(m) => {
+                    let n = e.find(m).and_then(|o| o.get("targets")).map_or(0, Value::len);
+                    e.insert(m, "targets", n, target_value(to, to_param, None)?).map(|_| ())
+                }
+                None => {
+                    let n = e.find(from).and_then(|o| o.get("modulators")).map_or(0, Value::len);
+                    let m = Value::object([
+                        ("kind", Value::text("macro")),
+                        ("targets", Value::list([target_value(from, param, None)?, target_value(to, to_param, None)?])),
+                    ]);
+                    e.insert(from, "modulators", n, m).map(|_| ())
+                }
             })?;
             Ok(())
         },

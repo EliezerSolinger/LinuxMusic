@@ -116,6 +116,7 @@ pub struct StepEditor {
     /// The core plays the first item alone, in a loop (`item.audition`); `audio_ran`: its transport was seen running
     item_audio: bool,
     audio_ran: bool,
+    _release: gpui::Subscription,
     ticks_per_sec: f64,
     cells: Rc<RefCell<HashMap<NodeId, Bounds<Pixels>>>>,
     /// the items read from the tree by revision, so a mouse event reads nothing again
@@ -141,7 +142,17 @@ impl StepEditor {
             let tps = map.tick_at(map.sample_rate() as i64) as f64;
             (core.port_mut().feed(Topic::All), items, tps.max(1.0))
         });
+        // closing the editor ends the item it was playing
+        let core = scx.core.clone();
+        let release = cx.on_release(move |st: &mut StepEditor, cx| {
+            if st.item_audio {
+                core.update(cx, |c, _| {
+                    c.report(|pt| pt.run_action("item.audition_stop".into(), Value::NULL));
+                });
+            }
+        });
         StepEditor {
+            _release: release,
             focus: cx.focus_handle(),
             feed,
             items,

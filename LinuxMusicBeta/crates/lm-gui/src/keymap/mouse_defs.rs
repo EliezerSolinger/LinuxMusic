@@ -412,6 +412,13 @@ pub const MOUSE: &[MouseDef] = &[
         gestures: &["wheel"],
     },
     MouseDef {
+        id: "param.link",
+        ctx: "Instrument",
+        label: "Link to another control",
+        target: "Control",
+        gestures: &["secondary-click"],
+    },
+    MouseDef {
         id: "param.carry",
         ctx: "Instrument",
         label: "Carry the value",
@@ -446,6 +453,13 @@ pub const MOUSE: &[MouseDef] = &[
         label: "Wheel, 1000 steps",
         target: "Control",
         gestures: &["secondary-wheel"],
+    },
+    MouseDef {
+        id: "param.link",
+        ctx: "Effect",
+        label: "Link to another control",
+        target: "Control",
+        gestures: &["secondary-click"],
     },
     MouseDef {
         id: "param.carry",

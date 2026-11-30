@@ -18,6 +18,9 @@
     "param.wheel_fine": [
       "secondary-wheel"
     ],
-    "param.carry": []
+    "param.carry": [],
+    "param.link": [
+      "alt-click"
+    ]
   }
 }

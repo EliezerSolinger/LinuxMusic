@@ -160,6 +160,8 @@ pub enum MenuItem {
     MidiForget,
     MidiBinding,
     Modulate,
+    /// Takes the control off its modulator (its target is removed; the modulator stays)
+    Unmodulate,
     AddLane,
     RemoveLane,
     ToggleLog,
@@ -208,6 +210,8 @@ pub struct PluginPanel<H: PortHost> {
     pressed: Option<usize>,
     /// Shift+drag: the value carried, from this control
     carried: Option<(usize, f64)>,
+    /// Ctrl+click, dropped on another control: the two are linked by a macro modulator (F-CTL-006)
+    linking: Option<usize>,
     float: Option<Float>,
     hovered: Option<usize>,
     menu: Option<Menu>,
@@ -259,6 +263,7 @@ impl<H: PortHost> PluginPanel<H> {
             graph_last_x: HashMap::new(),
             pressed: None,
             carried: None,
+            linking: None,
             float: None,
             hovered: None,
             menu: None,
@@ -1370,6 +1375,8 @@ impl<H: PortHost> PluginPanel<H> {
                         self.open_entry(ctrl, window, cx);
                     } else if m.shift {
                         self.carried = Some((ctrl, self.param(c.target().key(), cx)));
+                    } else if m.control && !m.alt && matches!(c.target(), Target::Param(_)) {
+                        self.linking = Some(ctrl);
                     } else if !m.control && !m.alt && !m.platform {
                         self.begin_drag(ctrl, y, cx);
                     }
@@ -1747,6 +1754,22 @@ impl<H: PortHost> PluginPanel<H> {
             self.set(i, Value::real(0.0).unwrap_or_default(), cx);
         }
         self.pressed = None;
+        if let Some(from) = self.linking.take()
+            && let Some(to) = self.control_at(x, y, cx)
+            && to != from
+            && matches!(self.spec.controls[to].target(), Target::Param(_))
+        {
+            let (a, b) = (self.spec.controls[from].target().key(), self.spec.controls[to].target().key());
+            let params = Value::object([
+                ("node", Value::text(self.node.to_string())),
+                ("param", Value::text(a)),
+                ("to_node", Value::text(self.node.to_string())),
+                ("to_param", Value::text(b)),
+            ]);
+            self.host.update(cx, |h, _| {
+                h.report(|pt| pt.run_action("modulator.link".into(), params));
+            });
+        }
         if let Some((from, v)) = self.carried.take()
             && let Some(to) = self.control_at(x, y, cx)
             && to != from
@@ -2090,6 +2113,9 @@ impl<H: PortHost> PluginPanel<H> {
         items.push((MenuItem::MidiBinding, true));
         if param {
             items.push((MenuItem::Modulate, true));
+            if self.modulator_target(ctrl, cx).is_some() {
+                items.push((MenuItem::Unmodulate, true));
+            }
         }
         if param {
             if self.lane(ctrl, cx).is_some() {
@@ -2130,6 +2156,7 @@ impl<H: PortHost> PluginPanel<H> {
             MenuItem::MidiForget => Text::new("Remove MIDI mapping").show(),
             MenuItem::MidiBinding => Text::new("MIDI binding…").show(),
             MenuItem::Modulate => Text::new("Modulate…").show(),
+            MenuItem::Unmodulate => Text::new("Remove modulation").show(),
             MenuItem::AddLane => Text::new("Add automation lane").show(),
             MenuItem::RemoveLane => Text::new("Remove automation lane").show(),
             MenuItem::ToggleLog => {
@@ -2175,6 +2202,14 @@ impl<H: PortHost> PluginPanel<H> {
             }
             MenuItem::MidiBinding => cx.emit(PanelEvent::OpenBinding(self.map_target(ctrl))),
             MenuItem::Modulate => cx.emit(PanelEvent::OpenModulator(self.map_target(ctrl))),
+            MenuItem::Unmodulate => {
+                if let Some(target) = self.modulator_target(ctrl, cx) {
+                    let params = Value::object([("target", Value::text(target.to_string()))]);
+                    self.host.update(cx, |h, _| {
+                        h.report(|pt| pt.run_action("modulator.remove_target".into(), params));
+                    });
+                }
+            }
             MenuItem::AddLane => {
                 if let Some(owner) = self.owner(cx) {
                     let lane = Value::object([
@@ -2242,6 +2277,25 @@ impl<H: PortHost> PluginPanel<H> {
             Target::Param(k) => MapTarget::Param { node, key: k.to_owned() },
             Target::Field(k) => MapTarget::Field { node, path: vec![PathStep::key("state"), PathStep::key(k)] },
         }
+    }
+
+    /// The target node of the modulator that moves this control, if one does
+    fn modulator_target(&self, ctrl: usize, cx: &App) -> Option<NodeId> {
+        let Target::Param(key) = self.spec.controls[ctrl].target() else { return None };
+        let node = self.node.to_string();
+        let mut found = None;
+        self.host.read(cx).port().root().walk(&mut |_, v| {
+            if found.is_some() {
+                return;
+            }
+            let hit = v.get("node").and_then(Value::as_text) == Some(node.as_str())
+                && v.get("param").and_then(Value::as_text) == Some(key)
+                && v.get("amount").is_some();
+            if hit {
+                found = v.get("id").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
+            }
+        });
+        found
     }
 
     /// The project's mappings that move this control
@@ -3145,6 +3199,7 @@ fn menu_name(item: MenuItem) -> &'static str {
         MenuItem::MidiForget => "midi-forget",
         MenuItem::MidiBinding => "midi-binding",
         MenuItem::Modulate => "modulate",
+        MenuItem::Unmodulate => "unmodulate",
         MenuItem::AddLane => "add-lane",
         MenuItem::RemoveLane => "remove-lane",
         MenuItem::ToggleLog => "toggle-log",

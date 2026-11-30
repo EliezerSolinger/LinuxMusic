@@ -34,6 +34,13 @@ pub(crate) static ACTIONS: &[ActionSpec] = &[
         run: |s, p| set_file(s, p, true),
         enabled: |s| !s.project().read_only,
     },
+    ActionSpec {
+        id: "tuning.save",
+        label: "action.tuning.save",
+        // {track, keymap?: bool, path}: the track's scale (or keymap) as a .scl (.kbm) file at `path`
+        run: save,
+        enabled: |_| true,
+    },
     ActionSpec { id: "tuning.clear", label: "action.tuning.clear", run: clear, enabled: |s| !s.project().read_only },
 ];
 
@@ -95,6 +102,25 @@ fn set_file(s: &mut Session, p: &Value, keymap: bool) -> Result<()> {
     let label = Label::new(if keymap { "tuning.set_keymap" } else { "tuning.set_scale" });
     s.document_mut().transact(label, |e| e.set(node, &[PathStep::key("tuning")], tuning))?;
     s.request(&resource);
+    Ok(())
+}
+
+/// The tuning file of the track written where the user chose (a few kilobytes, copied here)
+fn save(s: &mut Session, p: &Value) -> Result<()> {
+    let (_, track) = track_of(s, p)?;
+    let keymap = p.get("keymap").and_then(Value::as_bool).unwrap_or(false);
+    let path = p.get("path").and_then(Value::as_text).filter(|t| !t.is_empty()).ok_or_else(params)?;
+    let field = if keymap { "keymap" } else { "scale" };
+    let resource = track
+        .get("tuning")
+        .and_then(|t| t.get(field))
+        .and_then(Value::as_resource)
+        .ok_or_else(|| Error::new("tuning.file.none").arg("file", field))?;
+    let from = lm_io::resource_path_of(s.project().folder.root(), TUNING_KIND, resource.key())?
+        .ok_or_else(|| Error::new("tuning.file.none").arg("file", field))?;
+    std::fs::copy(&from, path).map_err(|e| {
+        Error::new("tuning.file.unwritable").arg("path", path.to_string()).arg("why", e.to_string())
+    })?;
     Ok(())
 }
 

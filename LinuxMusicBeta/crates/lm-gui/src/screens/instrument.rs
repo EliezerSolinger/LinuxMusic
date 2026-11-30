@@ -389,11 +389,13 @@ pub struct EditorState<C> {
     pub typing: Option<(Ctl, Entity<InputState>, Subscription)>,
     /// Shift+drag: a value carried to another control
     pub carried: Option<f64>,
+    /// Ctrl+click on a control, dropped on another: the two are linked by a macro modulator (F-CTL-006)
+    pub linking: Option<Ctl>,
 }
 
 impl<C> Default for EditorState<C> {
     fn default() -> Self {
-        EditorState { drag: None, popup: None, typing: None, carried: None }
+        EditorState { drag: None, popup: None, typing: None, carried: None, linking: None }
     }
 }
 
@@ -480,6 +482,12 @@ pub fn begin_drag<C: Clone + 'static, V: ParamHost<C>>(
         v.editor().carried = Some(value);
         return;
     }
+    if crate::keymap::fires(V::KEYMAP, "param.link", ev.button, ev.click_count, &ev.modifiers) {
+        if matches!(c_.slot, Slot::Param(_) | Slot::TrackVolume) {
+            v.editor().linking = Some(c_);
+        }
+        return;
+    }
     if crate::keymap::fires(V::KEYMAP, "param.type", ev.button, ev.click_count, &ev.modifiers) {
         start_typing(v, c_, value, window, cx);
         return;
@@ -526,6 +534,7 @@ pub fn drag_end<C: Clone + 'static, V: ParamHost<C>>(v: &mut V, cx: &mut Context
         cx.notify();
     }
     v.editor().carried = None;
+    v.editor().linking = None;
 }
 
 fn start_typing<C: Clone + 'static, V: ParamHost<C>>(
@@ -808,6 +817,20 @@ pub fn control<C: Clone + 'static, V: ParamHost<C>>(this: &V, c_: Ctl, cx: &Cont
         .on_mouse_up(
             MouseButton::Left,
             cx.listener(move |v: &mut V, _: &MouseUpEvent, _, cx| {
+                if let Some(from) = v.editor().linking.take()
+                    && matches!(cu.slot, Slot::Param(_) | Slot::TrackVolume)
+                    && (from.node, from.key()) != (cu.node, cu.key())
+                {
+                    let params = Value::object([
+                        ("node", Value::text(from.node.to_string())),
+                        ("param", Value::text(from.key())),
+                        ("to_node", Value::text(cu.node.to_string())),
+                        ("to_param", Value::text(cu.key())),
+                    ]);
+                    let core = v.core().clone();
+                    run_action(&core, "modulator.link", params, cx);
+                    return;
+                }
                 if let Some(x) = v.editor().carried.take()
                     && !matches!(cu.kind, CtlKind::Choice { .. })
                 {
@@ -1791,6 +1814,12 @@ impl InstrumentWindow {
     fn keyboard_view(&self, cx: &Context<Self>) -> impl IntoElement {
         let held = self.held;
         let bounds = self.keys_bounds.clone();
+        // the base note, the first and the last key of the track (F-IJN-021)
+        let marks = self.track_view(cx).map_or([None; 3], |_| {
+            let keys = self.track.and_then(|t| self.scx.core.read(cx).port().find(t)).and_then(|n| n.get("keys").cloned());
+            let at = |k: &str| keys.as_ref().and_then(|v| v.get(k)).and_then(Value::as_int).and_then(|n| u8::try_from(n).ok());
+            [at("base"), at("first"), at("last")]
+        });
         div()
             .id("iw-keys")
             .debug_selector(|| "iw-keys".into())
@@ -1803,7 +1832,7 @@ impl InstrumentWindow {
                     |_, _, _| {},
                     move |b, _, window, _| {
                         bounds.set(Some(b));
-                        paint_keys(b, held, window);
+                        paint_keys(b, held, marks, window);
                     },
                 )
                 .size_full(),
@@ -2605,6 +2634,20 @@ impl InstrumentWindow {
                         .on_click(cx.listener(|w, _, _, cx| w.pick_tuning(true, cx))),
                 )
                 .child(
+                    button("iw-tuning-save-scale", tr("Save .scl"), false, 0)
+                        .h(px(22.))
+                        .px(px(8.))
+                        .debug_selector(|| "iw-tuning-save-scale".into())
+                        .on_click(cx.listener(|w, _, _, cx| w.save_tuning(false, cx))),
+                )
+                .child(
+                    button("iw-tuning-save-keymap", tr("Save .kbm"), false, 0)
+                        .h(px(22.))
+                        .px(px(8.))
+                        .debug_selector(|| "iw-tuning-save-keymap".into())
+                        .on_click(cx.listener(|w, _, _, cx| w.save_tuning(true, cx))),
+                )
+                .child(
                     button("iw-tuning-clear", tr("Clear"), false, 0)
                         .h(px(22.))
                         .px(px(8.))
@@ -2696,6 +2739,27 @@ impl InstrumentWindow {
                 ]);
                 let core = w.scx.core.clone();
                 run_action(&core, "plugin.load_into_field", params, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The track's `.scl` or `.kbm` written to a file the user names (`tuning.save`)
+    fn save_tuning(&mut self, keymap: bool, cx: &mut Context<Self>) {
+        let Some(track) = self.track else { return };
+        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(if keymap { "tuning.kbm" } else { "tuning.scl" }));
+        cx.spawn(async move |w, cx| {
+            let Ok(Ok(Some(path))) = rx.await else { return };
+            let Some(path) = path.to_str().map(str::to_string) else { return };
+            let _ = w.update(cx, |w, cx| {
+                let params = Value::object([
+                    ("track", Value::text(track.to_string())),
+                    ("keymap", Value::bool(keymap)),
+                    ("path", Value::text(path.as_str())),
+                ]);
+                let core = w.scx.core.clone();
+                run_action(&core, "tuning.save", params, cx);
             });
         })
         .detach();
@@ -2810,7 +2874,7 @@ fn key_at(b: Bounds<Pixels>, p: Point<Pixels>) -> Option<u8> {
     (LO..=HI).filter(|k| !is_black(*k)).nth((x / ww) as usize)
 }
 
-fn paint_keys(b: Bounds<Pixels>, held: Option<u8>, window: &mut Window) {
+fn paint_keys(b: Bounds<Pixels>, held: Option<u8>, marks: [Option<u8>; 3], window: &mut Window) {
     let whites = (LO..=HI).filter(|k| !is_black(*k)).count() as f32;
     let ww = b.size.width.as_f32() / whites;
     let h = b.size.height.as_f32();
@@ -2823,6 +2887,14 @@ fn paint_keys(b: Bounds<Pixels>, held: Option<u8>, window: &mut Window) {
         let x = b.origin.x.as_f32() + white_index(k) as f32 * ww - ww * 0.3;
         let col = if held == Some(k) { THEME.green } else { THEME.lcd_bg };
         window.paint_quad(fill(Bounds::new(point(px(x), b.origin.y), size(px(ww * 0.6), px(h * 0.6))), c(col)));
+    }
+    // a dot at the foot of the base note (green) and of the first and the last key (blue)
+    for (i, k) in marks.into_iter().enumerate() {
+        let Some(k) = k.filter(|k| (LO..=HI).contains(k)) else { continue };
+        let x = b.origin.x.as_f32() + white_index(k) as f32 * ww + if is_black(k) { -ww * 0.1 } else { ww * 0.3 };
+        let y = b.origin.y.as_f32() + if is_black(k) { h * 0.45 } else { h - 9.0 };
+        let col = if i == 0 { THEME.green } else { THEME.blue };
+        window.paint_quad(fill(Bounds::new(point(px(x), px(y)), size(px(ww * 0.4), px(6.))), c(col)));
     }
 }
 
