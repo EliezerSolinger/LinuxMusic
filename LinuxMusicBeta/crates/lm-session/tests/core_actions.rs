@@ -160,3 +160,19 @@ fn the_save_template_needs_a_saved_project() {
     let e = s.run_action("project.save_template", &Value::NULL).unwrap_err();
     assert_eq!(e.key(), "session.project.untitled");
 }
+
+/// F-PRJ-002: the factory templates are built by the document's own edits, so each one is a valid project
+#[test]
+fn the_factory_templates_are_valid_projects() {
+    let dir = TempDir::new("factory-templates");
+    let s = session(&dir);
+    for (name, tracks) in [("Band recording", 8), ("Beat", 1), ("Songwriting", 2)] {
+        let tree = s.factory_template_tree(name).unwrap_or_else(|e| panic!("{name}: {}", e.key()));
+        assert_eq!(tree.get("tracks").map_or(0, Value::len), tracks, "{name}");
+        // the two returns of a new desk stay
+        assert_eq!(tree.get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len), 2, "{name}");
+    }
+    let beat = s.factory_template_tree("Beat").unwrap();
+    let item = beat.get("tracks").unwrap().at(0).unwrap().get("items").unwrap().at(0).unwrap().clone();
+    assert_eq!(item.get("notes").map_or(0, |n| n.entries().count()), 13, "kick 3, snare 2, hat 8");
+}

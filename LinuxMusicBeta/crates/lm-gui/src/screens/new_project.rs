@@ -9,7 +9,7 @@ use lm_port::Value;
 
 use super::ScreenCx;
 use super::settings::{form_row, khz, modal_size, note, obj, port_action, segmented};
-use crate::ui::{THEME, button, c, tbutton, tr};
+use crate::ui::{THEME, button, c, tbutton, tr, tr_str};
 
 const RATES: [i64; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
 
@@ -116,6 +116,8 @@ impl Render for NewProject {
         let mut names = vec![(tr("Empty").into(), self.template == 0, true)];
         names.extend(templates.iter().enumerate().map(|(i, t)| {
             let n = t.get("name").and_then(Value::as_text).unwrap_or("").to_string();
+            // the factory's are named by the program (translated); the user's are as typed
+            let n = if t.get("factory").and_then(Value::as_bool) == Some(true) { tr_str(&n).to_string() } else { n };
             (n.into(), self.template == i + 1, true)
         }));
         div()

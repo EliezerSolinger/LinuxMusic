@@ -475,7 +475,7 @@ a ação contam como parcial.
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
 | F-PRJ-001 | Novo projeto | feito |  | lm-gui/src/screens/new_project.rs,lm-session/src/actions.rs |
-| F-PRJ-002 | Modelos | feito | modelos do usuário (pasta templates) e "Salvar como modelo padrão" (`project.save_template {default}`, modelo "Default", que a tela de Novo projeto oferece primeiro); modelos de fábrica ficam com o conteúdo de fábrica (F-BRW-012, P-09) | lm-session/src/core_actions.rs,lm-gui/src/screens/new_project.rs |
+| F-PRJ-002 | Modelos | feito | modelos do usuário, "Salvar como modelo padrão" (modelo "Default", oferecido primeiro no Novo) e três modelos de fábrica feitos pelo código em JSON (Gravação de banda: 8 faixas de áudio com entradas; Batida: kit de bateria e um compasso de semicolcheias para o editor de passos; Composição: sintetizador e voz), com os dois retornos da mesa; `factory_template` | lm-session/src/core_actions.rs,lm-gui/src/screens/new_project.rs |
 | F-PRJ-003 | Abrir projeto | feito |  | lm-gui/src/screens/project.rs,lm-session/src/session.rs |
 | F-PRJ-005 | Recusar projeto perigoso | feito |  | lm-session/src/session.rs,lm-gui/src/screens/settings.rs |
 | F-PRJ-006 | Guardar o que não entende | feito |  | lm-doc/src/document.rs,lm-doc/src/edit.rs |
@@ -530,7 +530,7 @@ a ação contam como parcial.
 | F-BRW-009 | Instrumentos | feito | árvore por categoria (sintetizadores, chip, samplers, terceiros) e os plugins de terceiros em subgrupos por formato (CLAP, VST3, LV2, LADSPA); a descrição de uma linha de cada plugin do programa vai na dica da linha | lm-session/src/port.rs,lm-session/src/browser.rs |
 | F-BRW-010 | Efeitos | feito | categorias de efeito (dinâmica, filtros, distorção, tempo, estéreo, afinação, terceiros) | lm-session/src/port.rs |
 | F-BRW-011 | Miniaturas de onda | feito | a prévia mostra a onda (serviço de picos) na linha de baixo | lm-gui/src/screens/browser.rs |
-| F-BRW-012 | Conteúdo de fábrica | falta | as pastas de fábrica são lidas e indexadas; as amostras do legado empacotam-se com `tools/factory.sh`; presets de fábrica a criar em JSON | tools/factory.sh |
+| F-BRW-012 | Conteúdo de fábrica | falta | as pastas de fábrica são lidas e indexadas e as amostras do legado empacotam-se com `tools/factory.sh`; conteúdo de fábrica a criar em JSON (presets dos plugins); sem conversor do legado, por decisão | tools/factory.sh |
 
 ## F-GER: Outros
 

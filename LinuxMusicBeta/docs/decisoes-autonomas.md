@@ -2383,6 +2383,12 @@ derruba ou trava o processo principal nem a thread de áudio.
   uma pasta por formato dentro das páginas de plugins. A descrição de uma linha de cada plugin do programa fica numa
   tabela do núcleo (`plugin_description`, chave em inglês traduzida pela tela) e só aparece na dica; plugins de terceiros
   não têm descrição (o `Descriptor` não tem campo, e acrescentá-lo mexeria em todos os crates de plugin).
+- **Modelos de fábrica.** Três modelos (Gravação de banda, Batida, Composição) são montados pelo código com as mesmas
+  edições do documento (`factory_template`), então valem pelas mesmas regras de qualquer projeto, e escritos como
+  `projeto.json` em `factory-templates/` ao lado das preferências, onde a lista de modelos os acha (`factory: true`,
+  depois dos do usuário). Um arquivo `.version` guarda a versão do conjunto: mudar um modelo troca o número e refaz
+  todos. Não há conversor do legado nem presets de fábrica de plugins (decisão do dono: conteúdo de fábrica a criar em
+  JSON, F-BRW-012 continua falta).
 
 ## Paridade 1.0 (27/11): instrumentos e efeitos
 

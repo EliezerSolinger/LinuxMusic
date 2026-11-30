@@ -39,6 +39,101 @@ const SLOW_STATUS: u64 = 3_000_000_000;
 const RECENT_SECONDS: u64 = 60;
 /// The name of the template that "Save as the default template" writes: the New dialog starts on it
 pub const DEFAULT_TEMPLATE: &str = "Default";
+/// The factory templates, in the order the New dialog lists them (their names are shown as they are; the dialog
+/// translates them): the set's version changes when one of them does
+pub const FACTORY_TEMPLATES: [&str; 3] = ["Band recording", "Beat", "Songwriting"];
+const FACTORY_TEMPLATES_VERSION: &str = "1";
+
+/// The tree of a factory template, built with the document's own edits (so it is valid by the same rules as any
+/// project): the project of a new desk (two effect returns) plus what the name says
+pub fn factory_template(
+    name: &str,
+    schemas: &Arc<lm_state::SchemaRegistry>,
+    plugins: &Arc<lm_plugin::Registry>,
+    limits: lm_render::Limits,
+) -> Result<Value> {
+    let mut doc = lm_doc::Document::new_desk_project(schemas.clone(), project_options(plugins, schemas, limits))?;
+    let n = |v: i64| Value::int(v);
+    doc.transact(Label::new("session.template.factory"), |e| {
+        let track = |e: &mut lm_doc::Edit<'_>, node: Value| -> Result<NodeId> {
+            let at = e.root().get("tracks").map_or(0, Value::len);
+            e.insert(lm_state::ROOT, "tracks", at, node)
+        };
+        match name {
+            // eight audio tracks with their own inputs, ready to arm
+            "Band recording" => {
+                for i in 1..=8i64 {
+                    track(
+                        e,
+                        Value::object([
+                            ("name", Value::text(format!("Audio {i}"))),
+                            ("input", Value::object([("device", Value::text("in")), ("channels", Value::list([n(i)]))])),
+                        ]),
+                    )?;
+                }
+            }
+            // a drum kit and a one-bar pattern of sixteenths for the step editor
+            "Beat" => {
+                let drums = Value::object([
+                    ("name", Value::text("Drums")),
+                    (
+                        "instrument",
+                        Value::object([
+                            ("plugin", Value::text("sampler")),
+                            ("state", Value::object([("format", Value::text("kit")), ("kit", Value::text("black-pearl"))])),
+                        ]),
+                    ),
+                ]);
+                let t = track(e, drums)?;
+                let item = Value::object([
+                    ("kind", Value::text("midi")),
+                    ("name", Value::text("Pattern")),
+                    ("start", n(0)),
+                    ("length", n(3840)),
+                    ("loop", n(3840)),
+                    ("step", n(240)),
+                ]);
+                let at = e.find(t).and_then(|t| t.get("items").map(Value::len)).unwrap_or(0);
+                let it = e.insert(t, "items", at, item)?;
+                // kick on 1 and 3 (and the "and" of 3), snare on 2 and 4, closed hat on every eighth
+                let hits: [(i64, &[i64]); 3] = [(36, &[0, 8, 10]), (38, &[4, 12]), (42, &[0, 2, 4, 6, 8, 10, 12, 14])];
+                for (key, steps) in hits {
+                    for s in steps {
+                        e.add_note(
+                            it,
+                            Value::object([
+                                ("key", n(key)),
+                                ("start", n(s * 240)),
+                                ("length", n(240)),
+                                ("velocity", Value::real(if key == 42 && s % 4 != 0 { 0.6 } else { 0.9 })?),
+                            ]),
+                        )?;
+                    }
+                }
+            }
+            // a synth for the ideas and an audio track for the voice
+            _ => {
+                track(
+                    e,
+                    Value::object([
+                        ("name", Value::text("Synth")),
+                        ("instrument", Value::object([("plugin", Value::text("tripleoscillator"))])),
+                    ]),
+                )?;
+                track(
+                    e,
+                    Value::object([
+                        ("name", Value::text("Voice")),
+                        ("input", Value::object([("device", Value::text("in")), ("channels", Value::list([n(1)]))])),
+                    ]),
+                )?;
+            }
+        }
+        Ok(())
+    })?;
+    Ok(doc.saved())
+}
+
 /// The largest preset file read
 const PRESET_MAX: u64 = 16 << 20;
 
@@ -712,8 +807,49 @@ impl Session {
         self.preferences.file().and_then(|f| f.parent()).map(|d| d.join("templates"))
     }
 
+    /// The tree of a factory template by name (see [`FACTORY_TEMPLATES`]), for a client that lists them itself
+    pub fn factory_template_tree(&self, name: &str) -> Result<Value> {
+        factory_template(name, &self.schemas, &self.plugins, self.limits)
+    }
+
+    /// Where the factory templates are written: beside the preferences, apart from the user's own
+    fn factory_templates_dir(&self) -> Option<PathBuf> {
+        self.preferences.file().and_then(|f| f.parent()).map(|d| d.join("factory-templates"))
+    }
+
+    /// The factory templates, made by [`factory_template`] as `projeto.json` files where the New dialog finds them.
+    /// A template already there is kept (the marker file holds the set's version: a new set replaces them)
+    fn ensure_factory_templates(&self) {
+        let Some(dir) = self.factory_templates_dir() else { return };
+        let marker = dir.join(".version");
+        let current = std::fs::read_to_string(&marker).ok();
+        let stale = current.as_deref() != Some(FACTORY_TEMPLATES_VERSION);
+        for name in FACTORY_TEMPLATES {
+            let folder = dir.join(file_part(name));
+            let file = folder.join(crate::folder::PROJECT_FILE);
+            if !stale && file.is_file() {
+                continue;
+            }
+            // a template that cannot be made is left out of the list (the others are not held back)
+            let made = factory_template(name, &self.schemas, &self.plugins, self.limits).and_then(|tree| {
+                std::fs::create_dir_all(&folder).map_err(|e| io_err("session.template.write", &folder, &e))?;
+                crate::folder::write_atomic(&file, to_json(&tree)?.as_bytes(), &self.faults)
+            });
+            if made.is_err() {
+                let _ = std::fs::remove_file(&file);
+            }
+        }
+        let _ = std::fs::write(&marker, FACTORY_TEMPLATES_VERSION);
+    }
+
     fn template_list(&self) -> Value {
-        let Some(dir) = self.templates_dir() else { return Value::empty_list() };
+        self.ensure_factory_templates();
+        let factory = self.factory_templates_dir().map(|d| self.listed_templates(&d, true)).unwrap_or_default();
+        let user = self.templates_dir().map(|d| self.listed_templates(&d, false)).unwrap_or_default();
+        Value::list(user.into_iter().chain(factory))
+    }
+
+    fn listed_templates(&self, dir: &Path, factory: bool) -> Vec<Value> {
         let mut found: Vec<(String, PathBuf)> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
@@ -725,13 +861,17 @@ impl Session {
             .map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()))
             .collect();
         found.sort();
-        Value::list(found.into_iter().map(|(name, path)| {
-            Value::object([
-                ("default", Value::bool(name == DEFAULT_TEMPLATE)),
-                ("name", Value::text(name)),
-                ("folder", Value::text(path.display().to_string())),
-            ])
-        }))
+        found
+            .into_iter()
+            .map(|(name, path)| {
+                Value::object([
+                    ("default", Value::bool(!factory && name == DEFAULT_TEMPLATE)),
+                    ("factory", Value::bool(factory)),
+                    ("name", Value::text(name)),
+                    ("folder", Value::text(path.display().to_string())),
+                ])
+            })
+            .collect()
     }
 
     /// `status().device`: what the open device negotiated; null for the Dummy (no real device is open)
