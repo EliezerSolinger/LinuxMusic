@@ -22,6 +22,8 @@ pub struct MidiMapsPage {
     search: Entity<InputState>,
     activity: Vec<MidiActivity>,
     seen: u64,
+    /// the list of actions a mapping can run ("Map an action"), at the click
+    pick: Option<gpui::Point<gpui::Pixels>>,
     _sub: Subscription,
 }
 
@@ -38,7 +40,7 @@ impl MidiMapsPage {
                 cx.notify();
             }
         });
-        MidiMapsPage { core, workspace, search, activity: Vec::new(), seen: 0, _sub: sub }
+        MidiMapsPage { core, workspace, search, activity: Vec::new(), seen: 0, pick: None, _sub: sub }
     }
 
     /// Sets a key path of a mapping: a node edit in the project, a preference on this machine
@@ -198,6 +200,35 @@ impl Render for MidiMapsPage {
                     .child(div().w(px(40.)).child(a.value.to_string()))
             })
             .collect();
+        // every action of the program can be mapped (I-21): the first control moved becomes its source
+        let entity = cx.entity();
+        let actions = self.pick.map(|at| {
+            let defs: Vec<_> = crate::actions::REGISTRY.iter().collect();
+            let items = defs.iter().map(|d| crate::screens::piano_roll::kit::MenuItem::new(tr(d.label), false)).collect();
+            let (e1, e2) = (entity.downgrade(), entity.downgrade());
+            let ids: Vec<&'static str> = defs.iter().map(|d| d.id).collect();
+            crate::screens::piano_roll::kit::popup(
+                "map-action-list",
+                at,
+                items,
+                move |i, _, cx| {
+                    let _ = e1.update(cx, |p, cx| {
+                        p.pick = None;
+                        if let Some(id) = ids.get(i) {
+                            let target = lm_port::MapTarget::Action { id: (*id).into(), params: Value::NULL, value_into: None };
+                            midi::learn(&p.core, target, MapScope::Project, cx);
+                        }
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    let _ = e2.update(cx, |p, cx| {
+                        p.pick = None;
+                        cx.notify();
+                    });
+                },
+            )
+        });
         div()
             .id("midi-maps")
             .size_full()
@@ -213,7 +244,23 @@ impl Render for MidiMapsPage {
                     .p(px(12.))
                     .gap(px(8.))
                     .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr("MIDI maps")))
-                    .child(crate::ui::text_entry(Input::new(&self.search)))
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(6.))
+                            .child(div().flex_1().child(crate::ui::text_entry(Input::new(&self.search))))
+                            .child(
+                                button("map-action", tr("Map an action"), self.pick.is_some(), THEME.blue)
+                                    .debug_selector(|| "map-action".into())
+                                    .on_mouse_down(
+                                        gpui::MouseButton::Left,
+                                        cx.listener(|p, ev: &gpui::MouseDownEvent, _, cx| {
+                                            p.pick = if p.pick.is_some() { None } else { Some(ev.position) };
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
+                    )
                     .when(empty, |d| d.child(caption(tr("No mappings"))))
                     .child(div().id("maps").flex_1().overflow_y_scroll().children(rows)),
             )
@@ -233,5 +280,6 @@ impl Render for MidiMapsPage {
                     .child(div().text_size(px(13.)).font_weight(FontWeight::BOLD).child(tr("MIDI activity")))
                     .children(activity),
             )
+            .children(actions)
     }
 }

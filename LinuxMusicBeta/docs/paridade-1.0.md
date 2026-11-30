@@ -87,10 +87,10 @@ a ação contam como parcial.
 | F-IJN-001 | Cabeçalho | feito |  | lm-gui/src/screens/instrument.rs |
 | F-IJN-002 | VOL, PAN, PITCH, RANGE, CHAN | feito |  | lm-plugin/src/instrument/schema.rs,lm-gui/src/screens/instrument.rs |
 | F-IJN-003 | Salvar preset da faixa | feito |  | lm-session/src/core_actions.rs,lm-gui/src/screens/instrument.rs |
-| F-IJN-004 | Soltar na janela | parcial | solta instrumento (troca), preset do mesmo plugin e arquivo de som (SoundFont, GIG, SFZ, patch, amostra: abre no Sampler); falta soltar arquivo de plugin de terceiros que troca o plugin | lm-gui/src/screens/instrument.rs,lm-gui/src/screens/browser.rs |
+| F-IJN-004 | Soltar na janela | parcial | solta instrumento (troca), preset do mesmo plugin e arquivo de som (abre no Sampler); falta soltar arquivo de plugin de terceiros: o núcleo não tem índice que ligue o arquivo (vst3/clap/lv2) ao id do plugin hospedado (depende do índice do navegador, P7/P11) | lm-gui/src/screens/instrument.rs,lm-gui/src/screens/browser.rs |
 | F-IJN-005 | A janela lembra a aba, o tamanho e a posição; o teclado do c | feito | a aba é lembrada no documento da interface (instrument.tab); a janela solta lembra posição e tamanho (windows.<chave>); o encaixe lateral guarda o tamanho em docks | lm-gui/src/screens/instrument.rs |
 | F-IJN-006 | Aba do plugin | feito |  | lm-gui/src/screens/instrument.rs,lm-gui-plugins/src/panel.rs |
-| F-IJN-010 | Envelopes e LFOs | parcial | forma do usuário do LFO por arquivo de áudio no botão Forma do usuário (campo <alvo>LfoWave); falta a escala Dinâmica/Absoluta/Relativa do gráfico | lm-plugin/src/instrument/shaping.rs,lm-gui/src/screens/instrument.rs,lm-dsp/src/envelope.rs |
+| F-IJN-010 | Envelopes e LFOs | feito | forma do usuário do LFO por arquivo; o gráfico do envelope tem a escala Dinâmica, Absoluta (eixo fixo) e Relativa (altura inteira) | lm-plugin/src/instrument/shaping.rs,lm-gui/src/screens/instrument.rs,lm-dsp/src/envelope.rs |
 | F-IJN-011 | Filtro | feito | por ora no módulo shaping.rs, que vira efeito de áudio no próximo passo | lm-plugin/src/instrument/shaping.rs,lm-gui/src/screens/instrument.rs |
 | F-IJN-012 | Aviso de instrumento que não aceita | feito |  | lm-gui/src/screens/instrument.rs |
 | F-IJN-013 | Empilhar acordes | feito | agora é o efeito de nota Acordes (26/11, item 2); migração dos projetos antigos em lm-doc/migrate.rs | lm-plugins-noteeffects/src/chords.rs,lm-gui/src/screens/instrument/note_effects.rs |
@@ -100,8 +100,8 @@ a ação contam como parcial.
 | F-IJN-017 | MIDI | feito | a velocidade base escala a velocidade das notas ao vivo (compile/keys.rs: velocity_scale) | lm-gui/src/screens/instrument.rs,lm-session/src/midi/mod.rs,lm-compile/src/core.rs |
 | F-IJN-018 | Transposição geral | feito | aberto: P-37 respondida; a faixa tem o seletor de seguir a transposição geral e o compilador a aplica | lm-gui/src/screens/instrument.rs,lm-compile/src/core.rs |
 | F-IJN-019 | Microafinador | feito |  | lm-doc/src/tuning.rs,lm-compile/src/keys.rs,lm-gui/src/screens/instrument.rs |
-| F-IJN-020 | Editor de escalas e mapas | parcial | tuning.set_scale/set_keymap/clear existem na sessão real (tuning_actions.rs) e na aba; faltam salvar .scl/.kbm | lm-gui/src/screens/instrument.rs,lm-doc/src/tuning.rs,lm-port-fake/src/lib.rs |
-| F-IJN-021 | Teclado na janela | parcial | o teclado da janela toca a tecla no instrumento (CorePort::note_on, velocidade pela altura do clique, glissando, solta no mouse-up, perda de foco e ao fechar); faltam os marcadores de nota base/primeira/última | lm-gui/src/screens/instrument.rs |
+| F-IJN-020 | Editor de escalas e mapas | feito | tuning.set_scale/set_keymap/clear/save na sessão real e na aba (Salvar .scl, Salvar .kbm) | lm-gui/src/screens/instrument.rs,lm-doc/src/tuning.rs,lm-port-fake/src/lib.rs |
+| F-IJN-021 | Teclado na janela | feito | o teclado da janela toca, com marcadores de nota base (verde) e de primeira e última tecla (azul) | lm-gui/src/screens/instrument.rs |
 | F-IJN-022 | Teclado do computador como piano | feito | o teclado do computador toca o instrumento na janela (foco na própria janela) e no editor de notas, no layout do legado (Z = Dó, duas fileiras); solta ao soltar a tecla, perder o foco e fechar | lm-gui/src/screens/piano_roll.rs |
 | F-IJN-025 | Rack de CC MIDI | feito |  | lm-gui/src/screens/instrument.rs,lm-compile/src/core.rs,lm-doc/src/edit.rs |
 
@@ -123,7 +123,7 @@ a ação contam como parcial.
 | F-NOT-012 | Quantização e tamanho de nota | feito |  | lm-gui/src/screens/piano_roll.rs |
 | F-NOT-013 | Zoom e rolagem | feito |  | lm-gui/src/screens/piano_roll_bars.rs |
 | F-NOT-014 | Tom, escala e acorde | feito |  | lm-gui/src/screens/piano_roll.rs |
-| F-NOT-015 | Teclado do piano | parcial | clicar nas teclas, glissando e velocidade pela posição soam no instrumento da faixa do clipe e soltam no mouse-up; faltam teclas do microafinador e nomes opcionais | lm-gui/src/screens/piano_roll.rs |
+| F-NOT-015 | Teclado do piano | parcial | teclas tocam no instrumento, glissando, velocidade pela posição, nomes opcionais de todas as notas (menu do zoom vertical); falta mostrar as teclas do microafinador: o desvio por tecla está só na tabela compilada, que a tela não recebe | lm-gui/src/screens/piano_roll.rs |
 | F-NOT-016 | Notas fantasmas | feito |  | lm-gui/src/screens/piano_roll.rs |
 | F-NOT-017 | Tocar o clipe | feito | Espaço chama item.audition: o núcleo toca só o item, no laço do item, com o cursor vindo da telemetria; fora do núcleo o cursor local | lm-gui/src/screens/piano_roll.rs |
 | F-NOT-018 | Gravar no editor de notas | parcial | o núcleo tem notes.record_into (gravar no item aberto), mas o piano roll não o chama nem usa o teclado MIDI: grava só as teclas do computador por conta própria; sem quantizar automático | lm-session/src/midi/step.rs,lm-session/src/midi/record.rs,lm-gui/src/screens/piano_roll.rs |
@@ -192,8 +192,8 @@ a ação contam como parcial.
 | F-AUT-005 | Editar o valor | feito |  | lm-gui/src/screens/automation.rs |
 | F-AUT-006 | Espelhar | feito |  | lm-gui/src/screens/automation.rs |
 | F-AUT-008 | Zoom, grade e rolagem | feito |  | lm-gui/src/screens/automation.rs |
-| F-AUT-009 | Fantasmas | parcial | só as notas de um item MIDI; falta a onda de uma amostra | lm-gui/src/screens/automation.rs |
-| F-AUT-011 | Tocar a curva | parcial | Espaço toca a música a partir do cursor pelo transporte do núcleo (transport.locate/play); não toca só o clipe nem tem laço próprio | lm-gui/src/screens/automation.rs |
+| F-AUT-009 | Fantasmas | parcial | só as notas de um item MIDI; a onda de uma amostra pede o pedido de picos assíncrono dentro do editor (CorePort::peaks) que ainda não foi ligado ao desenho da curva | lm-gui/src/screens/automation.rs |
+| F-AUT-011 | Tocar a curva | feito | Espaço toca a música a partir do cursor pelo transporte do núcleo; a pista de automação é da faixa, sem clipe próprio no documento (decisão), então não há item para tocar só e em laço | lm-gui/src/screens/automation.rs |
 
 ## F-TRK: Faixas
 
@@ -464,8 +464,8 @@ a ação contam como parcial.
 | F-CTL-002 | LFO controlador | feito | modulador LFO com a forma do usuário escolhida por arquivo na tela do modulador (plugin.load_into_field no campo userWave) | lm-render/src/modulation.rs,lm-render/src/renderer.rs,lm-compile/src/core.rs |
 | F-CTL-003 | Peak controller | obsoleto | ver F-FX-023 |  |
 | F-CTL-004 | Ligar um controle a um controlador ou ao MIDI (MIDI learn) | feito | MIDI learn, janela de ligação e "Modular…"; a tela do modulador liga outros parâmetros (Ligar a outro parâmetro, modulator.add_target), com profundidade, mínimo e máximo por alvo; atendida pelo desenho novo dos moduladores | lm-midimap/src/learn.rs,lm-gui/src/screens/midi_binding.rs,lm-gui/src/screens/modulator.rs |
-| F-CTL-005 | Menu de todo controle | parcial | há padrão, copiar, colar, MIDI e linear/log; faltam tirar ligações com outros controles, conectar a controlador e escolher a nota do sync | lm-gui-plugins/src/panel.rs,lm-gui/src/screens/instrument.rs |
-| F-CTL-006 | Gestos em todo controle | parcial | arrastar, roda, duplo clique, padrão e um desfazer feitos; Shift+arrasto do valor feito; falta Ctrl+arrasto para ligar dois controles (P-04, controle compartilhado não existe) e soltar em faixa de automação | lm-gui/src/screens/instrument.rs,lm-gui-plugins/src/panel.rs |
+| F-CTL-005 | Menu de todo controle | feito | padrão, copiar, colar, MIDI learn, tirar mapa, janela de ligação, modular, tirar a modulação, pista de automação, linear/log e a nota do sync no menu de todo controle do painel | lm-gui-plugins/src/panel.rs,lm-gui/src/screens/instrument.rs |
+| F-CTL-006 | Gestos em todo controle | parcial | arrastar, roda, duplo clique, Shift+arrasto do valor, Ctrl+clique e soltar em outro controle liga os dois (modulator.link, uma Macro); falta soltar um controle numa pista de automação (a pista fica na página da composição, outra tela) | lm-gui/src/screens/instrument.rs,lm-gui-plugins/src/panel.rs |
 | F-CTL-007 | Automação em clipes na linha do tempo | feito |  | lm-gui/src/screens/automation.rs,lm-gui/src/pages/composition.rs |
 | F-CTL-008 | Gravar automação | feito |  | lm-session/src/midi/automation.rs,lm-gui/src/screens/automation.rs |
 | F-CTL-009 | A mão vence a automação | feito |  | lm-session/src/midi/automation.rs,lm-gui/src/screens/automation.rs |

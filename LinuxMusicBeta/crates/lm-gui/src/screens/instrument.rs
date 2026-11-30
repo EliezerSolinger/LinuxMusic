@@ -1237,6 +1237,9 @@ pub struct InstrumentWindow {
     /// the envelope's target: volume, cutoff, resonance
     target: usize,
     keyboard: bool,
+    /// The envelope graph's scale: 0 dynamic (the time axis fits the envelope), 1 absolute (a fixed axis), 2 relative
+    /// (the height is the full range whatever the amount)
+    env_scale: u8,
     held: Option<u8>,
     /// the notes this window has sounding (I-15), released on mouse-up, focus loss and close
     live: Live,
@@ -1379,6 +1382,7 @@ impl InstrumentWindow {
             tab,
             target: 0,
             keyboard: false,
+            env_scale: 0,
             held: None,
             live: Live::default(),
             played: HashMap::new(),
@@ -2105,6 +2109,7 @@ impl InstrumentWindow {
             .collect();
         let v = |n: &str| find(&format!("{t}{n}")).map_or(0.0, |x| x.value);
         let pts = [v("Predelay"), v("Attack"), v("Hold"), v("Decay"), v("Sustain"), v("Release"), v("Amount")];
+        let scale = self.env_scale;
         let amount = find(&format!("{t}Amount"));
         out.push(
             div()
@@ -2114,7 +2119,7 @@ impl InstrumentWindow {
                 .rounded(px(6.))
                 .bg(c(THEME.lcd_bg))
                 .cursor_pointer()
-                .child(canvas(|_, _, _| {}, move |b, _, window, _| paint_envelope(b, pts, window)).size_full())
+                .child(canvas(|_, _, _| {}, move |b, _, window, _| paint_envelope(b, pts, scale, window)).size_full())
                 // a click on the graph switches the amount between 0 and full (the legacy's gesture)
                 .on_click(cx.listener(move |w, _, _, cx| {
                     if let Some(a) = &amount {
@@ -2124,7 +2129,24 @@ impl InstrumentWindow {
                 }))
                 .into_any_element(),
         );
-        out.push(group_card(tr("Envelope"), env.into_iter().map(|k| control(self, k, cx)).collect()));
+        let mut env_controls: Vec<AnyElement> = env.into_iter().map(|k| control(self, k, cx)).collect();
+        env_controls.push(
+            button(
+                "iw-env-scale",
+                tr(["Dynamic", "Absolute", "Relative"][usize::from(scale.min(2))]),
+                false,
+                THEME.green,
+            )
+            .h(px(22.))
+            .px(px(8.))
+            .debug_selector(|| "iw-env-scale".into())
+            .on_click(cx.listener(|w, _, _, cx| {
+                w.env_scale = (w.env_scale + 1) % 3;
+                cx.notify();
+            }))
+            .into_any_element(),
+        );
+        out.push(group_card(tr("Envelope"), env_controls));
         let shape = find(&format!("{t}LfoShape")).map_or(Arc::from("sine"), |x| x.choice);
         let (speed, x100, lamount) = (v("LfoSpeed"), v("LfoX100"), v("LfoAmount"));
         let speed = speed * if x100 > 0.5 { 100.0 } else { 1.0 };
@@ -2914,12 +2936,12 @@ fn paint_keys(b: Bounds<Pixels>, held: Option<u8>, marks: [Option<u8>; 3], windo
 }
 
 /// The DAHDSR envelope as one stroked path: [predelay, attack, hold, decay, sustain 0..1, release, amount -1..1]
-fn paint_envelope(b: Bounds<Pixels>, e: [f64; 7], window: &mut Window) {
+fn paint_envelope(b: Bounds<Pixels>, e: [f64; 7], scale: u8, window: &mut Window) {
     let [pre, att, hold, dec, sus, rel, amount] = e;
-    let total = pre + att + hold + dec + 0.4 + rel;
+    let total = if scale == 1 { 8.0 } else { pre + att + hold + dec + 0.4 + rel };
     let (x0, y0) = (b.origin.x.as_f32() + 6.0, b.origin.y.as_f32() + 6.0);
     let (w, h) = (b.size.width.as_f32() - 12.0, b.size.height.as_f32() - 12.0);
-    let a = amount.abs().max(0.05) as f32;
+    let a = if scale == 2 { 1.0 } else { amount.abs().max(0.05) as f32 };
     let x = |t: f64| x0 + (t / total.max(1e-6)) as f32 * w;
     let y = |v: f64| y0 + h - (v as f32) * h * a;
     let mut t = 0.0;

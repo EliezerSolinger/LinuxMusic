@@ -266,6 +266,8 @@ pub struct PianoRoll {
     grid: usize,
     /// The quantization is the note's length ("Lock to the note", F-NOT-012)
     lock: bool,
+    /// every key of the piano named, not only the Cs
+    key_names: bool,
     snap: SnapMode,
     /// None = the last note's length (the legacy's "Last note")
     length: Option<usize>,
@@ -348,6 +350,7 @@ impl PianoRoll {
             curve: Curve::default(),
             grid: kept_grid,
             lock: kept_lock,
+            key_names: kept("names").and_then(|v| v.as_bool()).unwrap_or(false),
             snap: SnapMode::Nudge,
             length: kept_length,
             last: Note::new(60, 0, BEAT / 4, 0.8),
@@ -497,6 +500,7 @@ impl PianoRoll {
             ("grid", Value::int(self.grid as i64)),
             ("length", Value::int(self.length.map_or(-1, |i| i as i64))),
             ("lock", Value::bool(self.lock)),
+            ("names", Value::bool(self.key_names)),
         ]);
         self.scx.core.update(cx, |core, _| {
             core.report(|pt| pt.set_ui(vec![PathStep::key("pianoRoll")], v));
@@ -1391,6 +1395,7 @@ impl PianoRoll {
                 .iter()
                 .enumerate()
                 .map(|(i, z)| MenuItem::new(format!("{}%", z * 100.0), i == self.zoom_y))
+                .chain(std::iter::once(MenuItem::new(tr("Note names"), self.key_names)))
                 .collect(),
             Menu::Grid => std::iter::once(MenuItem::new(tr("Lock to the note"), self.lock))
                 .chain(GRIDS.iter().enumerate().map(|(i, (l, _))| MenuItem::new(*l, !self.lock && i == self.grid)))
@@ -1451,6 +1456,10 @@ impl PianoRoll {
             Menu::ZoomX => {
                 self.zoom_x = i;
                 self.tpp = TPP_100 / ZOOM_X[i];
+            }
+            Menu::ZoomY if i >= ZOOM_Y.len() => {
+                self.key_names = !self.key_names;
+                self.remember_grid(cx);
             }
             Menu::ZoomY => {
                 self.zoom_y = i;
@@ -2366,6 +2375,7 @@ impl PianoRoll {
         let (key_h, scroll_y) = (self.key_h, self.scroll_y);
         let pressed = self.pressed.clone();
         let marked = self.marked.clone();
+        let names = self.key_names;
         let bounds = self.keys_bounds.clone();
         div()
             .w(px(KEYS_W))
@@ -2411,7 +2421,7 @@ impl PianoRoll {
                                     let kw = if black { w * 0.62 } else { w };
                                     let kb = Bounds::new(point(o.x, o.y + px(y + 0.5)), size(px(kw), px(key_h - 1.0)));
                                     window.paint_quad(fill(kb, col));
-                                    if ku.is_multiple_of(12) && key_h >= 7.0 {
+                                    if (names || ku.is_multiple_of(12)) && key_h >= 7.0 {
                                         let fs = key_h.clamp(7.0, 10.0);
                                         let ty = o.y + px(y + (key_h - fs) / 2.0 - 1.0);
                                         paint_text(

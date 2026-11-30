@@ -2420,6 +2420,12 @@ derruba ou trava o processo principal nem a thread de áudio.
   que eu afirmo (Ctrl+Alt+S, Ctrl+Alt+R, Ctrl+P, Ctrl+T, R, Ctrl+R, Ctrl+arrasto, Z/X, Cima/Baixo no editor de notas).
 - **Ligar dois controles** é o modulador (Macro com os dois como alvos, pela tela do modulador); o Ctrl+arrasto entre
   controles não foi feito.
+- **Ligar dois controles (Ctrl+clique e soltar em outro):** `modulator.link` põe os dois como alvos de uma Macro (a do
+  primeiro controle, ou uma nova); um parâmetro já modulado é recusado. No editor genérico o gesto é `param.link`
+  (Ctrl+clique; Alt+clique no preset REAPER, que usa Ctrl+arrasto para o valor fino).
+- **Mapear uma ação por MIDI** pela página de mapas ("Mapear uma ação" lista o registro de ações e aprende a fonte);
+  os alvos Param e Field vêm do menu de cada controle.
+- **Escala do gráfico do envelope** é estado da janela (Dinâmica, Absoluta, Relativa), não do documento.
 
 ## Paridade 1.0 (27/11): casca e configurações
 

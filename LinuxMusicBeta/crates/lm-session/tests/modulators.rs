@@ -49,3 +49,49 @@ fn attach_makes_one_lfo_per_parameter_and_undoes_in_one_step() {
     s.run_action("modulator.remove", &Value::object([("modulator", Value::text(first.to_string()))])).expect("remove");
     assert!(modulators(&s, t).is_empty());
 }
+
+#[test]
+fn link_ties_two_controls_with_a_macro() {
+    let dir = TempDir::new("modulators-link");
+    let mut s = session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let t = add_synth_track(&mut s, "Synth");
+    let link = |s: &mut lm_session::Session, a: &str, b: &str| {
+        s.run_action(
+            "modulator.link",
+            &Value::object([
+                ("node", Value::text(t.to_string())),
+                ("param", Value::text(a)),
+                ("to_node", Value::text(t.to_string())),
+                ("to_param", Value::text(b)),
+            ]),
+        )
+    };
+    link(&mut s, "volume", "cc.1").expect("link");
+    let ms = modulators(&s, t);
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0].get("kind").and_then(Value::as_text), Some("macro"));
+    assert_eq!(ms[0].get("targets").map(Value::len), Some(2));
+    // a third control joins the first one's modulator; one already moved is refused
+    link(&mut s, "volume", "cc.2").expect("third");
+    assert_eq!(modulators(&s, t)[0].get("targets").map(Value::len), Some(3));
+    assert!(link(&mut s, "volume", "cc.2").is_err());
+    assert_eq!(modulators(&s, t).len(), 1);
+}
+
+#[test]
+fn a_modulator_takes_its_user_wave_by_the_generic_file_action() {
+    let dir = TempDir::new("modulators-wave");
+    let mut s = session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let t = add_synth_track(&mut s, "Synth");
+    attach(&mut s, t, "volume").expect("attach");
+    let m = NodeId::parse(modulators(&s, t)[0].get("id").and_then(Value::as_text).unwrap()).unwrap();
+    // a file that does not exist is refused by the operation, never by a panic; a field that is not the wave is refused at once
+    let bad = Value::object([
+        ("node", Value::text(m.to_string())),
+        ("field", Value::text("kind")),
+        ("path", Value::text("/nowhere.wav")),
+    ]);
+    assert!(s.run_action("plugin.load_into_field", &bad).is_err());
+}
