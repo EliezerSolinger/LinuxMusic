@@ -614,10 +614,29 @@ impl Session {
                 open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, config.block, config.dummy_source)?
             }
         };
-        let spec = info.spec();
-        let (engine, renderer) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
+        let mut spec = info.spec();
+        let (mut engine, renderer) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
         let mut device = device;
-        device.start(renderer).map_err(lm_io::StartError::into_error)?;
+        if let Err(failed) = device.start(renderer) {
+            // The chosen device opened and then would not run (a default device that vanished, a rate it refuses):
+            // the session still comes up, on the Dummy, and says why
+            let (error, renderer) = failed.into_parts();
+            notices.error(&error, Some(Target::Device), None);
+            let (dummy, dummy_info) =
+                open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, config.block, config.dummy_source)?;
+            let renderer = match renderer {
+                Some(r) => r,
+                None => {
+                    // the failed backend kept the renderer: a new engine, shaped for the Dummy
+                    spec = dummy_info.spec();
+                    let (e, r) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
+                    engine = e;
+                    r
+                }
+            };
+            device = dummy;
+            device.start(renderer).map_err(lm_io::StartError::into_error)?;
+        }
         let compiler = Compiler::new(CompilerConfig {
             spec,
             limits: config.limits,
