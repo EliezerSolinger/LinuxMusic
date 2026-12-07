@@ -1,0 +1,161 @@
+//! The 4000 G desk through the engine (exports): VCA groups, FX sends and the channel EQ, in the analog and digital modes
+
+mod common;
+
+use common::*;
+use lm_base::{Cancel, Label, Progress};
+use lm_session::Session;
+use lm_session::export::{ExportTarget, export};
+use lm_state::{NodeId, PathStep, ROOT, Value};
+
+fn stereo(path: &std::path::Path) -> (Vec<f32>, Vec<f32>) {
+    let mut r = lm_sys_sndfile::Reader::open(path).expect("open");
+    let mut buf = vec![0.0f32; r.info().frames as usize * 2];
+    let n = r.read_f32(&mut buf).expect("read");
+    buf.truncate(n * 2);
+    (buf.iter().step_by(2).copied().collect(), buf.iter().skip(1).step_by(2).copied().collect())
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0f32, |p, v| p.max(v.abs()))
+}
+
+/// A digital desk: a sine track into a hard-left channel, into the channel under test `c`
+fn setup(s: &mut Session, dir: &TempDir, mode: &str) -> NodeId {
+    s.create(dir.join("desk")).expect("create");
+    let mut ch = None;
+    let mut track = None;
+    let mut src = None;
+    s.document_mut()
+        .transact(Label::new("test"), |e| {
+            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("mode")], Value::text(mode))?;
+            // The channel under test receives a hard-left channel (the pan before it)
+            let c = e.insert(ROOT, "mixer.channels", 0, Value::empty_object())?;
+            let left = e.insert(ROOT, "mixer.channels", 1, Value::object([("pan", Value::real(-1.0)?)]))?;
+            e.set(left, &[PathStep::key("output")], Value::text(c.to_string()))?;
+            src = Some(left);
+            let inst = Value::object([
+                ("plugin", Value::text("testsine")),
+                ("version", Value::int(2)),
+                ("state", Value::empty_object()),
+            ]);
+            let t = e.insert(ROOT, "tracks", 0, Value::object([("instrument", inst)]))?;
+            let it =
+                e.insert(t, "items", 0, Value::object([("kind", Value::text("midi")), ("length", Value::int(960))]))?;
+            e.add_note(
+                it,
+                Value::object([("key", Value::int(69)), ("length", Value::int(960)), ("velocity", Value::real(1.0)?)]),
+            )?;
+            track = Some(t);
+            ch = Some(c);
+            Ok(())
+        })
+        .expect("setup");
+    let (c, t) = (ch.expect("channel"), track.expect("track"));
+    s.document_mut()
+        .transact(Label::new("test.route"), |e| {
+            let out = e.find(t).and_then(|n| n.get("outputs").and_then(|l| l.at(0)).and_then(|o| o.get("id").cloned()));
+            let out = NodeId::parse(out.and_then(|v| v.as_text().map(str::to_owned)).unwrap_or_default().as_str())?;
+            e.set(out, &[PathStep::key("to")], Value::text(src.map(|x| x.to_string()).unwrap_or_default()))
+        })
+        .expect("route");
+    settle(s);
+    c
+}
+
+fn render(s: &Session, dir: &TempDir, name: &str) -> (Vec<f32>, Vec<f32>) {
+    let path = dir.join(name);
+    export(s.export_job(), &ExportTarget::wav(path.clone()), &Cancel::new(), &Progress::new()).expect("export");
+    stereo(&path)
+}
+
+fn set(s: &mut Session, id: NodeId, key: &str, v: Value) {
+    s.document_mut().transact(Label::new("test"), |e| e.set(id, &[PathStep::key(key)], v)).expect("set");
+    settle(s);
+}
+
+
+fn set_path(s: &mut Session, id: NodeId, path: &[&str], v: Value) {
+    let steps: Vec<PathStep> = path.iter().map(|k| PathStep::key(k)).collect();
+    s.document_mut().transact(Label::new("test"), |e| e.set(id, &steps, v)).expect("set");
+    settle(s);
+}
+
+fn real(v: f64) -> Value {
+    Value::real(v).expect("finite")
+}
+
+/// A VCA master multiplies the fader of each channel of its group: 0.5 halves, its mute silences, no group is untouched
+#[test]
+fn a_vca_master_scales_its_groups_channels() {
+    let dir = TempDir::new("vca");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "digital");
+    let (l0, _) = render(&s, &dir, "plain.wav");
+    assert!(peak(&l0) > 0.1);
+    // The master's group 1 at 0.5, but the channel is in no group yet
+    set_path(&mut s, lm_doc::MASTER, &["vca1"], real(0.5));
+    let (l, _) = render(&s, &dir, "no-group.wav");
+    assert!((peak(&l) / peak(&l0) - 1.0).abs() < 1e-3, "no group");
+    set_path(&mut s, c, &["vca"], Value::int(1));
+    let (l, _) = render(&s, &dir, "half.wav");
+    assert!((peak(&l) / peak(&l0) - 0.5).abs() < 0.01, "half: {}", peak(&l) / peak(&l0));
+    // dB add: the fader at 0.5 and the VCA at 0.5 make 0.25
+    set_path(&mut s, c, &["volume"], real(0.5));
+    let (l, _) = render(&s, &dir, "quarter.wav");
+    assert!((peak(&l) / peak(&l0) - 0.25).abs() < 0.01, "quarter");
+    set_path(&mut s, lm_doc::MASTER, &["vcaMute1"], Value::bool(true));
+    let (l, _) = render(&s, &dir, "muted.wav");
+    assert!(peak(&l) < 1e-6, "muted");
+}
+
+/// FX 1 send: the return marked `fx` 1 gets the channel at the send's level, post-fader unless PRE
+#[test]
+fn an_fx_send_reaches_its_return() {
+    let dir = TempDir::new("fx");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "digital");
+    let mut ret = None;
+    s.document_mut()
+        .transact(Label::new("test.return"), |e| {
+            ret = Some(e.insert(ROOT, "mixer.channels", 0, Value::object([("return", Value::bool(true)), ("fx", Value::int(1))]))?);
+            Ok(())
+        })
+        .expect("return");
+    settle(&mut s);
+    let (l0, _) = render(&s, &dir, "plain.wav");
+    set_path(&mut s, c, &["fx1"], real(1.0));
+    let (l, _) = render(&s, &dir, "fx.wav");
+    // the dry signal plus the same again through the return
+    assert!((peak(&l) / peak(&l0) - 2.0).abs() < 0.02, "fx: {}", peak(&l) / peak(&l0));
+    // post-fader: the fader at 0 silences the send; PRE keeps it
+    set_path(&mut s, c, &["volume"], real(0.0));
+    let (l, _) = render(&s, &dir, "post.wav");
+    assert!(peak(&l) < 1e-6, "post");
+    set_path(&mut s, c, &["fxPre1"], Value::bool(true));
+    let (l, _) = render(&s, &dir, "pre.wav");
+    assert!((peak(&l) / peak(&l0) - 1.0).abs() < 0.02, "pre: {}", peak(&l) / peak(&l0));
+    assert!(ret.is_some());
+}
+
+/// The EQ through the whole engine: a +12 dB bell on the test tone (A 440) and EQ IN
+#[test]
+fn the_channel_eq_acts_through_the_engine() {
+    let dir = TempDir::new("eq");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "analog");
+    let (l0, _) = render(&s, &dir, "plain.wav");
+    set_path(&mut s, c, &["rack", "eq", "lmfFreq"], real(440.0));
+    set_path(&mut s, c, &["rack", "eq", "lmfGain"], real(12.0));
+    let (l, _) = render(&s, &dir, "bell.wav");
+    let gain = peak(&l) / peak(&l0);
+    assert!((gain - 3.98).abs() < 0.5, "bell: {gain}");
+    set_path(&mut s, c, &["rack", "eq", "on"], Value::bool(false));
+    let (l, _) = render(&s, &dir, "in-off.wav");
+    assert!((peak(&l) / peak(&l0) - 1.0).abs() < 0.02, "EQ IN off");
+    // PRE EQ does not change a linear chain
+    set_path(&mut s, c, &["rack", "eq", "on"], Value::bool(true));
+    set_path(&mut s, c, &["rack", "dynamics", "preEq"], Value::bool(true));
+    let (l, _) = render(&s, &dir, "pre-eq.wav");
+    assert!((peak(&l) / peak(&l0) - gain).abs() < 0.1, "pre eq: {}", peak(&l) / peak(&l0));
+}

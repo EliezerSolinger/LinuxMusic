@@ -1897,6 +1897,28 @@ impl CompilerCore {
             let f = plan.add(fader);
             plan.feed(prev.0, 0, prev.1, f, 0, w, false);
             prev = (f, w);
+            // The VCA group's master (I-23.7): after the fader, a gain that multiplies it (dB add), with the master's
+            // own slot, so every channel of the group follows one fader; no audio is summed
+            let group = if c.master { 0 } else { c.value.get("vca").and_then(Value::as_int).unwrap_or(0) };
+            if (1..=8).contains(&group) {
+                let g = group as usize - 1;
+                let master_value = master_view.as_ref().map(|m| m.value);
+                let level = master_value.map_or(1.0, |m| real(m, lm_doc::schemas::VCA_GAIN[g], 1.0));
+                let mut vn = PNode::sum(NodeKey::Hop(NodeId { kind: b'v', number: c.id.number }), w);
+                vn.gain = Some(HPlan::Param {
+                    owner: MASTER,
+                    key: key(lm_doc::schemas::VCA_GAIN[g]),
+                    instance: 0,
+                    value: level as f32,
+                    complement: false,
+                });
+                if master_value.is_some_and(|m| flag(m, lm_doc::schemas::VCA_MUTE[g], false)) {
+                    vn.gain = Some(HPlan::Fixed(0.0));
+                }
+                let vi = plan.add(vn);
+                plan.feed(prev.0, 0, prev.1, vi, 0, w, false);
+                prev = (vi, w);
+            }
             if !pre_pan.is_empty() {
                 for p in pre_pan {
                     add_insert(self, &mut plan, p, &mut prev)?;
