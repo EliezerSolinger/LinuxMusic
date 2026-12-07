@@ -1613,6 +1613,8 @@ impl CompilerCore {
             let gain_width = plan.nodes[gain].outputs;
             let mut next = 0u16;
             let mut main_output: Option<(usize, u16)> = None;
+            // The channel the first output goes to: its small fader (`monitor`) is the monitoring's level
+            let mut main_dest: Option<NodeId> = None;
             for o in items(t, "outputs") {
                 let Some(oid) = id_of(o) else { continue };
                 let c = channels(o, 2);
@@ -1634,6 +1636,9 @@ impl CompilerCore {
                     plan.feed(gain, start, n, node, 0, c, false);
                 }
                 let dest = dest_of(ref_of(o, "to"));
+                if main_dest.is_none() {
+                    main_dest = Some(dest);
+                }
                 let to = channel_in(&plan, dest);
                 plan.feed(node, 0, c, to, 0, width_of(dest), false);
             }
@@ -1657,7 +1662,20 @@ impl CompilerCore {
                     m.muted = muted;
                     let mi = plan.add(m);
                     plan.inputs.push((mi, chans.into_iter().take(usize::from(k)).collect()));
-                    plan.feed(mi, 0, k, out, 0, out_ch, false).monitor = true;
+                    let feed = plan.feed(mi, 0, k, out, 0, out_ch, false);
+                    feed.monitor = true;
+                    // The desk channel's small fader (I-23.6): a slot on the channel, so it moves without a build
+                    if let Some(d) = main_dest.filter(|d| *d != MASTER)
+                        && let Some(i) = by_id.get(&d)
+                    {
+                        feed.gain = Some(HPlan::Param {
+                            owner: d,
+                            key: key("monitor"),
+                            instance: 0,
+                            value: real(desk[*i].value, "monitor", 1.0) as f32,
+                            complement: false,
+                        });
+                    }
                 }
             }
         }
@@ -1677,7 +1695,7 @@ impl CompilerCore {
         }
 
         // ---- The desk
-        let mut sends_later: Vec<(usize, usize, u16, &Value)> = Vec::new(); // (pre tap, post tap, width, channel)
+        let mut sends_later: Vec<(usize, usize, u16, &Value, NodeId)> = Vec::new(); // (pre tap, post tap, width, channel, id)
         for c in desk.iter().chain(master_view.iter()) {
             let input = channel_in(&plan, c.id);
             let w = c.width;
@@ -1911,12 +1929,41 @@ impl CompilerCore {
                 let dest = dest_of(ref_of(c.value, "output"));
                 let to = channel_in(&plan, dest);
                 plan.feed(last, 0, prev.1, to, 0, width_of(dest), false);
-                sends_later.push((pre_tap.0, last, pre_tap.1.min(prev.1).max(1), c.value));
+                sends_later.push((pre_tap.0, last, pre_tap.1.min(prev.1).max(1), c.value, c.id));
             }
         }
 
         // Sends, after every node exists (a sidechain goes to an insert of a later channel)
-        for (pre, post, w, ch) in sends_later {
+        // The FX slots: the return that is FX n (I-23.6), the first one marked
+        let mut fx_returns: [Option<NodeId>; 4] = [None; 4];
+        for c in &desk {
+            if let Some(n) = c.value.get("fx").and_then(Value::as_int).filter(|n| (1..=4).contains(n)) {
+                fx_returns[n as usize - 1].get_or_insert(c.id);
+            }
+        }
+        for (pre, post, w, ch, cid) in sends_later {
+            // The four FX sends of a channel that is not itself an FX return (no loops): a slot each, in the
+            // channel's `fx1`..`fx4`, post-fader or, with `fxPreN`, pre-fader
+            let is_return = ch.get("fx").and_then(Value::as_int).is_some_and(|n| n > 0);
+            for (n, target) in fx_returns.iter().enumerate().filter(|_| !is_return) {
+                let Some(to) = *target else { continue };
+                let Some(&dest) = plan.index.get(&NodeKey::ChannelIn(to)) else { continue };
+                let tap = if flag(ch, lm_doc::schemas::FX_PRE[n], false) { pre } else { post };
+                let tap_w = plan.nodes[tap].outputs.max(1).min(w.max(plan.nodes[tap].outputs));
+                let level = HPlan::Param {
+                    owner: cid,
+                    key: key(lm_doc::schemas::FX_SEND[n]),
+                    instance: 0,
+                    value: real(ch, lm_doc::schemas::FX_SEND[n], 0.0) as f32,
+                    complement: false,
+                };
+                let dest_w = plan.nodes[dest].inputs;
+                // Its own summing node (an id no send has), so each FX route has its own delay line
+                let hop_id = NodeId { kind: b'f', number: cid.number.saturating_mul(4).saturating_add(n as u64) };
+                let hop = plan.add(PNode::sum(NodeKey::Hop(hop_id), tap_w));
+                plan.feed(tap, 0, tap_w, hop, 0, tap_w, false).gain = Some(level);
+                plan.feed(hop, 0, tap_w, dest, 0, dest_w, false);
+            }
             for send in items(ch, "sends") {
                 let Some(sid) = id_of(send) else { continue };
                 let Some(to) = ref_of(send, "to") else { continue };
@@ -2217,8 +2264,21 @@ fn channel_solo(
     }
     let mut audio: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
     let mut side: HashMap<NodeId, Vec<NodeId>> = HashMap::new();
+    // The FX sends (I-23.6) reach the return that is FX n, like a send to it
+    let fx_to: Vec<Option<NodeId>> = (1..=4)
+        .map(|n| desk.iter().find(|c| c.value.get("fx").and_then(Value::as_int) == Some(n)).map(|c| c.id))
+        .collect();
     for c in desk {
         let mut out = vec![dest_of(ref_of(c.value, "output"))];
+        if c.value.get("fx").and_then(Value::as_int).is_none_or(|n| n == 0) {
+            for (n, to) in fx_to.iter().enumerate() {
+                if let Some(to) = to
+                    && real(c.value, lm_doc::schemas::FX_SEND[n], 0.0) > 0.0
+                {
+                    out.push(*to);
+                }
+            }
+        }
         for send in items(c.value, "sends") {
             let Some(to) = ref_of(send, "to") else { continue };
             if to.kind == KIND_CHANNEL {

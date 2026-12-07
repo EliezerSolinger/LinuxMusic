@@ -1260,3 +1260,38 @@ fn a_bypassed_plugin_is_neither_built_nor_run() {
     assert_eq!(c.builds.len(), 2);
     assert!(c.waiting.contains(&NodeKey::Instrument(p)) && c.waiting.contains(&NodeKey::Insert(fx)));
 }
+
+#[test]
+fn fx_sends_feed_the_return_marked_as_their_slot() {
+    let plugins = plugins();
+    let mut doc = new_doc(&plugins);
+    let ch = add_channel(&mut doc);
+    let ret = add_channel(&mut doc);
+    edit(&mut doc, |e| e.set(ret, &[k("fx")], Value::int(2)));
+    edit(&mut doc, |e| e.set(ch, &[k("fx2")], Value::real(0.5)?));
+    let mut core = CompilerCore::new(config(&plugins));
+    let c = core.compile(doc.root(), &lm_compile::NoResources, &Environment::default()).unwrap();
+    // A slot on the channel for each FX send, a summing node of its own, and the return's input fed
+    assert_eq!(c.table.slots_of(ch, "fx2").len(), 1);
+    assert!(c.table.slots_of(ch, "fx1").is_empty(), "no return is FX 1");
+    assert!(c.nodes.iter().any(|n| matches!(n.key, NodeKey::Hop(_))));
+    assert!(c.table.slots_of(ret, "fx2").is_empty(), "a return sends no FX");
+}
+
+#[test]
+fn the_small_fader_is_a_slot_on_the_channel_the_monitoring_goes_to() {
+    let plugins = plugins();
+    let mut doc = new_doc(&plugins);
+    let voice = add_track(&mut doc, None);
+    let vox = add_channel(&mut doc);
+    let ov = outputs(&doc, voice)[0];
+    route_output(&mut doc, ov, vox);
+    edit(&mut doc, |e| {
+        e.set(voice, &[k("input")], Value::object([("channels", Value::list([Value::int(1)]))]))?;
+        e.set(voice, &[k("armed")], Value::bool(true))?;
+        e.set(vox, &[k("monitor")], Value::real(0.5)?)
+    });
+    let mut core = CompilerCore::new(config(&plugins));
+    let c = core.compile(doc.root(), &lm_compile::NoResources, &Environment::default()).unwrap();
+    assert_eq!(c.table.slots_of(vox, "monitor").len(), 1);
+}
