@@ -2471,3 +2471,37 @@ derruba ou trava o processo principal nem a thread de áudio.
 - **Pollers de importação.** `files::length_now` passa a chamada de `peaks` por `Core::settle` (o erro é mostrado, o pedido que
   espera é perguntado de novo), como `Core::report`; vale para `files.rs` e `browser_drop.rs`.
 
+
+## A mesa analógica vira uma SSL 4000 G (decisão do usuário, 07/12)
+
+Substitui, para a mesa ANALÓGICA, a regra de 20/11 ("aparência exata da mesa do legado"). O usuário pediu a mesa
+"mais fiel a uma SSL 4000 G no quesito de estilo e controles" e depois "deixa o visual bem fiel, incluindo o compressor
+da bus". As respostas dele, pergunta a pergunta:
+
+- **Visual:** bem fiel ao módulo da 4000 G: painel cinza claro, legendas escuras, capas de knob coloridas por função,
+  botões pequenos com LED, CUT e SOLO grandes e iluminados, tudo em vetor. O compressor de barramento da série G na
+  seção master, com os degraus e o medidor de agulha.
+- **Ordem das seções no canal:** entrada, dinâmica, filtros, EQ, envios, fader pequeno, pan com CUT e SOLO, fader grande.
+- **Entrada:** ganho de linha, botão de fase e um rótulo pequeno com o modelo do estágio de ganho. A lâmpada da válvula
+  só aparece quando o modelo é uma válvula.
+- **Dinâmica:** RATIO, THRESHOLD, RELEASE e FAST ATT no compressor; RANGE, THRESHOLD, RELEASE, FAST ATT e EXP/GATE no
+  gate. **Os knobs mudam com o modelo de compressor escolhido** (resposta do usuário): com o modelo SSL são os da SSL;
+  com outro modelo (API, dbx, 1176, LA-2A, Fairchild, Sta-Level, Altec) a seção mostra os controles próprios dele.
+- **Ordem do sinal:** como na SSL: filtros, EQ, dinâmica. PRE EQ põe a dinâmica antes do EQ; SPLIT põe os filtros antes
+  da dinâmica. Projetos antigos abrem com PRE EQ ligado, para soarem igual.
+- **Filtros:** HPF e LPF com as faixas e inclinações da 4000 G. **O knob MONO BASS fica no canal, junto dos filtros**
+  (pedido explícito do usuário). O botão LCUT sai da faixa.
+- **EQ:** o da série G, com **uma chave no painel de configurar o canal para o EQ da série E** ("black knob"); as cores
+  dos knobs mudam junto. **O EQ Soundcraft sai**; os ajustes dele nos projetos antigos são **zerados** (EQ plano).
+- **Envios:** quatro knobs FX 1 a 4 com PRE em cada canal. Projeto novo nasce com quatro retornos.
+- **Faders:** **o grande e o pequeno** (resposta do usuário). O pequeno é o nível de monitoração da entrada enquanto se
+  grava; o grande é o nível da mixagem.
+- **Grupos VCA:** seletor de grupo de 1 a 8 em cada fader e oito faders mestres de grupo na seção central. Substitui o
+  LED Link. Os grupos de áudio continuam existindo à parte.
+- **Medidores:** ponte de VUs de agulha, um por canal, e os dois VUs grandes do master. O botão PEAK/RMS/VU/K continua e
+  muda o que a agulha lê.
+- **Altura:** o canal inteiro **cabe na vertical numa tela 1080p**, sem rolagem vertical; a mesa **rola na horizontal**.
+- **Nada se perde:** tudo o que não existe numa 4000 G (modelos do estágio de ganho, válvulas com memória e lâmpada,
+  modelos de compressor, transformador, tolerância, largura, TRIM, a chave para o EQ da série E) fica atrás de um botão
+  de **configurar o canal** na própria faixa, que abre o painel desses ajustes.
+- **A mesa digital não muda:** continua escura e simples, com o rack, e a chave ANALOG / DIGITAL continua.
