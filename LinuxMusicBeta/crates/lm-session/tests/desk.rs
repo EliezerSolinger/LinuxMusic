@@ -84,7 +84,7 @@ fn the_channel_width_scales_the_side() {
     let (l0, _) = render(&s, &dir, "plain.wav");
     set(&mut s, c, "width", Value::real(0.0).expect("r"));
     let (l, r) = render(&s, &dir, "narrow.wav");
-    assert!((peak(&l) - peak(&l0) / 2.0).abs() < 1.0e-3 && (peak(&r) - peak(&l0) / 2.0).abs() < 1.0e-3, "width 0");
+    assert!((peak(&l) - peak(&l0) / 2.0).abs() < 1.0e-3 && (peak(&r) - peak(&l0) / 2.0).abs() < 1.0e-3, "width 0: plain {} left {} right {}", peak(&l0), peak(&l), peak(&r));
     set(&mut s, c, "width", Value::real(200.0).expect("r"));
     let (l, r) = render(&s, &dir, "wide.wav");
     assert!((peak(&l) - peak(&l0) * 1.5).abs() < 1.0e-2 && (peak(&r) - peak(&l0) / 2.0).abs() < 1.0e-2, "width 200");

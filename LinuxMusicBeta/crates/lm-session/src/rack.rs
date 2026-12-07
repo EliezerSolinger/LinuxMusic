@@ -189,7 +189,8 @@ struct Pair {
     monitoring: Monitoring,
     /// The MONO switch's crossfade: the mix of the last frame (legacy `m_monoMix`)
     mono_mix: f32,
-    /// The WIDTH knob's ramp: the width of the last frame (1 is untouched)
+    /// The WIDTH knob's ramp: the width of the last frame (1 is untouched). NaN until the first call, which
+    /// starts at the knob's position: a channel built narrow or wide must not open with a ramp from 100 %
     width_now: f32,
     correlation: Correlation,
     /// The master's loudness meter (pair 0 of a master segment that ends the chain), with its split buffers
@@ -281,7 +282,7 @@ impl RackProcessor {
                 monitoring: Monitoring::default(),
                 // Built with MONO on, it starts summed (a change while playing is adopted and crossfades)
                 mono_mix: if choices.mono { 1.0 } else { 0.0 },
-                width_now: 1.0,
+                width_now: f32::NAN,
                 correlation: Correlation::default(),
                 loudness: (master && i == 0 && stages.contains(&Stage::MasterTransformer))
                     .then(|| Box::new(lm_dsp::loudness::Loudness::new(rate))),
@@ -429,6 +430,9 @@ impl RackProcessor {
                     }
                     p.mono_mix = target;
                     // WIDTH: the side signal scaled, ramped over the call so a turn does not click
+                    if p.width_now.is_nan() {
+                        p.width_now = width;
+                    }
                     if width != 1.0 || p.width_now != 1.0 {
                         let count = frames.len().max(1) as f32;
                         for (i, f) in frames.iter_mut().enumerate() {

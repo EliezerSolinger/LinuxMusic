@@ -75,7 +75,7 @@ pub fn add_synth_track(s: &mut Session, name: &str) -> NodeId {
         .transact(Label::new("test.track"), |e| {
             let instrument = Value::object([
                 ("plugin", Value::text("tripleoscillator")),
-                ("version", Value::int(1)),
+                ("version", Value::int(2)),
                 ("state", Value::empty_object()),
             ]);
             let track = Value::object([("name", Value::text(name)), ("instrument", instrument)]);
