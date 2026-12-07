@@ -12,7 +12,8 @@ use std::any::Any;
 
 use lm_base::{Error, Result};
 use lm_compile::{RackParam, Stage};
-use lm_dsp::channel_strip::{ChannelStrip, HIGH_PASS_OFF, LOW_PASS_OFF, StripSettings, UNITY_POSITION};
+use lm_dsp::channel_strip::{ChannelStrip, StripSettings, UNITY_POSITION};
+use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, GateMode, GateSettings};
 use lm_dsp::gain_stage::GainModel;
 use lm_dsp::master::{
@@ -87,8 +88,14 @@ struct Choices {
     tube_on: bool,
     model: GainModel,
     realistic: bool,
-    low_cut: bool,
     hpf_in: bool,
+    pre_eq: bool,
+    split: bool,
+    eq_series: Series,
+    hf_bell: bool,
+    hmf_x3: bool,
+    lmf_div3: bool,
+    lf_bell: bool,
     lpf_in: bool,
     eq_on: bool,
     dynamics_on: bool,
@@ -136,7 +143,13 @@ impl Choices {
             tube_on: flag(rack, "tube", "on", true),
             model,
             realistic: flag(rack, "tube", "realistic", false),
-            low_cut: false,
+            pre_eq: flag(rack, "dynamics", "preEq", false),
+            split: flag(rack, "filters", "split", false),
+            eq_series: Series::from_key(text(rack, "eq", "series").unwrap_or("g")).unwrap_or_default(),
+            hf_bell: flag(rack, "eq", "hfBell", false),
+            hmf_x3: flag(rack, "eq", "hmfX3", false),
+            lmf_div3: flag(rack, "eq", "lmfDiv3", false),
+            lf_bell: flag(rack, "eq", "lfBell", false),
             hpf_in: flag(rack, "filters", "highPassIn", false),
             lpf_in: flag(rack, "filters", "lowPassIn", false),
             eq_on: flag(rack, "eq", "on", true),
@@ -198,7 +211,9 @@ pub struct RackProcessor {
     scratch: Box<[[f32; 2]]>,
     rate: u32,
     /// The channel strip's stages this segment runs (lm-dsp's numbering: 0 gain, 1 filters, 2 dynamics, 3 EQ)
-    strip_stages: std::ops::Range<usize>,
+    strip_stages: Vec<usize>,
+    /// Whether this segment holds the strip's last stage (the transformer follows it)
+    ends_strip: bool,
     /// What the desk shows (pair 0), written to the display frame after each call
     shown: Box<[f32]>,
     clips: f32,
@@ -225,23 +240,19 @@ impl RackProcessor {
         if stages.is_empty() {
             return Err(Error::new("session.rack.no_stages"));
         }
-        // The channel strip's stages, as lm-dsp numbers them: a contiguous run (none for the input, polarity and
-        // master segments)
+        // The channel strip's stages, as lm-dsp numbers them (none for the input, polarity and master segments)
         let indices: Vec<usize> = stages.iter().filter_map(|s| Stage::CHANNEL.iter().position(|c| c == s)).collect();
-        let strip_stages = match (indices.first(), indices.last()) {
-            _ if master => 0..0,
-            (Some(first), Some(last)) => {
-                if indices.windows(2).any(|w| w[1] != w[0] + 1)
-                    || stages.iter().any(|s| matches!(s, Stage::Input | Stage::Polarity))
-                {
-                    return Err(Error::new("session.rack.stages")
-                        .arg("stages", stages.iter().map(|s| s.key()).collect::<Vec<_>>().join(",")));
-                }
-                *first..*last + 1
-            }
-            _ => 0..0,
-        };
+        if !master
+            && !indices.is_empty()
+            && stages.iter().any(|s| matches!(s, Stage::Input | Stage::Polarity))
+        {
+            return Err(Error::new("session.rack.stages")
+                .arg("stages", stages.iter().map(|s| s.key()).collect::<Vec<_>>().join(",")));
+        }
+        let strip_stages = if master { Vec::new() } else { indices };
         let choices = Choices::read(rack)?;
+        let last_of_strip = lm_dsp::channel_strip::stage_order(choices.pre_eq, choices.split)[lm_dsp::channel_strip::STRIP_STAGES - 1];
+        let ends_strip = strip_stages.contains(&last_of_strip);
         let mut values = Vec::with_capacity(params.len());
         for p in &params {
             let path = [PathStep::key(p.section), PathStep::key(p.field)];
@@ -290,6 +301,7 @@ impl RackProcessor {
             scratch: vec![[0.0; 2]; PIECE].into_boxed_slice(),
             rate,
             strip_stages,
+            ends_strip,
             shown: vec![f32::NAN; display::FLOATS].into_boxed_slice(),
             clips: 0.0,
         })
@@ -306,14 +318,24 @@ impl RackProcessor {
             s.gain = self.value("tube", "drive");
             s.drive = c.model;
             s.realistic = c.realistic;
-            s.low_cut = c.low_cut;
         } else {
             s.gain = UNITY_POSITION;
             s.drive = GainModel::Flat;
         }
-        // (the filters' 4000 G model and the EQ come with the DSP of the next commits)
-        s.high_pass = if c.hpf_in { self.value("filters", "highPass") } else { HIGH_PASS_OFF };
-        s.low_pass = if c.lpf_in { self.value("filters", "lowPass").min(LOW_PASS_OFF) } else { LOW_PASS_OFF };
+        s.high_pass = self.value("filters", "highPass");
+        s.high_pass_in = c.hpf_in;
+        s.low_pass = self.value("filters", "lowPass");
+        s.low_pass_in = c.lpf_in;
+        s.pre_eq = c.pre_eq;
+        s.split = c.split;
+        s.eq = EqSettings {
+            on: c.eq_on,
+            series: c.eq_series,
+            hf: (self.value("eq", "hfGain"), self.value("eq", "hfFreq"), c.hf_bell),
+            hmf: (self.value("eq", "hmfGain"), self.value("eq", "hmfFreq"), self.value("eq", "hmfQ"), c.hmf_x3),
+            lmf: (self.value("eq", "lmfGain"), self.value("eq", "lmfFreq"), self.value("eq", "lmfQ"), c.lmf_div3),
+            lf: (self.value("eq", "lfGain"), self.value("eq", "lfFreq"), c.lf_bell),
+        };
         s.mono_bass = self.value("filters", "monoBass");
         s.mono_bass_frequency = self.value("filters", "monoBassFrequency");
         if c.dynamics_on {
@@ -375,8 +397,8 @@ impl RackProcessor {
         let p = &mut self.pairs[pair];
         if !self.strip_stages.is_empty() {
             // The channel's segment: its stages of the strip, then the transformer after the EQ (the end of the rack)
-            p.strip.process_stages(frames, &strip, had_input, &tolerance, self.strip_stages.clone());
-            if self.strip_stages.end == lm_dsp::channel_strip::STRIP_STAGES && c.transformer_on {
+            p.strip.process_stages(frames, &strip, had_input, &tolerance, &self.strip_stages);
+            if self.ends_strip && c.transformer_on {
                 for f in frames.iter_mut() {
                     f[0] = p.transformer.process(f[0], 0);
                     f[1] = p.transformer.process(f[1], 1);
@@ -463,6 +485,15 @@ impl RackProcessor {
             }
         }
     }
+}
+
+/// The same set of stages, whatever their order (PRE EQ and SPLIT reorder a segment that keeps its stages: it keeps
+/// its state, and the strip fades the switch)
+fn same_stages(a: &[Stage], b: &[Stage]) -> bool {
+    let (mut a, mut b) = (a.to_vec(), b.to_vec());
+    a.sort_unstable();
+    b.sort_unstable();
+    a == b
 }
 
 impl RackProcessor {
@@ -570,7 +601,7 @@ impl Processor for RackProcessor {
             Some(o)
                 if o.rate == self.rate
                     && o.master == self.master
-                    && o.stages == self.stages
+                    && same_stages(&o.stages, &self.stages)
                     && o.pairs.len() == self.pairs.len() =>
             {
                 std::mem::swap(&mut self.pairs, &mut o.pairs);

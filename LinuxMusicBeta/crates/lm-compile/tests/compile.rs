@@ -552,9 +552,9 @@ fn inserts_sit_at_their_points() {
         NodeKey::ChannelIn(ch),
         NodeKey::Rack(ch, Stage::Gain),
         NodeKey::Insert(a),
+        // (filters, EQ and dynamics run together: the default order, I-23.5; the dynamics last)
         NodeKey::Rack(ch, Stage::Filter),
         NodeKey::Insert(b),
-        NodeKey::Rack(ch, Stage::Eq),
         NodeKey::Insert(d),
         NodeKey::Fader(ch),
         NodeKey::Insert(c_),
@@ -563,6 +563,23 @@ fn inserts_sit_at_their_points() {
     for w in chain.windows(2) {
         assert!(route(&c, w[0], w[1]).is_some(), "{:?} → {:?}", w[0], w[1]);
     }
+    // PRE EQ: the dynamics come right after the gain stage's insert and the post-dynamics insert follows them
+    edit(&mut doc, |e| e.set(ch, &[k("rack"), k("dynamics"), k("preEq")], Value::bool(true)));
+    let c2 = core.compile(doc.root(), &lm_compile::NoResources, &Environment::default()).unwrap();
+    let pre = [
+        NodeKey::ChannelIn(ch),
+        NodeKey::Rack(ch, Stage::Gain),
+        NodeKey::Insert(a),
+        NodeKey::Rack(ch, Stage::Dynamics),
+        NodeKey::Insert(b),
+        NodeKey::Rack(ch, Stage::Filter),
+        NodeKey::Insert(d),
+        NodeKey::Fader(ch),
+    ];
+    for w in pre.windows(2) {
+        assert!(route(&c2, w[0], w[1]).is_some(), "PRE EQ: {:?} → {:?}", w[0], w[1]);
+    }
+    edit(&mut doc, |e| e.set(ch, &[k("rack"), k("dynamics"), k("preEq")], Value::bool(false)));
     // The filter segment runs the filters and the dynamics; its parameters are bound to it
     let rack = c.table.processors.len();
     let _ = rack;

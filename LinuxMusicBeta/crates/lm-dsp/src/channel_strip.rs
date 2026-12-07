@@ -1,14 +1,13 @@
-//! The channel strip of an analog mixing desk (legacy `AnalogChannelStrip`): the rack of each mixer channel.
+//! The channel strip of an analog mixing desk, laid out as a 4000 G channel: the rack of each mixer channel.
 
 use crate::dynamics::{ChannelCompressor, ChannelGate, CompressorSettings, GateSettings};
-use crate::filters::{Biquad, DeskEq, RampedBiquad};
+use crate::filters::{Biquad, RampedBiquad};
 use crate::gain_stage::{GainModel, GainStage};
 use crate::math::dbfs_to_amp;
 use crate::mono_bass::MonoBass;
+use crate::ssl_eq::{EqSettings, SslEq};
 use crate::tolerance::ChannelTolerance;
-use core::ops::Range;
 
-const LOW_CUT_FREQUENCY: f64 = 100.0;
 const BUTTERWORTH_Q: f64 = core::f64::consts::FRAC_1_SQRT_2;
 /// s, how long the filters may ring after the input
 const FILTER_TAIL: f32 = 0.05;
@@ -17,10 +16,9 @@ const FILTER_TAIL: f32 = 0.05;
 /// the far right
 pub const MAX_GAIN: f32 = 60.0;
 pub const UNITY_POSITION: f32 = 0.25;
-/// The high-pass is off at its lowest setting
-pub const HIGH_PASS_OFF: f32 = 20.0;
-/// The low-pass is off at its highest setting
-pub const LOW_PASS_OFF: f32 = 20000.0;
+/// The 4000 G's filters: the high-pass 16 to 350 Hz at 18 dB/oct, the low-pass 3 to 22 kHz at 12 dB/oct
+pub const HIGH_PASS_RANGE: (f32, f32) = (16.0, 350.0);
+pub const LOW_PASS_RANGE: (f32, f32) = (3000.0, 22000.0);
 
 /// The gain, linear, at pot position @p position (0 to 1): up to unity, (position / UNITY_POSITION)^3 (-18 dB
 /// halfway there), then linear in dB up to MAX_GAIN
@@ -35,18 +33,18 @@ pub fn pot_gain(position: f32) -> f32 {
     dbfs_to_amp((position - UNITY_POSITION) / (1.0 - UNITY_POSITION) * MAX_GAIN)
 }
 
-/// Where the channel's effects go in its signal path (the user's notes of 13/11)
+/// Where the channel's effects go in its signal path (the user's notes of 13/11, redefined for the 4000 G's order)
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum InsertPoint {
     /// Before the GAIN pot
     PreGain,
-    /// After the gain stage (and the low cut)
+    /// After the gain stage
     PostGain,
-    /// After the HPF, the LPF and the mono bass
+    /// After the filters (HPF, LPF, mono bass), wherever they are in the order
     PostFilter,
-    /// After the gate and the compressor
+    /// After the dynamics (gate and compressor), wherever they are in the order
     PostDynamics,
-    /// After the EQ: the end of the strip
+    /// The end of the strip (after its last section, whichever that is: the EQ or the dynamics)
     #[default]
     PostEq,
     /// After the fader, before the panning (post-fader): not in the strip
@@ -66,22 +64,33 @@ impl InsertPoint {
     }
 }
 
-/// The strip's stages, for [`ChannelStrip::process_stages`]: 0 the gain (pot, low cut, gain stage), 1 the filters
-/// (high-pass, low-pass, mono bass), 2 the dynamics (gate, compressor), 3 the EQ
+/// The strip's stages: the ids [`ChannelStrip::process_stages`] takes. The gain is always first; the other three go
+/// in the order of [`stage_order`]
+pub const GAIN: usize = 0;
+pub const FILTERS: usize = 1;
+pub const DYNAMICS: usize = 2;
+pub const EQ: usize = 3;
 pub const STRIP_STAGES: usize = 4;
 
-/// The insert point at the end of each stage
-const STAGE_ENDS: [InsertPoint; STRIP_STAGES] =
-    [InsertPoint::PostGain, InsertPoint::PostFilter, InsertPoint::PostDynamics, InsertPoint::PostEq];
+/// The stages in signal order: the gain first, then, by default, filters, EQ, dynamics; with PRE EQ the dynamics
+/// come before the EQ (and after the filters if SPLIT puts them before the dynamics, else before both)
+pub fn stage_order(pre_eq: bool, split: bool) -> [usize; STRIP_STAGES] {
+    match (pre_eq, split) {
+        (false, _) => [GAIN, FILTERS, EQ, DYNAMICS],
+        (true, false) => [GAIN, DYNAMICS, FILTERS, EQ],
+        (true, true) => [GAIN, FILTERS, DYNAMICS, EQ],
+    }
+}
 
-/// The stages to run before an insert at @p point, as `0..k` (the rest is `k..STRIP_STAGES`): `PreGain` 0, `PostGain`
-/// 1, `PostFilter` 2, `PostDynamics` 3, `PostEq` and `PrePan` 4
-pub fn stage_after(point: InsertPoint) -> usize {
+/// How many of the strip's stages, in @p order, run before an insert at @p point (the rest run after it): `PostEq`
+/// and `PrePan` 4
+pub fn stage_after(point: InsertPoint, order: &[usize; STRIP_STAGES]) -> usize {
+    let after = |stage: usize| order.iter().position(|&s| s == stage).map_or(STRIP_STAGES, |p| p + 1);
     match point {
         InsertPoint::PreGain => 0,
         InsertPoint::PostGain => 1,
-        InsertPoint::PostFilter => 2,
-        InsertPoint::PostDynamics => 3,
+        InsertPoint::PostFilter => after(FILTERS),
+        InsertPoint::PostDynamics => after(DYNAMICS),
         InsertPoint::PostEq | InsertPoint::PrePan => STRIP_STAGES,
     }
 }
@@ -97,19 +106,29 @@ pub struct StripSettings {
     pub drive: GainModel,
     /// For a tube: its circuit solved at each sample
     pub realistic: bool,
-    pub low_cut: bool,
-    /// Hz; off at [`HIGH_PASS_OFF`]
+    /// Hz, [`HIGH_PASS_RANGE`]; 18 dB/oct
     pub high_pass: f32,
-    /// Hz; off at [`LOW_PASS_OFF`]
+    pub high_pass_in: bool,
+    /// Hz, [`LOW_PASS_RANGE`]; 12 dB/oct
     pub low_pass: f32,
+    pub low_pass_in: bool,
     /// % mono below the mono bass frequency: 0 is off, 100 all mono
     pub mono_bass: f32,
     /// Hz
     pub mono_bass_frequency: f32,
+    /// PRE EQ and SPLIT (see [`stage_order`])
+    pub pre_eq: bool,
+    pub split: bool,
     pub compressor: CompressorSettings,
     pub gate: GateSettings,
-    /// dB: low, low mid, high mid, high
-    pub eq: [f32; 4],
+    pub eq: EqSettings,
+}
+
+impl StripSettings {
+    /// The signal order these settings mean
+    pub fn order(&self) -> [usize; STRIP_STAGES] {
+        stage_order(self.pre_eq, self.split)
+    }
 }
 
 impl Default for StripSettings {
@@ -119,29 +138,41 @@ impl Default for StripSettings {
             gain: UNITY_POSITION,
             drive: GainModel::OpAmp4558,
             realistic: false,
-            low_cut: false,
-            high_pass: HIGH_PASS_OFF,
-            low_pass: LOW_PASS_OFF,
+            high_pass: HIGH_PASS_RANGE.0,
+            high_pass_in: false,
+            low_pass: LOW_PASS_RANGE.1,
+            low_pass_in: false,
             mono_bass: 0.0,
             mono_bass_frequency: 120.0,
+            pre_eq: false,
+            split: false,
             compressor: CompressorSettings::default(),
             gate: GateSettings::default(),
-            eq: [0.0; 4],
+            eq: EqSettings::default(),
         }
     }
 }
 
-/// The channel strip of an analog mixing desk. In signal order:
+/// How an order change goes: the call that sees it still runs the old order, fading out; the next one runs the new
+/// order, fading in. The sections' states carry on, so the only thing that jumps is the dynamics' input level, and
+/// that is under the fade
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fade {
+    None,
+    Out,
+    In,
+}
+
+/// The channel strip of an analog mixing desk. In signal order (the three middle sections as [`stage_order`] puts
+/// them):
 /// - the GAIN pot, muted to +60 dB, 0 dB at a quarter of its travel;
-/// - the low cut button (100 Hz, 18 dB/oct, as on Soundcraft desks), before the gain stage so that it gets no rumble
-///   to saturate on;
 /// - the gain stage: flat, an op-amp or a tube, of a choice of models (see [`GainStage`]);
-/// - sweepable high-pass and low-pass filters (12 dB/oct), and mono bass (see [`MonoBass`]);
-/// - the dynamics of an SSL E series channel: a gate/expander and a compressor;
-/// - the 4-band EQ of a Soundcraft or Mackie desk (see [`DeskEq`]).
+/// - the filters: a high-pass (18 dB/oct) and a low-pass (12 dB/oct), and mono bass (see [`MonoBass`]);
+/// - the EQ of a 4000 G, or of a 4000 E (see [`SslEq`]);
+/// - the dynamics: a gate/expander and a compressor.
 ///
 /// Each section left at its neutral setting is skipped. The filters match their analog responses up to Nyquist, and
-/// ramp their changes over each call.
+/// ramp their changes over each call, so that turning or switching one does not click.
 #[derive(Clone, Debug)]
 pub struct ChannelStrip {
     sample_rate: f32,
@@ -149,18 +180,20 @@ pub struct ChannelStrip {
     /// Of the last frame, ramped
     gain: f32,
     /// Third order Butterworth: 18 dB/oct
-    low_cut2: RampedBiquad,
-    low_cut1: RampedBiquad,
-    high_pass: RampedBiquad,
+    high_pass2: RampedBiquad,
+    high_pass1: RampedBiquad,
     low_pass: RampedBiquad,
-    eq: DeskEq,
+    eq: SslEq,
     mono_bass: MonoBass,
     /// Frames the filters may still ring for after the input fell silent
     tail_frames: u64,
-    /// Whether a section run so far in this block rings after its input (settled by the EQ stage, the last)
+    /// Whether a section run so far in this block rings after its input (settled by the strip's last stage)
     block_rings: bool,
     compressor: ChannelCompressor,
     gate: ChannelGate,
+    /// The order in effect (none before the first call), and the fade of a change of it
+    order: Option<[usize; STRIP_STAGES]>,
+    fade: Fade,
 }
 
 impl ChannelStrip {
@@ -170,17 +203,24 @@ impl ChannelStrip {
             sample_rate,
             gain_stage: GainStage::new(sample_rate),
             gain: 1.0,
-            low_cut2: RampedBiquad::default(),
-            low_cut1: RampedBiquad::default(),
-            high_pass: RampedBiquad::default(),
+            high_pass2: RampedBiquad::default(),
+            high_pass1: RampedBiquad::default(),
             low_pass: RampedBiquad::default(),
-            eq: DeskEq::default(),
+            eq: SslEq::default(),
             mono_bass: MonoBass::default(),
             tail_frames: 0,
             block_rings: false,
             compressor: ChannelCompressor::new(sample_rate),
             gate: ChannelGate::new(sample_rate),
+            order: None,
+            fade: Fade::None,
         }
+    }
+
+    /// The signal order the next call runs (the settings' own, but for the one call that fades out the previous
+    /// order after a switch of PRE EQ or SPLIT): a caller that runs the strip in segments cuts it into runs by this
+    pub fn effective_order(&self, settings: &StripSettings) -> [usize; STRIP_STAGES] {
+        self.order.unwrap_or_else(|| settings.order())
     }
 
     /// The gain stage, which also measures its saturation for the strip's LEDs
@@ -204,55 +244,99 @@ impl ChannelStrip {
         point: InsertPoint,
         mut hook: Option<InsertHook<'_>>,
     ) {
-        let mut insert_at = |here: InsertPoint, frames: &mut [[f32; 2]]| {
-            if point == here
-                && let Some(h) = hook.as_mut()
-            {
+        let order = self.effective_order(settings);
+        let at = if point == InsertPoint::PrePan { usize::MAX } else { stage_after(point, &order) };
+        let mut call = |frames: &mut [[f32; 2]]| {
+            if let Some(h) = hook.as_mut() {
                 h(frames);
             }
         };
-        insert_at(InsertPoint::PreGain, frames);
-        for stage in 0..STRIP_STAGES {
-            self.run_stage(stage, frames, settings, had_input, tolerance);
-            insert_at(STAGE_ENDS[stage], frames);
+        if at == 0 {
+            call(frames);
+        }
+        for (k, &stage) in order.iter().enumerate() {
+            self.run_in_order(frames, settings, had_input, tolerance, &[stage], &order);
+            if at == k + 1 {
+                call(frames);
+            }
         }
     }
 
-    /// Runs only the strip's stages in @p stages (of [`STRIP_STAGES`]: 0 gain, 1 filters, 2 dynamics, 3 EQ; see
-    /// [`stage_after`]), for a rack whose inserts sit between sections and that runs the strip in segments.
+    /// Runs only the strip's @p stages (a set: ids of [`GAIN`], [`FILTERS`], [`DYNAMICS`], [`EQ`]; they run in the
+    /// strip's order, see [`effective_order`](Self::effective_order)), for a rack whose inserts sit between sections and that
+    /// runs the strip in segments.
     ///
-    /// Each block must go through every stage once, in order: running `0..k` and then `k..4` on the same frames
-    /// (whatever is done to them between) is bit for bit [`process`](Self::process) with its hook at that point,
-    /// for every `k`, the meters and [`holds_signal`](Self::holds_signal) included. Each section's state lives in
-    /// its own stage; the only thing a block shares between stages, whether a filter is on (for the tail), is
-    /// gathered stage by stage and settled by stage 3, so @p had_input must be the same for every segment of a
-    /// block. A range past the strip's end is cut at it. Neither allocates nor locks
+    /// Each block must go through every stage once, in the order: running a run and then the rest on the same
+    /// frames (whatever is done to them between) is bit for bit [`process`](Self::process) with its hook there, the
+    /// meters and [`holds_signal`](Self::holds_signal) included. Each section's state lives in its own stage; the only
+    /// thing a block shares between stages, whether a filter is on (for the tail), is gathered stage by stage and
+    /// settled by the strip's last stage, so @p had_input must be the same for every segment of a block. Neither
+    /// allocates nor locks
     pub fn process_stages(
         &mut self,
         frames: &mut [[f32; 2]],
         settings: &StripSettings,
         had_input: bool,
         tolerance: &ChannelTolerance,
-        stages: Range<usize>,
+        stages: &[usize],
     ) {
-        for stage in stages.start.min(STRIP_STAGES)..stages.end.min(STRIP_STAGES) {
-            self.run_stage(stage, frames, settings, had_input, tolerance);
-        }
+        let order = self.effective_order(settings);
+        self.run_in_order(frames, settings, had_input, tolerance, stages, &order);
     }
 
-    fn run_stage(
+    fn run_in_order(
         &mut self,
-        stage: usize,
         frames: &mut [[f32; 2]],
         settings: &StripSettings,
         had_input: bool,
         tolerance: &ChannelTolerance,
+        stages: &[usize],
+        order: &[usize; STRIP_STAGES],
     ) {
-        match stage {
-            0 => self.gain_section(frames, settings, tolerance),
-            1 => self.filter_section(frames, settings, tolerance),
-            2 => self.dynamics_section(frames, settings),
-            _ => self.eq_section(frames, settings, had_input, tolerance),
+        let last = order[STRIP_STAGES - 1];
+        if self.order.is_none() {
+            self.order = Some(*order);
+        }
+        if settings.order() != *order && self.fade == Fade::None {
+            self.fade = Fade::Out;
+        }
+        for &stage in order.iter().filter(|s| stages.contains(s)) {
+            match stage {
+                GAIN => self.gain_section(frames, settings, tolerance),
+                FILTERS => self.filter_section(frames, settings, tolerance),
+                DYNAMICS => self.dynamics_section(frames, settings),
+                EQ => self.eq_section(frames, settings, tolerance),
+                _ => continue,
+            }
+            if stage == last {
+                self.settle_tail(frames.len(), had_input);
+                self.fade_end(frames, settings);
+            }
+        }
+    }
+
+    /// The end of the strip's last stage in a call: the fade of an order change, on the strip's output
+    fn fade_end(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings) {
+        let count = frames.len();
+        match self.fade {
+            Fade::None => {}
+            Fade::Out => {
+                for (f, frame) in frames.iter_mut().enumerate() {
+                    let g = 1.0 - (f + 1) as f32 / count as f32;
+                    frame[0] *= g;
+                    frame[1] *= g;
+                }
+                self.order = Some(settings.order());
+                self.fade = Fade::In;
+            }
+            Fade::In => {
+                for (f, frame) in frames.iter_mut().enumerate() {
+                    let g = (f + 1) as f32 / count as f32;
+                    frame[0] *= g;
+                    frame[1] *= g;
+                }
+                self.fade = Fade::None;
+            }
         }
     }
 
@@ -262,19 +346,8 @@ impl ChannelStrip {
         if count > 1 { f as f32 / (count - 1) as f32 } else { 1.0 }
     }
 
-    /// Stage 0: the GAIN pot, the low cut and the gain stage
+    /// The GAIN pot and the gain stage
     fn gain_section(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings, tolerance: &ChannelTolerance) {
-        let rate64 = f64::from(self.sample_rate);
-        let low_cut = settings.low_cut;
-        // A section switched off starts afresh when switched on again
-        if !low_cut {
-            self.low_cut2.reset();
-            self.low_cut1.reset();
-        }
-        let low_cut_frequency = LOW_CUT_FREQUENCY * f64::from(tolerance.low_cut);
-        self.low_cut2.set_target(Biquad::high_pass(low_cut_frequency, 1.0, rate64));
-        self.low_cut1.set_target(Biquad::high_pass1(low_cut_frequency, rate64));
-
         let count = frames.len();
         // The GAIN pot, ramped so that turning it does not click
         let gain = pot_gain(settings.gain) * if tolerance.gain != 0.0 { dbfs_to_amp(tolerance.gain) } else { 1.0 };
@@ -287,63 +360,51 @@ impl ChannelStrip {
         }
         self.gain = gain;
 
-        // The low cut comes before the gain stage, so that the op-amp or the tube gets no rumble to saturate on
-        if low_cut {
-            for (f, frame) in frames.iter_mut().enumerate() {
-                let progress = f64::from(Self::progress(f, count));
-                for ch in 0..2 {
-                    let x = self.low_cut2.process(f64::from(frame[ch]), ch, progress);
-                    frame[ch] = self.low_cut1.process(x, ch, progress) as f32;
-                }
-            }
-        }
-
         let drive = settings.drive;
         self.gain_stage.process(frames, drive, settings.realistic, tolerance.drive);
-        self.low_cut2.finish();
-        self.low_cut1.finish();
-        // (the tube's coupling rings too)
-        self.block_rings |= low_cut || drive.is_tube();
+        // (the tube's coupling rings)
+        self.block_rings |= drive.is_tube();
     }
 
-    /// Stage 1: the high-pass, the low-pass and the mono bass
+    /// The high-pass, the low-pass and the mono bass
     fn filter_section(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings, tolerance: &ChannelTolerance) {
         let rate = self.sample_rate;
         let rate64 = f64::from(rate);
-        let high_pass_on = settings.high_pass > HIGH_PASS_OFF;
-        let low_pass_on = settings.low_pass < LOW_PASS_OFF;
+        let nyquist_limit = 0.45 * rate64;
         let mono_bass_on =
             self.mono_bass.begin(settings.mono_bass_frequency, (100.0 - settings.mono_bass) / 100.0, rate);
-        if !high_pass_on {
-            self.high_pass.reset();
+        // A filter switched out ramps to flat, and is skipped once it is
+        if settings.high_pass_in {
+            let f = f64::from(settings.high_pass * tolerance.high_pass).min(nyquist_limit);
+            self.high_pass2.set_target(Biquad::high_pass(f, 1.0, rate64));
+            self.high_pass1.set_target(Biquad::high_pass1(f, rate64));
+        } else {
+            self.high_pass2.set_target(Biquad::IDENTITY);
+            self.high_pass1.set_target(Biquad::IDENTITY);
         }
-        if !low_pass_on {
-            self.low_pass.reset();
+        if settings.low_pass_in {
+            let f = f64::from(settings.low_pass * tolerance.low_pass).min(nyquist_limit);
+            self.low_pass.set_target(Biquad::low_pass(f, BUTTERWORTH_Q, rate64));
+        } else {
+            self.low_pass.set_target(Biquad::IDENTITY);
         }
-        self.high_pass.set_target(Biquad::high_pass(
-            f64::from(settings.high_pass * tolerance.high_pass),
-            BUTTERWORTH_Q,
-            rate64,
-        ));
-        self.low_pass.set_target(Biquad::low_pass(
-            f64::from(settings.low_pass * tolerance.low_pass),
-            BUTTERWORTH_Q,
-            rate64,
-        ));
+        let high_pass_on = !self.high_pass2.is_identity() || !self.high_pass1.is_identity();
+        let low_pass_on = !self.low_pass.is_identity();
 
         let count = frames.len();
         if high_pass_on || low_pass_on || mono_bass_on {
             for (f, frame) in frames.iter_mut().enumerate() {
                 let progress = Self::progress(f, count);
                 for ch in 0..2 {
-                    let mut x = frame[ch];
+                    let mut x = f64::from(frame[ch]);
                     if high_pass_on {
-                        x = self.high_pass.process(f64::from(x), ch, f64::from(progress)) as f32;
+                        x = self.high_pass2.process(x, ch, f64::from(progress));
+                        x = self.high_pass1.process(x, ch, f64::from(progress));
                     }
                     if low_pass_on {
-                        x = self.low_pass.process(f64::from(x), ch, f64::from(progress)) as f32;
+                        x = self.low_pass.process(x, ch, f64::from(progress));
                     }
-                    frame[ch] = x;
+                    frame[ch] = x as f32;
                 }
                 if mono_bass_on {
                     let mut mid = (frame[0] + frame[1]) * 0.5;
@@ -357,12 +418,16 @@ impl ChannelStrip {
         if mono_bass_on {
             self.mono_bass.end();
         }
-        self.high_pass.finish();
-        self.low_pass.finish();
+        for filter in [&mut self.high_pass2, &mut self.high_pass1, &mut self.low_pass] {
+            filter.finish();
+            if filter.is_identity() {
+                filter.reset();
+            }
+        }
         self.block_rings |= high_pass_on || low_pass_on || mono_bass_on;
     }
 
-    /// Stage 2: stereo-linked dynamics, the gate first
+    /// Stereo-linked dynamics, the gate first
     fn dynamics_section(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings) {
         self.gate.begin(settings.gate);
         self.compressor.begin(settings.compressor);
@@ -390,15 +455,9 @@ impl ChannelStrip {
         }
     }
 
-    /// Stage 3: the EQ; and the end of the block: how long the filters may ring on
-    fn eq_section(
-        &mut self,
-        frames: &mut [[f32; 2]],
-        settings: &StripSettings,
-        had_input: bool,
-        tolerance: &ChannelTolerance,
-    ) {
-        self.eq.begin(settings.eq, f64::from(self.sample_rate), tolerance.eq_frequency, tolerance.eq_gain);
+    /// The EQ
+    fn eq_section(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings, tolerance: &ChannelTolerance) {
+        self.eq.begin(&settings.eq, f64::from(self.sample_rate), tolerance.eq_frequency, tolerance.eq_gain);
         let eq_on = self.eq.is_active();
         let count = frames.len();
         if eq_on {
@@ -410,9 +469,13 @@ impl ChannelStrip {
             }
         }
         self.eq.finish();
+        self.block_rings |= eq_on;
+    }
 
+    /// The end of the block: how long the filters may ring on
+    fn settle_tail(&mut self, count: usize, had_input: bool) {
         // After the input falls silent, the filters ring out for a while
-        let any_filter = std::mem::take(&mut self.block_rings) || eq_on;
+        let any_filter = std::mem::take(&mut self.block_rings);
         if !any_filter {
             self.tail_frames = 0;
         } else if had_input {
@@ -429,7 +492,7 @@ impl ChannelStrip {
 
     /// Forgets the filters' and the dynamics' state, e.g. while the channel is muted
     pub fn reset(&mut self) {
-        for filter in [&mut self.low_cut2, &mut self.low_cut1, &mut self.high_pass, &mut self.low_pass] {
+        for filter in [&mut self.high_pass2, &mut self.high_pass1, &mut self.low_pass] {
             filter.reset();
         }
         self.eq.reset();
@@ -439,6 +502,8 @@ impl ChannelStrip {
         self.gain_stage.reset();
         self.gate.reset();
         self.compressor.reset();
+        self.fade = Fade::None;
+        self.order = None;
     }
 }
 
@@ -482,5 +547,141 @@ mod tests {
             Some(&mut hook),
         );
         assert_eq!(called, 1);
+    }
+
+    const RATE: f32 = 48000.0;
+
+    fn sine(frames: usize, hz: f32, amp: f32, offset: usize) -> Vec<[f32; 2]> {
+        (0..frames)
+            .map(|n| {
+                let v = amp * crate::math::sinf(core::f32::consts::TAU * hz * (n + offset) as f32 / RATE);
+                [v, v]
+            })
+            .collect()
+    }
+
+    /// Runs @p settings(block) over @p input in blocks of @p block frames
+    fn run(input: &[[f32; 2]], block: usize, settings: impl Fn(usize) -> StripSettings) -> Vec<[f32; 2]> {
+        let mut strip = ChannelStrip::new(RATE);
+        let mut out = input.to_vec();
+        for (b, chunk) in out.chunks_mut(block).enumerate() {
+            strip.process(chunk, &settings(b * block), true, &ChannelTolerance::NONE, InsertPoint::PostEq, None);
+        }
+        out
+    }
+
+    /// The steady state gain in dB of a sine through the strip
+    fn gain_db(hz: f32, settings: StripSettings) -> f32 {
+        let input = sine(24000, hz, 0.1, 0);
+        let out = run(&input, 256, |_| settings);
+        let peak = out[12000..].iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        crate::math::amp_to_dbfs(peak / 0.1)
+    }
+
+    fn flat() -> StripSettings {
+        StripSettings { drive: GainModel::Flat, ..StripSettings::default() }
+    }
+
+    #[test]
+    fn the_high_pass_falls_18_db_per_octave_and_the_low_pass_12() {
+        let hp = StripSettings { high_pass: 300.0, high_pass_in: true, ..flat() };
+        let slope = gain_db(75.0, hp) - gain_db(37.5, hp);
+        assert!((slope - 18.0).abs() < 2.0, "{slope}");
+        assert!(gain_db(3000.0, hp).abs() < 0.5);
+        assert!((gain_db(300.0, hp) + 3.0).abs() < 1.0);
+        let lp = StripSettings { low_pass: 3000.0, low_pass_in: true, ..flat() };
+        let slope = gain_db(12000.0, lp) - gain_db(6000.0, lp);
+        assert!((slope + 12.0).abs() < 2.5, "{slope}");
+        assert!(gain_db(300.0, lp).abs() < 0.3);
+        // the switch out is flat
+        let off = StripSettings { high_pass: 300.0, low_pass: 3000.0, ..flat() };
+        assert!(gain_db(100.0, off).abs() < 0.1 && gain_db(10000.0, off).abs() < 0.1);
+    }
+
+    #[test]
+    fn the_eq_through_the_strip_matches_its_design() {
+        let eq = EqSettings { hmf: (9.0, 3000.0, 1.0, false), ..EqSettings::default() };
+        let g = gain_db(3000.0, StripSettings { eq, ..flat() });
+        assert!((g - 9.0).abs() < 0.3, "{g}");
+        let out = gain_db(3000.0, StripSettings { eq: EqSettings { on: false, ..eq }, ..flat() });
+        assert!(out.abs() < 0.1);
+    }
+
+    #[test]
+    fn the_order_of_the_sections() {
+        assert_eq!(stage_order(false, false), [GAIN, FILTERS, EQ, DYNAMICS]);
+        assert_eq!(stage_order(false, true), [GAIN, FILTERS, EQ, DYNAMICS]);
+        assert_eq!(stage_order(true, false), [GAIN, DYNAMICS, FILTERS, EQ]);
+        assert_eq!(stage_order(true, true), [GAIN, FILTERS, DYNAMICS, EQ]);
+        let o = stage_order(true, false);
+        assert_eq!(stage_after(InsertPoint::PostDynamics, &o), 2);
+        assert_eq!(stage_after(InsertPoint::PostFilter, &o), 3);
+        assert_eq!(stage_after(InsertPoint::PostEq, &o), 4);
+        let d = stage_order(false, false);
+        assert_eq!(stage_after(InsertPoint::PostFilter, &d), 2);
+        assert_eq!(stage_after(InsertPoint::PostDynamics, &d), 4);
+    }
+
+    #[test]
+    fn pre_eq_puts_the_dynamics_before_the_eq() {
+        // A big LF boost into a compressor: the compressor sees the boost (EQ first) or not (PRE EQ)
+        let base = StripSettings {
+            eq: EqSettings { lf: (15.0, 100.0, false), ..EqSettings::default() },
+            compressor: CompressorSettings { amount: 1.0, ratio: 0.6, ..CompressorSettings::default() },
+            ..flat()
+        };
+        let input = sine(48000, 100.0, 0.05, 0);
+        let post = run(&input, 128, |_| base);
+        let pre = run(&input, 128, |_| StripSettings { pre_eq: true, ..base });
+        let level = |v: &[[f32; 2]]| v[30000..].iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        // PRE EQ: the quiet input is not compressed, then boosted by the full 15 dB; EQ first: boosted, then
+        // compressed
+        assert!(level(&pre) > level(&post) * 1.2, "{} {}", level(&pre), level(&post));
+    }
+
+    #[test]
+    fn switching_pre_eq_split_eq_in_and_the_series_does_not_click() {
+        let base = StripSettings {
+            high_pass: 120.0,
+            high_pass_in: true,
+            eq: EqSettings { hmf: (9.0, 1000.0, 1.0, false), lf: (6.0, 100.0, false), ..EqSettings::default() },
+            compressor: CompressorSettings { amount: 0.8, ratio: 0.5, ..CompressorSettings::default() },
+            ..flat()
+        };
+        let input = sine(48000, 1000.0, 0.4, 0);
+        let max_step = |v: &[[f32; 2]]| v[20000..].windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max);
+        let steady = max_step(&run(&input, 64, |_| base));
+        let toggles: [(&str, fn(StripSettings) -> StripSettings); 5] = [
+            ("pre_eq", |s| StripSettings { pre_eq: true, ..s }),
+            ("split", |s| StripSettings { pre_eq: true, split: true, ..s }),
+            ("eq in", |s| StripSettings { eq: EqSettings { on: false, ..s.eq }, ..s }),
+            ("series", |s| StripSettings { eq: EqSettings { series: crate::ssl_eq::Series::E, ..s.eq }, ..s }),
+            ("hpf in", |s| StripSettings { high_pass_in: false, ..s }),
+        ];
+        for (name, change) in toggles {
+            for block in [32, 64, 256] {
+                let out = run(&input, block, |at| if at >= 30000 { change(base) } else { base });
+                let step = out[20000..].windows(2).map(|w| (w[1][0] - w[0][0]).abs()).fold(0.0, f32::max);
+                assert!(step < steady * 1.6 + 0.01, "{name}, block {block}: {step} against {steady}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_strip_is_independent_of_the_block_size_when_nothing_moves() {
+        let s = StripSettings {
+            high_pass: 120.0,
+            high_pass_in: true,
+            low_pass: 8000.0,
+            low_pass_in: true,
+            eq: EqSettings { hmf: (6.0, 1000.0, 1.0, false), ..EqSettings::default() },
+            compressor: CompressorSettings { amount: 0.8, ratio: 0.5, ..CompressorSettings::default() },
+            ..flat()
+        };
+        let input = sine(24000, 440.0, 0.3, 0);
+        let a = run(&input, 64, |_| s);
+        let b = run(&input, 480, |_| s);
+        let worst = a[2000..].iter().zip(&b[2000..]).map(|(x, y)| (x[0] - y[0]).abs()).fold(0.0, f32::max);
+        assert!(worst < 1e-4, "{worst}");
     }
 }

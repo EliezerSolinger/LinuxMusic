@@ -147,9 +147,18 @@ fn strip_settings(s: &Value) -> (StripSettings, ChannelTolerance) {
         settings.drive = GainModel::from_key(key).expect("a gain model");
     }
     settings.realistic = s["realistic"].as_bool().unwrap_or(false);
-    settings.low_cut = s["lowCut"].as_bool().unwrap_or(false);
-    settings.high_pass = f(s, "highPass", settings.high_pass);
-    settings.low_pass = f(s, "lowPass", settings.low_pass);
+    // The filters and the EQ of the 4000 G replace the legacy's (the cases that use them are in `REPLACED`); the
+    // legacy's order was filters, dynamics, EQ
+    settings.pre_eq = true;
+    settings.split = true;
+    if s.get("highPass").is_some() {
+        settings.high_pass_in = true;
+        settings.high_pass = f(s, "highPass", settings.high_pass);
+    }
+    if s.get("lowPass").is_some() {
+        settings.low_pass_in = true;
+        settings.low_pass = f(s, "lowPass", settings.low_pass);
+    }
     settings.mono_bass = f(s, "monoBass", settings.mono_bass);
     settings.mono_bass_frequency = f(s, "monoBassFrequency", settings.mono_bass_frequency);
     if let Some(c) = s.get("compressor") {
@@ -176,11 +185,6 @@ fn strip_settings(s: &Value) -> (StripSettings, ChannelTolerance) {
             f(g, "range", 0.0),
             GateMode::from_key(g["mode"].as_str().unwrap()).expect("a gate mode"),
         );
-    }
-    if let Some(eq) = s["eq"].as_array() {
-        for (band, gain) in eq.iter().enumerate() {
-            settings.eq[band] = gain.as_f64().unwrap() as f32;
-        }
     }
     let channel = s["channel"].as_i64().unwrap_or(0) as i32;
     let tolerance = if channel > 0 { ChannelTolerance::for_channel(channel) } else { ChannelTolerance::NONE };
@@ -1504,6 +1508,19 @@ fn db(x: f32) -> f32 {
     if x > 0.0 { lm_dsp::math::amp_to_dbfs(x) } else { -400.0 }
 }
 
+/// The strip cases of what the 4000 G desk replaced (decisoes-autonomas, 07/12): the Soundcraft EQ, the LCUT button,
+/// and the filters (the HPF is 18 dB/oct now, in a new range); they are tested against their own responses in
+/// `lm-dsp`'s `ssl_eq` and `channel_strip`
+const REPLACED: &[&str] = &[
+    "strip-eq-boosts",
+    "strip-eq-cuts-and-boosts",
+    "strip-eq-switches-sides",
+    "strip-filters",
+    "strip-filters-sweep",
+    "strip-tolerance-ch3",
+    "strip-everything",
+];
+
 #[test]
 fn every_case_nulls_against_the_legacy_program() {
     let cases: Value = serde_json::from_str(&std::fs::read_to_string(ab_dir().join("cases.json")).unwrap()).unwrap();
@@ -1511,6 +1528,9 @@ fn every_case_nulls_against_the_legacy_program() {
     let mut report = String::new();
     for case in cases["cases"].as_array().unwrap() {
         let name = case["name"].as_str().unwrap();
+        if REPLACED.contains(&name) {
+            continue;
+        }
         let ours = run(case);
         let theirs = reference(name);
         assert_eq!(ours.len(), theirs.len(), "{name}: length");

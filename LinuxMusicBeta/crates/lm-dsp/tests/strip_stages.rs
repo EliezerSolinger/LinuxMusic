@@ -3,6 +3,7 @@
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use lm_dsp::channel_strip::{ChannelStrip, InsertPoint, STRIP_STAGES, StripSettings, UNITY_POSITION, stage_after};
+use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, GateMode, GateSettings};
 use lm_dsp::gain_stage::GainModel;
 use lm_dsp::math::sinf;
@@ -37,11 +38,14 @@ fn settings(b: usize, drive: GainModel) -> StripSettings {
         gain: UNITY_POSITION + 0.3 * phase,
         drive,
         realistic: b.is_multiple_of(2),
-        low_cut: b % 10 < 7,
         high_pass: 20.0 + 200.0 * phase,
-        low_pass: if b % 9 < 6 { 20_000.0 - 15_000.0 * phase } else { 20_000.0 },
+        high_pass_in: b % 10 < 7,
+        low_pass: 20_000.0 - 15_000.0 * phase,
+        low_pass_in: b % 9 < 6,
         mono_bass: if b % 7 < 5 { 100.0 * phase } else { 0.0 },
         mono_bass_frequency: 150.0,
+        pre_eq: b / 30 % 2 == 1,
+        split: b / 15 % 2 == 1,
         compressor: CompressorSettings {
             model: [CompressorModel::Ssl, CompressorModel::Urei1176, CompressorModel::La2a][b / 20 % 3],
             amount: 0.7,
@@ -51,7 +55,14 @@ fn settings(b: usize, drive: GainModel) -> StripSettings {
             fast: b % 3 == 0,
         },
         gate: GateSettings::from_mode(0.0, if b % 13 < 9 { 40.0 } else { 0.0 }, GateMode::Vox),
-        eq: [6.0 * phase, -9.0 + 18.0 * phase, if b % 5 < 3 { -4.0 } else { 4.0 }, 3.0],
+        eq: EqSettings {
+            on: b % 8 != 7,
+            series: if b % 2 == 0 { Series::G } else { Series::E },
+            hf: (3.0, 8000.0, b % 3 == 0),
+            hmf: (if b % 5 < 3 { -4.0 } else { 4.0 }, 3000.0, 1.5, b % 4 == 0),
+            lmf: (-9.0 + 18.0 * phase, 800.0, 1.0, false),
+            lf: (6.0 * phase, 90.0, false),
+        },
     }
 }
 
@@ -75,20 +86,29 @@ fn every_split_is_bit_for_bit_the_whole_strip() {
                         x[0] *= 0.9;
                     }
                 };
-                let point = [
-                    InsertPoint::PreGain,
-                    InsertPoint::PostGain,
-                    InsertPoint::PostFilter,
-                    InsertPoint::PostDynamics,
-                    InsertPoint::PostEq,
-                ][split];
-                assert_eq!(stage_after(point), split);
+                let order = parts.effective_order(&s);
+                // The insert point that falls after @split stages in this block's order; none after a mid-strip EQ
+                let point = match split {
+                    0 => Some(InsertPoint::PreGain),
+                    1 => Some(InsertPoint::PostGain),
+                    4 => Some(InsertPoint::PostEq),
+                    k => match order[k - 1] {
+                        lm_dsp::channel_strip::FILTERS => Some(InsertPoint::PostFilter),
+                        lm_dsp::channel_strip::DYNAMICS => Some(InsertPoint::PostDynamics),
+                        _ => None,
+                    },
+                };
+                if let Some(point) = point {
+                    assert_eq!(stage_after(point, &order), split);
+                }
                 let (mut sat_a, mut sat_c) = (0.0, 0.0);
                 assert_no_alloc(|| {
-                    whole.process(&mut a, &s, had_input, &tolerance, point, Some(&mut touch));
-                    parts.process_stages(&mut c, &s, had_input, &tolerance, 0..split);
-                    touch(&mut c);
-                    parts.process_stages(&mut c, &s, had_input, &tolerance, split..STRIP_STAGES);
+                    whole.process(&mut a, &s, had_input, &tolerance, point.unwrap_or(InsertPoint::PrePan), point.map(|_| &mut touch as _));
+                    parts.process_stages(&mut c, &s, had_input, &tolerance, &order[..split]);
+                    if point.is_some() {
+                        touch(&mut c);
+                    }
+                    parts.process_stages(&mut c, &s, had_input, &tolerance, &order[split..]);
                     sat_a = whole.gain_stage().take_saturation();
                     sat_c = parts.gain_stage().take_saturation();
                 });
@@ -119,13 +139,13 @@ fn segments_of_one_stage_each_and_ranges_past_the_end() {
         let mut a = input(b);
         let mut c = a.clone();
         whole.process(&mut a, &s, true, &tolerance, InsertPoint::PostEq, None);
-        for stage in 0..STRIP_STAGES {
-            parts.process_stages(&mut c, &s, true, &tolerance, stage..stage + 1);
+        for stage in parts.effective_order(&s) {
+            parts.process_stages(&mut c, &s, true, &tolerance, &[stage]);
         }
-        // Empty and out-of-range ranges do nothing
-        parts.process_stages(&mut c, &s, true, &tolerance, 4..9);
-        parts.process_stages(&mut c, &s, true, &tolerance, 2..2);
+        // Empty runs and unknown stages do nothing
+        parts.process_stages(&mut c, &s, true, &tolerance, &[9]);
+        parts.process_stages(&mut c, &s, true, &tolerance, &[]);
         assert!(a.iter().zip(&c).all(|(x, y)| x[0].to_bits() == y[0].to_bits() && x[1].to_bits() == y[1].to_bits()));
     }
-    assert_eq!(stage_after(InsertPoint::PrePan), STRIP_STAGES);
+    assert_eq!(stage_after(InsertPoint::PrePan, &StripSettings::default().order()), STRIP_STAGES);
 }

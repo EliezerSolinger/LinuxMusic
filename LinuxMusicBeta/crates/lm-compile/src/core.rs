@@ -1815,10 +1815,14 @@ impl CompilerCore {
                 add_rack(self, &mut plan, vec![Stage::MasterBus], &mut prev);
             } else {
                 let mut run: Vec<Stage> = Vec::new();
-                for (s_idx, stage) in Stage::CHANNEL.iter().enumerate() {
+                let flag_at = |section: &str, key: &str| {
+                    rack.get(section).and_then(|x| x.get(key)).and_then(Value::as_bool) == Some(true)
+                };
+                let order = Stage::channel_order(flag_at("dynamics", "preEq"), flag_at("filters", "split"));
+                for (s_idx, stage) in order.iter().enumerate() {
                     let here: Vec<&Value> = inserts
                         .iter()
-                        .filter(|(_, pt)| *pt != InsertPoint::PrePan && pt.stages_before() == s_idx)
+                        .filter(|(_, pt)| *pt != InsertPoint::PrePan && pt.stages_before(&order) == s_idx)
                         .map(|(p, _)| *p)
                         .collect();
                     if !here.is_empty() {
@@ -1830,6 +1834,13 @@ impl CompilerCore {
                     run.push(*stage);
                 }
                 add_rack(self, &mut plan, run, &mut prev);
+                // After the strip's last stage: the inserts of the points that fall there, those after the dynamics (when
+                // they are last) before those at the end of the rack
+                for (p, _) in inserts.iter().filter(|(_, pt)| {
+                    *pt != InsertPoint::PrePan && *pt != InsertPoint::PostEq && pt.stages_before(&order) == 4
+                }) {
+                    add_insert(self, &mut plan, p, &mut prev)?;
+                }
                 for (p, _) in inserts.iter().filter(|(_, pt)| *pt == InsertPoint::PostEq) {
                     add_insert(self, &mut plan, p, &mut prev)?;
                 }

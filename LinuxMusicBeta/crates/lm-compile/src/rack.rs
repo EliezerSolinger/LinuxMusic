@@ -44,8 +44,19 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// The stages of a channel's rack, in order
+    /// The stages of a channel's rack, as a set (the signal order is [`Stage::channel_order`]'s)
     pub const CHANNEL: [Stage; 4] = [Stage::Gain, Stage::Filter, Stage::Dynamics, Stage::Eq];
+
+    /// The channel's stages in signal order (I-23.5; `lm-dsp`'s `stage_order`): the gain first, then filters, EQ,
+    /// dynamics; with `pre_eq` the dynamics come before the EQ, and with `split` too the filters before the
+    /// dynamics
+    pub fn channel_order(pre_eq: bool, split: bool) -> [Stage; 4] {
+        match (pre_eq, split) {
+            (false, _) => [Stage::Gain, Stage::Filter, Stage::Eq, Stage::Dynamics],
+            (true, false) => [Stage::Gain, Stage::Dynamics, Stage::Filter, Stage::Eq],
+            (true, true) => [Stage::Gain, Stage::Filter, Stage::Dynamics, Stage::Eq],
+        }
+    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -85,13 +96,14 @@ impl InsertPoint {
         }
     }
 
-    /// How many channel stages come before this point
-    pub(crate) fn stages_before(self) -> usize {
+    /// How many of the channel's stages, in @p order, come before this point
+    pub(crate) fn stages_before(self, order: &[Stage; 4]) -> usize {
+        let after = |stage: Stage| order.iter().position(|s| *s == stage).map_or(4, |p| p + 1);
         match self {
             InsertPoint::PreGain => 0,
             InsertPoint::PostGain => 1,
-            InsertPoint::PostFilter => 2,
-            InsertPoint::PostDynamics => 3,
+            InsertPoint::PostFilter => after(Stage::Filter),
+            InsertPoint::PostDynamics => after(Stage::Dynamics),
             InsertPoint::PostEq | InsertPoint::PrePan => 4,
         }
     }
