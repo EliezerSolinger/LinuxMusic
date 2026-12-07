@@ -281,7 +281,7 @@ impl MixingPage {
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section(tr("VCA MASTERS"), 150.0, u))
+            .child(ssl::section(tr("VCA MASTERS"), 166.0, u))
             .child(vca)
             .child(div().h(px(2.0 * u)))
             .child(config);
@@ -295,6 +295,7 @@ impl MixingPage {
             .id(SharedString::from(format!("strip-{}", id.number)))
             .debug_selector(move || format!("strip-{}", id.number))
             .flex_none()
+            .overflow_hidden()
             .w(px(w * u))
             .h_full()
             .p(px(4.0 * u))

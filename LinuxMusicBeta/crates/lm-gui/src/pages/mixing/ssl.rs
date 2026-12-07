@@ -29,7 +29,7 @@ pub const INNER_W: f32 = 86.0;
 pub(super) const D: f32 = 18.0;
 const D_SMALL: f32 = 13.0;
 /// The fixed section on the right: the bus compressor, the VCA masters, the master fader, the monitoring
-pub const MASTER_W: f32 = 372.0;
+pub const MASTER_W: f32 = 424.0;
 /// The smallest and the largest scale: below, the text is unreadable; above, the desk has no more use for the room
 pub const MIN_U: f32 = 0.55;
 pub const MAX_U: f32 = 1.5;

@@ -7,13 +7,13 @@
 use gpui::{AnyElement, Context, Div, MouseButton, SharedString, Stateful, div, prelude::*, px};
 use lm_port::{EditOp, Value};
 
-use super::ssl::{D, MASTER_W, caps};
+use super::ssl::{D, caps};
 use super::{
     AIR, CH_WIDTH, COMPRESSOR_MODELS, GAIN, GAIN_MODELS, GATE_MODES, INSERT_POINTS, M_BASS, M_FREQ, MixingPage, TRIM,
     Target, WIDTH, choice_name, leads_to, point_name,
 };
 use crate::model::{self, ChannelKind, ChannelView};
-use crate::pages::desk::{self, rgb};
+use crate::pages::desk::rgb;
 use crate::pages::ssl::{self, Cap, pal};
 use crate::ui::tr;
 use crate::view;
@@ -145,7 +145,7 @@ impl MixingPage {
                                 .flex()
                                 .flex_wrap()
                                 .gap(px(3.0))
-                                .w(px(150.0))
+                                .w(px(120.0))
                                 .child(self.led_toggle(id, "mono", "Mono", &["mono"], ch.mono, cx))
                                 .child(self.led_toggle(id, "swap", "Swap sides", &["swap"], ch.swap, cx))
                                 .child(self.led_toggle(id, "tol", "Tolerance", &["rack", "tolerance", "on"], tol, cx)),
@@ -225,14 +225,11 @@ impl MixingPage {
             div()
                 .id("ssl-config")
                 .debug_selector(|| "ssl-config".into())
-                .absolute()
-                .right(px(self.u * MASTER_W + desk::RACK_W + 8.0))
-                .top(px(8.0))
-                .w(px(330.0))
-                .max_h_full()
+                .mx(px(6.0))
+                .mb(px(4.0))
+                .max_h(px(430.0))
                 .overflow_y_scroll()
-                .occlude()
-                .p(px(8.0))
+                .p(px(6.0))
                 .rounded(px(5.0))
                 .bg(ssl::panel_bg())
                 .border_1()

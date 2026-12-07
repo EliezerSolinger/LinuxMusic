@@ -2288,7 +2288,7 @@ impl MixingPage {
                     .into_any_element()
             })
             .collect();
-        column.child(settings).child(
+        column.child(settings).children(self.ssl_config(chs, cx).filter(|_| analog)).child(
             div().id("rack").flex_1().overflow_y_scroll().pt(px(4.)).children(rows).child(
                 div()
                     .id("add-effect")
@@ -2821,7 +2821,8 @@ impl Render for MixingPage {
             // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
             let inner_h = page_h - 4.0;
             self.u = Self::ssl_scale(inner_h);
-            self.fader_h = (inner_h - ssl::FIXED_H * self.u).max(40.0 * self.u);
+            // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
+            self.fader_h = (inner_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
             self.master_fader_h = (inner_h - 45.0 * self.u).max(80.0 * self.u);
             self.update_needles(&chs, cx);
         } else {
@@ -2963,7 +2964,6 @@ impl Render for MixingPage {
                 .child(div().h_full().flex().flex_row().children(returns))
                 .child(div().h_full().flex().flex_row().children(master))
                 .child(right)
-                .children(self.ssl_config(&chs, cx).filter(|_| analog))
                 .children(menu.map(|(items, pos)| {
                     let x = (pos.x - origin.x).min(size.width - px(250.)).max(px(0.));
                     let y = (pos.y - origin.y).min(size.height - px(420.)).max(px(0.));

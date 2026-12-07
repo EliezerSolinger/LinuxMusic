@@ -661,7 +661,8 @@ fn the_4000_g_controls(cx: &mut TestAppContext) {
     drag(cx, &format!("small-{n}"), 0.0, 30.0);
     assert!(field(cx, "monitor") < 1.0, "the small fader");
     click(cx, &format!("vca-{n}"));
-    assert_eq!(field(cx, "vca"), 1.0, "VCA 1");
+    let group = core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)));
+    assert_eq!(group, Some(1), "VCA 1");
 }
 
 /// The whole analog channel, from the VU bridge to the name under the big fader, fits the page's height with no
