@@ -322,7 +322,7 @@ a ação contam como parcial.
 
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
-| F-MIX-001 | Modo analógico ou digital da mesa inteira | feito | aberto: decidido em P-17 (fica; digital limpo) e feito conforme a decisão; o projeto novo abre na mesa analógica (`mixer.mode` ausente) | lm-doc/src/schemas.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-001 | Modo analógico ou digital da mesa inteira | feito | aberto: decidido em P-17 (fica; digital limpo) e feito conforme a decisão; o projeto novo abre na mesa analógica (`mixer.mode` ausente); a analógica é uma 4000 G (07/12, "Mesa 4000 G (07/12): tela") | lm-doc/src/schemas.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-003 | Várias faixas num canal | feito |  | lm-doc/src/schemas.rs,lm-gui/src/screens/routing.rs |
 | F-MIX-004 | Criar canal | feito |  | lm-gui/src/pages/mixing.rs,lm-gui/src/actions.rs |
 | F-MIX-005 | Apagar canal | feito |  | lm-gui/src/pages/mixing.rs,lm-doc/src/schemas.rs |
@@ -353,7 +353,7 @@ a ação contam como parcial.
 | F-MIX-041 | Modelo do estágio de ganho | feito |  | lm-dsp/src/gain_stage.rs,lm-dsp/src/tube.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-042 | Válvulas leve ou realista | feito |  | lm-dsp/src/tube.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-043 | LEDs SAT e CLIP | feito |  | lm-dsp/src/channel_strip.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-044 | LCUT | feito |  | lm-dsp/src/channel_strip.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-044 | LCUT | removido | saiu da faixa e do documento na decisão da 4000 G (07/12); o HPF com IN o substitui | lm-dsp/src/channel_strip.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-045 | HPF e LPF | feito |  | lm-dsp/src/filters.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-046 | Mono bass | feito |  | lm-dsp/src/mono_bass.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-047 | Compressor: 9 modelos | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |

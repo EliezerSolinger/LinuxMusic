@@ -1812,7 +1812,7 @@ fn choice_name(key: &str, v: &str) -> String {
         ("model", "12ax7-hot") => "12AX7 H".into(),
         ("model", m) => m.to_uppercase(),
         ("compModel", m) => match m {
-            "ssl" => "SSL",
+            "ssl" => "4000 G",
             "api2500" => "API 2500",
             "dbx160" => "dbx 160",
             "urei1176" => "1176",

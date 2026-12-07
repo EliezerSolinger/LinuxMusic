@@ -516,9 +516,9 @@ fn strip_knob_gestures(cx: &mut TestAppContext) {
     show(&ws, cx, Page::Mixing);
     let id = some_channel(&ws, cx);
     select_strip(&ws, cx, id);
-    let sel = format!("rk-{}-eq-high", id.number);
+    let sel = format!("rk-{}-eq-hfGain", id.number);
     let high = |cx: &mut VisualTestContext| {
-        model::at(&channel(&ws, cx, id).rack, &["eq", "high"]).and_then(Value::as_real).unwrap_or(0.0)
+        model::at(&channel(&ws, cx, id).rack, &["eq", "hfGain"]).and_then(Value::as_real).unwrap_or(0.0)
     };
     drag(cx, &sel, 0.0, -40.0);
     let coarse = high(cx);
@@ -537,23 +537,18 @@ fn strip_knob_gestures(cx: &mut TestAppContext) {
     button_at(cx, p, MouseButton::Right, 1);
     click(cx, "menu-paste");
     assert!((high(cx) - fine).abs() < 1e-6, "paste");
-    // a stepped knob moves through its choices: ATK
-    drag(cx, &format!("rk-{}-dynamics-compSpeed", id.number), 0.0, -120.0);
-    assert_eq!(rack_text(&ws, cx, id, "dynamics", "compSpeed"), "slow");
-    // the channel's own knobs: TRIM and PAN
     let field = |cx: &mut VisualTestContext, key: &str| {
         let core = core(&ws, cx);
         core.read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(0.0))
     };
-    drag(cx, &format!("rk-{}-ch-trim", id.number), 0.0, -40.0);
-    assert!(field(cx, "trim") > 0.0, "trim up");
     let pan = field(cx, "pan");
     drag(cx, &format!("rk-{}-ch-pan", id.number), 0.0, -30.0);
     assert!(field(cx, "pan") > pan, "pan right");
 }
 
-/// The desk switches: the gain stage's model and the compressor's (click = next, right button = the list), the tube's
-/// lamp (light or realistic), MONO, LCUT, Ø, ⇄, M, S
+/// The 4000 G strip's switches (phase, CUT, SOLO, the tube's lamp) and the "configure" panel that keeps everything a
+/// 4000 G does not have: the gain stage's model and DRIVE, the tube, the compressor's model, the gate's mode, mono,
+/// swap, the transformer, the tolerance, TRIM, WIDTH, the EQ series
 #[gpui::test]
 fn strip_switches(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -561,35 +556,139 @@ fn strip_switches(cx: &mut TestAppContext) {
     let id = some_channel(&ws, cx);
     select_strip(&ws, cx, id);
     let n = id.number;
-    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "4558");
-    click(cx, &format!("choice-{n}-tube-model"));
-    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "tl072", "a click: the next model");
-    let p = center(cx, &format!("choice-{n}-tube-model"));
-    button_at(cx, p, MouseButton::Right, 1);
-    click(cx, "menu-choice-12ax7");
-    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "12ax7", "the list");
-    click(cx, &format!("sat-{n}"));
-    assert_eq!(
-        model::at(&channel(&ws, cx, id).rack, &["tube", "realistic"]).and_then(Value::as_bool),
-        Some(true),
-        "the lamp"
-    );
-    click(cx, &format!("choice-{n}-dynamics-compModel"));
-    assert_eq!(rack_text(&ws, cx, id, "dynamics", "compModel"), "api2500");
-    click(cx, &format!("choice-{n}-dynamics-gateMode"));
-    assert_eq!(rack_text(&ws, cx, id, "dynamics", "gateMode"), "kick");
     for (key, read) in [
-        ("mono", Box::new(|c: &model::ChannelView| c.mono) as Box<dyn Fn(&model::ChannelView) -> bool>),
-        ("phase", Box::new(|c| c.phase_invert)),
-        ("swap", Box::new(|c| c.swap)),
+        ("phase", Box::new(|c: &model::ChannelView| c.phase_invert) as Box<dyn Fn(&model::ChannelView) -> bool>),
         ("mute", Box::new(|c| c.mute)),
         ("solo", Box::new(|c| c.solo)),
     ] {
         click(cx, &format!("{key}-{n}"));
         assert!(read(&channel(&ws, cx, id)), "{key}");
     }
-    click(cx, &format!("lcut-{n}"));
-    assert_eq!(model::at(&channel(&ws, cx, id).rack, &["tube", "lowCut"]).and_then(Value::as_bool), Some(true));
+    assert!(!drawn(cx, "ssl-config"), "closed at first");
+    click(cx, &format!("config-{n}"));
+    assert!(drawn(cx, "ssl-config"), "the panel opens on the strip's button");
+    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "4558");
+    click(cx, &format!("cfg-{n}-tube-model-12ax7"));
+    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "12ax7", "the gain stage's model");
+    click(cx, &format!("sat-{n}"));
+    assert_eq!(
+        model::at(&channel(&ws, cx, id).rack, &["tube", "realistic"]).and_then(Value::as_bool),
+        Some(true),
+        "the tube's lamp"
+    );
+    click(cx, &format!("cfg-{n}-dynamics-compModel-api2500"));
+    assert_eq!(rack_text(&ws, cx, id, "dynamics", "compModel"), "api2500");
+    click(cx, &format!("cfg-{n}-dynamics-gateMode-kick"));
+    assert_eq!(rack_text(&ws, cx, id, "dynamics", "gateMode"), "kick");
+    click(cx, &format!("cfg-{n}-eq-series-e"));
+    assert_eq!(rack_text(&ws, cx, id, "eq", "series"), "e", "the E series");
+    click(cx, "cfg-mono");
+    assert!(channel(&ws, cx, id).mono, "mono");
+    click(cx, "cfg-swap");
+    assert!(channel(&ws, cx, id).swap, "swap");
+    click(cx, "cfg-xfmr");
+    assert_eq!(model::at(&channel(&ws, cx, id).rack, &["transformer", "on"]).and_then(Value::as_bool), Some(true));
+    click(cx, "cfg-tol");
+    assert_eq!(model::at(&channel(&ws, cx, id).rack, &["tolerance", "on"]).and_then(Value::as_bool), Some(false));
+    let field = |cx: &mut VisualTestContext, key: &str| {
+        let core = core(&ws, cx);
+        core.read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(0.0))
+    };
+    drag(cx, &format!("rk-{n}-ch-trim"), 0.0, -40.0);
+    assert!(field(cx, "trim") > 0.0, "TRIM");
+    drag(cx, &format!("rk-{n}-ch-width"), 0.0, -30.0);
+    assert!(field(cx, "width") > 100.0, "WIDTH");
+    drag(cx, &format!("rk-{n}-tube-drive"), 0.0, -30.0);
+    assert!(
+        model::at(&channel(&ws, cx, id).rack, &["tube", "drive"]).and_then(Value::as_real).unwrap() > 0.25,
+        "DRIVE"
+    );
+    click(cx, "cfg-close");
+    assert!(!drawn(cx, "ssl-config"));
+    // a compressor that is not the console's shows its own controls, and the attack as a button
+    assert!(drawn(cx, &format!("cspeed-{n}")), "the API's attack button");
+    click(cx, &format!("cspeed-{n}"));
+    assert_eq!(rack_text(&ws, cx, id, "dynamics", "compSpeed"), "slow");
+}
+
+/// The 4000 G's own controls act on the document's keys of I-23: the filters, the EQ, the dynamics, the FX sends and
+/// their PRE, the small fader, the VCA group
+#[gpui::test]
+fn the_4000_g_controls(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let id = some_channel(&ws, cx);
+    select_strip(&ws, cx, id);
+    let n = id.number;
+    let real = |cx: &mut VisualTestContext, sec: &str, key: &str| {
+        model::at(&channel(&ws, cx, id).rack, &[sec, key]).and_then(Value::as_real).unwrap_or(f64::NAN)
+    };
+    drag(cx, &format!("rk-{n}-filters-highPass"), 0.0, -60.0);
+    assert!(real(cx, "filters", "highPass") > 16.0, "HPF");
+    drag(cx, &format!("rk-{n}-eq-hmfFreq"), 0.0, -30.0);
+    assert!(real(cx, "eq", "hmfFreq") > 3000.0, "HMF FREQ");
+    drag(cx, &format!("rk-{n}-eq-lmfQ"), 0.0, -30.0);
+    assert!(real(cx, "eq", "lmfQ") > 1.0, "LMF Q");
+    drag(cx, &format!("rk-{n}-dynamics-compAmount"), 0.0, -30.0);
+    assert!(real(cx, "dynamics", "compAmount") > 0.0, "THRESHOLD");
+    drag(cx, &format!("rk-{n}-dynamics-gateRange"), 0.0, -30.0);
+    assert!(real(cx, "dynamics", "gateRange") > 0.0, "RANGE");
+    for (tag, sec, key) in [
+        ("hpfin", "filters", "highPassIn"),
+        ("split", "filters", "split"),
+        ("eqin", "eq", "on"),
+        ("hfbell", "eq", "hfBell"),
+        ("hmfx3", "eq", "hmfX3"),
+        ("lmfd3", "eq", "lmfDiv3"),
+        ("preeq", "dynamics", "preEq"),
+        ("cfast", "dynamics", "compFast"),
+        ("gexp", "dynamics", "gateExpander"),
+    ] {
+        let before = model::at(&channel(&ws, cx, id).rack, &[sec, key]).and_then(Value::as_bool).unwrap();
+        click(cx, &format!("{tag}-{n}"));
+        let after = model::at(&channel(&ws, cx, id).rack, &[sec, key]).and_then(Value::as_bool).unwrap();
+        assert_eq!(after, !before, "{tag}");
+    }
+    let field = |cx: &mut VisualTestContext, key: &str| {
+        let core = core(&ws, cx);
+        core.read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(f64::NAN))
+    };
+    drag(cx, &format!("fx-{n}-2"), 0.0, -40.0);
+    assert!(field(cx, "fx2") > 0.0, "FX 2");
+    click(cx, &format!("sendpre-{n}-2"));
+    let pre = core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|x| x.get("fxPre2").and_then(Value::as_bool)));
+    assert_eq!(pre, Some(true), "PRE of FX 2");
+    drag(cx, &format!("small-{n}"), 0.0, 30.0);
+    assert!(field(cx, "monitor") < 1.0, "the small fader");
+    click(cx, &format!("vca-{n}"));
+    assert_eq!(field(cx, "vca"), 1.0, "VCA 1");
+}
+
+/// The whole analog channel, from the VU bridge to the name under the big fader, fits the page's height with no
+/// vertical scroll, in the default window and in a low one (the desk shrinks); the big fader keeps a usable height
+#[gpui::test]
+fn the_analog_channel_fits_the_page_height(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let id = some_channel(&ws, cx);
+    let n = id.number;
+    let check = |cx: &mut VisualTestContext, label: &str| {
+        let strip = cx.debug_bounds(lm_port::intern(&format!("strip-{n}"))).expect("the strip is drawn");
+        let name = cx.debug_bounds(lm_port::intern(&format!("name-{n}"))).expect("the name is drawn");
+        let fader = cx.debug_bounds(lm_port::intern(&format!("fader-{n}"))).expect("the fader is drawn");
+        let vu = cx.debug_bounds(lm_port::intern(&format!("peak-{n}"))).expect("the bridge is drawn");
+        assert!(name.bottom() <= strip.bottom() + gpui::px(0.5), "{label}: the name is inside the strip");
+        assert!(vu.top() >= strip.top(), "{label}: the bridge is inside the strip");
+        assert!(fader.size.height.as_f32() >= 60.0, "{label}: fader {}", fader.size.height.as_f32());
+        assert!(fader.bottom() <= name.top(), "{label}: the fader ends over the name");
+        let u = mixing(&ws, cx).read_with(cx, |m, _| m.scale());
+        (strip.size.height.as_f32(), u)
+    };
+    let (tall, u1) = check(cx, "default");
+    cx.simulate_resize(gpui::size(gpui::px(1600.0), gpui::px(700.0)));
+    cx.run_until_parked();
+    let (low, u2) = check(cx, "low window");
+    assert!(u2 < u1 && low < tall, "the desk shrinks in a low window: {u1} -> {u2}");
 }
 
 /// ANALOG / DIGITAL: the switch changes the whole page; the digital strip is plain (no analog section, the effects by
@@ -602,12 +701,12 @@ fn analog_and_digital(cx: &mut TestAppContext) {
     let id = ch.id;
     mixing(&ws, cx).update(cx, |m, cx| m.select_channel(id, cx));
     cx.run_until_parked();
-    drag(cx, &format!("rk-{}-eq-high", id.number), 0.0, -40.0);
-    let high = model::at(&channel(&ws, cx, id).rack, &["eq", "high"]).and_then(Value::as_real);
+    drag(cx, &format!("rk-{}-eq-hfGain", id.number), 0.0, -40.0);
+    let high = model::at(&channel(&ws, cx, id).rack, &["eq", "hfGain"]).and_then(Value::as_real);
     assert!(drawn(cx, &format!("led-{}-0", id.number)), "analog: the effects as LEDs");
     click(cx, "mode-digital");
     assert!(!model::song(&root(&ws, cx)).analog);
-    assert!(!drawn(cx, &format!("rk-{}-eq-high", id.number)), "digital: no analog strip");
+    assert!(!drawn(cx, &format!("rk-{}-eq-hfGain", id.number)), "digital: no analog strip");
     assert!(!drawn(cx, &format!("led-{}-0", id.number)), "digital: no LEDs");
     let insert = ch.inserts[0].id;
     click(cx, &format!("slot-led-{}", insert.number));
@@ -615,7 +714,7 @@ fn analog_and_digital(cx: &mut TestAppContext) {
     click(cx, "mode-analog");
     assert!(model::song(&root(&ws, cx)).analog);
     assert_eq!(
-        model::at(&channel(&ws, cx, id).rack, &["eq", "high"]).and_then(Value::as_real),
+        model::at(&channel(&ws, cx, id).rack, &["eq", "hfGain"]).and_then(Value::as_real),
         high,
         "the strip's settings stay"
     );
@@ -688,18 +787,6 @@ fn sends(cx: &mut TestAppContext) {
     assert!(channel(&ws, cx, a).sends.iter().find(|s| s.id == send).unwrap().pre, "before the fader");
     click(cx, &format!("send-{}", b.number));
     assert!(!channel(&ws, cx, a).sends.iter().any(|s| s.to == b), "a second click removes it");
-    // the FX knob of a channel without a send to the first return
-    let ret = model::channels(&root(&ws, cx)).into_iter().find(|c| c.kind == ChannelKind::Return).unwrap().id;
-    let c = model::channels(&root(&ws, cx))
-        .into_iter()
-        .find(|c| c.kind == ChannelKind::Normal && !c.sends.iter().any(|s| s.to == ret))
-        .unwrap()
-        .id;
-    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(c, cx));
-    cx.run_until_parked();
-    drag(cx, &format!("fx-{}-1", c.number), 0.0, -60.0);
-    let s = channel(&ws, cx, c).sends.into_iter().find(|s| s.to == ret).expect("the FX send was made");
-    assert!(s.amount > 0.0);
 }
 
 /// ←/→ select; ↑/↓ the selected fader 1 dB, Shift 3 dB, Alt 0.1 dB; Alt+→ moves the channel; Delete removes it;
@@ -794,9 +881,9 @@ fn collapsing_a_group(cx: &mut TestAppContext) {
     assert!(drawn(cx, &format!("strip-{}", member.number)), "shown again");
 }
 
-/// Ctrl+click selects several strips; linked faders move together, in one gesture (P-18)
+/// Ctrl+click selects several strips; the Link of the settings puts them in a VCA group (I-23.7), and again takes them out
 #[gpui::test]
-fn linked_faders_move_together(cx: &mut TestAppContext) {
+fn link_makes_a_vca_group(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     show(&ws, cx, Page::Mixing);
     let chs: Vec<NodeId> = model::channels(&root(&ws, cx))
@@ -809,12 +896,14 @@ fn linked_faders_move_together(cx: &mut TestAppContext) {
     let (a, b) = (chs[0], chs[1]);
     select_strip(&ws, cx, a);
     click_strip(cx, b, if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() });
+    let vca = |cx: &mut VisualTestContext, id: NodeId| {
+        core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0))
+    };
     click(cx, "link");
-    drag(cx, &format!("fader-{}", a.number), 0.0, 40.0);
-    let (va, vb) = (channel(&ws, cx, a).volume, channel(&ws, cx, b).volume);
-    assert!(va < 1.0 && (va - vb).abs() < 1e-9, "{va} {vb}");
-    undo(cx);
-    assert_eq!((channel(&ws, cx, a).volume, channel(&ws, cx, b).volume), (1.0, 1.0), "one undo step");
+    let (va, vb) = (vca(cx, a), vca(cx, b));
+    assert!(va > 0 && va == vb, "one group: {va} {vb}");
+    click(cx, "link");
+    assert_eq!((vca(cx, a), vca(cx, b)), (0, 0), "out of the group");
 }
 
 /// The master: its PRE faders move together while LINK is on, alone when off; the transformer and the bus
@@ -824,6 +913,7 @@ fn the_master(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     show(&ws, cx, Page::Mixing);
     let master = model::channels(&root(&ws, cx)).into_iter().find(|c| c.kind == ChannelKind::Master).unwrap().id;
+    click(cx, "master-config");
     drag(cx, "preLeft", 0.0, 40.0);
     let (l, r, link) = channel(&ws, cx, master).pre;
     assert!(link && l < 1.0 && (l - r).abs() < 1e-9, "LINK: both, {l} {r}");
@@ -832,7 +922,7 @@ fn the_master(cx: &mut TestAppContext) {
     drag(cx, "preLeft", 0.0, 40.0);
     let (l, r, _) = channel(&ws, cx, master).pre;
     assert!(l < 1.0 && r == 1.0, "unlinked: only the left one, {l} {r}");
-    click(cx, "master-xfmr");
+    click(cx, "cfg-xfmr");
     assert_eq!(model::at(&channel(&ws, cx, master).rack, &["transformer", "on"]).and_then(Value::as_bool), Some(true));
     click(cx, "master-comp-in");
     assert_eq!(model::at(&channel(&ws, cx, master).rack, &["dynamics", "on"]).and_then(Value::as_bool), Some(true));
@@ -1771,7 +1861,7 @@ fn learning_from_a_knobs_menu(cx: &mut TestAppContext) {
     show(&ws, cx, Page::Mixing);
     let id = some_channel(&ws, cx);
     select_strip(&ws, cx, id);
-    let knob = center(cx, &format!("rk-{}-eq-high", id.number));
+    let knob = center(cx, &format!("rk-{}-eq-hfGain", id.number));
     button_at(cx, knob, MouseButton::Right, 1);
     click(cx, "menu-midi-learn");
     settle(cx);
@@ -1781,7 +1871,7 @@ fn learning_from_a_knobs_menu(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "learning"), "learned");
     let maps = mappings(&ws, cx);
     assert_eq!(maps.len(), 1);
-    assert_eq!(maps[0].target, crate::ui::midi::param(id, "rack.eq.high"));
+    assert_eq!(maps[0].target, crate::ui::midi::param(id, "rack.eq.hfGain"));
     button_at(cx, knob, MouseButton::Right, 1);
     click(cx, "menu-midi-unmap");
     assert!(mappings(&ws, cx).is_empty(), "unmapped");

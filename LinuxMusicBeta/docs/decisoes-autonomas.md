@@ -2505,3 +2505,44 @@ da bus". As respostas dele, pergunta a pergunta:
   modelos de compressor, transformador, tolerância, largura, TRIM, a chave para o EQ da série E) fica atrás de um botão
   de **configurar o canal** na própria faixa, que abre o painel desses ajustes.
 - **A mesa digital não muda:** continua escura e simples, com o rack, e a chave ANALOG / DIGITAL continua.
+
+## Mesa 4000 G (07/12): tela
+
+O que a página de Mixagem faz agora no modo ANALÓGICO (a digital e a chave ANALOG / DIGITAL não mudaram). Código:
+`pages/ssl.rs` (peças vetoriais: knob com escala impressa, botões com LED, CUT/SOLO, faders, VU), `pages/mixing/ssl.rs`
+(o canal), `ssl_models.rs` (dinâmica de outro modelo), `ssl_config.rs` (configurar o canal), `ssl_master.rs` (central).
+
+- **Altura.** O canal, da ponte de VUs ao nome sob o fader grande, tem 940 unidades de projeto e a mesa multiplica tudo
+  por uma escala `u = altura útil / 940` (mínimo 0,55, máximo 1,5). A altura útil é `viewport - CHROME_H (90) - 8`: com
+  a barra de título nativa de uns 28 px, uma janela de 1920x1080 dá a página 954 px (macOS) ou uns 920 (Linux com painel
+  no topo), e a escala fica em 0,98 a 1,0. O que não é fader soma 693 unidades; o fader grande fica com o resto (cerca
+  de 247 a `u` = 1). Janela mais baixa: `u` cai e a mesa inteira encolhe, sem rolagem vertical; só a horizontal rola, e
+  o master fica fixo à direita. Teste: `the_analog_channel_fits_the_page_height`.
+- **Cores dos knobs** (a foto do módulo não pôde ser consultada; o manual confirma que compressor, gate e filtros são
+  brancos): entrada azul, dinâmica e filtros brancos, EQ da série G vermelho (HF), verde (HMF), azul (LMF), marrom (LF),
+  envios e pan pretos. EQ da série E ("black knob"): capa preta com um anel na cor da banda. Tudo isso é SUPOSIÇÃO a
+  confirmar em foto.
+- **Fidelidade assumida sem confirmar:** posição das seções dentro do módulo (a real põe o EQ ao lado da dinâmica; aqui
+  é uma coluna só, como o dono pediu); o 1176/LA-2A etc. mostram os rótulos do I-23.4, sem desenhar o painel do aparelho;
+  os 8 LEDs de redução valem 2,5 dB cada (a real tem uma escada própria); a agulha do VU lê 0 VU em -18 dBFS (nos modos
+  K, no zero do K); os rótulos pt-BR mantêm a legenda em inglês do módulo (RATIO, THRESHOLD...).
+- **Sem marca:** nenhum texto diz SSL, e não há logotipo; o modelo de compressor `ssl` aparece como "4000 G" na lista do
+  painel de configurar; a chave no documento continua `ssl`.
+- **Gestos:** todo knob e fader usa `press`/`Gestures` da página (arrasto, Shift fino, roda, duplo clique e botão do meio
+  voltam ao padrão, menu de contexto com MIDI learn, automação e modulação); CUT e SOLO são os mesmos campos `mute` e
+  `solo`. O Link de faders virou grupo VCA (I-23.7): o botão Link dos ajustes (e a seleção múltipla) chama
+  `mixer.vca.group`; o `linked` antigo do documento da interface é migrado para um grupo na abertura da página.
+- **Onde foi parar cada controle que a faixa tinha** (a faixa analógica antiga): GAIN (`tube.drive`) e modelo do estágio
+  de ganho: DRIVE e a lista de modelos no painel de configurar; a lâmpada da válvula (clique alterna luz/real) fica no
+  rótulo da entrada (só com válvula) e "válvula real" no painel; TRIM, WIDTH, MONO, troca de lados (⇄), tolerância e
+  transformador: painel de configurar; fase (Ø): na entrada; LCUT: saiu (decisão do dono); HPF, LPF, MONO BASS e sua
+  frequência: seção FILTROS; COMP/RATIO/ATK/REL e modelo do compressor: seção DINÂMICA (controles do modelo) e a lista
+  de modelos no painel; GATE/RANGE: seção DINÂMICA; modo do gate (std, kick...): painel; EQ: seção EQ; chave G/E: painel;
+  envios aos retornos: FX 1 a 4 com PRE; pan: seção PAN; M, S: CUT e SOLO; LEDs dos efeitos (duplo clique abre): ao lado
+  do fader pequeno; botão de envio e seta de recebimento, knob e PRE do envio do canal selecionado: linha no alto da
+  ponte; número do canal: ponte; nome (Enter ou F2 renomeia): sob o fader grande; cor, saída, canais da faixa, mover,
+  remover, grupos: menu do canal e painel; ponto de insert: painel e linha do rack; Link: VCA. No master: WIDTH, BASS,
+  FREQ, AIR, modelo/DRIVE/XFMR e faders PRE L/R com LINK: painel de configurar do master; goniômetro, correlação e
+  loudness: caixa escura na seção central; compressor de barramento, monitoração (LEVEL, DIM, CUT, MONO, SIDE): central.
+- **Atalhos:** os de mudo e solo da mesa são os cliques e o menu de contexto dos botões CUT e SOLO, como eram M e S;
+  as setas, Alt+setas, Delete, Enter/F2 e Shift+Insert não mudaram.
