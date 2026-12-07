@@ -163,14 +163,19 @@ fn strip_settings(s: &Value) -> (StripSettings, ChannelTolerance) {
                 _ => CompressorSpeed::Norm,
             },
             release: f(c, "release", 0.5),
+            fast: false,
         };
+        // The 4000 G's threshold range starts 6 dB higher (+10 to -20 dB for 0 to 1; was +4 to -26)
+        if settings.compressor.model == CompressorModel::Ssl {
+            settings.compressor.amount = (settings.compressor.amount - 0.2).max(0.0);
+        }
     }
     if let Some(g) = s.get("gate") {
-        settings.gate = GateSettings {
-            threshold: f(g, "threshold", -10.0),
-            range: f(g, "range", 0.0),
-            mode: GateMode::from_key(g["mode"].as_str().unwrap()).expect("a gate mode"),
-        };
+        settings.gate = GateSettings::from_mode(
+            f(g, "threshold", -10.0),
+            f(g, "range", 0.0),
+            GateMode::from_key(g["mode"].as_str().unwrap()).expect("a gate mode"),
+        );
     }
     if let Some(eq) = s["eq"].as_array() {
         for (band, gain) in eq.iter().enumerate() {

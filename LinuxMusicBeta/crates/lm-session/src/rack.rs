@@ -95,6 +95,9 @@ struct Choices {
     comp_model: CompressorModel,
     comp_speed: CompressorSpeed,
     gate_mode: GateMode,
+    comp_fast: bool,
+    gate_fast: bool,
+    gate_expander: bool,
     transformer_on: bool,
     tolerance_on: bool,
     // Master
@@ -141,6 +144,9 @@ impl Choices {
             comp_model,
             comp_speed,
             gate_mode,
+            comp_fast: flag(rack, "dynamics", "compFast", false),
+            gate_fast: flag(rack, "dynamics", "gateFast", false),
+            gate_expander: flag(rack, "dynamics", "gateExpander", false),
             transformer_on: flag(rack, "transformer", "on", false),
             tolerance_on: flag(rack, "tolerance", "on", true),
             bus_on: flag(rack, "dynamics", "on", false),
@@ -315,13 +321,18 @@ impl RackProcessor {
                 model: c.comp_model,
                 amount: self.value("dynamics", "compAmount"),
                 ratio: self.value("dynamics", "compRatio"),
-                speed: c.comp_speed,
+                // the 4000 G has two attacks only: 3 ms, or 0.1 ms with FAST ATT
+                speed: if c.comp_model == CompressorModel::Ssl { CompressorSpeed::Fast } else { c.comp_speed },
                 release: self.value("dynamics", "compRelease"),
+                fast: c.comp_fast,
             };
             s.gate = GateSettings {
                 threshold: self.value("dynamics", "gateThreshold"),
                 range: self.value("dynamics", "gateRange"),
                 mode: c.gate_mode,
+                release: self.value("dynamics", "gateRelease"),
+                fast: c.gate_fast,
+                expander: c.gate_expander,
             };
         }
         s

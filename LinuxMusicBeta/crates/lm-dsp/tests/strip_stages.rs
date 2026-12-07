@@ -48,8 +48,9 @@ fn settings(b: usize, drive: GainModel) -> StripSettings {
             ratio: if b % 11 < 8 { 0.6 } else { 0.0 },
             speed: CompressorSpeed::Fast,
             release: 0.4,
+            fast: b % 3 == 0,
         },
-        gate: GateSettings { threshold: 0.0, range: if b % 13 < 9 { 40.0 } else { 0.0 }, mode: GateMode::Vox },
+        gate: GateSettings::from_mode(0.0, if b % 13 < 9 { 40.0 } else { 0.0 }, GateMode::Vox),
         eq: [6.0 * phase, -9.0 + 18.0 * phase, if b % 5 < 3 { -4.0 } else { 4.0 }, 3.0],
     }
 }

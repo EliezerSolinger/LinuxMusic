@@ -204,7 +204,7 @@ impl CompressorModel {
     pub fn threshold_for(self, amount: f32) -> f32 {
         let amount = amount.clamp(0.0, 1.0);
         match self {
-            CompressorModel::Ssl => 4.0 - 30.0 * amount,      // +4 to -26
+            CompressorModel::Ssl => 10.0 - 30.0 * amount,     // +10 to -20 (the 4000 G's)
             CompressorModel::Api2500 => 10.0 - 30.0 * amount, // +10 to -20
             CompressorModel::Dbx160 => 12.0 - 50.0 * amount,  // +12 to -38
             _ => 10.0 - 40.0 * amount,                        // the input driving the unit: ours
@@ -376,11 +376,20 @@ pub struct CompressorSettings {
     pub speed: CompressorSpeed,
     /// 0 to 1: the release, or the time constant switch; 0.5 is the unit's factory setting
     pub release: f32,
+    /// The SSL's FAST ATT switch: an attack of 0.1 ms in place of the speed's
+    pub fast: bool,
 }
 
 impl Default for CompressorSettings {
     fn default() -> Self {
-        Self { model: CompressorModel::Ssl, amount: 0.0, ratio: 0.0, speed: CompressorSpeed::Norm, release: 0.5 }
+        Self {
+            model: CompressorModel::Ssl,
+            amount: 0.0,
+            ratio: 0.0,
+            speed: CompressorSpeed::Norm,
+            release: 0.5,
+            fast: false,
+        }
     }
 }
 
@@ -664,7 +673,8 @@ impl ChannelCompressor {
                     self.knee_width = 10.0;
                     self.rms_coefficient = one_pole(0.005, rate);
                     // 20 dB in 3 / 30 / 60 ms; the release's fixed fast part (40 ms, ours) and the knob's slow one
-                    self.attack_step = 20.0 / ([0.003, 0.03, 0.06][speed] * rate);
+                    let attack = if settings.fast { 0.0001 } else { [0.003, 0.03, 0.06][speed] };
+                    self.attack_step = 20.0 / (attack * rate);
                     self.release_coefficient = one_pole(model.release_for(settings.release), rate);
                     self.fast_release_coefficient = one_pole(0.04, rate);
                     self.charge_coefficient = one_pole(0.15, rate);
@@ -1171,12 +1181,27 @@ pub struct GateSettings {
     pub threshold: f32,
     /// dB, 0 is out
     pub range: f32,
+    /// What the mode keeps for itself: hold, hysteresis and the key's filters
     pub mode: GateMode,
+    /// s, the release
+    pub release: f32,
+    /// FAST ATT: 0.1 ms for 40 dB in place of 1.5 ms
+    pub fast: bool,
+    /// EXP/GATE: a 2:1 expander in place of the 20:1 gate
+    pub expander: bool,
+}
+
+impl GateSettings {
+    /// The controls a mode sets by itself, as the legacy gate had them (and as a project of that time becomes)
+    pub fn from_mode(threshold: f32, range: f32, mode: GateMode) -> Self {
+        let spec = mode.spec();
+        Self { threshold, range, mode, release: spec.release, fast: spec.fast, expander: spec.expander }
+    }
 }
 
 impl Default for GateSettings {
     fn default() -> Self {
-        Self { threshold: -10.0, range: 0.0, mode: GateMode::Std }
+        Self { threshold: -10.0, range: 0.0, mode: GateMode::Std, release: 0.3, fast: false, expander: false }
     }
 }
 
@@ -1258,8 +1283,8 @@ impl ChannelGate {
         self.settings = settings;
         self.spec = settings.mode.spec();
         let rate = self.sample_rate;
-        self.attack_step = 40.0 / ((if self.spec.fast { GATE_FAST_ATTACK } else { GATE_ATTACK }) * rate);
-        self.release_coefficient = 1.0 - crate::math::expf(-1.0 / (self.spec.release * rate));
+        self.attack_step = 40.0 / ((if settings.fast { GATE_FAST_ATTACK } else { GATE_ATTACK }) * rate);
+        self.release_coefficient = 1.0 - crate::math::expf(-1.0 / (settings.release.max(0.001) * rate));
         self.hold_frames = (self.spec.hold * rate) as u64;
         self.key_release = crate::math::expf(-1.0 / (GATE_KEY_RELEASE * rate));
         self.key_filtered = self.spec.key_high_pass > 0.0 || self.spec.key_low_pass > 0.0;
@@ -1307,7 +1332,7 @@ impl ChannelGate {
             }
         }
 
-        let ratio = if self.spec.expander { EXPANDER_RATIO } else { GATE_RATIO };
+        let ratio = if self.settings.expander { EXPANDER_RATIO } else { GATE_RATIO };
         let target =
             if self.open { 0.0 } else { self.settings.range.min((threshold - level).max(0.0) * (ratio - 1.0)) };
         if target < self.reduction {
@@ -1335,7 +1360,7 @@ mod tests {
     fn run(model: CompressorModel, amount: f32, ratio: f32, input_db: f32) -> f32 {
         let rate = 48000.0;
         let mut c = ChannelCompressor::new(rate);
-        c.begin(CompressorSettings { model, amount, ratio, speed: CompressorSpeed::Norm, release: 0.5 });
+        c.begin(CompressorSettings { model, amount, ratio, speed: CompressorSpeed::Norm, release: 0.5, fast: false });
         let amplitude = dbfs_to_amp(input_db);
         let mut peak = 0.0f32;
         for n in 0..48000 {
@@ -1364,7 +1389,7 @@ mod tests {
     fn gate_closes_on_quiet_signals() {
         let rate = 48000.0;
         let mut g = ChannelGate::new(rate);
-        g.begin(GateSettings { threshold: -10.0, range: 40.0, mode: GateMode::Std });
+        g.begin(GateSettings::from_mode(-10.0, 40.0, GateMode::Std));
         let mut gain = 1.0;
         // Closing takes the release's time constant (0.33 s): 3 s is 9 of them
         for _ in 0..3 * 48000 {
@@ -1381,5 +1406,103 @@ mod tests {
         for m in GateMode::DISPLAY_ORDER {
             assert_eq!(GateMode::from_key(m.key()), Some(m));
         }
+    }
+}
+
+#[cfg(test)]
+mod ssl_knob_tests {
+    use super::*;
+
+    const RATE: f32 = 48000.0;
+
+    /// The static gain, dB, a steady sine of @p level_db dBFS settles at through the compressor
+    fn settled_gain(settings: CompressorSettings, level_db: f32) -> f32 {
+        let mut c = ChannelCompressor::new(RATE);
+        c.begin(settings);
+        let amp = dbfs_to_amp(level_db);
+        let mut last = 0.0f32;
+        for n in 0..(RATE as usize * 3) {
+            let x = amp * crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * n as f32 / RATE);
+            let (mut l, mut r) = (x, x);
+            c.process(&mut l, &mut r);
+            if n > RATE as usize * 2 {
+                last = last.max(l.abs());
+            }
+        }
+        crate::math::amp_to_dbfs(last) - level_db
+    }
+
+    #[test]
+    fn the_ssl_threshold_runs_from_plus_10_to_minus_20() {
+        assert_eq!(CompressorModel::Ssl.threshold_for(0.0), 10.0);
+        assert_eq!(CompressorModel::Ssl.threshold_for(1.0), -20.0);
+    }
+
+    #[test]
+    fn static_curve_follows_the_ratio_above_the_threshold() {
+        // threshold -20 dBu (amount 1), ratio 4:1: well above it the output rises 1 dB per 4 dB in
+        let s = |ratio: f32| CompressorSettings { amount: 1.0, ratio, ..CompressorSettings::default() };
+        let r4 = 0.4650; // 20^r = 4
+        let (low, high) = (settled_gain(s(r4), -6.0), settled_gain(s(r4), -16.0));
+        // the difference in output between the two levels: 10 dB in, 2.5 dB out
+        let out_diff = (-6.0 + low) - (-16.0 + high);
+        assert!((out_diff - 2.5).abs() < 1.0, "{out_diff}");
+        // ratio 1:1 is off
+        assert!(!ChannelCompressor::new(RATE).is_active());
+    }
+
+    #[test]
+    fn fast_attack_is_faster() {
+        let attack = |fast: bool| {
+            let mut c = ChannelCompressor::new(RATE);
+            c.begin(CompressorSettings { amount: 1.0, ratio: 1.0, fast, speed: CompressorSpeed::Fast, ..Default::default() });
+            let mut frames = 0;
+            for n in 0..4800 {
+                let x = 0.7 * crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * n as f32 / RATE);
+                let (mut l, mut r) = (x, x);
+                c.process(&mut l, &mut r);
+                if c.reduction() > 6.0 {
+                    frames = n;
+                    break;
+                }
+            }
+            frames
+        };
+        assert!(attack(true) < attack(false));
+    }
+
+    fn gate_out(settings: GateSettings, level_db: f32) -> f32 {
+        let mut g = ChannelGate::new(RATE);
+        g.begin(settings);
+        let amp = dbfs_to_amp(level_db);
+        let mut red = 0.0;
+        for n in 0..(RATE as usize) {
+            let x = amp * crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * n as f32 / RATE);
+            let gain = g.gain(x, x);
+            red = -crate::math::amp_to_dbfs(gain);
+        }
+        red
+    }
+
+    #[test]
+    fn the_gate_ranges_and_exp_gate_switch() {
+        let base = GateSettings { threshold: -10.0, range: 30.0, ..GateSettings::default() };
+        // far under the threshold: the gate closes by its range, the expander only by its 2:1 slope
+        let gate = gate_out(base, -80.0);
+        assert!((gate - 30.0).abs() < 2.0, "{gate}");
+        // just under the threshold: the expander is 2:1 (about 6 dB for 6 dB under), the gate is closed
+        let near = -10.0 + DBU_TO_DBFS - 6.0;
+        let expander = gate_out(GateSettings { expander: true, ..base }, near);
+        let gated = gate_out(base, near);
+        assert!((expander - 6.0).abs() < 1.5, "{expander}");
+        assert!(gated > 20.0, "{gated}");
+        // above the threshold it is open
+        assert!(gate_out(base, 0.0) < 0.5);
+        // range 0 is out
+        assert!(!{
+            let mut g = ChannelGate::new(RATE);
+            g.begin(GateSettings { range: 0.0, ..base });
+            g.is_active()
+        });
     }
 }
