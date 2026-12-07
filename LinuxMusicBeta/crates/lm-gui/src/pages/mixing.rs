@@ -29,6 +29,7 @@ use lm_gui_plugins::Gesture;
 use lm_port::{EditOp, Label, NodeId, PathStep, ROOT, Ref, Value};
 
 mod ssl;
+mod ssl_config;
 mod ssl_models;
 
 use super::desk::{self, Light, Role, Slot, col, rgb};
@@ -365,6 +366,18 @@ impl MixingPage {
             .and_then(|d| d.get("linked"))
             .map(|l| l.items().filter_map(|v| v.as_text().and_then(|t| NodeId::parse(t).ok())).collect())
             .unwrap_or_default();
+        // the old Link of the interface document is a VCA group now (I-23.7): the action takes the set over
+        let linked = if linked.len() > 1 {
+            let list = Value::list(linked.iter().map(|id| Value::text(id.to_string())));
+            let params = Value::object([("channels", list), ("group", Value::int(0))]);
+            core.update(cx, |c, _| {
+                c.report(|pt| pt.run_action("mixer.vca.group".into(), params));
+                c.report(|pt| pt.set_ui(vec![PathStep::key("desk")], Value::object([("linked", Value::list([]))])));
+            });
+            BTreeSet::new()
+        } else {
+            linked
+        };
         MixingPage {
             core,
             workspace,
@@ -659,20 +672,29 @@ impl MixingPage {
         cx.notify();
     }
 
+    /// The faders' Link of the digital desk is a VCA group now (I-23.7): the selected channels go to one group, or
+    /// leave it when they are all in one already
     fn link_selected(&mut self, cx: &mut Context<Self>) {
         let mut set = self.multi.clone();
         set.extend(self.selected);
-        if set.len() > 1 && !set.iter().all(|id| self.linked.contains(id)) {
-            self.linked.extend(set);
+        let vca = |p: &Self, id: NodeId, cx: &Context<Self>| {
+            p.core.read(cx).port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0)
+        };
+        let groups: Vec<i64> = set.iter().map(|id| vca(self, *id, cx)).collect();
+        if set.len() > 1 && !(groups[0] > 0 && groups.iter().all(|g| *g == groups[0])) {
+            self.vca_group(set.into_iter().collect(), cx);
         } else {
-            for id in set {
-                self.linked.remove(&id);
-            }
+            let ops = set.iter().map(|id| EditOp::set(*id, &["vca"], Value::int(0))).collect();
+            self.apply("VCA group", ops, cx);
         }
-        // kept in the interface document, so the link survives saving and opening the project
-        let list = Value::list(self.linked.iter().map(|id| Value::text(id.to_string())));
+    }
+
+    /// `mixer.vca.group`: the channels into the first VCA group nothing else is in
+    fn vca_group(&mut self, ids: Vec<NodeId>, cx: &mut Context<Self>) {
+        let list = Value::list(ids.iter().map(|id| Value::text(id.to_string())));
+        let params = Value::object([("channels", list), ("group", Value::int(0))]);
         self.core.update(cx, |core, _| {
-            core.report(|pt| pt.set_ui(vec![PathStep::key("desk")], Value::object([("linked", list)])));
+            core.report(|pt| pt.run_action("mixer.vca.group".into(), params));
         });
         cx.notify();
     }
@@ -2093,7 +2115,7 @@ impl MixingPage {
         let mono = ch.mono;
         let flag = |sec: &str, def: bool| model::at(&ch.rack, &[sec, "on"]).and_then(Value::as_bool).unwrap_or(def);
         let (xfmr, tol) = (flag("transformer", false), flag("tolerance", true));
-        let linked = self.linked.contains(&id);
+        let linked = self.core.read(cx).port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0) > 0;
         let led_box = |key: &'static str, text: &'static str, on: bool| {
             div()
                 .id(key)
@@ -2939,6 +2961,7 @@ impl Render for MixingPage {
                 .child(div().h_full().flex().flex_row().children(returns))
                 .child(div().h_full().flex().flex_row().children(master))
                 .child(right)
+                .children(self.ssl_config(&chs, cx).filter(|_| analog))
                 .children(menu.map(|(items, pos)| {
                     let x = (pos.x - origin.x).min(size.width - px(250.)).max(px(0.));
                     let y = (pos.y - origin.y).min(size.height - px(420.)).max(px(0.));
