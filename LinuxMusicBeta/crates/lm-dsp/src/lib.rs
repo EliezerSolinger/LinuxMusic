@@ -62,6 +62,7 @@
 #![allow(clippy::needless_range_loop, clippy::excessive_precision)]
 
 pub mod band_limited_wave;
+pub mod ssl_eq;
 pub mod basic_filters;
 pub mod bit_invader;
 pub mod channel_strip;
