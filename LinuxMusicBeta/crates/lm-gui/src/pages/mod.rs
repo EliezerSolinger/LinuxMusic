@@ -6,6 +6,7 @@ pub mod desk;
 pub mod marks;
 pub mod midi_maps;
 pub mod mixing;
+pub mod ssl;
 pub mod transport;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
