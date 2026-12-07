@@ -131,6 +131,15 @@ pub static ACTIONS: &[ActionSpec] = &[
         },
         enabled: writable,
     },
+    ActionSpec {
+        id: "mixer.vca.group",
+        label: "action.mixer.vca.group",
+        run: |s, p| {
+            let group = p.get("group").and_then(Value::as_int).unwrap_or(0);
+            s.set_vca_group(&node_list(p, "channels")?, group).map(|_| ())
+        },
+        enabled: writable,
+    },
 ];
 
 /// The ids of the notes of an item with their start
@@ -466,6 +475,45 @@ impl Session {
             Ok(())
         })?;
         made.ok_or_else(|| Error::new("mixer.group.empty"))
+    }
+
+    /// Puts channels in a VCA group (I-23.10), in one undo step; @p group 0 takes the first group (1 to 8) that no channel
+    /// is in. Returns the group. Errors: `action.params` (a group over 8), `mixer.vca.full`, `mixer.group.empty`
+    pub fn set_vca_group(&mut self, channels: &[NodeId], group: i64) -> Result<i64> {
+        if !(0..=8).contains(&group) {
+            return Err(Error::new("action.params"));
+        }
+        let desk: Vec<(NodeId, i64)> = self
+            .document()
+            .root()
+            .get("mixer")
+            .and_then(|m| m.get("channels"))
+            .map(|l| {
+                l.items()
+                    .filter_map(|v| {
+                        Some((NodeId::parse(v.get("id")?.as_text()?).ok()?, v.get("vca").and_then(Value::as_int).unwrap_or(0)))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let members: Vec<NodeId> = channels.iter().copied().filter(|c| desk.iter().any(|(d, _)| d == c)).collect();
+        if members.is_empty() {
+            return Err(Error::new("mixer.group.empty"));
+        }
+        let group = if group == 0 {
+            (1..=8)
+                .find(|n| !desk.iter().any(|(id, v)| v == n && !members.contains(id)))
+                .ok_or_else(|| Error::new("mixer.vca.full"))?
+        } else {
+            group
+        };
+        self.document_mut().transact(Label::new("action.mixer.vca.group"), |e| {
+            for id in &members {
+                e.set(*id, &[PathStep::key("vca")], Value::int(group))?;
+            }
+            Ok(())
+        })?;
+        Ok(group)
     }
 
     /// The items' copies on the clipboard, by their start (F-ARR-006). Error: `arrange.copy.empty`

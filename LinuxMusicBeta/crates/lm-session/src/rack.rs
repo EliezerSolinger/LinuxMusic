@@ -88,6 +88,8 @@ struct Choices {
     model: GainModel,
     realistic: bool,
     low_cut: bool,
+    hpf_in: bool,
+    lpf_in: bool,
     eq_on: bool,
     dynamics_on: bool,
     comp_model: CompressorModel,
@@ -131,7 +133,9 @@ impl Choices {
             tube_on: flag(rack, "tube", "on", true),
             model,
             realistic: flag(rack, "tube", "realistic", false),
-            low_cut: flag(rack, "tube", "lowCut", false),
+            low_cut: false,
+            hpf_in: flag(rack, "filters", "highPassIn", false),
+            lpf_in: flag(rack, "filters", "lowPassIn", false),
             eq_on: flag(rack, "eq", "on", true),
             dynamics_on: flag(rack, "dynamics", "on", true),
             comp_model,
@@ -301,21 +305,11 @@ impl RackProcessor {
             s.gain = UNITY_POSITION;
             s.drive = GainModel::Flat;
         }
-        if c.eq_on {
-            s.high_pass = self.value("eq", "highPass");
-            s.low_pass = self.value("eq", "lowPass");
-            s.mono_bass = self.value("eq", "monoBass");
-            s.mono_bass_frequency = self.value("eq", "monoBassFrequency");
-            s.eq = [
-                self.value("eq", "low"),
-                self.value("eq", "lowMid"),
-                self.value("eq", "highMid"),
-                self.value("eq", "high"),
-            ];
-        } else {
-            s.high_pass = HIGH_PASS_OFF;
-            s.low_pass = LOW_PASS_OFF;
-        }
+        // (the filters' 4000 G model and the EQ come with the DSP of the next commits)
+        s.high_pass = if c.hpf_in { self.value("filters", "highPass") } else { HIGH_PASS_OFF };
+        s.low_pass = if c.lpf_in { self.value("filters", "lowPass").min(LOW_PASS_OFF) } else { LOW_PASS_OFF };
+        s.mono_bass = self.value("filters", "monoBass");
+        s.mono_bass_frequency = self.value("filters", "monoBassFrequency");
         if c.dynamics_on {
             s.compressor = CompressorSettings {
                 model: c.comp_model,

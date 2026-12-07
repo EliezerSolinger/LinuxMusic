@@ -468,8 +468,8 @@ pub fn param_key(owner_type: &str, rel: &[PathStep]) -> Option<Arc<str>> {
         // A modulator's own parameters: `params/speed`, `params/attack`...
         (types::MODULATOR, ["params", k]) => Some(Arc::from(*k)),
         (types::TRACK, ["volume"])
-        | (types::CHANNEL, ["volume" | "pan"])
-        | (types::MASTER, ["volume"])
+        | (types::CHANNEL, ["volume" | "pan" | "monitor" | "fx1" | "fx2" | "fx3" | "fx4"])
+        | (types::MASTER, ["volume" | "vca1" | "vca2" | "vca3" | "vca4" | "vca5" | "vca6" | "vca7" | "vca8"])
         | (types::SEND, ["amount"]) => Some(Arc::from(keys[0])),
         // The CC rack (F-IJN-025): "cc.7"
         (types::TRACK, ["cc", c])

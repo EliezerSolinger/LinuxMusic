@@ -2175,3 +2175,149 @@ Linux.
 Aprovados pelo usuário: esta versão; o protótipo de interface (a lista de I-15, com o componente de carregamento);
 os plugins de validação e a primeira fatia (em `arquitetura-nova.md`). **A implementação não está autorizada**: espera
 a ordem explícita do usuário.
+
+## I-23. A mesa 4000 G (decisão do usuário, 07/12)
+
+A mesa ANALÓGICA segue uma mesa de 4000 G em controles e ordem de sinal (`decisoes-autonomas.md`, "A mesa analógica
+vira uma SSL 4000 G" e "Mesa 4000 G (07/12): núcleo"). Tudo abaixo é campo do documento e, quando real, parâmetro
+(automatizável, mapeável por MIDI, com retorno: I-21). O caminho do parâmetro de um campo real de `rack` é
+`rack.<seção>.<chave>` (como já era); os campos do canal e do master têm a chave de campo (`fx1`, `vca3`). A tela não
+usa nada fora desta lista. Versões novas: `mixer` 2, `mixer.channel` 3, `mixer.master` 3, `rack` 2, `rack.master` 2,
+`rack.tube` 2, `rack.eq` 2, `rack.dynamics` 2, e o tipo novo `rack.filters` 1.
+
+### I-23.1 Seções do rack do canal
+
+`rack` tem `tube`, `filters`, `eq`, `dynamics`, `transformer` e `tolerance`. Mudanças em relação ao que existia:
+o botão LCUT (`rack.tube.lowCut`) saiu; os filtros e o MONO BASS saíram de `rack.eq` para `rack.filters`; o EQ
+Soundcraft saiu (`low`, `lowMid`, `highMid`, `high`).
+
+### I-23.2 `rack.filters` (real = parâmetro; Hz)
+
+| chave | tipo | faixa | padrão | nota |
+|---|---|---|---|---|
+| `highPassIn` | bool | | false | chave IN do HPF |
+| `highPass` | real, Hz | 16 a 350 | 16 | HPF de 18 dB/oitava |
+| `lowPassIn` | bool | | false | chave IN do LPF |
+| `lowPass` | real, Hz | 3000 a 22000 | 22000 | LPF de 12 dB/oitava |
+| `monoBass` | real, % | 0 a 100 | 0 | 0 desliga, 100 é mono (a inversão do botão fica para depois) |
+| `monoBassFrequency` | real, Hz | 20 a 500 | 120 | |
+| `split` | bool | | false | SPLIT: os filtros vão para antes da dinâmica (ordem em I-23.5) |
+
+### I-23.3 `rack.eq`
+
+| chave | tipo | faixa | padrão |
+|---|---|---|---|
+| `on` | bool (EQ IN) | | true |
+| `series` | escolha `"g"` ou `"e"` (E = "black knob"; fica no painel de configurar o canal) | | `"g"` |
+| `hfGain` | real, dB | -18 a 18 (série E: ±15) | 0 |
+| `hfFreq` | real, Hz | 1500 a 16000 | 8000 |
+| `hfBell` | bool (BELL: o HF vira um sino) | | false |
+| `hmfGain` | real, dB | -18 a 18 (E: ±15) | 0 |
+| `hmfFreq` | real, Hz | 600 a 7000 (com `hmfX3`: de 1800 a 21000) | 3000 |
+| `hmfQ` | real | 0,5 a 2,5 | 1 |
+| `hmfX3` | bool (×3 na frequência) | | false |
+| `lmfGain` | real, dB | -18 a 18 (E: ±15) | 0 |
+| `lmfFreq` | real, Hz | 200 a 2500 (com `lmfDiv3`: de 67 a 833) | 1000 |
+| `lmfQ` | real | 0,5 a 2,5 | 1 |
+| `lmfDiv3` | bool (÷3 na frequência) | | false |
+| `lfGain` | real, dB | -18 a 18 (E: ±15) | 0 |
+| `lfFreq` | real, Hz | 30 a 450 | 100 |
+| `lfBell` | bool | | false |
+
+As capas dos knobs da tela mudam com `series` (G: HF vermelho, HMF verde, LMF azul, LF marrom; E: todas pretas, os
+"black knobs").
+
+### I-23.4 `rack.dynamics`
+
+Chaves comuns: `on` (DYN IN, bool, true), `preEq` (bool, false: PRE EQ), `compModel` (escolha, `"ssl"` padrão),
+`gateMode` (escolha, só nos ajustes do canal). Compressor, as chaves de posição (reais de 0 a 1) são as mesmas para
+todos os modelos; o que a tela mostra (rótulo, faixa que o knob rotula) depende de `compModel`:
+
+| modelo | controles mostrados (rótulo: chave: significado do 0 a 1) |
+|---|---|
+| `ssl` | THRESHOLD: `compAmount`: +10 a -20 dB (limiar = 10 - 30 x posição); RATIO: `compRatio`: 1:1 a infinito (r = 20^posição; 0 desliga, 1 é infinito); RELEASE: `compRelease`: 0,1 a 4 s (log, 0,5 = 0,3 s); FAST ATT: `compFast` (bool): ataque de 0,1 ms em vez de 3 ms |
+| `api2500` | THRESH: `compAmount` (+10 a -20 dB); RATIO: `compRatio`: 7 degraus 1,5; 2; 3; 4; 6; 10; infinito; ATTACK: `compSpeed` (fast 0,3 ms, norm 3 ms, slow 30 ms); RELEASE: `compRelease` (0,05 a 3 s) |
+| `dbx160` | THRESHOLD: `compAmount` (+12 a -38 dB); RATIO: `compRatio` (1:1 a infinito); ATTACK: `compSpeed` (fast, norm, slow); sem release (a vem do detector) |
+| `urei1176` | INPUT: `compAmount`; RATIO: `compRatio`: 5 botões 4, 8, 12, 20, todos; ATTACK: `compSpeed`; RELEASE: `compRelease` (0,05 a 1,1 s) |
+| `la2a` | PEAK REDUCTION: `compAmount`; COMPRESS/LIMIT: `compRatio` (abaixo de 0,5 é COMPRESS, a partir dele LIMIT); ATTACK: `compSpeed`; RELEASE: `compRelease` (fator sobre o estágio lento) |
+| `fairchild670` | INPUT: `compAmount`; THRESHOLD: `compRatio` (o limiar DC, que molda a curva); ATTACK: `compSpeed`; TIME CONSTANT: `compRelease` (6 posições) |
+| `gates-sta-level` | INPUT: `compAmount`; RATIO: `compRatio` (1,6:1 a 6:1); modo simples ou duplo: `compSpeed` (fast = duplo); RELEASE: `compRelease` (fator) |
+| `altec436` | INPUT: `compAmount`; THRESHOLD: `compRatio` (o limiar, que também sobe a razão de 2:1 a 4:1); ATTACK: `compSpeed`; RELEASE: `compRelease` |
+| `rca-ba6a` | INPUT: `compAmount`; RATIO: `compRatio` (4:1 a 10:1); TIME: `compSpeed` (fast simples, norm duplo, slow lento); RELEASE: `compRelease` |
+
+Gate/expansor (um só para todos os modelos de compressor):
+
+| chave | tipo | faixa | padrão | rótulo |
+|---|---|---|---|---|
+| `gateThreshold` | real, dB | -30 a 10 | -10 | THRESHOLD |
+| `gateRange` | real, dB | 0 a 40 (0 desliga) | 0 | RANGE |
+| `gateRelease` | real, s | 0,1 a 4 | 0,3 | RELEASE |
+| `gateFast` | bool | | false | FAST ATT (0,1 ms em vez de 1,5 ms) |
+| `gateExpander` | bool | | false | EXP/GATE (true: expansor 2:1; false: gate) |
+
+`compSpeed` (escolha `fast`, `norm`, `slow`) e `gateMode` ficam nos ajustes do canal para o SSL (os modos do gate dão
+retenção, histerese e filtros da chave de disparo).
+
+### I-23.5 Ordem do sinal e pontos de insert
+
+Entrada (TRIM, MONO, largura), `tube` (ganho, fase em `phaseInvert` do canal), depois três seções:
+- padrão (`preEq` false): filtros, EQ, dinâmica;
+- `preEq` true e `split` false: dinâmica, filtros, EQ;
+- `preEq` true e `split` true: filtros, dinâmica, EQ.
+(`split` sem `preEq` não muda a ordem: os filtros já vêm antes da dinâmica.) O transformador fecha o rack.
+
+Pontos de insert (`point` do insert; as chaves não mudaram): `pre-gain` antes do estágio de ganho; `post-gain` depois
+dele; `post-filter` depois dos filtros; `post-dynamics` depois da dinâmica; `post-eq` depois do EQ; `pre-pan` depois do
+fader. Em qualquer ordem, "depois de X" é logo depois da seção X onde ela cair; **`post-eq` é, por compatibilidade, o
+fim do rack** (o padrão de um insert sem `point`), e portanto, com a ordem padrão, é o mesmo lugar de `post-dynamics`.
+
+### I-23.6 Canal (`mixer.channel`, campos opcionais)
+
+| chave | tipo | faixa | padrão (ausente) | nota |
+|---|---|---|---|---|
+| `vca` | int | 0 a 8 | 0 | grupo VCA (0: nenhum) |
+| `monitor` | real, ganho linear (a lei dos faders) | 0 a 4 | 1 | o fader PEQUENO: nível da monitoração de entrada das faixas armadas ou monitoradas que saem para este canal; é parâmetro |
+| `fx` | int | 0 a 4 | 0 | num retorno: marca o "FX n" a que os envios FX dos canais vão |
+| `fx1` a `fx4` | real, ganho linear | 0 a 4 | 0 | envios FX 1 a 4 do canal para o retorno com `fx` igual; parâmetros |
+| `fxPre1` a `fxPre4` | bool | | false | PRE do envio (pré-fader) |
+
+O fader grande é o `volume` de sempre. Projeto novo tem quatro retornos, `FX 1` a `FX 4`, com `fx` de 1 a 4.
+
+### I-23.7 Grupos VCA (no `mixer.master`, `m:0`)
+
+`vca1` a `vca8`: real, ganho linear 0 a 4 (ausente = 1, 0 dB), parâmetros do master; `vcaMute1` a `vcaMute8`: bool. O
+ganho do mestre N multiplica (soma em dB) o ganho do fader de cada canal com `vca` igual a N, com rampa; nenhum áudio
+é somado. Os grupos de áudio (canais para onde outros saem) seguem à parte. O Link de faders da tela (estado do
+documento da interface, `linked`) sai: a ação `mixer.vca.group` passa um conjunto de canais para um grupo (I-23.10).
+
+### I-23.8 Compressor de barramento da série G (`rack.dynamics` do master, tipo `rack.bus_compressor`)
+
+| chave | tipo | valores |
+|---|---|---|
+| `on` | bool (IN) | |
+| `threshold` | real, dB | -15 a 15 |
+| `makeup` | real, dB | -5 a 15 |
+| `ratio` | escolha | `"2"`, `"4"`, `"10"` |
+| `attack` | int, degrau | 0 a 5: 0,1; 0,3; 1; 3; 10; 30 ms |
+| `release` | int, degrau | 0 a 4: 0,1; 0,3; 0,6; 1,2 s; 4 = AUTO |
+
+### I-23.9 Telemetria (quadro de exibição `rack`, I-9.5)
+
+Os índices estão em `lm_session::rack::display`: `GATE_GR` e `COMP_GR` (dB, ≥ 0, por canal; a agulha do compressor e a
+do gate), `BUS_GR` (dB, ≥ 0, no master; a agulha do compressor de barramento), `SAT`, `CLIP`, `CORRELATION`, `GONIO`,
+`LUFS_*`. Os níveis dos VUs (pico e RMS de cada canal e do master) vêm do `Meter` de sempre.
+
+### I-23.10 Ações
+
+- `mixer.vca.group`: `{ "channels": ["m:3", "m:4"], "group": 0 }`: põe os canais no grupo (`0`: o primeiro grupo sem
+  canais). É o que a tela usa para trazer o Link antigo (`linked` do documento da interface) para um grupo VCA.
+
+### I-23.11 Atualização de projetos antigos
+
+- o EQ Soundcraft é zerado (EQ plano, `series` `"g"`);
+- `lowCut` ligado vira HPF ligado em 100 Hz (ou o HPF antigo, se maior); os filtros antigos (20 a 20000 Hz, desligados
+  nos extremos) ganham as chaves IN; HPF acima de 350 Hz e LPF abaixo de 3 kHz são cortados nos limites novos;
+- `preEq` e `split` ligados (a ordem antiga: filtros, dinâmica, EQ);
+- o limiar do compressor SSL ganha +0,2 de posição (da faixa +4 a -26 dBu para +10 a -20 dB);
+- o gate herda do modo antigo o expansor, o ataque rápido e o release (`gateExpander`, `gateFast`, `gateRelease`);
+- os quatro primeiros retornos (`return`) ganham `fx` de 1 a 4, na ordem da mesa.

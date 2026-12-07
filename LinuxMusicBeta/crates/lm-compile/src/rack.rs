@@ -111,8 +111,9 @@ pub struct RackParam {
     pub default: f64,
 }
 
-const CHANNEL_SECTIONS: [(&str, &str); 5] = [
+const CHANNEL_SECTIONS: [(&str, &str); 6] = [
     ("tube", lm_doc::schemas::types::TUBE),
+    ("filters", lm_doc::schemas::types::FILTERS),
     ("eq", lm_doc::schemas::types::EQ),
     ("dynamics", lm_doc::schemas::types::DYNAMICS),
     ("transformer", lm_doc::schemas::types::TRANSFORMER),
@@ -136,7 +137,7 @@ fn stage_of(master: bool, section: &str, field: &str) -> Stage {
     }
     match (section, field) {
         ("tube", _) => Stage::Gain,
-        ("eq", "highPass" | "lowPass" | "monoBass" | "monoBassFrequency") => Stage::Filter,
+        ("filters", _) => Stage::Filter,
         ("dynamics", _) => Stage::Dynamics,
         _ => Stage::Eq,
     }

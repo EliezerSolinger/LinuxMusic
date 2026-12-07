@@ -73,6 +73,7 @@ pub mod types {
     pub const RACK: &str = "rack";
     pub const RACK_MASTER: &str = "rack.master";
     pub const TUBE: &str = "rack.tube";
+    pub const FILTERS: &str = "rack.filters";
     pub const EQ: &str = "rack.eq";
     pub const DYNAMICS: &str = "rack.dynamics";
     pub const TRANSFORMER: &str = "rack.transformer";
@@ -126,6 +127,8 @@ pub const COMPRESSOR_MODELS: &[&str] =
 pub const COMPRESSOR_SPEEDS: &[&str] = &["fast", "norm", "slow"];
 /// The gate's modes (`lm-dsp`, `GateMode::key`)
 pub const GATE_MODES: &[&str] = &["std", "kick", "snare", "toms", "vox", "guitar", "bass", "noise", "expander"];
+/// The channel EQ's two circuits (I-23): the 4000 G's and the 4000 E's "black knob"
+pub const EQ_SERIES: &[&str] = &["g", "e"];
 pub const BUS_RATIOS: &[&str] = &["2", "4", "10"];
 pub const ITEM_KINDS: &[&str] = &["midi", "audio"];
 pub const TIMEBASES: &[&str] = &["musical", "audio"];
@@ -599,12 +602,13 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("port", FieldKind::Text).optional())
             .field(FieldSpec::real("amount", 0.0, 4.0, 1.0))
             .field(FieldSpec::bool("pre", false)),
-        NodeSchema::new(ty::MIXER, 1)
+        NodeSchema::new(ty::MIXER, 2)
             // Absent: "analog"
             .field(FieldSpec::new("mode", FieldKind::Choice(DESK_MODES)).optional())
             .field(object("master", ty::MASTER))
-            .field(list_of("channels", ty::CHANNEL)),
-        NodeSchema::new(ty::MASTER, 2)
+            .field(list_of("channels", ty::CHANNEL))
+            .upgrade(1, mixer_v1),
+        NodeSchema::new(ty::MASTER, 3)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", "Master"))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -622,14 +626,33 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(object("output", ty::DEVICE_OUTPUT))
             // Version 2: the modulators of the master's parameters (absent = none)
             .field(list_of("modulators", ty::MODULATOR).optional())
-            .upgrade(1, unchanged),
+            // Version 3: the eight VCA group masters (I-23): `vca1`..`vca8`, a linear gain on the fader law (absent is
+            // 1, 0 dB) that multiplies the fader of each channel of the group, and `vcaMute1`..`vcaMute8`
+            .field(vca_gain(1))
+            .field(vca_gain(2))
+            .field(vca_gain(3))
+            .field(vca_gain(4))
+            .field(vca_gain(5))
+            .field(vca_gain(6))
+            .field(vca_gain(7))
+            .field(vca_gain(8))
+            .field(vca_mute(1))
+            .field(vca_mute(2))
+            .field(vca_mute(3))
+            .field(vca_mute(4))
+            .field(vca_mute(5))
+            .field(vca_mute(6))
+            .field(vca_mute(7))
+            .field(vca_mute(8))
+            .upgrade(1, unchanged)
+            .upgrade(2, unchanged),
         NodeSchema::new(ty::DEVICE_OUTPUT, 1).field(FieldSpec::text("device", "out")).field(ints(
             "channels",
             1,
             256,
             &[1, 2],
         )),
-        NodeSchema::new(ty::CHANNEL, 2)
+        NodeSchema::new(ty::CHANNEL, 3)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", ""))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -658,48 +681,94 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(reference("output", &[KIND_CHANNEL], OnRemove::Redirect(MASTER)).default(Value::text("m:0")))
             // Version 2: the modulators of the channel's parameters (absent = none)
             .field(list_of("modulators", ty::MODULATOR).optional())
-            .upgrade(1, unchanged),
-        // The rack of a channel: fixed sections, no ids; parameters addressed as "rack.tube.drive" (M5)
-        NodeSchema::new(ty::RACK, 1)
+            // Version 3 (I-23): `vca` is the VCA group, 0 or absent none; `monitor` the small fader, a linear gain
+            // (absent is 1) on the input monitoring that reaches this channel; `fx1`..`fx4` the four FX sends (linear
+            // gain, absent 0) with `fxPre1`..`fxPre4` (absent false: post-fader); `fx` (1 to 4) marks a return as that
+            // FX slot, the one the FX sends of the channels go to
+            .field(FieldSpec::new("vca", FieldKind::Int { min: 0, max: 8 }).optional())
+            .field(FieldSpec::new("monitor", FieldKind::Real { min: 0.0, max: 4.0 }).optional())
+            .field(FieldSpec::new("fx", FieldKind::Int { min: 0, max: 4 }).optional())
+            .field(fx_send(1))
+            .field(fx_send(2))
+            .field(fx_send(3))
+            .field(fx_send(4))
+            .field(fx_pre(1))
+            .field(fx_pre(2))
+            .field(fx_pre(3))
+            .field(fx_pre(4))
+            .upgrade(1, unchanged)
+            .upgrade(2, unchanged),
+        // The rack of a channel: fixed sections, no ids; parameters addressed as "rack.tube.drive" (M5). Version 2:
+        // the filters are a section of their own, the EQ is the 4000 G's (I-23)
+        NodeSchema::new(ty::RACK, 2)
             .field(object("tube", ty::TUBE))
+            .field(object("filters", ty::FILTERS))
             .field(object("eq", ty::EQ))
             .field(object("dynamics", ty::DYNAMICS))
             .field(object("transformer", ty::TRANSFORMER))
-            .field(object("tolerance", ty::TOLERANCE)),
-        NodeSchema::new(ty::RACK_MASTER, 1)
+            .field(object("tolerance", ty::TOLERANCE))
+            .upgrade(1, rack_v1),
+        NodeSchema::new(ty::RACK_MASTER, 2)
             .field(object("tube", ty::TUBE))
             .field(object("stereo", ty::STEREO))
             .field(object("dynamics", ty::BUS_COMPRESSOR))
-            .field(object("transformer", ty::TRANSFORMER)),
-        // The gain stage: the GAIN pot (`drive`, unity at 0.25) into an op-amp or a tube
-        NodeSchema::new(ty::TUBE, 1)
+            .field(object("transformer", ty::TRANSFORMER))
+            .upgrade(1, unchanged),
+        // The gain stage: the GAIN pot (`drive`, unity at 0.25) into an op-amp or a tube. Version 2: no LCUT (it is the
+        // filters' HPF now)
+        NodeSchema::new(ty::TUBE, 2)
             .field(FieldSpec::bool("on", true))
             .field(FieldSpec::choice("model", GAIN_MODELS, "4558"))
             .field(FieldSpec::real("drive", 0.0, 1.0, 0.25))
             .field(FieldSpec::bool("realistic", false))
-            .field(FieldSpec::bool("lowCut", false)),
-        // Filters, mono bass and the 4-band desk EQ (dB)
-        NodeSchema::new(ty::EQ, 1)
-            .field(FieldSpec::bool("on", true))
-            .field(FieldSpec::real("highPass", 20.0, 20000.0, 20.0))
-            .field(FieldSpec::real("lowPass", 20.0, 20000.0, 20000.0))
+            .upgrade(1, |n| Ok(n.without("lowCut"))),
+        // The filters (4000 G: HPF 18 dB/oct, LPF 12 dB/oct), the mono bass and SPLIT. `split` puts the filters
+        // before the dynamics
+        NodeSchema::new(ty::FILTERS, 1)
+            .field(FieldSpec::bool("highPassIn", false))
+            .field(FieldSpec::real("highPass", 16.0, 350.0, 16.0))
+            .field(FieldSpec::bool("lowPassIn", false))
+            .field(FieldSpec::real("lowPass", 3000.0, 22000.0, 22000.0))
             .field(FieldSpec::real("monoBass", 0.0, 100.0, 0.0))
             .field(FieldSpec::real("monoBassFrequency", 20.0, 500.0, 120.0))
-            .field(FieldSpec::real("low", -15.0, 15.0, 0.0))
-            .field(FieldSpec::real("lowMid", -15.0, 15.0, 0.0))
-            .field(FieldSpec::real("highMid", -15.0, 15.0, 0.0))
-            .field(FieldSpec::real("high", -15.0, 15.0, 0.0)),
-        // The channel's gate and compressor (SSL E series and the other models)
-        NodeSchema::new(ty::DYNAMICS, 1)
+            .field(FieldSpec::bool("split", false)),
+        // The 4-band EQ (EQ IN is `on`). `series` is the circuit: "g" or "e" (black knob)
+        NodeSchema::new(ty::EQ, 2)
             .field(FieldSpec::bool("on", true))
+            .field(FieldSpec::choice("series", EQ_SERIES, "g"))
+            .field(FieldSpec::real("hfGain", -18.0, 18.0, 0.0))
+            .field(FieldSpec::real("hfFreq", 1500.0, 16000.0, 8000.0))
+            .field(FieldSpec::bool("hfBell", false))
+            .field(FieldSpec::real("hmfGain", -18.0, 18.0, 0.0))
+            .field(FieldSpec::real("hmfFreq", 600.0, 7000.0, 3000.0))
+            .field(FieldSpec::real("hmfQ", 0.5, 2.5, 1.0))
+            .field(FieldSpec::bool("hmfX3", false))
+            .field(FieldSpec::real("lmfGain", -18.0, 18.0, 0.0))
+            .field(FieldSpec::real("lmfFreq", 200.0, 2500.0, 1000.0))
+            .field(FieldSpec::real("lmfQ", 0.5, 2.5, 1.0))
+            .field(FieldSpec::bool("lmfDiv3", false))
+            .field(FieldSpec::real("lfGain", -18.0, 18.0, 0.0))
+            .field(FieldSpec::real("lfFreq", 30.0, 450.0, 100.0))
+            .field(FieldSpec::bool("lfBell", false))
+            .upgrade(1, eq_v1),
+        // The channel's compressor and gate/expander. Version 2: `preEq` (the dynamics before the EQ), the SSL
+        // compressor's FAST ATT and the gate's release, FAST ATT and EXP/GATE; the gate's ranges are the 4000 G's
+        NodeSchema::new(ty::DYNAMICS, 2)
+            .field(FieldSpec::bool("on", true))
+            .field(FieldSpec::bool("preEq", false))
             .field(FieldSpec::choice("compModel", COMPRESSOR_MODELS, "ssl"))
             .field(FieldSpec::real("compAmount", 0.0, 1.0, 0.0))
             .field(FieldSpec::real("compRatio", 0.0, 1.0, 0.0))
             .field(FieldSpec::choice("compSpeed", COMPRESSOR_SPEEDS, "norm"))
             .field(FieldSpec::real("compRelease", 0.0, 1.0, 0.5))
-            .field(FieldSpec::real("gateThreshold", -60.0, 20.0, -10.0))
-            .field(FieldSpec::real("gateRange", 0.0, 80.0, 0.0))
-            .field(FieldSpec::choice("gateMode", GATE_MODES, "std")),
+            .field(FieldSpec::bool("compFast", false))
+            .field(FieldSpec::real("gateThreshold", -30.0, 10.0, -10.0))
+            .field(FieldSpec::real("gateRange", 0.0, 40.0, 0.0))
+            .field(FieldSpec::real("gateRelease", 0.1, 4.0, 0.3))
+            .field(FieldSpec::bool("gateFast", false))
+            .field(FieldSpec::bool("gateExpander", false))
+            .field(FieldSpec::choice("gateMode", GATE_MODES, "std"))
+            .upgrade(1, dynamics_v1),
         NodeSchema::new(ty::TRANSFORMER, 1).field(FieldSpec::bool("on", false)),
         // The channel's component tolerances, drawn from its number (lm-dsp, ChannelTolerance)
         NodeSchema::new(ty::TOLERANCE, 1).field(FieldSpec::bool("on", true)),
@@ -717,6 +786,131 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::int("release", 0, 4, 4))
             .field(FieldSpec::real("makeup", -5.0, 15.0, 0.0)),
     ]
+}
+
+
+fn vca_gain(n: usize) -> FieldSpec {
+    FieldSpec::new(VCA_GAIN[n - 1], FieldKind::Real { min: 0.0, max: 4.0 }).optional()
+}
+
+fn vca_mute(n: usize) -> FieldSpec {
+    FieldSpec::new(VCA_MUTE[n - 1], FieldKind::Bool).optional()
+}
+
+fn fx_send(n: usize) -> FieldSpec {
+    FieldSpec::new(FX_SEND[n - 1], FieldKind::Real { min: 0.0, max: 4.0 }).optional()
+}
+
+fn fx_pre(n: usize) -> FieldSpec {
+    FieldSpec::new(FX_PRE[n - 1], FieldKind::Bool).optional()
+}
+
+/// The keys of the VCA masters and of the FX sends (I-23)
+pub const VCA_GAIN: [&str; 8] = ["vca1", "vca2", "vca3", "vca4", "vca5", "vca6", "vca7", "vca8"];
+pub const VCA_MUTE: [&str; 8] =
+    ["vcaMute1", "vcaMute2", "vcaMute3", "vcaMute4", "vcaMute5", "vcaMute6", "vcaMute7", "vcaMute8"];
+pub const FX_SEND: [&str; 4] = ["fx1", "fx2", "fx3", "fx4"];
+pub const FX_PRE: [&str; 4] = ["fxPre1", "fxPre2", "fxPre3", "fxPre4"];
+
+/// `mixer` v1 → v2: the first four returns become the FX 1 to 4 slots
+fn mixer_v1(node: Value) -> Result<Value> {
+    let Some(channels) = node.get("channels") else { return Ok(node) };
+    let mut slot = 0;
+    let mut out = Vec::new();
+    for c in channels.items() {
+        let is_return = c.get("return").and_then(Value::as_bool) == Some(true);
+        if is_return && slot < 4 {
+            slot += 1;
+            out.push(c.clone().with("fx", Value::int(slot)));
+        } else {
+            out.push(c.clone());
+        }
+    }
+    Ok(node.with("channels", Value::list(out)))
+}
+
+/// `rack` v1 → v2: the filters leave `eq` (and the old LCUT, 100 Hz at 18 dB/oct, becomes the HPF at its frequency);
+/// SPLIT is on, so the filters stay before the dynamics. The old EQ gains are dropped by `eq`'s own upgrade
+fn rack_v1(node: Value) -> Result<Value> {
+    let eq = node.get("eq").cloned().unwrap_or_default();
+    let real = |k: &str, d: f64| eq.get(k).and_then(Value::as_real).unwrap_or(d);
+    let eq_on = eq.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let low_cut = node.get("tube").and_then(|t| t.get("lowCut")).and_then(Value::as_bool).unwrap_or(false);
+    let old_hp = if eq_on { real("highPass", 20.0) } else { 20.0 };
+    let old_lp = if eq_on { real("lowPass", 20000.0) } else { 20000.0 };
+    let hp = old_hp.max(if low_cut { 100.0 } else { 0.0 });
+    let hp_in = hp > 20.0;
+    let lp_in = old_lp < 20000.0;
+    let filters = Value::object([
+        ("highPassIn", Value::bool(hp_in)),
+        ("highPass", Value::real(if hp_in { hp.clamp(16.0, 350.0) } else { 16.0 })?),
+        ("lowPassIn", Value::bool(lp_in)),
+        ("lowPass", Value::real(if lp_in { old_lp.clamp(3000.0, 22000.0) } else { 22000.0 })?),
+        ("monoBass", Value::real(real("monoBass", 0.0).clamp(0.0, 100.0))?),
+        ("monoBassFrequency", Value::real(real("monoBassFrequency", 120.0).clamp(20.0, 500.0))?),
+        ("split", Value::bool(true)),
+    ]);
+    Ok(node.with("filters", filters))
+}
+
+/// The 4000 G EQ at its neutral settings, with `on` kept: the old Soundcraft EQ's settings are zeroed (owner's
+/// decision, 07/12)
+fn eq_v1(node: Value) -> Result<Value> {
+    let on = node.get("on").and_then(Value::as_bool).unwrap_or(true);
+    let r = |v: f64| Value::real(v).expect("finite");
+    Ok(Value::object([
+        ("on", Value::bool(on)),
+        ("series", Value::text("g")),
+        ("hfGain", r(0.0)),
+        ("hfFreq", r(8000.0)),
+        ("hfBell", Value::bool(false)),
+        ("hmfGain", r(0.0)),
+        ("hmfFreq", r(3000.0)),
+        ("hmfQ", r(1.0)),
+        ("hmfX3", Value::bool(false)),
+        ("lmfGain", r(0.0)),
+        ("lmfFreq", r(1000.0)),
+        ("lmfQ", r(1.0)),
+        ("lmfDiv3", Value::bool(false)),
+        ("lfGain", r(0.0)),
+        ("lfFreq", r(100.0)),
+        ("lfBell", Value::bool(false)),
+    ]))
+}
+
+/// What the old gate modes set that the gate has knobs for now: (expander, fast attack, release in s)
+fn gate_mode_knobs(mode: &str) -> (bool, bool, f64) {
+    match mode {
+        "kick" => (false, true, 0.1),
+        "snare" => (false, true, 0.24),
+        "toms" => (false, true, 0.75),
+        "vox" => (true, false, 0.1),
+        "guitar" => (false, false, 0.3),
+        "bass" => (false, false, 0.2),
+        "noise" => (true, false, 0.28),
+        "expander" => (true, false, 0.1),
+        _ => (false, true, 0.33),
+    }
+}
+
+/// `rack.dynamics` v1 → v2: the dynamics go before the EQ (the old order); the gate's expander, fast attack and release
+/// come from its mode; the old SSL threshold range (+4 to -26 dBu) moves to the 4000 G's (+10 to -20)
+fn dynamics_v1(node: Value) -> Result<Value> {
+    let mode = node.get("gateMode").and_then(Value::as_text).unwrap_or("std").to_owned();
+    let (expander, fast, release) = gate_mode_knobs(&mode);
+    let real = |k: &str, d: f64| node.get(k).and_then(Value::as_real).unwrap_or(d);
+    let ssl = node.get("compModel").and_then(Value::as_text).unwrap_or("ssl") == "ssl";
+    let amount = real("compAmount", 0.0);
+    let amount = if ssl { (amount + 0.2).min(1.0) } else { amount };
+    Ok(node
+        .with("preEq", Value::bool(true))
+        .with("compAmount", Value::real(amount)?)
+        .with("compFast", Value::bool(false))
+        .with("gateThreshold", Value::real(real("gateThreshold", -10.0).clamp(-30.0, 10.0))?)
+        .with("gateRange", Value::real(real("gateRange", 0.0).clamp(0.0, 40.0))?)
+        .with("gateRelease", Value::real(release)?)
+        .with("gateFast", Value::bool(fast))
+        .with("gateExpander", Value::bool(expander)))
 }
 
 /// Adds every project type to a registry (the plugins add theirs, `"plugin:<id>"`, before or after)

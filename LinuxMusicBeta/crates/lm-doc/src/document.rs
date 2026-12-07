@@ -301,8 +301,8 @@ impl Document {
         Self::new_project_with(registry, options, false)
     }
 
-    /// A new project the way the program starts one: [`Document::new_project`] and the two effect returns, "FX 1" and
-    /// "FX 2" (P-19), that every channel's FX knobs send to
+    /// A new project the way the program starts one: [`Document::new_project`] and the four effect returns, "FX 1" to
+    /// "FX 4" (P-19, I-23: `fx` 1 to 4), that every channel's FX sends go to
     pub fn new_desk_project(registry: Arc<SchemaRegistry>, options: Options) -> Result<Document> {
         Self::new_project_with(registry, options, true)
     }
@@ -312,13 +312,14 @@ impl Document {
         let mut issued = 1u64;
         if returns {
             let mut channels = Vec::new();
-            for n in 1..=2u64 {
+            for n in 1..=4u64 {
                 channels.push(
                     registry
                         .defaults(types::CHANNEL)?
                         .with("id", Value::text(NodeId::new(crate::schemas::KIND_CHANNEL, n)?.to_string()))
                         .with("name", Value::text(format!("FX {n}")))
-                        .with("return", Value::bool(true)),
+                        .with("return", Value::bool(true))
+                        .with("fx", Value::int(n as i64)),
                 );
                 issued = n + 1;
             }

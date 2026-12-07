@@ -75,6 +75,13 @@
     },
     "version": 1
   },
+  "item.lane.gap": {
+    "defaults": {
+      "frame": 0,
+      "frames": 1
+    },
+    "version": 1
+  },
   "item.lane.timing": {
     "defaults": {
       "frame": 0.0,
@@ -204,7 +211,6 @@
           },
           "tube": {
             "drive": 0.25,
-            "lowCut": false,
             "model": "4558",
             "on": true,
             "realistic": false
@@ -213,7 +219,7 @@
         "volume": 1.0
       }
     },
-    "version": 1
+    "version": 2
   },
   "mixer.channel": {
     "defaults": {
@@ -227,25 +233,46 @@
       "rack": {
         "dynamics": {
           "compAmount": 0.0,
+          "compFast": false,
           "compModel": "ssl",
           "compRatio": 0.0,
           "compRelease": 0.5,
           "compSpeed": "norm",
+          "gateExpander": false,
+          "gateFast": false,
           "gateMode": "std",
           "gateRange": 0.0,
+          "gateRelease": 0.3,
           "gateThreshold": -10.0,
-          "on": true
+          "on": true,
+          "preEq": false
         },
         "eq": {
-          "high": 0.0,
-          "highMid": 0.0,
-          "highPass": 20.0,
-          "low": 0.0,
-          "lowMid": 0.0,
-          "lowPass": 20000.0,
+          "hfBell": false,
+          "hfFreq": 8000.0,
+          "hfGain": 0.0,
+          "hmfFreq": 3000.0,
+          "hmfGain": 0.0,
+          "hmfQ": 1.0,
+          "hmfX3": false,
+          "lfBell": false,
+          "lfFreq": 100.0,
+          "lfGain": 0.0,
+          "lmfDiv3": false,
+          "lmfFreq": 1000.0,
+          "lmfGain": 0.0,
+          "lmfQ": 1.0,
+          "on": true,
+          "series": "g"
+        },
+        "filters": {
+          "highPass": 16.0,
+          "highPassIn": false,
+          "lowPass": 22000.0,
+          "lowPassIn": false,
           "monoBass": 0.0,
           "monoBassFrequency": 120.0,
-          "on": true
+          "split": false
         },
         "tolerance": {
           "on": true
@@ -255,7 +282,6 @@
         },
         "tube": {
           "drive": 0.25,
-          "lowCut": false,
           "model": "4558",
           "on": true,
           "realistic": false
@@ -265,7 +291,7 @@
       "solo": false,
       "volume": 1.0
     },
-    "version": 2
+    "version": 3
   },
   "mixer.device_output": {
     "defaults": {
@@ -311,7 +337,6 @@
         },
         "tube": {
           "drive": 0.25,
-          "lowCut": false,
           "model": "4558",
           "on": true,
           "realistic": false
@@ -319,7 +344,7 @@
       },
       "volume": 1.0
     },
-    "version": 2
+    "version": 3
   },
   "modulator": {
     "defaults": {
@@ -441,7 +466,6 @@
             },
             "tube": {
               "drive": 0.25,
-              "lowCut": false,
               "model": "4558",
               "on": true,
               "realistic": false
@@ -488,7 +512,7 @@
         }
       }
     },
-    "version": 4
+    "version": 5
   },
   "project.settings": {
     "defaults": {
@@ -502,25 +526,46 @@
     "defaults": {
       "dynamics": {
         "compAmount": 0.0,
+        "compFast": false,
         "compModel": "ssl",
         "compRatio": 0.0,
         "compRelease": 0.5,
         "compSpeed": "norm",
+        "gateExpander": false,
+        "gateFast": false,
         "gateMode": "std",
         "gateRange": 0.0,
+        "gateRelease": 0.3,
         "gateThreshold": -10.0,
-        "on": true
+        "on": true,
+        "preEq": false
       },
       "eq": {
-        "high": 0.0,
-        "highMid": 0.0,
-        "highPass": 20.0,
-        "low": 0.0,
-        "lowMid": 0.0,
-        "lowPass": 20000.0,
+        "hfBell": false,
+        "hfFreq": 8000.0,
+        "hfGain": 0.0,
+        "hmfFreq": 3000.0,
+        "hmfGain": 0.0,
+        "hmfQ": 1.0,
+        "hmfX3": false,
+        "lfBell": false,
+        "lfFreq": 100.0,
+        "lfGain": 0.0,
+        "lmfDiv3": false,
+        "lmfFreq": 1000.0,
+        "lmfGain": 0.0,
+        "lmfQ": 1.0,
+        "on": true,
+        "series": "g"
+      },
+      "filters": {
+        "highPass": 16.0,
+        "highPassIn": false,
+        "lowPass": 22000.0,
+        "lowPassIn": false,
         "monoBass": 0.0,
         "monoBassFrequency": 120.0,
-        "on": true
+        "split": false
       },
       "tolerance": {
         "on": true
@@ -530,13 +575,12 @@
       },
       "tube": {
         "drive": 0.25,
-        "lowCut": false,
         "model": "4558",
         "on": true,
         "realistic": false
       }
     },
-    "version": 1
+    "version": 2
   },
   "rack.bus_compressor": {
     "defaults": {
@@ -552,28 +596,52 @@
   "rack.dynamics": {
     "defaults": {
       "compAmount": 0.0,
+      "compFast": false,
       "compModel": "ssl",
       "compRatio": 0.0,
       "compRelease": 0.5,
       "compSpeed": "norm",
+      "gateExpander": false,
+      "gateFast": false,
       "gateMode": "std",
       "gateRange": 0.0,
+      "gateRelease": 0.3,
       "gateThreshold": -10.0,
-      "on": true
+      "on": true,
+      "preEq": false
     },
-    "version": 1
+    "version": 2
   },
   "rack.eq": {
     "defaults": {
-      "high": 0.0,
-      "highMid": 0.0,
-      "highPass": 20.0,
-      "low": 0.0,
-      "lowMid": 0.0,
-      "lowPass": 20000.0,
+      "hfBell": false,
+      "hfFreq": 8000.0,
+      "hfGain": 0.0,
+      "hmfFreq": 3000.0,
+      "hmfGain": 0.0,
+      "hmfQ": 1.0,
+      "hmfX3": false,
+      "lfBell": false,
+      "lfFreq": 100.0,
+      "lfGain": 0.0,
+      "lmfDiv3": false,
+      "lmfFreq": 1000.0,
+      "lmfGain": 0.0,
+      "lmfQ": 1.0,
+      "on": true,
+      "series": "g"
+    },
+    "version": 2
+  },
+  "rack.filters": {
+    "defaults": {
+      "highPass": 16.0,
+      "highPassIn": false,
+      "lowPass": 22000.0,
+      "lowPassIn": false,
       "monoBass": 0.0,
       "monoBassFrequency": 120.0,
-      "on": true
+      "split": false
     },
     "version": 1
   },
@@ -598,13 +666,12 @@
       },
       "tube": {
         "drive": 0.25,
-        "lowCut": false,
         "model": "4558",
         "on": true,
         "realistic": false
       }
     },
-    "version": 1
+    "version": 2
   },
   "rack.stereo": {
     "defaults": {
@@ -630,12 +697,11 @@
   "rack.tube": {
     "defaults": {
       "drive": 0.25,
-      "lowCut": false,
       "model": "4558",
       "on": true,
       "realistic": false
     },
-    "version": 1
+    "version": 2
   },
   "region": {
     "defaults": {

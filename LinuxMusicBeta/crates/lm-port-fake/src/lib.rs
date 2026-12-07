@@ -1071,6 +1071,7 @@ impl CorePort for FakePort {
             "mixer.create_channels_for_outputs" => self.create_channels_for_outputs(&params),
             "automation.rearm" => self.rearm(&params),
             "mixer.group" => self.mixer_group(&params),
+            "mixer.vca.group" => self.mixer_vca_group(&params),
             // the fake's loudness follows its meter: nothing to start again
             "loudness.reset" => Ok(()),
             "items.move" => self.move_items(&params),
