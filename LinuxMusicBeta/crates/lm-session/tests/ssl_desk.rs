@@ -159,3 +159,20 @@ fn the_channel_eq_acts_through_the_engine() {
     let (l, _) = render(&s, &dir, "pre-eq.wav");
     assert!((peak(&l) / peak(&l0) - gain).abs() < 0.1, "pre eq: {}", peak(&l) / peak(&l0));
 }
+
+/// `mixer.vca.group` puts the channels in a group (0: the first free one), in one undo step
+#[test]
+fn the_vca_action_groups_channels() {
+    let dir = TempDir::new("vca-action");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "digital");
+    let params = Value::object([
+        ("channels", Value::list([Value::text(c.to_string())])),
+        ("group", Value::int(0)),
+    ]);
+    s.run_action("mixer.vca.group", &params).expect("action");
+    let vca = s.document().find(c).and_then(|n| n.get("vca").and_then(Value::as_int));
+    assert_eq!(vca, Some(1));
+    let bad = Value::object([("channels", Value::list([Value::text(c.to_string())])), ("group", Value::int(9))]);
+    assert!(s.run_action("mixer.vca.group", &bad).is_err());
+}
