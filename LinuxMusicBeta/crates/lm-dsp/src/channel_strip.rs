@@ -684,4 +684,25 @@ mod tests {
         let worst = a[2000..].iter().zip(&b[2000..]).map(|(x, y)| (x[0] - y[0]).abs()).fold(0.0, f32::max);
         assert!(worst < 1e-4, "{worst}");
     }
+
+    #[test]
+    fn the_strip_reports_the_gain_reductions_of_its_compressor_and_gate() {
+        let mut strip = ChannelStrip::new(RATE);
+        let loud = StripSettings {
+            compressor: CompressorSettings { amount: 1.0, ratio: 0.6, ..CompressorSettings::default() },
+            ..flat()
+        };
+        let mut frames = sine(9600, 1000.0, 0.7, 0);
+        strip.process(&mut frames, &loud, true, &ChannelTolerance::NONE, InsertPoint::PostEq, None);
+        let (gate, comp) = strip.reductions();
+        assert!(comp > 3.0 && gate == 0.0, "{gate} {comp}");
+        let gated = StripSettings {
+            gate: GateSettings { range: 30.0, threshold: 0.0, ..GateSettings::default() },
+            ..flat()
+        };
+        let mut quiet = sine(48000, 1000.0, 0.001, 0);
+        let mut strip = ChannelStrip::new(RATE);
+        strip.process(&mut quiet, &gated, true, &ChannelTolerance::NONE, InsertPoint::PostEq, None);
+        assert!(strip.reductions().0 > 10.0, "{:?}", strip.reductions());
+    }
 }

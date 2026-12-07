@@ -2304,7 +2304,7 @@ documento da interface, `linked`) sai: a ação `mixer.vca.group` passa um conju
 ### I-23.9 Telemetria (quadro de exibição `rack`, I-9.5)
 
 Os índices estão em `lm_session::rack::display`: `GATE_GR` e `COMP_GR` (dB, ≥ 0, por canal; a agulha do compressor e a
-do gate), `BUS_GR` (dB, ≥ 0, no master; a agulha do compressor de barramento), `SAT`, `CLIP`, `CORRELATION`, `GONIO`,
+do gate), `BUS_GR` (dB, **≤ 0**, no master: a redução mais funda desde a última leitura; a agulha do compressor de barramento), `SAT`, `CLIP`, `CORRELATION`, `GONIO`,
 `LUFS_*`. Os níveis dos VUs (pico e RMS de cada canal e do master) vêm do `Meter` de sempre.
 
 ### I-23.10 Ações

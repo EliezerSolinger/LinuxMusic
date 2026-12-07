@@ -338,7 +338,7 @@ a ação contam como parcial.
 | F-MIX-015 | Mudo do master no transporte | feito |  | lm-gui/src/pages/transport.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-020 | Envios | feito |  | lm-compile/src/core.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-021 | Recusar laços | feito |  | lm-doc/src/rules.rs,lm-compile/src/core.rs |
-| F-MIX-023 | Dois retornos de efeito fixos (FX 1, FX 2) | feito |  | lm-doc/src/document.rs,lm-doc/src/schemas.rs,lm-gui/src/model.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-023 | Quatro retornos de efeito fixos (FX 1 a FX 4, campo `fx`) | feito | 07/12: antes eram dois; os quatro envios FX do canal (`fx1`..`fx4`, `fxPre1`..`fxPre4`) | lm-doc/src/document.rs,lm-doc/src/schemas.rs,lm-compile/src/core.rs |
 | F-MIX-024 | Sidechain | feito |  | lm-doc/src/schemas.rs,lm-gui/src/pages/mixing.rs,lm-compile/src/core.rs |
 | F-MIX-025 | Compensação de latência (PDC) | feito |  | lm-compile/src/core.rs |
 | F-MIX-026 | Limpar áudio corrompido | feito |  | lm-render/src/renderer.rs,lm-gui/src/pages/mixing.rs |
@@ -353,17 +353,17 @@ a ação contam como parcial.
 | F-MIX-041 | Modelo do estágio de ganho | feito |  | lm-dsp/src/gain_stage.rs,lm-dsp/src/tube.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-042 | Válvulas leve ou realista | feito |  | lm-dsp/src/tube.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-043 | LEDs SAT e CLIP | feito |  | lm-dsp/src/channel_strip.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-044 | LCUT | removido | saiu da faixa e do documento na decisão da 4000 G (07/12); o HPF com IN o substitui | lm-dsp/src/channel_strip.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-045 | HPF e LPF | feito |  | lm-dsp/src/filters.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-044 | LCUT | substituído | 07/12: o botão saiu; um projeto antigo com LCUT ligado ganha o HPF ligado a 100 Hz (I-23.11) | lm-doc/src/schemas.rs |
+| F-MIX-045 | HPF e LPF (4000 G: HPF 16 a 350 Hz 18 dB/oit, LPF 3 a 22 kHz 12 dB/oit, chaves IN, SPLIT) | feito | 07/12 | lm-dsp/src/channel_strip.rs,lm-doc/src/schemas.rs |
 | F-MIX-046 | Mono bass | feito |  | lm-dsp/src/mono_bass.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-047 | Compressor: 9 modelos | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-048 | COMP | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-048 | THRESHOLD do compressor (SSL: +10 a -20 dB) | feito | 07/12 | lm-dsp/src/dynamics.rs |
 | F-MIX-049 | RATIO | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-050 | ATK | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-050 | FAST ATT do compressor SSL; ATTACK dos outros modelos | feito | 07/12 | lm-dsp/src/dynamics.rs |
 | F-MIX-051 | REL | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-052 | Compensação automática e link | feito |  | lm-dsp/src/dynamics.rs |
-| F-MIX-053 | Gate | feito |  | lm-dsp/src/dynamics.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-054 | EQ de 4 bandas (Soundcraft/Mackie) | feito |  | lm-dsp/src/eq.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-053 | Gate/expansor: RANGE, THRESHOLD, RELEASE, FAST ATT, EXP/GATE | feito | 07/12 | lm-dsp/src/dynamics.rs |
+| F-MIX-054 | EQ de 4 bandas da série G (e E "black knob"; o Soundcraft saiu) | feito | 07/12 | lm-dsp/src/ssl_eq.rs,lm-doc/src/schemas.rs |
 | F-MIX-055 | Tolerância dos componentes | feito | aberto: decidido em P-21 (semente pelo id do canal); feito conforme a decisão | lm-dsp/src/tolerance.rs,lm-compile/src/rack.rs |
 | F-MIX-060 | Ordem do master | feito |  | lm-dsp/src/master.rs,lm-compile/src/rack.rs |
 | F-MIX-061 | Faders PRE L e PRE R | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
@@ -371,13 +371,16 @@ a ação contam como parcial.
 | F-MIX-063 | DRIVE do master | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-064 | XFMR | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-065 | ESTÉREO | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
-| F-MIX-066 | BUS COMP (SSL G) | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-066 | BUS COMP (SSL G): THRESHOLD, MAKE-UP, ATTACK, RELEASE com AUTO, RATIO 2/4/10, IN; redução na telemetria | feito | 07/12 | lm-dsp/src/master.rs,lm-session/src/rack.rs |
 | F-MIX-067 | Monitoração | feito |  | lm-dsp/src/master.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-068 | Medidores do master | feito |  | lm-dsp/src/loudness.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-070 | Medidor do canal | feito | P-22: pico, RMS, VU e K-20/14/12 escolhíveis (preferência `interface.channelMeter`); o LUFS fica no master (BS.1770 mede o programa, ver decisoes-autonomas) | lm-render/src/renderer.rs,lm-gui/src/core.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-071 | Medidor no cabeçalho da faixa | feito |  | lm-gui/src/pages/composition.rs |
 | F-MIX-072 | Botões da mesa | feito |  | lm-gui/src/pages/desk.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-073 | Efeitos no canal | feito |  | lm-gui/src/pages/mixing.rs,lm-gui/src/screens/effect.rs,lm-gui/src/screens/browser.rs |
+| F-MIX-074 | Ordem do sinal: filtros, EQ, dinâmica; PRE EQ e SPLIT | feito | 07/12; projetos antigos abrem com PRE EQ e SPLIT ligados | lm-dsp/src/channel_strip.rs,lm-compile/src/core.rs |
+| F-MIX-075 | Fader pequeno: nível da monitoração da entrada (`monitor`) | feito | 07/12 | lm-compile/src/core.rs |
+| F-MIX-076 | Grupos VCA (oito mestres no master, `vca` no canal) | feito | 07/12; substitui o Link de faders (ação `mixer.vca.group`) | lm-compile/src/core.rs,lm-session/src/arrange.rs |
 
 ## F-INS: Instrumentos
 

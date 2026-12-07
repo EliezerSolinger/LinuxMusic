@@ -456,6 +456,34 @@ mod tests {
     }
 
     #[test]
+    fn the_g_bus_steps_and_static_curve() {
+        assert_eq!(BusCompressor::ATTACK_TIMES, [0.1, 0.3, 1.0, 3.0, 10.0, 30.0]);
+        assert_eq!(BusCompressor::RELEASE_TIMES, [0.1, 0.3, 0.6, 1.2]);
+        assert_eq!([BusRatio::Two.value(), BusRatio::Four.value(), BusRatio::Ten.value()], [2.0, 4.0, 10.0]);
+        // Well above the threshold (0 dB on the panel is -15 dBFS), a steady tone is reduced by (1 - 1/r) of the
+        // excess: 0 dBFS is 15 dB over, so 7.5, 11.25 and 13.5 dB at 2, 4 and 10:1 (the knee rounds the low ratios)
+        for (ratio, want) in [(BusRatio::Two, 7.5), (BusRatio::Four, 11.25), (BusRatio::Ten, 13.5)] {
+            let mut c = BusCompressor::new(48000.0);
+            let settings = BusCompressorSettings {
+                on: true,
+                threshold: 0.0,
+                ratio,
+                attack: 0,
+                release: 1,
+                ..BusCompressorSettings::default()
+            };
+            let mut frames = vec![[1.0f32, 1.0]; 48000];
+            c.process(&mut frames, &settings);
+            // (the first stretch has the attack's overshoot; the settled state is read from the second)
+            let _ = c.take_gain_reduction();
+            let mut frames = vec![[1.0f32, 1.0]; 4800];
+            c.process(&mut frames, &settings);
+            let reduction = -c.take_gain_reduction();
+            assert!((reduction - want).abs() < 1.5, "{ratio:?}: {reduction}");
+        }
+    }
+
+    #[test]
     fn correlation_follows_the_phase() {
         let mut c = Correlation::default();
         let frames: Vec<[f32; 2]> = (0..48000)

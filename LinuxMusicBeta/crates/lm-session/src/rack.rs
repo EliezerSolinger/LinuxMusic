@@ -47,7 +47,7 @@ pub mod display {
     /// The channel's gate and compressor gain reductions, dB (≥ 0)
     pub const GATE_GR: usize = 2;
     pub const COMP_GR: usize = 3;
-    /// The master's bus compressor gain reduction, dB (≥ 0)
+    /// The master's bus compressor gain reduction, dB (≤ 0)
     pub const BUS_GR: usize = 4;
     /// The master's correlation over ~300 ms, -1 to 1
     pub const CORRELATION: usize = 5;

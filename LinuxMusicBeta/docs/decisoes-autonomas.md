@@ -2546,3 +2546,55 @@ O que a página de Mixagem faz agora no modo ANALÓGICO (a digital e a chave ANA
   loudness: caixa escura na seção central; compressor de barramento, monitoração (LEVEL, DIM, CUT, MONO, SIDE): central.
 - **Atalhos:** os de mudo e solo da mesa são os cliques e o menu de contexto dos botões CUT e SOLO, como eram M e S;
   as setas, Alt+setas, Delete, Enter/F2 e Shift+Insert não mudaram.
+
+## Mesa 4000 G (07/12): núcleo
+
+O contrato (campos, parâmetros, faixas, upgrades) está em `interfaces.md`, I-23. O que o núcleo decidiu, e o que é
+suposição (não consegui confirmar nos manuais; as fontes consultadas eram de emulações em plugin, não do console):
+
+- **Faixas do EQ:** HF 1,5 a 16 kHz, HMF 0,6 a 7 kHz (×3), LMF 0,2 a 2,5 kHz (÷3), LF 30 a 450 Hz; Q de 0,5 a 2,5
+  nos dois médios. As faixas dos médios e o Q da série G conferem com o manual da emulação da Waves; as de HF e LF
+  são o melhor valor conhecido (suposição). **Ganho máximo: ±18 dB na G e ±15 dB na E** (suposição). Curvas: biquads
+  RBJ; os shelves têm Q 0,9 (G) e 0,6 (E) e o BELL é um sino de Q 0,7 (suposição, não medidos); a G tem Q constante e
+  corte simétrico ao reforço; a E tem Q proporcional ao ganho (de 0,7 a 1,5 vezes o do botão).
+- **Filtros:** HPF 16 a 350 Hz a 18 dB/oitava (Butterworth de 3.ª ordem) e LPF 3 a 22 kHz a 12 dB/oitava, cada um com
+  chave IN; o filtro que sai da posição rampa até ficar plano (sem clique). O MONO BASS continua junto deles.
+- **Compressor SSL:** THRESHOLD +10 a -20 dB (a faixa antiga era +4 a -26 dBu; o upgrade soma 0,2 à posição), RATIO
+  1:1 a infinito (20^posição, o último valor é infinito), RELEASE 0,1 a 4 s, FAST ATT 0,1 ms (o ataque normal é de 3
+  ms: a SSL só tem dois ataques, então `compSpeed` não age no modelo SSL). Makeup automático como já era. Os outros
+  modelos seguem com os controles próprios (lista por modelo em I-23.4).
+- **Gate:** RANGE 0 a 40 dB, THRESHOLD -30 a +10, RELEASE 0,1 a 4 s, FAST ATT (0,1 ms contra 1,5 ms), EXP/GATE
+  (expansor 2:1 contra gate 20:1). `gateMode` fica para a retenção, a histerese e os filtros da chave de disparo;
+  no upgrade, expansor, ataque rápido e release vêm do modo antigo.
+- **Ordem do sinal:** padrão filtros, EQ, dinâmica; PRE EQ liga dinâmica, filtros, EQ; PRE EQ com SPLIT liga filtros,
+  dinâmica, EQ. **O upgrade liga PRE EQ e SPLIT juntos** (a ordem antiga era filtros, dinâmica, EQ; só PRE EQ daria
+  dinâmica antes dos filtros e não soaria igual). A troca de ordem tem **fade** de uma chamada de saída e uma de
+  entrada (a chamada que vê a mudança ainda roda a ordem antiga baixando a zero, a seguinte roda a nova subindo): os
+  estados dos filtros e da dinâmica seguem, e o único salto possível, o nível que a dinâmica ouve, fica sob o fade.
+  O fade dura o tamanho do bloco (até 256 quadros), como as outras rampas do rack.
+- **Pontos de insert:** as seis chaves ficam. `post-filter` e `post-dynamics` são "depois dessa seção, onde ela
+  cair na ordem"; **`post-eq` é o fim do rack** (o padrão do insert sem `point`), e com a ordem padrão é o mesmo
+  lugar de `post-dynamics`; `post-gain` depois do estágio de ganho; `pre-pan` depois do fader.
+- **EQ Soundcraft:** sai do canal (`DeskEq` continua no `lm-dsp`, só para o A/B do legado). Os ajustes antigos são
+  zerados no upgrade (decisão do dono). **LCUT** sai: vira o HPF a 100 Hz (ou o HPF antigo, se maior).
+- **Envios FX:** `fx1`..`fx4` (ganho linear 0 a 4) e `fxPre1`..`fxPre4` no canal, um slot cada (automatizável,
+  MIDI). Vão para o retorno marcado com `fx` igual (o primeiro, se houver mais de um); sem retorno com aquele `fx`,
+  o envio não existe. Canais que são retornos FX não enviam FX (sem laços). Projeto novo nasce com quatro retornos;
+  nos antigos os quatro primeiros retornos ganham `fx` 1 a 4. Mudo e solo tratam o envio FX como um envio comum.
+- **Fader pequeno:** `monitor` no canal (ganho linear, a lei dos faders, padrão 1). Atua no ramo de monitoração
+  da entrada (o nó `Monitor` da faixa armada ou monitorada) que vai para a primeira saída da faixa: o ganho é um
+  slot do canal de destino (a monitoração de várias faixas para o mesmo canal compartilha o fader). Não afeta a
+  gravação nem o nível da mixagem. Ele vale tanto com a monitoração de baixa latência como sem.
+- **Grupos VCA:** os oito mestres ficam no `mixer.master` (`vca1`..`vca8`, ganho linear com a lei dos faders;
+  `vcaMute1`..`vcaMute8`); o canal escolhe o grupo em `vca` (0 a 8). O ganho do mestre multiplica o do fader (soma em
+  dB) num nó de ganho logo depois do fader do canal, com o mesmo slot de parâmetro (rampa do host); nenhum áudio é
+  somado. Quem sai do VCA para o envio pós-fader leva o ganho. O Link de faders da tela (estado do documento da
+  interface) vira grupo VCA pela ação `mixer.vca.group`, que a TELA chama ao abrir o projeto. Os grupos de áudio
+  (P-18) seguem à parte.
+- **Compressor de barramento:** já era o da série G com os valores reais (ataque 0,1 a 30 ms em seis degraus, release
+  0,1; 0,3; 0,6; 1,2 s e AUTO, RATIO 2/4/10, threshold -15 a +15 dB, make-up -5 a +15 dB); acrescentei o teste das
+  curvas estáticas. A redução de ganho na telemetria (`BUS_GR`) é **negativa** (dB, 0 ou menos).
+- **Telemetria:** `GATE_GR` e `COMP_GR` por canal, `BUS_GR` no master, pico e RMS no `Meter`, como já existiam.
+- **A/B do `lm-dsp`:** os casos de strip do legado que usam o EQ Soundcraft, o LCUT e os filtros de 12 dB (lista
+  `REPLACED` em `tests/ab.rs`) não se comparam mais; os que sobram comparam compressor e gate com os ajustes de
+  então traduzidos. Não consegui rodar o A/B nesta worktree (faltam os arquivos de referência do legado).
