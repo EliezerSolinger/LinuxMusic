@@ -28,6 +28,9 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::{EditOp, Label, NodeId, PathStep, ROOT, Ref, Value};
 
+mod ssl;
+mod ssl_models;
+
 use super::desk::{self, Light, Role, Slot, col, rgb};
 use crate::actions::{
     AddChannel, FaderDown, FaderDownCoarse, FaderDownFine, FaderUp, FaderUpCoarse, FaderUpFine, MoveChannelLeft,
@@ -104,29 +107,10 @@ pub const GATE_MODES: &[&str] = &["std", "kick", "snare", "toms", "vox", "guitar
 pub const BUS_RATIOS: &[&str] = &["2", "4", "10"];
 pub const INSERT_POINTS: &[&str] = &["pre-gain", "post-gain", "post-filter", "post-dynamics", "post-eq", "pre-pan"];
 
-use desk::col::{BLUE, BROWN, BUS, GREEN, GREY, ORANGE, RED, TEAL, YELLOW};
+use desk::col::{BUS, GREY, RED};
 
 pub const GAIN: Knob = knob("tube", "drive", "GAIN", "Gain", RED, Scale::Lin(0.0, 1.0), 0.25, "gain");
 pub const TRIM: Knob = knob("", "trim", "TRIM", "Input trim", GREY, Scale::Lin(-60.0, 24.0), 0.0, "dB");
-pub const HPF: Knob = knob("eq", "highPass", "HPF", "High-pass", GREY, Scale::Log(20.0, 20000.0), 20.0, "Hz");
-pub const LPF: Knob = knob("eq", "lowPass", "LPF", "Low-pass", GREY, Scale::Log(20.0, 20000.0), 20000.0, "Hz");
-pub const BASS: Knob = knob("eq", "monoBass", "BASS", "Mono bass", GREY, Scale::Lin(0.0, 100.0), 0.0, "%");
-pub const BASS_FREQ: Knob =
-    knob("eq", "monoBassFrequency", "FREQ", "Mono bass frequency", GREY, Scale::Log(20.0, 500.0), 120.0, "Hz");
-pub const COMP: Knob = knob("dynamics", "compAmount", "COMP", "Compressor", YELLOW, Scale::Lin(0.0, 1.0), 0.0, "");
-pub const RATIO: Knob =
-    knob("dynamics", "compRatio", "RATIO", "Compressor ratio", YELLOW, Scale::Lin(0.0, 1.0), 0.0, "");
-pub const ATK: Knob =
-    knob("dynamics", "compSpeed", "ATK", "Compressor attack", YELLOW, Scale::Choice(COMPRESSOR_SPEEDS), 1.0, "");
-pub const REL: Knob =
-    knob("dynamics", "compRelease", "REL", "Compressor release", YELLOW, Scale::Lin(0.0, 1.0), 0.5, "");
-pub const GATE: Knob =
-    knob("dynamics", "gateThreshold", "GATE", "Gate threshold", TEAL, Scale::Lin(-60.0, 20.0), -10.0, "dBu");
-pub const RANGE: Knob = knob("dynamics", "gateRange", "RANGE", "Gate range", TEAL, Scale::Lin(0.0, 80.0), 0.0, "dB");
-pub const HI: Knob = knob("eq", "high", "HI", "EQ high (12 kHz)", ORANGE, Scale::Lin(-15.0, 15.0), 0.0, "dB");
-pub const HMF: Knob = knob("eq", "highMid", "HMF", "EQ high mid (2.5 kHz)", GREEN, Scale::Lin(-15.0, 15.0), 0.0, "dB");
-pub const LMF: Knob = knob("eq", "lowMid", "LMF", "EQ low mid (400 Hz)", BLUE, Scale::Lin(-15.0, 15.0), 0.0, "dB");
-pub const LO: Knob = knob("eq", "low", "LO", "EQ low (80 Hz)", BROWN, Scale::Lin(-15.0, 15.0), 0.0, "dB");
 pub const PAN: Knob = knob("", "pan", "PAN", "Panning", desk::col::PAN, Scale::Pan, 0.0, "%");
 /// An insert's wet/dry mix (EffectView's W/D): absent is all wet
 pub const WET: Knob = knob("", "wet", "W/D", "Wet/dry", desk::col::GREY, Scale::Lin(0.0, 1.0), 1.0, "");
@@ -146,8 +130,22 @@ pub const B_REL: Knob = knob("dynamics", "release", "REL", "Release", BUS, Scale
 
 /// Every knob of a channel's analog strip, in the legacy's order (the tests check each key is in the document)
 #[cfg(all(test, debug_assertions))]
-pub const STRIP_KNOBS: &[Knob] =
-    &[GAIN, TRIM, HPF, LPF, BASS, BASS_FREQ, COMP, RATIO, ATK, REL, GATE, RANGE, HI, HMF, LMF, LO, PAN, CH_WIDTH];
+pub const STRIP_KNOBS: &[Knob] = &[
+    GAIN,
+    TRIM,
+    PAN,
+    CH_WIDTH,
+    ssl::HPF_K,
+    ssl::LPF_K,
+    ssl::MONO_BASS,
+    ssl::MONO_FREQ,
+    ssl::C_THRESH,
+    ssl::C_RATIO,
+    ssl::C_REL,
+    ssl::G_RANGE,
+    ssl::G_THRESH,
+    ssl::G_REL,
+];
 /// Every knob of the master section
 #[cfg(all(test, debug_assertions))]
 pub const MASTER_KNOBS: &[Knob] = &[WIDTH, M_BASS, M_FREQ, AIR, THR, B_RATIO, MAKE, B_ATK, B_REL];
@@ -158,7 +156,6 @@ const RELEASE_S: [f64; 4] = [0.1, 0.3, 0.6, 1.2];
 
 /// The heights of the strip's upper area, as tall in every strip so the faders line up (MixerView::alignStrips): the
 /// tallest of a channel's and the master section's, per mode
-const ANALOG_SECTION_H: f32 = 317.0;
 const UPPER_ANALOG: f32 = 413.0;
 const UPPER_DIGITAL: f32 = 368.0;
 const NAME_H: f32 = 15.0;
@@ -288,6 +285,9 @@ struct Reading {
     clip: bool,
     /// the master's bus compressor gain reduction, dB
     bus_gr: f32,
+    /// the channel's compressor and gate gain reductions, dB (the LEDs of the dynamics)
+    comp_gr: f32,
+    gate_gr: f32,
     correlation: f32,
     /// (side, mid) points of the master's output
     gonio: Vec<(f32, f32)>,
@@ -332,6 +332,16 @@ pub struct MixingPage {
     fader_h: f32,
     /// the rows of send knobs, two returns to a row: the upper areas grow by the extra rows
     send_rows: usize,
+    /// The analog desk's scale this frame (1.0 = the design size that fits a 1080p window), the big fader's height
+    /// and the master section's, in pixels
+    u: f32,
+    master_fader_h: f32,
+    /// The channel whose "configure" panel is open
+    config: Option<NodeId>,
+    /// The VU needles (left, right, 0..1) with their ballistics, the bus compressor's, and when they last moved
+    needles: HashMap<NodeId, (f32, f32)>,
+    gr_needle: f32,
+    last_frame: Option<std::time::Instant>,
 }
 
 fn channels(core: &Core) -> Vec<ChannelView> {
@@ -378,6 +388,12 @@ impl MixingPage {
             page: Default::default(),
             fader_h: 300.0,
             send_rows: 1,
+            u: 1.0,
+            master_fader_h: 200.0,
+            config: None,
+            needles: HashMap::new(),
+            gr_needle: 0.0,
+            last_frame: None,
         }
     }
 
@@ -637,7 +653,8 @@ impl MixingPage {
         let normal =
             chs.iter().filter(|c| order.contains(&c.id) && matches!(c.kind, ChannelKind::Normal | ChannelKind::Group));
         if let Some(n) = normal.map(|c| c.id).position(|c| c == id) {
-            self.scroll = (n as f32 * desk::STRIP_W - 2.0 * desk::STRIP_W).max(0.0);
+            let w = self.strip_w(is_analog(self.core.read(cx)));
+            self.scroll = (n as f32 * w - 2.0 * w).max(0.0);
         }
         cx.notify();
     }
@@ -1107,23 +1124,6 @@ impl MixingPage {
             )
     }
 
-    fn knob_row(&self, ch: &ChannelView, a: Knob, b: Knob, cx: &Context<Self>) -> Div {
-        let enabled = |k: &Knob| {
-            // the release does not apply to the models whose release is program dependent (ChannelCompressor)
-            k.key != "compRelease"
-                || !matches!(
-                    model::at(&ch.rack, &["dynamics", "compModel"]).and_then(Value::as_text),
-                    Some("la2a" | "fairchild670" | "gates-sta-level" | "altec436" | "rca-ba6a")
-                )
-        };
-        div()
-            .w(px(desk::NAME_W))
-            .flex()
-            .justify_center()
-            .child(self.desk_knob(ch.id, ch.id, a, enabled(&a), cx))
-            .child(self.desk_knob(ch.id, ch.id, b, enabled(&b), cx))
-    }
-
     /// A desk switch choosing among a few options: a click goes to the next one, the right button lists them
     #[allow(clippy::too_many_arguments)]
     fn choice_button(
@@ -1156,116 +1156,6 @@ impl MixingPage {
                 cx.notify();
             }),
         )
-    }
-
-    /// The strip of an analog desk (analog mode, not the master): INPUT, FILTER, DYN, EQ, in signal order
-    fn analog_section(&self, ch: &ChannelView, sat: f32, clip: bool, cx: &Context<Self>) -> Div {
-        let id = ch.id;
-        let w = desk::NAME_W;
-        let text = |sec: &str, key: &str, def: &str| {
-            model::at(&ch.rack, &[sec, key]).and_then(Value::as_text).unwrap_or(def).to_string()
-        };
-        let flag = |sec: &str, key: &str| model::at(&ch.rack, &[sec, key]).and_then(Value::as_bool).unwrap_or(false);
-        let gain_model = text("tube", "model", "4558");
-        let tube = gain_model.starts_with("12a");
-        let realistic = flag("tube", "realistic");
-        let comp_model = text("dynamics", "compModel", "ssl");
-        let comp_light = match comp_model.as_str() {
-            "urei1176" => Light::Fet,
-            "la2a" => Light::Optical,
-            "fairchild670" | "gates-sta-level" | "altec436" | "rca-ba6a" => Light::Tube,
-            _ => Light::OpAmp,
-        };
-        let drive_light = if tube {
-            Light::Tube
-        } else if gain_model == "flat" {
-            Light::Plain
-        } else {
-            Light::OpAmp
-        };
-        let (mono, low_cut) = (ch.mono, flag("tube", "lowCut"));
-        div()
-            .w(px(w))
-            .h(px(ANALOG_SECTION_H))
-            .pt(px(2.))
-            .pb(px(3.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(1.))
-            .rounded(px(3.))
-            .bg(rgb(col::ANALOG_STRIP))
-            .child(desk::section_title(tr("INPUT"), w))
-            .child(self.knob_row(ch, GAIN, TRIM, cx))
-            .child(self.choice_button(id, "tube", "model", GAIN_MODELS, gain_model, drive_light, cx))
-            .child(
-                div()
-                    .id(SharedString::from(format!("sat-{}", id.number)))
-                    .debug_selector(move || format!("sat-{}", id.number))
-                    .child(desk::saturation_leds(sat, clip, tube, realistic))
-                    // a click on the lamp switches between the light and the realistic tube
-                    .when(tube, |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "tube", "realistic"], realistic, cx)),
-                        )
-                    }),
-            )
-            .child(
-                div()
-                    .w(px(w))
-                    .flex()
-                    .justify_around()
-                    .child(
-                        desk::desk_button(
-                            SharedString::from(format!("mono-{}", id.number)),
-                            tr("MONO"),
-                            mono,
-                            Light::Glow,
-                            23.0,
-                            11.0,
-                            7.0,
-                        )
-                        .debug_selector(move || format!("mono-{}", id.number))
-                        .on_mouse_down(MouseButton::Right, self.switch_menu(id, &["mono"], cx))
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["mono"], mono, cx))),
-                    )
-                    .child(
-                        desk::desk_button(
-                            SharedString::from(format!("lcut-{}", id.number)),
-                            tr("LCUT"),
-                            low_cut,
-                            Light::Amber,
-                            23.0,
-                            11.0,
-                            7.0,
-                        )
-                        .debug_selector(move || format!("lcut-{}", id.number))
-                        .on_mouse_down(MouseButton::Right, self.switch_menu(id, &["rack", "tube", "lowCut"], cx))
-                        .on_click(
-                            cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "tube", "lowCut"], low_cut, cx)),
-                        ),
-                    ),
-            )
-            .child(desk::section_title(tr("FILTER"), w))
-            .child(self.knob_row(ch, HPF, LPF, cx))
-            .child(self.knob_row(ch, BASS, BASS_FREQ, cx))
-            .child(desk::section_title(tr("DYN"), w))
-            .child(self.knob_row(ch, COMP, RATIO, cx))
-            .child(self.choice_button(id, "dynamics", "compModel", COMPRESSOR_MODELS, comp_model, comp_light, cx))
-            .child(self.knob_row(ch, ATK, REL, cx))
-            .child(self.knob_row(ch, GATE, RANGE, cx))
-            .child(self.choice_button(
-                id,
-                "dynamics",
-                "gateMode",
-                GATE_MODES,
-                text("dynamics", "gateMode", "std"),
-                Light::Plain,
-                cx,
-            ))
-            .child(desk::section_title(tr("EQ"), w))
-            .child(self.knob_row(ch, HI, HMF, cx))
-            .child(self.knob_row(ch, LMF, LO, cx))
     }
 
     /// The effects by name, in digital mode (EffectSlotList): the LED turns one on or off, a double click opens it
@@ -1375,6 +1265,8 @@ impl MixingPage {
                     sat: num(f, d::SAT).clamp(0.0, 1.0),
                     clip: now < until,
                     bus_gr: num(f, d::BUS_GR),
+                    comp_gr: num(f, d::COMP_GR),
+                    gate_gr: num(f, d::GATE_GR),
                     correlation: num(f, d::CORRELATION),
                     gonio,
                     loudness: [d::LUFS_M, d::LUFS_S, d::LUFS_I, d::TRUE_PEAK, d::LRA]
@@ -1396,8 +1288,6 @@ impl MixingPage {
     ) -> Div {
         let id = ch.id;
         let selected = self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).filter(|s| s.id != id);
-        let r = self.readings.get(&id).cloned().unwrap_or_default();
-        let (sat, clip) = (r.sat, r.clip);
         // the selected channel's routes to and from this one (MixerView::updateMixerChannel)
         let send_from_selected = selected.and_then(|s| s.sends.iter().find(|x| x.to == id));
         let receives = selected.is_some_and(|s| ch.output == Some(s.id) || ch.sends.iter().any(|x| x.to == s.id));
@@ -1461,9 +1351,6 @@ impl MixingPage {
         ).into_iter().flatten()));
         // the number (an effect return has none: the channels are numbered without them)
         d = d.child(div().h(px(13.)).children(number.filter(|_| !is_return).map(desk::lcd)));
-        if analog {
-            d = d.child(self.analog_section(ch, sat, clip, cx));
-        }
         // the sends to the effect returns (not on the returns themselves)
         let rows = self.send_rows as f32;
         d = d.child(
@@ -1701,6 +1588,21 @@ impl MixingPage {
             )
             .child(div().flex().gap(px(2.)).child(one("preLeft", l)).child(one("preRight", r)))
             .child(fader_label("PRE  L  R"))
+    }
+
+    /// A strip of the desk in the mode it is in: the 4000 G channel in analog
+    fn any_strip(
+        &self,
+        ch: &ChannelView,
+        number: Option<usize>,
+        chs: &[ChannelView],
+        analog: bool,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        match (analog, ch.kind) {
+            (true, ChannelKind::Master) | (false, _) => self.strip(ch, number, chs, analog, cx).into_any_element(),
+            (true, _) => self.ssl_strip(ch, number, chs, cx).into_any_element(),
+        }
     }
 
     fn strip(
@@ -2891,7 +2793,16 @@ impl Render for MixingPage {
         let fixed = 8.0 + upper + pan_h + NAME_H + 12.0 + 9.0 + 2.0 * 6.0;
         let fader_room = page_h - fixed;
         let min_h = fixed + 116.0;
-        self.fader_h = fader_room.max(116.0);
+        if analog {
+            // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
+            let inner_h = page_h - 4.0;
+            self.u = Self::ssl_scale(inner_h);
+            self.fader_h = (inner_h - ssl::FIXED_H * self.u).max(40.0 * self.u);
+            self.master_fader_h = (inner_h - 45.0 * self.u).max(80.0 * self.u);
+            self.update_needles(&chs, cx);
+        } else {
+            self.fader_h = fader_room.max(116.0);
+        }
         let hidden = self.hidden(&chs);
         let mut number = 0;
         let normal: Vec<(Option<usize>, &ChannelView)> = chs
@@ -2905,31 +2816,32 @@ impl Render for MixingPage {
             .collect();
         // the horizontal scroll, kept within the strips; only the strips in view are built
         let area_w = self.area.get().size.width.as_f32();
-        let total = (normal.len() + 1) as f32 * desk::STRIP_W;
+        let strip_w = self.strip_w(analog);
+        let total = (normal.len() + 1) as f32 * strip_w;
         if area_w > 0.0 {
             self.scroll = self.scroll.clamp(0.0, (total - area_w).max(0.0));
         } else {
             self.scroll = self.scroll.clamp(0.0, total);
         }
-        let first = (self.scroll / desk::STRIP_W).floor() as usize;
-        let fit = (area_w.max(viewport.width.as_f32()) / desk::STRIP_W).ceil() as usize + 1;
-        let offset = -(self.scroll - first as f32 * desk::STRIP_W);
+        let first = (self.scroll / strip_w).floor() as usize;
+        let fit = (area_w.max(viewport.width.as_f32()) / strip_w).ceil() as usize + 1;
+        let offset = -(self.scroll - first as f32 * strip_w);
         let strips: Vec<AnyElement> = normal
             .iter()
             .skip(first)
             .take(fit)
-            .map(|(n, c)| self.strip(c, *n, &chs, analog, cx).into_any_element())
+            .map(|(n, c)| self.any_strip(c, *n, &chs, analog, cx))
             .collect();
         let show_ghost = first + fit > normal.len();
         let returns: Vec<AnyElement> = chs
             .iter()
             .filter(|c| c.kind == ChannelKind::Return)
-            .map(|c| self.strip(c, None, &chs, analog, cx).into_any_element())
+            .map(|c| self.any_strip(c, None, &chs, analog, cx))
             .collect();
         let master: Vec<AnyElement> = chs
             .iter()
             .filter(|c| c.kind == ChannelKind::Master)
-            .map(|c| self.strip(c, None, &chs, analog, cx).into_any_element())
+            .map(|c| self.any_strip(c, None, &chs, analog, cx))
             .collect();
         let area = self.area.clone();
         let page = self.page.clone();
@@ -2939,7 +2851,7 @@ impl Render for MixingPage {
         let hint = self.hint.clone();
         let right = self.right_column(&chs, analog, cx);
         // below the legacy's minimum height (MixerView: the tallest strip) the page scrolls, it never squeezes
-        let content_h = page_h.max(min_h);
+        let content_h = if analog { page_h } else { page_h.max(min_h) };
         div().id("mixing-page").size_full().overflow_y_scroll().child(
             div()
                 .id("mixing")
@@ -2949,7 +2861,7 @@ impl Render for MixingPage {
                 .flex()
                 .flex_row()
                 .pt(px(4.))
-                .bg(desk::page_bg())
+                .bg(if analog { rgb(0x2a2c2a) } else { desk::page_bg() })
                 .child(canvas(move |b, _, _| page.set(b), |_, _, _, _| {}).absolute().size_full())
                 .key_context("Mixing")
                 .track_focus(&self.focus)
@@ -3017,6 +2929,7 @@ impl Render for MixingPage {
                                 .when(show_ghost, |d| {
                                     d.child(
                                         desk::ghost("ghost")
+                                            .when(analog, |g| g.w(px(strip_w)))
                                             .debug_selector(|| "ghost".into())
                                             .on_click(cx.listener(|p, _, _, cx| p.add_channel(cx))),
                                     )

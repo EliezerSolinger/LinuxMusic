@@ -21,7 +21,6 @@ pub mod col {
     pub const TEXT: u32 = 0xd1d8e4;
     pub const DIM: u32 = 0x8c96a3;
     pub const KNOB_LABEL: u32 = 0xaab2be;
-    pub const ANALOG_STRIP: u32 = 0x2f353c;
     pub const SECTION_LINE: u32 = 0x1a1d21;
     pub const PAN_BACKGROUND: u32 = 0x3b424a;
     pub const NAME_BACKGROUND: u32 = 0x2b3138;
@@ -36,12 +35,6 @@ pub mod col {
     // The knobs' caps, after their sections, as on Soundcraft and SSL desks
     pub const RED: u32 = 0xb02c2c;
     pub const GREY: u32 = 0x60666e;
-    pub const TEAL: u32 = 0x268c80;
-    pub const YELLOW: u32 = 0xd6aa28;
-    pub const ORANGE: u32 = 0xd27428;
-    pub const GREEN: u32 = 0x2e9654;
-    pub const BLUE: u32 = 0x3466ba;
-    pub const BROWN: u32 = 0x7a5230;
     pub const FX_SEND: u32 = 0x467096;
     pub const PAN: u32 = 0x969ca4;
     pub const BUS: u32 = 0x3c4046;
@@ -96,13 +89,9 @@ pub enum Light {
     Solo,
     /// phase, swap, low cut, link, the master's buttons (amber)
     Amber,
-    /// MONO (orange, glowing)
-    Glow,
     /// the gain stage's models and the compressors' families
     OpAmp,
     Tube,
-    Fet,
-    Optical,
     /// a choice that is never "on" (the gate's mode)
     Plain,
 }
@@ -112,10 +101,8 @@ fn light(l: Light) -> (gpui::Background, u32, u32) {
         Light::Mute => (lit(0xe2515b, 0x900122), 0x890120, 0xffffff),
         Light::Solo => (lit(0x5aa8d9, 0x16638c), 0x055f89, 0xffffff),
         Light::Amber => (lit(0xf2c25a, 0x9c6c08), 0x8a5a00, 0x14161a),
-        Light::Glow | Light::Tube => (lit(0xffb347, 0xb33c00), 0x7a2a00, 0x2a0e00),
+        Light::Tube => (lit(0xffb347, 0xb33c00), 0x7a2a00, 0x2a0e00),
         Light::OpAmp => (lit(0x6fb0f0, 0x1b4f88), 0x0b3a6b, 0xffffff),
-        Light::Fet => (lit(0x7ad89a, 0x1b6b3c), 0x0f4a22, 0xffffff),
-        Light::Optical => (lit(0xfff0b0, 0xb8962e), 0x7a5a10, 0x2a1e00),
         Light::Plain => (glass(), col::BUTTON_BORDER, col::TEXT),
     }
 }
