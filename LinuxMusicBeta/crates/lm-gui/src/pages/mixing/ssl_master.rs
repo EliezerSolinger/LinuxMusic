@@ -1,0 +1,330 @@
+//! The center section of the analog desk, fixed at the right: two big VUs, the series G bus compressor with its
+//! stepped switches and the gain reduction needle, the monitoring, the eight VCA masters and the master fader.
+
+use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, div, prelude::*, px};
+use lm_port::Value;
+
+use super::ssl::{MASTER_W, VCA_MASTERS, VCA_MUTES};
+use super::{B_ATK, B_REL, B_RATIO, Knob, MAKE, MixingPage, THR, Target};
+use crate::model::{self, ChannelView};
+use crate::pages::desk::{self, rgb};
+use crate::pages::ssl::{self, Cap, pal};
+use crate::ui::tr;
+use crate::view;
+
+const ATTACK_LABELS: &[&str] = &[".1", ".3", "1", "3", "10", "30"];
+const RELEASE_LABELS: &[&str] = &[".1", ".3", ".6", "1.2", "AUTO"];
+const RATIO_LABELS: &[&str] = &["2", "4", "10"];
+
+impl MixingPage {
+    /// A stepped rotary on a knob's key: the face shows the steps, the gestures are the knob's
+    fn s_steps(
+        &self,
+        ch: &ChannelView,
+        k: Knob,
+        labels: &'static [&'static str],
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let id = ch.id;
+        let u = self.u;
+        let t = Target::Knob(id, k);
+        let travel = self.travel_of(&t, cx);
+        let index = (travel * (labels.len() as f64 - 1.0)).round() as usize;
+        let face = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ssl::step_switch(Cap::Solid(pal::WHITE), labels, index, 20.0, u))
+            .child(ssl::legend(tr(title), 6.0, u).mt(px(-3.0 * u)));
+        self.bind_knob(face, id, t, k, travel, cx)
+    }
+
+    /// The master's analog section: its panel, with the strip's selection and menus
+    pub(super) fn ssl_master(&self, ch: &ChannelView, cx: &Context<Self>) -> Stateful<Div> {
+        let u = self.u;
+        let id = ch.id;
+        let core = self.core.read(cx);
+        let (l, r) = self.needles.get(&id).copied().unwrap_or((0.0, 0.0));
+        let reading = self.readings.get(&id).cloned().unwrap_or_default();
+        let prefs = core.port().preferences();
+        let mon = |k: &str| model::at(prefs, &["monitor", k]).and_then(Value::as_bool).unwrap_or(false);
+        let (dim, cut, mono, side) = (mon("dim"), mon("cut"), mon("mono"), mon("side"));
+        let comp_in = model::at(&ch.rack, &["dynamics", "on"]).and_then(Value::as_bool).unwrap_or(false);
+        let w = MASTER_W;
+        let left_w = 176.0;
+
+        let vu = |label: &'static str, pos: f32| {
+            div()
+                .relative()
+                .w(px(86.0 * u))
+                .h(px(64.0 * u))
+                .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 86.0 * u, 64.0 * u, u))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(0.))
+                        .top(px(38.0 * u))
+                        .w(px(86.0 * u))
+                        .flex()
+                        .justify_center()
+                        .text_size(px(8.0 * u))
+                        .text_color(rgb(0x282828))
+                        .child("VU"),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(4.0 * u))
+                        .top(px(50.0 * u))
+                        .text_size(px(7.0 * u))
+                        .text_color(rgb(0x282828))
+                        .child(label),
+                )
+        };
+        // the gain reduction: 0 at the right, 20 dB at the left, the needle resting at 0
+        let pos = |r: f32| 1.0 - (r.clamp(0.0, 20.0) / 20.0).sqrt();
+        let gr_ticks: Vec<f32> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 14.0, 20.0].iter().map(|d| pos(*d)).collect();
+        let gr = div()
+            .relative()
+            .w(px(104.0 * u))
+            .h(px(56.0 * u))
+            .child(ssl::vu_face(pos(self.gr_needle), 1.0, gr_ticks, 104.0 * u, 56.0 * u, u))
+            .child(
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(34.0 * u))
+                    .w(px(104.0 * u))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(6.5 * u))
+                    .text_color(rgb(0x282828))
+                    .child("GAIN REDUCTION dB"),
+            );
+        let in_btn = ssl::sbutton("master-comp-in", tr("IN"), comp_in, pal::LED_RED, 26.0, 18.0, u)
+            .debug_selector(|| "master-comp-in".into())
+            .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "dynamics", "on"], comp_in, cx)));
+        let comp = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ssl::section(tr("STEREO BUS COMPRESSOR"), left_w, u))
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(self.s_knob(ch, THR, Cap::Solid(pal::WHITE), "THRESHOLD", 22.0, true, true, cx))
+                    .child(self.s_knob(ch, MAKE, Cap::Solid(pal::WHITE), "MAKE-UP", 22.0, false, true, cx)),
+            )
+            .child(
+                div()
+                    .flex()
+                    .justify_center()
+                    .child(self.s_steps(ch, B_ATK, ATTACK_LABELS, "ATTACK", cx))
+                    .child(self.s_steps(ch, B_REL, RELEASE_LABELS, "RELEASE", cx)),
+            )
+            .child(div().flex().justify_center().child(self.s_steps(ch, B_RATIO, RATIO_LABELS, "RATIO", cx)))
+            .child(div().flex().items_center().gap(px(6.0 * u)).child(in_btn).child(gr));
+
+        let mbtn = |key: &'static str, text: &'static str, on: bool, led: u32| {
+            ssl::sbutton(SharedString::from(format!("master-{key}")), tr(text), on, led, 30.0, 18.0, u)
+                .debug_selector(move || format!("master-{key}"))
+        };
+        let monitor_t = self.travel_of(&Target::Monitor, cx);
+        let monitor = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ssl::section(tr("MONITOR"), left_w, u))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0 * u))
+                    .child(
+                        div()
+                            .id("monitor-level")
+                            .debug_selector(|| "monitor-level".into())
+                            .cursor_ns_resize()
+                            .child(ssl::knob_cell(Cap::Solid(pal::BLACK), tr("LEVEL"), monitor_t, 22.0, u, true, false))
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Middle,
+                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .w(px(66.0 * u))
+                            .gap(px(2.0 * u))
+                            .child(mbtn("dim", "DIM", dim, pal::LED_AMBER).on_click(
+                                cx.listener(move |p, _, _, cx| p.set_monitor(&["dim"], Value::bool(!dim), cx)),
+                            ))
+                            .child(mbtn("cut", "CUT", cut, pal::LED_RED).on_click(
+                                cx.listener(move |p, _, _, cx| p.set_monitor(&["cut"], Value::bool(!cut), cx)),
+                            ))
+                            .child(mbtn("mono", "MONO", mono, pal::LED_AMBER).on_click(cx.listener(
+                                move |p, _, _, cx| {
+                                    p.set_monitor(&["mono"], Value::bool(!mono), cx);
+                                    if !mono {
+                                        p.set_monitor(&["side"], Value::bool(false), cx);
+                                    }
+                                },
+                            )))
+                            .child(mbtn("side", "SIDE", side, pal::LED_AMBER).on_click(cx.listener(
+                                move |p, _, _, cx| {
+                                    p.set_monitor(&["side"], Value::bool(!side), cx);
+                                    if !side {
+                                        p.set_monitor(&["mono"], Value::bool(false), cx);
+                                    }
+                                },
+                            ))),
+                    ),
+            );
+        // the analyzers, on a dark inset as on any meter bridge
+        let analyzers = div()
+            .w(px(left_w * u))
+            .p(px(3.0 * u))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(2.0 * u))
+            .rounded(px(3.0 * u))
+            .bg(rgb(0x1a1c1f))
+            .child(desk::goniometer(reading.gonio.clone(), (left_w - 6.0) * u))
+            .child(desk::correlation(reading.correlation, (left_w - 6.0) * u))
+            .child(self.loudness_readout(&reading, (left_w - 6.0) * u, cx));
+        let left = div()
+            .w(px(left_w * u))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.0 * u))
+            .child(div().flex().gap(px(2.0 * u)).child(vu("L", l)).child(vu("R", r)))
+            .child(comp)
+            .child(monitor)
+            .child(analyzers);
+
+        // the eight VCA masters (a gain on the fader law each, and a mute) and the master fader
+        let fh = self.master_fader_h;
+        let node = core.port().find(id);
+        let vca = div().flex().gap(px(1.0 * u)).children((0..8).map(|i| {
+            let key = VCA_MASTERS[i];
+            let t = Target::Fader(id, key);
+            let travel = self.travel_of(&t, cx);
+            let grab = fh - 20.0 * u;
+            let muted = node.as_ref().and_then(|n| n.get(VCA_MUTES[i][0]).and_then(Value::as_bool)).unwrap_or(false);
+            let path = VCA_MUTES[i];
+            let (t1, t2, t3) = (t.clone(), t.clone(), t);
+            let f = div()
+                .id(SharedString::from(format!("vcam-{}", i + 1)))
+                .debug_selector(move || format!("vcam-{}", i + 1))
+                .h(px(fh))
+                .w(px(20.0 * u))
+                .cursor_ns_resize()
+                .child(ssl::fader(travel, fh, 20.0 * u, u, false))
+                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)))
+                .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)));
+            let mute = ssl::sbutton(
+                SharedString::from(format!("vcamute-{}", i + 1)),
+                "M",
+                muted,
+                pal::LED_RED,
+                18.0,
+                11.0,
+                u,
+            )
+            .debug_selector(move || format!("vcamute-{}", i + 1))
+            .on_mouse_down(MouseButton::Right, self.switch_menu(id, path, cx))
+            .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, muted, cx)));
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(ssl::legend(format!("{}", i + 1), 7.0, u))
+                .child(f)
+                .child(mute)
+        }));
+        let config = div()
+            .id("master-config")
+            .debug_selector(|| "master-config".into())
+            .px(px(4.0 * u))
+            .h(px(11.0 * u))
+            .flex()
+            .items_center()
+            .rounded(px(1.5 * u))
+            .border_1()
+            .border_color(rgb(pal::SHADOW))
+            .bg(rgb(0xe0e1dd))
+            .text_size(px(6.5 * u))
+            .text_color(rgb(pal::LEGEND))
+            .cursor_pointer()
+            .child(format!("\u{2699} {}", tr("CONFIG")))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |p, _, _, cx| {
+                p.select(id, false, cx);
+                p.config = if p.config == Some(id) { None } else { Some(id) };
+                cx.notify();
+            }));
+        let right = div()
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ssl::section(tr("VCA MASTERS"), 150.0, u))
+            .child(vca)
+            .child(div().h(px(2.0 * u)))
+            .child(config);
+        let master_fader = div()
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ssl::section(tr("MASTER"), 60.0, u))
+            .child(self.s_big_fader(ch, false, fh, cx));
+        div()
+            .id(SharedString::from(format!("strip-{}", id.number)))
+            .debug_selector(move || format!("strip-{}", id.number))
+            .flex_none()
+            .w(px(w * u))
+            .h_full()
+            .p(px(4.0 * u))
+            .flex()
+            .gap(px(4.0 * u))
+            .bg(ssl::panel_bg())
+            .border_l_2()
+            .border_color(rgb(pal::SHADOW))
+            .child(left)
+            .child(right)
+            .child(master_fader)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |p, _: &MouseDownEvent, w, cx| {
+                    w.focus(&p.focus, cx);
+                    p.select(id, false, cx)
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                    p.select(id, false, cx);
+                    p.menu = Some((super::Menu::Strip(id), ev.position));
+                    cx.notify();
+                }),
+            )
+    }
+}
+
+#[allow(dead_code)]
+fn _unused() {
+    let _ = view::gain_to_travel;
+}

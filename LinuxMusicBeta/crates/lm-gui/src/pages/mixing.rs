@@ -30,6 +30,7 @@ use lm_port::{EditOp, Label, NodeId, PathStep, ROOT, Ref, Value};
 
 mod ssl;
 mod ssl_config;
+mod ssl_master;
 mod ssl_models;
 
 use super::desk::{self, Light, Role, Slot, col, rgb};
@@ -1622,7 +1623,8 @@ impl MixingPage {
         cx: &Context<Self>,
     ) -> AnyElement {
         match (analog, ch.kind) {
-            (true, ChannelKind::Master) | (false, _) => self.strip(ch, number, chs, analog, cx).into_any_element(),
+            (true, ChannelKind::Master) => self.ssl_master(ch, cx).into_any_element(),
+            (false, _) => self.strip(ch, number, chs, analog, cx).into_any_element(),
             (true, _) => self.ssl_strip(ch, number, chs, cx).into_any_element(),
         }
     }
