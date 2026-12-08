@@ -98,7 +98,15 @@ Notas de quem já fez:
 - Em meia largura sobram uns 348 px úteis: marca + quatro knobs pequenos já é o limite.
 - Em 1U cabe uma linha de legenda sob o knob (uma segunda só com knob de 26 e muito cuidado).
 - Marcas já usadas (não repita): LOW END, DDL, WIDE, SOLARIS, KESTREL, NEXAR, HALDEN, VOSS, TAPLINE, AUREON,
-  TELEMARK, KORTEX.
+  TELEMARK, KORTEX, DUNMORE, CALDER, QUELLIN, VANTEL, PYRAL, CORVANE, ORVELL, CALDWYN, BRANT.
+- Um mostrador que lê **campo** (escolha, lista) em vez de parâmetro: `(cx.field)("chave")` dá o valor, e para
+  redesenhar quando o campo muda é preciso preencher `field_reads` da superfície (veja `reading()` em
+  `dualfilter.rs`). A bancada entrega campos vazios: o desenho precisa de um padrão para esse caso.
+- O quadro vivo de cada plugin tem o seu formato (leia o `fn display`): picos lineares, níveis em dBFS ou séries
+  longas com cabeçalho. O quadro inventado da bancada tem 12 valores de 0,2 a 0,6: uma tela que espera uma série
+  longa aparece vazia no `-work.png`, e isso é esperado.
+- `kit::vu` tem a escala de um VU: 0 VU fica a 71 % do curso; converta o seu nível para essa posição.
+- Todos os 24 efeitos da tabela abaixo já têm frontal.
 
 Mostradores (superfícies; canto superior esquerdo em x, y; a função recebe `cx.w`, `cx.h`):
 

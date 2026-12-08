@@ -7,6 +7,7 @@
 
 use crate::spec::PanelSpec;
 
+pub mod ampandir;
 pub mod amplifier;
 pub mod bassbooster;
 pub mod bitcrush;
@@ -15,18 +16,27 @@ pub mod crossovereq;
 pub mod delay;
 pub mod dispersion;
 pub mod dualfilter;
+pub mod dynamicsprocessor;
+pub mod eq;
 pub mod flanger;
 pub mod frequencyshifter;
 pub mod granularpitchshifter;
+pub mod lomm;
 pub mod multitapecho;
+pub mod oscilloscope;
 pub mod reverbsc;
+pub mod slewdistortion;
+pub mod spectrumanalyzer;
 pub mod stereoenhancer;
 pub mod stereomatrix;
+pub mod vectorscope;
+pub mod waveshaper;
 
 type SpecFn = fn() -> &'static PanelSpec;
 
 /// `plugin id → face`
 pub static FACES: &[(&str, SpecFn)] = &[
+    (ampandir::ID, || &ampandir::FACE),
     (amplifier::ID, || &amplifier::FACE),
     (bassbooster::ID, || &bassbooster::FACE),
     (bitcrush::ID, || &bitcrush::FACE),
@@ -35,13 +45,21 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (delay::ID, || &delay::FACE),
     (dispersion::ID, || &dispersion::FACE),
     (dualfilter::ID, || &dualfilter::FACE),
+    (dynamicsprocessor::ID, || &dynamicsprocessor::FACE),
+    (eq::ID, || &eq::FACE),
     (flanger::ID, || &flanger::FACE),
     (frequencyshifter::ID, || &frequencyshifter::FACE),
     (granularpitchshifter::ID, || &granularpitchshifter::FACE),
+    (lomm::ID, || &lomm::FACE),
     (multitapecho::ID, || &multitapecho::FACE),
+    (oscilloscope::ID, || &oscilloscope::FACE),
     (reverbsc::ID, || &reverbsc::FACE),
+    (slewdistortion::ID, || &slewdistortion::FACE),
+    (spectrumanalyzer::ID, || &spectrumanalyzer::FACE),
     (stereoenhancer::ID, || &stereoenhancer::FACE),
     (stereomatrix::ID, || &stereomatrix::FACE),
+    (vectorscope::ID, || &vectorscope::FACE),
+    (waveshaper::ID, || &waveshaper::FACE),
 ];
 
 pub fn face(plugin: &str) -> Option<&'static PanelSpec> {
