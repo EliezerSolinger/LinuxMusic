@@ -2322,17 +2322,17 @@ impl MixingPage {
                                 .on_click(cx.listener(move |p, _, w, cx| p.open_controls(iid, &plugin, w, cx))),
                         )
                     });
-                div()
+                // a unit of the rack: between the ears, touching the next one
+                let unit = div()
                     .id(SharedString::from(format!("rack-{}", iid.number)))
                     .debug_selector(move || format!("rack-{}", iid.number))
-                    .mx(px(6.))
-                    .mb(px(4.))
-                    .rounded(px(3.))
                     .bg(c(THEME.bg3))
                     .border_1()
                     .border_color(c(THEME.line))
                     .child(row)
-                    .children(panel)
+                    .children(panel);
+                crate::screens::effect::rack_row(10.0, unit)
+                    .mx(px(2.))
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |p, ev: &MouseDownEvent, _, cx| {

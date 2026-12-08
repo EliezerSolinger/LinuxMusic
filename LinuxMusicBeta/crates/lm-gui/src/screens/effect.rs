@@ -46,40 +46,61 @@ const CARD_H: f32 = 62.0;
 /// The rack's ears, at each side of every unit and card
 const EAR_W: f32 = 18.0;
 
-/// An ear of the rack: the rail's strip with its screws, as high as what it holds
-fn ear(h: f32) -> gpui::Div {
-    let screw = || {
+/// An ear of the rack: the rail's strip with a screw at each end, as high as the row it is in (the rows touch, so
+/// the ears of a rack make its two rails)
+pub(crate) fn rack_ear(w: f32) -> gpui::Div {
+    let d = (w - 6.0).clamp(4.0, 8.0);
+    let screw = move || {
         div()
-            .size(px(8.))
-            .rounded(px(4.))
+            .size(px(d))
+            .flex_none()
+            .rounded(px(d / 2.0))
             .bg(gpui::rgb(0x8a8c90))
             .border_1()
             .border_color(gpui::rgb(0x2a2b2d))
             .flex()
             .items_center()
             .justify_center()
-            .child(div().w(px(5.)).h(px(1.)).bg(gpui::rgb(0x3a3b3e)))
+            .child(div().w(px(d - 3.0)).h(px(1.)).bg(gpui::rgb(0x3a3b3e)))
     };
     div()
-        .w(px(EAR_W))
-        .h(px(h))
+        .w(px(w))
         .flex_none()
         .flex()
         .flex_col()
         .items_center()
         .justify_between()
-        .py(px(if h >= 40.0 { 6.0 } else { (h - 8.0).max(0.0) / 2.0 }))
-        .bg(gpui::rgb(0x202124))
+        .py(px(4.))
+        .bg(gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(gpui::rgb(0x2b2c30), 0.0),
+            gpui::linear_color_stop(gpui::rgb(0x1b1c1f), 1.0),
+        ))
         .border_l_1()
         .border_r_1()
-        .border_color(gpui::rgb(0x101112))
+        .border_color(gpui::rgb(0x0e0f10))
         .child(screw())
-        .children((h >= 40.0).then(screw))
+        .child(screw())
+}
+
+/// A side of the rack's cabinet: wood, as high as the rack
+pub(crate) fn rack_cheek() -> gpui::Div {
+    div()
+        .w(px(9.))
+        .flex_none()
+        .bg(gpui::linear_gradient(
+            90.0,
+            gpui::linear_color_stop(gpui::rgb(0x6b4526), 0.0),
+            gpui::linear_color_stop(gpui::rgb(0x3d2613), 1.0),
+        ))
+        .border_l_1()
+        .border_r_1()
+        .border_color(gpui::rgb(0x21140a))
 }
 
 /// A row of the rack: what it holds between its two ears
-fn rack_row(h: f32, content: impl IntoElement) -> gpui::Div {
-    div().flex().flex_none().child(ear(h)).child(div().flex_1().min_w(px(0.)).child(content)).child(ear(h))
+pub(crate) fn rack_row(ear_w: f32, content: impl IntoElement) -> gpui::Div {
+    div().flex().flex_none().child(rack_ear(ear_w)).child(div().flex_1().min_w(px(0.)).child(content)).child(rack_ear(ear_w))
 }
 
 #[derive(Clone, Debug)]
@@ -569,7 +590,7 @@ impl EffectWindow {
             if let Some((w, _)) = lm_gui_plugins::panel_size(&plugin) {
                 let workspace = self.scx.workspace.clone();
                 cx.defer(move |cx| {
-                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 2.0 * EAR_W + 30.0, cx));
+                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 2.0 * EAR_W + 60.0, cx));
                 });
             }
             self.panels.insert(id, (plugin, entity.into(), sub));
@@ -838,18 +859,17 @@ impl Render for EffectWindow {
                     );
                 }
                 rows.push(
-                    rack_row(h, div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces))
-                        .w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W))
-                        .into_any_element(),
+                    rack_row(EAR_W, div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces)).into_any_element(),
                 );
                 k += 1;
                 continue;
             }
-            let card = rack_row(CARD_H, self.card(k, x, &plugins, analog, cx));
-            rows.push(if has_units { card.w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W)) } else { card }.into_any_element());
+            rows.push(rack_row(EAR_W, self.card(k, x, &plugins, analog, cx)).into_any_element());
             if self.open.contains(&x.id) {
+                // its controls, pulled out under it, between the same rails
                 let ctl = self.controls(x, &plugins, cx);
-                rows.push(div().flex().flex_col().gap(px(6.)).pl(px(EAR_W + 8.0)).children(ctl).into_any_element());
+                let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
+                rows.push(rack_row(EAR_W, drawer).into_any_element());
             }
             k += 1;
         }
@@ -937,11 +957,30 @@ impl Render for EffectWindow {
                     .flex_1()
                     .overflow_scroll()
                     .p(px(6.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .bg(gpui::rgb(0x121314))
-                    .children(rows),
+                    .bg(gpui::rgb(0x0c0c0d))
+                    // the cabinet: its two wooden sides, the units stacked between the rails, an empty space under
+                    // them
+                    .child(
+                        div()
+                            .flex()
+                            .min_h_full()
+                            .when(has_units, |d| d.w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W + 18.0)).flex_none())
+                            .child(rack_cheek())
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .flex()
+                                    .flex_col()
+                                    .bg(gpui::rgb(0x121314))
+                                    .children(rows)
+                                    .child(
+                                        rack_row(EAR_W, div().h(px(lm_gui_plugins::RACK_U)).bg(gpui::rgb(0x08080a)))
+                                            .flex_1(),
+                                    ),
+                            )
+                            .child(rack_cheek()),
+                    ),
             )
             .child(
                 div().p(px(6.)).border_t_1().border_color(c(THEME.line)).child(
