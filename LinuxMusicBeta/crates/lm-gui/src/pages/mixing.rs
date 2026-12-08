@@ -514,6 +514,16 @@ impl MixingPage {
         self.apply("Toggle", vec![EditOp::set(id, path, Value::bool(!now))], cx);
     }
 
+    /// The analog desk's channel as a stereo one or a mono one (I-23.13). The older `mono` switch goes off with
+    /// it: it would keep a channel marked stereo mono
+    pub(super) fn set_stereo(&mut self, id: NodeId, stereo: bool, cx: &mut Context<Self>) {
+        let mut ops = vec![EditOp::set(id, &["stereo"], Value::bool(stereo))];
+        if stereo {
+            ops.push(EditOp::set(id, &["mono"], Value::bool(false)));
+        }
+        self.apply("Stereo channel", ops, cx);
+    }
+
     fn set_choice(&mut self, id: NodeId, sec: &str, key: &str, v: &str, cx: &mut Context<Self>) {
         self.apply("Choice", vec![EditOp::set(id, &["rack", sec, key], Value::text(v))], cx);
     }
@@ -2184,10 +2194,16 @@ impl MixingPage {
             .gap(px(8.))
             .when(!master, |d| {
                 let travel = self.travel_of(&Target::Knob(id, PAN), cx);
-                d.child(
+                // the analog desk's channel is mono or stereo (its module changes with it); the digital desk's
+                // channel is stereo, with a switch that sums it
+                let stereo = ch.stereo;
+                d.child(if analog {
+                    led_box("settings-stereo", "Stereo", stereo)
+                        .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx)))
+                } else {
                     led_box("settings-mono", "Mono", mono)
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["mono"], mono, cx))),
-                )
+                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["mono"], mono, cx)))
+                })
                 .child(
                     div()
                         .id("settings-pan")

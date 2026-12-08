@@ -220,8 +220,15 @@ impl MixingPage {
                                 .flex_wrap()
                                 .gap(px(3.0))
                                 .w(px(120.0))
-                                .child(self.led_toggle(id, "stereo", "Stereo", &["stereo"], ch.stereo, cx))
-                                .child(self.led_toggle(id, "mono", "Mono", &["mono"], ch.mono, cx))
+                                .child({
+                                    let stereo = ch.stereo;
+                                    self.chip(
+                                        "cfg-stereo".to_string(),
+                                        format!("{} {}", if stereo { "\u{25cf}" } else { "\u{25cb}" }, tr("Stereo")),
+                                        stereo,
+                                    )
+                                    .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx)))
+                                })
                                 .child(self.led_toggle(id, "swap", "Swap sides", &["swap"], ch.swap, cx))
                                 .child(self.led_toggle(id, "tol", "Tolerance", &["rack", "tolerance", "on"], tol, cx)),
                         ),

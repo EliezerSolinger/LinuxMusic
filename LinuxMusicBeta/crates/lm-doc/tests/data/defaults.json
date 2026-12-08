@@ -211,7 +211,7 @@
           },
           "tube": {
             "drive": 0.25,
-            "model": "4558",
+            "model": "5534",
             "on": true,
             "realistic": false
           }
@@ -219,7 +219,7 @@
         "volume": 1.0
       }
     },
-    "version": 2
+    "version": 3
   },
   "mixer.channel": {
     "defaults": {
@@ -282,7 +282,7 @@
         },
         "tube": {
           "drive": 0.25,
-          "model": "4558",
+          "model": "5534",
           "on": true,
           "realistic": false
         }
@@ -291,7 +291,7 @@
       "solo": false,
       "volume": 1.0
     },
-    "version": 4
+    "version": 5
   },
   "mixer.device_output": {
     "defaults": {
@@ -337,14 +337,14 @@
         },
         "tube": {
           "drive": 0.25,
-          "model": "4558",
+          "model": "5534",
           "on": true,
           "realistic": false
         }
       },
       "volume": 1.0
     },
-    "version": 3
+    "version": 4
   },
   "modulator": {
     "defaults": {
@@ -466,7 +466,7 @@
             },
             "tube": {
               "drive": 0.25,
-              "model": "4558",
+              "model": "5534",
               "on": true,
               "realistic": false
             }
@@ -512,7 +512,7 @@
         }
       }
     },
-    "version": 5
+    "version": 6
   },
   "project.settings": {
     "defaults": {
@@ -575,12 +575,12 @@
       },
       "tube": {
         "drive": 0.25,
-        "model": "4558",
+        "model": "5534",
         "on": true,
         "realistic": false
       }
     },
-    "version": 2
+    "version": 3
   },
   "rack.bus_compressor": {
     "defaults": {
@@ -666,12 +666,12 @@
       },
       "tube": {
         "drive": 0.25,
-        "model": "4558",
+        "model": "5534",
         "on": true,
         "realistic": false
       }
     },
-    "version": 2
+    "version": 3
   },
   "rack.stereo": {
     "defaults": {
@@ -697,11 +697,11 @@
   "rack.tube": {
     "defaults": {
       "drive": 0.25,
-      "model": "4558",
+      "model": "5534",
       "on": true,
       "realistic": false
     },
-    "version": 3
+    "version": 4
   },
   "region": {
     "defaults": {

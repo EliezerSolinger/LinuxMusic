@@ -244,7 +244,7 @@ fn ints(key: &'static str, min: i64, max: i64, default: &[i64]) -> FieldSpec {
 pub fn project_schemas() -> Vec<NodeSchema> {
     use types as ty;
     vec![
-        NodeSchema::new(PROJECT, 5)
+        NodeSchema::new(PROJECT, 6)
             .field(object("meta", ty::META))
             .field(object("project", ty::SETTINGS))
             .field(object("transport", ty::TRANSPORT))
@@ -267,7 +267,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
             .upgrade(3, project_v3)
-            .upgrade(4, unchanged),
+            .upgrade(4, unchanged)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(5, unchanged),
         // A modulator (decisoes-autonomas, 26/11, item 1): lives with the owner of the parameters it moves. Its `params`
         // are automatable and MIDI-mappable like a plugin's (those `modulator_keys(kind)` names have slots). `input` is
         // what a peak follower measures (a track's or a channel's output); an envelope starts with the notes of its
@@ -602,7 +604,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("port", FieldKind::Text).optional())
             .field(FieldSpec::real("amount", 0.0, 4.0, 1.0))
             .field(FieldSpec::bool("pre", false)),
-        NodeSchema::new(ty::MIXER, 2)
+        NodeSchema::new(ty::MIXER, 3)
             // Absent: "analog"
             .field(FieldSpec::new("mode", FieldKind::Choice(DESK_MODES)).optional())
             // The sound of the analog desk's VCAs (the faders' and the VCA compressors' gain cells, I-23.12).
@@ -613,8 +615,10 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("noise", FieldKind::Bool).optional())
             .field(object("master", ty::MASTER))
             .field(list_of("channels", ty::CHANNEL))
-            .upgrade(1, mixer_v1),
-        NodeSchema::new(ty::MASTER, 3)
+            .upgrade(1, mixer_v1)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(2, unchanged),
+        NodeSchema::new(ty::MASTER, 4)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", "Master"))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -651,14 +655,16 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(vca_mute(7))
             .field(vca_mute(8))
             .upgrade(1, unchanged)
-            .upgrade(2, unchanged),
+            .upgrade(2, unchanged)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(3, unchanged),
         NodeSchema::new(ty::DEVICE_OUTPUT, 1).field(FieldSpec::text("device", "out")).field(ints(
             "channels",
             1,
             256,
             &[1, 2],
         )),
-        NodeSchema::new(ty::CHANNEL, 4)
+        NodeSchema::new(ty::CHANNEL, 5)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", ""))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -721,28 +727,36 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("imageFilter", FieldKind::Bool).optional())
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
-            .upgrade(3, channel_v3),
+            .upgrade(3, channel_v3)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(4, unchanged),
         // The rack of a channel: fixed sections, no ids; parameters addressed as "rack.tube.drive" (M5). Version 2:
         // the filters are a section of their own, the EQ is the 4000 G's (I-23)
-        NodeSchema::new(ty::RACK, 2)
+        NodeSchema::new(ty::RACK, 3)
             .field(object("tube", ty::TUBE))
             .field(object("filters", ty::FILTERS))
             .field(object("eq", ty::EQ))
             .field(object("dynamics", ty::DYNAMICS))
             .field(object("transformer", ty::TRANSFORMER))
             .field(object("tolerance", ty::TOLERANCE))
-            .upgrade(1, rack_v1),
-        NodeSchema::new(ty::RACK_MASTER, 2)
+            .upgrade(1, rack_v1)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(2, unchanged),
+        NodeSchema::new(ty::RACK_MASTER, 3)
             .field(object("tube", ty::TUBE))
             .field(object("stereo", ty::STEREO))
             .field(object("dynamics", ty::BUS_COMPRESSOR))
             .field(object("transformer", ty::TRANSFORMER))
-            .upgrade(1, unchanged),
+            .upgrade(1, unchanged)
+            // (the gain stage's default model changed below it: rack.tube version 4)
+            .upgrade(2, unchanged),
         // The gain stage: the GAIN pot (`drive`, unity at 0.25) into an op-amp or a tube. Version 2: no LCUT (it is the
-        // filters' HPF now). Version 3: no "5532" model (it never sounded apart from the "5534", which it becomes)
-        NodeSchema::new(ty::TUBE, 3)
+        // filters' HPF now). Version 3: no "5532" model (it never sounded apart from the "5534", which it becomes).
+        // Version 4: a new stage starts on the "5534", the 4000's own op-amp (it was the "4558"); the stages there
+        // keep theirs
+        NodeSchema::new(ty::TUBE, 4)
             .field(FieldSpec::bool("on", true))
-            .field(FieldSpec::choice("model", GAIN_MODELS, "4558"))
+            .field(FieldSpec::choice("model", GAIN_MODELS, "5534"))
             .field(FieldSpec::real("drive", 0.0, 1.0, 0.25))
             .field(FieldSpec::bool("realistic", false))
             .upgrade(1, |n| Ok(n.without("lowCut")))
@@ -752,7 +766,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
                 } else {
                     n
                 })
-            }),
+            })
+            // (a stage saved without its model was on the default of its time)
+            .upgrade(3, |n| Ok(if n.get("model").is_none() { n.with("model", Value::text("4558")) } else { n })),
         // The filters (4000 G: HPF 18 dB/oct, LPF 12 dB/oct), the mono bass and SPLIT. `split` puts the filters
         // before the dynamics
         NodeSchema::new(ty::FILTERS, 1)

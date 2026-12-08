@@ -388,7 +388,8 @@ pub fn channels(root: &Value) -> Vec<ChannelView> {
                     .collect(),
                 rack: c.get("rack").cloned().unwrap_or_default(),
                 mono: flag(c, "mono"),
-                stereo: flag(c, "stereo"),
+                // (the older `mono` switch on makes the analog desk's channel mono too: one meaning, one layout)
+                stereo: flag(c, "stereo") && !flag(c, "mono"),
                 phase_invert: flag(c, "phaseInvert"),
                 swap: flag(c, "swap"),
                 color: color_of(c),

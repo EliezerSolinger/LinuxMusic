@@ -1246,7 +1246,9 @@ impl CompilerCore {
         let desk: Vec<ChannelView<'_>> = items(&mixer, "channels")
             .filter_map(|c| {
                 // The analog desk's channels are mono, as the 4000's, unless marked `stereo` (I-23.13)
-                let width = if analog && !flag(c, "stereo", false) { 1 } else { channels(c, 2) };
+                // (the older `mono` switch, which summed a stereo channel, means the same here)
+                let mono = !flag(c, "stereo", false) || flag(c, "mono", false);
+                let width = if analog && mono { 1 } else { channels(c, 2) };
                 Some(ChannelView { id: id_of(c)?, value: c, master: false, width })
             })
             .collect();
