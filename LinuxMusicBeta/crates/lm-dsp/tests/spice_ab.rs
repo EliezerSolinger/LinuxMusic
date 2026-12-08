@@ -28,7 +28,17 @@ struct Case {
     from: usize,
     /// The worst difference allowed, dB under the probe's peak
     tolerance_db: f64,
+    /// ngspice's tolerances: the tightest it converges with (a big circuit's hundreds of volts and microfarads do not
+    /// leave the room in double precision that a small one's do)
+    options: &'static str,
 }
+
+const TIGHT: &str = "reltol=1e-7 abstol=1e-14 vntol=1e-10 chgtol=1e-18 trtol=1";
+const BIG: &str = "reltol=3e-5 abstol=1e-12 vntol=1e-9";
+/// Where both simulators meet on a big circuit, from 8 times its rate up: ngspice's looser tolerance, and the slow
+/// modes (a supply's 0.7 s, an output transformer's 4 Hz resonance) that a fine step puts next to 1 in the state
+/// matrix's eigenvalues
+const BIG_FLOOR: f64 = -75.0;
 
 const CASES: &[Case] = &[
     Case {
@@ -41,6 +51,7 @@ const CASES: &[Case] = &[
         samples: 4800,
         from: 0,
         tolerance_db: -80.0,
+        options: TIGHT,
     },
     Case {
         name: "triode-clipping",
@@ -52,6 +63,7 @@ const CASES: &[Case] = &[
         samples: 4800,
         from: 0,
         tolerance_db: -80.0,
+        options: TIGHT,
     },
     Case {
         name: "core-saturating",
@@ -63,6 +75,7 @@ const CASES: &[Case] = &[
         samples: 9600,
         from: 0,
         tolerance_db: -80.0,
+        options: TIGHT,
     },
     Case {
         name: "diode-clipper",
@@ -74,6 +87,7 @@ const CASES: &[Case] = &[
         samples: 3840,
         from: 0,
         tolerance_db: -80.0,
+        options: TIGHT,
     },
     Case {
         name: "pentode",
@@ -85,6 +99,58 @@ const CASES: &[Case] = &[
         samples: 4800,
         from: 0,
         tolerance_db: -80.0,
+        options: TIGHT,
+    },
+    // The LA-2A's audio path, its cell dark, at its GAIN pot's middle: +10 dBm out, its nominal level
+    Case {
+        name: "la2a-audio",
+        netlist: "la2a.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.045,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+    },
+    Case {
+        name: "la2a-audio-lows",
+        netlist: "la2a.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.045,
+        frequency: 40.0,
+        samples: 9600,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+    },
+    // At its maximum output, +16 dBm, where its distortion rises (0.75 % in the manual)
+    Case {
+        name: "la2a-audio-hot",
+        netlist: "la2a.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.09,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+    },
+    // Its sidechain driving the panel hard
+    Case {
+        name: "la2a-sidechain",
+        netlist: "la2a-sidechain.cir",
+        probe: "el",
+        rate: 48000.0,
+        amplitude: 0.3,
+        frequency: 1000.0,
+        samples: 2400,
+        from: 0,
+        tolerance_db: -80.0,
+        options: BIG,
     },
 ];
 
@@ -131,10 +197,10 @@ fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
     let (a, b) = probe_nodes(netlist, case.probe);
     let vector = if b == "0" { format!("v({a})") } else { format!("v({a},{b})") };
     let deck = format!(
-        "* {name}\n.include {library}\n{body}.options method=trap reltol=1e-7 abstol=1e-14 vntol=1e-10 chgtol=1e-18 \
-         trtol=1\n.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
+        "* {name}\n.include {library}\n{body}.options method=trap {options}\n.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
          wrdata {data} {vector}\nquit\n.endc\n.end\n",
         name = case.name,
+        options = case.options,
         step = period / OVERSAMPLING as f64,
         library = library.display(),
         body = with_sine(netlist, case.amplitude, case.frequency),

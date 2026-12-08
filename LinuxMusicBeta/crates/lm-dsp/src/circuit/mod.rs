@@ -13,6 +13,7 @@
 //! ngspice starts a transient analysis.
 
 pub mod devices;
+mod fast;
 pub mod netlist;
 
 pub use netlist::{Element, Netlist, ParseError};
@@ -28,7 +29,8 @@ const GMIN: f64 = 1e-12;
 const SHORT: f64 = 1e3;
 /// Newton's method's limits
 const MAX_ITERATIONS: usize = 60;
-const TOLERANCE: f64 = 1e-10;
+/// Of the ports' last step, relative: the currents follow it to first order, so they are within its square
+const TOLERANCE: f64 = 1e-5;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -138,6 +140,13 @@ pub struct Circuit {
     conductances: Vec<f64>,
     flux: Vec<f64>,
     last_voltage: Vec<f64>,
+    /// The ports one sample before, for the next sample's first guess
+    previous_ports: Vec<f64>,
+    /// The states and the devices' currents at the DC operating point: z holds their deviations from these, so that
+    /// a big capacitor's history current at a fine step (2C/T times hundreds of volts) never meets the milliamperes
+    /// that flow through it in the same sum (the reduced matrices' constant column carries them, summed once)
+    state_reference: Vec<f64>,
+    current_reference: Vec<f64>,
     dirty: bool,
     /// Iterations of the last sample, for tests and statistics
     pub iterations: usize,
@@ -293,6 +302,9 @@ impl Circuit {
             conductances: Vec::new(),
             flux: Vec::new(),
             last_voltage: Vec::new(),
+            previous_ports: Vec::new(),
+            state_reference: Vec::new(),
+            current_reference: Vec::new(),
             dirty: false,
             iterations: 0,
             a: Vec::new(),
@@ -443,6 +455,9 @@ impl Circuit {
         c.probe_matrix = vec![0.0; c.probes.len() * c.columns];
         c.z = vec![0.0; c.columns];
         c.ports = vec![0.0; mv];
+        c.previous_ports = vec![0.0; mv];
+        c.state_reference = vec![0.0; c.states];
+        c.current_reference = vec![0.0; mi];
         c.flux = vec![0.0; c.devices.len()];
         c.last_voltage = vec![0.0; c.devices.len()];
         c.a = vec![0.0; n * n];
@@ -658,8 +673,32 @@ impl Circuit {
                 }
                 state += q;
             }
+            self.fold_references();
         }
         Ok(())
+    }
+
+    /// Moves the reduced matrices to work on deviations from the operating point: each row's constant takes what the
+    /// reference states and currents give it (and a next state's row its own reference away)
+    fn fold_references(&mut self) {
+        let columns = self.columns;
+        let constant = self.states + self.inputs;
+        let tail = constant + 1;
+        let (h, i) = (&self.state_reference, &self.current_reference);
+        let fold = |row: &mut [f64]| {
+            let offset = fast::dot(&row[..h.len()], h) + fast::dot(&row[tail..], i);
+            row[constant] += offset;
+        };
+        for row in self.port_matrix.chunks_exact_mut(columns) {
+            fold(row);
+        }
+        for row in self.probe_matrix.chunks_exact_mut(columns) {
+            fold(row);
+        }
+        for (r, row) in self.state_matrix.chunks_exact_mut(columns).enumerate() {
+            fold(row);
+            row[constant] -= h[r];
+        }
     }
 
     /// Finds the DC operating point and sets the states from it
@@ -696,9 +735,16 @@ impl Circuit {
                 h.push(SHORT * (node(&voltages, p) - node(&voltages, q)));
             }
         }
+        let tail = constant + 1;
+        self.state_reference.copy_from_slice(&h);
+        let currents = self.z[tail..].to_vec();
+        self.current_reference.copy_from_slice(&currents);
         self.assemble(false);
         self.reduce(false)?;
-        self.z[..self.states].copy_from_slice(&h);
+        // At the operating point every deviation is 0
+        self.z[..self.states].iter_mut().for_each(|v| *v = 0.0);
+        self.z[tail..].iter_mut().for_each(|v| *v = 0.0);
+        self.previous_ports.copy_from_slice(&self.ports);
         Ok(())
     }
 
@@ -727,7 +773,7 @@ impl Circuit {
                     }
                 }
                 Kind::Diode(saturation, vt) => {
-                    let e = crate::math::exp((p[0] / vt).min(80.0));
+                    let e = fast::exp((p[0] / vt).min(80.0));
                     i[0] = saturation * (e - 1.0);
                     j[0] = saturation * e / vt;
                 }
@@ -749,6 +795,11 @@ impl Circuit {
                 }
             }
         }
+        if !dc {
+            for (i, reference) in self.z[tail..].iter_mut().zip(&self.current_reference) {
+                *i -= reference;
+            }
+        }
     }
 
     /// Newton's method on the ports, from their last values: p = linear + K i(p)
@@ -758,7 +809,7 @@ impl Circuit {
         let tail = self.states + self.inputs + 1;
         for port in 0..mv {
             let row = &self.port_matrix[port * columns..port * columns + tail];
-            self.linear[port] = row.iter().zip(&self.z[..tail]).map(|(a, b)| a * b).sum();
+            self.linear[port] = fast::dot(row, &self.z[..tail]);
         }
         if mv == 0 {
             self.iterations = 0;
@@ -769,7 +820,7 @@ impl Circuit {
             // Residual and Jacobian: F = p - linear - K i, J = I - K di/dp
             for port in 0..mv {
                 let k = &self.port_matrix[port * columns + tail..port * columns + columns];
-                let ki: f64 = k.iter().zip(&self.z[tail..]).map(|(a, b)| a * b).sum();
+                let ki = fast::dot(k, &self.z[tail..]);
                 self.residual[port] = -(self.ports[port] - self.linear[port] - ki);
                 let row = &mut self.jacobian[port * mv..port * mv + mv];
                 row.iter_mut().for_each(|v| *v = 0.0);
@@ -803,7 +854,19 @@ impl Circuit {
                 return false;
             }
             if largest < TOLERANCE {
-                self.evaluate(dc);
+                // The currents were evaluated before this last step: they follow it to first order, from their
+                // derivatives, which leaves an error of the order of the step squared
+                for device in &self.devices {
+                    let ports = device.ports();
+                    for o in 0..ports {
+                        let mut di = 0.0;
+                        for c in 0..ports {
+                            di += self.device_jacobian[(device.out + o) * 3 + c]
+                                * self.residual[device.port + c].clamp(-device.step, device.step);
+                        }
+                        self.z[tail + device.out + o] += di;
+                    }
+                }
                 self.iterations = iteration + 1;
                 return true;
             }
@@ -824,6 +887,12 @@ impl Circuit {
         let states = self.states;
         self.z[states..states + self.inputs].copy_from_slice(&inputs[..self.inputs]);
         self.z[states + self.inputs] = 1.0;
+        // The first guess: the ports' last two values, extrapolated
+        for (port, previous) in self.ports.iter_mut().zip(self.previous_ports.iter_mut()) {
+            let last = *port;
+            *port = 2.0 * last - *previous;
+            *previous = last;
+        }
         if !self.newton(false) {
             // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
             for p in 0..self.ports.len() {
@@ -837,11 +906,11 @@ impl Circuit {
         let columns = self.columns;
         for (probe, out) in probes.iter_mut().enumerate().take(self.probes.len()) {
             let row = &self.probe_matrix[probe * columns..probe * columns + columns];
-            *out = row.iter().zip(&self.z).map(|(a, b)| a * b).sum();
+            *out = fast::dot(row, &self.z);
         }
         for s in 0..states {
             let row = &self.state_matrix[s * columns..s * columns + columns];
-            self.next[s] = row.iter().zip(&self.z).map(|(a, b)| a * b).sum();
+            self.next[s] = fast::dot(row, &self.z);
         }
         self.z[..states].copy_from_slice(&self.next[..states]);
         let half = self.period / 2.0;

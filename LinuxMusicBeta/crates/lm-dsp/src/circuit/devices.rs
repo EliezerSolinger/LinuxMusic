@@ -1,7 +1,8 @@
 //! The nonlinear parts of [`super::Circuit`] and their library, with the same equations written for ngspice in
 //! [`spice_library`].
 
-use crate::math::{atan, exp, log1p, pow};
+use super::fast::{logistic, pow, softplus};
+use crate::math::atan;
 use crate::tube::{Current, Triode};
 
 /// A pentode, after Norman Koren ("Improved VT models for SPICE simulations", 1996): the plate current
@@ -29,13 +30,6 @@ pub struct PentodeCurrents {
     pub plate: f64,
     /// d(grid, screen, plate) / d(vg1k, vg2k, vpk)
     pub jacobian: [[f64; 3]; 3],
-}
-
-fn softplus(x: f64) -> f64 {
-    if x > 30.0 { x } else { log1p(exp(x)) }
-}
-fn logistic(x: f64) -> f64 {
-    1.0 / (1.0 + exp(-x))
 }
 
 impl Pentode {
@@ -159,8 +153,36 @@ pub const PENTODES: &[(&str, Pentode)] = &[
 /// A triode's plate to cathode capacitance (F): the netlists' tubes share it
 pub const TRIODE_PLATE_TO_CATHODE: f64 = 0.46e-12;
 
+/// The triode's grid and plate currents and their derivatives: [`Triode::grid_current`] and
+/// [`Triode::plate_current`], with the solver's fast exp and ln
+#[inline]
 pub(super) fn triode_currents(t: &Triode, vgk: f64, vpk: f64) -> (Current, Current) {
-    (t.grid_current(vgk), t.plate_current(vgk, vpk))
+    // Dempwolf and Zölzer's grid current (crate::tube's constants)
+    let x = 13.9 * vgk;
+    let soft = softplus(x) / 13.9;
+    let grid = if soft <= 1e-300 {
+        Current::default()
+    } else {
+        let power = pow(soft, 0.354);
+        Current { value: 6.06e-4 * power * soft, by_grid: 6.06e-4 * 1.354 * power * logistic(x), by_plate: 0.0 }
+    };
+    if vpk <= 0.0 {
+        return (grid, Current::default());
+    }
+    let root = (t.kvb + vpk * vpk).sqrt();
+    let x = t.kp * (1.0 / t.mu + vgk / root);
+    let soft = softplus(x);
+    let e1 = vpk / t.kp * soft;
+    if e1 <= 1e-12 {
+        return (grid, Current::default());
+    }
+    let sigma = logistic(x);
+    let power = pow(e1, t.ex - 1.0);
+    let value = 2.0 * power * e1 / t.kg1;
+    let by_e1 = 2.0 * t.ex * power / t.kg1;
+    let e1_by_grid = vpk * sigma / root;
+    let e1_by_plate = soft / t.kp - vpk * vpk * vgk * sigma / (root * root * root);
+    (grid, Current { value, by_grid: by_e1 * e1_by_grid, by_plate: by_e1 * e1_by_plate })
 }
 
 /// The same devices for ngspice: subcircuits whose behavioral sources compute the same equations
@@ -251,10 +273,58 @@ mod tests {
     }
 
     #[test]
+    fn the_fast_triode_is_the_desk_s() {
+        for (_, t) in TRIODES {
+            for vgk in [-8.0, -2.0, -0.5, 0.0, 0.3, 1.0] {
+                for vpk in [0.5, 20.0, 150.0, 300.0] {
+                    let (g, p) = triode_currents(t, vgk, vpk);
+                    let (g0, p0) = (t.grid_current(vgk), t.plate_current(vgk, vpk));
+                    for (a, b) in [
+                        (g.value, g0.value),
+                        (g.by_grid, g0.by_grid),
+                        (p.value, p0.value),
+                        (p.by_grid, p0.by_grid),
+                        (p.by_plate, p0.by_plate),
+                    ] {
+                        assert!((a - b).abs() <= 1e-12 * b.abs().max(1e-12), "{vgk} {vpk}: {a} {b}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_12bh7_meets_its_datasheet() {
         let t = TRIODES.iter().find(|(n, _)| *n == "12BH7").unwrap().1;
         assert!((t.plate_current(-10.5, 250.0).value - 0.0115).abs() < 0.0002);
         let gm = derivative(|v| t.plate_current(v, 250.0).value, -10.5);
         assert!((gm - 0.0031).abs() < 0.0001, "{gm}");
+    }
+}
+
+#[cfg(test)]
+mod bench {
+    #[test]
+    #[ignore]
+    #[allow(clippy::print_stderr)]
+    fn triode_speed() {
+        let t = super::TRIODES[0].1;
+        for _ in 0..3 {
+            let now = std::time::Instant::now();
+            let mut s = 0.0;
+            for i in 0..2_000_000 {
+                let v = -2.0 + (i % 1000) as f64 * 0.003;
+                s += t.plate_current(v, 150.0).value + t.grid_current(v).value;
+            }
+            let libm = now.elapsed().as_nanos() as f64 / 2e6;
+            let now = std::time::Instant::now();
+            for i in 0..2_000_000 {
+                let v = -2.0 + (i % 1000) as f64 * 0.003;
+                let (g, p) = super::triode_currents(&t, v, 150.0);
+                s += g.value + p.value;
+            }
+            let fast = now.elapsed().as_nanos() as f64 / 2e6;
+            eprintln!("libm {libm:.1} ns, fast {fast:.1} ns ({s})");
+        }
     }
 }

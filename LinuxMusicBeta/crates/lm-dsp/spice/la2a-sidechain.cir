@@ -1,0 +1,40 @@
+* Teletronix LA-2A: the sidechain, from the PEAK REDUCTION pot's wiper (la2a.cir) to the T4's electroluminescent
+* panel. V3's two sections in parallel (the grids tied by R32), the STEREO ADJ. pot (R3, 1 M, full on), V4 driving the
+* panel through C11.
+*
+* The wiper, behind the pot's resistance at its position
+VIN win 0 0
+Rwiper win w2 25k
+X3B p3 w2 k3 12AX7
+R32 w2 g3a 1k
+X3A p3 g3a k3 12AX7
+R33 bplus p3 220k
+R31 k3 0 1k
+C8 k3 0 0.03u
+C9 p3 d3 0.02u
+C6 d3 x6 0.01u
+R30 x6 0 47k
+R3a d3 w3 1
+R3b w3 0 1meg
+X4 p4 scr4 w3 k4 6AQ5
+R34 bplus p4 22k
+R35 bplus scr4 220k
+C7D scr4 0 30u
+R36 k4 0 1k
+C10 k4 0 50u
+C11 p4 el 0.01u
+R8 el 0 2.2meg
+* The panel: its electrodes' resistance and its capacitance
+Rel el elc 1k
+Cel elc 0 1.5n
+*
+* The supply, as la2a.cir's; the audio tubes as their idle load
+Vraw raw 0 DC 353
+Rtr raw a1 100
+C7A a1 0 40u
+R29 a1 bplus 4.7k
+C7B bplus 0 40u
+Raudio bplus 0 42k
+*
+*@ output panel el elc
+*@ output el elc 0

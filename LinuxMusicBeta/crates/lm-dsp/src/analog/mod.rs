@@ -1,0 +1,5 @@
+//! The classic analog units (docs/analogicos.md), each its circuit solved at each sample ([`crate::circuit`]) with
+//! what no netlist holds (an optical cell, a tape, a spring) modeled from its physics beside it.
+
+pub mod la2a;
+pub mod t4;
