@@ -1,0 +1,14 @@
+* A 6AQ5 with its screen fed through 220 k, as the LA-2A's EL panel driver
+VIN in 0 0
+C1 in g 22n
+Rg g 0 1meg
+X1 p scr g k 6AQ5
+Rp p bplus 22k
+Rscr bplus scr 220k
+Cscr scr 0 30u
+Rk k 0 1k
+Ck k 0 50u
+Vb bplus 0 DC 275
+Co p out 10n
+Rl out 0 2.2meg
+*@ output out out

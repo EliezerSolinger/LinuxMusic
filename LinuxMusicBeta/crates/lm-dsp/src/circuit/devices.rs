@@ -1,0 +1,260 @@
+//! The nonlinear parts of [`super::Circuit`] and their library, with the same equations written for ngspice in
+//! [`spice_library`].
+
+use crate::math::{atan, exp, log1p, pow};
+use crate::tube::{Current, Triode};
+
+/// A pentode, after Norman Koren ("Improved VT models for SPICE simulations", 1996): the plate current
+/// 2 E1^ex / kg1 atan(Vpk / kvb), E1 = Vg2k / kp ln(1 + exp(kp (1 / mu + Vg1k / Vg2k))), and the screen current
+/// (Vg1k + Vg2k / mu)^1.5 / kg2; the control grid draws current as a triode's (Dempwolf and Zölzer).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pentode {
+    pub mu: f64,
+    pub ex: f64,
+    pub kg1: f64,
+    pub kg2: f64,
+    pub kp: f64,
+    pub kvb: f64,
+    /// F, grid to cathode (input) and plate to cathode (output)
+    pub grid_to_cathode: f64,
+    pub plate_to_cathode: f64,
+    pub grid_to_plate: f64,
+}
+
+/// The pentode's three currents (grid, screen, plate) and their derivatives by Vg1k, Vg2k and Vpk
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PentodeCurrents {
+    pub grid: f64,
+    pub screen: f64,
+    pub plate: f64,
+    /// d(grid, screen, plate) / d(vg1k, vg2k, vpk)
+    pub jacobian: [[f64; 3]; 3],
+}
+
+fn softplus(x: f64) -> f64 {
+    if x > 30.0 { x } else { log1p(exp(x)) }
+}
+fn logistic(x: f64) -> f64 {
+    1.0 / (1.0 + exp(-x))
+}
+
+impl Pentode {
+    pub fn currents(&self, vg1k: f64, vg2k: f64, vpk: f64) -> PentodeCurrents {
+        let mut c = PentodeCurrents::default();
+        let grid = TRIODE_GRID.grid_current(vg1k);
+        c.grid = grid.value;
+        c.jacobian[0][0] = grid.by_grid;
+
+        if vg2k > 1e-6 {
+            // The screen
+            let s = vg2k / self.mu + vg1k;
+            if s > 0.0 {
+                let root = s.sqrt();
+                c.screen = s * root / self.kg2;
+                let by_s = 1.5 * root / self.kg2;
+                c.jacobian[1][0] = by_s;
+                c.jacobian[1][1] = by_s / self.mu;
+            }
+            // The plate
+            let x = self.kp * (1.0 / self.mu + vg1k / vg2k);
+            let soft = softplus(x);
+            let e1 = vg2k / self.kp * soft;
+            if e1 > 1e-12 && vpk > 0.0 {
+                let sigma = logistic(x);
+                let knee = atan(vpk / self.kvb);
+                let power = pow(e1, self.ex - 1.0);
+                let base = 2.0 * power * e1 / self.kg1;
+                c.plate = base * knee;
+                let by_e1 = 2.0 * self.ex * power / self.kg1 * knee;
+                let e1_by_g1 = sigma;
+                let e1_by_g2 = soft / self.kp - vg1k / vg2k * sigma;
+                c.jacobian[2][0] = by_e1 * e1_by_g1;
+                c.jacobian[2][1] = by_e1 * e1_by_g2;
+                c.jacobian[2][2] = base / (self.kvb * (1.0 + (vpk / self.kvb) * (vpk / self.kvb)));
+            }
+        }
+        c
+    }
+}
+
+/// Whose grid current every tube shares (the triode's [`Triode::grid_current`] does not use the other parameters)
+const TRIODE_GRID: Triode =
+    Triode { mu: 1.0, ex: 1.0, kg1: 1.0, kp: 1.0, kvb: 1.0, grid_to_plate: 0.0, grid_to_cathode: 0.0 };
+
+/// The triodes, by the name a netlist uses: Koren's parameters, and the datasheets' capacitances
+pub const TRIODES: &[(&str, Triode)] = &[
+    // Koren's
+    (
+        "12AX7",
+        Triode {
+            mu: 100.0,
+            ex: 1.4,
+            kg1: 1060.0,
+            kp: 600.0,
+            kvb: 300.0,
+            grid_to_plate: 1.7e-12,
+            grid_to_cathode: 1.6e-12,
+        },
+    ),
+    (
+        "12AU7",
+        Triode {
+            mu: 21.5,
+            ex: 1.35,
+            kg1: 1180.0,
+            kp: 84.0,
+            kvb: 300.0,
+            grid_to_plate: 1.5e-12,
+            grid_to_cathode: 1.6e-12,
+        },
+    ),
+    (
+        "12AT7",
+        Triode {
+            mu: 60.0,
+            ex: 1.35,
+            kg1: 460.0,
+            kp: 300.0,
+            kvb: 300.0,
+            grid_to_plate: 1.5e-12,
+            grid_to_cathode: 2.2e-12,
+        },
+    ),
+    // Fitted to RCA's 12BH7A (250 V, -10.5 V: 11.5 mA, gm 3.1 mA/V, rp 5.3 k): 11.5 mA, 3.08 mA/V, 5.24 k
+    (
+        "12BH7",
+        Triode {
+            mu: 19.5,
+            ex: 1.35,
+            kg1: 929.5,
+            kp: 84.0,
+            kvb: 300.0,
+            grid_to_plate: 2.6e-12,
+            grid_to_cathode: 3.2e-12,
+        },
+    ),
+];
+
+/// The pentodes, by the name a netlist uses
+pub const PENTODES: &[(&str, Pentode)] = &[
+    // The 6AQ5 is a 6V6 in a miniature bulb: Koren's 6V6, with kg2 fitted to the 6AQ5's screen current (4.5 mA at
+    // 250 V, 250 V, -12.5 V; 3 mA at 180 V, 180 V, -8.5 V); the plate current, 46 and 32 mA, is the datasheet's 45
+    // and 29 mA
+    (
+        "6AQ5",
+        Pentode {
+            mu: 10.7,
+            ex: 1.31,
+            kg1: 1672.0,
+            kg2: 7960.0,
+            kp: 41.16,
+            kvb: 12.7,
+            grid_to_cathode: 7.6e-12,
+            plate_to_cathode: 6.0e-12,
+            grid_to_plate: 0.35e-12,
+        },
+    ),
+];
+
+/// A triode's plate to cathode capacitance (F): the netlists' tubes share it
+pub const TRIODE_PLATE_TO_CATHODE: f64 = 0.46e-12;
+
+pub(super) fn triode_currents(t: &Triode, vgk: f64, vpk: f64) -> (Current, Current) {
+    (t.grid_current(vgk), t.plate_current(vgk, vpk))
+}
+
+/// The same devices for ngspice: subcircuits whose behavioral sources compute the same equations
+pub fn spice_library() -> String {
+    let mut s = String::from("* lm-dsp circuit library\n");
+    let grid = "6.06e-4*pwr(ln(1+exp(13.9*V(G,K)))/13.9,1.354)";
+    for (name, t) in TRIODES {
+        s += &format!(
+            ".subckt {name} P G K\n\
+             Bg G K I={grid}\n\
+             Bp P K I=(V(P,K)>0) ? 2*pwr(max(V(P,K)/{kp}*ln(1+exp({kp}*(1/{mu}+V(G,K)/sqrt({kvb}+V(P,K)*V(P,K))))),1e-30),{ex})/{kg1} : 0\n\
+             Cgp G P {cgp}\nCgk G K {cgk}\nCpk P K {cpk}\n.ends\n",
+            kp = t.kp,
+            mu = t.mu,
+            kvb = t.kvb,
+            ex = t.ex,
+            kg1 = t.kg1,
+            cgp = t.grid_to_plate,
+            cgk = t.grid_to_cathode,
+            cpk = TRIODE_PLATE_TO_CATHODE,
+        );
+    }
+    for (name, t) in PENTODES {
+        let grid = grid.replace("V(G,K)", "V(G1,K)");
+        s += &format!(
+            ".subckt {name} P G2 G1 K\n\
+             Bg G1 K I={grid}\n\
+             Bs G2 K I=(V(G2,K)/{mu}+V(G1,K)>0 && V(G2,K)>1e-6) ? pwr(V(G2,K)/{mu}+V(G1,K),1.5)/{kg2} : 0\n\
+             Bp P K I=(V(G2,K)>1e-6 && V(P,K)>0) ? 2*pwr(max(V(G2,K)/{kp}*ln(1+exp({kp}*(1/{mu}+V(G1,K)/V(G2,K)))),1e-30),{ex})/{kg1}*atan(V(P,K)/{kvb}) : 0\n\
+             Cgk G1 K {cgk}\nCpk P K {cpk}\nCgp G1 P {cgp}\n.ends\n",
+            mu = t.mu,
+            kg2 = t.kg2,
+            kp = t.kp,
+            ex = t.ex,
+            kg1 = t.kg1,
+            kvb = t.kvb,
+            cgk = t.grid_to_cathode,
+            cpk = t.plate_to_cathode,
+            cgp = t.grid_to_plate,
+        );
+    }
+    // The core: the flux integrated on a 1 F capacitor, and the saturation's excess magnetizing current drawn from it
+    s += ".subckt CORE A B params: LM=1 PHIS=1\n\
+          Gf 0 flux A B 1\nCf flux 0 1\nRf flux 0 1e12\n\
+          Bm A B I=V(flux)*V(flux)*V(flux)/(PHIS*PHIS)/LM\n.ends\n";
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn derivative(f: impl Fn(f64) -> f64, x: f64) -> f64 {
+        (f(x + 1e-6) - f(x - 1e-6)) / 2e-6
+    }
+
+    #[test]
+    fn the_6aq5_meets_its_datasheet() {
+        let t = PENTODES[0].1;
+        let c = t.currents(-12.5, 250.0, 250.0);
+        assert!((c.plate - 0.045).abs() < 0.002, "{}", c.plate);
+        assert!((c.screen - 0.0045).abs() < 0.0002, "{}", c.screen);
+        let gm = derivative(|v| t.currents(v, 250.0, 250.0).plate, -12.5);
+        assert!((gm - 0.0041).abs() < 0.0004, "{gm}");
+    }
+
+    #[test]
+    fn the_pentode_jacobian_is_its_derivative() {
+        let t = PENTODES[0].1;
+        let at = [-6.0, 200.0, 150.0];
+        let c = t.currents(at[0], at[1], at[2]);
+        for (port, row) in [(0, 0), (1, 0), (1, 1), (2, 0), (2, 1), (2, 2)] {
+            let numeric = derivative(
+                |x| {
+                    let mut v = at;
+                    v[row] = x;
+                    let d = t.currents(v[0], v[1], v[2]);
+                    [d.grid, d.screen, d.plate][port]
+                },
+                at[row],
+            );
+            let analytic = c.jacobian[port][row];
+            assert!(
+                (numeric - analytic).abs() <= 1e-6 * analytic.abs().max(1e-6),
+                "{port} {row}: {numeric} {analytic}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_12bh7_meets_its_datasheet() {
+        let t = TRIODES.iter().find(|(n, _)| *n == "12BH7").unwrap().1;
+        assert!((t.plate_current(-10.5, 250.0).value - 0.0115).abs() < 0.0002);
+        let gm = derivative(|v| t.plate_current(v, 250.0).value, -10.5);
+        assert!((gm - 0.0031).abs() < 0.0001, "{gm}");
+    }
+}

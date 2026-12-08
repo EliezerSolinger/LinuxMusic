@@ -96,6 +96,14 @@ pub fn cosh(x: f64) -> f64 {
     libm::cosh(x)
 }
 #[inline]
+pub fn atan(x: f64) -> f64 {
+    libm::atan(x)
+}
+#[inline]
+pub fn log10(x: f64) -> f64 {
+    libm::log10(x)
+}
+#[inline]
 pub fn hypot(x: f64, y: f64) -> f64 {
     libm::hypot(x, y)
 }
