@@ -63,6 +63,9 @@ struct Crush {
 }
 
 impl Effect for Crush {
+    // the sample rates apart on each side
+    const MONO_REST: &'static [(usize, f32)] = &[(5, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

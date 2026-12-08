@@ -1,7 +1,10 @@
 //! What every effect plugin shares (the legacy effects, ported to `lm-dsp`): the processor around a stereo algorithm.
 //!
 //! An effect works in place on its channel's channels ([`BuildContext::channels`]): one copy of the algorithm for
-//! each pair (a last odd channel is played as a pair of itself, its left side kept). The block is cut into pieces on
+//! each pair. A mono channel (a last odd channel) is one signal in and one out: its copy is fed that signal on both
+//! sides, its knobs that only set the two sides apart stay at rest ([`Effect::MONO_REST`]: a pan, a spread, a
+//! stereo phase), and what comes out is the two sides' mean (the signal itself where the algorithm treats the sides
+//! alike; the fold of an algorithm whose sides always differ, such as a reverb's). The block is cut into pieces on
 //! a grid of [`GRID`] samples of the engine's frame count, and, unless the effect asks otherwise
 //! ([`Effect::CUT_AT_EVENTS`]), at every event: each parameter change takes effect where it falls, and the pieces —
 //! so the audio — are the same for any block size that is a multiple of the grid (V3). An effect that ramps a knob
@@ -25,6 +28,10 @@ pub trait Effect: Send + 'static {
     /// Whether a parameter change cuts the piece where it falls (`true`), or waits for the next grid point (an
     /// algorithm that must always run whole grid pieces, such as one whose period is the grid)
     const CUT_AT_EVENTS: bool = true;
+
+    /// The parameters that only set the two sides apart, each with the value at which it does nothing: on a mono
+    /// channel they stay there, whatever the state and the events say
+    const MONO_REST: &'static [(usize, f32)] = &[];
 
     /// Parameter `index` (its place in the schema's `params`) takes `value`, in its own unit
     fn set_param(&mut self, index: usize, value: f32);
@@ -87,7 +94,19 @@ impl<E: Effect> EffectProcessor<E> {
     /// Builds one algorithm per pair of the channel's channels with `make` (in the build, never on the audio thread)
     pub fn build(cx: &BuildContext<'_>, mut make: impl FnMut() -> Result<E>) -> Result<Box<dyn Processor>> {
         let channels = usize::from(cx.channels).max(1);
-        let pairs = (0..channels.div_ceil(2)).map(|_| make()).collect::<Result<Vec<E>>>()?;
+        let mut pairs = (0..channels.div_ceil(2)).map(|_| make()).collect::<Result<Vec<E>>>()?;
+        if channels % 2 == 1
+            && let Some(mono) = pairs.last_mut()
+        {
+            for (index, rest) in E::MONO_REST {
+                mono.set_param(*index, *rest);
+            }
+            // (a silent piece, so that the knobs that ramp start at rest, not on their way there)
+            if !E::MONO_REST.is_empty() {
+                mono.process(&mut [[0.0; 2]; GRID]);
+                mono.reset();
+            }
+        }
         let latency = pairs[0].latency();
         Ok(Box::new(Self { pairs, channels, latency, piece: [[0.0; 2]; GRID] }))
     }
@@ -115,7 +134,13 @@ impl<E: Effect> EffectProcessor<E> {
                 }
             }
             fx.process(piece);
-            {
+            if r == l {
+                // a mono channel: one signal out, the mean of the sides
+                let left = &mut cx.buffers.in_out(l)[at..at + n];
+                for (x, frame) in left.iter_mut().zip(piece.iter()) {
+                    *x = 0.5 * (frame[0] + frame[1]);
+                }
+            } else {
                 let left = &mut cx.buffers.in_out(l)[at..at + n];
                 for (x, frame) in left.iter_mut().zip(piece.iter()) {
                     *x = frame[0];
@@ -137,7 +162,12 @@ impl<E: Effect> EffectProcessor<E> {
                 if !value.is_finite() {
                     return;
                 }
-                for fx in &mut self.pairs {
+                let mono = (self.channels % 2 == 1).then(|| self.pairs.len() - 1);
+                for (p, fx) in self.pairs.iter_mut().enumerate() {
+                    // (a mono channel's copy keeps what sets the sides apart at rest)
+                    if mono == Some(p) && E::MONO_REST.iter().any(|(i, _)| *i == index as usize) {
+                        continue;
+                    }
                     fx.set_param(index as usize, value);
                 }
             }

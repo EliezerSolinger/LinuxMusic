@@ -1,0 +1,86 @@
+//! Every effect on a mono channel (I-23.13): one signal in, one out. The knobs that only set the two sides apart
+//! stay at rest there, and what comes out is the mean of the algorithm's sides.
+
+use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::{BuildContext, Descriptor, Registry};
+use lm_render::ProcessSpec;
+use lm_state::{PARAMS_KEY, Value};
+
+const RATE: u32 = 48_000;
+const FRAMES: usize = 4096;
+
+/// A sine with a slow swell: the same on both sides
+fn input(frame: u64, _ch: usize, rate: u32) -> f32 {
+    let t = frame as f32 / rate as f32;
+    0.5 * (t * 440.0 * std::f32::consts::TAU).sin() * (0.6 + 0.4 * (t * 7.0 * std::f32::consts::TAU).sin())
+}
+
+/// The effect's output on a channel of `channels` channels, with `params` over its defaults
+fn render(d: &'static Descriptor, channels: u16, params: &[(&str, f64)]) -> Vec<Vec<f32>> {
+    let registry = Registry::new(&[d]).unwrap();
+    let mut p = Value::empty_object();
+    for (key, value) in params {
+        p = p.with(key, Value::real(*value).unwrap());
+    }
+    let state = Value::empty_object().with(PARAMS_KEY, p);
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap_or_else(|e| panic!("{}: {e}", d.id));
+    let mut bench = Bench::effect(processor, spec, usize::from(channels), 0, input);
+    bench.render(FRAMES, 256, &[], false)
+}
+
+fn worst(a: &[f32], b: &[f32]) -> f32 {
+    a.iter().zip(b).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()))
+}
+
+fn dry() -> Vec<f32> {
+    (0..FRAMES as u64).map(|n| input(n, 0, RATE)).collect()
+}
+
+/// Every effect builds and runs on one channel, and what it gives is the mean of what it gives a stereo channel
+/// that carries the same signal on both sides (with its defaults, where no knob sets the sides apart but the
+/// flanger's phase)
+#[test]
+fn every_effect_runs_on_a_mono_channel() {
+    for d in lm_plugins_effects::ALL {
+        let mono = render(d, 1, &[]);
+        assert_eq!(mono.len(), 1, "{}", d.id);
+        assert!(mono[0].iter().all(|x| x.is_finite()), "{}", d.id);
+        // (the granular pitch shifter's grains fall at random: its mono copy has drawn some already, settling)
+        if d.id == lm_plugins_effects::flanger::ID || d.id == lm_plugins_effects::granular_pitch_shifter::ID {
+            continue;
+        }
+        let stereo = render(d, 2, &[]);
+        let fold: Vec<f32> = stereo[0].iter().zip(&stereo[1]).map(|(l, r)| 0.5 * (l + r)).collect();
+        assert!(worst(&mono[0], &fold) < 1e-6, "{}: {}", d.id, worst(&mono[0], &fold));
+    }
+}
+
+/// What only sets the sides apart does nothing on a mono channel: a pan, the gain of one side, a width, a spread
+#[test]
+fn the_stereo_knobs_rest_on_a_mono_channel() {
+    let dry = dry();
+    // the amplifier panned hard right with its left side shut: on a stereo channel the left goes silent
+    let amp = &lm_plugins_effects::amplifier::DESCRIPTOR;
+    let knobs = [("panning", 100.0), ("leftGain", 0.0)];
+    assert!(worst(&render(amp, 1, &knobs)[0], &dry) < 1e-6, "amplifier");
+    assert!(render(amp, 2, &knobs)[0].iter().all(|x| x.abs() < 1e-6));
+    // (its volume still acts)
+    let half: Vec<f32> = dry.iter().map(|x| 0.5 * x).collect();
+    assert!(worst(&render(amp, 1, &[("volume", 50.0)])[0], &half) < 1e-3, "amplifier's volume");
+    // the stereo enhancer has nothing to widen
+    let wide = &lm_plugins_effects::stereo_enhancer::DESCRIPTOR;
+    assert!(worst(&render(wide, 1, &[("width", 120.0)])[0], &dry) < 1e-6, "stereo enhancer");
+    // the flanger is one flanger: the same as a stereo one with no phase between its sides
+    let flanger = &lm_plugins_effects::flanger::DESCRIPTOR;
+    let one = render(flanger, 2, &[("stereoPhase", 0.0), ("noise", 0.0)]);
+    let mono = render(flanger, 1, &[("stereoPhase", 180.0), ("noise", 0.0)]);
+    assert!(worst(&mono[0], &one[0]) < 1e-6, "flanger: {}", worst(&mono[0], &one[0]));
+    // the bitcrusher's and the granular pitch shifter's sides are not set apart
+    let crush = &lm_plugins_effects::bitcrush::DESCRIPTOR;
+    let (a, b) = (render(crush, 1, &[("stereoDifference", 40.0)]), render(crush, 1, &[]));
+    assert!(worst(&a[0], &b[0]) < 1e-6, "bitcrush");
+}

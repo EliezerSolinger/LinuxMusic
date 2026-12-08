@@ -156,6 +156,9 @@ impl Multiband {
 }
 
 impl Effect for Multiband {
+    // the balance and mid/side
+    const MONO_REST: &'static [(usize, f32)] = &[(40, 0.0), (46, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

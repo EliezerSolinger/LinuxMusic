@@ -36,6 +36,9 @@ struct Enhancer {
 }
 
 impl Effect for Enhancer {
+    // no width: the signal as it came
+    const MONO_REST: &'static [(usize, f32)] = &[(0, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

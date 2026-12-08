@@ -42,6 +42,9 @@ struct Amplifier {
 }
 
 impl Effect for Amplifier {
+    // the pan and the gain of each side
+    const MONO_REST: &'static [(usize, f32)] = &[(1, 0.0), (2, 100.0), (3, 100.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

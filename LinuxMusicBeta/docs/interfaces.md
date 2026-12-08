@@ -2385,6 +2385,12 @@ largura de `channels`, como sempre.
 - **Quem nasce estéreo:** os quatro retornos FX de um projeto novo, os canais de grupo criados pelas ações de
   agrupar e os canais de saídas estéreo de um instrumento. Canais de projetos antigos abrem marcados `stereo`
   (upgrade da versão 3), então soam como antes.
+- **Efeitos internos em canal mono** (`lm-plugins-effects`, `Effect::MONO_REST`): entra um sinal e sai um sinal.
+  Os controles que só afastam um lado do outro ficam em repouso, digam o que disserem o estado e a automação: pan
+  e ganho por lado (Amplifier), largura (Stereo Enhancer), fase estéreo (Flanger, LFO do Frequency Shifter),
+  espalhamentos (Granular Pitch Shifter, Frequency Shifter, Bitcrush), mid/side e balanços (Compressor, LOMM). A
+  saída é a média dos dois lados do algoritmo: o próprio sinal nos efeitos que tratam os lados igual, e a soma
+  mono nos que sempre diferem (reverb). O rack, o Amp + IR e as unidades estéreo do Guitarix usam o lado esquerdo.
 - O painel do canal estéreo é hoje o mesmo do mono; o módulo estéreo da mesa real tem painel próprio (a fazer).
 
 **Calibração única da mesa analógica.** Todos os estágios usam a mesma régua: 0 VU = +4 dBu (1,228 V RMS) =

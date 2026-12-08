@@ -137,6 +137,9 @@ impl Compress {
 }
 
 impl Effect for Compress {
+    // mid/side and the balances (input, output, of the detection)
+    const MONO_REST: &'static [(usize, f32)] = &[(8, 0.0), (11, 0.0), (12, 0.0), (17, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

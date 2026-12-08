@@ -93,6 +93,9 @@ struct Shifter {
 }
 
 impl Effect for Shifter {
+    // the shift apart on each side, the phase between the sides' LFOs
+    const MONO_REST: &'static [(usize, f32)] = &[(2, 0.0), (11, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         // The buttons act when pressed (going to 1), like the legacy ones
         let pressed = value >= 0.5 && !self.knobs.on(index.min(KEYS.len() - 1));

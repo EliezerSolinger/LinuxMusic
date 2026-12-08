@@ -47,6 +47,9 @@ struct Flange {
 }
 
 impl Effect for Flange {
+    // the phase between the sides' LFOs
+    const MONO_REST: &'static [(usize, f32)] = &[(3, 0.0)];
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

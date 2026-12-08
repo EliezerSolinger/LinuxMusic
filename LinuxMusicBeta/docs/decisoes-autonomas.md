@@ -2729,3 +2729,8 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
 - O chip "Mono" antigo (soma dentro do canal estéreo) continua na configuração; num canal mono ele não faz nada.
 - A fazer: o usuário lembrou que a SSL tem módulo de canal estéreo com painel diferente; hoje o canal estéreo usa
   o painel do mono.
+- **Efeitos internos nos dois modos (08/12, pedido do usuário):** cada efeito declara os parâmetros que só separam
+  os lados e o valor de repouso deles; em canal mono ficam em repouso e a saída é a média dos lados. Os algoritmos
+  do `lm-dsp` continuam escritos em quadros estéreo: em mono eles calculam os dois lados iguais (sem economia de
+  CPU). Reescrevê-los com caminho de uma via é trabalho à parte. As janelas dos efeitos ainda mostram os controles
+  estéreo num canal mono (sem efeito ali).
