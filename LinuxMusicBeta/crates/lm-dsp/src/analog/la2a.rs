@@ -40,7 +40,7 @@ const SECOND_HARMONIC: f64 = 2.0 * 0.000_514 / 1.04;
 /// Samples over which a switch of mode crosses from one engine to the other
 const CROSSFADE: usize = 960;
 /// The second unit of a pair is drawn from the first's seed and this
-const SECOND_UNIT: u64 = 0x5ec0_d01a_2a;
+const SECOND_UNIT: u64 = 0x005e_c0d0_1a2a;
 
 /// The front panel's and the back's controls
 #[derive(Clone, Copy, Debug, PartialEq)]
