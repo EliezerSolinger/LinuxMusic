@@ -93,6 +93,15 @@ pub fn rack_format_of(size: (f32, f32)) -> Option<(u8, RackWidth)> {
     (units >= 1.0 && units <= 12.0 && units.fract() == 0.0).then_some((units as u8, width))
 }
 
+/// Where a rack unit's faceplate has its POWER switch (its centre, in the panel's coordinates): the rack makes it
+/// the effect's bypass. `None` for a unit without one
+pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
+    match plugin {
+        "la2a" => Some((643.0, 145.0)),
+        _ => None,
+    }
+}
+
 /// The rack format of a plugin's panel
 pub fn rack_format(plugin: &str) -> Option<(u8, RackWidth)> {
     rack_format_of(panel_size(plugin)?)

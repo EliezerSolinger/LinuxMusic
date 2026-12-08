@@ -519,8 +519,27 @@ impl EffectWindow {
             .h(px(h))
             .flex_none()
             .bg(gpui::rgb(0x18191b))
+            .relative()
             .when(x.bypass, |d| d.opacity(0.55))
             .children(face)
+            // the faceplate's POWER switch is the effect's bypass
+            .children(lm_gui_plugins::rack_power(&x.plugin).map(|(px_, py_)| {
+                let bypass = x.bypass;
+                div()
+                    .id(("ef-power", id.number as usize))
+                    .debug_selector(move || format!("ef-power-{index}"))
+                    .absolute()
+                    .left(px(px_ - 14.0))
+                    .top(px(py_ - 20.0))
+                    .w(px(28.))
+                    .h(px(40.))
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |w, _, _, cx| {
+                        let core = w.scx.core.clone();
+                        apply_ops(&core, "Bypass", vec![EditOp::set(id, &["bypass"], Value::bool(!bypass))], cx);
+                    }))
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
