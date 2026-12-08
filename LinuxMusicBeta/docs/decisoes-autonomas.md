@@ -2645,3 +2645,16 @@ uma foto de um canal G remontado em rack (cores dos knobs).
   corpo liso (o knob real é um cilindro quase reto, sem serrilha), tampa colorida abaulada com brilho ocupando
   quase todo o corpo, traço indicador na tampa e descendo pela lateral.
 - Painel: filete de luz na borda esquerda de cada módulo e a área do fader grande numa placa mais escura.
+
+### Seção master na posição do console (08/12)
+
+Pelo desenho da seção central no manual (páginas 4-1, 4-8 e 4-11): os oito faders de grupo VCA e o fader master
+ficam na fileira dos faders, com a mesma altura dos de canal; o módulo master tem os VUs e o compressor no alto e,
+no pé, o knob grande MONITOR sobre a coluna de botões (MONO, SIDE; DIM, CUT) ao lado do fader master. Os
+analisadores (goniômetro, correlação, loudness) ficam no alto da coluna dos grupos, onde o console tem a tela.
+O espaço do meio fica vazio: no console ele tem mestres de auxiliares e retornos de eco, que não temos.
+
+Verificação dos VCAs (a pedido): o comportamento do grupo está certo (o mestre multiplica o fader dos canais do
+grupo, soma em dB, com rampa; o CUT silencia; os envios pós-fader acompanham; há teste). Não há emulação do som do
+componente VCA (distorção e ruído que variam com o ganho): o fader é uma multiplicação limpa. Não há SOLO de grupo.
+Ficou para decisão do usuário.

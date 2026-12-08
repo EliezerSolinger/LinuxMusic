@@ -2823,7 +2823,8 @@ impl Render for MixingPage {
             self.u = Self::ssl_scale(inner_h);
             // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
             self.fader_h = (inner_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
-            self.master_fader_h = (inner_h - 45.0 * self.u).max(80.0 * self.u);
+            // the master's and the groups' faders are in the faders' row, as long as the channels' ones
+            self.master_fader_h = self.fader_h;
             self.update_needles(&chs, cx);
         } else {
             self.fader_h = fader_room.max(116.0);

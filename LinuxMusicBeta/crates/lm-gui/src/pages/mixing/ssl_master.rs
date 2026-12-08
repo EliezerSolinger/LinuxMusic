@@ -53,13 +53,14 @@ impl MixingPage {
         let comp_in = model::at(&ch.rack, &["dynamics", "on"]).and_then(Value::as_bool).unwrap_or(false);
         let w = MASTER_W;
         let left_w = 176.0;
+        let a_w = 184.0;
 
         let vu = |label: &'static str, pos: f32| {
             div()
                 .relative()
-                .w(px(86.0 * u))
-                .h(px(64.0 * u))
-                .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 86.0 * u, 64.0 * u, u, false))
+                .w(px(90.0 * u))
+                .h(px(68.0 * u))
+                .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 90.0 * u, 68.0 * u, u, false))
                 .children(ssl::vu_numbers(
                     &[
                         (ssl::vu_position(-20.0), "20", false),
@@ -72,8 +73,8 @@ impl MixingPage {
                         (ssl::vu_position(1.0), "1", true),
                         (ssl::vu_position(3.0), "3", true),
                     ],
-                    86.0 * u,
-                    64.0 * u,
+                    90.0 * u,
+                    68.0 * u,
                     u,
                     5.0,
                     false,
@@ -82,8 +83,8 @@ impl MixingPage {
                     div()
                         .absolute()
                         .left(px(0.))
-                        .top(px(34.0 * u))
-                        .w(px(86.0 * u))
+                        .top(px(37.0 * u))
+                        .w(px(90.0 * u))
                         .flex()
                         .justify_center()
                         .text_size(px(8.5 * u))
@@ -95,7 +96,7 @@ impl MixingPage {
                     div()
                         .absolute()
                         .left(px(6.0 * u))
-                        .top(px(47.0 * u))
+                        .top(px(50.0 * u))
                         .text_size(px(6.5 * u))
                         .text_color(rgb(0x1c1408))
                         .child(label),
@@ -171,67 +172,80 @@ impl MixingPage {
                     .child(div().flex_1().h(px(1.0)).bg(rgb(pal::LINE))),
             );
 
-        let mbtn = |key: &'static str, text: &'static str, on: bool, led: u32| {
-            ssl::sbutton(SharedString::from(format!("master-{key}")), tr(text), on, led, 30.0, 18.0, u)
+        // the monitoring, as on the master module: the big MONITOR knob, and under it the column of buttons beside
+        // the master fader
+        let monitor_t = self.travel_of(&Target::Monitor, cx);
+        let monitor_knob = div()
+            .relative()
+            .w(px(70.0 * u))
+            .h(px(62.0 * u))
+            .child(
+                div()
+                    .id("monitor-level")
+                    .debug_selector(|| "monitor-level".into())
+                    .absolute()
+                    .left(px((35.0 - ssl::knob_box(34.0) / 2.0) * u))
+                    .top(px(6.0 * u))
+                    .cursor_ns_resize()
+                    .child(ssl::knob_face(Cap::Solid(pal::BLACK), monitor_t, 34.0, u, true, false, 11))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
+                    ),
+            )
+            .children([(0.0f32, "0"), (0.5, "5"), (1.0, "10")].map(|(t, text)| {
+                let a = ((t - 0.5) * 270.0).to_radians();
+                let (x, y) = (35.0 + a.sin() * 27.0, 6.0 + ssl::knob_box(34.0) / 2.0 - a.cos() * 27.0);
+                div()
+                    .absolute()
+                    .left(px((x - 7.0) * u))
+                    .top(px((y - 4.0) * u))
+                    .w(px(14.0 * u))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(6.0 * u))
+                    .line_height(px(8.0 * u))
+                    .text_color(rgb(pal::LEGEND))
+                    .child(text)
+            }))
+            .child(div().absolute().left(px(0.)).top(px(52.0 * u)).w(px(70.0 * u)).child(ssl::legend("MONITOR", 6.5, u)));
+        let mbtn = |key: &'static str, text: &'static str, on: bool, lit: u32| {
+            ssl::big_button(SharedString::from(format!("master-{key}")), tr(text), on, lit, 34.0, 22.0, u)
                 .debug_selector(move || format!("master-{key}"))
         };
-        let monitor_t = self.travel_of(&Target::Monitor, cx);
-        let monitor = div()
+        let matrix = div()
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section("MONITOR", left_w, u))
+            .gap(px(2.0 * u))
+            .child(mbtn("mono", "MONO", mono, 0xe8b820).on_click(cx.listener(move |p, _, _, cx| {
+                p.set_monitor(&["mono"], Value::bool(!mono), cx);
+                if !mono {
+                    p.set_monitor(&["side"], Value::bool(false), cx);
+                }
+            })))
+            .child(mbtn("side", "SIDE", side, 0xe8b820).on_click(cx.listener(move |p, _, _, cx| {
+                p.set_monitor(&["side"], Value::bool(!side), cx);
+                if !side {
+                    p.set_monitor(&["mono"], Value::bool(false), cx);
+                }
+            })))
+            .child(ssl::legend("MONITOR MATRIX", 5.0, u))
+            .child(div().h(px(3.0 * u)))
             .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0 * u))
-                    .child(
-                        div()
-                            .id("monitor-level")
-                            .debug_selector(|| "monitor-level".into())
-                            .cursor_ns_resize()
-                            .child(ssl::knob_cell(Cap::Solid(pal::BLACK), "LEVEL", monitor_t, 22.0, u, true, false))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Middle,
-                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .w(px(66.0 * u))
-                            .gap(px(2.0 * u))
-                            .child(mbtn("dim", "DIM", dim, pal::LED_AMBER).on_click(
-                                cx.listener(move |p, _, _, cx| p.set_monitor(&["dim"], Value::bool(!dim), cx)),
-                            ))
-                            .child(mbtn("cut", "CUT", cut, pal::LED_RED).on_click(
-                                cx.listener(move |p, _, _, cx| p.set_monitor(&["cut"], Value::bool(!cut), cx)),
-                            ))
-                            .child(mbtn("mono", "MONO", mono, pal::LED_AMBER).on_click(cx.listener(
-                                move |p, _, _, cx| {
-                                    p.set_monitor(&["mono"], Value::bool(!mono), cx);
-                                    if !mono {
-                                        p.set_monitor(&["side"], Value::bool(false), cx);
-                                    }
-                                },
-                            )))
-                            .child(mbtn("side", "SIDE", side, pal::LED_AMBER).on_click(cx.listener(
-                                move |p, _, _, cx| {
-                                    p.set_monitor(&["side"], Value::bool(!side), cx);
-                                    if !side {
-                                        p.set_monitor(&["mono"], Value::bool(false), cx);
-                                    }
-                                },
-                            ))),
-                    ),
-            );
-        // the analyzers, on a dark inset as on any meter bridge
+                mbtn("dim", "DIM", dim, 0xe8b820)
+                    .on_click(cx.listener(move |p, _, _, cx| p.set_monitor(&["dim"], Value::bool(!dim), cx))),
+            )
+            .child(
+                mbtn("cut", "CUT", cut, 0xe0352c)
+                    .on_click(cx.listener(move |p, _, _, cx| p.set_monitor(&["cut"], Value::bool(!cut), cx))),
+            )
+            .child(ssl::legend("MONITORS", 5.0, u));
+        // the analyzers where the console has its screen: a dark inset at the top of the group faders' column
         let analyzers = div()
             .w(px(left_w * u))
             .p(px(3.0 * u))
@@ -240,27 +254,17 @@ impl MixingPage {
             .items_center()
             .gap(px(2.0 * u))
             .rounded(px(3.0 * u))
-            .bg(rgb(0x1a1c1f))
+            .bg(rgb(0x0c0d0e))
+            .border_1()
+            .border_color(rgb(pal::SHADOW))
             .child(desk::goniometer(reading.gonio.clone(), (left_w - 6.0) * u))
             .child(desk::correlation(reading.correlation, (left_w - 6.0) * u))
             .child(self.loudness_readout(&reading, (left_w - 6.0) * u, cx));
-        let left = div()
-            .w(px(left_w * u))
-            .flex_none()
-            .h_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(4.0 * u))
-            .child(div().flex().gap(px(2.0 * u)).child(vu("L", l)).child(vu("R", r)))
-            .child(comp)
-            .child(monitor)
-            .child(analyzers);
 
-        // the eight VCA masters (a gain on the fader law each, and a mute) and the master fader
+        // the eight VCA group faders (a gain on the fader law each, and a cut), in the faders' row
         let fh = self.master_fader_h;
         let node = core.port().find(id);
-        let vca = div().flex().gap(px(1.0 * u)).children((0..8).map(|i| {
+        let vca = div().flex().gap(px(2.0 * u)).children((0..8).map(|i| {
             let key = VCA_MASTERS[i];
             let t = Target::Fader(id, key);
             let travel = self.travel_of(&t, cx);
@@ -273,6 +277,8 @@ impl MixingPage {
                 .debug_selector(move || format!("vcam-{}", i + 1))
                 .h(px(fh))
                 .w(px(20.0 * u))
+                .rounded(px(1.5 * u))
+                .bg(gpui::rgba(0x00000038))
                 .cursor_ns_resize()
                 .child(ssl::fader(travel, fh, 20.0 * u, u, false))
                 .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)))
@@ -280,10 +286,10 @@ impl MixingPage {
                 .on_mouse_down(MouseButton::Middle, cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)));
             let mute = ssl::sbutton(
                 SharedString::from(format!("vcamute-{}", i + 1)),
-                "M",
+                "CUT",
                 muted,
                 pal::LED_RED,
-                18.0,
+                20.0,
                 11.0,
                 u,
             )
@@ -294,9 +300,23 @@ impl MixingPage {
                 .flex()
                 .flex_col()
                 .items_center()
-                .child(ssl::legend(format!("{}", i + 1), 7.0, u))
-                .child(f)
+                .gap(px(2.0 * u))
                 .child(mute)
+                .child(f)
+                .child(
+                    div()
+                        .w(px(20.0 * u))
+                        .h(px(14.0 * u))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(1.5 * u))
+                        .bg(rgb(0xe6e7e2))
+                        .text_size(px(8.0 * u))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(pal::INK))
+                        .child(format!("{}", i + 1)),
+                )
         }));
         let config = div()
             .id("master-config")
@@ -319,22 +339,62 @@ impl MixingPage {
                 p.config = if p.config == Some(id) { None } else { Some(id) };
                 cx.notify();
             }));
-        let right = div()
-            .flex_1()
+        // the left column: the analyzers at the top, the group faders at the foot
+        let left = div()
+            .w(px(left_w * u))
+            .flex_none()
             .h_full()
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section("VCA MASTERS", 166.0, u))
-            .child(vca)
+            .child(analyzers)
+            .child(div().flex_1())
+            .child(div().w(px(left_w * u)).flex().items_center().justify_between().child(ssl::section("VCA GROUPS", 120.0, u)).child(config))
             .child(div().h(px(2.0 * u)))
-            .child(config);
+            .child(vca);
+        // the right column, the master module: the meters, the compressor, the monitor knob, and at the foot the
+        // master fader with the monitoring buttons beside it
         let master_fader = div()
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section("MASTER", 60.0, u))
-            .child(self.s_big_fader(ch, false, fh, cx));
+            .gap(px(2.0 * u))
+            .child(div().rounded(px(1.5 * u)).bg(gpui::rgba(0x00000038)).child(self.s_big_fader(ch, false, fh, cx)))
+            .child(
+                div()
+                    .w(px(60.0 * u))
+                    .h(px(14.0 * u))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(1.5 * u))
+                    .bg(rgb(0xe6e7e2))
+                    .text_size(px(7.5 * u))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(pal::INK))
+                    .child("MASTER"),
+            );
+        let right = div()
+            .w(px(a_w * u))
+            .flex_none()
+            .h_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(4.0 * u))
+            .child(div().flex().gap(px(2.0 * u)).child(vu("L", l)).child(vu("R", r)))
+            .child(comp)
+            .child(div().flex_1())
+            .child(
+                div()
+                    .w(px(a_w * u))
+                    .flex()
+                    .items_end()
+                    .justify_center()
+                    .gap(px(10.0 * u))
+                    .child(master_fader)
+                    .child(div().flex().flex_col().items_center().gap(px(6.0 * u)).child(monitor_knob).child(matrix)),
+            );
         div()
             .id(SharedString::from(format!("strip-{}", id.number)))
             .debug_selector(move || format!("strip-{}", id.number))
@@ -350,7 +410,6 @@ impl MixingPage {
             .border_color(rgb(pal::SHADOW))
             .child(left)
             .child(right)
-            .child(master_fader)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |p, _: &MouseDownEvent, w, cx| {
