@@ -186,6 +186,8 @@ pub struct PluginPanel<H: PortHost> {
     graph: Option<GraphDraw>,
     /// The panel's own view (a selected tab, graph or string): not saved in the plugin
     view: u8,
+    /// How large the panel is drawn, 1 being its own size (the rack shows its units smaller)
+    zoom: f32,
     surf: Option<SurfDrag>,
     /// The mouse over a surface: (the control, local x, local y)
     cursor: Option<(usize, f32, f32)>,
@@ -249,6 +251,7 @@ impl<H: PortHost> PluginPanel<H> {
             drag: None,
             graph: None,
             view: 0,
+            zoom: 1.0,
             surf: None,
             cursor: None,
             marker: None,
@@ -2344,6 +2347,15 @@ impl<H: PortHost> PluginPanel<H> {
     // --- drawing
 
     /// The image of a control in its present state, at the screen's scale (cached by the state)
+    /// Draws the panel `zoom` times its size (its controls answer the mouse where they are drawn)
+    pub fn set_zoom(&mut self, zoom: f32, cx: &mut Context<Self>) {
+        let zoom = zoom.clamp(0.25, 4.0);
+        if zoom != self.zoom {
+            self.zoom = zoom;
+            cx.notify();
+        }
+    }
+
     fn control_image(&mut self, ctrl: usize, scale: f32, cx: &App) -> Arc<RenderImage> {
         let c = &self.spec.controls[ctrl];
         let (w, h) = c.size();
@@ -2906,8 +2918,10 @@ impl<H: PortHost> Render for PluginPanel<H> {
             self._activation = Some(crate::host::guard_activation(self.host.clone(), window, cx));
         }
         let spec = self.spec;
-        let (w, h) = spec.size;
-        let scale = window.scale_factor();
+        let z = self.zoom;
+        let (w, h) = (spec.size.0 * z, spec.size.1 * z);
+        // (the controls are rasterized at the zoom too, so they stay sharp)
+        let scale = window.scale_factor() * z;
         let view = self.view;
         self.refresh_lists(cx);
         let waves_pending = self.refresh_waves(cx);
@@ -2927,7 +2941,8 @@ impl<H: PortHost> Render for PluginPanel<H> {
             .map(|i| {
                 let c = &spec.controls[i];
                 let (cw, ch) = c.size();
-                (Bounds::new(point(px(c.x), px(c.y)), size(px(cw), px(ch))), self.control_image(i, scale, cx))
+                let at = Bounds::new(point(px(c.x * z), px(c.y * z)), size(px(cw * z), px(ch * z)));
+                (at, self.control_image(i, scale, cx))
             })
             .collect();
         let texts = self.texts(cx);
@@ -2954,7 +2969,7 @@ impl<H: PortHost> Render for PluginPanel<H> {
         root = root.child(
             canvas(
                 move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, cx| paint(bounds, hitbox, images, texts, weak, window, cx),
+                move |bounds, hitbox, window, cx| paint(bounds, hitbox, images, texts, weak, z, window, cx),
             )
             .absolute()
             .top_0()
@@ -2968,7 +2983,13 @@ impl<H: PortHost> Render for PluginPanel<H> {
             let (cw, ch) = c.size();
             let id = c.id;
             root = root.child(
-                div().absolute().left(px(c.x)).top(px(c.y)).w(px(cw)).h(px(ch)).debug_selector(move || id.to_string()),
+                div()
+                    .absolute()
+                    .left(px(c.x * z))
+                    .top(px(c.y * z))
+                    .w(px(cw * z))
+                    .h(px(ch * z))
+                    .debug_selector(move || id.to_string()),
             );
         }
         if let Some(f) = &self.float {
@@ -2977,8 +2998,8 @@ impl<H: PortHost> Render for PluginPanel<H> {
             root = root.child(
                 div()
                     .absolute()
-                    .left(px(c.x + cw + 2.0))
-                    .top(px(c.y))
+                    .left(px((c.x + cw) * z + 2.0))
+                    .top(px(c.y * z))
                     .p(px(3.))
                     .bg(rgb(theme::FLOAT_BG))
                     .text_color(rgb(theme::FLOAT_TEXT))
@@ -2990,9 +3011,9 @@ impl<H: PortHost> Render for PluginPanel<H> {
         }
         if let Some(m) = &self.menu {
             root = if m.choices {
-                root.child(self.render_choices(m.ctrl, m.x, m.y, cx))
+                root.child(self.render_choices(m.ctrl, m.x * z, m.y * z, cx))
             } else {
-                root.child(self.render_menu(m.ctrl, m.x, m.y, cx))
+                root.child(self.render_menu(m.ctrl, m.x * z, m.y * z, cx))
             };
         }
         if let Some(e) = &self.entry {
@@ -3219,6 +3240,7 @@ fn paint<H: PortHost>(
     images: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
     texts: Vec<Txt>,
     weak: WeakEntity<PluginPanel<H>>,
+    zoom: f32,
     window: &mut Window,
     cx: &mut App,
 ) {
@@ -3238,17 +3260,18 @@ fn paint<H: PortHost>(
             underline: None,
             strikethrough: None,
         };
-        let size_px = px(t.px);
+        let size_px = px(t.px * zoom);
         let ascent = window.text_system().ascent(font_id, size_px);
         let descent = window.text_system().descent(font_id, size_px);
         let line = window.text_system().shape_line(t.text.into(), size_px, &[run], None);
         let lw = line.width.as_f32();
-        let left = if t.centered { t.x - lw / 2.0 } else { t.x };
+        let left = if t.centered { t.x * zoom - lw / 2.0 } else { t.x * zoom };
         // a line box exactly ascent + descent high: its baseline is one ascent below its top
-        let top = if t.top { px(t.y) } else { px(t.y) - ascent };
+        let top = if t.top { px(t.y * zoom) } else { px(t.y * zoom) - ascent };
         let _ = line.paint(o + point(px(left), top), ascent + descent.abs(), TextAlign::Left, None, window, cx);
     }
-    let local = move |p: gpui::Point<Pixels>| ((p.x - o.x).as_f32(), (p.y - o.y).as_f32());
+    // (the panel works in its own pixels: the mouse's place is brought back from the zoom)
+    let local = move |p: gpui::Point<Pixels>| ((p.x - o.x).as_f32() / zoom, (p.y - o.y).as_f32() / zoom);
     let w = weak.clone();
     let hb = hitbox.clone();
     window.on_mouse_event(move |ev: &MouseDownEvent, phase, window, cx| {

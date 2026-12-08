@@ -92,7 +92,10 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                             })
                             .collect();
                         ws.core.update(cx, |core, _| core.report(|pt| pt.apply(lm_port::Label::new("Add an effect"), ops)));
-                        ws.open(screens::Screen::Effect, Some(lm_port::NodeId { kind: b'm', number: 0 }), window, cx);
+                        // (on the mixing page the rack is at the right of the desk already)
+                        if std::env::var("LM_PAGE").as_deref() != Ok("mixing") {
+                            ws.open(screens::Screen::Effect, Some(lm_port::NodeId { kind: b'm', number: 0 }), window, cx);
+                        }
                     });
                 }
                 // the window's close button asks before losing changes, like Quit

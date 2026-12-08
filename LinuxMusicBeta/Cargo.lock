@@ -3923,6 +3923,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lm-rack-face-dev"
+version = "0.1.0"
+dependencies = [
+ "lm-gui-plugins",
+ "lm-plugin",
+ "lm-plugins-ampandir",
+ "lm-plugins-analog",
+ "lm-plugins-effects",
+]
+
+[[package]]
 name = "lm-remote"
 version = "0.1.0"
 dependencies = [

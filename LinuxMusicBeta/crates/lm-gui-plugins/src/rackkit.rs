@@ -1057,3 +1057,91 @@ pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32)
     }
     out
 }
+
+// ---- the checks ------------------------------------------------------------------------------------------------
+
+/// Checks a face against its plugin's parameters (`key, default, min, max`): it is a rack unit, its first control is
+/// its backdrop, every control is on the plate and on a parameter the plugin has, and so is what its surfaces read.
+/// `Ok` with notes worth reading (the parameters the face leaves to the whole panel), or the problems
+pub fn check(face: &PanelSpec, plugin: &str, params: &[(&'static str, f64, f64, f64)]) -> Result<Vec<String>, Vec<String>> {
+    use crate::spec::Target;
+    let mut wrong = Vec::new();
+    let has = |key: &str| params.iter().any(|p| p.0 == key);
+    if face.plugin != plugin {
+        wrong.push(format!("the face says it is of {:?}, not of {plugin:?}", face.plugin));
+    }
+    if crate::rack_format_of(face.size).is_none() {
+        wrong.push(format!("its size {:?} is not a rack unit's: use rack_size(units, RackWidth::Full or Half)", face.size));
+    }
+    if face.background.is_some() || !face.labels.is_empty() {
+        wrong.push("a face has no artwork file and no labels: its backdrop draws everything".to_owned());
+    }
+    match face.controls.first() {
+        Some(first) if first.is_decoration() && first.size() == face.size => {}
+        _ => wrong.push("the first control is the backdrop, of the whole face's size (rackkit::backdrop)".to_owned()),
+    }
+    let mut used: Vec<&str> = Vec::new();
+    for c in &face.controls {
+        let (w, h) = c.size();
+        if c.x < 0.0 || c.y < 0.0 || c.x + w > face.size.0 + 0.01 || c.y + h > face.size.1 + 0.01 {
+            wrong.push(format!("{:?} is off the plate: at ({}, {}), {}x{}", c.id, c.x, c.y, w, h));
+        }
+        if let Kind::Surface(s) = &c.kind {
+            for key in s.reads {
+                if !has(key) {
+                    wrong.push(format!("{:?} reads {key:?}, which is no parameter of {plugin}", c.id));
+                }
+            }
+        }
+        if c.is_decoration() {
+            continue;
+        }
+        if let Target::Param(key) = c.target() {
+            if has(key) {
+                used.push(key);
+            } else {
+                wrong.push(format!("{:?} is on {key:?}, which is no parameter of {plugin}", c.id));
+            }
+        }
+    }
+    // two controls over each other (their boxes' centres closer than half their sizes)
+    let movers: Vec<&Control> = face.controls.iter().filter(|c| !c.is_decoration()).collect();
+    for (i, a) in movers.iter().enumerate() {
+        for b in &movers[i + 1..] {
+            let ((aw, ah), (bw, bh)) = (a.size(), b.size());
+            let (dx, dy) = ((a.x + aw / 2.0 - b.x - bw / 2.0).abs(), (a.y + ah / 2.0 - b.y - bh / 2.0).abs());
+            if dx < (aw + bw) / 2.0 * 0.72 && dy < (ah + bh) / 2.0 * 0.72 {
+                wrong.push(format!("{:?} and {:?} are over each other", a.id, b.id));
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        return Err(wrong);
+    }
+    let left: Vec<&str> = params.iter().map(|p| p.0).filter(|k| !used.contains(k)).collect();
+    let mut notes = Vec::new();
+    if !left.is_empty() {
+        notes.push(format!("not on the face (left to the whole panel): {}", left.join(", ")));
+    }
+    Ok(notes)
+}
+
+/// Saves the face's two pictures in `dir`, at twice the size: `<plugin>.png` at rest (the defaults, no signal) and
+/// `<plugin>-work.png` at work (every parameter at 80 % of its range, so the switches are on, and a loud live
+/// frame). The paths written
+pub fn save_pictures(face: &PanelSpec, params: &[(&'static str, f64, f64, f64)], dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let of = |key: &str| {
+        let p = params.iter().find(|p| p.0 == key).unwrap_or_else(|| panic!("{}: draws from no parameter {key:?}", face.plugin));
+        (p.1, p.2, p.3)
+    };
+    let busy = |key: &str| {
+        let (_, lo, hi) = of(key);
+        (lo + (hi - lo) * 0.8, lo, hi)
+    };
+    let frame = [0.5f32, 0.35, 0.4, 0.3, 0.45, 0.5, 0.6, 0.2, 0.3, 0.25, 0.5, 0.4];
+    let rest = dir.join(format!("{}.png", face.plugin));
+    let work = dir.join(format!("{}-work.png", face.plugin));
+    preview(face, &of, &[], 2.0).save_png(&rest.to_string_lossy());
+    preview(face, &busy, &frame, 2.0).save_png(&work.to_string_lossy());
+    vec![rest, work]
+}

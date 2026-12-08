@@ -318,8 +318,8 @@ pub struct MixingPage {
     /// group channels whose members are hidden (F-MIX-011): the interface's state, as in the legacy
     collapsed: HashSet<NodeId>,
     drag: Option<Drag>,
-    /// The small panels drawn in the rack itself (a plugin of a few controls has nothing to open), by insert
-    rack_panels: HashMap<NodeId, (std::sync::Arc<str>, gpui::AnyView)>,
+    /// The effects' rack of the selected channel, at the right of the desk
+    rack: Option<Entity<crate::screens::effect::EffectWindow>>,
     menu: Option<(Menu, Point<Pixels>)>,
     clipboard: Option<f64>,
     /// the highest peak since the last click, per channel, in dB (PeakIndicator)
@@ -395,7 +395,7 @@ impl MixingPage {
             linked,
             collapsed: HashSet::new(),
             drag: None,
-            rack_panels: HashMap::new(),
+            rack: None,
             menu: None,
             clipboard: None,
             peaks: HashMap::new(),
@@ -1047,37 +1047,46 @@ impl MixingPage {
         self.press(Target::Send(sid), 160.0, ch, ev, window, cx);
     }
 
-    fn open_effect(&mut self, insert: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.workspace.update(cx, |ws, cx| ws.open(Screen::Effect, Some(insert), window, cx));
-    }
-
-    /// Keeps a panel for each insert of the selected channel whose plugin's panel is small enough for the rack
-    fn update_rack_panels(&mut self, chs: &[ChannelView], window: &mut Window, cx: &mut Context<Self>) {
-        let want: Vec<(NodeId, std::sync::Arc<str>)> = chs
-            .iter()
-            .filter(|c| Some(c.id) == self.selected)
-            .flat_map(|c| c.inserts.iter())
-            .filter(|x| lm_gui_plugins::panel_place(&x.plugin) == Some(lm_gui_plugins::PanelPlace::Rack))
-            .map(|x| (x.id, x.plugin.clone()))
-            .collect();
-        self.rack_panels.retain(|id, (p, _)| want.iter().any(|(w, wp)| w == id && wp == p));
-        for (id, plugin) in want {
-            if !self.rack_panels.contains_key(&id)
-                && let Some(view) = lm_gui_plugins::open(&plugin, id, self.core.clone(), window, cx)
-            {
-                self.rack_panels.insert(id, (plugin, view));
-            }
+    /// An effect's controls: in the page's own rack (the channel of the insert is selected, so the rack shows it)
+    fn open_effect(&mut self, insert: NodeId, _window: &mut Window, cx: &mut Context<Self>) {
+        let owner = channels(self.core.read(cx)).into_iter().find(|c| c.inserts.iter().any(|x| x.id == insert));
+        if let Some(ch) = owner {
+            self.selected = Some(ch.id);
         }
+        if let Some(rack) = &self.rack {
+            let selected = self.selected;
+            rack.update(cx, |r, cx| {
+                r.set_channel(selected, cx);
+                r.show_insert(insert, cx);
+            });
+        }
+        cx.notify();
     }
 
-    /// The effect's controls: a large panel in a window of its own, the others in the effects' window
-    fn open_controls(&mut self, insert: NodeId, plugin: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if lm_gui_plugins::panel_place(plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
-            let title = crate::ui::i18n::plugin_name_text(&format!("plugin.{plugin}.name")).to_string();
-            let plugin = plugin.to_owned();
-            let _ = self.workspace.update(cx, |ws, cx| ws.open_plugin_popup(insert, &plugin, title, cx));
-        } else {
-            self.open_effect(insert, window, cx);
+    /// The rack shows the selected channel (made at the first frame: it needs the window)
+    fn update_rack(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rack = match &self.rack {
+            Some(r) => r.clone(),
+            None => {
+                let scx = crate::screens::ScreenCx {
+                    core: self.core.clone(),
+                    workspace: self.workspace.clone(),
+                    screen: Screen::Effect,
+                    target: self.selected.filter(|s| s.kind == b'm'),
+                    binding: None,
+                };
+                let r = cx.new(|cx| {
+                    let mut w = crate::screens::effect::EffectWindow::new(scx, window, cx);
+                    w.embed();
+                    w
+                });
+                self.rack = Some(r.clone());
+                r
+            }
+        };
+        let selected = self.selected;
+        if rack.read(cx).shown_channel() != selected {
+            rack.update(cx, |r, cx| r.set_channel(selected, cx));
         }
     }
 
@@ -2120,7 +2129,7 @@ impl MixingPage {
         };
         let meter_now = meter_mode(self.core.read(cx));
         let column = div()
-            .w(px(desk::RACK_W))
+            .w(px(crate::screens::effect::RACK_OUTER_W + 14.0))
             .flex_none()
             .h_full()
             .flex()
@@ -2233,153 +2242,12 @@ impl MixingPage {
             .when(!master, |d| {
                 d.child(led_box("link", "Link", linked).on_click(cx.listener(|p, _, _, cx| p.link_selected(cx))))
             });
-        // the effects rack (EffectRackView): each effect with its LED, its name, its point in the strip (analog; in
-        // digital every point collapses into the plain chain), its controls; "Add effect" at the end
-        let rows: Vec<AnyElement> = ch
-            .inserts
-            .iter()
-            .map(|ins| {
-                let (iid, bypass, point) = (ins.id, ins.bypass, ins.point.to_string());
-                let plugin = ins.plugin.clone();
-                // a small panel is drawn here, under the row, and has nothing to open
-                let inline = self.rack_panels.get(&iid).filter(|(p, _)| *p == plugin).map(|(_, v)| v.clone());
-                let panel = inline.clone().and_then(|view| {
-                    let (w, h) = lm_gui_plugins::panel_size(&plugin)?;
-                    Some(div().flex().justify_center().pb(px(4.)).child(div().flex_none().w(px(w)).h(px(h)).child(view)))
-                });
-                let row = div()
-                    .p(px(4.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("rack-led-{}", iid.number)))
-                            .debug_selector(move || format!("rack-led-{}", iid.number))
-                            .size(px(10.))
-                            .rounded(px(5.))
-                            .bg(rgb(if bypass { col::SLOT_LED_OFF } else { col::GREEN_LED }))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |p, _, _, cx| p.toggle(iid, &["bypass"], bypass, cx))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .overflow_hidden()
-                            .text_size(px(11.))
-                            .text_color(c(if bypass { THEME.text3 } else { THEME.text }))
-                            .child(crate::ui::i18n::plugin_name_text(&format!("plugin.{}.name", ins.plugin))),
-                    )
-                    .when(analog && !master, |d| {
-                        d.child(
-                            div()
-                                .id(SharedString::from(format!("point-{}", iid.number)))
-                                .debug_selector(move || format!("point-{}", iid.number))
-                                .w(px(80.))
-                                .px(px(4.))
-                                .rounded(px(2.))
-                                .bg(c(THEME.bg1))
-                                .text_size(px(9.))
-                                .text_color(c(THEME.text2))
-                                .cursor_pointer()
-                                .child(tr(point_name(&point)))
-                                .on_click(cx.listener(move |p, _, _, cx| {
-                                    let i = INSERT_POINTS
-                                        .iter()
-                                        .position(|x| *x == point)
-                                        .map_or(0, |i| (i + 1) % INSERT_POINTS.len());
-                                    p.apply(
-                                        "Insert point",
-                                        vec![EditOp::set(iid, &["point"], Value::text(INSERT_POINTS[i]))],
-                                        cx,
-                                    );
-                                })),
-                        )
-                    })
-                    .child({
-                        // W/D: the insert's wet/dry mix
-                        let t = Target::Knob(iid, WET);
-                        let travel = self.travel_of(&t, cx);
-                        let (t1, t2, t3) = (t.clone(), t.clone(), t);
-                        div()
-                            .id(SharedString::from(format!("wet-{}", iid.number)))
-                            .debug_selector(move || format!("wet-{}", iid.number))
-                            .flex()
-                            .flex_col()
-                            .items_center()
-                            .cursor_ns_resize()
-                            .child(desk::plain_knob(travel, 17.0))
-                            .child(div().text_size(px(7.)).text_color(c(THEME.text3)).child(tr("W/D")))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0, id, ev, w, cx)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0, id, ev, w, cx)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Middle,
-                                cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0, id, ev, w, cx)),
-                            )
-                    })
-                    .when(inline.is_none(), |d| {
-                        let plugin = plugin.clone();
-                        d.child(
-                            div()
-                                .id(SharedString::from(format!("controls-{}", iid.number)))
-                                .debug_selector(move || format!("controls-{}", iid.number))
-                                .px(px(4.))
-                                .rounded(px(2.))
-                                .bg(c(THEME.bg4))
-                                .text_size(px(9.))
-                                .cursor_pointer()
-                                .child(tr("Controls"))
-                                .on_click(cx.listener(move |p, _, w, cx| p.open_controls(iid, &plugin, w, cx))),
-                        )
-                    });
-                // a unit of the rack: between the ears, touching the next one
-                let unit = div()
-                    .id(SharedString::from(format!("rack-{}", iid.number)))
-                    .debug_selector(move || format!("rack-{}", iid.number))
-                    .bg(c(THEME.bg3))
-                    .border_1()
-                    .border_color(c(THEME.line))
-                    .child(row)
-                    .children(panel);
-                crate::screens::effect::rack_row(10.0, unit)
-                    .mx(px(2.))
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                            cx.stop_propagation();
-                            p.menu = Some((Menu::Effect(id, iid), ev.position));
-                            cx.notify();
-                        }),
-                    )
-                    .into_any_element()
-            })
-            .collect();
-        column.child(settings).children(self.ssl_config(chs, cx).filter(|_| analog)).child(
-            div().id("rack").flex_1().overflow_y_scroll().pt(px(4.)).children(rows).child(
-                div()
-                    .id("add-effect")
-                    .debug_selector(|| "add-effect".into())
-                    .mx(px(6.))
-                    .py(px(4.))
-                    .flex()
-                    .justify_center()
-                    .rounded(px(3.))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(c(THEME.line2))
-                    .text_size(px(11.))
-                    .text_color(c(THEME.text2))
-                    .cursor_pointer()
-                    .child(tr("Add effect"))
-                    .on_click(cx.listener(move |p, _, w, cx| p.add_effect(id, w, cx))),
-            ),
-        )
+        // the effects' rack of the selected channel (one rack in the program: the same the effects' screen shows)
+        let _ = id;
+        column
+            .child(settings)
+            .children(self.ssl_config(chs, cx).filter(|_| analog))
+            .child(div().id("rack").flex_1().min_h(px(0.)).children(self.rack.clone()))
     }
 }
 
@@ -2866,7 +2734,7 @@ impl Render for MixingPage {
         if self.selected.is_none_or(|s| !chs.iter().any(|c| c.id == s)) {
             self.selected = chs.iter().find(|c| c.kind == ChannelKind::Master).map(|c| c.id);
         }
-        self.update_rack_panels(&chs, window, cx);
+        self.update_rack(window, cx);
         // the peaks since the last click
         {
             let core = self.core.read(cx);

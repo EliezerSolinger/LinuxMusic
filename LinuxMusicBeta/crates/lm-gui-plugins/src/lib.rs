@@ -109,10 +109,17 @@ pub fn rack_face(plugin: &str) -> Option<&'static spec::PanelSpec> {
     panels::rack::face(plugin)
 }
 
-/// The rack face of a plugin node as a view
-pub fn open_face<H: PortHost>(plugin: &str, node: NodeId, host: Entity<H>, cx: &mut App) -> Option<AnyView> {
+/// The rack face of a plugin node as a view, drawn `zoom` times its size
+pub fn open_face<H: PortHost>(plugin: &str, node: NodeId, host: Entity<H>, zoom: f32, cx: &mut App) -> Option<AnyView> {
     let spec = rack_face(plugin)?;
-    Some(cx.new(|cx| PluginPanel::new(host, node, spec, cx)).into())
+    Some(
+        cx.new(|cx| {
+            let mut panel = PluginPanel::new(host, node, spec, cx);
+            panel.set_zoom(zoom, cx);
+            panel
+        })
+        .into(),
+    )
 }
 
 /// The rack format of a plugin's panel

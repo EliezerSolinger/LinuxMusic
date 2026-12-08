@@ -44,7 +44,14 @@ fn point_label(p: &str) -> &'static str {
 /// The legacy's card: 60 px tall
 const CARD_H: f32 = 62.0;
 /// The rack's ears, at each side of every unit and card
-const EAR_W: f32 = 18.0;
+const EAR_W: f32 = 16.0;
+/// How large the rack shows its units (1 is the panels' own size): a rack of 760 pixels would take half a screen
+pub const RACK_ZOOM: f32 = 0.7;
+/// A unit's width and a rack unit's height as the rack shows them
+const UNIT_W: f32 = lm_gui_plugins::RACK_W * RACK_ZOOM;
+const UNIT_U: f32 = lm_gui_plugins::RACK_U * RACK_ZOOM;
+/// The rack's whole width: the units, the two ears, the two wooden sides and the room around them
+pub const RACK_OUTER_W: f32 = UNIT_W + 2.0 * EAR_W + 18.0 + 12.0;
 
 /// An ear of the rack: the rail's strip with a screw at each end, as high as the row it is in (the rows touch, so
 /// the ears of a rack make its two rails)
@@ -180,6 +187,8 @@ pub struct EffectWindow {
     panels: HashMap<NodeId, (Arc<str>, AnyView, Subscription)>,
     /// The rack faces of the inserts that have one, always shown
     faces: HashMap<NodeId, (Arc<str>, AnyView)>,
+    /// Inside the mixing page (its rack of effects): no title bar, the page chooses the channel
+    embedded: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -204,13 +213,36 @@ impl EffectWindow {
             editor: EditorState::default(),
             panels: HashMap::new(),
             faces: HashMap::new(),
+            embedded: false,
             _subs: vec![observe],
         };
         w.set_channel(channel, cx);
         w
     }
 
-    fn set_channel(&mut self, ch: Option<NodeId>, cx: &mut Context<Self>) {
+    /// The rack as a part of the mixing page: it shows the channel the page gives it
+    pub(crate) fn embed(&mut self) {
+        self.embedded = true;
+    }
+
+    /// Opens an insert's controls: its panel in a window of its own when that is large, else pulled out under it
+    pub(crate) fn show_insert(&mut self, insert: NodeId, cx: &mut Context<Self>) {
+        let plugin = self.channel_view(cx).and_then(|c| c.inserts.into_iter().find(|x| x.id == insert)).map(|x| x.plugin);
+        let Some(plugin) = plugin else { return };
+        if lm_gui_plugins::panel_place(&plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
+            let title = plugin_name(&self.scx.core.read(cx).port().plugins(), &plugin).to_string();
+            let _ = self.scx.workspace.update(cx, |ws, cx| ws.open_plugin_popup(insert, &plugin, title, cx));
+        } else if !self.open.contains(&insert) {
+            self.open.push(insert);
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn shown_channel(&self) -> Option<NodeId> {
+        self.channel
+    }
+
+    pub(crate) fn set_channel(&mut self, ch: Option<NodeId>, cx: &mut Context<Self>) {
         if ch != self.channel {
             self.feed = ch.map(|c| self.scx.core.update(cx, |core, _| core.port_mut().feed(Topic::Node(c))));
         }
@@ -525,6 +557,17 @@ impl EffectWindow {
             .into_any_element()
     }
 
+    /// The dock at least `width` wide (nothing to widen inside the mixing page: its column is the rack's)
+    fn widen_dock(&self, width: f32, cx: &mut Context<Self>) {
+        if self.embedded {
+            return;
+        }
+        let workspace = self.scx.workspace.clone();
+        cx.defer(move |cx| {
+            let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(width, cx));
+        });
+    }
+
     /// A unit's bypass light on its ear: green when it works, dark when bypassed; a click turns it
     fn ear_light(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> AnyElement {
         let (id, bypass) = (x.id, x.bypass);
@@ -602,6 +645,7 @@ impl EffectWindow {
         } else {
             lm_gui_plugins::panel_size(&x.plugin).unwrap_or((lm_gui_plugins::RACK_W, lm_gui_plugins::RACK_U))
         };
+        let (w, h) = (w * RACK_ZOOM, h * RACK_ZOOM);
         let face = if is_face {
             self.faces.get(&id).filter(|(p, _)| *p == x.plugin).map(|(_, view)| view.clone())
         } else {
@@ -624,10 +668,10 @@ impl EffectWindow {
                     .id(("ef-power", id.number as usize))
                     .debug_selector(move || format!("ef-power-{index}"))
                     .absolute()
-                    .left(px(px_ - 14.0))
-                    .top(px(py_ - 20.0))
-                    .w(px(28.))
-                    .h(px(40.))
+                    .left(px((px_ - 14.0) * RACK_ZOOM))
+                    .top(px((py_ - 20.0) * RACK_ZOOM))
+                    .w(px(28. * RACK_ZOOM))
+                    .h(px(40. * RACK_ZOOM))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _, _, cx| {
@@ -682,15 +726,10 @@ impl EffectWindow {
         self.faces.retain(|id, (p, _)| faces.iter().any(|(w, wp)| w == id && wp == p));
         for (id, plugin) in faces {
             if !self.faces.contains_key(&id)
-                && let Some(view) = lm_gui_plugins::open_face(&plugin, id, self.scx.core.clone(), cx)
+                && let Some(view) = lm_gui_plugins::open_face(&plugin, id, self.scx.core.clone(), RACK_ZOOM, cx)
             {
                 self.faces.insert(id, (plugin, view));
-                // the dock opens as wide as the rack
-                let workspace = self.scx.workspace.clone();
-                cx.defer(move |cx| {
-                    let _ = workspace
-                        .update(cx, |ws, cx| ws.right_dock_at_least(lm_gui_plugins::RACK_W + 2.0 * EAR_W + 60.0, cx));
-                });
+                self.widen_dock(RACK_OUTER_W + 16.0, cx);
             }
         }
         let want: Vec<(NodeId, Arc<str>)> = inserts
@@ -709,6 +748,11 @@ impl EffectWindow {
                 continue;
             }
             let Some(entity) = lm_gui_plugins::open_entity(&plugin, id, self.scx.core.clone(), cx) else { continue };
+            // a rack unit is shown at the rack's size, as the faces are
+            let unit = lm_gui_plugins::panel_place(&plugin) == Some(lm_gui_plugins::PanelPlace::RackUnit);
+            if unit {
+                entity.update(cx, |p, cx| p.set_zoom(RACK_ZOOM, cx));
+            }
             let workspace = self.scx.workspace.clone();
             let core = self.scx.core.clone();
             let sub =
@@ -722,10 +766,7 @@ impl EffectWindow {
                 });
             // the dock opens as wide as the panel (it scrolls sideways when the window has no room for that)
             if let Some((w, _)) = lm_gui_plugins::panel_size(&plugin) {
-                let workspace = self.scx.workspace.clone();
-                cx.defer(move |cx| {
-                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 2.0 * EAR_W + 60.0, cx));
-                });
+                self.widen_dock(if unit { RACK_OUTER_W + 16.0 } else { w + 2.0 * EAR_W + 60.0 }, cx);
             }
             self.panels.insert(id, (plugin, entity.into(), sub));
         }
@@ -970,7 +1011,7 @@ impl Render for EffectWindow {
         while k < ch.inserts.len() {
             let x = &ch.inserts[k];
             if let Some((units, width, _)) = unit_of(&x.plugin) {
-                let h = f32::from(units) * lm_gui_plugins::RACK_U;
+                let h = f32::from(units) * UNIT_U;
                 let mut faces = vec![self.rack_unit(k, x, cx)];
                 let mut in_row = vec![(k, x)];
                 // a second unit of half width, of the same height, beside it
@@ -986,7 +1027,7 @@ impl Render for EffectWindow {
                     // a blank plate fills the other half
                     faces.push(
                         div()
-                            .w(px(lm_gui_plugins::RACK_W / 2.0))
+                            .w(px(UNIT_W / 2.0))
                             .h(px(h))
                             .bg(gpui::rgb(0x18191b))
                             .border_1()
@@ -1013,7 +1054,7 @@ impl Render for EffectWindow {
                         .flex()
                         .flex_none()
                         .child(rack_ear_with(EAR_W, left))
-                        .child(div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces))
+                        .child(div().w(px(UNIT_W)).h(px(h)).flex().children(faces))
                         .child(rack_ear_with(EAR_W, right))
                         .into_any_element(),
                 );
@@ -1073,13 +1114,15 @@ impl Render for EffectWindow {
             )
             .child(
                 div()
-                    .h(px(28.))
+                    // (inside the mixing page the page has the title and chooses the channel)
+                    .h(px(if self.embedded { 0. } else { 28. }))
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .gap(px(6.))
                     .px(px(8.))
                     .bg(c(THEME.bg2))
-                    .border_b_1()
+                    .when(!self.embedded, |d| d.border_b_1())
                     .border_color(c(THEME.line))
                     .child(
                         div()
@@ -1127,7 +1170,7 @@ impl Render for EffectWindow {
                         div()
                             .flex()
                             .min_h_full()
-                            .when(has_units, |d| d.w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W + 18.0)).flex_none())
+                            .when(has_units || self.embedded, |d| d.w(px(UNIT_W + 2.0 * EAR_W + 18.0)).flex_none())
                             .child(rack_cheek())
                             .child(
                                 div()
@@ -1138,7 +1181,7 @@ impl Render for EffectWindow {
                                     .bg(gpui::rgb(0x121314))
                                     .children(rows)
                                     .child(
-                                        rack_row(EAR_W, div().h(px(lm_gui_plugins::RACK_U)).bg(gpui::rgb(0x08080a)))
+                                        rack_row(EAR_W, div().h(px(UNIT_U)).bg(gpui::rgb(0x08080a)))
                                             .flex_1(),
                                     ),
                             )
