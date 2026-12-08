@@ -5,7 +5,7 @@ use gpui::{Context, Div, MouseButton, MouseDownEvent, SharedString, Stateful, di
 use lm_port::Value;
 
 use super::ssl::{MASTER_W, VCA_MASTERS, VCA_MUTES};
-use super::{B_ATK, B_REL, B_RATIO, Knob, MAKE, MixingPage, THR, Target};
+use super::{B_ATK, B_RATIO, B_REL, Knob, MAKE, MixingPage, THR, Target};
 use crate::model::{self, ChannelView};
 use crate::pages::desk::{self, rgb};
 use crate::pages::ssl::{self, Cap, pal};
@@ -112,7 +112,13 @@ impl MixingPage {
             .h(px(62.0 * u))
             .child(ssl::vu_face(pos(self.gr_needle), 1.0, gr_ticks, 120.0 * u, 62.0 * u, u, true))
             .children(ssl::vu_numbers(
-                &[(pos(20.0), "20", false), (pos(14.0), "14", false), (pos(8.0), "8", false), (pos(4.0), "4", false), (pos(0.0), "0", false)],
+                &[
+                    (pos(20.0), "20", false),
+                    (pos(14.0), "14", false),
+                    (pos(8.0), "8", false),
+                    (pos(4.0), "4", false),
+                    (pos(0.0), "0", false),
+                ],
                 120.0 * u,
                 62.0 * u,
                 u,
@@ -145,8 +151,14 @@ impl MixingPage {
             .child(
                 div()
                     .flex()
-                    .child(cell(self.s_knob(ch, THR, Cap::Solid(pal::WHITE), "THRESHOLD", 22.0, true, true, cx).into_any_element()))
-                    .child(cell(self.s_knob(ch, MAKE, Cap::Solid(pal::WHITE), "MAKE-UP", 22.0, false, true, cx).into_any_element())),
+                    .child(cell(
+                        self.s_knob(ch, THR, Cap::Solid(pal::WHITE), "THRESHOLD", 22.0, true, true, cx)
+                            .into_any_element(),
+                    ))
+                    .child(cell(
+                        self.s_knob(ch, MAKE, Cap::Solid(pal::WHITE), "MAKE-UP", 22.0, false, true, cx)
+                            .into_any_element(),
+                    )),
             )
             .child(
                 div()
@@ -212,7 +224,9 @@ impl MixingPage {
                     .text_color(rgb(pal::LEGEND))
                     .child(text)
             }))
-            .child(div().absolute().left(px(0.)).top(px(52.0 * u)).w(px(70.0 * u)).child(ssl::legend("MONITOR", 6.5, u)));
+            .child(
+                div().absolute().left(px(0.)).top(px(52.0 * u)).w(px(70.0 * u)).child(ssl::legend("MONITOR", 6.5, u)),
+            );
         let mbtn = |key: &'static str, text: &'static str, on: bool, lit: u32| {
             ssl::big_button(SharedString::from(format!("master-{key}")), tr(text), on, lit, 34.0, 22.0, u)
                 .debug_selector(move || format!("master-{key}"))
@@ -281,9 +295,18 @@ impl MixingPage {
                 .bg(gpui::rgba(0x00000038))
                 .cursor_ns_resize()
                 .child(ssl::fader(travel, fh, 20.0 * u, u, false))
-                .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)))
-                .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)))
-                .on_mouse_down(MouseButton::Middle, cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)));
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)),
+                );
             let mute = ssl::sbutton(
                 SharedString::from(format!("vcamute-{}", i + 1)),
                 "CUT",
@@ -296,27 +319,20 @@ impl MixingPage {
             .debug_selector(move || format!("vcamute-{}", i + 1))
             .on_mouse_down(MouseButton::Right, self.switch_menu(id, path, cx))
             .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, muted, cx)));
-            div()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(2.0 * u))
-                .child(mute)
-                .child(f)
-                .child(
-                    div()
-                        .w(px(20.0 * u))
-                        .h(px(14.0 * u))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(1.5 * u))
-                        .bg(rgb(0xe6e7e2))
-                        .text_size(px(8.0 * u))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(rgb(pal::INK))
-                        .child(format!("{}", i + 1)),
-                )
+            div().flex().flex_col().items_center().gap(px(2.0 * u)).child(mute).child(f).child(
+                div()
+                    .w(px(20.0 * u))
+                    .h(px(14.0 * u))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(1.5 * u))
+                    .bg(rgb(0xe6e7e2))
+                    .text_size(px(8.0 * u))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(pal::INK))
+                    .child(format!("{}", i + 1)),
+            )
         }));
         let config = div()
             .id("master-config")
@@ -349,7 +365,15 @@ impl MixingPage {
             .items_center()
             .child(analyzers)
             .child(div().flex_1())
-            .child(div().w(px(left_w * u)).flex().items_center().justify_between().child(ssl::section("VCA GROUPS", 120.0, u)).child(config))
+            .child(
+                div()
+                    .w(px(left_w * u))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(ssl::section("VCA GROUPS", 120.0, u))
+                    .child(config),
+            )
             .child(div().h(px(2.0 * u)))
             .child(vca);
         // the right column, the master module: the meters, the compressor, the monitor knob, and at the foot the

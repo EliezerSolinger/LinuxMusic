@@ -463,9 +463,10 @@ impl StepEditor {
     fn menu_items(&self, m: Menu, cx: &gpui::App) -> Vec<MenuItem> {
         let root = self.scx.core.read(cx).port().root();
         match m {
-            Menu::Items => {
-                midi_items(root, &mut self.clips.borrow_mut()).into_iter().map(|(id, l, _, _)| MenuItem::new(l, self.items.contains(&id))).collect()
-            }
+            Menu::Items => midi_items(root, &mut self.clips.borrow_mut())
+                .into_iter()
+                .map(|(id, l, _, _)| MenuItem::new(l, self.items.contains(&id)))
+                .collect(),
             Menu::Step => {
                 let step = self.items.first().and_then(|id| self.group(*id, cx)).map_or(BEAT / 4, |g| g.clip.step);
                 STEP_SIZES.iter().map(|(l, t)| MenuItem::new(*l, *t == step)).collect()
@@ -477,7 +478,8 @@ impl StepEditor {
         self.menu = None;
         match m {
             Menu::Items => {
-                let id = midi_items(self.scx.core.read(cx).port().root(), &mut self.clips.borrow_mut()).get(i).map(|x| x.0);
+                let id =
+                    midi_items(self.scx.core.read(cx).port().root(), &mut self.clips.borrow_mut()).get(i).map(|x| x.0);
                 if let Some(id) = id {
                     if let Some(k) = self.items.iter().position(|x| *x == id) {
                         self.items.remove(k);

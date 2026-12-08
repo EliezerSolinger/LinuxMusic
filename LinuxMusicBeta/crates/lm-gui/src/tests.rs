@@ -668,17 +668,21 @@ fn the_4000_g_controls(cx: &mut TestAppContext) {
     click(cx, &format!("eqser-{n}"));
     let field = |cx: &mut VisualTestContext, key: &str| {
         let core = core(&ws, cx);
-        core.read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(f64::NAN))
+        core.read_with(cx, |c, _| {
+            c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(f64::NAN)
+        })
     };
     drag(cx, &format!("fx-{n}-2"), 0.0, -40.0);
     assert!(field(cx, "fx2") > 0.0, "FX 2");
     click(cx, &format!("sendpre-{n}-2"));
-    let pre = core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|x| x.get("fxPre2").and_then(Value::as_bool)));
+    let pre =
+        core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|x| x.get("fxPre2").and_then(Value::as_bool)));
     assert_eq!(pre, Some(true), "PRE of FX 2");
     drag(cx, &format!("small-{n}"), 0.0, 30.0);
     assert!(field(cx, "monitor") < 1.0, "the small fader");
     click(cx, &format!("vca-{n}"));
-    let group = core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)));
+    let group =
+        core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)));
     assert_eq!(group, Some(1), "VCA 1");
 }
 
@@ -915,7 +919,8 @@ fn link_makes_a_vca_group(cx: &mut TestAppContext) {
     select_strip(&ws, cx, a);
     click_strip(cx, b, if cfg!(target_os = "macos") { Modifiers::command() } else { Modifiers::control() });
     let vca = |cx: &mut VisualTestContext, id: NodeId| {
-        core(&ws, cx).read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0))
+        core(&ws, cx)
+            .read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0))
     };
     click(cx, "link");
     let (va, vb) = (vca(cx, a), vca(cx, b));

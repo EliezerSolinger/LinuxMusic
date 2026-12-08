@@ -29,8 +29,14 @@ pub struct CompileActivity {
 }
 
 enum Message {
-    Returned { generation: ProgramGen, freed: Vec<NodeIndex> },
-    Ready { ticket: Ticket, core: Box<NodeCore> },
+    Returned {
+        generation: ProgramGen,
+        freed: Vec<NodeIndex>,
+    },
+    Ready {
+        ticket: Ticket,
+        core: Box<NodeCore>,
+    },
     TailEnded(NodeIndex),
     /// The audio clock passed a tail's safety deadline: look again (carries nothing, the clock is in `Shared`)
     ClockDue,

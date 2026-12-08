@@ -495,7 +495,10 @@ impl Export {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(section("Formats", div().flex().flex_col().gap(px(4.)).child(wav_row).child(flac_row).child(ogg_row).child(mp3_row)))
+            .child(section(
+                "Formats",
+                div().flex().flex_col().gap(px(4.)).child(wav_row).child(flac_row).child(ogg_row).child(mp3_row),
+            ))
             .child(section(
                 "Sample rate",
                 segmented(

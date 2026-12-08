@@ -459,7 +459,8 @@ impl Settings {
 
     /// The hand-set latency of one device pair (it is kept per pair, so it follows the devices)
     fn set_manual_offset(&mut self, cx: &mut Context<Self>, all: &[Value], pair: &str, frames: i64) {
-        let entry = Value::object([("devices", Value::text(pair)), ("frames", Value::int(frames.clamp(-48_000, 48_000)))]);
+        let entry =
+            Value::object([("devices", Value::text(pair)), ("frames", Value::int(frames.clamp(-48_000, 48_000)))]);
         let mut list: Vec<Value> = all.iter().filter(|k| text_of(k, "devices") != pair).cloned().collect();
         if frames != 0 {
             list.push(entry);
@@ -1274,7 +1275,11 @@ impl Settings {
                     .gap(px(4.))
                     .child(segmented(
                         "plugin-format",
-                        PLUGIN_FORMATS.iter().enumerate().map(|(i, (_, n))| ((*n).into(), i == self.plugin_format, true)).collect(),
+                        PLUGIN_FORMATS
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (_, n))| ((*n).into(), i == self.plugin_format, true))
+                            .collect(),
                         cx,
                         |s, i, _, cx| {
                             s.plugin_format = i;
@@ -1296,7 +1301,12 @@ impl Settings {
                                 button("scan-plugins", format!("{} {format_name}", tr("Scan")), false, 0)
                                     .debug_selector(|| "scan-plugins".into())
                                     .on_click(cx.listener(move |s, _, _, cx| {
-                                        port_action(&s.scx, "plugin.scan", obj(vec![("format", Value::text(format))]), cx);
+                                        port_action(
+                                            &s.scx,
+                                            "plugin.scan",
+                                            obj(vec![("format", Value::text(format))]),
+                                            cx,
+                                        );
                                     })),
                             ),
                     ),

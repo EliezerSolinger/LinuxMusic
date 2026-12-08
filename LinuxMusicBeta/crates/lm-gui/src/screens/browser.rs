@@ -22,7 +22,8 @@ use lm_port::{BrowseEntry, BrowsePage, EditOp, EntryId, EntryKind, Pending, Ref,
 use super::ScreenCx;
 use super::instrument::{apply_ops, cancel_target, run_action};
 use crate::actions::{
-    BrowserCloseFolder, BrowserDown, BrowserFind, BrowserOpenFolder, BrowserRefresh, BrowserSend, BrowserSendNew, BrowserUp,
+    BrowserCloseFolder, BrowserDown, BrowserFind, BrowserOpenFolder, BrowserRefresh, BrowserSend, BrowserSendNew,
+    BrowserUp,
 };
 use crate::model;
 use crate::ui::{THEME, c, loading_component, tr, tr_str, trf};
@@ -805,10 +806,9 @@ impl Browser {
                     }
                 }),
             )
-            .when_some(
-                e.info.get("description").and_then(Value::as_text).map(|d| tr_str(d)),
-                |row, text| row.tooltip(move |window, cx| row_tip(text, window, cx)),
-            )
+            .when_some(e.info.get("description").and_then(Value::as_text).map(|d| tr_str(d)), |row, text| {
+                row.tooltip(move |window, cx| row_tip(text, window, cx))
+            })
             .on_drag(drag, move |_, _, _, cx| cx.new(|_| DragLabel(label.clone())))
             .child(div().w(px(9.)).text_size(px(8.)).text_color(c(THEME.text3)).child(match e.kind {
                 EntryKind::Folder if open => "▾",
@@ -876,10 +876,13 @@ impl Browser {
         }
         if !is_plugin && e.kind != EntryKind::Folder && e.info.get("path").is_some() {
             let x = e.clone();
-            add("Tags…", std::rc::Rc::new(move |b, cx| {
-                b.tags_wanted = Some(x.clone());
-                cx.notify();
-            }));
+            add(
+                "Tags…",
+                std::rc::Rc::new(move |b, cx| {
+                    b.tags_wanted = Some(x.clone());
+                    cx.notify();
+                }),
+            );
         }
         if !is_plugin {
             let x = e.clone();
@@ -1082,7 +1085,9 @@ impl Render for Browser {
                 .map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect())
                 .unwrap_or_default();
             let field = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(tr("Tags, separated by commas")).default_value(current.join(", "))
+                InputState::new(window, cx)
+                    .placeholder(tr("Tags, separated by commas"))
+                    .default_value(current.join(", "))
             });
             let sub = cx.subscribe(&field, |b: &mut Browser, input, ev: &InputEvent, cx| {
                 if let InputEvent::PressEnter { .. } = ev {

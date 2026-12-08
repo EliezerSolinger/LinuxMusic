@@ -455,7 +455,10 @@ impl Workspace {
         let n = |k: &str| v.get(k).and_then(lm_port::Value::as_int);
         let (x, y, w, h) = (n("x")?, n("y")?, n("w")?, n("h")?);
         // a value from a file: kept on a sane screen area and a usable size
-        if !(-4000..=8000).contains(&x) || !(-4000..=8000).contains(&y) || !(240..=8000).contains(&w) || !(160..=8000).contains(&h)
+        if !(-4000..=8000).contains(&x)
+            || !(-4000..=8000).contains(&y)
+            || !(240..=8000).contains(&w)
+            || !(160..=8000).contains(&h)
         {
             return None;
         }

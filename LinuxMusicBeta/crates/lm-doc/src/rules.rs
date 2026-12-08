@@ -517,7 +517,9 @@ fn check_notes(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
     }
     let len = e.root().get("notes").and_then(Value::as_text).map_or(0, str::len);
     if len > crate::schemas::NOTES_MAX {
-        return Err(Error::new("doc.notes.too_long").arg("bytes", len as i64).arg("limit", crate::schemas::NOTES_MAX as i64));
+        return Err(Error::new("doc.notes.too_long")
+            .arg("bytes", len as i64)
+            .arg("limit", crate::schemas::NOTES_MAX as i64));
     }
     Ok(())
 }

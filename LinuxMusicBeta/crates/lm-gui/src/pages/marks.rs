@@ -372,10 +372,7 @@ impl MarksState {
         }
         let Some(id) = d.id else { return };
         let label = if d.part == Part::Marker { "Move the marker" } else { "Move the region" };
-        let g = d
-            .gesture
-            .take()
-            .unwrap_or_else(|| self.core.update(cx, |c, _| c.begin_gesture(Label::new(label))));
+        let g = d.gesture.take().unwrap_or_else(|| self.core.update(cx, |c, _| c.begin_gesture(Label::new(label))));
         let set = |k: &str, v: i64| EditOp::Set { id: Ref::Id(id), path: vec![PathStep::key(k)], value: Value::int(v) };
         let ops = match d.part {
             Part::Marker => vec![set("tick", (d.from0 + dt).max(0))],
@@ -645,9 +642,14 @@ impl MarksState {
             .items_center()
             .gap(px(6.))
             .child(div().text_size(px(12.)).mr(px(4.)).child(tr("Colour")))
-            .child(crate::ui::color::grid("mark-color", current, 14.0, 8, cx, move |p: &mut CompositionPage, col, _, cx| {
-                p.marks.set_color(id, Some(col), cx)
-            }));
+            .child(crate::ui::color::grid(
+                "mark-color",
+                current,
+                14.0,
+                8,
+                cx,
+                move |p: &mut CompositionPage, col, _, cx| p.marks.set_color(id, Some(col), cx),
+            ));
         row.child(
             div()
                 .id("mark-color-none")

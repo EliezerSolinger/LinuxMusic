@@ -108,7 +108,6 @@ pub const MENUS: &[MenuDef] = &[
     MenuDef { title: "Help", entries: &[Action("help.manual"), Action("help.about")] },
 ];
 
-
 /// The most items a dynamic submenu of the native bar shows
 pub const SLOTS: usize = 10;
 
@@ -219,7 +218,11 @@ pub fn install_native(cx: &mut App, status: &Value) {
                                 disabled: false,
                             })
                             .collect::<Vec<_>>();
-                        Some(MenuItem::Submenu(Menu { name: tr(kind.title()).into(), disabled: items.is_empty(), items }))
+                        Some(MenuItem::Submenu(Menu {
+                            name: tr(kind.title()).into(),
+                            disabled: items.is_empty(),
+                            items,
+                        }))
                     }
                     Action(id) => {
                         let def = actions::find(id)?;

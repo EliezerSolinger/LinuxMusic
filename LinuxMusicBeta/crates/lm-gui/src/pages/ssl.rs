@@ -332,7 +332,11 @@ pub fn route_button(
                 .rounded(px(1.2 * u))
                 .border_1()
                 .border_color(rgb(pal::SHADOW))
-                .bg(linear_gradient(180.0, linear_color_stop(rgb(0xdcdacd), 0.0), linear_color_stop(rgb(0xa9a79b), 1.0)))
+                .bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(rgb(0xdcdacd), 0.0),
+                    linear_color_stop(rgb(0xa9a79b), 1.0),
+                ))
                 .text_size(px(5.4 * u))
                 .line_height(px(6.0 * u))
                 .font_weight(FontWeight::BOLD)
@@ -431,21 +435,32 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
                 let c = rgb(c);
                 Rgba { r: c.r, g: c.g, b: c.b, a }
             };
-            let rect = |x: gpui::Pixels, y: gpui::Pixels, ww: f32, hh: f32| Bounds::new(point(x, y), size(px(ww), px(hh)));
+            let rect =
+                |x: gpui::Pixels, y: gpui::Pixels, ww: f32, hh: f32| Bounds::new(point(x, y), size(px(ww), px(hh)));
             // the slot: a groove with its lit lower-right edge
-            window.paint_quad(fill(rect(cx - px(1.9 * u), top - px(1.0 * u), 3.8 * u, travel + 2.0 * u), a8(0xffffff, 0.10)).corner_radii(px(1.9 * u)));
-            window.paint_quad(fill(rect(cx - px(1.6 * u), top - px(1.0 * u), 3.0 * u, travel + 1.6 * u), rgb(0x050506)).corner_radii(px(1.5 * u)));
+            window.paint_quad(
+                fill(rect(cx - px(1.9 * u), top - px(1.0 * u), 3.8 * u, travel + 2.0 * u), a8(0xffffff, 0.10))
+                    .corner_radii(px(1.9 * u)),
+            );
+            window.paint_quad(
+                fill(rect(cx - px(1.6 * u), top - px(1.0 * u), 3.0 * u, travel + 1.6 * u), rgb(0x050506))
+                    .corner_radii(px(1.5 * u)),
+            );
             let cy = top + px(travel * (1.0 - t.clamp(0.0, 1.0) as f32));
             let (x0, y0) = (cx - px(cap_w / 2.0), cy - px(cap_h / 2.0));
             // the knob's shadow on the panel
             for (k, a) in [(1.0f32, 0.12), (0.6, 0.16), (0.3, 0.20)] {
                 window.paint_quad(
-                    fill(rect(x0 + px(2.0 * u * k), y0 + px(2.6 * u * k), cap_w, cap_h), a8(0x000000, a)).corner_radii(px(1.8 * u)),
+                    fill(rect(x0 + px(2.0 * u * k), y0 + px(2.6 * u * k), cap_w, cap_h), a8(0x000000, a))
+                        .corner_radii(px(1.8 * u)),
                 );
             }
             // the block: its two slopes fall to the dip in the middle
             let (hi, mid, lo) = (0xf2f1e8, 0x9a998f, 0xcfcec4);
-            window.paint_quad(fill(rect(x0 - px(0.5), y0 - px(0.5), cap_w + 1.0, cap_h + 1.0), rgb(0x0a0a0b)).corner_radii(px(1.9 * u)));
+            window.paint_quad(
+                fill(rect(x0 - px(0.5), y0 - px(0.5), cap_w + 1.0, cap_h + 1.0), rgb(0x0a0a0b))
+                    .corner_radii(px(1.9 * u)),
+            );
             let half = cap_h / 2.0;
             let top_half = gpui::quad(
                 rect(x0, y0, cap_w, half),
@@ -455,7 +470,12 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
                 Hsla::transparent_black(),
                 BorderStyle::Solid,
             )
-            .corner_radii(gpui::Corners { top_left: px(1.6 * u), top_right: px(1.6 * u), bottom_left: px(0.0), bottom_right: px(0.0) });
+            .corner_radii(gpui::Corners {
+                top_left: px(1.6 * u),
+                top_right: px(1.6 * u),
+                bottom_left: px(0.0),
+                bottom_right: px(0.0),
+            });
             let bottom_half = gpui::quad(
                 rect(x0, cy, cap_w, half),
                 px(0.0),
@@ -464,7 +484,12 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
                 Hsla::transparent_black(),
                 BorderStyle::Solid,
             )
-            .corner_radii(gpui::Corners { top_left: px(0.0), top_right: px(0.0), bottom_left: px(1.6 * u), bottom_right: px(1.6 * u) });
+            .corner_radii(gpui::Corners {
+                top_left: px(0.0),
+                top_right: px(0.0),
+                bottom_left: px(1.6 * u),
+                bottom_right: px(1.6 * u),
+            });
             window.paint_quad(top_half);
             window.paint_quad(bottom_half);
             // the grip ridges: a dark groove and its lit edge, three above and three below the index
@@ -472,13 +497,22 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
             for i in 1..=ridges {
                 for sign in [-1.0f32, 1.0] {
                     let y = cy + px(sign * (2.2 + 2.6 * i as f32) * u);
-                    window.paint_quad(fill(rect(x0 + px(1.2 * u), y - px(0.4 * u), cap_w - 2.4 * u, 0.8 * u), a8(0x000000, 0.34)));
-                    window.paint_quad(fill(rect(x0 + px(1.2 * u), y + px(0.4 * u), cap_w - 2.4 * u, 0.6 * u), a8(0xffffff, 0.40)));
+                    window.paint_quad(fill(
+                        rect(x0 + px(1.2 * u), y - px(0.4 * u), cap_w - 2.4 * u, 0.8 * u),
+                        a8(0x000000, 0.34),
+                    ));
+                    window.paint_quad(fill(
+                        rect(x0 + px(1.2 * u), y + px(0.4 * u), cap_w - 2.4 * u, 0.6 * u),
+                        a8(0xffffff, 0.40),
+                    ));
                 }
             }
             // the sides: light at the left, shade at the right
             window.paint_quad(fill(rect(x0, y0 + px(1.5 * u), 0.9 * u, cap_h - 3.0 * u), a8(0xffffff, 0.45)));
-            window.paint_quad(fill(rect(x0 + px(cap_w - 1.1 * u), y0 + px(1.5 * u), 1.1 * u, cap_h - 3.0 * u), a8(0x000000, 0.28)));
+            window.paint_quad(fill(
+                rect(x0 + px(cap_w - 1.1 * u), y0 + px(1.5 * u), 1.1 * u, cap_h - 3.0 * u),
+                a8(0x000000, 0.28),
+            ));
             // the index line
             window.paint_quad(fill(rect(x0, cy - px(0.9 * u), cap_w, 1.8 * u), rgb(0x0c0c0c)));
         },
@@ -586,7 +620,13 @@ pub fn vu_numbers(marks: &[(f32, &'static str, bool)], w: f32, h: f32, u: f32, s
                 .text_size(px(size_px * u))
                 .line_height(px((size_px + 2.0) * u))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(rgb(if *red { 0xb01410 } else if dark { 0xe8e4d8 } else { 0x1c1408 }))
+                .text_color(rgb(if *red {
+                    0xb01410
+                } else if dark {
+                    0xe8e4d8
+                } else {
+                    0x1c1408
+                }))
                 .child(*text)
         })
         .collect()
@@ -601,7 +641,8 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
         |_, _, _| {},
         move |b, _, window, _| {
             let o = b.origin;
-            let rect = |x: f32, y: f32, ww: f32, hh: f32| Bounds::new(point(o.x + px(x), o.y + px(y)), size(px(ww), px(hh)));
+            let rect =
+                |x: f32, y: f32, ww: f32, hh: f32| Bounds::new(point(o.x + px(x), o.y + px(y)), size(px(ww), px(hh)));
             let plain = |bounds: Bounds<gpui::Pixels>, radius: f32, bg: gpui::Background| {
                 gpui::quad(bounds, px(radius), bg, px(0.0), Hsla::transparent_black(), BorderStyle::Solid)
             };
@@ -614,14 +655,16 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
             window.paint_quad(plain(
                 b,
                 3.2 * u,
-                linear_gradient(180.0, linear_color_stop(rgb(0x2c2d2f), 0.0), linear_color_stop(rgb(0x070708), 1.0)).into(),
+                linear_gradient(180.0, linear_color_stop(rgb(0x2c2d2f), 0.0), linear_color_stop(rgb(0x070708), 1.0))
+                    .into(),
             ));
             let (fw, fh) = (w - 2.0 * m, h - 2.0 * m);
             let (paper_hi, paper_lo) = if dark { (0x2b2824, 0x0e0d0c) } else { (0xf3d48a, 0xd9963c) };
             window.paint_quad(plain(
                 rect(m, m, fw, fh),
                 1.8 * u,
-                linear_gradient(180.0, linear_color_stop(rgb(paper_lo), 0.0), linear_color_stop(rgb(paper_hi), 1.0)).into(),
+                linear_gradient(180.0, linear_color_stop(rgb(paper_lo), 0.0), linear_color_stop(rgb(paper_hi), 1.0))
+                    .into(),
             ));
             // the lamp behind the paper: light pooled low in the middle, layer over layer
             let glow = if dark { (0xffa040, 0.035) } else { (0xfff6c8, 0.11) };
@@ -630,20 +673,34 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
                 let (gw, gh) = (fw * (0.25 + 0.75 * k), fh * (0.3 + 0.85 * k));
                 let (gx, gy) = (m + (fw - gw) / 2.0, m + fh * 0.72 - gh / 2.0);
                 let (y0, y1) = (gy.max(m), (gy + gh).min(m + fh));
-                window.paint_quad(plain(rect(gx, y0, gw, y1 - y0), gw.min(y1 - y0) / 2.0, alpha(glow.0, glow.1).into()));
+                window.paint_quad(plain(
+                    rect(gx, y0, gw, y1 - y0),
+                    gw.min(y1 - y0) / 2.0,
+                    alpha(glow.0, glow.1).into(),
+                ));
             }
             // the corners fall into shadow
             let shade_a = if dark { 0.35 } else { 0.30 };
             window.paint_quad(plain(
                 rect(m, m, fw, fh * 0.45),
                 1.8 * u,
-                linear_gradient(180.0, linear_color_stop(alpha(0x3a1c00, shade_a), 0.0), linear_color_stop(alpha(0x3a1c00, 0.0), 1.0)).into(),
+                linear_gradient(
+                    180.0,
+                    linear_color_stop(alpha(0x3a1c00, shade_a), 0.0),
+                    linear_color_stop(alpha(0x3a1c00, 0.0), 1.0),
+                )
+                .into(),
             ));
             for (x, angle) in [(m, 90.0), (m + fw * 0.78, 270.0)] {
                 window.paint_quad(plain(
                     rect(x, m, fw * 0.22, fh),
                     1.8 * u,
-                    linear_gradient(angle, linear_color_stop(alpha(0x3a1c00, shade_a * 0.8), 0.0), linear_color_stop(alpha(0x3a1c00, 0.0), 1.0)).into(),
+                    linear_gradient(
+                        angle,
+                        linear_color_stop(alpha(0x3a1c00, shade_a * 0.8), 0.0),
+                        linear_color_stop(alpha(0x3a1c00, 0.0), 1.0),
+                    )
+                    .into(),
                 ));
             }
             let at = |p: f32, r: f32| {
@@ -708,20 +765,36 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
             }
             // the cover over the movement, at the foot of the face
             let cw = fw * 0.36;
-            window.paint_quad(gpui::quad(
-                rect(m + (fw - cw) / 2.0, m + fh - cover_h, cw, cover_h + 0.5),
-                px(0.0),
-                linear_gradient(180.0, linear_color_stop(rgb(0x2a2a2c), 0.0), linear_color_stop(rgb(0x0c0c0d), 1.0)),
-                px(0.0),
-                Hsla::transparent_black(),
-                BorderStyle::Solid,
-            )
-            .corner_radii(gpui::Corners { top_left: px(2.5 * u), top_right: px(2.5 * u), bottom_left: px(0.0), bottom_right: px(0.0) }));
+            window.paint_quad(
+                gpui::quad(
+                    rect(m + (fw - cw) / 2.0, m + fh - cover_h, cw, cover_h + 0.5),
+                    px(0.0),
+                    linear_gradient(
+                        180.0,
+                        linear_color_stop(rgb(0x2a2a2c), 0.0),
+                        linear_color_stop(rgb(0x0c0c0d), 1.0),
+                    ),
+                    px(0.0),
+                    Hsla::transparent_black(),
+                    BorderStyle::Solid,
+                )
+                .corner_radii(gpui::Corners {
+                    top_left: px(2.5 * u),
+                    top_right: px(2.5 * u),
+                    bottom_left: px(0.0),
+                    bottom_right: px(0.0),
+                }),
+            );
             // the glass: a soft reflection across the top
             window.paint_quad(plain(
                 rect(m, m, fw, fh * 0.42),
                 1.8 * u,
-                linear_gradient(180.0, linear_color_stop(alpha(0xffffff, 0.16), 0.0), linear_color_stop(alpha(0xffffff, 0.0), 1.0)).into(),
+                linear_gradient(
+                    180.0,
+                    linear_color_stop(alpha(0xffffff, 0.16), 0.0),
+                    linear_color_stop(alpha(0xffffff, 0.0), 1.0),
+                )
+                .into(),
             ));
         },
     )
@@ -742,11 +815,7 @@ pub fn vu_ticks() -> Vec<f32> {
 /// The VU needle's step: it integrates over 300 ms (the VU standard: 99 % in 300 ms), the peak reading attacks at
 /// once and falls slowly. The engine already smooths the RMS, VU and K readings, so those only get a light smoothing
 pub fn needle_step(now: f32, target: f32, dt: f32, peak: bool) -> f32 {
-    let tau = if peak {
-        if target > now { 0.005 } else { 0.30 }
-    } else {
-        0.02
-    };
+    let tau = if peak { if target > now { 0.005 } else { 0.30 } } else { 0.02 };
     now + (target - now) * (1.0 - (-dt / tau).exp())
 }
 

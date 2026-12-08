@@ -201,7 +201,16 @@ actions!(
 
 actions!(
     browser,
-    [BrowserUp, BrowserDown, BrowserSend, BrowserSendNew, BrowserOpenFolder, BrowserCloseFolder, BrowserRefresh, BrowserFind]
+    [
+        BrowserUp,
+        BrowserDown,
+        BrowserSend,
+        BrowserSendNew,
+        BrowserOpenFolder,
+        BrowserCloseFolder,
+        BrowserRefresh,
+        BrowserFind
+    ]
 );
 
 /// One entry of the registry

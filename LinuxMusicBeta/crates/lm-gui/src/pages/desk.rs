@@ -714,4 +714,3 @@ pub fn group_marker(collapsed: bool) -> impl IntoElement {
 pub fn member_line(color: Rgba) -> Div {
     div().absolute().left(px(1.)).top(px(1.)).w(px(3.)).h_full().bg(Rgba { a: 0.55, ..color })
 }
-

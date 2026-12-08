@@ -8,7 +8,7 @@ use std::collections::HashSet;
 
 use gpui::{AnyElement, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, Pixels, Stateful};
 use lm_gui_plugins::Gesture;
-use lm_port::{PathStep};
+use lm_port::PathStep;
 
 use super::*;
 
@@ -478,7 +478,9 @@ impl CompositionPage {
         let uuid = model::at(&root, &["meta", "uuid"]).and_then(Value::as_text).unwrap_or("").to_string();
         let id_of = |v: &Value| v.get("id").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
         let mut items = Vec::new();
-        for (n, t) in root.get("tracks").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default().into_iter().enumerate() {
+        for (n, t) in
+            root.get("tracks").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default().into_iter().enumerate()
+        {
             for it in t.get("items").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default() {
                 if id_of(it).is_some_and(|i| ids.contains(&i)) {
                     items.push(Value::object([
@@ -709,9 +711,15 @@ impl CompositionPage {
                 return None;
             }
             let (ci, co) = (it.fade_in_curve as f32, it.fade_out_curve as f32);
-            if fi > 12.0 && { let (hx, hy) = curve_handle(x, fi, y, ih, ci); near(hx, hy) } {
+            if fi > 12.0 && {
+                let (hx, hy) = curve_handle(x, fi, y, ih, ci);
+                near(hx, hy)
+            } {
                 Some(ItemZone::FadeInCurve)
-            } else if fo > 12.0 && { let (hx, hy) = curve_handle(x + w - fo, fo, y, ih, co); near(hx, hy) } {
+            } else if fo > 12.0 && {
+                let (hx, hy) = curve_handle(x + w - fo, fo, y, ih, co);
+                near(hx, hy)
+            } {
                 Some(ItemZone::FadeOutCurve)
             } else {
                 None
@@ -756,8 +764,7 @@ impl CompositionPage {
         } else {
             Vec::new()
         };
-        let gesture =
-            (!copy).then(|| self.core.update(cx, |core, _| core.begin_gesture(Label::new("Item"))));
+        let gesture = (!copy).then(|| self.core.update(cx, |core, _| core.begin_gesture(Label::new("Item"))));
         self.item_drag = Some(ItemDrag {
             item,
             zone,
@@ -1363,7 +1370,8 @@ impl CompositionPage {
             ClipCmd::Fit => self.action("clip.fit", Value::object([("items", Self::ids_value(&targets))]), cx),
             ClipCmd::AutoLength => {
                 let tracks = self.tracks(cx);
-                let on = !item.is_some_and(|i| tracks.iter().flat_map(|t| &t.items).any(|x| x.id == i && x.auto_length));
+                let on =
+                    !item.is_some_and(|i| tracks.iter().flat_map(|t| &t.items).any(|x| x.id == i && x.auto_length));
                 let ops = targets.iter().map(|i| EditOp::set(*i, &["autoLength"], Value::bool(on))).collect();
                 self.apply("Auto size", ops, cx);
                 if on {
@@ -1669,7 +1677,9 @@ impl CompositionPage {
                 cx.set_global(crate::screens::export::ExportTrack(Some((track, None, name.unwrap_or_default()))));
                 let _ = self.workspace.update(cx, |ws, cx| ws.open(Screen::Export, None, window, cx));
             }
-            TrackCmd::Resample => self.action("track.resample", Value::object([("track", Value::text(track.to_string()))]), cx),
+            TrackCmd::Resample => {
+                self.action("track.resample", Value::object([("track", Value::text(track.to_string()))]), cx)
+            }
             TrackCmd::Rename => self.start_rename(track, window, cx),
             TrackCmd::Color => self.ed.palette = Some((ColorTarget::Track(track), window.mouse_position())),
             TrackCmd::ColorDefault => self.set_colors(&[track], 0, cx),

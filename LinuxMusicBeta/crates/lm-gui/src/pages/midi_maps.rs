@@ -45,20 +45,18 @@ impl MidiMapsPage {
 
     /// Sets a key path of a mapping: a node edit in the project, a preference on this machine
     fn set(&mut self, scope: MapScope, index: usize, path: &[&str], value: Value, cx: &mut Context<Self>) {
-        self.core.update(cx, |core, _| {
-            match scope {
-                MapScope::Project => {
-                    let id =
-                        core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
-                    if let Some(id) = id {
-                        core.report(|pt| pt.apply(Label::new("MIDI mapping"), vec![EditOp::set(id, path, value)]));
-                    }
+        self.core.update(cx, |core, _| match scope {
+            MapScope::Project => {
+                let id =
+                    core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
+                if let Some(id) = id {
+                    core.report(|pt| pt.apply(Label::new("MIDI mapping"), vec![EditOp::set(id, path, value)]));
                 }
-                MapScope::Machine => {
-                    let mut p = vec![PathStep::key("midiMap"), PathStep::Index(index)];
-                    p.extend(path.iter().map(|k| PathStep::key(k)));
-                    core.report(|pt| pt.set_preference(p, value));
-                }
+            }
+            MapScope::Machine => {
+                let mut p = vec![PathStep::key("midiMap"), PathStep::Index(index)];
+                p.extend(path.iter().map(|k| PathStep::key(k)));
+                core.report(|pt| pt.set_preference(p, value));
             }
         });
         cx.notify();
@@ -66,20 +64,18 @@ impl MidiMapsPage {
 
     fn remove(&mut self, scope: MapScope, m: &Mapping, index: usize, cx: &mut Context<Self>) {
         let id = m.id;
-        self.core.update(cx, |core, _| {
-            match (scope, id) {
-                (MapScope::Project, Some(id)) => {
-                    core.report(|pt| pt.apply(Label::new("MIDI: tirar o mapa"), vec![EditOp::Remove { id: Ref::Id(id) }]));
-                }
-                _ => {
-                    let kept: Vec<Value> = core
-                        .port()
-                        .preferences()
-                        .get("midiMap")
-                        .map(|l| l.items().enumerate().filter(|(i, _)| *i != index).map(|(_, v)| v.clone()).collect())
-                        .unwrap_or_default();
-                    core.report(|pt| pt.set_preference(vec![PathStep::key("midiMap")], Value::list(kept)));
-                }
+        self.core.update(cx, |core, _| match (scope, id) {
+            (MapScope::Project, Some(id)) => {
+                core.report(|pt| pt.apply(Label::new("MIDI: tirar o mapa"), vec![EditOp::Remove { id: Ref::Id(id) }]));
+            }
+            _ => {
+                let kept: Vec<Value> = core
+                    .port()
+                    .preferences()
+                    .get("midiMap")
+                    .map(|l| l.items().enumerate().filter(|(i, _)| *i != index).map(|(_, v)| v.clone()).collect())
+                    .unwrap_or_default();
+                core.report(|pt| pt.set_preference(vec![PathStep::key("midiMap")], Value::list(kept)));
             }
         });
         cx.notify();
@@ -204,7 +200,8 @@ impl Render for MidiMapsPage {
         let entity = cx.entity();
         let actions = self.pick.map(|at| {
             let defs: Vec<_> = crate::actions::REGISTRY.iter().collect();
-            let items = defs.iter().map(|d| crate::screens::piano_roll::kit::MenuItem::new(tr(d.label), false)).collect();
+            let items =
+                defs.iter().map(|d| crate::screens::piano_roll::kit::MenuItem::new(tr(d.label), false)).collect();
             let (e1, e2) = (entity.downgrade(), entity.downgrade());
             let ids: Vec<&'static str> = defs.iter().map(|d| d.id).collect();
             crate::screens::piano_roll::kit::popup(
@@ -215,7 +212,8 @@ impl Render for MidiMapsPage {
                     let _ = e1.update(cx, |p, cx| {
                         p.pick = None;
                         if let Some(id) = ids.get(i) {
-                            let target = lm_port::MapTarget::Action { id: (*id).into(), params: Value::NULL, value_into: None };
+                            let target =
+                                lm_port::MapTarget::Action { id: (*id).into(), params: Value::NULL, value_into: None };
                             midi::learn(&p.core, target, MapScope::Project, cx);
                         }
                         cx.notify();

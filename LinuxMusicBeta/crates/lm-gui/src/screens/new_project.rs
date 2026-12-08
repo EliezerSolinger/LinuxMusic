@@ -64,10 +64,10 @@ impl NewProject {
         let template = if asked {
             template
         } else {
-            let list = scx.core.read(cx).port().status().get("templates").map(|l| l.items().cloned().collect::<Vec<_>>());
-            let default = list.unwrap_or_default().iter().position(|t| {
-                t.get("default").and_then(Value::as_bool) == Some(true)
-            });
+            let list =
+                scx.core.read(cx).port().status().get("templates").map(|l| l.items().cloned().collect::<Vec<_>>());
+            let default =
+                list.unwrap_or_default().iter().position(|t| t.get("default").and_then(Value::as_bool) == Some(true));
             default.map_or(template, |i| i + 1)
         };
         NewProject { scx, name, place, rate, template, _subs: subs }

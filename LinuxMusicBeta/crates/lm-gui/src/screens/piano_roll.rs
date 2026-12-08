@@ -567,13 +567,7 @@ impl PianoRoll {
     }
 
     /// Updates a drag's gesture, opening it at the first change (field changes only)
-    fn gesture(
-        &self,
-        g: &mut Option<Gesture>,
-        label: &'static str,
-        changes: Vec<NoteChange>,
-        cx: &mut Context<Self>,
-    ) {
+    fn gesture(&self, g: &mut Option<Gesture>, label: &'static str, changes: Vec<NoteChange>, cx: &mut Context<Self>) {
         let Some(id) = self.clip else { return };
         let old = self.notes(cx);
         let ops = note_ops(id, &old, changes);
@@ -3260,8 +3254,8 @@ pub mod kit {
 
     use gpui::{
         AnyView, App, AppContext, Context, Div, ElementId, Entity, FontWeight, Hsla, IntoElement, MouseButton,
-        MouseMoveEvent, MouseUpEvent, Pixels, Point, Rgba, SharedString, Stateful, Subscription, TextAlign, TextRun,
-        Render, WeakEntity, Window, anchored, canvas, deferred, div, prelude::*, px,
+        MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Rgba, SharedString, Stateful, Subscription, TextAlign,
+        TextRun, WeakEntity, Window, anchored, canvas, deferred, div, prelude::*, px,
     };
     use gpui_component::input::{Input, InputEvent, InputState};
     use gpui_component::tooltip::Tooltip;

@@ -5,7 +5,9 @@
 //! height a 1080p window gives the page, and the desk shrinks with the window rather than scrolling vertically.
 //! The keys are the ones of I-23 (docs/interfaces.md).
 
-use gpui::{AnyElement, Context, Div, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Stateful, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Div, MouseButton, MouseDownEvent, ScrollEvent, SharedString, Stateful, div, prelude::*, px,
+};
 use lm_port::{EditOp, NodeId, Value};
 
 use super::{Knob, MixingPage, PAN, Scale, Target, knob, meter_mode, meter_sides};
@@ -81,7 +83,8 @@ pub const DYN_IN: &[&str] = &["rack", "dynamics", "on"];
 pub const C_THRESH: Knob =
     knob("dynamics", "compAmount", "THRESHOLD", "Compressor threshold", 0, Scale::Lin(0.0, 1.0), 0.0, "");
 pub const C_RATIO: Knob = knob("dynamics", "compRatio", "RATIO", "Compressor ratio", 0, Scale::Lin(0.0, 1.0), 0.0, "");
-pub const C_REL: Knob = knob("dynamics", "compRelease", "RELEASE", "Compressor release", 0, Scale::Lin(0.0, 1.0), 0.5, "");
+pub const C_REL: Knob =
+    knob("dynamics", "compRelease", "RELEASE", "Compressor release", 0, Scale::Lin(0.0, 1.0), 0.5, "");
 pub const C_FAST: &[&str] = &["rack", "dynamics", "compFast"];
 pub const G_RANGE: Knob = knob("dynamics", "gateRange", "RANGE", "Gate range", 0, Scale::Lin(0.0, 40.0), 0.0, "dB");
 pub const G_THRESH: Knob =
@@ -311,7 +314,13 @@ impl MixingPage {
                 "swap" => ch.swap,
                 "mute" => ch.mute,
                 "solo" => ch.solo,
-                other => self.core.read(cx).port().find(id).and_then(|n| n.get(other).and_then(Value::as_bool)).unwrap_or(false),
+                other => self
+                    .core
+                    .read(cx)
+                    .port()
+                    .find(id)
+                    .and_then(|n| n.get(other).and_then(Value::as_bool))
+                    .unwrap_or(false),
             }
         };
         ssl::sbutton(SharedString::from(format!("{tag}-{}", id.number)), tr(label), on, led, w, h, self.u)
@@ -334,7 +343,13 @@ impl MixingPage {
             .h(px(h * u))
             .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), w * u, h * u, u, false))
             .children(ssl::vu_numbers(
-                &[(ssl::vu_position(-20.0), "20", false), (ssl::vu_position(-7.0), "7", false), (ssl::vu_position(-3.0), "3", false), (ssl::vu_position(0.0), "0", false), (ssl::vu_position(3.0), "3", true)],
+                &[
+                    (ssl::vu_position(-20.0), "20", false),
+                    (ssl::vu_position(-7.0), "7", false),
+                    (ssl::vu_position(-3.0), "3", false),
+                    (ssl::vu_position(0.0), "0", false),
+                    (ssl::vu_position(3.0), "3", true),
+                ],
                 w * u,
                 h * u,
                 u,
@@ -416,7 +431,11 @@ impl MixingPage {
         s.legend(-2.0, -2.0, 16.0, "GAIN", true);
         self.s_put(&mut s, ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "", 0, 4.0, false, cx);
         s.ends(COL[0], 4.0, "-", "+");
-        s.put(COL[1] + 1.5, 6.0, self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 11.0, cx));
+        s.put(
+            COL[1] + 1.5,
+            6.0,
+            self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 11.0, cx),
+        );
         s.put(COL[1] - 1.5, 20.0, stage);
         s.build(INPUT_H)
     }
@@ -443,7 +462,9 @@ impl MixingPage {
             s.put(COL[1] + 1.5, 3.0, self.s_switch(ch, "cfast", "F ATT", C_FAST, pal::LED_AMBER, 24.0, 10.0, cx));
         } else {
             // another model's own controls, in the same three places
-            for ((k, label), (col, y)) in super::ssl_models::knobs(model_key).into_iter().zip([(0, 0.0), (1, 17.0), (0, 40.0)]) {
+            for ((k, label), (col, y)) in
+                super::ssl_models::knobs(model_key).into_iter().zip([(0, 0.0), (1, 17.0), (0, 40.0)])
+            {
                 self.s_put(&mut s, ch, k, white, label, col, y, false, cx);
             }
             s.put(COL[1] - 1.0, 3.0, super::ssl_models::speed_button(self, ch, model_key, cx));
@@ -463,10 +484,18 @@ impl MixingPage {
         s.put(
             COL[1] + 1.5,
             88.0,
-            ssl::sbutton(SharedString::from(format!("gexp-{}", id.number)), "GATE", !exp, pal::LED_AMBER, 24.0, 10.0, u)
-                .debug_selector(move || format!("gexp-{}", id.number))
-                .on_mouse_down(MouseButton::Right, self.switch_menu(id, G_EXP, cx))
-                .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, G_EXP, exp, cx))),
+            ssl::sbutton(
+                SharedString::from(format!("gexp-{}", id.number)),
+                "GATE",
+                !exp,
+                pal::LED_AMBER,
+                24.0,
+                10.0,
+                u,
+            )
+            .debug_selector(move || format!("gexp-{}", id.number))
+            .on_mouse_down(MouseButton::Right, self.switch_menu(id, G_EXP, cx))
+            .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, G_EXP, exp, cx))),
         );
         // the two LED columns: the compressor's (yellow, red at the top) and the gate's (green), 20 14 10 6 3 dB
         let steps = [20.0f32, 14.0, 10.0, 6.0, 3.0];
@@ -500,8 +529,18 @@ impl MixingPage {
                     p.apply("Dynamics routing", ops, cx);
                 }))
         };
-        s.put(10.0, 155.0, route("preeq", ["CH", "IN"], on && pre, true).on_mouse_down(MouseButton::Right, self.switch_menu(id, PRE_EQ, cx)));
-        s.put(36.0, 155.0, route("dynin", ["CH", "OUT"], on && !pre, false).on_mouse_down(MouseButton::Right, self.switch_menu(id, DYN_IN, cx)));
+        s.put(
+            10.0,
+            155.0,
+            route("preeq", ["CH", "IN"], on && pre, true)
+                .on_mouse_down(MouseButton::Right, self.switch_menu(id, PRE_EQ, cx)),
+        );
+        s.put(
+            36.0,
+            155.0,
+            route("dynin", ["CH", "OUT"], on && !pre, false)
+                .on_mouse_down(MouseButton::Right, self.switch_menu(id, DYN_IN, cx)),
+        );
         div().flex().flex_col().items_center().child(ssl::section("DYNAMICS", INNER_W, u)).child(s.build(DYN_H))
     }
 
@@ -543,13 +582,33 @@ impl MixingPage {
         self.s_put(&mut s, ch, HF_F, cap(caps::HF), "kHz", 1, y(17.0), false, cx);
         s.ends(COL[1], y(17.0), "1.5", "16");
         band(&mut s, "HMF", 34.0);
-        self.s_put(&mut s, ch, eq_gain("hmfGain", "HMF", "EQ high mid gain", black), cap(caps::HMF), "", 0, y(34.0), true, cx);
+        self.s_put(
+            &mut s,
+            ch,
+            eq_gain("hmfGain", "HMF", "EQ high mid gain", black),
+            cap(caps::HMF),
+            "",
+            0,
+            y(34.0),
+            true,
+            cx,
+        );
         gain(&mut s, y(34.0));
         self.s_put(&mut s, ch, HMF_F, cap(caps::HMF), "kHz", 1, y(51.0), false, cx);
         s.ends(COL[1], y(51.0), ".6", "7");
         self.s_put(&mut s, ch, HMF_Q, cap(caps::HMF), "Q", 0, y(68.0), false, cx);
         band(&mut s, "LMF", 102.0);
-        self.s_put(&mut s, ch, eq_gain("lmfGain", "LMF", "EQ low mid gain", black), cap(caps::LMF), "", 0, y(102.0), true, cx);
+        self.s_put(
+            &mut s,
+            ch,
+            eq_gain("lmfGain", "LMF", "EQ low mid gain", black),
+            cap(caps::LMF),
+            "",
+            0,
+            y(102.0),
+            true,
+            cx,
+        );
         gain(&mut s, y(102.0));
         self.s_put(&mut s, ch, LMF_F, cap(caps::LMF), "kHz", 1, y(119.0), false, cx);
         s.ends(COL[1], y(119.0), ".2", "2.5");
@@ -562,9 +621,21 @@ impl MixingPage {
         // the bell shapes printed at the two ends of each Q: broad at the left, narrow at the right
         for qy in [y(68.0), y(136.0)] {
             let by = qy + BOX + 1.5;
-            s.path(vec![(COL[0] - 0.5, by + 3.0), (COL[0] + 1.5, by + 2.0), (COL[0] + 3.5, by), (COL[0] + 5.5, by + 2.0), (COL[0] + 7.5, by + 3.0)]);
+            s.path(vec![
+                (COL[0] - 0.5, by + 3.0),
+                (COL[0] + 1.5, by + 2.0),
+                (COL[0] + 3.5, by),
+                (COL[0] + 5.5, by + 2.0),
+                (COL[0] + 7.5, by + 3.0),
+            ]);
             let nx = COL[0] + BOX - 5.5;
-            s.path(vec![(nx - 1.5, by + 3.0), (nx + 1.0, by + 2.6), (nx + 2.0, by), (nx + 3.0, by + 2.6), (nx + 5.5, by + 3.0)]);
+            s.path(vec![
+                (nx - 1.5, by + 3.0),
+                (nx + 1.0, by + 2.6),
+                (nx + 2.0, by),
+                (nx + 3.0, by + 2.6),
+                (nx + 5.5, by + 3.0),
+            ]);
         }
         let bx = COL[1] + 1.5;
         let edge = INNER_W - 0.5;
@@ -585,7 +656,9 @@ impl MixingPage {
             y(98.5),
             ssl::sbutton(SharedString::from(format!("eqser-{}", id.number)), "E", black, pal::LED_AMBER, 24.0, 10.0, u)
                 .debug_selector(move || format!("eqser-{}", id.number))
-                .on_click(cx.listener(move |p, _, _, cx| p.set_choice(id, "eq", "series", if black { "g" } else { "e" }, cx))),
+                .on_click(
+                    cx.listener(move |p, _, _, cx| p.set_choice(id, "eq", "series", if black { "g" } else { "e" }, cx)),
+                ),
         );
         // OVERLOAD, at the foot of the section
         s.legend(COL[1] - 6.0, y(200.0), 28.0, "OVERLOAD", false);
@@ -607,10 +680,15 @@ impl MixingPage {
             let travel = self.travel_of(&t, cx);
             let sel = format!("fx-{}-{}", id.number, i + 1);
             let s2 = sel.clone();
-            let mut knob = div()
-                .id(SharedString::from(sel))
-                .debug_selector(move || s2.clone())
-                .child(ssl::knob_face(Cap::Solid(caps::SEND), travel, D_SMALL, u, !is_return, false, 7));
+            let mut knob = div().id(SharedString::from(sel)).debug_selector(move || s2.clone()).child(ssl::knob_face(
+                Cap::Solid(caps::SEND),
+                travel,
+                D_SMALL,
+                u,
+                !is_return,
+                false,
+                7,
+            ));
             if !is_return {
                 let (t1, t2, t3, t4) = (t.clone(), t.clone(), t.clone(), t);
                 knob = knob
@@ -630,7 +708,13 @@ impl MixingPage {
                     );
             }
             let path = FX_PRE[i];
-            let pre = self.core.read(cx).port().find(id).and_then(|n| n.get(path[0]).and_then(Value::as_bool)).unwrap_or(false);
+            let pre = self
+                .core
+                .read(cx)
+                .port()
+                .find(id)
+                .and_then(|n| n.get(path[0]).and_then(Value::as_bool))
+                .unwrap_or(false);
             let pre_btn = ssl::sbutton(
                 SharedString::from(format!("sendpre-{}-{}", id.number, i + 1)),
                 "PRE",
@@ -675,8 +759,14 @@ impl MixingPage {
             .child(ssl::fader(travel, hh, 20.0 * u, u, false))
             .on_scroll(cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_small(id, ev, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)))
-            .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)))
-            .on_mouse_down(MouseButton::Middle, cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)));
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)),
+            );
         let mut s = Sheet::new(u);
         s.put(0.0, 0.0, ssl::fader_scale(hh, u, false));
         s.put(16.0, 0.0, f);
@@ -718,10 +808,13 @@ impl MixingPage {
                 .on_mouse_down(MouseButton::Right, self.switch_menu(id, field, cx))
                 .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, field, on, cx)))
         };
-        self.s_row()
-            .gap(px(2.0 * u))
-            .child(big("solo", "SOLO", solo, 0xe8b820, &["solo"]))
-            .child(big("mute", "CUT", mute, 0xe0352c, &["mute"]))
+        self.s_row().gap(px(2.0 * u)).child(big("solo", "SOLO", solo, 0xe8b820, &["solo"])).child(big(
+            "mute",
+            "CUT",
+            mute,
+            0xe0352c,
+            &["mute"],
+        ))
     }
 
     /// The big fader with the group selector (VCA 1 to 8) over it and the scale beside it; `h` is the fader's
@@ -731,7 +824,8 @@ impl MixingPage {
         let id = ch.id;
         let travel = view::gain_to_travel(ch.volume);
         let grab = h - 30.0 * u;
-        let group = self.core.read(cx).port().find(id).and_then(|n| n.get(VCA_KEY).and_then(Value::as_int)).unwrap_or(0);
+        let group =
+            self.core.read(cx).port().find(id).and_then(|n| n.get(VCA_KEY).and_then(Value::as_int)).unwrap_or(0);
         let vca_btn = ssl::sbutton(
             SharedString::from(format!("vca-{}", id.number)),
             if group == 0 { tr("VCA").to_string() } else { format!("VCA {group}") },
@@ -771,20 +865,15 @@ impl MixingPage {
                 MouseButton::Middle,
                 cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, "volume"), grab, id, ev, w, cx)),
             );
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .when(with_vca, |d| d.child(vca_btn))
-            .child(
-                div()
-                    .flex()
-                    .justify_center()
-                    .gap(px(2.0 * u))
-                    .mt(px(2.0 * u))
-                    .child(ssl::fader_scale(h, u, true))
-                    .child(fader),
-            )
+        div().flex().flex_col().items_center().when(with_vca, |d| d.child(vca_btn)).child(
+            div()
+                .flex()
+                .justify_center()
+                .gap(px(2.0 * u))
+                .mt(px(2.0 * u))
+                .child(ssl::fader_scale(h, u, true))
+                .child(fader),
+        )
     }
 
     /// One channel of the analog desk
@@ -876,27 +965,21 @@ impl MixingPage {
             })));
         let peak_text = if peak <= -60.0 { "-inf".to_string() } else { format!("{:.1}", peak + mode.offset()) };
         let peak_red = mode.over(peak + mode.offset());
-        let bridge = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(route)
-            .child(self.s_vu(ch, INNER_W, VU_H))
-            .child(
-                div()
-                    .id(SharedString::from(format!("peak-{}", id.number)))
-                    .debug_selector(move || format!("peak-{}", id.number))
-                    .h(px(8.0 * u))
-                    .text_size(px(6.0 * u))
-                    .line_height(px(8.0 * u))
-                    .text_color(rgb(if peak_red { 0xff5040 } else { pal::LEGEND }))
-                    .cursor_pointer()
-                    .child(peak_text)
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.peaks.insert(id, -100.0);
-                        cx.notify();
-                    })),
-            );
+        let bridge = div().flex().flex_col().items_center().child(route).child(self.s_vu(ch, INNER_W, VU_H)).child(
+            div()
+                .id(SharedString::from(format!("peak-{}", id.number)))
+                .debug_selector(move || format!("peak-{}", id.number))
+                .h(px(8.0 * u))
+                .text_size(px(6.0 * u))
+                .line_height(px(8.0 * u))
+                .text_color(rgb(if peak_red { 0xff5040 } else { pal::LEGEND }))
+                .cursor_pointer()
+                .child(peak_text)
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    p.peaks.insert(id, -100.0);
+                    cx.notify();
+                })),
+        );
         let name: AnyElement = match renaming {
             Some(state) => div()
                 .w(px(INNER_W * u))
@@ -967,7 +1050,13 @@ impl MixingPage {
             .when(active, |d| d.border_t_2().border_color(rgb(0x2f7de0)))
             .when(ch.mute, |d| d.opacity(0.82))
             .children(group.map(|g| {
-                div().absolute().left(px(0.)).top(px(0.)).w(px(3.0 * u)).h_full().bg(rgb(g.color.unwrap_or(pal::LEGEND)))
+                div()
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(0.))
+                    .w(px(3.0 * u))
+                    .h_full()
+                    .bg(rgb(g.color.unwrap_or(pal::LEGEND)))
             }))
             .children(ch.color.map(|c| div().absolute().left(px(0.)).top(px(0.)).w_full().h(px(3.0 * u)).bg(rgb(c))))
             .when(ch.kind == ChannelKind::Group, |d| {
@@ -1007,7 +1096,13 @@ impl MixingPage {
                     .rounded(px(1.5 * u))
                     .bg(gpui::rgba(0x00000038))
                     .child(self.s_big_fader(ch, true, self.fader_h, cx))
-                    .child(div().absolute().right(px(1.0 * u)).top(px((VCA_H + 8.0) * u)).child(self.s_effect_leds(ch, cx))),
+                    .child(
+                        div()
+                            .absolute()
+                            .right(px(1.0 * u))
+                            .top(px((VCA_H + 8.0) * u))
+                            .child(self.s_effect_leds(ch, cx)),
+                    ),
             )
             .child(name)
             .on_mouse_down(
@@ -1069,4 +1164,3 @@ impl MixingPage {
         self.needles = next;
     }
 }
-

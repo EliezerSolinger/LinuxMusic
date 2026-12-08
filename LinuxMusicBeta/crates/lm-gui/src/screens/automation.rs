@@ -915,7 +915,9 @@ impl AutomationEditor {
     fn set_mode(&mut self, mode: &'static str, cx: &mut Context<Self>) {
         let Some(id) = self.lane else { return };
         self.scx.core.update(cx, |core, _| {
-            core.report(|pt| pt.apply(Label::new("Automation mode"), vec![EditOp::set(id, &["mode"], Value::text(mode))]));
+            core.report(|pt| {
+                pt.apply(Label::new("Automation mode"), vec![EditOp::set(id, &["mode"], Value::text(mode))])
+            });
         });
         cx.notify();
     }

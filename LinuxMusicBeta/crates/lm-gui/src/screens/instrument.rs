@@ -29,8 +29,8 @@ use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::{
-    BrowsePage, EditOp, Feed, FieldKind, Label, Loading, NodeId, NodeSchema, Pending, PluginInfo, Ref,
-    Scale, Target, Topic, Value,
+    BrowsePage, EditOp, Feed, FieldKind, Label, Loading, NodeId, NodeSchema, Pending, PluginInfo, Ref, Scale, Target,
+    Topic, Value,
 };
 
 mod note_effects;
@@ -113,7 +113,6 @@ impl Ctl {
     }
 
     fn clamp(&self, v: f64) -> f64 {
-
         match &self.kind {
             // a MIDI controller's value is a whole number
             CtlKind::Knob { min, max, .. } if matches!(self.slot, Slot::Cc(_)) => fit(v, *min, *max).round(),
@@ -1820,8 +1819,11 @@ impl InstrumentWindow {
         let bounds = self.keys_bounds.clone();
         // the base note, the first and the last key of the track (F-IJN-021)
         let marks = self.track_view(cx).map_or([None; 3], |_| {
-            let keys = self.track.and_then(|t| self.scx.core.read(cx).port().find(t)).and_then(|n| n.get("keys").cloned());
-            let at = |k: &str| keys.as_ref().and_then(|v| v.get(k)).and_then(Value::as_int).and_then(|n| u8::try_from(n).ok());
+            let keys =
+                self.track.and_then(|t| self.scx.core.read(cx).port().find(t)).and_then(|n| n.get("keys").cloned());
+            let at = |k: &str| {
+                keys.as_ref().and_then(|v| v.get(k)).and_then(Value::as_int).and_then(|n| u8::try_from(n).ok())
+            };
             [at("base"), at("first"), at("last")]
         });
         div()
@@ -2825,7 +2827,8 @@ impl InstrumentWindow {
     fn next_pad(&self, cx: &Context<Self>) -> Option<String> {
         let track = self.track?;
         let root = self.scx.core.read(cx).port().root().clone();
-        let t = root.get("tracks")?.items().find(|t| t.get("id").and_then(Value::as_text) == Some(&track.to_string()))?;
+        let t =
+            root.get("tracks")?.items().find(|t| t.get("id").and_then(Value::as_text) == Some(&track.to_string()))?;
         let state = t.get("instrument")?.get("state")?;
         if state.get("format").and_then(Value::as_text) != Some("pads") {
             return None;

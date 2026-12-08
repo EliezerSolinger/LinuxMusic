@@ -29,44 +29,42 @@ impl MidiBinding {
 
     /// Sets a key path of a mapping: a node edit in the project, a preference on this machine
     fn set(&mut self, scope: MapScope, index: usize, path: &[&str], value: Value, cx: &mut Context<Self>) {
-        self.scx.core.update(cx, |core, _| {
-            match scope {
-                MapScope::Project => {
-                    let id =
-                        core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
-                    if let Some(id) = id {
-                        core.report(|pt| pt.apply(Label::new("MIDI mapping"), vec![EditOp::set(id, path, value)]));
-                    }
+        self.scx.core.update(cx, |core, _| match scope {
+            MapScope::Project => {
+                let id =
+                    core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
+                if let Some(id) = id {
+                    core.report(|pt| pt.apply(Label::new("MIDI mapping"), vec![EditOp::set(id, path, value)]));
                 }
-                MapScope::Machine => {
-                    let mut p = vec![PathStep::key("midiMap"), PathStep::Index(index)];
-                    p.extend(path.iter().map(|k| PathStep::key(k)));
-                    core.report(|pt| pt.set_preference(p, value));
-                }
+            }
+            MapScope::Machine => {
+                let mut p = vec![PathStep::key("midiMap"), PathStep::Index(index)];
+                p.extend(path.iter().map(|k| PathStep::key(k)));
+                core.report(|pt| pt.set_preference(p, value));
             }
         });
         cx.notify();
     }
 
     fn remove(&mut self, scope: MapScope, index: usize, cx: &mut Context<Self>) {
-        self.scx.core.update(cx, |core, _| {
-            match scope {
-                MapScope::Project => {
-                    let id =
-                        core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
-                    if let Some(id) = id {
-                        core.report(|pt| pt.apply(Label::new("MIDI: tirar o mapa"), vec![EditOp::Remove { id: lm_port::Ref::Id(id) }]));
-                    }
+        self.scx.core.update(cx, |core, _| match scope {
+            MapScope::Project => {
+                let id =
+                    core.port().root().get("midiMap").and_then(|l| l.items().nth(index)).and_then(crate::model::id_of);
+                if let Some(id) = id {
+                    core.report(|pt| {
+                        pt.apply(Label::new("MIDI: tirar o mapa"), vec![EditOp::Remove { id: lm_port::Ref::Id(id) }])
+                    });
                 }
-                MapScope::Machine => {
-                    let kept: Vec<Value> = core
-                        .port()
-                        .preferences()
-                        .get("midiMap")
-                        .map(|l| l.items().enumerate().filter(|(i, _)| *i != index).map(|(_, v)| v.clone()).collect())
-                        .unwrap_or_default();
-                    core.report(|pt| pt.set_preference(vec![PathStep::key("midiMap")], Value::list(kept)));
-                }
+            }
+            MapScope::Machine => {
+                let kept: Vec<Value> = core
+                    .port()
+                    .preferences()
+                    .get("midiMap")
+                    .map(|l| l.items().enumerate().filter(|(i, _)| *i != index).map(|(_, v)| v.clone()).collect())
+                    .unwrap_or_default();
+                core.report(|pt| pt.set_preference(vec![PathStep::key("midiMap")], Value::list(kept)));
             }
         });
         cx.notify();

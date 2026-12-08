@@ -1351,27 +1351,32 @@ impl MixingPage {
                 )
         })));
         // the arrow into the strip, and PRE: this send taps before the fader (the model's `pre`), lit when it does
-        d = d.child(div().h(px(8.)).flex().justify_center().items_center().gap(px(2.)).children(send_from_selected.map(
-            |s| {
-                let (sid, pre) = (s.id, s.pre);
-                [
-                    desk::send_arrow().w(px(14.)).into_any_element(),
-                    desk::desk_button(
-                        SharedString::from(format!("sendpre-{}", id.number)),
-                        "PRE",
-                        pre,
-                        Light::Amber,
-                        22.0,
-                        8.0,
-                        6.0,
-                    )
-                    .debug_selector(move || format!("sendpre-{}", id.number))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(move |p, _, _, cx| p.toggle(sid, &["pre"], pre, cx)))
-                    .into_any_element(),
-                ]
-            },
-        ).into_iter().flatten()));
+        d = d.child(
+            div().h(px(8.)).flex().justify_center().items_center().gap(px(2.)).children(
+                send_from_selected
+                    .map(|s| {
+                        let (sid, pre) = (s.id, s.pre);
+                        [
+                            desk::send_arrow().w(px(14.)).into_any_element(),
+                            desk::desk_button(
+                                SharedString::from(format!("sendpre-{}", id.number)),
+                                "PRE",
+                                pre,
+                                Light::Amber,
+                                22.0,
+                                8.0,
+                                6.0,
+                            )
+                            .debug_selector(move || format!("sendpre-{}", id.number))
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |p, _, _, cx| p.toggle(sid, &["pre"], pre, cx)))
+                            .into_any_element(),
+                        ]
+                    })
+                    .into_iter()
+                    .flatten(),
+            ),
+        );
         // the number (an effect return has none: the channels are numbered without them)
         d = d.child(div().h(px(13.)).children(number.filter(|_| !is_return).map(desk::lcd)));
         // the sends to the effect returns (not on the returns themselves)
@@ -2117,7 +2122,8 @@ impl MixingPage {
         let mono = ch.mono;
         let flag = |sec: &str, def: bool| model::at(&ch.rack, &[sec, "on"]).and_then(Value::as_bool).unwrap_or(def);
         let (xfmr, tol) = (flag("transformer", false), flag("tolerance", true));
-        let linked = self.core.read(cx).port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0) > 0;
+        let linked =
+            self.core.read(cx).port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0) > 0;
         let led_box = |key: &'static str, text: &'static str, on: bool| {
             div()
                 .id(key)
@@ -2852,12 +2858,8 @@ impl Render for MixingPage {
         let first = (self.scroll / strip_w).floor() as usize;
         let fit = (area_w.max(viewport.width.as_f32()) / strip_w).ceil() as usize + 1;
         let offset = -(self.scroll - first as f32 * strip_w);
-        let strips: Vec<AnyElement> = normal
-            .iter()
-            .skip(first)
-            .take(fit)
-            .map(|(n, c)| self.any_strip(c, *n, &chs, analog, cx))
-            .collect();
+        let strips: Vec<AnyElement> =
+            normal.iter().skip(first).take(fit).map(|(n, c)| self.any_strip(c, *n, &chs, analog, cx)).collect();
         let show_ghost = first + fit > normal.len();
         let returns: Vec<AnyElement> = chs
             .iter()

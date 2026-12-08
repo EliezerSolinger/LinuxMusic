@@ -16,8 +16,7 @@ use lm_port::Value;
 use super::{Screen, ScreenCx};
 use crate::actions::{
     ActionDef, ExportMidi, ImportFiles, OpenAbout, OpenExport, OpenNewProject, OpenNotes, OpenNotices, OpenProject,
-    REGISTRY,
-    SaveAs, keys_of,
+    REGISTRY, SaveAs, keys_of,
 };
 use crate::ui::{THEME, c, caption, tr};
 use crate::workspace::Workspace;

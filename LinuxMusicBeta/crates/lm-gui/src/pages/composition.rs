@@ -22,13 +22,14 @@ use lm_time::TempoMap;
 
 use crate::actions::{
     ArrCopy, ArrCut, ArrPaste, BarLeft, BarRight, DeleteItem, Duplicate, EmptyItem, Glue, InsertBar, OpenItem,
-    RemoveBar, SelectAllItems, SelectNoItems, Split, TempoHere, ToolDraw, ToolKnife, ToolSelect, ZoomIn, ZoomOut, ZoomReset,
+    RemoveBar, SelectAllItems, SelectNoItems, Split, TempoHere, ToolDraw, ToolKnife, ToolSelect, ZoomIn, ZoomOut,
+    ZoomReset,
 };
 use crate::core::Core;
 use crate::model::{self, ItemView, TrackView};
 use crate::screens::Screen;
 use crate::tiles::{TileCache, level_for, paint_wave, tile_range};
-use crate::ui::{THEME, button, c, tbutton, knob_face, loading_component, meter, midi, tr, tr_str, track_color, trf};
+use crate::ui::{THEME, button, c, knob_face, loading_component, meter, midi, tbutton, tr, tr_str, track_color, trf};
 use crate::view::{self, TimelineView};
 
 mod edit;
@@ -951,10 +952,8 @@ impl CompositionPage {
     /// A new empty folder track at the end (F-ARR-010); tracks go into it from their menu or by dragging
     fn add_folder(&mut self, cx: &mut Context<Self>) {
         let n = self.tracks(cx).len();
-        let node = Value::object([
-            ("name", Value::text(trf("Folder {0}", &[&(n + 1)]))),
-            ("folder", Value::bool(true)),
-        ]);
+        let node =
+            Value::object([("name", Value::text(trf("Folder {0}", &[&(n + 1)]))), ("folder", Value::bool(true))]);
         self.apply(
             "Add folder",
             vec![EditOp::Insert { temp: 0, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index: n, node }],
@@ -1429,8 +1428,8 @@ impl CompositionPage {
                     .child(trf("used in {0} parts", &[&uses])),
             )
             .child(
-                tbutton(SharedString::from(format!("take-listen-{item}-{l}")), tr("Listen"), solo, THEME.green).on_click(
-                    cx.listener(move |p, _, _, cx| {
+                tbutton(SharedString::from(format!("take-listen-{item}-{l}")), tr("Listen"), solo, THEME.green)
+                    .on_click(cx.listener(move |p, _, _, cx| {
                         let seg = Value::object([
                             ("from", Value::int(0)),
                             ("to", Value::int(length)),
@@ -1438,8 +1437,7 @@ impl CompositionPage {
                             ("fade", Value::int(0)),
                         ]);
                         p.apply("Listen to the layer", vec![EditOp::set(item, &["comp"], Value::list([seg]))], cx);
-                    }),
-                ),
+                    })),
             )
             .into_any_element()
     }
@@ -1507,8 +1505,18 @@ fn capitalize(s: &str) -> String {
 
 /// What the paint closure needs, gathered in render (the closure is 'static and cannot borrow the port)
 enum Paint {
-    Lane { y: f32, h: f32 },
-    Item { y: f32, h: f32, x: f32, w: f32, color: u32, body: Body },
+    Lane {
+        y: f32,
+        h: f32,
+    },
+    Item {
+        y: f32,
+        h: f32,
+        x: f32,
+        w: f32,
+        color: u32,
+        body: Body,
+    },
     Edges {
         y: f32,
         h: f32,
@@ -1520,11 +1528,30 @@ enum Paint {
         gain: f64,
         selected: bool,
     },
-    Boundary { y: f32, h: f32, x: f32, fade_px: f32 },
-    Overlap { y: f32, h: f32, x: f32, w: f32 },
+    Boundary {
+        y: f32,
+        h: f32,
+        x: f32,
+        fade_px: f32,
+    },
+    Overlap {
+        y: f32,
+        h: f32,
+        x: f32,
+        w: f32,
+    },
     /// A capture xrun's silence in a take, between x0 and x1 (F-REC-084)
-    Gap { y: f32, h: f32, x: f32, w: f32 },
-    Curve { y: f32, h: f32, pts: Vec<(f32, f32)> },
+    Gap {
+        y: f32,
+        h: f32,
+        x: f32,
+        w: f32,
+    },
+    Curve {
+        y: f32,
+        h: f32,
+        pts: Vec<(f32, f32)>,
+    },
 }
 
 /// A lane's xrun gaps as (x, width) between `a` and `z`; the waveform is drawn from the item's start, so a gap's x
@@ -1598,7 +1625,11 @@ impl CompositionPage {
                                 if let Some(src) = seg.lane.and_then(|l| it.lane(l)).and_then(|l| l.source.clone()) {
                                     wants.push((src.clone(), x, spp, a, b));
                                     parts.push((src, x, spp, a, b));
-                                    for (gx, gw) in seg.lane.and_then(|l| it.lane(l)).map_or(Vec::new(), |l| gap_marks(l, x, spp, a, b)) {
+                                    for (gx, gw) in seg
+                                        .lane
+                                        .and_then(|l| it.lane(l))
+                                        .map_or(Vec::new(), |l| gap_marks(l, x, spp, a, b))
+                                    {
                                         gaps.push((gx, gw));
                                     }
                                 }
@@ -2081,7 +2112,9 @@ fn paint_one(window: &mut Window, cache: &mut TileCache, p: &Paint, o: gpui::Poi
             let (iy, ih) = (y + 3.0, h - 6.0);
             // fades: the part above the fade's curve is shaded; the handles are in the top 7 px, and a small one
             // sits on the curve in the middle of a selected item's fade (its tension)
-            for (fx, fw, left, curve) in [(*x, *fade_in, true, curves.0), (x + iw - fade_out, *fade_out, false, curves.1)] {
+            for (fx, fw, left, curve) in
+                [(*x, *fade_in, true, curves.0), (x + iw - fade_out, *fade_out, false, curves.1)]
+            {
                 if fw > 0.5 {
                     let power = fade_power(curve);
                     let mut pb = PathBuilder::fill();
@@ -2104,7 +2137,10 @@ fn paint_one(window: &mut Window, cache: &mut TileCache, p: &Paint, o: gpui::Poi
                     }
                     if *selected && fw > 12.0 {
                         let (hx, hy) = curve_handle(fx, fw, iy, ih, curve);
-                        window.paint_quad(fill(Bounds::new(at(hx - 2.5, hy - 2.5), size(px(5.0), px(5.0))), c(THEME.blue)));
+                        window.paint_quad(fill(
+                            Bounds::new(at(hx - 2.5, hy - 2.5), size(px(5.0), px(5.0))),
+                            c(THEME.blue),
+                        ));
                     }
                 }
             }

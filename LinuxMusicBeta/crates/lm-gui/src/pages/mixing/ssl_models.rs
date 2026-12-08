@@ -43,6 +43,8 @@ pub fn speed_button(page: &MixingPage, ch: &ChannelView, model: &str, cx: &Conte
     let label = format!("{} {}", &set(model).1[..3], now.to_uppercase());
     ssl::sbutton(SharedString::from(format!("cspeed-{}", id.number)), label, true, pal::LED_AMBER, 29.0, 10.5, page.u)
         .debug_selector(move || format!("cspeed-{}", id.number))
-        .on_click(cx.listener(move |p, _, _, cx| p.next_choice(id, "dynamics", "compSpeed", COMPRESSOR_SPEEDS, &now, cx)))
+        .on_click(
+            cx.listener(move |p, _, _, cx| p.next_choice(id, "dynamics", "compSpeed", COMPRESSOR_SPEEDS, &now, cx)),
+        )
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }

@@ -332,7 +332,8 @@ fn too_many_events() -> lm_base::Error {
 fn guard_repeats(item: &Value, looped: Option<i64>, reps: i64) -> Result<()> {
     let Some(l) = looped else { return Ok(()) };
     let inside = |v: &Value, key: &str| v.get(key).and_then(Value::as_int).unwrap_or(0) < l;
-    let mut per_rep: usize = item.get("notes").map_or(0, |n| n.entries().filter(|(_, note)| inside(note, "start")).count());
+    let mut per_rep: usize =
+        item.get("notes").map_or(0, |n| n.entries().filter(|(_, note)| inside(note, "start")).count());
     for lane in items(item, "controls") {
         per_rep = per_rep.saturating_add(items(lane, "points").filter(|p| inside(p, "tick")).count());
     }
