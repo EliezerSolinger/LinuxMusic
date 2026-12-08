@@ -2,13 +2,12 @@
 //! space the section has (at most three knobs and the speed as a button). The legends are the models' own; the keys
 //! are the same for every model (I-23.4), only what they mean changes.
 
-use gpui::{AnyElement, Context, Div, MouseButton, SharedString, Stateful, prelude::*};
+use gpui::{Context, Div, MouseButton, SharedString, Stateful, prelude::*};
 use lm_port::Value;
 
-use super::ssl::{D, caps};
 use super::{COMPRESSOR_SPEEDS, Knob, MixingPage, Scale, knob};
 use crate::model::{self, ChannelView};
-use crate::pages::ssl::{self, Cap, pal};
+use crate::pages::ssl::{self, pal};
 
 const fn k(key: &'static str, name: &'static str) -> Knob {
     knob("dynamics", key, "", name, 0, Scale::Lin(0.0, 1.0), 0.0, "")
@@ -32,20 +31,17 @@ fn set(model: &str) -> (Vec<(Knob, &'static str)>, &'static str) {
     }
 }
 
-pub fn controls(page: &MixingPage, ch: &ChannelView, model: &str, cx: &Context<MixingPage>) -> Vec<AnyElement> {
-    set(model)
-        .0
-        .into_iter()
-        .map(|(k, label)| page.s_knob(ch, k, Cap::Solid(caps::DYN), label, D, false, true, cx).into_any_element())
-        .collect()
+/// The knobs of a model with their legends, for the dynamics section to place
+pub fn knobs(model: &str) -> Vec<(Knob, &'static str)> {
+    set(model).0
 }
 
 /// The speed (attack, mode or time) as a button that goes to the next one on a click
 pub fn speed_button(page: &MixingPage, ch: &ChannelView, model: &str, cx: &Context<MixingPage>) -> Stateful<Div> {
     let id = ch.id;
     let now = model::at(&ch.rack, &["dynamics", "compSpeed"]).and_then(Value::as_text).unwrap_or("norm").to_string();
-    let label = format!("{} {}", set(model).1, now.to_uppercase());
-    ssl::sbutton(SharedString::from(format!("cspeed-{}", id.number)), label, true, pal::LED_AMBER, 34.0, 16.0, page.u)
+    let label = format!("{} {}", &set(model).1[..3], now.to_uppercase());
+    ssl::sbutton(SharedString::from(format!("cspeed-{}", id.number)), label, true, pal::LED_AMBER, 29.0, 10.5, page.u)
         .debug_selector(move || format!("cspeed-{}", id.number))
         .on_click(cx.listener(move |p, _, _, cx| p.next_choice(id, "dynamics", "compSpeed", COMPRESSOR_SPEEDS, &now, cx)))
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())

@@ -67,7 +67,8 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                 let ws = cx.new(|cx| workspace::Workspace::new(port, window, cx));
                 if first_run {
                     ws.update(cx, |ws, cx| ws.open(screens::Screen::Settings, None, window, cx));
-                } else if recents {
+                } else if recents && std::env::var_os("LM_PAGE").is_none() {
+                    // (LM_PAGE opens straight on a page, for screenshots: the recents would cover it)
                     // no project was given: the recent projects, to open one (the Project screen's Open)
                     ws.update(cx, |ws, cx| ws.open(screens::Screen::Project, None, window, cx));
                 }

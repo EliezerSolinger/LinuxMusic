@@ -20,14 +20,43 @@ use crate::view;
 /// on macOS, about 920 on a Linux desktop with its top panel; 940 is the design height, and the big fader takes
 /// the rest (`FIXED_H` is what the other sections take)
 pub const DESIGN_H: f32 = 940.0;
-/// What the sections of a channel take, in design units: the big fader gets the rest of `DESIGN_H`
-pub const FIXED_H: f32 = 693.0;
-/// A strip's width in design units, and the width inside its borders
-pub const STRIP_W: f32 = 92.0;
-pub const INNER_W: f32 = 86.0;
+/// A strip's width in design units, and the width inside its borders: two columns of knobs, as the module
+pub const STRIP_W: f32 = 70.0;
+pub const INNER_W: f32 = 66.0;
 /// The knob's cap diameter, and the small ones (the sends)
 pub(super) const D: f32 = 18.0;
 const D_SMALL: f32 = 13.0;
+/// A knob's box, and the x of the two columns of knobs
+const BOX: f32 = D + 9.0;
+const COL: [f32; 2] = [1.0, INNER_W - BOX - 1.0];
+// the sections' heights, in design units
+const BRIDGE_H: f32 = 10.0 + VU_H + 8.0;
+const VU_H: f32 = 34.0;
+const INPUT_H: f32 = 33.0;
+const TITLE_H: f32 = 9.0;
+const DYN_H: f32 = 162.0;
+const FILTERS_H: f32 = 86.0;
+const EQ_H: f32 = 204.0;
+const SEND_PITCH: f32 = 19.0;
+const SENDS_H: f32 = 3.0 * SEND_PITCH + D_SMALL + 9.0;
+const SMALL_H: f32 = 44.0;
+const SOLO_H: f32 = 17.0;
+const VCA_H: f32 = 13.0 + 2.0;
+const NAME_H: f32 = 14.0;
+/// What the sections of a channel take, in design units: the big fader gets the rest of `DESIGN_H` (ten sections
+/// with a gap of 2 between them, 3 of padding at each end)
+pub const FIXED_H: f32 = 6.0
+    + 9.0 * 2.0
+    + BRIDGE_H
+    + INPUT_H
+    + (TITLE_H + DYN_H)
+    + (TITLE_H + FILTERS_H)
+    + (TITLE_H + EQ_H)
+    + (TITLE_H + SENDS_H)
+    + SMALL_H
+    + SOLO_H
+    + VCA_H
+    + NAME_H;
 /// The fixed section on the right: the bus compressor, the VCA masters, the master fader, the monitoring
 pub const MASTER_W: f32 = 424.0;
 /// The smallest and the largest scale: below, the text is unreadable; above, the desk has no more use for the room
@@ -94,19 +123,55 @@ pub const VCA_MUTES: [&[&str]; 8] = [
     &["vcaMute8"],
 ];
 
-/// The knob colors of the module, by function (the confirmed ones: the compressor, the gate and the filters are
-/// white; the EQ is colored by band on the G series and black on the E series)
+/// The knob colors of the module, by function, as on a G series module: the compressor and the filters grey, the
+/// expander/gate green, the line trim blue, the EQ pink, green, blue and black from the top (black with a colored
+/// band on the E series)
 pub(super) mod caps {
     use super::pal;
     pub const INPUT: u32 = pal::BLUE;
     pub const DYN: u32 = pal::WHITE;
+    pub const GATE: u32 = pal::GREEN;
     pub const FILTER: u32 = pal::WHITE;
-    pub const SEND: u32 = pal::BLACK;
+    pub const SEND: u32 = pal::WHITE;
     pub const PAN: u32 = pal::BLACK;
-    pub const HF: u32 = pal::RED;
+    pub const HF: u32 = pal::PINK;
     pub const HMF: u32 = pal::GREEN;
     pub const LMF: u32 = pal::BLUE;
-    pub const LF: u32 = pal::BROWN;
+    pub const LF: u32 = pal::BLACK;
+}
+
+/// A section's sheet: its controls and legends at their own places, in design units, as printed on the panel
+struct Sheet {
+    u: f32,
+    kids: Vec<AnyElement>,
+}
+
+impl Sheet {
+    fn new(u: f32) -> Self {
+        Sheet { u, kids: Vec::new() }
+    }
+
+    fn put(&mut self, x: f32, y: f32, el: impl IntoElement) {
+        self.kids.push(div().absolute().left(px(x * self.u)).top(px(y * self.u)).child(el).into_any_element());
+    }
+
+    /// A legend centered in `w` at (x, y); `bold` for the names of a section's parts
+    fn legend(&mut self, x: f32, y: f32, w: f32, text: impl Into<SharedString>, bold: bool) {
+        let text: SharedString = text.into();
+        let size = if text.chars().count() > 7 { 4.9 } else { 5.6 };
+        let l = ssl::legend(text, size, self.u).w(px(w * self.u));
+        let l = if bold { l.font_weight(gpui::FontWeight::BOLD) } else { l.font_weight(gpui::FontWeight::MEDIUM) };
+        self.put(x, y, l);
+    }
+
+    /// A printed horizontal line
+    fn line(&mut self, x: f32, y: f32, w: f32) {
+        self.put(x, y, div().w(px(w * self.u)).h(px(1.0)).bg(rgb(pal::LINE)));
+    }
+
+    fn build(self, h: f32) -> Div {
+        div().relative().flex_none().w(px(INNER_W * self.u)).h(px(h * self.u)).children(self.kids)
+    }
 }
 
 fn flag_at(ch: &ChannelView, path: &[&str]) -> Option<bool> {
@@ -219,12 +284,6 @@ impl MixingPage {
             .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, on, cx)))
     }
 
-    /// The reduction LEDs of the compressor and the gate, 2.5 dB each
-    fn s_reduction(&self, gr: f32, color: u32) -> Div {
-        let lit = (gr.max(0.0) / 2.5).ceil().min(8.0) as usize;
-        div().h(px(4.0 * self.u)).child(ssl::led_row(lit, 8, color, self.u))
-    }
-
     fn s_row(&self) -> Div {
         div().w(px(INNER_W * self.u)).flex().justify_center()
     }
@@ -237,7 +296,7 @@ impl MixingPage {
             .relative()
             .w(px(w * u))
             .h(px(h * u))
-            .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), w * u, h * u, u))
+            .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), w * u, h * u, u, false))
             .child(
                 div()
                     .absolute()
@@ -246,14 +305,43 @@ impl MixingPage {
                     .w(px(w * u))
                     .flex()
                     .justify_center()
-                    .text_size(px(7.0 * u))
+                    .text_size(px(6.5 * u))
                     .text_color(rgb(0x282828))
                     .child("VU"),
             )
     }
 
+    /// A knob of the module without its legend (the sheet prints it)
+    fn s_bare(&self, ch: &ChannelView, k: Knob, cap: Cap, bipolar: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let t = Target::Knob(ch.id, k);
+        let travel = self.travel_of(&t, cx);
+        self.bind_knob(ssl::knob_face(cap, travel, D, self.u, true, bipolar, 11), ch.id, t, k, travel, cx)
+    }
+
+    /// A knob in a column of the sheet (0 the left one, 1 the right one) at `y`, its legend printed under it
+    #[allow(clippy::too_many_arguments)]
+    fn s_put(
+        &self,
+        sheet: &mut Sheet,
+        ch: &ChannelView,
+        k: Knob,
+        cap: Cap,
+        label: &'static str,
+        col: usize,
+        y: f32,
+        bipolar: bool,
+        cx: &Context<Self>,
+    ) {
+        let x = COL[col];
+        sheet.put(x, y, self.s_bare(ch, k, cap, bipolar, cx));
+        if !label.is_empty() {
+            sheet.legend(x - 4.0, y + BOX - 4.5, BOX + 8.0, label, false);
+        }
+    }
+
     // --- sections --------------------------------------------------------------------------------------------
 
+    /// The input: the gain (the line trim's blue cap), the phase button and the stage's model with its lamp
     fn s_input(&self, ch: &ChannelView, sat: f32, clip: bool, cx: &Context<Self>) -> Div {
         let u = self.u;
         let id = ch.id;
@@ -265,276 +353,249 @@ impl MixingPage {
         let stage = div()
             .id(SharedString::from(format!("sat-{}", id.number)))
             .debug_selector(move || format!("sat-{}", id.number))
+            .w(px(30.0 * u))
             .flex()
-            .flex_col()
             .items_center()
-            .gap(px(1.0 * u))
-            .child(ssl::legend(super::choice_name("model", &gain_model), 5.8, u))
-            .when(tube, |d| d.child(ssl::lamp(0.25 + 0.75 * sat, heat, 8.0, u)))
+            .justify_center()
+            .gap(px(1.5 * u))
+            .when(tube, |d| d.child(ssl::lamp(0.25 + 0.75 * sat, heat, 6.0, u)))
             .child(ssl::lamp(if clip { 1.0 } else { 0.0 }, pal::LED_RED, 3.5, u))
+            .child(ssl::legend(super::choice_name("model", &gain_model), 5.2, u))
             .when(tube, |d| {
                 d.cursor_pointer().on_click(
                     cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "tube", "realistic"], realistic, cx)),
                 )
             });
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(ssl::section(tr("INPUT"), INNER_W, u))
-            .child(
-                self.s_row()
-                    .items_center()
-                    .child(self.s_knob(ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "GAIN", D, false, true, cx))
-                    .child(self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 20.0, 18.0, cx))
-                    .child(div().w(px(30.0 * u)).child(stage)),
-            )
+        let mut s = Sheet::new(u);
+        s.legend(0.0, 0.0, 20.0, "GAIN", true);
+        self.s_put(&mut s, ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "", 0, 4.0, false, cx);
+        s.put(COL[1] + 1.5, 6.0, self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 11.0, cx));
+        s.put(COL[1] - 1.5, 20.0, stage);
+        s.build(INPUT_H)
     }
 
+    /// The dynamics as on the module: RATIO, THRESHOLD and RELEASE of the compressor staggered in two columns, then
+    /// THRESHOLD, RANGE and RELEASE of the expander/gate, the two LED columns, and "DYNAMICS to" CH IN (before the
+    /// EQ) or CH OUT (after it)
     fn s_dynamics(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
+        let id = ch.id;
         let model_key = model::at(&ch.rack, &["dynamics", "compModel"]).and_then(Value::as_text).unwrap_or("ssl");
         let ssl_model = model_key == "ssl";
-        let comp: Vec<AnyElement> = if ssl_model {
-            vec![
-                self.s_knob(ch, C_RATIO, Cap::Solid(caps::DYN), "RATIO", D, false, true, cx).into_any_element(),
-                self.s_knob(ch, C_THRESH, Cap::Solid(caps::DYN), "THRESHOLD", D, false, true, cx).into_any_element(),
-                self.s_knob(ch, C_REL, Cap::Solid(caps::DYN), "RELEASE", D, false, true, cx).into_any_element(),
-            ]
+        let r = self.readings.get(&id).cloned().unwrap_or_default();
+        let mut s = Sheet::new(u);
+        let white = Cap::Solid(caps::DYN);
+        let green = Cap::Solid(caps::GATE);
+        if ssl_model {
+            self.s_put(&mut s, ch, C_RATIO, white, "RATIO", 0, 0.0, false, cx);
+            self.s_put(&mut s, ch, C_THRESH, white, "THRESHOLD", 1, 17.0, false, cx);
+            self.s_put(&mut s, ch, C_REL, white, "RELEASE", 0, 40.0, false, cx);
+            s.put(COL[1] + 1.5, 3.0, self.s_switch(ch, "cfast", "F ATT", C_FAST, pal::LED_AMBER, 24.0, 10.5, cx));
         } else {
-            super::ssl_models::controls(self, ch, model_key, cx)
+            // another model's own controls, in the same three places
+            for ((k, label), (col, y)) in super::ssl_models::knobs(model_key).into_iter().zip([(0, 0.0), (1, 17.0), (0, 40.0)]) {
+                self.s_put(&mut s, ch, k, white, label, col, y, false, cx);
+            }
+            s.put(COL[1] - 1.0, 3.0, super::ssl_models::speed_button(self, ch, model_key, cx));
+        }
+        s.legend(0.0, 31.0, 36.0, "COMPRESS", true);
+        // the line the panel draws between the compressor and the expander
+        s.line(0.0, 69.5, 31.0);
+        s.line(35.0, 49.5, INNER_W - 35.0);
+        self.s_put(&mut s, ch, G_THRESH, green, "THRESHOLD", 1, 51.0, false, cx);
+        self.s_put(&mut s, ch, G_RANGE, green, "RANGE", 0, 72.0, false, cx);
+        self.s_put(&mut s, ch, G_REL, green, "RELEASE", 0, 110.0, false, cx);
+        s.legend(0.0, 102.0, 30.0, "EXPAND", true);
+        // GATE: the gate when lit, the 2:1 expander when not
+        let exp = flag_at(ch, G_EXP).unwrap_or(false);
+        s.put(
+            COL[1] + 1.5,
+            84.0,
+            ssl::sbutton(SharedString::from(format!("gexp-{}", id.number)), tr("GATE"), !exp, pal::LED_AMBER, 24.0, 10.5, u)
+                .debug_selector(move || format!("gexp-{}", id.number))
+                .on_mouse_down(MouseButton::Right, self.switch_menu(id, G_EXP, cx))
+                .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, G_EXP, exp, cx))),
+        );
+        // the two LED columns: the compressor's (yellow, red at the top) and the gate's (green), 20 14 10 6 3 dB
+        let steps = [20.0f32, 14.0, 10.0, 6.0, 3.0];
+        for (i, db) in steps.iter().enumerate() {
+            let y = 97.5 + 5.2 * i as f32;
+            let comp_on = r.comp_gr >= *db - 1.5;
+            let gate_on = r.gate_gr >= *db - 1.5;
+            let comp_color = if i < 2 { pal::LED_RED } else { pal::LED_AMBER };
+            s.put(COL[1] + 3.0, y, ssl::lamp(if comp_on { 1.0 } else { 0.0 }, comp_color, 4.0, u));
+            s.legend(COL[1] + 8.0, y - 1.5, 11.0, format!("{db:.0}"), false);
+            s.put(COL[1] + 20.0, y, ssl::lamp(if gate_on { 1.0 } else { 0.0 }, pal::LED_GREEN, 4.0, u));
+        }
+        s.put(COL[1] + 1.5, 126.0, self.s_switch(ch, "gfast", "F ATT", G_FAST, pal::LED_AMBER, 24.0, 10.5, cx));
+        // DYNAMICS to: CH IN puts the section before the EQ, CH OUT after it; neither lit, it is out
+        let on = flag_at(ch, DYN_IN).unwrap_or(false);
+        let pre = flag_at(ch, PRE_EQ).unwrap_or(false);
+        s.legend(0.0, 141.5, INNER_W, "DYNAMICS to", false);
+        let route = |tag: &'static str, label: &'static str, lit: bool, to_pre: bool| {
+            ssl::sbutton(SharedString::from(format!("{tag}-{}", id.number)), tr(label), lit, pal::LED_GREEN, 28.0, 12.0, u)
+                .debug_selector(move || format!("{tag}-{}", id.number))
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    let ops = if lit {
+                        vec![EditOp::set(id, DYN_IN, Value::bool(false))]
+                    } else {
+                        vec![EditOp::set(id, DYN_IN, Value::bool(true)), EditOp::set(id, PRE_EQ, Value::bool(to_pre))]
+                    };
+                    p.apply("Dynamics routing", ops, cx);
+                }))
         };
-        let r = self.readings.get(&ch.id).cloned().unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(ssl::section(tr("DYNAMICS"), INNER_W, u))
-            .child(self.s_row().children(comp))
-            .child(
-                self.s_row()
-                    .gap(px(3.0 * u))
-                    .items_center()
-                    .when(ssl_model, |d| {
-                        d.child(self.s_switch(ch, "cfast", "FAST ATT", C_FAST, pal::LED_AMBER, 26.0, 16.0, cx))
-                    })
-                    .when(!ssl_model, |d| d.child(super::ssl_models::speed_button(self, ch, model_key, cx)))
-                    .child(self.s_switch(ch, "dynin", "IN", DYN_IN, pal::LED_GREEN, 18.0, 16.0, cx))
-                    .child(self.s_switch(ch, "preeq", "PRE EQ", PRE_EQ, pal::LED_AMBER, 24.0, 16.0, cx)),
-            )
-            .child(self.s_reduction(r.comp_gr, pal::LED_AMBER).mt(px(1.0 * u)))
-            .child(
-                self.s_row()
-                    .child(self.s_knob(ch, G_RANGE, Cap::Solid(caps::DYN), "RANGE", D, false, true, cx))
-                    .child(self.s_knob(ch, G_THRESH, Cap::Solid(caps::DYN), "THRESHOLD", D, false, true, cx))
-                    .child(self.s_knob(ch, G_REL, Cap::Solid(caps::DYN), "RELEASE", D, false, true, cx)),
-            )
-            .child(
-                self.s_row()
-                    .gap(px(3.0 * u))
-                    .child(self.s_switch(ch, "gfast", "FAST ATT", G_FAST, pal::LED_AMBER, 26.0, 16.0, cx))
-                    .child(self.s_switch(ch, "gexp", "EXP/GATE", G_EXP, pal::LED_AMBER, 30.0, 16.0, cx)),
-            )
-            .child(self.s_reduction(r.gate_gr, pal::LED_GREEN).mt(px(1.0 * u)))
+        s.put(3.0, 149.0, route("preeq", "CH IN", on && pre, true).on_mouse_down(MouseButton::Right, self.switch_menu(id, PRE_EQ, cx)));
+        s.put(35.0, 149.0, route("dynin", "CH OUT", on && !pre, false).on_mouse_down(MouseButton::Right, self.switch_menu(id, DYN_IN, cx)));
+        div().flex().flex_col().items_center().child(ssl::section("DYNAMICS", INNER_W, u)).child(s.build(DYN_H))
     }
 
+    /// The filters: the low-pass at the top right, the high-pass under it at the left, SPLIT; each one's legend is
+    /// its IN button. Under them, the mono bass and its frequency
     fn s_filters(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
-        let stack = div()
-            .w(px(ssl::knob_box(D) * u))
-            .h(px(ssl::knob_box(D) * u))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(1.0 * u))
-            .child(self.s_switch(ch, "hpfin", "HPF IN", HPF_IN, pal::LED_AMBER, 26.0, 10.5, cx))
-            .child(self.s_switch(ch, "lpfin", "LPF IN", LPF_IN, pal::LED_AMBER, 26.0, 10.5, cx))
-            .child(self.s_switch(ch, "split", "SPLIT", SPLIT, pal::LED_AMBER, 26.0, 10.5, cx));
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(ssl::section(tr("FILTERS"), INNER_W, u))
-            .child(
-                self.s_row()
-                    .child(self.s_knob(ch, HPF_K, Cap::Solid(caps::FILTER), "HPF", D, false, true, cx))
-                    .child(self.s_knob(ch, LPF_K, Cap::Solid(caps::FILTER), "LPF", D, false, true, cx))
-                    .child(stack),
-            )
-            .child(
-                self.s_row()
-                    .child(self.s_knob(ch, MONO_BASS, Cap::Solid(caps::FILTER), "MONO BASS", D, false, true, cx))
-                    .child(self.s_knob(ch, MONO_FREQ, Cap::Solid(caps::FILTER), "FREQ", D, false, true, cx))
-                    .child(div().w(px(ssl::knob_box(D) * u))),
-            )
+        let cap = Cap::Solid(caps::FILTER);
+        let mut s = Sheet::new(u);
+        self.s_put(&mut s, ch, LPF_K, cap, "", 1, 0.0, false, cx);
+        s.put(COL[1] + 1.5, 27.5, self.s_switch(ch, "lpfin", "LPF", LPF_IN, pal::LED_AMBER, 24.0, 10.5, cx));
+        self.s_put(&mut s, ch, HPF_K, cap, "", 0, 10.0, false, cx);
+        s.put(COL[0] + 1.5, 37.5, self.s_switch(ch, "hpfin", "HPF", HPF_IN, pal::LED_AMBER, 24.0, 10.5, cx));
+        s.put(COL[1] + 1.5, 40.5, self.s_switch(ch, "split", "SPLIT", SPLIT, pal::LED_AMBER, 24.0, 10.5, cx));
+        self.s_put(&mut s, ch, MONO_BASS, cap, "MONO BASS", 0, 51.0, false, cx);
+        self.s_put(&mut s, ch, MONO_FREQ, cap, "FREQ", 1, 56.0, false, cx);
+        div().flex().flex_col().items_center().child(ssl::section("FILTERS", INNER_W, u)).child(s.build(FILTERS_H))
     }
 
+    /// The equaliser as on the module: the gains and the Qs down the left column, the frequencies down the right
+    /// one, staggered; x3 at the top and ÷3 at the bottom (BELL in their places on the E series), IN in the middle
     fn s_eq(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
+        let id = ch.id;
         let black = model::at(&ch.rack, &["eq", "series"]).and_then(Value::as_text) == Some("e");
         let cap = |c: u32| Cap::eq(c, black);
-        let band = |g: Knob, gl: &'static str, f: Knob, third: AnyElement, c: u32| {
-            self.s_row()
-                .child(self.s_knob(ch, g, cap(c), gl, D, true, true, cx))
-                .child(self.s_knob(ch, f, cap(c), "FREQ", D, false, true, cx))
-                .child(third)
-        };
-        let q = |k: Knob, c: u32| self.s_knob(ch, k, cap(c), "Q", D, false, true, cx).into_any_element();
-        let sw = |tag: &'static str, label: &'static str, path: &'static [&'static str]| {
-            div()
-                .w(px(ssl::knob_box(D) * u))
-                .h(px(ssl::knob_box(D) * u))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(self.s_switch(ch, tag, label, path, pal::LED_AMBER, 24.0, 16.0, cx))
-                .into_any_element()
-        };
-        let small = |tag: &'static str, label: &'static str, path: &'static [&'static str]| {
-            self.s_row().child(self.s_switch(ch, tag, label, path, pal::LED_AMBER, 22.0, 11.0, cx))
-        };
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(ssl::section(tr("EQ"), INNER_W, u))
-            .child(self.s_row().child(self.s_switch(ch, "eqin", "EQ IN", EQ_IN, pal::LED_RED, 30.0, 14.0, cx)))
-            .child(band(
-                eq_gain("hfGain", "HF", "EQ high gain", black),
-                "HF",
-                HF_F,
-                sw("hfbell", "BELL", HF_BELL),
-                caps::HF,
-            ))
-            .child(band(
-                eq_gain("hmfGain", "HMF", "EQ high mid gain", black),
-                "HMF",
-                HMF_F,
-                q(HMF_Q, caps::HMF),
-                caps::HMF,
-            ))
-            .child(small("hmfx3", "\u{d7}3", HMF_X3))
-            .child(band(
-                eq_gain("lmfGain", "LMF", "EQ low mid gain", black),
-                "LMF",
-                LMF_F,
-                q(LMF_Q, caps::LMF),
-                caps::LMF,
-            ))
-            .child(small("lmfd3", "\u{f7}3", LMF_D3))
-            .child(band(
-                eq_gain("lfGain", "LF", "EQ low gain", black),
-                "LF",
-                LF_F,
-                sw("lfbell", "BELL", LF_BELL),
-                caps::LF,
-            ))
+        let mut s = Sheet::new(u);
+        let top = 5.0;
+        let band = |s: &mut Sheet, name: &'static str, y: f32| s.legend(0.0, top + y - 5.0, 14.0, name, true);
+        band(&mut s, "HF", 0.0);
+        self.s_put(&mut s, ch, eq_gain("hfGain", "HF", "EQ high gain", black), cap(caps::HF), "", 0, top, true, cx);
+        self.s_put(&mut s, ch, HF_F, cap(caps::HF), "kHz", 1, top + 17.0, false, cx);
+        band(&mut s, "HMF", 34.0);
+        self.s_put(&mut s, ch, eq_gain("hmfGain", "HMF", "EQ high mid gain", black), cap(caps::HMF), "", 0, top + 34.0, true, cx);
+        self.s_put(&mut s, ch, HMF_F, cap(caps::HMF), "kHz", 1, top + 51.0, false, cx);
+        self.s_put(&mut s, ch, HMF_Q, cap(caps::HMF), "Q", 0, top + 68.0, false, cx);
+        band(&mut s, "LMF", 102.0);
+        self.s_put(&mut s, ch, eq_gain("lmfGain", "LMF", "EQ low mid gain", black), cap(caps::LMF), "", 0, top + 102.0, true, cx);
+        self.s_put(&mut s, ch, LMF_F, cap(caps::LMF), "kHz", 1, top + 119.0, false, cx);
+        self.s_put(&mut s, ch, LMF_Q, cap(caps::LMF), "Q", 0, top + 136.0, false, cx);
+        self.s_put(&mut s, ch, LF_F, cap(caps::LF), "Hz", 1, top + 153.0, false, cx);
+        band(&mut s, "LF", 170.0);
+        self.s_put(&mut s, ch, eq_gain("lfGain", "LF", "EQ low gain", black), cap(caps::LF), "", 0, top + 170.0, true, cx);
+        let bx = COL[1] + 1.5;
+        if black {
+            s.put(bx, top + 2.0, self.s_switch(ch, "hfbell", "BELL", HF_BELL, pal::LED_AMBER, 24.0, 10.5, cx));
+            s.put(bx, top + 186.0, self.s_switch(ch, "lfbell", "BELL", LF_BELL, pal::LED_AMBER, 24.0, 10.5, cx));
+        } else {
+            s.put(bx, top + 2.0, self.s_switch(ch, "hmfx3", "\u{d7}3", HMF_X3, pal::LED_AMBER, 24.0, 10.5, cx));
+            s.put(bx, top + 186.0, self.s_switch(ch, "lmfd3", "\u{f7}3", LMF_D3, pal::LED_AMBER, 24.0, 10.5, cx));
+        }
+        // where the module has the insert's PRE and IN: the equaliser's IN, and the series (E lit: the black knobs)
+        s.put(bx, top + 84.0, self.s_switch(ch, "eqin", "IN", EQ_IN, pal::LED_RED, 24.0, 10.5, cx));
+        s.put(
+            bx,
+            top + 97.0,
+            ssl::sbutton(SharedString::from(format!("eqser-{}", id.number)), "E", black, pal::LED_AMBER, 24.0, 10.5, u)
+                .debug_selector(move || format!("eqser-{}", id.number))
+                .on_click(cx.listener(move |p, _, _, cx| p.set_choice(id, "eq", "series", if black { "g" } else { "e" }, cx))),
+        );
+        div().flex().flex_col().items_center().child(ssl::section("EQUALISER", INNER_W, u)).child(s.build(EQ_H))
     }
 
-    /// FX 1 to 4: a knob each (the channel's `fx1`..`fx4`, a gain on the fader's law) and a PRE under it
+    /// FX 1 to 4 down one column, as the module's sends: a knob each (the channel's `fx1`..`fx4`, a gain on the
+    /// fader's law), its number and its PRE beside it
     fn s_sends(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
         let id = ch.id;
         let is_return = ch.kind == ChannelKind::Return;
-        let cell_w = INNER_W / 4.0;
-        div().flex().flex_col().items_center().child(ssl::section(tr("SENDS"), INNER_W, u)).child(
-            div().w(px(INNER_W * u)).flex().children((0..4).map(|i| {
-                let key = FX_SEND[i];
-                let t = Target::Fader(id, key);
-                let travel = self.travel_of(&t, cx);
-                let sel = format!("fx-{}-{}", id.number, i + 1);
-                let s2 = sel.clone();
-                let label = ["FX 1", "FX 2", "FX 3", "FX 4"][i];
-                let mut knob = div()
-                    .id(SharedString::from(sel))
-                    .debug_selector(move || s2.clone())
-                    .child(ssl::knob_cell(Cap::Solid(caps::SEND), label, travel, D_SMALL, u, !is_return, false));
-                if !is_return {
-                    let (t1, t2, t3, t4) = (t.clone(), t.clone(), t.clone(), t);
-                    knob = knob
-                        .cursor_ns_resize()
-                        .on_scroll(cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_knob(t4.clone(), ev, cx)))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0 * p.u, id, ev, w, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0 * p.u, id, ev, w, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0 * p.u, id, ev, w, cx)),
-                        );
-                }
-                let path = FX_PRE[i];
-                let pre = self
-                    .core
-                    .read(cx)
-                    .port()
-                    .find(id)
-                    .and_then(|n| n.get(path[0]).and_then(Value::as_bool))
-                    .unwrap_or(false);
-                let pre_btn = ssl::sbutton(
-                    SharedString::from(format!("sendpre-{}-{}", id.number, i + 1)),
-                    "PRE",
-                    pre,
-                    pal::LED_AMBER,
-                    18.0,
-                    11.0,
-                    u,
-                )
-                .debug_selector(move || format!("sendpre-{}-{}", id.number, i + 1));
-                let pre_btn = if is_return {
-                    pre_btn.opacity(0.45)
-                } else {
-                    pre_btn
-                        .on_mouse_down(MouseButton::Right, self.switch_menu(id, path, cx))
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, pre, cx)))
-                };
-                div().w(px(cell_w * u)).flex().flex_col().items_center().child(knob).child(pre_btn)
-            })),
-        )
+        let mut s = Sheet::new(u);
+        for i in 0..4 {
+            let y = SEND_PITCH * i as f32;
+            let key = FX_SEND[i];
+            let t = Target::Fader(id, key);
+            let travel = self.travel_of(&t, cx);
+            let sel = format!("fx-{}-{}", id.number, i + 1);
+            let s2 = sel.clone();
+            let mut knob = div()
+                .id(SharedString::from(sel))
+                .debug_selector(move || s2.clone())
+                .child(ssl::knob_face(Cap::Solid(caps::SEND), travel, D_SMALL, u, !is_return, false, 7));
+            if !is_return {
+                let (t1, t2, t3, t4) = (t.clone(), t.clone(), t.clone(), t);
+                knob = knob
+                    .cursor_ns_resize()
+                    .on_scroll(cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_knob(t4.clone(), ev, cx)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0 * p.u, id, ev, w, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0 * p.u, id, ev, w, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0 * p.u, id, ev, w, cx)),
+                    );
+            }
+            let path = FX_PRE[i];
+            let pre = self.core.read(cx).port().find(id).and_then(|n| n.get(path[0]).and_then(Value::as_bool)).unwrap_or(false);
+            let pre_btn = ssl::sbutton(
+                SharedString::from(format!("sendpre-{}-{}", id.number, i + 1)),
+                "PRE",
+                pre,
+                pal::LED_AMBER,
+                24.0,
+                10.5,
+                u,
+            )
+            .debug_selector(move || format!("sendpre-{}-{}", id.number, i + 1));
+            let pre_btn = if is_return {
+                pre_btn.opacity(0.45)
+            } else {
+                pre_btn
+                    .on_mouse_down(MouseButton::Right, self.switch_menu(id, path, cx))
+                    .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, pre, cx)))
+            };
+            s.legend(0.0, y - 1.0, 8.0, format!("{}", i + 1), true);
+            s.put(6.0, y, knob);
+            s.put(COL[1] + 1.5, y + 5.5, pre_btn);
+        }
+        div().flex().flex_col().items_center().child(ssl::section("FX SENDS", INNER_W, u)).child(s.build(SENDS_H))
     }
 
-    /// The small fader: the monitoring of the input while recording; the effects as LEDs beside it
-    fn s_small_fader(&self, ch: &ChannelView, h: f32, cx: &Context<Self>) -> Div {
+    /// The small fader (the monitoring of the input while recording) with its scale, and the pan at its right
+    fn s_small_fader(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
         let id = ch.id;
         let t = Target::Fader(id, SMALL_FADER);
         let travel = self.travel_of(&t, cx);
-        let hh = h * u;
+        let hh = SMALL_H * u;
         let grab = hh - 20.0 * u;
         let (t1, t2, t3) = (t.clone(), t.clone(), t);
         let f = div()
             .id(SharedString::from(format!("small-{}", id.number)))
             .debug_selector(move || format!("small-{}", id.number))
             .h(px(hh))
-            .w(px(26.0 * u))
+            .w(px(20.0 * u))
             .cursor_ns_resize()
-            .child(ssl::fader(travel, hh, 26.0 * u, u, false))
+            .child(ssl::fader(travel, hh, 20.0 * u, u, false))
             .on_scroll(cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_small(id, ev, cx)))
             .on_mouse_down(MouseButton::Left, cx.listener(move |p, ev, w, cx| p.press(t1.clone(), grab, id, ev, w, cx)))
             .on_mouse_down(MouseButton::Right, cx.listener(move |p, ev, w, cx| p.press(t2.clone(), grab, id, ev, w, cx)))
             .on_mouse_down(MouseButton::Middle, cx.listener(move |p, ev, w, cx| p.press(t3.clone(), grab, id, ev, w, cx)));
-        div()
-            .w(px(INNER_W * u))
-            .flex()
-            .justify_center()
-            .items_center()
-            .gap(px(2.0 * u))
-            .child(ssl::fader_scale(hh, u, false))
-            .child(f)
-            .child(
-                div()
-                    .w(px(15.0 * u))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .child(ssl::legend(tr("FX"), 5.8, u))
-                    .child(self.s_effect_leds(ch, cx)),
-            )
+        let mut s = Sheet::new(u);
+        s.put(0.0, 0.0, ssl::fader_scale(hh, u, false));
+        s.put(16.0, 0.0, f);
+        self.s_put(&mut s, ch, PAN, Cap::Solid(caps::PAN), "PAN", 1, 8.0, true, cx);
+        s.build(SMALL_H)
     }
 
     /// The effects as LEDs (EffectLeds): the engine's silenced one is red, a bypassed one dark
@@ -558,32 +619,21 @@ impl MixingPage {
         self.effect_leds(ch, slots, inserts, cx)
     }
 
-    fn s_pan_cut_solo(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
+    /// SOLO and CUT, big, side by side over the big fader as on the module
+    fn s_solo_cut(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
         let id = ch.id;
         let (mute, solo) = (ch.mute, ch.solo);
         let big = |key: &'static str, text: &'static str, on: bool, lit: u32, field: &'static [&'static str]| {
-            ssl::big_button(SharedString::from(format!("{key}-{}", id.number)), tr(text), on, lit, 38.0, 22.0, u)
+            ssl::big_button(SharedString::from(format!("{key}-{}", id.number)), tr(text), on, lit, 31.0, SOLO_H, u)
                 .debug_selector(move || format!("{key}-{}", id.number))
                 .on_mouse_down(MouseButton::Right, self.switch_menu(id, field, cx))
                 .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, field, on, cx)))
         };
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .child(ssl::section(tr("PAN"), INNER_W, u))
-            .child(
-                self.s_row()
-                    .child(self.s_knob(ch, PAN, Cap::Solid(caps::PAN), "PAN", D, true, true, cx))
-                    .child(div().w(px(ssl::knob_box(D) * u))),
-            )
-            .child(
-                self.s_row()
-                    .gap(px(4.0 * u))
-                    .child(big("mute", "CUT", mute, 0xe0352c, &["mute"]))
-                    .child(big("solo", "SOLO", solo, 0xe8b820, &["solo"])),
-            )
+        self.s_row()
+            .gap(px(2.0 * u))
+            .child(big("solo", "SOLO", solo, 0xe8b820, &["solo"]))
+            .child(big("mute", "CUT", mute, 0xe0352c, &["mute"]))
     }
 
     /// The big fader with the group selector (VCA 1 to 8) over it and the scale beside it; `h` is the fader's
@@ -600,7 +650,7 @@ impl MixingPage {
             group > 0,
             pal::LED_AMBER,
             36.0,
-            14.0,
+            13.0,
             u,
         )
         .debug_selector(move || format!("vca-{}", id.number))
@@ -673,7 +723,7 @@ impl MixingPage {
         let loops = selected.is_none_or(|s| super::leads_to(chs, id, s.id));
         let route = div()
             .w(px(INNER_W * u))
-            .h(px(14.0 * u))
+            .h(px(10.0 * u))
             .flex()
             .items_center()
             .justify_between()
@@ -743,15 +793,15 @@ impl MixingPage {
             .flex_col()
             .items_center()
             .child(route)
-            .child(self.s_vu(ch, INNER_W, 40.0))
+            .child(self.s_vu(ch, INNER_W, VU_H))
             .child(
                 div()
                     .id(SharedString::from(format!("peak-{}", id.number)))
                     .debug_selector(move || format!("peak-{}", id.number))
-                    .h(px(9.0 * u))
-                    .text_size(px(6.5 * u))
-                    .line_height(px(9.0 * u))
-                    .text_color(rgb(if peak_red { 0xc01818 } else { pal::LEGEND }))
+                    .h(px(8.0 * u))
+                    .text_size(px(6.0 * u))
+                    .line_height(px(8.0 * u))
+                    .text_color(rgb(if peak_red { 0xff5040 } else { pal::LEGEND }))
                     .cursor_pointer()
                     .child(peak_text)
                     .on_click(cx.listener(move |p, _, _, cx| {
@@ -769,7 +819,7 @@ impl MixingPage {
                 .id(SharedString::from(format!("name-{}", id.number)))
                 .debug_selector(move || format!("name-{}", id.number))
                 .w(px(INNER_W * u))
-                .h(px(15.0 * u))
+                .h(px(NAME_H * u))
                 .px(px(2.0 * u))
                 .flex()
                 .items_center()
@@ -779,9 +829,9 @@ impl MixingPage {
                 .bg(rgb(0xe6e7e2))
                 .border_1()
                 .border_color(rgb(pal::SHADOW))
-                .text_size(px(8.0 * u))
-                .text_color(rgb(pal::LEGEND))
-                .child(super::elide(&ch.name, 11))
+                .text_size(px(7.5 * u))
+                .text_color(rgb(pal::INK))
+                .child(super::elide(&ch.name, 10))
                 .into_any_element(),
         };
         let collapsed = self.collapsed.contains(&id);
@@ -801,7 +851,7 @@ impl MixingPage {
             .bg(rgb(0xe0e1dd))
             .text_size(px(7.0 * u))
             .line_height(px(7.0 * u))
-            .text_color(rgb(pal::LEGEND))
+            .text_color(rgb(pal::INK))
             .cursor_pointer()
             .child("\u{2699}")
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -856,9 +906,18 @@ impl MixingPage {
             .child(self.s_filters(ch, cx))
             .child(self.s_eq(ch, cx))
             .child(self.s_sends(ch, cx))
-            .child(self.s_small_fader(ch, 46.0, cx))
-            .child(self.s_pan_cut_solo(ch, cx))
-            .child(self.s_big_fader(ch, true, self.fader_h, cx))
+            .child(self.s_small_fader(ch, cx))
+            .child(self.s_solo_cut(ch, cx))
+            .child(
+                // the effects as LEDs, in the room at the right of the big fader
+                div()
+                    .relative()
+                    .w(px(INNER_W * u))
+                    .flex()
+                    .justify_center()
+                    .child(self.s_big_fader(ch, true, self.fader_h, cx))
+                    .child(div().absolute().right(px(1.0 * u)).top(px((VCA_H + 8.0) * u)).child(self.s_effect_leds(ch, cx))),
+            )
             .child(name)
             .on_mouse_down(
                 MouseButton::Left,

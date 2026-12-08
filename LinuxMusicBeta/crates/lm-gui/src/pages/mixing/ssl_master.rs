@@ -13,7 +13,7 @@ use crate::ui::tr;
 use crate::view;
 
 const ATTACK_LABELS: &[&str] = &[".1", ".3", "1", "3", "10", "30"];
-const RELEASE_LABELS: &[&str] = &[".1", ".3", ".6", "1.2", "AUTO"];
+const RELEASE_LABELS: &[&str] = &[".1", ".3", ".6", "1.2", "Auto"];
 const RATIO_LABELS: &[&str] = &["2", "4", "10"];
 
 impl MixingPage {
@@ -36,7 +36,7 @@ impl MixingPage {
             .flex_col()
             .items_center()
             .child(ssl::step_switch(Cap::Solid(pal::WHITE), labels, index, 20.0, u))
-            .child(ssl::legend(tr(title), 6.0, u).mt(px(-3.0 * u)));
+            .child(ssl::legend(title, 6.0, u).mt(px(-3.0 * u)));
         self.bind_knob(face, id, t, k, travel, cx)
     }
 
@@ -59,7 +59,7 @@ impl MixingPage {
                 .relative()
                 .w(px(86.0 * u))
                 .h(px(64.0 * u))
-                .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 86.0 * u, 64.0 * u, u))
+                .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 86.0 * u, 64.0 * u, u, false))
                 .child(
                     div()
                         .absolute()
@@ -85,47 +85,79 @@ impl MixingPage {
         // the gain reduction: 0 at the right, 20 dB at the left, the needle resting at 0
         let pos = |r: f32| 1.0 - (r.clamp(0.0, 20.0) / 20.0).sqrt();
         let gr_ticks: Vec<f32> = [0.0f32, 2.0, 4.0, 6.0, 8.0, 10.0, 14.0, 20.0].iter().map(|d| pos(*d)).collect();
+        // the compressor's meter: a dark face, the needle resting at 0 on the right
         let gr = div()
             .relative()
-            .w(px(104.0 * u))
-            .h(px(56.0 * u))
-            .child(ssl::vu_face(pos(self.gr_needle), 1.0, gr_ticks, 104.0 * u, 56.0 * u, u))
+            .w(px(120.0 * u))
+            .h(px(62.0 * u))
+            .child(ssl::vu_face(pos(self.gr_needle), 1.0, gr_ticks, 120.0 * u, 62.0 * u, u, true))
+            .children([(20.0f32, "20"), (10.0, "10"), (4.0, "4"), (0.0, "0")].map(|(d, text)| {
+                // the numbers of the scale, over the arc
+                let a = (-46.0 + 92.0 * pos(d)).to_radians();
+                let (px0, py0) = (60.0 + a.sin() * 62.0 * 1.12 * 0.93, 62.0 * 1.22 - a.cos() * 62.0 * 1.12 * 0.93);
+                div()
+                    .absolute()
+                    .left(px((px0 - 8.0) * u))
+                    .top(px((py0 - 5.0) * u))
+                    .w(px(16.0 * u))
+                    .flex()
+                    .justify_center()
+                    .text_size(px(6.0 * u))
+                    .text_color(rgb(0xe8e8e2))
+                    .child(text)
+            }))
             .child(
                 div()
                     .absolute()
                     .left(px(0.))
-                    .top(px(34.0 * u))
-                    .w(px(104.0 * u))
+                    .top(px(36.0 * u))
+                    .w(px(120.0 * u))
                     .flex()
                     .justify_center()
-                    .text_size(px(6.5 * u))
-                    .text_color(rgb(0x282828))
-                    .child("GAIN REDUCTION dB"),
+                    .text_size(px(8.0 * u))
+                    .text_color(rgb(0xe8e8e2))
+                    .child("dB"),
             );
-        let in_btn = ssl::sbutton("master-comp-in", tr("IN"), comp_in, pal::LED_RED, 26.0, 18.0, u)
+        // IN: a big square button, lit when the compressor is in
+        let in_btn = ssl::big_button("master-comp-in", tr("IN"), comp_in, 0xe0352c, 30.0, 30.0, u)
             .debug_selector(|| "master-comp-in".into())
             .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "dynamics", "on"], comp_in, cx)));
+        let cell = |el: gpui::AnyElement| div().w(px(80.0 * u)).flex().justify_center().items_center().child(el);
         let comp = div()
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section(tr("STEREO BUS COMPRESSOR"), left_w, u))
+            .gap(px(2.0 * u))
+            .child(gr)
             .child(
                 div()
                     .flex()
-                    .justify_center()
-                    .child(self.s_knob(ch, THR, Cap::Solid(pal::WHITE), "THRESHOLD", 22.0, true, true, cx))
-                    .child(self.s_knob(ch, MAKE, Cap::Solid(pal::WHITE), "MAKE-UP", 22.0, false, true, cx)),
+                    .child(cell(self.s_knob(ch, THR, Cap::Solid(pal::WHITE), "THRESHOLD", 22.0, true, true, cx).into_any_element()))
+                    .child(cell(self.s_knob(ch, MAKE, Cap::Solid(pal::WHITE), "MAKE-UP", 22.0, false, true, cx).into_any_element())),
             )
             .child(
                 div()
                     .flex()
-                    .justify_center()
-                    .child(self.s_steps(ch, B_ATK, ATTACK_LABELS, "ATTACK", cx))
-                    .child(self.s_steps(ch, B_REL, RELEASE_LABELS, "RELEASE", cx)),
+                    .child(cell(self.s_steps(ch, B_ATK, ATTACK_LABELS, "ATTACK-ms", cx).into_any_element()))
+                    .child(cell(self.s_steps(ch, B_REL, RELEASE_LABELS, "RELEASE-S", cx).into_any_element())),
             )
-            .child(div().flex().justify_center().child(self.s_steps(ch, B_RATIO, RATIO_LABELS, "RATIO", cx)))
-            .child(div().flex().items_center().gap(px(6.0 * u)).child(in_btn).child(gr));
+            .child(
+                div()
+                    .flex()
+                    .child(cell(self.s_steps(ch, B_RATIO, RATIO_LABELS, "RATIO", cx).into_any_element()))
+                    .child(cell(in_btn.into_any_element())),
+            )
+            // the legend under the section, between two lines, as printed on the panel
+            .child(
+                div()
+                    .w(px(left_w * u))
+                    .flex()
+                    .items_center()
+                    .gap(px(3.0 * u))
+                    .child(div().flex_1().h(px(1.0)).bg(rgb(pal::LINE)))
+                    .child(ssl::legend("STEREO BUS COMPRESSOR", 6.0, u))
+                    .child(div().flex_1().h(px(1.0)).bg(rgb(pal::LINE))),
+            );
 
         let mbtn = |key: &'static str, text: &'static str, on: bool, led: u32| {
             ssl::sbutton(SharedString::from(format!("master-{key}")), tr(text), on, led, 30.0, 18.0, u)
@@ -136,7 +168,7 @@ impl MixingPage {
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section(tr("MONITOR"), left_w, u))
+            .child(ssl::section("MONITOR", left_w, u))
             .child(
                 div()
                     .flex()
@@ -147,7 +179,7 @@ impl MixingPage {
                             .id("monitor-level")
                             .debug_selector(|| "monitor-level".into())
                             .cursor_ns_resize()
-                            .child(ssl::knob_cell(Cap::Solid(pal::BLACK), tr("LEVEL"), monitor_t, 22.0, u, true, false))
+                            .child(ssl::knob_cell(Cap::Solid(pal::BLACK), "LEVEL", monitor_t, 22.0, u, true, false))
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0 * p.u, id, ev, w, cx)),
@@ -266,7 +298,7 @@ impl MixingPage {
             .border_color(rgb(pal::SHADOW))
             .bg(rgb(0xe0e1dd))
             .text_size(px(6.5 * u))
-            .text_color(rgb(pal::LEGEND))
+            .text_color(rgb(pal::INK))
             .cursor_pointer()
             .child(format!("\u{2699} {}", tr("CONFIG")))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -281,7 +313,7 @@ impl MixingPage {
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section(tr("VCA MASTERS"), 166.0, u))
+            .child(ssl::section("VCA MASTERS", 166.0, u))
             .child(vca)
             .child(div().h(px(2.0 * u)))
             .child(config);
@@ -289,7 +321,7 @@ impl MixingPage {
             .flex()
             .flex_col()
             .items_center()
-            .child(ssl::section(tr("MASTER"), 60.0, u))
+            .child(ssl::section("MASTER", 60.0, u))
             .child(self.s_big_fader(ch, false, fh, cx));
         div()
             .id(SharedString::from(format!("strip-{}", id.number)))

@@ -2598,3 +2598,31 @@ suposição (não consegui confirmar nos manuais; as fontes consultadas eram de 
 - **A/B do `lm-dsp`:** os casos de strip do legado que usam o EQ Soundcraft, o LCUT e os filtros de 12 dB (lista
   `REPLACED` em `tests/ab.rs`) não se comparam mais; os que sobram comparam compressor e gate com os ajustes de
   então traduzidos. Não consegui rodar o A/B nesta worktree (faltam os arquivos de referência do legado).
+
+## Mesa 4000 G (08/12): o canal redesenhado pela serigrafia do módulo SL 611G
+
+O usuário viu a primeira tela e apontou: não parecia o módulo (até três knobs por linha) e o painel real é mais
+escuro. Referências usadas: o desenho do módulo SL 611G e do Quad Compressor no "G Series Master Studio System
+Console Operator's Manual" (Internet Archive, item `SSL_4000G_Series_owners_manual`, páginas 2-2 a 2-18 e 4-11) e
+uma foto de um canal G remontado em rack (cores dos knobs).
+
+- **Painel escuro** (cinza grafite) com legendas claras; botões de capa clara com LED.
+- **Knobs**: corpo cinza claro com a tampa colorida e o traço indicador, como os do módulo. Cores da série G:
+  compressor e filtros cinza, expansor/gate verde, ganho azul, EQ rosa (HF), verde (HMF), azul (LMF) e preto (LF).
+  Na série E, o knob preto com anel colorido.
+- **Duas colunas em zigue-zague**, um knob por linha, na ordem do módulo. O canal ficou com 70 unidades de largura.
+  - Dinâmica: RATIO, THRESHOLD, RELEASE (COMPRESS); THRESHOLD, RANGE, RELEASE (EXPAND); botão GATE; as duas colunas
+    de LEDs 20/14/10/6/3; "DYNAMICS to" com CH IN (antes do EQ) e CH OUT (depois). Os dois apagados: dinâmica fora.
+    Substituem os botões IN e PRE EQ, com as mesmas chaves (`dynamics.on`, `dynamics.preEq`).
+  - O ataque rápido, que no módulo é puxar o knob de RELEASE, fica num botão F ATT ao lado.
+  - Filtros: LPF em cima à direita, HPF abaixo à esquerda, SPLIT; a legenda de cada filtro é o seu botão IN.
+    MONO BASS e FREQ abaixo (não existem no módulo; decisão do usuário de manter no canal).
+  - EQ: ganhos e Qs na coluna esquerda, frequências na direita; ×3 em cima e ÷3 embaixo. Na série E esses dois
+    lugares têm BELL, como no módulo E. Os botões da outra série ficam no painel de configurar o canal.
+    Onde o módulo tem PRE e IN do insert ficam o IN do EQ e a chave da série (E).
+  - Envios FX 1 a 4 numa coluna, com PRE ao lado. Fader pequeno com o PAN ao lado. SOLO e CUT lado a lado.
+- **Compressor de barramento** como o Quad Compressor: medidor de fundo escuro em cima, THRESHOLD e MAKE-UP,
+  ATTACK-ms e RELEASE-S, RATIO e o botão IN grande, e a legenda embaixo entre duas linhas.
+- **Legendas do painel analógico em inglês**, como impressas no módulo (as dicas e os menus continuam traduzidos).
+- Os números das escalas em volta dos knobs do canal não são impressos: a 1080p ficariam com menos de 5 px.
+- `LM_PAGE=mixing` abre direto na Mixagem sem o diálogo de projetos recentes (para capturas de tela).

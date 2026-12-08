@@ -15,21 +15,26 @@ use crate::view;
 
 /// The module's palette, 0xRRGGBB
 pub mod pal {
-    /// the panel, light grey, and its section lines and shadows
-    pub const PANEL: u32 = 0xc8cac8;
-    pub const PANEL_HI: u32 = 0xd4d6d4;
-    pub const PANEL_LO: u32 = 0xbcbebc;
-    pub const LINE: u32 = 0x8c908c;
-    pub const SHADOW: u32 = 0x6c706c;
-    /// legends: dark on the panel
-    pub const LEGEND: u32 = 0x1e2124;
-    pub const LEGEND_DIM: u32 = 0x4a4e52;
+    /// the panel, dark charcoal grey, and its section lines and shadows
+    pub const PANEL: u32 = 0x3a3d41;
+    pub const PANEL_HI: u32 = 0x43464a;
+    pub const PANEL_LO: u32 = 0x34373a;
+    pub const LINE: u32 = 0x6e7277;
+    pub const SHADOW: u32 = 0x17181a;
+    /// legends: light, printed on the dark panel
+    pub const LEGEND: u32 = 0xe4e6e2;
+    pub const LEGEND_DIM: u32 = 0x9ca0a4;
+    /// the ink on what is light: the button caps, the name plate
+    pub const INK: u32 = 0x1e2124;
     // knob caps by function
-    pub const WHITE: u32 = 0xe6e6e0;
-    pub const BLACK: u32 = 0x1c1d1f;
+    pub const WHITE: u32 = 0xdedcd0;
+    pub const BLACK: u32 = 0x232528;
     pub const RED: u32 = 0xc0302a;
-    pub const GREEN: u32 = 0x3d9a48;
-    pub const BLUE: u32 = 0x3868b4;
+    pub const PINK: u32 = 0xcf3d70;
+    pub const GREEN: u32 = 0x2c9a68;
+    pub const BLUE: u32 = 0x2f7ad0;
+    /// the knobs' body, a warm light grey
+    pub const BODY: u32 = 0xc6c5ba;
     pub const BROWN: u32 = 0x73492c;
     pub const ORANGE: u32 = 0xd8862a;
     pub const GREY: u32 = 0x8c9096;
@@ -100,47 +105,55 @@ pub fn knob_face(cap: Cap, t: f64, d: f32, u: f32, enabled: bool, bipolar: bool,
             }
             window.paint_quad(fill(disc(r + 0.6 * u), rgb(0x0e0f10)).corner_radii(px(r + 0.6 * u)));
             let cr = r - 1.2 * u;
-            let (hi, lo) = match (cap, enabled) {
-                (Cap::Black(_), true) => (rgb(0x4a4c50), rgb(0x161719)),
-                (Cap::Black(_), false) => (rgb(0x303236), rgb(0x161719)),
-                (Cap::Solid(c), true) => (shade(c, 118.0), shade(c, 72.0)),
-                (Cap::Solid(c), false) => (shade(c, 70.0), shade(c, 50.0)),
-            };
-            window.paint_quad(
+            let grad = |hi: gpui::Rgba, lo: gpui::Rgba, rr: f32| {
                 gpui::quad(
-                    disc(cr),
-                    px(cr),
+                    disc(rr),
+                    px(rr),
                     linear_gradient(135.0, linear_color_stop(hi, 0.0), linear_color_stop(lo, 1.0)),
                     px(0.0),
                     Hsla::transparent_black(),
                     BorderStyle::Solid,
                 )
-                .corner_radii(px(cr)),
-            );
-            // the E series' band: a colored ring on the black cap
-            if let Cap::Black(band) = cap {
-                let br = cr * 0.62;
-                window.paint_quad(gpui::quad(
-                    disc(br),
-                    px(br),
-                    Hsla::transparent_black(),
-                    px(1.6 * u),
-                    if enabled { rgb(band) } else { shade(band, 50.0) },
-                    BorderStyle::Solid,
-                ));
+                .corner_radii(px(rr))
+            };
+            let dim = if enabled { 1.0 } else { 0.6 };
+            match cap {
+                // the E series' knob: black, with a colored band
+                Cap::Black(band) => {
+                    window.paint_quad(grad(rgb(if enabled { 0x4a4c50 } else { 0x303236 }), rgb(0x161719), cr));
+                    let br = cr * 0.62;
+                    window.paint_quad(gpui::quad(
+                        disc(br),
+                        px(br),
+                        Hsla::transparent_black(),
+                        px(1.6 * u),
+                        if enabled { rgb(band) } else { shade(band, 50.0) },
+                        BorderStyle::Solid,
+                    ));
+                }
+                // the module's knob: a light grey body and the colored cap on its top
+                Cap::Solid(c) => {
+                    window.paint_quad(grad(shade(pal::BODY, 112.0 * dim), shade(pal::BODY, 66.0 * dim), cr));
+                    let ir = cr * 0.66;
+                    window.paint_quad(fill(disc(ir + 0.5 * u), shade(pal::BODY, 50.0 * dim)).corner_radii(px(ir + 0.5 * u)));
+                    window.paint_quad(grad(shade(c, 122.0 * dim), shade(c, 78.0 * dim), ir));
+                }
             }
-            let mut pb = PathBuilder::stroke(px(1.7 * u));
-            pb.move_to(arc_point(c, t, cr * 0.25));
-            pb.line_to(arc_point(c, t, cr - 0.4 * u));
-            if let Ok(p) = pb.build() {
-                let line = if !enabled {
-                    0x8a8f96
-                } else if cap.dark() {
-                    0xf2f2f2
-                } else {
-                    0x1a1a1a
-                };
-                window.paint_path(p, rgb(line));
+            // the indicator: across the cap in white (dark on a light cap), down the body in black
+            let (on_cap, on_body, split) = match cap {
+                Cap::Black(_) => (0xf2f2f2, 0xf2f2f2, 1.0),
+                Cap::Solid(_) => (if cap.dark() { 0xf8f8f8 } else { 0x1a1a1a }, 0x1a1a1a, 0.66),
+            };
+            for (from, to, color) in [(0.12, split, on_cap), (split, 1.0, on_body)] {
+                if to <= from {
+                    continue;
+                }
+                let mut pb = PathBuilder::stroke(px(1.7 * u));
+                pb.move_to(arc_point(c, t, cr * from));
+                pb.line_to(arc_point(c, t, cr * to - 0.3 * u));
+                if let Ok(p) = pb.build() {
+                    window.paint_path(p, rgb(if enabled { color } else { 0x8a8f96 }));
+                }
             }
         },
     )
@@ -264,7 +277,7 @@ pub fn sbutton(
                 .text_size(px(5.8 * u))
                 .line_height(px(6.4 * u))
                 .font_weight(FontWeight::BOLD)
-                .text_color(rgb(pal::LEGEND))
+                .text_color(rgb(pal::INK))
                 .child(label.into()),
         )
 }
@@ -293,7 +306,7 @@ pub fn big_button(
         .bg(linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0)))
         .text_size(px(8.5 * u))
         .font_weight(FontWeight::BOLD)
-        .text_color(rgb(if on { 0xffffff } else { pal::LEGEND }))
+        .text_color(rgb(if on { 0xffffff } else { pal::INK }))
         .cursor_pointer()
         .child(label.into())
 }
@@ -314,7 +327,7 @@ pub fn lamp(on: f32, color: u32, d: f32, u: f32) -> Div {
     div().size(px(d * u)).rounded(px(d * u / 2.0)).bg(shown).border_1().border_color(rgb(pal::SHADOW))
 }
 
-/// A section's title line, thin, with the legend centered in it
+/// A section's title, printed at the left over the line that opens the section
 pub fn section(title: impl Into<SharedString>, w: f32, u: f32) -> Div {
     div()
         .w(px(w * u))
@@ -322,19 +335,19 @@ pub fn section(title: impl Into<SharedString>, w: f32, u: f32) -> Div {
         .flex()
         .items_center()
         .gap(px(2.0 * u))
-        .child(div().flex_1().h(px(0.0)).border_t_1().border_color(rgb(pal::LINE)))
+        .border_t_1()
+        .border_color(rgb(pal::LINE))
         .child(
             div()
-                .text_size(px(6.5 * u))
+                .text_size(px(6.0 * u))
                 .line_height(px(8.0 * u))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(pal::LEGEND))
                 .child(title.into()),
         )
-        .child(div().flex_1().h(px(0.0)).border_t_1().border_color(rgb(pal::LINE)))
 }
 
-/// The module's panel: light grey with a discreet apparatus shading
+/// The module's panel: dark grey with a discreet apparatus shading
 pub fn panel_bg() -> gpui::Background {
     linear_gradient(90.0, linear_color_stop(rgb(pal::PANEL_HI), 0.0), linear_color_stop(rgb(pal::PANEL_LO), 1.0))
 }
@@ -445,7 +458,7 @@ pub fn fader_scale(h: f32, u: f32, big: bool) -> Div {
 
 /// The moving-coil meter's face: paper, a scale arc (red from `red_from`), `ticks` and the needle at `position`
 /// (0..1; the needle may go a little past the end). `w` and `h` are in pixels, already scaled; `u` scales the strokes
-pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u: f32) -> impl IntoElement {
+pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u: f32, dark: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |b, _, window, _| {
@@ -454,8 +467,8 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
                 px(3.0 * u),
                 linear_gradient(
                     180.0,
-                    linear_color_stop(rgb(pal::PAPER_HI), 0.0),
-                    linear_color_stop(rgb(pal::PAPER_LO), 1.0),
+                    linear_color_stop(rgb(if dark { 0x2a2c2e } else { pal::PAPER_HI }), 0.0),
+                    linear_color_stop(rgb(if dark { 0x121314 } else { pal::PAPER_LO }), 1.0),
                 ),
                 px(1.0),
                 rgb(0x141619),
@@ -468,7 +481,8 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
                 point(pivot.x + px(a.sin() * r), pivot.y - px(a.cos() * r))
             };
             let scale_r = radius * 0.80;
-            for (from, to, color, width) in [(0.0, red_from, 0x1e1e1e, 1.0), (red_from, 1.0, 0xc81e1e, 2.6)] {
+            let ink = if dark { 0xe8e8e2 } else { 0x1e1e1e };
+            for (from, to, color, width) in [(0.0, red_from, ink, 1.0), (red_from, 1.0, 0xc81e1e, 2.6)] {
                 if to <= from {
                     continue;
                 }
@@ -488,15 +502,18 @@ pub fn vu_face(position: f32, red_from: f32, ticks: Vec<f32>, w: f32, h: f32, u:
                 pb.move_to(at(*p, scale_r));
                 pb.line_to(at(*p, scale_r + 4.0 * u));
                 if let Ok(path) = pb.build() {
-                    window.paint_path(path, rgb(if *p > red_from { 0xc81e1e } else { 0x1e1e1e }));
+                    window.paint_path(path, rgb(if *p > red_from { 0xc81e1e } else { ink }));
                 }
             }
+            // the needle, from the bottom edge of the face to a little past the scale
             let pos = position.clamp(0.0, 1.06);
+            let angle = (-46.0 + 92.0 * pos).to_radians();
+            let from = (h * 0.22 / angle.cos() + 1.5 * u).max(radius * 0.28);
             let mut pb = PathBuilder::stroke(px(1.2 * u));
-            pb.move_to(at(pos, radius * 0.28));
-            pb.line_to(at(pos, radius * 0.97));
+            pb.move_to(at(pos, from));
+            pb.line_to(at(pos, scale_r + 4.5 * u));
             if let Ok(path) = pb.build() {
-                window.paint_path(path, rgb(0x0f0f0f));
+                window.paint_path(path, rgb(if dark { 0xf4f4f0 } else { 0x0f0f0f }));
             }
         },
     )

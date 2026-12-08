@@ -637,10 +637,8 @@ fn the_4000_g_controls(cx: &mut TestAppContext) {
         ("hpfin", "filters", "highPassIn"),
         ("split", "filters", "split"),
         ("eqin", "eq", "on"),
-        ("hfbell", "eq", "hfBell"),
         ("hmfx3", "eq", "hmfX3"),
         ("lmfd3", "eq", "lmfDiv3"),
-        ("preeq", "dynamics", "preEq"),
         ("cfast", "dynamics", "compFast"),
         ("gexp", "dynamics", "gateExpander"),
     ] {
@@ -649,6 +647,25 @@ fn the_4000_g_controls(cx: &mut TestAppContext) {
         let after = model::at(&channel(&ws, cx, id).rack, &[sec, key]).and_then(Value::as_bool).unwrap();
         assert_eq!(after, !before, "{tag}");
     }
+    // DYNAMICS to: CH IN puts the section in before the EQ, CH OUT after it, the lit one takes it out
+    let flag = |cx: &mut VisualTestContext, sec: &str, key: &str| {
+        model::at(&channel(&ws, cx, id).rack, &[sec, key]).and_then(Value::as_bool).unwrap()
+    };
+    click(cx, &format!("dynin-{n}"));
+    if !flag(cx, "dynamics", "on") {
+        click(cx, &format!("dynin-{n}"));
+    }
+    assert!(flag(cx, "dynamics", "on") && !flag(cx, "dynamics", "preEq"), "CH OUT");
+    click(cx, &format!("preeq-{n}"));
+    assert!(flag(cx, "dynamics", "on") && flag(cx, "dynamics", "preEq"), "CH IN");
+    click(cx, &format!("preeq-{n}"));
+    assert!(!flag(cx, "dynamics", "on"), "CH IN again takes the dynamics out");
+    // the E series has BELL where the G has x3 and ÷3
+    click(cx, &format!("eqser-{n}"));
+    let before = flag(cx, "eq", "hfBell");
+    click(cx, &format!("hfbell-{n}"));
+    assert_eq!(flag(cx, "eq", "hfBell"), !before, "BELL on the E series");
+    click(cx, &format!("eqser-{n}"));
     let field = |cx: &mut VisualTestContext, key: &str| {
         let core = core(&ws, cx);
         core.read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get(key).and_then(Value::as_real)).unwrap_or(f64::NAN))

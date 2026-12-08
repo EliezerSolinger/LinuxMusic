@@ -39,7 +39,7 @@ impl MixingPage {
             .bg(rgb(if on { 0xf0c04a } else { 0xe4e5e2 }))
             .text_size(px(8.5))
             .font_weight(gpui::FontWeight::BOLD)
-            .text_color(rgb(pal::LEGEND))
+            .text_color(rgb(pal::INK))
             .cursor_pointer()
             .child(label.into())
     }
@@ -133,6 +133,19 @@ impl MixingPage {
                 .child(self.chips_choice(ch, "dynamics", "gateMode", GATE_MODES, cx))
                 .child(Self::cfg_title("EQ series"))
                 .child(self.chips_choice(ch, "eq", "series", EQ_SERIES, cx))
+                // the buttons the series in use does not have on its panel: BELL on the G, x3 and ÷3 on the E
+                .child({
+                    let flag = |key: &str| model::at(&ch.rack, &["eq", key]).and_then(Value::as_bool).unwrap_or(false);
+                    let e = model::at(&ch.rack, &["eq", "series"]).and_then(Value::as_text) == Some("e");
+                    let row = div().flex().flex_wrap().gap(px(3.0)).mt(px(3.0));
+                    if e {
+                        row.child(self.led_toggle(id, "eq-hmfx3", "HMF \u{d7}3", &["rack", "eq", "hmfX3"], flag("hmfX3"), cx))
+                            .child(self.led_toggle(id, "eq-lmfd3", "LMF \u{f7}3", &["rack", "eq", "lmfDiv3"], flag("lmfDiv3"), cx))
+                    } else {
+                        row.child(self.led_toggle(id, "eq-hfbell", "HF BELL", &["rack", "eq", "hfBell"], flag("hfBell"), cx))
+                            .child(self.led_toggle(id, "eq-lfbell", "LF BELL", &["rack", "eq", "lfBell"], flag("lfBell"), cx))
+                    }
+                })
                 .child(Self::cfg_title("Channel"))
                 .child(
                     div()
