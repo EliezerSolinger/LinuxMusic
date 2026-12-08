@@ -31,6 +31,13 @@ struct Case {
     /// ngspice's tolerances: the tightest it converges with (a big circuit's hundreds of volts and microfarads do not
     /// leave the room in double precision that a small one's do)
     options: &'static str,
+    /// Text replaced in the netlist first (a button pushed, a pot turned), and the DC volts of its other inputs (after
+    /// the first, the sine)
+    edits: &'static [(&'static str, &'static str)],
+    dc: &'static [f64],
+    /// ngspice's `.nodeset`, where its operating point would land on another of the circuit's (a class A stage's
+    /// latched one, which the engine's supplies ramped up, as at power on, never reach)
+    nodeset: &'static str,
 }
 
 const TIGHT: &str = "reltol=1e-7 abstol=1e-14 vntol=1e-10 chgtol=1e-18 trtol=1";
@@ -52,6 +59,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "triode-clipping",
@@ -64,6 +74,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "core-saturating",
@@ -76,6 +89,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "diode-clipper",
@@ -88,6 +104,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "pentode",
@@ -100,6 +119,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "bjt",
@@ -112,6 +134,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     // Driven from rail to rail: the transistor saturating and cutting off, corners that neither simulator's steps
     // follow as closely
@@ -126,6 +151,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -60.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "pnp",
@@ -138,6 +166,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "jfet",
@@ -150,6 +181,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     // The LA-2A's audio path, its cell dark, at its GAIN pot's middle: +10 dBm out, its nominal level
     Case {
@@ -163,6 +197,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: BIG_FLOOR,
         options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     Case {
         name: "la2a-audio-lows",
@@ -175,6 +212,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: BIG_FLOOR,
         options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     // At its maximum output, +16 dBm, where its distortion rises (0.75 % in the manual)
     Case {
@@ -188,6 +228,9 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: BIG_FLOOR,
         options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
     },
     // Its sidechain driving the panel hard
     Case {
@@ -201,6 +244,89 @@ const CASES: &[Case] = &[
         from: 0,
         tolerance_db: -80.0,
         options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    // The 1176LN's input, gain reduction stage and preamplifier, its FET part on (the control at -1.25 V)
+    Case {
+        name: "1176-audio",
+        netlist: "urei1176.cir",
+        probe: "preamp",
+        rate: 96000.0,
+        amplitude: 0.15,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[-1.25],
+        nodeset: "",
+    },
+    // Driven to where the FET's channel and the preamplifier bend
+    Case {
+        name: "1176-audio-hot",
+        netlist: "urei1176.cir",
+        probe: "preamp",
+        rate: 96000.0,
+        amplitude: 0.5,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[-1.25],
+        nodeset: "",
+    },
+    // Its output amplifier into the transformer, at +16 dBu, and clipping (hard edges, which both simulators step over
+    // finitely: as the bjt's clipping case)
+    Case {
+        name: "1176-output",
+        netlist: "urei1176-output.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.3,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "v(vf)=25 v(brn)=30",
+    },
+    Case {
+        name: "1176-output-clipping",
+        netlist: "urei1176-output.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 1.2,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -65.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "v(vf)=25 v(brn)=30",
+    },
+    // Its sidechain on 20:1, rectifying into C22
+    Case {
+        name: "1176-sidechain",
+        netlist: "urei1176-sidechain.cir",
+        probe: "gr",
+        rate: 96000.0,
+        amplitude: 1.5,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[("RS20 e bus 1e12", "RS20 e bus 0.1"), ("RT20 l3 mid 1e12", "RT20 l3 mid 0.1")],
+        dc: &[],
+        nodeset: "",
     },
 ];
 
@@ -211,19 +337,35 @@ fn spice_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
 }
 
-/// The netlist with its input as a sine
-fn with_sine(netlist: &str, amplitude: f64, frequency: f64) -> String {
+/// The netlist with its first input as a sine, the others at their DC volts
+fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> String {
+    let mut inputs = 0;
     netlist
         .lines()
         .map(|line| {
             let words: Vec<&str> = line.split_whitespace().collect();
             if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
-                format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
+                inputs += 1;
+                if inputs == 1 {
+                    format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
+                } else {
+                    format!("{} {} {} DC {}\n", words[0], words[1], words[2], dc[inputs - 2])
+                }
             } else {
                 format!("{line}\n")
             }
         })
         .collect()
+}
+
+/// The case's netlist, edited
+fn edited(case: &Case, netlist: &str) -> String {
+    let mut text = netlist.to_string();
+    for (from, to) in case.edits {
+        assert!(text.contains(from), "{}: no {from}", case.name);
+        text = text.replace(from, to);
+    }
+    text
 }
 
 fn probe_nodes(netlist: &str, probe: &str) -> (String, String) {
@@ -247,13 +389,14 @@ fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
     let (a, b) = probe_nodes(netlist, case.probe);
     let vector = if b == "0" { format!("v({a})") } else { format!("v({a},{b})") };
     let deck = format!(
-        "* {name}\n.include {library}\n{body}.options method=trap {options}\n.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
+        "* {name}\n.include {library}\n{body}.options method=trap {options}\n{nodeset}.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
          wrdata {data} {vector}\nquit\n.endc\n.end\n",
         name = case.name,
         options = case.options,
+        nodeset = if case.nodeset.is_empty() { String::new() } else { format!(".nodeset {}\n", case.nodeset) },
         step = period / OVERSAMPLING as f64,
         library = library.display(),
-        body = with_sine(netlist, case.amplitude, case.frequency),
+        body = with_sine(netlist, case.amplitude, case.frequency, case.dc),
         data = data.display(),
     );
     let deck_path = dir.join(format!("{}.cir", case.name));
@@ -290,12 +433,19 @@ fn reference(case: &Case, netlist: &str) -> Vec<f32> {
 fn run(case: &Case, netlist: &str) -> Vec<f32> {
     let rate = case.rate * OVERSAMPLING as f64;
     let mut circuit = Circuit::from_text(netlist, rate).unwrap();
+    let mut inputs = vec![0.0; 1 + case.dc.len()];
+    inputs[1..].copy_from_slice(case.dc);
+    if !case.dc.is_empty() {
+        // (ngspice's operating point is the one with the DC inputs in)
+        circuit.settle(&inputs).unwrap();
+    }
     let probe = circuit.probe(case.probe).unwrap();
     let mut out = vec![0.0; circuit.probes()];
     (0..(case.samples - 1) * OVERSAMPLING + 1)
         .filter_map(|n| {
             let t = n as f64 / rate;
-            circuit.step(&[case.amplitude * sin(2.0 * std::f64::consts::PI * case.frequency * t)], &mut out);
+            inputs[0] = case.amplitude * sin(2.0 * std::f64::consts::PI * case.frequency * t);
+            circuit.step(&inputs, &mut out);
             (n % OVERSAMPLING == 0).then_some(out[probe] as f32)
         })
         .collect()
@@ -305,7 +455,7 @@ fn run(case: &Case, netlist: &str) -> Vec<f32> {
 fn circuits_match_ngspice() {
     let mut failures = Vec::new();
     for case in CASES {
-        let netlist = std::fs::read_to_string(spice_dir().join(case.netlist)).unwrap();
+        let netlist = edited(case, &std::fs::read_to_string(spice_dir().join(case.netlist)).unwrap());
         let expected = reference(case, &netlist);
         let got = run(case, &netlist);
         // The probe's AC peak (a DC operating point is not signal)

@@ -1,0 +1,87 @@
+* UREI 1176LN (Rev D): the gain reduction control, from the UA manual's figure 5 (its topology and values) and the
+* Rev D schematic (the ratio ladder's R78, the control amplifier's supply: R38 and R47 from its decoupled rail, C18 to
+* ground). Its input is the preamplifier's output after C7; its output the control voltage on C22 (the gain
+* reduction stage's "GR sig").
+*
+* The RATIO buttons' first deck: the ladder R78, R19, R20, R21, R22 to ground, a button connecting its tap to the bus
+* (4:1 the lowest, 20:1 the top); with all of them in, all the taps are one ("all buttons")
+VIN p 0 0
+R78 p e 56k
+R19 e c 68k
+R20 c b 56k
+R21 b a 56k
+R22 a 0 47k
+RS4 a bus 1e12
+RS8 b bus 1e12
+RS12 c bus 1e12
+RS20 e bus 1e12
+* The control amplifier: Q7 to Q10 (2N3707), C17 in, its feedback R45 from Q10 to Q7
+C17 bus b7 1u
+R36 c7 b7 1meg
+R37 b7 0 470k
+Q7 c7 b7 e7 N3707
+R38 vf c7 47k
+R39 e7 n41 4.7k
+Q8 vf c7 e8 N3707
+R40 e8 n41 2.4k
+R41 n41 0 270
+R42 e8 b9 180k
+R43 b9 n48 38.3k
+Q9 c9 b9 e9 N3707
+R47 vf c9 47k
+R48 e9 n48 7.68k
+Q10 vf c9 o10 N3707
+R49 o10 n48 2.4k
+R50 n48 0 180
+R46 rail vf 1k
+C18 vf 0 50u
+R45 o10 e7 47k
+Cbc7 b7 c7 4p
+Cbc9 b9 c9 4p
+* The full wave rectifier: CR2 from Q10 and CR3 from Q8 (opposite phases), their anodes on the bias through R52, R53
+C19 o10 a2 6.8u
+C23 e8 a3 6.8u
+R52 a2 mid 47k
+R53 a3 mid 47k
+C21 mid 0 80u
+D2 a2 rc D333
+D3 a3 rc D333
+* ATTACK (R55, 25 k, its part from the rectifiers to the wiper bridged by R54 and C27), into C22
+R55a rc ww 12.5k
+R54 rc ww 470
+C27 rc ww 0.022u
+R55b ww gr 12.5k
+C22 gr 0 0.22u
+* (the FET's gate through R7, as the gain reduction stage loads C22: its junction to the source clamps it)
+R7 gr gx 2.2meg
+DG gx 0 DGATE
+* RELEASE (R56, 5 M, R57 across its lower part) to the "Q" bias
+R56a gr rw 2.5meg
+R56b rw qb 2.5meg
+R57 rw qb 270k
+* The "Q" bias (R59 between R83 and R35, R60 from -10 V; R83's value is not printed: one small enough that R59
+* reaches the FETs' thresholds, -0.2 to -3 V) and the RATIO buttons' second deck: the ladder R76, R75, R73,
+* R68, R64 to -10 V, the button's tap the rectifiers' bias
+R83 n83 0 100
+R59a n83 qb 1k
+R59b qb n35 1k
+R35 n35 vneg 10k
+R60 n35 0 3.9k
+R76 qb l0 150
+R75 l0 l1 470
+R73 l1 l2 560
+R68 l2 l3 1.5k
+R64 l3 vneg 1.5k
+RT4 l0 mid 1e12
+RT8 l1 mid 1e12
+RT12 l2 mid 1e12
+RT20 l3 mid 1e12
+*
+Vrail rail 0 DC 30
+Vneg vneg 0 DC -10
+.model N3707 NPN(IS=1e-14 BF=250 BR=4 VAF=100)
+.model D333 D(IS=2.52n N=1.752)
+.model DGATE D(IS=33.57f N=1)
+*@ output gr gr 0
+*@ output bias mid 0
+*@ exact RS4 RS8 RS12 RS20 RT4 RT8 RT12 RT20 R55a R55b R56a R56b R59a R59b

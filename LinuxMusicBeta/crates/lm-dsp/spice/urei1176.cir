@@ -1,0 +1,76 @@
+* UREI 1176LN (Rev D, black face): the input, the gain reduction stage with its LN circuit, the preamplifier and the
+* OUTPUT pot. From the Rev D schematic (United Recording Electronics Industries, 1-9-70) and the UA manual's figures
+* 2 and 3 (Rev D's numbering). The output amplifier is urei1176-output.cir, the sidechain urei1176-sidechain.cir.
+*
+* Input: a 50 ohm source into the bridged "T" attenuator (INPUT, R1A and R1B ganged; R2, R3 620), T1 (UTC O-12, the
+* 1963 catalog's "mixing, matching" ouncer, +8 dBm): its 600 ohm primary, its 250 ohm secondary loaded by R4's 270 ohms,
+* which it reflects as about the 600 ohms the attenuator needs; coupled for the catalog's "±1 db, 30-20,000 cycles"
+VIN in 0 0
+Rsrc in i1 50
+R2 i1 tm 620
+R3 tm i2 620
+R1A i1 i2 300
+R1B tm 0 300
+L1 i2 0 3
+L2 t1 0 1.25
+K1 L1 L2 0.9998
+XT1 i2 0 CORE LM=3 PHIS=0.0167
+R4 t1 0 270
+*
+* The gain reduction: R5 and the FET (Q1) to ground; LN: the FET's source driven by half of Q2's emitter (C28), its
+* gate by the preamplifier's output (C9, R6) as well as by the control voltage (R7, from the sidechain's C22)
+R5 t1 d 27k
+J1 d g s FET
+R10 s 0 10k
+C28 s e2 50u
+VINGR grs 0 0
+R7 g grs 2.2meg
+C6 g grs 200p
+R6 g m 2.2meg
+C3 g m 200p
+C9 m l 0.22u
+*
+* The preamplifier: Q2, Q3, Q14 (2N3391A), its feedback R30 to Q2's emitter through R86 (trimmed: half) and R85
+C1 d c1 1u
+R8 c1 b2 1k
+C2 b2 0 27p
+R9 b2 f 560k
+Q2 c2 b2 e2t N3391
+R18 e2t e2 180
+R84 e2 0 180
+R85 e2t l1 150
+R86 l1 l 50
+R13 v1 c2 1meg
+Q3 c3 c2 e3 N3391
+R11 e3 f 82
+R12 f 0 910
+C5 f 0 80u
+R14 v1 c3 22k
+Q14 vcc c3 o N3391
+R30 o l 6.8k
+* (the transistors' junction capacitances)
+Cbc2 b2 c2 4p
+Cbe2 b2 e2t 10p
+Cbc3 c2 c3 4p
+Cbe3 c2 e3 10p
+Cbc14 c3 vcc 4p
+*
+* The OUTPUT pot (R23: 250 k, the Rev D schematic's; the UA manual's later revision has 10 k and R88 on its wiper)
+* after C7; the sidechain's ratio ladder from C7 (R78 and the rest, 283 k)
+C7 o p 1u
+R23a p w 125k
+R23b w 0 125k
+Rsidechain p 0 283k
+*
+* The supply: +30 V, R17 and C4 for the preamplifier
+Vcc vcc 0 DC 30
+R17 vcc v1 6.8k
+C4 v1 0 80u
+*
+.model N3391 NPN(IS=1e-14 BF=400 BR=4 VAF=100)
+.model FET NJF(VTO=-1.372 BETA=1.125m LAMBDA=2.3m IS=33.57f)
+*
+*@ output wiper w 0
+*@ output preamp p 0
+*@ output gate g s
+*@ exact Rsrc R1A R1B R23a R23b Rsidechain
