@@ -1,8 +1,8 @@
 //! Teletronix LA-2A Leveling Amplifier (`lm_dsp::analog::la2a`): its front panel's GAIN, PEAK REDUCTION and meter
 //! selector, its back's LIMIT/COMPRESS switch and LIM. RESP. ADJ. (R37), the stereo pair's wire, and the economy mode.
 //!
-//! State, version 1: `gain` (0–100, 50), `peakReduction` (0–100, 0), `limit` (switch, off: COMPRESS), `meter` (0
-//! GAIN REDUCTION, 1 OUTPUT +10, 2 OUTPUT +4; 0), `emphasis` (0–100 %, 0: flat), `link` (switch, on), `economy`
+//! State, version 1: `gain` (0–100, 50), `peakReduction` (0–100, 0), `limit` (switch, off: COMPRESS), `meter` (the selector as it
+//! turns, left to right: 0 OUTPUT +10, 1 GAIN REDUCTION, 2 OUTPUT +4; 1), `emphasis` (0–100 %, 0: flat), `link` (switch, on), `economy`
 //! (switch, off); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the reference
 //! unit instead, every part at its value; off).
 //!
@@ -34,7 +34,7 @@ const PARAMS: [(&str, f64, f64, f64, Scale, &str); 7] = [
     ("gain", 0.0, 100.0, 50.0, Scale::Linear, ""),
     ("peakReduction", 0.0, 100.0, 0.0, Scale::Linear, ""),
     ("limit", 0.0, 1.0, 0.0, Scale::Stepped, ""),
-    ("meter", 0.0, 2.0, 0.0, Scale::Stepped, ""),
+    ("meter", 0.0, 2.0, 1.0, Scale::Stepped, ""),
     ("emphasis", 0.0, 100.0, 0.0, Scale::Linear, "%"),
     ("link", 0.0, 1.0, 1.0, Scale::Stepped, ""),
     ("economy", 0.0, 1.0, 0.0, Scale::Stepped, ""),

@@ -215,6 +215,46 @@ impl Canvas {
         });
     }
 
+    /// A filled disc of radius `r` at `cx`, `cy` (logical pixels), with `paint` (the analog units' knobs)
+    pub fn fill_circle(&mut self, cx: f32, cy: f32, r: f32, paint: &Paint) {
+        let s = self.scale;
+        let (x, y, r) = (cx * s, cy * s, r * s);
+        self.cover((x - r - 1.0, x + r + 1.0), (y - r - 1.0, y + r + 1.0), paint, |px, py| (px - x).hypot(py - y) - r);
+    }
+
+    /// A filled polygon (any winding, non-zero rule) with `paint`
+    pub fn fill_polygon(&mut self, points: &[(f32, f32)], paint: &Paint) {
+        if points.len() < 3 {
+            return;
+        }
+        let s = self.scale;
+        let p: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x * s, y * s)).collect();
+        let (mut x0, mut x1, mut y0, mut y1) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
+        for &(x, y) in &p {
+            (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
+        }
+        self.cover((x0 - 1.0, x1 + 1.0), (y0 - 1.0, y1 + 1.0), paint, |px, py| {
+            let mut distance = f32::MAX;
+            let mut winding = 0i32;
+            for i in 0..p.len() {
+                let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+                let (wx, wy) = (px - a.0, py - a.1);
+                let t = ((wx * ex + wy * ey) / (ex * ex + ey * ey).max(1e-12)).clamp(0.0, 1.0);
+                distance = distance.min((wx - ex * t).hypot(wy - ey * t));
+                let cross = ex * wy - ey * wx;
+                if a.1 <= py {
+                    if b.1 > py && cross > 0.0 {
+                        winding += 1;
+                    }
+                } else if b.1 <= py && cross < 0.0 {
+                    winding -= 1;
+                }
+            }
+            if winding != 0 { -distance } else { distance }
+        });
+    }
+
     /// `QPainter::fillRect` / an axis-aligned rectangle in logical pixels
     pub fn fill_rect(&mut self, x: f32, y: f32, w: f32, h: f32, color: Rgba) {
         let s = self.scale;

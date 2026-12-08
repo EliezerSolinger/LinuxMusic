@@ -7,7 +7,7 @@
         "gain": 50.0,
         "limit": 0.0,
         "link": 1.0,
-        "meter": 0.0,
+        "meter": 1.0,
         "peakReduction": 0.0
       },
       "reference": false,

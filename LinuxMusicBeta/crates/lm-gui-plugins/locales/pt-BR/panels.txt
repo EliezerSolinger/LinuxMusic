@@ -1054,3 +1054,20 @@ Pressure = Pressão
 Speed = Velocidade
 Spread = Espalhamento
 Randomness = Aleatoriedade
+
+# Teletronix LA-2A (lm-plugins-analog)
+Stereo pair: terminals 6 wired together = Par estéreo: terminais 6 ligados
+Economy mode (linearized circuit) = Modo econômico (circuito linearizado)
+Reference unit (every part at its value) = Unidade de referência (cada peça no valor nominal)
+Peak reduction = Peak Reduction
+Peak reduction: = Peak Reduction:
+Meter = Medidor
+Meter: = Medidor:
+Limit = Limit
+Limiter response = Resposta do limitador (R37)
+High frequency emphasis: = Ênfase nos agudos:
+Stereo link = Ligação estéreo
+Economy mode = Modo econômico
+Reference unit = Unidade de referência
+Rear panel = Painel traseiro
+Front panel = Painel frontal
