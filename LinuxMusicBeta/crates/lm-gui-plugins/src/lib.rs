@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod analogwidgets;
 pub mod assets;
 pub mod graphs;
 pub mod gxwidgets;
@@ -161,9 +162,14 @@ mod rack_tests {
         assert_eq!(rack_format_of(rack_size(1, RackWidth::Half)), Some((1, RackWidth::Half)));
         assert_eq!(rack_format_of((RACK_W, 100.0)), None);
         assert_eq!(rack_format_of((800.0, 560.0)), None);
-        // no panel of today's is taken for one, and a unit is neither drawn small nor sent to a window
+        // the analog units are, and no other panel is taken for one: a unit is neither drawn small nor sent to a
+        // window
         for id in plugins_with_panels() {
-            assert_eq!(rack_format(id), None, "{id}");
+            let unit = match id {
+                "la2a" => Some((3, RackWidth::Full)),
+                _ => None,
+            };
+            assert_eq!(rack_format(id), unit, "{id}");
         }
     }
 }

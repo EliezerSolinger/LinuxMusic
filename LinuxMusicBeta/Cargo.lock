@@ -3612,6 +3612,7 @@ dependencies = [
  "image",
  "lm-plugin",
  "lm-plugins-ampandir",
+ "lm-plugins-analog",
  "lm-plugins-effects",
  "lm-plugins-freeboy",
  "lm-plugins-guitarix",

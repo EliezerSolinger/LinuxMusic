@@ -797,6 +797,11 @@ fn delay(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn la2a(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::la2a::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

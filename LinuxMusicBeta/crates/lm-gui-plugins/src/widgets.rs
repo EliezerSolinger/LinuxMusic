@@ -54,6 +54,8 @@ pub enum KnobStyle {
     Styled(Styled),
     /// Guitarix's knobs, vector drawn with their LED ring (`gxwidgets`)
     Gx(crate::gxwidgets::GxKnob),
+    /// The analog units' knobs, drawn as the hardware's (`analogwidgets`)
+    Analog(crate::analogwidgets::AnalogKnob),
 }
 
 /// A `KnobType::Styled` knob: its size (set by the plugin) and the style sheet's properties
@@ -78,7 +80,7 @@ impl KnobStyle {
             KnobStyle::Bright26 => Some(&assets::lmms::KNOB02),
             KnobStyle::Small17 => Some(&assets::lmms::KNOB03),
             KnobStyle::Vintage32 => Some(&assets::lmms::KNOB05),
-            KnobStyle::Styled(_) | KnobStyle::Gx(_) => None,
+            KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) => None,
         }
     }
 
@@ -87,6 +89,7 @@ impl KnobStyle {
         match self {
             KnobStyle::Styled(s) => (s.w, s.h),
             KnobStyle::Gx(g) => g.size(),
+            KnobStyle::Analog(a) => a.size(),
             other => {
                 let img = other.pixmap().map(assets::image);
                 img.map_or((1.0, 1.0), |i| (i.width() as f32, i.height() as f32))
@@ -106,6 +109,10 @@ impl KnobStyle {
             KnobStyle::Gx(g) => {
                 6u8.hash(&mut h);
                 g.hash(&mut h);
+            }
+            KnobStyle::Analog(a) => {
+                7u8.hash(&mut h);
+                a.hash(&mut h);
             }
             KnobStyle::Styled(s) => {
                 5u8.hash(&mut h);
@@ -294,6 +301,7 @@ pub fn volume_text(rounded: f64, zero: f64) -> String {
 pub fn draw_knob(c: &mut Canvas, style: &KnobStyle, angle: i32, center_angle: i32, enabled: bool) {
     match style {
         KnobStyle::Gx(g) => crate::gxwidgets::draw_knob(c, *g, angle, enabled),
+        KnobStyle::Analog(a) => crate::analogwidgets::draw_knob(c, *a, angle, enabled),
         KnobStyle::Styled(s) => {
             // the styled knob draws only its line (the plugin's artwork has the knob's body)
             let (cx, cy) = s.center;
@@ -346,7 +354,7 @@ pub fn draw_knob(c: &mut Canvas, style: &KnobStyle, angle: i32, center_angle: i3
                     let l = knob_line(mid, angle, radius - 2.0, 2.0);
                     c.line(l.0, l.1, 2.0, Cap::Square, &pen);
                 }
-                KnobStyle::Styled(_) | KnobStyle::Gx(_) => {}
+                KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) => {}
             }
             // the value's arc, from the center value to the value, in the line's color
             c.arc(
