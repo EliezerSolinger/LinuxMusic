@@ -1,0 +1,983 @@
+//! A circuit solved at each sample, from a netlist ([`Netlist`]) that ngspice runs as well: the engine of the analog
+//! units (the LA-2A, the 1176, the Pultecs...), whose A/B reference is ngspice running the same text.
+//!
+//! The method is the DK method's (David Yeh's; Holters and Zölzer's "nodal DK"): modified nodal analysis with the
+//! capacitors and inductors as trapezoidal companions, whose history currents are the state, solved once for the
+//! linear part, so that each sample costs a few small matrix products and Newton's method on the nonlinear parts'
+//! ports only (the tubes' grid, screen and plate voltages, the diodes', the cores', and the resistors set at each
+//! sample, as a photocell). Parameter resistors (pots) are in the linear part: setting one rebuilds the matrices
+//! before the next sample (no allocation), which costs about what a block of samples does, so pots move at block
+//! rate.
+//!
+//! Before the first sample the circuit sits at its DC operating point (capacitors open, inductors shorted), as
+//! ngspice starts a transient analysis.
+
+pub mod devices;
+pub mod netlist;
+
+pub use netlist::{Element, Netlist, ParseError};
+
+use devices::{Pentode, TRIODE_PLATE_TO_CATHODE, triode_currents};
+use netlist::Node;
+
+use crate::tube::Triode;
+
+/// S from every node to ground, as ngspice's GMIN
+const GMIN: f64 = 1e-12;
+/// S: an inductor at DC
+const SHORT: f64 = 1e3;
+/// Newton's method's limits
+const MAX_ITERATIONS: usize = 60;
+const TOLERANCE: f64 = 1e-10;
+
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Triode(Triode),
+    Pentode(Pentode),
+    /// Saturation current, emission times the thermal voltage
+    Diode(f64, f64),
+    /// Its conductance is set from outside: its index among the variables
+    Variable(usize),
+    /// Magnetizing inductance, saturation flux; trapezoidal flux and the last voltage
+    Core {
+        inductance: f64,
+        saturation: f64,
+    },
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Device {
+    kind: Kind,
+    /// First control port and first output, in the circuit's port and output lists
+    port: usize,
+    out: usize,
+    /// The largest step of a port voltage in one iteration (V)
+    step: f64,
+}
+
+impl Device {
+    fn ports(&self) -> usize {
+        match self.kind {
+            Kind::Triode(_) => 2,
+            Kind::Pentode(_) => 3,
+            _ => 1,
+        }
+    }
+}
+
+/// An inductor, or inductors coupled: their branches and their inductance matrix
+#[derive(Clone, Debug)]
+struct Group {
+    branches: Vec<(Node, Node)>,
+    names: Vec<String>,
+    inductance: Vec<f64>,
+}
+
+#[derive(Clone, Debug)]
+struct Source {
+    a: Node,
+    b: Node,
+    volts: f64,
+    input: Option<usize>,
+}
+
+#[derive(Debug)]
+pub struct CircuitError(pub String);
+
+impl std::fmt::Display for CircuitError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CircuitError {}
+
+impl From<ParseError> for CircuitError {
+    fn from(e: ParseError) -> Self {
+        CircuitError(e.to_string())
+    }
+}
+
+/// A resistor set from outside: a parameter (rebuilds the matrices) or a variable (a port)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResistorId(usize);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VariableId(usize);
+
+/// A circuit at a sample rate
+#[derive(Clone, Debug)]
+pub struct Circuit {
+    period: f64,
+    nodes: usize,
+    /// Unknowns: the nodes but ground, then the sources' currents
+    size: usize,
+    resistors: Vec<(String, Node, Node, f64)>,
+    capacitors: Vec<(Node, Node, f64)>,
+    groups: Vec<Group>,
+    transconductances: Vec<(Node, Node, Node, Node, f64)>,
+    sources: Vec<Source>,
+    devices: Vec<Device>,
+    port_nodes: Vec<(Node, Node)>,
+    out_nodes: Vec<(Node, Node)>,
+    probes: Vec<(String, Node, Node)>,
+    variables: Vec<String>,
+    inputs: usize,
+
+    /// States: one per capacitor, then one per inductor branch
+    states: usize,
+    /// Columns of the reduced matrices: states, inputs, the constant, the outputs' currents
+    columns: usize,
+    /// Rows: ports (the linear part's port voltages and K), next states, probes
+    port_matrix: Vec<f64>,
+    state_matrix: Vec<f64>,
+    probe_matrix: Vec<f64>,
+
+    // State
+    z: Vec<f64>,
+    ports: Vec<f64>,
+    conductances: Vec<f64>,
+    flux: Vec<f64>,
+    last_voltage: Vec<f64>,
+    dirty: bool,
+    /// Iterations of the last sample, for tests and statistics
+    pub iterations: usize,
+
+    // Scratch
+    a: Vec<f64>,
+    inverse: Vec<f64>,
+    pivots: Vec<usize>,
+    x: Vec<f64>,
+    linear: Vec<f64>,
+    jacobian: Vec<f64>,
+    residual: Vec<f64>,
+    device_jacobian: Vec<f64>,
+    next: Vec<f64>,
+}
+
+fn index(node: Node) -> Option<usize> {
+    node.checked_sub(1)
+}
+
+/// Inverts @p a (n x n, row major, destroyed) into @p inverse; false if singular
+fn invert(a: &mut [f64], inverse: &mut [f64], pivots: &mut [usize], n: usize) -> bool {
+    // LU with partial pivoting, in place
+    for (i, p) in pivots.iter_mut().enumerate().take(n) {
+        *p = i;
+    }
+    for k in 0..n {
+        let mut best = k;
+        for r in k + 1..n {
+            if a[r * n + k].abs() > a[best * n + k].abs() {
+                best = r;
+            }
+        }
+        if a[best * n + k] == 0.0 {
+            return false;
+        }
+        if best != k {
+            for c in 0..n {
+                a.swap(k * n + c, best * n + c);
+            }
+            pivots.swap(k, best);
+        }
+        let pivot = a[k * n + k];
+        for r in k + 1..n {
+            let f = a[r * n + k] / pivot;
+            a[r * n + k] = f;
+            if f != 0.0 {
+                for c in k + 1..n {
+                    a[r * n + c] -= f * a[k * n + c];
+                }
+            }
+        }
+    }
+    // Solve for each column of the identity
+    for col in 0..n {
+        let column = &mut inverse[col * n..col * n + n];
+        for r in 0..n {
+            column[r] = if pivots[r] == col { 1.0 } else { 0.0 };
+        }
+        for r in 0..n {
+            let mut v = column[r];
+            for c in 0..r {
+                v -= a[r * n + c] * column[c];
+            }
+            column[r] = v;
+        }
+        for r in (0..n).rev() {
+            let mut v = column[r];
+            for c in r + 1..n {
+                v -= a[r * n + c] * column[c];
+            }
+            column[r] = v / a[r * n + r];
+        }
+    }
+    // Columns were written as rows: transpose
+    for r in 0..n {
+        for c in r + 1..n {
+            inverse.swap(r * n + c, c * n + r);
+        }
+    }
+    true
+}
+
+/// Solves m x = b in place (m destroyed); false if singular
+fn solve(m: &mut [f64], b: &mut [f64], n: usize) -> bool {
+    for k in 0..n {
+        let mut best = k;
+        for r in k + 1..n {
+            if m[r * n + k].abs() > m[best * n + k].abs() {
+                best = r;
+            }
+        }
+        if m[best * n + k] == 0.0 || !m[best * n + k].is_finite() {
+            return false;
+        }
+        if best != k {
+            for c in 0..n {
+                m.swap(k * n + c, best * n + c);
+            }
+            b.swap(k, best);
+        }
+        let pivot = m[k * n + k];
+        for r in k + 1..n {
+            let f = m[r * n + k] / pivot;
+            if f != 0.0 {
+                for c in k..n {
+                    m[r * n + c] -= f * m[k * n + c];
+                }
+                b[r] -= f * b[k];
+            }
+        }
+    }
+    for r in (0..n).rev() {
+        let mut v = b[r];
+        for c in r + 1..n {
+            v -= m[r * n + c] * b[c];
+        }
+        b[r] = v / m[r * n + r];
+    }
+    true
+}
+
+impl Circuit {
+    /// Parses @p text and prepares it for @p sample_rate, at its DC operating point
+    pub fn from_text(text: &str, sample_rate: f64) -> Result<Circuit, CircuitError> {
+        Circuit::new(&Netlist::parse(text)?, sample_rate)
+    }
+
+    /// @p netlist at @p sample_rate, at its DC operating point. Allocates: never on the audio thread.
+    pub fn new(netlist: &Netlist, sample_rate: f64) -> Result<Circuit, CircuitError> {
+        let mut c = Circuit {
+            period: 1.0 / sample_rate,
+            nodes: netlist.nodes.len() - 1,
+            size: 0,
+            resistors: Vec::new(),
+            capacitors: Vec::new(),
+            groups: Vec::new(),
+            transconductances: Vec::new(),
+            sources: Vec::new(),
+            devices: Vec::new(),
+            port_nodes: Vec::new(),
+            out_nodes: Vec::new(),
+            probes: netlist.probes.iter().map(|p| (p.name.clone(), p.a, p.b)).collect(),
+            variables: netlist.variables.clone(),
+            inputs: netlist.inputs,
+            states: 0,
+            columns: 0,
+            port_matrix: Vec::new(),
+            state_matrix: Vec::new(),
+            probe_matrix: Vec::new(),
+            z: Vec::new(),
+            ports: Vec::new(),
+            conductances: Vec::new(),
+            flux: Vec::new(),
+            last_voltage: Vec::new(),
+            dirty: false,
+            iterations: 0,
+            a: Vec::new(),
+            inverse: Vec::new(),
+            pivots: Vec::new(),
+            x: Vec::new(),
+            linear: Vec::new(),
+            jacobian: Vec::new(),
+            residual: Vec::new(),
+            device_jacobian: Vec::new(),
+            next: Vec::new(),
+        };
+
+        let device = |c: &mut Circuit, kind: Kind, ports: &[(Node, Node)], outs: &[(Node, Node)], step: f64| {
+            c.devices.push(Device { kind, port: c.port_nodes.len(), out: c.out_nodes.len(), step });
+            c.port_nodes.extend_from_slice(ports);
+            c.out_nodes.extend_from_slice(outs);
+        };
+        let mut inductors: Vec<(String, Node, Node, f64)> = Vec::new();
+        let mut couplings: Vec<(String, String, f64)> = Vec::new();
+        for element in &netlist.elements {
+            match element {
+                Element::Resistor { name, a, b, ohms } => {
+                    if netlist.variables.contains(name) {
+                        let conductance = 1.0 / ohms;
+                        let id = c.conductances.len();
+                        c.conductances.push(conductance);
+                        device(&mut c, Kind::Variable(id), &[(*a, *b)], &[(*a, *b)], f64::INFINITY);
+                    } else {
+                        c.resistors.push((name.clone(), *a, *b, *ohms));
+                    }
+                }
+                Element::Capacitor { a, b, farads, .. } => c.capacitors.push((*a, *b, *farads)),
+                Element::Inductor { name, a, b, henries } => inductors.push((name.clone(), *a, *b, *henries)),
+                Element::Coupling { first, second, k } => couplings.push((first.clone(), second.clone(), *k)),
+                Element::Source { a, b, volts, input, .. } => {
+                    c.sources.push(Source { a: *a, b: *b, volts: *volts, input: *input })
+                }
+                Element::Transconductance { a, b, c: cc, d, gm, .. } => {
+                    c.transconductances.push((*a, *b, *cc, *d, *gm))
+                }
+                Element::Diode { anode, cathode, saturation, emission, .. } => {
+                    // kT/q at 27 °C, SPICE's nominal temperature
+                    let vt = 0.025_864_6 * emission;
+                    device(&mut c, Kind::Diode(*saturation, vt), &[(*anode, *cathode)], &[(*anode, *cathode)], 0.1);
+                }
+                Element::Triode { plate, grid, cathode, tube, .. } => {
+                    device(
+                        &mut c,
+                        Kind::Triode(*tube),
+                        &[(*grid, *cathode), (*plate, *cathode)],
+                        &[(*grid, *cathode), (*plate, *cathode)],
+                        20.0,
+                    );
+                    c.capacitors.push((*grid, *plate, tube.grid_to_plate));
+                    c.capacitors.push((*grid, *cathode, tube.grid_to_cathode));
+                    c.capacitors.push((*plate, *cathode, TRIODE_PLATE_TO_CATHODE));
+                }
+                Element::Pentode { plate, screen, grid, cathode, tube, .. } => {
+                    device(
+                        &mut c,
+                        Kind::Pentode(*tube),
+                        &[(*grid, *cathode), (*screen, *cathode), (*plate, *cathode)],
+                        &[(*grid, *cathode), (*screen, *cathode), (*plate, *cathode)],
+                        20.0,
+                    );
+                    c.capacitors.push((*grid, *cathode, tube.grid_to_cathode));
+                    c.capacitors.push((*plate, *cathode, tube.plate_to_cathode));
+                    c.capacitors.push((*grid, *plate, tube.grid_to_plate));
+                }
+                Element::Core { a, b, inductance, saturation, .. } => {
+                    device(
+                        &mut c,
+                        Kind::Core { inductance: *inductance, saturation: *saturation },
+                        &[(*a, *b)],
+                        &[(*a, *b)],
+                        f64::INFINITY,
+                    );
+                }
+            }
+        }
+
+        // Inductors into groups, coupled ones together
+        let mut group_of: Vec<Option<usize>> = vec![None; inductors.len()];
+        let find = |name: &str| inductors.iter().position(|l| l.0 == name);
+        for (first, second, _) in &couplings {
+            let (Some(i), Some(j)) = (find(first), find(second)) else {
+                return Err(CircuitError(format!("coupling of unknown inductors {first} {second}")));
+            };
+            match (group_of[i], group_of[j]) {
+                (None, None) => {
+                    let g = c.groups.len();
+                    c.groups.push(Group { branches: Vec::new(), names: Vec::new(), inductance: Vec::new() });
+                    group_of[i] = Some(g);
+                    group_of[j] = Some(g);
+                }
+                (Some(g), None) => group_of[j] = Some(g),
+                (None, Some(g)) => group_of[i] = Some(g),
+                (Some(g), Some(h)) if g != h => {
+                    for slot in group_of.iter_mut() {
+                        if *slot == Some(h) {
+                            *slot = Some(g);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (i, slot) in group_of.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = Some(c.groups.len());
+                c.groups.push(Group { branches: Vec::new(), names: Vec::new(), inductance: Vec::new() });
+            }
+            let _ = i;
+        }
+        for (i, (name, a, b, _)) in inductors.iter().enumerate() {
+            let g = &mut c.groups[group_of[i].unwrap_or(0)];
+            g.branches.push((*a, *b));
+            g.names.push(name.clone());
+        }
+        c.groups.retain(|g| !g.branches.is_empty());
+        for g in &mut c.groups {
+            let q = g.branches.len();
+            g.inductance = vec![0.0; q * q];
+            let value = |name: &str| inductors.iter().find(|l| l.0 == name).map_or(0.0, |l| l.3);
+            for r in 0..q {
+                g.inductance[r * q + r] = value(&g.names[r]);
+            }
+            for (first, second, k) in &couplings {
+                if let (Some(r), Some(s)) =
+                    (g.names.iter().position(|n| n == first), g.names.iter().position(|n| n == second))
+                {
+                    let m = k * (value(first) * value(second)).sqrt();
+                    g.inductance[r * q + s] = m;
+                    g.inductance[s * q + r] = m;
+                }
+            }
+        }
+
+        c.size = c.nodes + c.sources.len();
+        c.states = c.capacitors.len() + c.groups.iter().map(|g| g.branches.len()).sum::<usize>();
+        let mv = c.port_nodes.len();
+        let mi = c.out_nodes.len();
+        c.columns = c.states + c.inputs + 1 + mi;
+        let n = c.size;
+        c.port_matrix = vec![0.0; mv * c.columns];
+        c.state_matrix = vec![0.0; c.states * c.columns];
+        c.probe_matrix = vec![0.0; c.probes.len() * c.columns];
+        c.z = vec![0.0; c.columns];
+        c.ports = vec![0.0; mv];
+        c.flux = vec![0.0; c.devices.len()];
+        c.last_voltage = vec![0.0; c.devices.len()];
+        c.a = vec![0.0; n * n];
+        c.inverse = vec![0.0; n * n];
+        c.pivots = vec![0; n];
+        c.x = vec![0.0; n * c.columns];
+        c.linear = vec![0.0; mv];
+        c.jacobian = vec![0.0; mv * mv];
+        c.residual = vec![0.0; mv];
+        c.device_jacobian = vec![0.0; mi * 3];
+        c.next = vec![0.0; c.states.max(1)];
+
+        c.operating_point()?;
+        Ok(c)
+    }
+
+    /// The parameter resistor (not a variable) named @p name
+    pub fn resistor(&self, name: &str) -> Option<ResistorId> {
+        let name = name.to_ascii_lowercase();
+        self.resistors.iter().position(|r| r.0 == name).map(ResistorId)
+    }
+
+    /// Sets a parameter resistor: the matrices are rebuilt before the next sample
+    pub fn set_resistance(&mut self, id: ResistorId, ohms: f64) {
+        let r = &mut self.resistors[id.0].3;
+        if *r != ohms {
+            *r = ohms;
+            self.dirty = true;
+        }
+    }
+
+    /// The variable resistor named @p name
+    pub fn variable(&self, name: &str) -> Option<VariableId> {
+        let name = name.to_ascii_lowercase();
+        self.variables.iter().position(|v| *v == name).map(VariableId)
+    }
+
+    /// Sets a variable resistor, for the next sample
+    #[inline]
+    pub fn set_variable(&mut self, id: VariableId, ohms: f64) {
+        self.conductances[id.0] = 1.0 / ohms.max(1e-6);
+    }
+
+    /// The index of a probe in what [`Self::step`] gives
+    pub fn probe(&self, name: &str) -> Option<usize> {
+        self.probes.iter().position(|p| p.0.eq_ignore_ascii_case(name))
+    }
+
+    pub fn probes(&self) -> usize {
+        self.probes.len()
+    }
+
+    pub fn inputs(&self) -> usize {
+        self.inputs
+    }
+
+    /// Stamps the linear part into `a` (transient, or DC: capacitors open, inductors shorted)
+    fn assemble(&mut self, dc: bool) {
+        let n = self.size;
+        self.a.iter_mut().for_each(|v| *v = 0.0);
+        let a = &mut self.a;
+        let mut stamp = |p: Node, q: Node, r: Node, s: Node, g: f64| {
+            // Current leaving p (entering q) of g times V(r, s)
+            for (row, sign) in [(p, 1.0), (q, -1.0)] {
+                let Some(row) = index(row) else { continue };
+                if let Some(col) = index(r) {
+                    a[row * n + col] += sign * g;
+                }
+                if let Some(col) = index(s) {
+                    a[row * n + col] -= sign * g;
+                }
+            }
+        };
+        for &(_, p, q, ohms) in &self.resistors {
+            stamp(p, q, p, q, 1.0 / ohms);
+        }
+        for &(p, q, r, s, gm) in &self.transconductances {
+            stamp(p, q, r, s, gm);
+        }
+        if !dc {
+            for &(p, q, farads) in &self.capacitors {
+                stamp(p, q, p, q, 2.0 * farads / self.period);
+            }
+        }
+        for g in &self.groups {
+            let q = g.branches.len();
+            if dc {
+                for &(p, s) in &g.branches {
+                    stamp(p, s, p, s, SHORT);
+                }
+            } else {
+                let conductance = group_conductance(g, self.period);
+                for r in 0..q {
+                    for c in 0..q {
+                        let (p, s) = g.branches[r];
+                        let (u, v) = g.branches[c];
+                        stamp(p, s, u, v, conductance[r * q + c]);
+                    }
+                }
+            }
+        }
+        for (k, source) in self.sources.iter().enumerate() {
+            let row = self.nodes + k;
+            if let Some(i) = index(source.a) {
+                a[i * n + row] += 1.0;
+                a[row * n + i] += 1.0;
+            }
+            if let Some(i) = index(source.b) {
+                a[i * n + row] -= 1.0;
+                a[row * n + i] -= 1.0;
+            }
+        }
+        for i in 0..self.nodes {
+            a[i * n + i] += GMIN;
+        }
+    }
+
+    /// Inverts the assembled matrix and reduces it: X = A^-1 [state sources, inputs, constant, device currents],
+    /// then the ports, next states and probes as rows of the columns of X
+    fn reduce(&mut self, dc: bool) -> Result<(), CircuitError> {
+        let n = self.size;
+        if !invert(&mut self.a, &mut self.inverse, &mut self.pivots, n) {
+            return Err(CircuitError("the circuit's matrix is singular (a floating node?)".into()));
+        }
+        let columns = self.columns;
+        let inverse = &self.inverse;
+        let x = &mut self.x;
+        x.iter_mut().for_each(|v| *v = 0.0);
+        // A column of X for a current of 1 from node p to node q (leaving p, entering q)
+        let current = |x: &mut [f64], column: usize, p: Node, q: Node, scale: f64| {
+            for r in 0..n {
+                let mut v = 0.0;
+                if let Some(i) = index(p) {
+                    v -= inverse[r * n + i];
+                }
+                if let Some(i) = index(q) {
+                    v += inverse[r * n + i];
+                }
+                x[r * columns + column] += scale * v;
+            }
+        };
+        let mut column = 0;
+        // States. A capacitor's current is g v - h (a source h from q to p), an inductor branch's g v + h
+        for &(p, q, _) in &self.capacitors {
+            if !dc {
+                current(x, column, q, p, 1.0);
+            }
+            column += 1;
+        }
+        for g in &self.groups {
+            for &(p, q) in &g.branches {
+                if !dc {
+                    current(x, column, p, q, 1.0);
+                }
+                column += 1;
+            }
+        }
+        // Inputs and the constant
+        let inputs_at = self.states;
+        let constant = inputs_at + self.inputs;
+        for (k, source) in self.sources.iter().enumerate() {
+            let row = self.nodes + k;
+            for r in 0..n {
+                let v = inverse[r * n + row];
+                x[r * columns + constant] += source.volts * v;
+                if let Some(input) = source.input {
+                    x[r * columns + inputs_at + input] += v;
+                }
+            }
+        }
+        // Device currents, leaving their first node
+        for (o, &(p, q)) in self.out_nodes.iter().enumerate() {
+            current(x, constant + 1 + o, p, q, 1.0);
+        }
+
+        let row_of = |x: &[f64], p: Node, q: Node, c: usize| -> f64 {
+            index(p).map_or(0.0, |i| x[i * columns + c]) - index(q).map_or(0.0, |i| x[i * columns + c])
+        };
+        for (port, &(p, q)) in self.port_nodes.iter().enumerate() {
+            for c in 0..columns {
+                self.port_matrix[port * columns + c] = row_of(x, p, q, c);
+            }
+        }
+        for (probe, &(_, p, q)) in self.probes.iter().enumerate() {
+            for c in 0..columns {
+                self.probe_matrix[probe * columns + c] = row_of(x, p, q, c);
+            }
+        }
+        if !dc {
+            // Next states: a capacitor's h' = 2 g v - h; an inductor group's h' = 2 G v + h
+            let mut state = 0;
+            for &(p, q, farads) in &self.capacitors {
+                let g = 2.0 * farads / self.period;
+                for c in 0..columns {
+                    self.state_matrix[state * columns + c] = 2.0 * g * row_of(x, p, q, c);
+                }
+                self.state_matrix[state * columns + state] -= 1.0;
+                state += 1;
+            }
+            for g in &self.groups {
+                let q = g.branches.len();
+                let conductance = group_conductance(g, self.period);
+                for r in 0..q {
+                    for c in 0..columns {
+                        let mut v = 0.0;
+                        for s in 0..q {
+                            let (u, w) = g.branches[s];
+                            v += conductance[r * q + s] * row_of(x, u, w, c);
+                        }
+                        self.state_matrix[(state + r) * columns + c] = 2.0 * v;
+                    }
+                    self.state_matrix[(state + r) * columns + state + r] += 1.0;
+                }
+                state += q;
+            }
+        }
+        Ok(())
+    }
+
+    /// Finds the DC operating point and sets the states from it
+    fn operating_point(&mut self) -> Result<(), CircuitError> {
+        self.assemble(true);
+        self.reduce(true)?;
+        let constant = self.states + self.inputs;
+        self.z.iter_mut().for_each(|v| *v = 0.0);
+        self.ports.iter_mut().for_each(|v| *v = 0.0);
+        // Source stepping: the supplies ramped up, Newton's method from each point
+        let steps = 40;
+        let mut converged = false;
+        for step in 1..=steps {
+            self.z[constant] = step as f64 / steps as f64;
+            converged = self.newton(true);
+        }
+        if !converged {
+            return Err(CircuitError("no DC operating point".into()));
+        }
+        // The states: capacitors carry no current, h = g v; inductors carry the shorts' currents, h = i
+        let columns = self.columns;
+        let n = self.size;
+        let mut voltages = vec![0.0; n];
+        for (r, v) in voltages.iter_mut().enumerate() {
+            *v = (0..columns).map(|c| self.x[r * columns + c] * self.z[c]).sum();
+        }
+        let node = |v: &[f64], p: Node| index(p).map_or(0.0, |i| v[i]);
+        let mut h = Vec::with_capacity(self.states);
+        for &(p, q, farads) in &self.capacitors {
+            h.push(2.0 * farads / self.period * (node(&voltages, p) - node(&voltages, q)));
+        }
+        for g in &self.groups {
+            for &(p, q) in &g.branches {
+                h.push(SHORT * (node(&voltages, p) - node(&voltages, q)));
+            }
+        }
+        self.assemble(false);
+        self.reduce(false)?;
+        self.z[..self.states].copy_from_slice(&h);
+        Ok(())
+    }
+
+    /// The devices' currents at the ports, into z's tail, and their derivatives (each device's block)
+    fn evaluate(&mut self, dc: bool) {
+        let tail = self.states + self.inputs + 1;
+        let half = self.period / 2.0;
+        for (d, device) in self.devices.iter().enumerate() {
+            let p = &self.ports[device.port..];
+            let i = &mut self.z[tail + device.out..];
+            let j = &mut self.device_jacobian[device.out * 3..];
+            match device.kind {
+                Kind::Triode(t) => {
+                    let (grid, plate) = triode_currents(&t, p[0], p[1]);
+                    i[0] = grid.value;
+                    i[1] = plate.value;
+                    j[..6].copy_from_slice(&[grid.by_grid, 0.0, 0.0, plate.by_grid, plate.by_plate, 0.0]);
+                }
+                Kind::Pentode(t) => {
+                    let c = t.currents(p[0], p[1], p[2]);
+                    i[0] = c.grid;
+                    i[1] = c.screen;
+                    i[2] = c.plate;
+                    for r in 0..3 {
+                        j[r * 3..r * 3 + 3].copy_from_slice(&c.jacobian[r]);
+                    }
+                }
+                Kind::Diode(saturation, vt) => {
+                    let e = crate::math::exp((p[0] / vt).min(80.0));
+                    i[0] = saturation * (e - 1.0);
+                    j[0] = saturation * e / vt;
+                }
+                Kind::Variable(v) => {
+                    let g = self.conductances[v];
+                    i[0] = g * p[0];
+                    j[0] = g;
+                }
+                Kind::Core { inductance, saturation } => {
+                    if dc {
+                        i[0] = 0.0;
+                        j[0] = 0.0;
+                    } else {
+                        let flux = self.flux[d] + half * (p[0] + self.last_voltage[d]);
+                        let s2 = saturation * saturation;
+                        i[0] = flux * flux * flux / s2 / inductance;
+                        j[0] = 3.0 * flux * flux / s2 / inductance * half;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Newton's method on the ports, from their last values: p = linear + K i(p)
+    fn newton(&mut self, dc: bool) -> bool {
+        let mv = self.port_nodes.len();
+        let columns = self.columns;
+        let tail = self.states + self.inputs + 1;
+        for port in 0..mv {
+            let row = &self.port_matrix[port * columns..port * columns + tail];
+            self.linear[port] = row.iter().zip(&self.z[..tail]).map(|(a, b)| a * b).sum();
+        }
+        if mv == 0 {
+            self.iterations = 0;
+            return true;
+        }
+        for iteration in 0..MAX_ITERATIONS {
+            self.evaluate(dc);
+            // Residual and Jacobian: F = p - linear - K i, J = I - K di/dp
+            for port in 0..mv {
+                let k = &self.port_matrix[port * columns + tail..port * columns + columns];
+                let ki: f64 = k.iter().zip(&self.z[tail..]).map(|(a, b)| a * b).sum();
+                self.residual[port] = -(self.ports[port] - self.linear[port] - ki);
+                let row = &mut self.jacobian[port * mv..port * mv + mv];
+                row.iter_mut().for_each(|v| *v = 0.0);
+                row[port] = 1.0;
+                for device in &self.devices {
+                    let ports = device.ports();
+                    for o in 0..ports {
+                        let kk = k[device.out + o];
+                        if kk == 0.0 {
+                            continue;
+                        }
+                        for c in 0..ports {
+                            row[device.port + c] -= kk * self.device_jacobian[(device.out + o) * 3 + c];
+                        }
+                    }
+                }
+            }
+            if !solve(&mut self.jacobian, &mut self.residual, mv) {
+                return false;
+            }
+            let mut largest = 0.0f64;
+            for device in &self.devices {
+                for c in 0..device.ports() {
+                    let port = device.port + c;
+                    let step = self.residual[port].clamp(-device.step, device.step);
+                    largest = largest.max(step.abs() / (1.0 + self.ports[port].abs()));
+                    self.ports[port] += step;
+                }
+            }
+            if !largest.is_finite() {
+                return false;
+            }
+            if largest < TOLERANCE {
+                self.evaluate(dc);
+                self.iterations = iteration + 1;
+                return true;
+            }
+        }
+        self.evaluate(dc);
+        self.iterations = MAX_ITERATIONS;
+        false
+    }
+
+    /// One sample: @p inputs in, the probes' voltages out
+    pub fn step(&mut self, inputs: &[f64], probes: &mut [f64]) {
+        if self.dirty {
+            self.dirty = false;
+            self.assemble(false);
+            // (A circuit that was not singular stays so with positive resistances)
+            let _ = self.reduce(false);
+        }
+        let states = self.states;
+        self.z[states..states + self.inputs].copy_from_slice(&inputs[..self.inputs]);
+        self.z[states + self.inputs] = 1.0;
+        if !self.newton(false) {
+            // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
+            for p in 0..self.ports.len() {
+                self.ports[p] = if self.linear[p].is_finite() { self.linear[p] } else { 0.0 };
+            }
+            if !self.newton(false) {
+                self.ports.iter_mut().for_each(|p| *p = 0.0);
+                self.evaluate(false);
+            }
+        }
+        let columns = self.columns;
+        for (probe, out) in probes.iter_mut().enumerate().take(self.probes.len()) {
+            let row = &self.probe_matrix[probe * columns..probe * columns + columns];
+            *out = row.iter().zip(&self.z).map(|(a, b)| a * b).sum();
+        }
+        for s in 0..states {
+            let row = &self.state_matrix[s * columns..s * columns + columns];
+            self.next[s] = row.iter().zip(&self.z).map(|(a, b)| a * b).sum();
+        }
+        self.z[..states].copy_from_slice(&self.next[..states]);
+        let half = self.period / 2.0;
+        for (d, device) in self.devices.iter().enumerate() {
+            if let Kind::Core { .. } = device.kind {
+                let v = self.ports[device.port];
+                self.flux[d] += half * (v + self.last_voltage[d]);
+                self.last_voltage[d] = v;
+            }
+        }
+    }
+
+    /// Whether the state is finite (a test of the solver)
+    pub fn is_finite(&self) -> bool {
+        self.z.iter().chain(&self.ports).all(|v| v.is_finite())
+    }
+}
+
+/// (T / 2) L^-1 of a group of inductors
+fn group_conductance(g: &Group, period: f64) -> Vec<f64> {
+    let q = g.branches.len();
+    let mut a = g.inductance.clone();
+    let mut inverse = vec![0.0; q * q];
+    let mut pivots = vec![0; q];
+    invert(&mut a, &mut inverse, &mut pivots, q);
+    inverse.iter_mut().for_each(|v| *v *= period / 2.0);
+    inverse
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::f64c::PI;
+
+    #[test]
+    fn inversion() {
+        let mut a = vec![4.0, 7.0, 2.0, 6.0];
+        let mut inverse = vec![0.0; 4];
+        let mut pivots = vec![0; 2];
+        assert!(invert(&mut a, &mut inverse, &mut pivots, 2));
+        let expected = [0.6, -0.7, -0.2, 0.4];
+        for (a, b) in inverse.iter().zip(expected) {
+            assert!((a - b).abs() < 1e-12, "{inverse:?}");
+        }
+    }
+
+    /// An RC low-pass against its exact trapezoidal (bilinear) response
+    #[test]
+    fn rc_low_pass() {
+        let rate = 48000.0;
+        let mut c = Circuit::from_text("VIN in 0 0\nR1 in out 1k\nC1 out 0 1u\n*@ output out out\n", rate).unwrap();
+        let mut out = [0.0];
+        // A sine at the corner: -3 dB, after the transient
+        let f = 1.0 / (2.0 * PI * 1e3 * 1e-6);
+        let mut peak = 0.0f64;
+        for n in 0..48000 {
+            c.step(&[crate::math::sin(2.0 * PI * f * n as f64 / rate)], &mut out);
+            if n > 24000 {
+                peak = peak.max(out[0].abs());
+            }
+        }
+        // The bilinear transform warps the corner slightly: at 159 Hz it is ~1/sqrt(2)
+        assert!((peak - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-3, "{peak}");
+    }
+
+    #[test]
+    fn a_divider_at_dc_and_a_variable_resistor() {
+        let mut c = Circuit::from_text(
+            "V1 top 0 DC 10\nR1 top mid 1k\nR2 mid 0 1k\nVIN in 0 0\nR3 in x 1k\nR4 x 0 1k\n*@ variable R4\n\
+             *@ output mid mid\n*@ output x x\n",
+            48000.0,
+        )
+        .unwrap();
+        let mut out = [0.0; 2];
+        c.step(&[1.0], &mut out);
+        assert!((out[0] - 5.0).abs() < 1e-6, "{out:?}");
+        assert!((out[1] - 0.5).abs() < 1e-6);
+        let v = c.variable("r4").unwrap();
+        c.set_variable(v, 3e3);
+        c.step(&[1.0], &mut out);
+        assert!((out[1] - 0.75).abs() < 1e-6, "{out:?}");
+        let r = c.resistor("r1").unwrap();
+        c.set_resistance(r, 3e3);
+        c.step(&[1.0], &mut out);
+        assert!((out[0] - 2.5).abs() < 1e-6, "{out:?}");
+    }
+
+    #[test]
+    fn a_triode_stage_biases_as_the_desk_s() {
+        // The desk's 12AX7 stage: 250 V, 100 k, 1.5 k bypassed
+        let mut c = Circuit::from_text(
+            "VIN in 0 0\nC1 in g 22n\nRg g 0 1meg\nX1 p g k 12AX7\nRp p bplus 100k\nVb bplus 0 DC 250\n\
+             Rk k 0 1.5k\nCk k 0 22u\n*@ output p p\n*@ output k k\n",
+            96000.0,
+        )
+        .unwrap();
+        let mut out = [0.0; 2];
+        c.step(&[0.0], &mut out);
+        let model = crate::tube::TubeModel::new(crate::tube::TubeCircuit::new(
+            devices::TRIODES[0].1,
+            250.0,
+            100e3,
+            1.5e3,
+            22e-6,
+        ));
+        assert!((out[0] - model.plate).abs() < 0.01, "{out:?} {}", model.plate);
+        assert!((out[1] - model.cathode).abs() < 0.001, "{out:?} {}", model.cathode);
+        // And amplifies by its gain at 1 kHz
+        let mut peak = 0.0f64;
+        for n in 0..96000 {
+            c.step(&[0.01 * crate::math::sin(2.0 * PI * 1000.0 * n as f64 / 96000.0)], &mut out);
+            if n > 48000 {
+                peak = peak.max((out[0] - model.plate).abs());
+            }
+        }
+        assert!((peak / 0.01 / model.gain.abs() - 1.0).abs() < 0.05, "{} {}", peak / 0.01, model.gain);
+        assert!(c.iterations <= 4, "{}", c.iterations);
+    }
+
+    #[test]
+    fn a_transformer_steps_up() {
+        // 1:10 turns (inductances 1:100), tightly coupled, loaded
+        let mut c = Circuit::from_text(
+            "VIN in 0 0\nRs in p 600\nL1 p 0 2\nL2 s 0 200\nK1 L1 L2 0.9999\nRl s 0 1meg\n*@ output s s\n",
+            96000.0,
+        )
+        .unwrap();
+        let mut out = [0.0];
+        let mut peak = 0.0f64;
+        for n in 0..96000 {
+            c.step(&[crate::math::sin(2.0 * PI * 1000.0 * n as f64 / 96000.0)], &mut out);
+            if n > 48000 {
+                peak = peak.max(out[0].abs());
+            }
+        }
+        // The source's 600 ohms against the load reflected to the primary, 10 k
+        assert!((peak - 10.0 * 10e3 / 10.6e3).abs() < 0.02, "{peak}");
+    }
+}

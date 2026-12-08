@@ -1,0 +1,9 @@
+* A line input transformer (600 to 60 k ohms, 1:10) driven hard at 30 Hz: its core saturates
+VIN in 0 0
+Rs in p 600
+L1 p 0 2.3
+L2 s 0 230
+K1 L1 L2 0.9995
+XC p 0 CORE LM=2.3 PHIS=0.05
+Rl s 0 68k
+*@ output out s

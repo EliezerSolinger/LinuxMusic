@@ -1,0 +1,210 @@
+//! The analog units' A/B: each netlist of `spice/` run by [`lm_dsp::circuit::Circuit`] against ngspice running the
+//! same text (with the same devices, `circuit::devices::spice_library`). It tests the model, not the time step: both
+//! run finely ([`OVERSAMPLING`] times the case's rate; ngspice's steps at most as long, then interpolated on the
+//! case's samples), so that both are near the continuous circuit's answer.
+//!
+//! The references are in `spice/refs`, made by ngspice when `LM_NGSPICE=1` (ngspice on the PATH); without it the
+//! test compares against them, so that it runs where ngspice is not installed.
+
+#![allow(clippy::print_stderr)]
+
+use std::path::{Path, PathBuf};
+
+use lm_dsp::circuit::{Circuit, devices::spice_library};
+use lm_dsp::math::{log10, sin};
+
+struct Case {
+    name: &'static str,
+    /// The netlist file in `spice/`
+    netlist: &'static str,
+    /// The probe compared
+    probe: &'static str,
+    rate: f64,
+    /// Peak volts and Hz of the input sine
+    amplitude: f64,
+    frequency: f64,
+    samples: usize,
+    /// Compared from this sample on (the start's transient is the same in both, but not worth the time)
+    from: usize,
+    /// The worst difference allowed, dB under the probe's peak
+    tolerance_db: f64,
+}
+
+const CASES: &[Case] = &[
+    Case {
+        name: "triode-small",
+        netlist: "triode.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.05,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+    },
+    Case {
+        name: "triode-clipping",
+        netlist: "triode.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 4.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+    },
+    Case {
+        name: "core-saturating",
+        netlist: "core.cir",
+        probe: "out",
+        rate: 48000.0,
+        amplitude: 20.0,
+        frequency: 30.0,
+        samples: 9600,
+        from: 0,
+        tolerance_db: -80.0,
+    },
+    Case {
+        name: "diode-clipper",
+        netlist: "clipper.cir",
+        probe: "out",
+        rate: 192000.0,
+        amplitude: 2.0,
+        frequency: 1000.0,
+        samples: 3840,
+        from: 0,
+        tolerance_db: -80.0,
+    },
+    Case {
+        name: "pentode",
+        netlist: "pentode.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 3.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+    },
+];
+
+/// How much finer than the case's rate both run
+const OVERSAMPLING: usize = 16;
+
+fn spice_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
+}
+
+/// The netlist with its input as a sine
+fn with_sine(netlist: &str, amplitude: f64, frequency: f64) -> String {
+    netlist
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
+                format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}
+
+fn probe_nodes(netlist: &str, probe: &str) -> (String, String) {
+    for line in netlist.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() >= 3 && words[0] == "*@" && words[1] == "output" && words[2] == probe {
+            return (words[3].to_string(), words.get(4).unwrap_or(&"0").to_string());
+        }
+    }
+    panic!("no probe {probe}");
+}
+
+fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice");
+    std::fs::create_dir_all(&dir).unwrap();
+    let library = dir.join("library.lib");
+    std::fs::write(&library, spice_library()).unwrap();
+    let data = dir.join(format!("{}.data", case.name));
+    let period = 1.0 / case.rate;
+    let stop = period * (case.samples - 1) as f64;
+    let (a, b) = probe_nodes(netlist, case.probe);
+    let vector = if b == "0" { format!("v({a})") } else { format!("v({a},{b})") };
+    let deck = format!(
+        "* {name}\n.include {library}\n{body}.options method=trap reltol=1e-7 abstol=1e-14 vntol=1e-10 chgtol=1e-18 \
+         trtol=1\n.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
+         wrdata {data} {vector}\nquit\n.endc\n.end\n",
+        name = case.name,
+        step = period / OVERSAMPLING as f64,
+        library = library.display(),
+        body = with_sine(netlist, case.amplitude, case.frequency),
+        data = data.display(),
+    );
+    let deck_path = dir.join(format!("{}.cir", case.name));
+    std::fs::write(&deck_path, deck).unwrap();
+    let out = std::process::Command::new("ngspice").arg("-b").arg(&deck_path).output().expect("ngspice");
+    assert!(out.status.success(), "ngspice: {}", String::from_utf8_lossy(&out.stderr));
+    let text = std::fs::read_to_string(&data).unwrap();
+    let values: Vec<f32> = text
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next()?.parse::<f64>().ok()?;
+            words.next()?.parse::<f64>().ok().map(|v| v as f32)
+        })
+        .collect();
+    assert_eq!(values.len(), case.samples, "{}: ngspice gave {} points", case.name, values.len());
+    values
+}
+
+fn reference(case: &Case, netlist: &str) -> Vec<f32> {
+    let path = spice_dir().join("refs").join(format!("{}.f32", case.name));
+    if std::env::var_os("LM_NGSPICE").is_some() {
+        let values = ngspice(case, netlist);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(&path, bytes).unwrap();
+        values
+    } else {
+        let bytes = std::fs::read(&path).unwrap_or_else(|_| panic!("{} (make it with LM_NGSPICE=1)", path.display()));
+        bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
+    }
+}
+
+fn run(case: &Case, netlist: &str) -> Vec<f32> {
+    let rate = case.rate * OVERSAMPLING as f64;
+    let mut circuit = Circuit::from_text(netlist, rate).unwrap();
+    let probe = circuit.probe(case.probe).unwrap();
+    let mut out = vec![0.0; circuit.probes()];
+    (0..(case.samples - 1) * OVERSAMPLING + 1)
+        .filter_map(|n| {
+            let t = n as f64 / rate;
+            circuit.step(&[case.amplitude * sin(2.0 * std::f64::consts::PI * case.frequency * t)], &mut out);
+            (n % OVERSAMPLING == 0).then_some(out[probe] as f32)
+        })
+        .collect()
+}
+
+#[test]
+fn circuits_match_ngspice() {
+    let mut failures = Vec::new();
+    for case in CASES {
+        let netlist = std::fs::read_to_string(spice_dir().join(case.netlist)).unwrap();
+        let expected = reference(case, &netlist);
+        let got = run(case, &netlist);
+        // The probe's AC peak (a DC operating point is not signal)
+        let mean = expected[case.from..].iter().map(|v| f64::from(*v)).sum::<f64>() / (case.samples - case.from) as f64;
+        let peak = expected[case.from..].iter().map(|v| (f64::from(*v) - mean).abs()).fold(0.0, f64::max);
+        let worst = expected[case.from..]
+            .iter()
+            .zip(&got[case.from..])
+            .map(|(a, b)| f64::from(a - b).abs())
+            .fold(0.0, f64::max);
+        let db = 20.0 * log10((worst / peak).max(1e-20));
+        eprintln!("{}: worst {db:.1} dB under the peak ({peak:.4} V)", case.name);
+        if db > case.tolerance_db {
+            failures.push(format!("{}: {db:.1} dB > {} dB", case.name, case.tolerance_db));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

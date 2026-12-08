@@ -1,0 +1,15 @@
+* A 12AX7 stage, as the desk's (lm-dsp tube.rs TubeCircuit::new)
+VIN in 0 0
+C1 in g 22n
+Rgl g 0 1meg
+Rgs g gs 68k
+X1 p gs k 12AX7
+Rp p bplus 100k
+Rs bplus supply 10k
+Cs bplus 0 22u
+Vb supply 0 DC 250
+Rk k 0 1.5k
+Ck k 0 22u
+Co p out 22n
+Rl out 0 1meg
+*@ output out out

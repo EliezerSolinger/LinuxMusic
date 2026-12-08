@@ -65,6 +65,7 @@ pub mod band_limited_wave;
 pub mod basic_filters;
 pub mod bit_invader;
 pub mod channel_strip;
+pub mod circuit;
 pub mod compressor;
 pub mod delay;
 pub mod distortion_effects;
