@@ -706,6 +706,19 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             // processed as one signal, placed by the pan), unless `stereo` (absent is false); the digital desk
             // does not read it. The channels of older projects were stereo and stay so
             .field(FieldSpec::new("stereo", FieldKind::Bool).optional())
+            // The stereo module's own controls (I-23.14, the SL 611S; all optional, absent is off or at rest): the
+            // input section's `phaseLeft`, `phaseRight`, `ms`, `monoLeft`, `monoRight`, and the IMAGE section's
+            // `imageIn`, `imageWidth` (1 stereo, 0 mono, -1 reversed), `imagePan`, `imageWide`, `imageFilter`
+            .field(FieldSpec::new("phaseLeft", FieldKind::Bool).optional())
+            .field(FieldSpec::new("phaseRight", FieldKind::Bool).optional())
+            .field(FieldSpec::new("ms", FieldKind::Bool).optional())
+            .field(FieldSpec::new("monoLeft", FieldKind::Bool).optional())
+            .field(FieldSpec::new("monoRight", FieldKind::Bool).optional())
+            .field(FieldSpec::new("imageIn", FieldKind::Bool).optional())
+            .field(FieldSpec::new("imageWidth", FieldKind::Real { min: -1.0, max: 1.0 }).optional())
+            .field(FieldSpec::new("imagePan", FieldKind::Real { min: -1.0, max: 1.0 }).optional())
+            .field(FieldSpec::new("imageWide", FieldKind::Bool).optional())
+            .field(FieldSpec::new("imageFilter", FieldKind::Bool).optional())
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
             .upgrade(3, channel_v3),
@@ -826,6 +839,19 @@ fn fx_pre(n: usize) -> FieldSpec {
 pub const VCA_GAIN: [&str; 8] = ["vca1", "vca2", "vca3", "vca4", "vca5", "vca6", "vca7", "vca8"];
 pub const VCA_MUTE: [&str; 8] =
     ["vcaMute1", "vcaMute2", "vcaMute3", "vcaMute4", "vcaMute5", "vcaMute6", "vcaMute7", "vcaMute8"];
+/// The stereo module's controls on a channel (I-23.14)
+pub const STEREO_MODULE: [&str; 10] = [
+    "phaseLeft",
+    "phaseRight",
+    "ms",
+    "monoLeft",
+    "monoRight",
+    "imageIn",
+    "imageWidth",
+    "imagePan",
+    "imageWide",
+    "imageFilter",
+];
 pub const FX_SEND: [&str; 4] = ["fx1", "fx2", "fx3", "fx4"];
 pub const FX_PRE: [&str; 4] = ["fxPre1", "fxPre2", "fxPre3", "fxPre4"];
 

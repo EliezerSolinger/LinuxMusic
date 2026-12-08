@@ -106,6 +106,7 @@ pub mod slew_distortion;
 pub mod slicert;
 pub mod small_effects;
 pub mod sound_shaping;
+pub mod stereo_module;
 pub mod spectrum;
 pub mod ssl_eq;
 pub mod tolerance;

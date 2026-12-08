@@ -1717,10 +1717,20 @@ impl CompilerCore {
                     channel_controls = channel_controls.with(k, v.clone());
                 }
             }
+            // The stereo module's input switches and IMAGE section (I-23.14): of a stereo channel only
+            for k in lm_doc::schemas::STEREO_MODULE {
+                if let Some(v) = c.value.get(k).filter(|_| w >= 2 && !c.master) {
+                    channel_controls = channel_controls.with(k, v.clone());
+                }
+            }
             let has = |k: &str| channel_controls.get(k).is_some();
             let on = |k: &str| channel_controls.get(k).and_then(Value::as_bool) == Some(true);
-            let wants_input = !c.master && (has("trim") || has("width") || on("mono"));
-            let wants_polarity = !c.master && (on("phaseInvert") || on("swap"));
+            let wants_input = !c.master
+                && (has("trim")
+                    || has("width")
+                    || on("mono")
+                    || ["phaseLeft", "phaseRight", "ms", "monoLeft", "monoRight"].into_iter().any(on));
+            let wants_polarity = !c.master && (on("phaseInvert") || on("swap") || on("imageIn"));
             let wants_pre = c.master && (has("preLeft") || has("preRight"));
             let monitor = if c.master { env.monitor.clone() } else { None };
             let seed = Rng::seed_for(s.seed, id_number(c.id));

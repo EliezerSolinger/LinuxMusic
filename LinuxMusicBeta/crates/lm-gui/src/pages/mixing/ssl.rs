@@ -10,7 +10,7 @@ use gpui::{
 };
 use lm_port::{EditOp, NodeId, Value};
 
-use super::{Knob, MixingPage, PAN, Scale, Target, knob, meter_mode, meter_sides};
+use super::{IMAGE_PAN, IMAGE_WIDTH, Knob, MixingPage, PAN, Scale, Target, knob, meter_mode, meter_sides};
 use crate::model::{self, ChannelKind, ChannelView};
 use crate::pages::desk::{self, rgb};
 use crate::pages::ssl::{self, Cap, needle_step, pal};
@@ -431,6 +431,20 @@ impl MixingPage {
         s.legend(-2.0, -2.0, 16.0, "GAIN", true);
         self.s_put(&mut s, ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "", 0, 4.0, false, cx);
         s.ends(COL[0], 4.0, "-", "+");
+        if ch.stereo {
+            // The stereo module's input section (SL 611S): the phase of each input, MONO L and MONO R, M/S; the
+            // stage's label goes up to the title's line
+            s.put(COL[1] - 2.5, -3.5, stage);
+            let x = [COL[1] - 3.0, COL[1] + 12.5];
+            let sw = |tag, label, path, led| self.s_switch(ch, tag, label, path, led, 14.5, 7.0, cx);
+            s.put(x[0], 3.5, sw("phasel", "\u{d8}L", &["phaseLeft"], pal::LED_AMBER));
+            s.put(x[1], 3.5, sw("phaser", "\u{d8}R", &["phaseRight"], pal::LED_AMBER));
+            s.legend(x[0], 11.0, 30.0, "MONO", false);
+            s.put(x[0], 15.5, sw("monol", "L", &["monoLeft"], pal::LED_AMBER));
+            s.put(x[1], 15.5, sw("monor", "R", &["monoRight"], pal::LED_AMBER));
+            s.put(x[0], 23.5, sw("ms", "M/S", &["ms"], pal::LED_GREEN));
+            return s.build(INPUT_H);
+        }
         s.put(
             COL[1] + 1.5,
             6.0,
@@ -776,6 +790,30 @@ impl MixingPage {
         s.build(SMALL_H)
     }
 
+    /// The stereo module's IMAGE section (SL 611S), where the mono module has its small fader: BAL (the balance of
+    /// the two sides), IMAGE WIDTH (stereo, mono at the middle, reverse) and IMAGE PAN, over IN, EXTRA WIDE and
+    /// FILTER
+    fn s_image(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
+        let u = self.u;
+        let mut s = Sheet::new(u);
+        let knobs = [(PAN, "BAL", caps::PAN, 0.0), (IMAGE_WIDTH, "WIDTH", caps::FILTER, 22.5), (IMAGE_PAN, "PAN", caps::PAN, 45.0)];
+        for (k, label, cap, x) in knobs {
+            let t = Target::Knob(ch.id, k);
+            let travel = self.travel_of(&t, cx);
+            let face = ssl::knob_face(Cap::Solid(cap), travel, D_SMALL, u, true, true, 7);
+            s.put(x + 1.0, 6.0, self.bind_knob(face, ch.id, t, k, travel, cx));
+            s.legend(x - 1.0, 0.0, D_SMALL + 13.0, label, false);
+        }
+        s.legend(22.0, 26.0, 9.0, "ST", false);
+        s.legend(38.0, 26.0, 10.0, "REV", false);
+        let sw = |tag, label, path, led, w| self.s_switch(ch, tag, label, path, led, w, 8.5, cx);
+        // (EXTRA WIDE and FILTER, shortened to fit their caps)
+        s.put(0.0, 31.0, sw("imagein", "IN", &["imageIn"], pal::LED_GREEN, 13.0));
+        s.put(14.5, 31.0, sw("imagewide", "X WIDE", &["imageWide"], pal::LED_AMBER, 28.0));
+        s.put(44.0, 31.0, sw("imagefilter", "FILT", &["imageFilter"], pal::LED_AMBER, 20.0));
+        s.build(SMALL_H)
+    }
+
     /// The effects as LEDs (EffectLeds): the engine's silenced one is red, a bypassed one dark
     fn s_effect_leds(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let slots: Vec<desk::Slot> = {
@@ -1084,7 +1122,7 @@ impl MixingPage {
             .child(self.s_filters(ch, cx))
             .child(self.s_eq(ch, r.clip, cx))
             .child(self.s_sends(ch, cx))
-            .child(self.s_small_fader(ch, cx))
+            .child(if ch.stereo { self.s_image(ch, cx) } else { self.s_small_fader(ch, cx) })
             .child(self.s_solo_cut(ch, cx))
             .child(
                 // the effects as LEDs, in the room at the right of the big fader

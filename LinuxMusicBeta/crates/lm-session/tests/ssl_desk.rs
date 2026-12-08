@@ -291,3 +291,57 @@ fn an_analog_channel_is_mono_unless_marked_stereo() {
     let (l, r) = render(&s, &dir, "digital.wav");
     assert!(peak(&l) > 0.01 && peak(&r) < 1e-6 * peak(&l), "digital: {}", peak(&r));
 }
+
+/// The stereo module's own controls (I-23.14, the SL 611S), through the engine: the input section's switches and
+/// the IMAGE section act on a channel marked stereo, and a mono channel does not read them
+#[test]
+fn the_stereo_modules_input_and_image_sections() {
+    let dir = TempDir::new("stereo-module");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "analog");
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
+    set_path(&mut s, c, &["stereo"], Value::bool(true));
+    // the source is hard left
+    let (l0, r0) = render(&s, &dir, "plain.wav");
+    let whole = peak(&l0);
+    assert!(whole > 0.01 && peak(&r0) < 1e-6 * whole);
+    // MONO L: the left input on both sides; MONO R: the (silent) right one
+    set_path(&mut s, c, &["monoLeft"], Value::bool(true));
+    let (l, r) = render(&s, &dir, "mono-l.wav");
+    assert!((peak(&l) / whole - 1.0).abs() < 0.01 && (peak(&r) / whole - 1.0).abs() < 0.01, "MONO L");
+    set_path(&mut s, c, &["monoLeft"], Value::bool(false));
+    set_path(&mut s, c, &["monoRight"], Value::bool(true));
+    let (l, r) = render(&s, &dir, "mono-r.wav");
+    assert!(peak(&l) < 1e-6 * whole && peak(&r) < 1e-6 * whole, "MONO R");
+    set_path(&mut s, c, &["monoRight"], Value::bool(false));
+    // Ø L turns the left input over
+    set_path(&mut s, c, &["phaseLeft"], Value::bool(true));
+    let (l, _) = render(&s, &dir, "phase-l.wav");
+    let n = l.len().min(l0.len());
+    assert!(l[..n].iter().zip(&l0[..n]).all(|(a, b)| (a + b).abs() < 1e-4 * whole.max(1.0)), "Ø L");
+    set_path(&mut s, c, &["phaseLeft"], Value::bool(false));
+    // IMAGE, out of circuit until IN: the width at its detent is mono, reversed trades the sides
+    set_path(&mut s, c, &["imageWidth"], real(0.0));
+    let (_, r) = render(&s, &dir, "image-out.wav");
+    assert!(peak(&r) < 1e-6 * whole, "IMAGE is out");
+    set_path(&mut s, c, &["imageIn"], Value::bool(true));
+    let (l, r) = render(&s, &dir, "image-mono.wav");
+    assert!((peak(&l) / whole - 0.5).abs() < 0.01 && (peak(&r) / whole - 0.5).abs() < 0.01, "mono image");
+    // IMAGE PAN places the mono image: all of it on the right
+    set_path(&mut s, c, &["imagePan"], real(1.0));
+    let (l, r) = render(&s, &dir, "image-pan.wav");
+    assert!(peak(&l) < 1e-4 * whole && (peak(&r) / whole - 0.5 * 2f32.sqrt()).abs() < 0.01, "image pan");
+    set_path(&mut s, c, &["imagePan"], real(0.0));
+    set_path(&mut s, c, &["imageWidth"], real(-1.0));
+    let (l, r) = render(&s, &dir, "image-reverse.wav");
+    assert!(peak(&l) < 1e-4 * whole && (peak(&r) / whole - 1.0).abs() < 0.01, "reversed");
+    // a mono channel has no stereo module: the same switches left on do nothing
+    set_path(&mut s, c, &["stereo"], Value::bool(false));
+    let (a, _) = render(&s, &dir, "mono-with.wav");
+    for key in ["imageIn"] {
+        set_path(&mut s, c, &[key], Value::bool(false));
+    }
+    let (b, _) = render(&s, &dir, "mono-without.wav");
+    assert_eq!(a, b, "a mono channel does not read them");
+}

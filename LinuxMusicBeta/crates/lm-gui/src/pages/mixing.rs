@@ -114,6 +114,10 @@ use desk::col::{BUS, GREY, RED};
 pub const GAIN: Knob = knob("tube", "drive", "GAIN", "Gain", RED, Scale::Lin(0.0, 1.0), 0.25, "gain");
 pub const TRIM: Knob = knob("", "trim", "TRIM", "Input trim", GREY, Scale::Lin(-60.0, 24.0), 0.0, "dB");
 pub const PAN: Knob = knob("", "pan", "PAN", "Panning", desk::col::PAN, Scale::Pan, 0.0, "%");
+/// The stereo module's IMAGE section (I-23.14): the width from stereo (left) through mono (the middle) to reversed
+pub const IMAGE_WIDTH: Knob =
+    knob("", "imageWidth", "WIDTH", "Image width", desk::col::GREY, Scale::Lin(1.0, -1.0), 1.0, "");
+pub const IMAGE_PAN: Knob = knob("", "imagePan", "PAN", "Image pan", desk::col::PAN, Scale::Pan, 0.0, "%");
 /// An insert's wet/dry mix (EffectView's W/D): absent is all wet
 pub const WET: Knob = knob("", "wet", "W/D", "Wet/dry", desk::col::GREY, Scale::Lin(0.0, 1.0), 1.0, "");
 

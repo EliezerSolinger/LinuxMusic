@@ -116,6 +116,11 @@ struct Choices {
     mono: bool,
     phase_invert: bool,
     swap: bool,
+    /// The stereo module's input switches and IMAGE section (I-23.14)
+    input: lm_dsp::stereo_module::InputSwitches,
+    image_in: bool,
+    image_wide: bool,
+    image_filter: bool,
     digital: bool,
     /// The sound of the desk's VCAs (`mixer.vca`, I-23.12): after the VCA compressors too
     vca: bool,
@@ -173,6 +178,16 @@ impl Choices {
             mono: flag(rack, "channel", "mono", false),
             phase_invert: flag(rack, "channel", "phaseInvert", false),
             swap: flag(rack, "channel", "swap", false),
+            input: lm_dsp::stereo_module::InputSwitches {
+                phase_left: flag(rack, "channel", "phaseLeft", false),
+                phase_right: flag(rack, "channel", "phaseRight", false),
+                ms: flag(rack, "channel", "ms", false),
+                mono_left: flag(rack, "channel", "monoLeft", false),
+                mono_right: flag(rack, "channel", "monoRight", false),
+            },
+            image_in: flag(rack, "channel", "imageIn", false),
+            image_wide: flag(rack, "channel", "imageWide", false),
+            image_filter: flag(rack, "channel", "imageFilter", false),
             digital: rack.get("digital").and_then(Value::as_bool) == Some(true),
             vca: rack.get("vcaSound").and_then(Value::as_bool) == Some(true),
             noise: rack.get("deskNoise").and_then(Value::as_bool) == Some(true),
@@ -203,6 +218,8 @@ struct Pair {
     /// The WIDTH knob's ramp: the width of the last frame (1 is untouched). NaN until the first call, which
     /// starts at the knob's position: a channel built narrow or wide must not open with a ramp from 100 %
     width_now: f32,
+    /// The stereo module's IMAGE section
+    image: lm_dsp::stereo_module::Image,
     correlation: Correlation,
     /// The master's loudness meter (pair 0 of a master segment that ends the chain), with its split buffers
     loudness: Option<Box<lm_dsp::loudness::Loudness>>,
@@ -295,6 +312,7 @@ impl RackProcessor {
                 // Built with MONO on, it starts summed (a change while playing is adopted and crossfades)
                 mono_mix: if choices.mono { 1.0 } else { 0.0 },
                 width_now: f32::NAN,
+                image: lm_dsp::stereo_module::Image::new(rate_f),
                 correlation: Correlation::default(),
                 loudness: (master && i == 0 && stages.contains(&Stage::MasterTransformer))
                     .then(|| Box::new(lm_dsp::loudness::Loudness::new(rate))),
@@ -402,6 +420,12 @@ impl RackProcessor {
         let c = self.choices;
         let trim = self.value("channel", "trim");
         let width = (self.value("channel", "width") / 100.0).clamp(0.0, 2.0);
+        let image = lm_dsp::stereo_module::ImageSettings {
+            width: self.value("channel", "imageWidth"),
+            pan: self.value("channel", "imagePan"),
+            extra_wide: c.image_wide,
+            filter: c.image_filter,
+        };
         let pre = [self.value("channel", "preLeft"), self.value("channel", "preRight")];
         let level = self.value("monitor", "level");
         // the fader's cell works at the fader's gain times its VCA group master's (1 on the master)
@@ -457,6 +481,8 @@ impl RackProcessor {
                 Stage::Gain | Stage::Filter | Stage::Dynamics | Stage::Eq => {}
                 Stage::Vca => p.fader_vca.process(frames, fader_gain, false, c.vca, c.noise),
                 Stage::Input => {
+                    // The stereo module's input switches, before anything else of the channel
+                    lm_dsp::stereo_module::input_section(frames, c.input);
                     // TRIM (all the way down is off), then MONO crossfaded over the call (legacy Mixer.cpp)
                     if trim != 0.0 {
                         let g = if trim <= -60.0 { 0.0 } else { lm_dsp::math::dbfs_to_amp(trim) };
@@ -495,6 +521,10 @@ impl RackProcessor {
                     for f in frames.iter_mut() {
                         let (l, r) = (f[0] * phase, f[1] * phase);
                         *f = if c.swap { [r, l] } else { [l, r] };
+                    }
+                    // The stereo module's IMAGE section, after everything else of the channel
+                    if c.image_in {
+                        p.image.process(frames, &image);
                     }
                 }
                 Stage::MasterDrive => {

@@ -2393,6 +2393,27 @@ largura de `channels`, como sempre.
   mono nos que sempre diferem (reverb). O rack, o Amp + IR e as unidades estéreo do Guitarix usam o lado esquerdo.
 - O painel do canal estéreo é hoje o mesmo do mono; o módulo estéreo da mesa real tem painel próprio (a fazer).
 
+### I-23.14 O módulo de canal estéreo
+
+O canal marcado `stereo` na mesa analógica é o módulo estéreo da 4000 G (SL 611S, seção 3 do manual do operador).
+Campos opcionais do canal, lidos só num canal estéreo; ausente é desligado ou em repouso:
+
+- **Entrada** (antes de tudo no canal): `phaseLeft` e `phaseRight` (Ø L, Ø R), `ms` (M/S: a entrada esquerda é a
+  soma e a direita a diferença; `L = (S + D)/2`, `R = (S - D)/2`), `monoLeft` e `monoRight` (MONO L: a entrada
+  esquerda nos dois lados; MONO R: a direita; os dois: a soma, 3 dB abaixo em cada entrada).
+- **IMAGE** (depois de tudo no canal, antes do fader): `imageIn`; `imageWidth` (1 estéreo, 0 mono, -1 invertido; o
+  knob vai de estéreo à esquerda a invertido à direita, mono no centro); `imagePan` (posiciona a imagem: numa
+  imagem mono é um pan de potência constante, numa imagem estéreo cheia não faz nada); `imageWide` (EXTRA WIDE: o
+  sinal lateral 6 dB acima, estimativa: o manual só diz que expande a imagem além do estéreo normal);
+  `imageFilter` (FILTER: o EXTRA WIDE só age acima de 250 Hz).
+- **No painel:** a entrada troca o Ø único por Ø L, Ø R, MONO L, MONO R e M/S; a seção IMAGE fica onde o módulo
+  mono tem o fader pequeno, com BAL (o `pan` do canal, que num canal estéreo é balanço), WIDTH e PAN sobre IN,
+  X WIDE e FILT.
+- **Ainda do módulo mono** (a fazer): o equalizador (o 611S tem três bandas, ±15 dB, BELL no HF e LF, HI Q no
+  MF), a dinâmica agindo no VCA do fader com cadeia lateral PRE EQ / POST EQ / INS RTN, o ponto de insert
+  comutável (PRE EQ, POST EQ, POST VCA), o envio estéreo com MONO e STEREO LINK, o medidor L / >< / R, GAIN em
+  passos de 5 dB e TRIM de ±5 dB, e o BAL de ±10 dB na entrada (hoje é o balanço do canal, depois do fader).
+
 **Calibração única da mesa analógica.** Todos os estágios usam a mesma régua: 0 VU = +4 dBu (1,228 V RMS) =
 -18 dBFS. Os amp ops do estágio de ganho ficam em ±18 V, como numa mesa grande, com os números em volts: o 5534
 começa a saturar em 11,2 V (-1,8 dBFS, 16 dB acima de 0 VU) e o trilho fica em 15,6 V para 600 ohms (+1,1 dBFS,

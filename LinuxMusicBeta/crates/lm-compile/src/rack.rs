@@ -182,6 +182,9 @@ fn extra_params(master: bool) -> Vec<RackParam> {
         vec![
             p("trim", "channel", "trim", Stage::Input, -60.0, 24.0, 0.0),
             p("width", "channel", "width", Stage::Input, 0.0, 200.0, 100.0),
+            // the stereo module's IMAGE section (I-23.14)
+            p("imageWidth", "channel", "imageWidth", Stage::Polarity, -1.0, 1.0, 1.0),
+            p("imagePan", "channel", "imagePan", Stage::Polarity, -1.0, 1.0, 0.0),
             // the fader's own gain and its VCA group master's (the master's `vcaN` slot), for the fader's cell
             p("volume", "channel", "volume", Stage::Vca, 0.0, 4.0, 1.0),
             p("vcaGroup", "channel", "vcaGroup", Stage::Vca, 0.0, 4.0, 1.0),

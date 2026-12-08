@@ -2734,3 +2734,13 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   do `lm-dsp` continuam escritos em quadros estéreo: em mono eles calculam os dois lados iguais (sem economia de
   CPU). Reescrevê-los com caminho de uma via é trabalho à parte. As janelas dos efeitos ainda mostram os controles
   estéreo num canal mono (sem efeito ali).
+
+### Módulo de canal estéreo SL 611S (08/12, pedido do usuário)
+
+- Fonte: manual do operador da 4000 G, seção 3 (páginas 3-1 a 3-11), o mesmo arquivo do canal mono.
+- Feito nesta etapa: os controles próprios do estéreo (entrada e IMAGE), no motor e no painel. O resto do canal
+  estéreo ainda usa as seções do módulo mono (lista em I-23.14).
+- Estimativas minhas: o ganho do EXTRA WIDE (6 dB no sinal lateral) e o filtro de 250 Hz de primeira ordem; a lei
+  do IMAGE PAN (potência constante, proporcional a 1 - |largura|); a ordem na entrada (fase, M/S, MONO).
+- Desvios de painel por falta de espaço: BAL junto da seção IMAGE (no módulo real fica na entrada), legendas
+  "X WIDE" e "FILT", MONO L/R como "MONO" sobre os botões L e R.
