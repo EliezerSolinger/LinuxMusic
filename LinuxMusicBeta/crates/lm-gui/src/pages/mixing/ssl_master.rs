@@ -60,25 +60,44 @@ impl MixingPage {
                 .w(px(86.0 * u))
                 .h(px(64.0 * u))
                 .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), 86.0 * u, 64.0 * u, u, false))
+                .children(ssl::vu_numbers(
+                    &[
+                        (ssl::vu_position(-20.0), "20", false),
+                        (ssl::vu_position(-10.0), "10", false),
+                        (ssl::vu_position(-7.0), "7", false),
+                        (ssl::vu_position(-5.0), "5", false),
+                        (ssl::vu_position(-3.0), "3", false),
+                        (ssl::vu_position(-1.0), "1", false),
+                        (ssl::vu_position(0.0), "0", false),
+                        (ssl::vu_position(1.0), "1", true),
+                        (ssl::vu_position(3.0), "3", true),
+                    ],
+                    86.0 * u,
+                    64.0 * u,
+                    u,
+                    5.0,
+                    false,
+                ))
                 .child(
                     div()
                         .absolute()
                         .left(px(0.))
-                        .top(px(38.0 * u))
+                        .top(px(34.0 * u))
                         .w(px(86.0 * u))
                         .flex()
                         .justify_center()
-                        .text_size(px(8.0 * u))
-                        .text_color(rgb(0x282828))
+                        .text_size(px(8.5 * u))
+                        .font_weight(gpui::FontWeight::BOLD)
+                        .text_color(rgb(0x1c1408))
                         .child("VU"),
                 )
                 .child(
                     div()
                         .absolute()
-                        .left(px(4.0 * u))
-                        .top(px(50.0 * u))
-                        .text_size(px(7.0 * u))
-                        .text_color(rgb(0x282828))
+                        .left(px(6.0 * u))
+                        .top(px(47.0 * u))
+                        .text_size(px(6.5 * u))
+                        .text_color(rgb(0x1c1408))
                         .child(label),
                 )
         };
@@ -91,26 +110,19 @@ impl MixingPage {
             .w(px(120.0 * u))
             .h(px(62.0 * u))
             .child(ssl::vu_face(pos(self.gr_needle), 1.0, gr_ticks, 120.0 * u, 62.0 * u, u, true))
-            .children([(20.0f32, "20"), (10.0, "10"), (4.0, "4"), (0.0, "0")].map(|(d, text)| {
-                // the numbers of the scale, over the arc
-                let a = (-46.0 + 92.0 * pos(d)).to_radians();
-                let (px0, py0) = (60.0 + a.sin() * 62.0 * 1.12 * 0.93, 62.0 * 1.22 - a.cos() * 62.0 * 1.12 * 0.93);
-                div()
-                    .absolute()
-                    .left(px((px0 - 8.0) * u))
-                    .top(px((py0 - 5.0) * u))
-                    .w(px(16.0 * u))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(6.0 * u))
-                    .text_color(rgb(0xe8e8e2))
-                    .child(text)
-            }))
+            .children(ssl::vu_numbers(
+                &[(pos(20.0), "20", false), (pos(14.0), "14", false), (pos(8.0), "8", false), (pos(4.0), "4", false), (pos(0.0), "0", false)],
+                120.0 * u,
+                62.0 * u,
+                u,
+                5.5,
+                true,
+            ))
             .child(
                 div()
                     .absolute()
                     .left(px(0.))
-                    .top(px(36.0 * u))
+                    .top(px(33.0 * u))
                     .w(px(120.0 * u))
                     .flex()
                     .justify_center()

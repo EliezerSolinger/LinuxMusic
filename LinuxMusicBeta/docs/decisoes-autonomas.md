@@ -2635,3 +2635,12 @@ uma foto de um canal G remontado em rack (cores dos knobs).
 - Botões como capas marfim que acendem por inteiro; CH IN e CH OUT com o LED redondo embaixo, como no módulo.
 - OVERLOAD (o LED de clipe) no pé do EQ, onde o módulo o tem. As formas de sino nas pontas dos Qs.
 - Knob com serrilha no corpo e sombra no painel; capas de fader claras com o traço escuro.
+
+### Terceira passada (08/12): VUs e knobs realistas
+
+- VU: moldura preta, papel âmbar iluminado por trás (a luz da lâmpada concentrada embaixo no centro, os cantos
+  em sombra), números da escala, ponteiro afilado com sombra, a tampa do mecanismo no pé e o reflexo do vidro.
+  O medidor do compressor é o mesmo desenho com fundo escuro. O arco da escala se ajusta à largura do mostrador.
+- Knob: sombra suave no painel, parede com borda iluminada em cima à esquerda e escura embaixo à direita,
+  serrilha em relevo, tampa colorida abaulada com brilho, traço indicador com contorno.
+- Painel: filete de luz na borda esquerda de cada módulo e a área do fader grande numa placa mais escura.

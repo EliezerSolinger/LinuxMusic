@@ -333,16 +333,25 @@ impl MixingPage {
             .w(px(w * u))
             .h(px(h * u))
             .child(ssl::vu_face(pos, ssl::vu_position(0.0), ssl::vu_ticks(), w * u, h * u, u, false))
+            .children(ssl::vu_numbers(
+                &[(ssl::vu_position(-20.0), "20", false), (ssl::vu_position(-7.0), "7", false), (ssl::vu_position(-3.0), "3", false), (ssl::vu_position(0.0), "0", false), (ssl::vu_position(3.0), "3", true)],
+                w * u,
+                h * u,
+                u,
+                4.2,
+                false,
+            ))
             .child(
                 div()
                     .absolute()
                     .left(px(0.))
-                    .top(px(h * u * 0.52))
+                    .top(px(h * u * 0.50))
                     .w(px(w * u))
                     .flex()
                     .justify_center()
-                    .text_size(px(6.5 * u))
-                    .text_color(rgb(0x282828))
+                    .text_size(px(5.5 * u))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(rgb(0x1c1408))
                     .child("VU"),
             )
     }
@@ -978,6 +987,7 @@ impl MixingPage {
                         })),
                 )
             })
+            .child(div().absolute().left(px(0.)).top(px(0.)).w(px(1.0)).h_full().bg(gpui::rgba(0xffffff14)))
             .child(config)
             .child(bridge)
             .child(self.s_input(ch, r.sat, cx))
@@ -994,6 +1004,8 @@ impl MixingPage {
                     .w(px(INNER_W * u))
                     .flex()
                     .justify_center()
+                    .rounded(px(1.5 * u))
+                    .bg(gpui::rgba(0x00000038))
                     .child(self.s_big_fader(ch, true, self.fader_h, cx))
                     .child(div().absolute().right(px(1.0 * u)).top(px((VCA_H + 8.0) * u)).child(self.s_effect_leds(ch, cx))),
             )
