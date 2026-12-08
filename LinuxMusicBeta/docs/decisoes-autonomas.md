@@ -2716,3 +2716,16 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   do triodo (2,5/gm), não do número de 82 dB do manual, que inclui o ganho de microfone. Três casos A/B do
   caminho leve das válvulas passaram a ter tolerância: o estágio é o mesmo (bate bit a bit com escala potência de
   dois), mas os estados lentos em precisão simples divergem pelo arredondamento da escala (até -33 dBFS num caso).
+
+### Canais mono na mesa analógica (08/12, decisão do usuário)
+
+- Pedido: "os canais da SSL são mono; faça ser mono por padrão (até no processamento) e só estéreo se marcar nas
+  configs dele". Feito com largura 1 no grafo (o motor já convertia larguras), não com soma dentro de um canal
+  estéreo. O DSP do rack ainda calcula um par por dentro e só o primeiro lado é usado: não economiza CPU no rack.
+- Decisões minhas: campo novo `stereo` em vez de mudar o padrão de `channels` (que a mesa digital usa); lei de PAN
+  de potência constante, -3 dB no centro (não confirmei a lei da 4000 real); retornos FX, grupos e saídas estéreo
+  de instrumento nascem estéreo; projetos antigos ficam estéreo pelo upgrade. O canal mono no centro sai 3 dB
+  abaixo do que um canal estéreo com o mesmo sinal nos dois lados.
+- O chip "Mono" antigo (soma dentro do canal estéreo) continua na configuração; num canal mono ele não faz nada.
+- A fazer: o usuário lembrou que a SSL tem módulo de canal estéreo com painel diferente; hoje o canal estéreo usa
+  o painel do mono.

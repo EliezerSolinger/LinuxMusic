@@ -83,7 +83,8 @@ fn the_first_four_returns_become_the_fx_slots() {
     let ch = |ret: bool| Value::object([("return", Value::bool(ret))]);
     let mixer = Value::object([("channels", Value::list([ch(true), ch(false), ch(true)]))]);
     let up = reg.upgrade("mixer", 1, mixer).unwrap();
-    let fx: Vec<Option<i64>> = up.get("channels").unwrap().items().map(|c| c.get("fx").and_then(Value::as_int)).collect();
+    let fx: Vec<Option<i64>> =
+        up.get("channels").unwrap().items().map(|c| c.get("fx").and_then(Value::as_int)).collect();
     assert_eq!(fx, [Some(1), None, Some(2)]);
 }
 
@@ -106,6 +107,22 @@ fn the_5532_gain_stage_becomes_the_5534() {
     let tube = reg.upgrade("rack.tube", 2, other).unwrap();
     assert_eq!(tube.get("model").and_then(Value::as_text), Some("tl072"));
     // and the key is no longer a choice
-    let bad = Value::object([("on", Value::bool(true)), ("model", Value::text("5532")), ("drive", r(0.25)), ("realistic", Value::bool(false))]);
+    let bad = Value::object([
+        ("on", Value::bool(true)),
+        ("model", Value::text("5532")),
+        ("drive", r(0.25)),
+        ("realistic", Value::bool(false)),
+    ]);
     assert!(reg.validate("rack.tube", &bad).is_err());
+}
+
+/// The analog desk's channels are mono unless marked `stereo` (channel v4): the channels of older projects were
+/// stereo and open marked so
+#[test]
+fn the_channels_of_older_projects_stay_stereo() {
+    let reg = project_registry().unwrap();
+    let old = Value::object([("id", Value::text("c:1")), ("name", Value::text("Bass"))]);
+    let ch = reg.upgrade("mixer.channel", 3, old).unwrap();
+    assert_eq!(ch.get("stereo").and_then(Value::as_bool), Some(true));
+    assert_eq!(ch.get("name").and_then(Value::as_text), Some("Bass"));
 }

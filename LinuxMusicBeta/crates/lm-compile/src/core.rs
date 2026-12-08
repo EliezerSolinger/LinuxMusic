@@ -157,6 +157,8 @@ struct PNode {
     in_place: bool,
     gain: Option<HPlan>,
     pan: Option<HPlan>,
+    /// The pan places a mono signal (the renderer's `NodeDesc::mono_pan`)
+    mono_pan: bool,
     muted: bool,
     tail: bool,
     latency: u32,
@@ -175,6 +177,7 @@ impl PNode {
             in_place: true,
             gain: None,
             pan: None,
+            mono_pan: false,
             muted: false,
             tail: false,
             latency: 0,
@@ -194,6 +197,7 @@ impl PNode {
             in_place,
             gain: None,
             pan: None,
+            mono_pan: false,
             muted: false,
             tail: false,
             latency,
@@ -765,7 +769,7 @@ impl CompilerCore {
                     pan: n.pan.as_ref().map(|p| host(p, &plan.curves)),
                 });
             }
-            d = d.muted(n.muted);
+            d = d.muted(n.muted).mono_pan(n.mono_pan);
             if n.tail {
                 d = d.tail();
             }
@@ -933,11 +937,8 @@ impl CompilerCore {
                 match proc.installed.replace(installed) {
                     Some(old) => {
                         // The old one may go on in a tail (U32); a note effect has none planned (no sound to leave)
-                        let tail = plan
-                            .new_tails
-                            .iter()
-                            .find(|t| t.1 == pp.key)
-                            .and_then(|t| tail_index.get(&t.0).copied());
+                        let tail =
+                            plan.new_tails.iter().find(|t| t.1 == pp.key).and_then(|t| tail_index.get(&t.0).copied());
                         install.replace(idx, r.core, tail);
                         let _ = old;
                     }
@@ -1243,7 +1244,11 @@ impl CompilerCore {
 
         // The desk, read first (the tracks send to it)
         let desk: Vec<ChannelView<'_>> = items(&mixer, "channels")
-            .filter_map(|c| Some(ChannelView { id: id_of(c)?, value: c, master: false, width: channels(c, 2) }))
+            .filter_map(|c| {
+                // The analog desk's channels are mono, as the 4000's, unless marked `stereo` (I-23.13)
+                let width = if analog && !flag(c, "stereo", false) { 1 } else { channels(c, 2) };
+                Some(ChannelView { id: id_of(c)?, value: c, master: false, width })
+            })
             .collect();
         let master_value = mixer.get("master");
         let master_view =
@@ -1726,9 +1731,11 @@ impl CompilerCore {
             // The fader's cell (the `Vca` stage) follows the fader and its VCA group's master: their values now,
             // and the master's slot of the group
             let cell_group = if c.master { 0 } else { c.value.get("vca").and_then(Value::as_int).unwrap_or(0) };
-            let cell_group_key = (1..=8).contains(&cell_group).then(|| lm_doc::schemas::VCA_GAIN[cell_group as usize - 1]);
+            let cell_group_key =
+                (1..=8).contains(&cell_group).then(|| lm_doc::schemas::VCA_GAIN[cell_group as usize - 1]);
             // (a cut group is silenced after the cell: the cell keeps the master's value, to be right when it opens)
-            let cell_group_level = cell_group_key.map_or(1.0, |k| master_view.as_ref().map_or(1.0, |m| real(m.value, k, 1.0)));
+            let cell_group_level =
+                cell_group_key.map_or(1.0, |k| master_view.as_ref().map_or(1.0, |m| real(m.value, k, 1.0)));
             let cell_controls = Value::empty_object()
                 .with("volume", Value::real(real(c.value, "volume", 1.0)).unwrap_or_default())
                 .with("vcaGroup", Value::real(cell_group_level).unwrap_or_default());
@@ -1898,7 +1905,11 @@ impl CompilerCore {
             // The tracks recorded after their effects (F-REC-011): this channel's signal to their taps
             for w in wet.iter().filter(|w| dest_of(w.to) == c.id) {
                 for k in 0..w.count {
-                    plan.outputs.push((pre_tap.0, k.min(pre_tap.1.saturating_sub(1)), lm_render::TAP_BASE + w.first + k));
+                    plan.outputs.push((
+                        pre_tap.0,
+                        k.min(pre_tap.1.saturating_sub(1)),
+                        lm_render::TAP_BASE + w.first + k,
+                    ));
                 }
             }
             if wants_polarity {
@@ -1926,7 +1937,9 @@ impl CompilerCore {
                 inserts.iter().filter(|(_, pt)| !c.master && *pt == InsertPoint::PrePan).map(|(p, _)| *p).collect();
             let mut fader = PNode::sum(NodeKey::Fader(c.id), w);
             fader.gain = Some(volume);
-            if pre_pan.is_empty() {
+            // A mono channel is placed by its pan after everything else of it, in a stereo node of its own
+            let mono = w == 1 && !c.master;
+            if pre_pan.is_empty() && !mono {
                 fader.pan = pan.clone();
             }
             let f = plan.add(fader);
@@ -1954,16 +1967,28 @@ impl CompilerCore {
                 plan.feed(prev.0, 0, prev.1, vi, 0, w, false);
                 prev = (vi, w);
             }
-            if !pre_pan.is_empty() {
+            if !pre_pan.is_empty() || mono {
                 for p in pre_pan {
                     add_insert(self, &mut plan, p, &mut prev)?;
                 }
-                let mut pn = PNode::sum(NodeKey::Pan(c.id), w);
+                let pan_w = if mono { 2 } else { w };
+                let mut pn = PNode::sum(NodeKey::Pan(c.id), pan_w);
                 pn.gain = Some(HPlan::Fixed(1.0));
                 pn.pan = pan;
+                pn.mono_pan = mono;
                 let pi = plan.add(pn);
-                plan.feed(prev.0, 0, prev.1, pi, 0, w, false);
-                prev = (pi, w);
+                // (a pre-pan insert that came out stereo is summed to mono first: the pan places one signal)
+                let (from, from_w) = if mono && prev.1 != 1 {
+                    let mut dn = PNode::sum(NodeKey::Hop(NodeId { kind: b'd', number: c.id.number }), 1);
+                    dn.gain = Some(HPlan::Fixed(1.0));
+                    let di = plan.add(dn);
+                    plan.feed(prev.0, 0, prev.1, di, 0, 1, false);
+                    (di, 1)
+                } else {
+                    prev
+                };
+                plan.feed(from, 0, from_w, pi, 0, pan_w, false);
+                prev = (pi, pan_w);
             }
             if c.master {
                 add_rack(self, &mut plan, vec![Stage::MasterTransformer], &mut prev);

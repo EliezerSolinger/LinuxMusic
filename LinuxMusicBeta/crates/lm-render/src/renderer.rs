@@ -2536,9 +2536,9 @@ impl Renderer {
     }
 
     fn post(&mut self, i: u32, n: usize) {
-        let (gain, pan, muted, node, kind, tail) = {
+        let (gain, pan, muted, node, kind, tail, mono_pan) = {
             let d = &self.program.nodes[i as usize];
-            (d.gain, d.pan, d.desc.muted, d.desc.node, d.desc.kind, d.desc.tail)
+            (d.gain, d.pan, d.desc.muted, d.desc.node, d.desc.kind, d.desc.tail, d.desc.mono_pan)
         };
         if let Some(h) = gain {
             let mut g = std::mem::take(&mut self.gain);
@@ -2615,7 +2615,22 @@ impl Renderer {
                 g.fill(0.0);
             }
             let g = &self.gain[..n];
-            if pan.is_some() && outputs == 2 {
+            if pan.is_some() && outputs == 2 && mono_pan {
+                // A mono signal placed at equal power; the angle's sine and cosine only when the pan moves
+                let p = &self.pan[..n];
+                let (ol, or) = (layout.output_offset(0), layout.output_offset(1));
+                let (mut last, mut left, mut right) = (f32::NAN, 1.0f32, 1.0f32);
+                for k in 0..n {
+                    if p[k] != last {
+                        last = p[k];
+                        let a = (last.clamp(-1.0, 1.0) + 1.0) * std::f32::consts::FRAC_PI_4;
+                        left = std::f32::consts::SQRT_2 * a.cos();
+                        right = std::f32::consts::SQRT_2 * a.sin();
+                    }
+                    io.buffer[ol + k] *= g[k] * left;
+                    io.buffer[or + k] *= g[k] * right;
+                }
+            } else if pan.is_some() && outputs == 2 {
                 let p = &self.pan[..n];
                 for ch in 0..2 {
                     let o = layout.output_offset(ch);

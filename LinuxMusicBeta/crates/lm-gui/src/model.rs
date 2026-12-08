@@ -235,7 +235,11 @@ pub fn tracks(root: &Value) -> Vec<TrackView> {
                     .and_then(|i| Some((id_of(i)?, text(i, "plugin")))),
                 kit: t.get("instrument").filter(|i| !i.is_null()).is_some_and(|i| match text(i, "plugin").as_ref() {
                     "avldrums" | "drummachines" => true,
-                    "sampler" => i.get("state").and_then(|s| s.get("format")).and_then(Value::as_text).is_some_and(|f| f == "kit" || f == "pads"),
+                    "sampler" => i
+                        .get("state")
+                        .and_then(|s| s.get("format"))
+                        .and_then(Value::as_text)
+                        .is_some_and(|f| f == "kit" || f == "pads"),
                     _ => false,
                 }),
                 outputs: list(t, "outputs")
@@ -317,6 +321,8 @@ pub struct ChannelView {
     pub rack: Value,
     /// The legacy strip's input controls (optional in the schema: absent is off)
     pub mono: bool,
+    /// Marked stereo (the analog desk's channels are mono without it)
+    pub stereo: bool,
     pub phase_invert: bool,
     pub swap: bool,
     /// "#rrggbb", or none
@@ -382,6 +388,7 @@ pub fn channels(root: &Value) -> Vec<ChannelView> {
                     .collect(),
                 rack: c.get("rack").cloned().unwrap_or_default(),
                 mono: flag(c, "mono"),
+                stereo: flag(c, "stereo"),
                 phase_invert: flag(c, "phaseInvert"),
                 swap: flag(c, "swap"),
                 color: color_of(c),
@@ -403,6 +410,7 @@ pub fn channels(root: &Value) -> Vec<ChannelView> {
             sends: Vec::new(),
             rack: m.get("rack").cloned().unwrap_or_default(),
             mono: false,
+            stereo: true,
             phase_invert: false,
             swap: false,
             color: color_of(m),

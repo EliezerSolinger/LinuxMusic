@@ -295,9 +295,10 @@ fn solo_rules() {
     });
     let c = compile(&mut core, &doc);
     assert!(!muted(&c, pre(c3)), "the sidechain source is not silenced before its fader");
-    assert!(muted(&c, NodeKey::Fader(c3)), "but after it");
+    // (the analog desk's channels are mono: the channel's last node is its pan, after the fader)
+    assert!(muted(&c, NodeKey::Pan(c3)), "but after it");
     let sc = route(&c, pre(c3), NodeKey::Insert(duck)).expect("the sidechain route");
-    assert!(sc.sidechain && sc.channels == 2);
+    assert!(sc.sidechain && sc.channels == 1);
 }
 
 #[test]

@@ -68,6 +68,10 @@ pub struct NodeDesc {
     pub muted: bool,
     /// A tail node (U32): it is silenced 2 s after it started, or earlier once quiet, and reported
     pub tail: bool,
+    /// The strip's pan places a mono signal (a stereo node fed a mono signal on both sides, each at 1/sqrt 2, as
+    /// [`ChannelMix::UpMix`] gives it) at equal power: `left = sqrt 2 cos a`, `right = sqrt 2 sin a`, `a` from 0
+    /// to a quarter turn; so 3 dB down each in the middle, and whole on one side at the end. Not a balance
+    pub mono_pan: bool,
 }
 
 impl NodeDesc {
@@ -83,6 +87,7 @@ impl NodeDesc {
             strip: None,
             muted: false,
             tail: false,
+            mono_pan: false,
         }
     }
 
@@ -104,6 +109,12 @@ impl NodeDesc {
     #[must_use]
     pub fn with_strip(mut self, strip: Strip) -> Self {
         self.strip = Some(strip);
+        self
+    }
+
+    #[must_use]
+    pub fn mono_pan(mut self, mono_pan: bool) -> Self {
+        self.mono_pan = mono_pan;
         self
     }
 

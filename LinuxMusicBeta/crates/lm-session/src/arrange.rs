@@ -425,7 +425,13 @@ impl Session {
         self.document_mut().transact(Label::new("action.mixer.create_channels_for_outputs"), |e| {
             let k = PathStep::key;
             let n = e.root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len);
-            let group = e.insert(ROOT, "mixer.channels", n, Value::object([("name", Value::text(name.as_str()))]))?;
+            // (a group carries its channels' places: stereo on the analog desk too)
+            let group = e.insert(
+                ROOT,
+                "mixer.channels",
+                n,
+                Value::object([("name", Value::text(name.as_str())), ("stereo", Value::bool(true))]),
+            )?;
             made.push(group);
             for (i, (out, port, channels)) in outputs.iter().enumerate() {
                 let ch = e.insert(
@@ -435,6 +441,7 @@ impl Session {
                     Value::object([
                         ("name", Value::text(format!("{name} {port}"))),
                         ("channels", Value::int(*channels)),
+                        ("stereo", Value::bool(*channels > 1)),
                     ]),
                 )?;
                 e.set(ch, &[k("output")], Value::text(group.to_string()))?;
@@ -466,8 +473,12 @@ impl Session {
         let name = name.unwrap_or_else(|| format!("Group {}", list.len() + 1));
         let mut made = None;
         self.document_mut().transact(Label::new("action.mixer.group"), |e| {
-            let group =
-                e.insert(ROOT, "mixer.channels", index, Value::object([("name", Value::text(name.as_str()))]))?;
+            let group = e.insert(
+                ROOT,
+                "mixer.channels",
+                index,
+                Value::object([("name", Value::text(name.as_str())), ("stereo", Value::bool(true))]),
+            )?;
             for id in &members {
                 e.set(*id, &[PathStep::key("output")], Value::text(group.to_string()))?;
             }

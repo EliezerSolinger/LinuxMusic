@@ -2371,6 +2371,22 @@ estágio. Na calibração única da mesa (abaixo): o 5534 em ganho unitário fic
 150 dB abaixo do trilho. Não entram o ruído térmico da fonte e da rede de realimentação nem o ruído de corrente. O FLAT não tem
 ruído; o das válvulas está descrito abaixo.
 
+### I-23.13 Canais mono
+
+Os canais da mesa analógica são **mono**, como os da 4000, a menos que o canal tenha `stereo: true` (campo opcional
+do canal, versão 4; chip "Stereo" na configuração do canal). A mesa digital não lê o campo: lá o canal tem a
+largura de `channels`, como sempre.
+
+- **No processamento:** o canal mono tem largura 1 no grafo inteiro. O que chega nele é somado (média dos lados),
+  o rack, os inserts, o VCA e o fader correm sobre um sinal só, e os envios pré-fader saem mono.
+- **PAN:** depois de tudo, um nó estéreo próprio posiciona o sinal em potência constante (`NodeDesc::mono_pan` no
+  renderizador): -3 dB em cada lado no centro, inteiro num lado no extremo. No canal estéreo o PAN continua sendo
+  balanço. Um insert pré-pan que saia estéreo é somado antes do PAN.
+- **Quem nasce estéreo:** os quatro retornos FX de um projeto novo, os canais de grupo criados pelas ações de
+  agrupar e os canais de saídas estéreo de um instrumento. Canais de projetos antigos abrem marcados `stereo`
+  (upgrade da versão 3), então soam como antes.
+- O painel do canal estéreo é hoje o mesmo do mono; o módulo estéreo da mesa real tem painel próprio (a fazer).
+
 **Calibração única da mesa analógica.** Todos os estágios usam a mesma régua: 0 VU = +4 dBu (1,228 V RMS) =
 -18 dBFS. Os amp ops do estágio de ganho ficam em ±18 V, como numa mesa grande, com os números em volts: o 5534
 começa a saturar em 11,2 V (-1,8 dBFS, 16 dB acima de 0 VU) e o trilho fica em 15,6 V para 600 ohms (+1,1 dBFS,

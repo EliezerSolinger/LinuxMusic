@@ -658,7 +658,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             256,
             &[1, 2],
         )),
-        NodeSchema::new(ty::CHANNEL, 3)
+        NodeSchema::new(ty::CHANNEL, 4)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", ""))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -702,8 +702,13 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(fx_pre(2))
             .field(fx_pre(3))
             .field(fx_pre(4))
+            // Version 4 (I-23.13): the analog desk's channels are mono, as the 4000's (summed at their input,
+            // processed as one signal, placed by the pan), unless `stereo` (absent is false); the digital desk
+            // does not read it. The channels of older projects were stereo and stay so
+            .field(FieldSpec::new("stereo", FieldKind::Bool).optional())
             .upgrade(1, unchanged)
-            .upgrade(2, unchanged),
+            .upgrade(2, unchanged)
+            .upgrade(3, channel_v3),
         // The rack of a channel: fixed sections, no ids; parameters addressed as "rack.tube.drive" (M5). Version 2:
         // the filters are a section of their own, the EQ is the 4000 G's (I-23)
         NodeSchema::new(ty::RACK, 2)
@@ -729,7 +734,11 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::bool("realistic", false))
             .upgrade(1, |n| Ok(n.without("lowCut")))
             .upgrade(2, |n| {
-                Ok(if n.get("model").and_then(Value::as_text) == Some("5532") { n.with("model", Value::text("5534")) } else { n })
+                Ok(if n.get("model").and_then(Value::as_text) == Some("5532") {
+                    n.with("model", Value::text("5534"))
+                } else {
+                    n
+                })
             }),
         // The filters (4000 G: HPF 18 dB/oct, LPF 12 dB/oct), the mono bass and SPLIT. `split` puts the filters
         // before the dynamics
@@ -796,7 +805,6 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::real("makeup", -5.0, 15.0, 0.0)),
     ]
 }
-
 
 fn vca_gain(n: usize) -> FieldSpec {
     FieldSpec::new(VCA_GAIN[n - 1], FieldKind::Real { min: 0.0, max: 4.0 }).optional()
@@ -945,6 +953,11 @@ pub fn plugin_type(plugin: &str) -> String {
 
 /// Version 2 of `item`, `note` and `project`, 3 of `track` and `item` (their `color`), 4 of `item` (the fade curves) and
 /// 2 of `item.comp` (its `curve`) only added optional fields whose absence keeps the earlier meaning
+/// `channel` v3 → v4: what was stereo stays stereo
+fn channel_v3(node: Value) -> Result<Value> {
+    Ok(node.with("stereo", Value::bool(true)))
+}
+
 fn unchanged(node: Value) -> Result<Value> {
     Ok(node)
 }

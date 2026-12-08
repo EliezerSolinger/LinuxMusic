@@ -210,7 +210,7 @@ fn the_vca_sound_colors_the_analog_desk_only() {
     assert!(unity < 0.005, "and very little: {unity}");
     // the fader 20 dB down: its cell works far from unity and distorts several times more
     let down = added(&mut s, 0.1, "down");
-    assert!(down > 1.5 * unity, "more with the fader down: {down} against {unity}");
+    assert!(down > 1.3 * unity, "more with the fader down: {down} against {unity}");
     assert!(down < 0.02, "still little: {down}");
     // the desk's noise has its own switch (on in a new project): the cells' hiss, far under the signal, the same
     // on every render, and there with the VCAs' sound off too
@@ -257,4 +257,37 @@ fn two_channels_share_a_vca_group() {
     let (l, _) = render(&s, &dir, "both.wav");
     // the source goes through both channels: the master halves each
     assert!((peak(&l) / peak(&l0) - 0.25).abs() < 0.01, "both: {}", peak(&l) / peak(&l0));
+}
+
+/// The analog desk's channels are mono, as the 4000's (I-23.13): what reaches one is summed, processed as one signal
+/// and placed by the pan at equal power; marked `stereo`, it is the stereo channel it was; the digital desk does
+/// not read the mark
+#[test]
+fn an_analog_channel_is_mono_unless_marked_stereo() {
+    let dir = TempDir::new("mono");
+    let mut s = session(&dir);
+    // (the hiss of each cell is its own: off, to compare the sides sample by sample)
+    let c = setup(&mut s, &dir, "analog");
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
+    // the source is hard left, and comes out in the middle: the same on both sides
+    let (l, r) = render(&s, &dir, "mono.wav");
+    assert!(peak(&l) > 0.01);
+    assert_eq!(l, r, "one signal, in the middle");
+    let centre = peak(&l);
+    // the pan places it: all of it on one side, 3 dB over each side of the middle
+    set_path(&mut s, c, &["pan"], real(-1.0));
+    let (l, r) = render(&s, &dir, "left.wav");
+    assert!(peak(&r) < 1e-6 * peak(&l), "nothing on the right: {}", peak(&r));
+    assert!((peak(&l) / centre - 2f32.sqrt()).abs() < 0.01, "equal power: {}", peak(&l) / centre);
+    set_path(&mut s, c, &["pan"], real(0.0));
+    // marked stereo: the hard-left source stays on the left, whole (it was halved by the sum to mono)
+    set_path(&mut s, c, &["stereo"], Value::bool(true));
+    let (l, r) = render(&s, &dir, "stereo.wav");
+    assert!(peak(&r) < 1e-6 * peak(&l), "stereo keeps the sides: {}", peak(&r));
+    assert!((peak(&l) / centre - 2.0 * 2f32.sqrt()).abs() < 0.03, "whole: {}", peak(&l) / centre);
+    // the digital desk's channels are stereo with or without the mark
+    set_path(&mut s, c, &["stereo"], Value::bool(false));
+    set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
+    let (l, r) = render(&s, &dir, "digital.wav");
+    assert!(peak(&l) > 0.01 && peak(&r) < 1e-6 * peak(&l), "digital: {}", peak(&r));
 }

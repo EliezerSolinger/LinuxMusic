@@ -319,6 +319,8 @@ impl Document {
                         .with("id", Value::text(NodeId::new(crate::schemas::KIND_CHANNEL, n)?.to_string()))
                         .with("name", Value::text(format!("FX {n}")))
                         .with("return", Value::bool(true))
+                        // an effect comes back in stereo (the desk's stereo echo returns)
+                        .with("stereo", Value::bool(true))
                         .with("fx", Value::int(n as i64)),
                 );
                 issued = n + 1;

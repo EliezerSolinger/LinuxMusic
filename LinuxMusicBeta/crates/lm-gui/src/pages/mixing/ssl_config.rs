@@ -91,9 +91,8 @@ impl MixingPage {
         let id = self.config?;
         let ch = chs.iter().find(|c| c.id == id)?;
         let master = ch.kind == ChannelKind::Master;
-        let flag = |sec: &str, key: &str, def: bool| {
-            model::at(&ch.rack, &[sec, key]).and_then(Value::as_bool).unwrap_or(def)
-        };
+        let flag =
+            |sec: &str, key: &str, def: bool| model::at(&ch.rack, &[sec, key]).and_then(Value::as_bool).unwrap_or(def);
         let (xfmr, tol, realistic) =
             (flag("transformer", "on", false), flag("tolerance", "on", true), flag("tube", "realistic", false));
         let knob = |k, cap, label, bip| self.s_knob(ch, k, cap, label, D, bip, true, cx);
@@ -109,7 +108,14 @@ impl MixingPage {
                 .items_center()
                 .gap(px(6.0))
                 .child(knob(GAIN, Cap::Solid(caps::INPUT), "DRIVE", false))
-                .child(self.led_toggle(id, "tube-real", "Realistic tube", &["rack", "tube", "realistic"], realistic, cx))
+                .child(self.led_toggle(
+                    id,
+                    "tube-real",
+                    "Realistic tube",
+                    &["rack", "tube", "realistic"],
+                    realistic,
+                    cx,
+                ))
                 .child(self.led_toggle(id, "xfmr", "Transformer", &["rack", "transformer", "on"], xfmr, cx)),
         );
         if master {
@@ -131,17 +137,26 @@ impl MixingPage {
                     let root = self.core.read(cx).port().root().clone();
                     let chip = |key: &'static str, label: &'static str| {
                         let on = model::at(&root, &["mixer", key]).and_then(Value::as_bool).unwrap_or(false);
-                        self.chip(format!("cfg-desk-{key}"), format!("{} {}", if on { "\u{25cf}" } else { "\u{25cb}" }, tr(label)), on)
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                let op = EditOp::Set {
-                                    id: lm_port::Ref::Id(lm_port::ROOT),
-                                    path: vec![lm_port::PathStep::key("mixer"), lm_port::PathStep::key(key)],
-                                    value: Value::bool(!on),
-                                };
-                                p.apply(label, vec![op], cx);
-                            }))
+                        self.chip(
+                            format!("cfg-desk-{key}"),
+                            format!("{} {}", if on { "\u{25cf}" } else { "\u{25cb}" }, tr(label)),
+                            on,
+                        )
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            let op = EditOp::Set {
+                                id: lm_port::Ref::Id(lm_port::ROOT),
+                                path: vec![lm_port::PathStep::key("mixer"), lm_port::PathStep::key(key)],
+                                value: Value::bool(!on),
+                            };
+                            p.apply(label, vec![op], cx);
+                        }))
                     };
-                    div().flex().flex_wrap().gap(px(3.0)).child(chip("vca", "VCA sound")).child(chip("noise", "Desk noise"))
+                    div()
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(3.0))
+                        .child(chip("vca", "VCA sound"))
+                        .child(chip("noise", "Desk noise"))
                 });
         } else {
             body = body
@@ -157,11 +172,39 @@ impl MixingPage {
                     let e = model::at(&ch.rack, &["eq", "series"]).and_then(Value::as_text) == Some("e");
                     let row = div().flex().flex_wrap().gap(px(3.0)).mt(px(3.0));
                     if e {
-                        row.child(self.led_toggle(id, "eq-hmfx3", "HMF \u{d7}3", &["rack", "eq", "hmfX3"], flag("hmfX3"), cx))
-                            .child(self.led_toggle(id, "eq-lmfd3", "LMF \u{f7}3", &["rack", "eq", "lmfDiv3"], flag("lmfDiv3"), cx))
+                        row.child(self.led_toggle(
+                            id,
+                            "eq-hmfx3",
+                            "HMF \u{d7}3",
+                            &["rack", "eq", "hmfX3"],
+                            flag("hmfX3"),
+                            cx,
+                        ))
+                        .child(self.led_toggle(
+                            id,
+                            "eq-lmfd3",
+                            "LMF \u{f7}3",
+                            &["rack", "eq", "lmfDiv3"],
+                            flag("lmfDiv3"),
+                            cx,
+                        ))
                     } else {
-                        row.child(self.led_toggle(id, "eq-hfbell", "HF BELL", &["rack", "eq", "hfBell"], flag("hfBell"), cx))
-                            .child(self.led_toggle(id, "eq-lfbell", "LF BELL", &["rack", "eq", "lfBell"], flag("lfBell"), cx))
+                        row.child(self.led_toggle(
+                            id,
+                            "eq-hfbell",
+                            "HF BELL",
+                            &["rack", "eq", "hfBell"],
+                            flag("hfBell"),
+                            cx,
+                        ))
+                        .child(self.led_toggle(
+                            id,
+                            "eq-lfbell",
+                            "LF BELL",
+                            &["rack", "eq", "lfBell"],
+                            flag("lfBell"),
+                            cx,
+                        ))
                     }
                 })
                 .child(Self::cfg_title("Channel"))
@@ -177,6 +220,7 @@ impl MixingPage {
                                 .flex_wrap()
                                 .gap(px(3.0))
                                 .w(px(120.0))
+                                .child(self.led_toggle(id, "stereo", "Stereo", &["stereo"], ch.stereo, cx))
                                 .child(self.led_toggle(id, "mono", "Mono", &["mono"], ch.mono, cx))
                                 .child(self.led_toggle(id, "swap", "Swap sides", &["swap"], ch.swap, cx))
                                 .child(self.led_toggle(id, "tol", "Tolerance", &["rack", "tolerance", "on"], tol, cx)),
@@ -184,13 +228,20 @@ impl MixingPage {
                 );
             if ch.kind == ChannelKind::Return {
                 // which FX n this return is: the channels' fx1..fx4 sends go to the return with the same number
-                let now = self.core.read(cx).port().find(id).and_then(|n| n.get("fx").and_then(Value::as_int)).unwrap_or(0);
-                body = body.child(Self::cfg_title("Return for")).child(div().flex().gap(px(3.0)).children((0..=4i64).map(|n| {
-                    self.chip(format!("cfg-fx-{n}"), if n == 0 { tr("None").to_string() } else { format!("FX {n}") }, n == now)
+                let now =
+                    self.core.read(cx).port().find(id).and_then(|n| n.get("fx").and_then(Value::as_int)).unwrap_or(0);
+                body = body.child(Self::cfg_title("Return for")).child(div().flex().gap(px(3.0)).children(
+                    (0..=4i64).map(|n| {
+                        self.chip(
+                            format!("cfg-fx-{n}"),
+                            if n == 0 { tr("None").to_string() } else { format!("FX {n}") },
+                            n == now,
+                        )
                         .on_click(cx.listener(move |p, _, _, cx| {
                             p.apply("FX return", vec![EditOp::set(id, &["fx"], Value::int(n))], cx)
                         }))
-                })));
+                    }),
+                ));
             }
             // the effects' points in the strip
             if !ch.inserts.is_empty() {
@@ -235,22 +286,30 @@ impl MixingPage {
                     .child(self.chip("cfg-color-reset", tr("Reset"), ch.color.is_none()).on_click(cx.listener(
                         move |p, _, _, cx| p.apply("Color", vec![EditOp::set(id, &["color"], Value::NULL)], cx),
                     )))
-                    .child(crate::ui::color::grid("cfg-color", ch.color, 12.0, 12, cx, move |p: &mut Self, color, _, cx| {
-                        p.apply("Color", vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))], cx);
-                    })),
+                    .child(crate::ui::color::grid(
+                        "cfg-color",
+                        ch.color,
+                        12.0,
+                        12,
+                        cx,
+                        move |p: &mut Self, color, _, cx| {
+                            p.apply(
+                                "Color",
+                                vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))],
+                                cx,
+                            );
+                        },
+                    )),
             );
-            body = body.child(Self::cfg_title("Output")).child(
-                div().flex().flex_wrap().gap(px(3.0)).children(chs.iter().filter(|c| c.id != id && !leads_to(chs, c.id, id)).map(
-                    |to| {
-                        let tid = to.id;
-                        self.chip(format!("cfg-output-{}", tid.number), to.name.to_string(), ch.output == Some(tid)).on_click(
-                            cx.listener(move |p, _, _, cx| {
-                                p.apply("Output", vec![EditOp::set(id, &["output"], Value::text(tid.to_string()))], cx)
-                            }),
-                        )
-                    },
-                )),
-            );
+            body = body.child(Self::cfg_title("Output")).child(div().flex().flex_wrap().gap(px(3.0)).children(
+                chs.iter().filter(|c| c.id != id && !leads_to(chs, c.id, id)).map(|to| {
+                    let tid = to.id;
+                    self.chip(format!("cfg-output-{}", tid.number), to.name.to_string(), ch.output == Some(tid))
+                        .on_click(cx.listener(move |p, _, _, cx| {
+                            p.apply("Output", vec![EditOp::set(id, &["output"], Value::text(tid.to_string()))], cx)
+                        }))
+                }),
+            ));
         }
         Some(
             div()
@@ -314,17 +373,11 @@ impl MixingPage {
                     cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, key), h - 20.0, id, ev, w, cx)),
                 )
         };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .child(one("preLeft", l))
-            .child(one("preRight", r))
-            .child(
-                self.chip("pre-link", format!("{} {}", if link { "\u{25cf}" } else { "\u{25cb}" }, tr("LINK")), link)
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.apply("Link", vec![EditOp::set(id, &["preLink"], Value::bool(!link))], cx)
-                    })),
-            )
+        div().flex().items_center().gap(px(8.0)).child(one("preLeft", l)).child(one("preRight", r)).child(
+            self.chip("pre-link", format!("{} {}", if link { "\u{25cf}" } else { "\u{25cb}" }, tr("LINK")), link)
+                .on_click(cx.listener(move |p, _, _, cx| {
+                    p.apply("Link", vec![EditOp::set(id, &["preLink"], Value::bool(!link))], cx)
+                })),
+        )
     }
 }
