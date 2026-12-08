@@ -61,6 +61,7 @@
 // side line by line (the A/B is against that code)
 #![allow(clippy::needless_range_loop, clippy::excessive_precision)]
 
+pub mod analog;
 pub mod band_limited_wave;
 pub mod basic_filters;
 pub mod bit_invader;

@@ -1,0 +1,82 @@
+* Teletronix LA-2A leveling amplifier, from its schematic S-1014-1J (12-21-65, revised 3-18-66) and manual (3-66).
+* Parts by their schematic names; transformers from the 1963 UTC catalog (HA-100X: 600 ohms to 60 k, 1:10, +16 dBm,
+* 30 Hz to 20 kHz within 1 dB; A-24: 15 k to 600 ohms, 5:1, +15 dBm, 20 Hz to 40 kHz).
+*
+* Input: a 50 ohm source into T1's 600 ohm primary
+VIN in 0 0
+Rsrc in p0 50
+* (the windings' resistances: a few ohms of primary, kilohms of the 60 k secondary's fine wire)
+Rw1 p0 p1 30
+L1 p1 0 2.85
+L2 s0 0 285
+K1 L1 L2 0.9993
+XT1 p1 0 CORE LM=2.85 PHIS=0.042
+Rw2 s0 s 3.5k
+Csec s 0 80p
+R5 s 0 68k
+*
+* The attenuator: R6, R7 (shorted in Compress), the T4's photocell to ground; the sidechain is fed from between R6
+* and R7
+R6 s a 68k
+R7 a b 2.7k
+Rcell b 0 10meg
+*@ variable Rcell
+*
+* GAIN (R1, 100 k) into V1a
+R1a b w1 50k
+R1b w1 0 50k
+X1A pa w1 ka 12AX7
+R9 pa b205 220k
+R10 ka 0 1.5k
+R11 fb ka 68k
+C1 pa g1b 0.02u
+R12 g1b 0 470k
+X1B pb g1b kb 12AX7
+R13 pb b205 220k
+R14 kb 0 2.7k
+R16 bplus b205 68k
+C7C b205 0 10u
+*
+* V2, the 12BH7's totem pole: the upper section a cathode follower whose plate drives the lower one's grid
+C2 pb g2u 0.1u
+R15 g2u out2 470k
+X2U p2u g2u k2u 12BH7
+R17 bplus p2u 10k
+R18 k2u out2 1k
+C3 p2u g2l 0.1u
+R19 g2l 0 470k
+X2L out2 g2l k2l 12BH7
+R20 k2l 0 1k
+*
+* The feedback, about 20 dB, from V2 to V1a's cathode; C4 (50 to 380 pF) trimmed for a flat top
+R21 out2 fb 100k
+R22 fb 0 33k
+C4 fb 0 215p
+*
+* T2 into a 600 ohm line
+C5 out2 o0 10u
+Rw3 o0 o1 700
+L3 o1 0 150
+L4 o3 0 6
+K2 L3 L4 0.9999
+XT2 o1 0 CORE LM=150 PHIS=0.55
+Rw4 o3 o2 25
+Rload o2 0 600
+*
+* The sidechain's input: R37 (LIM. RESP. ADJ., 1 M, its wiper on one end) across C12, and the PEAK REDUCTION pot
+* (R2, 100 k), whose wiper drives V3's grids (la2a-sidechain.cir)
+R37 a sc1 1
+C12 a sc1 0.001u
+R2a sc1 w2 50k
+R2b w2 0 50k
+*
+* The supply: T3's 500 V CT, full wave, C7A, R29, C7B; the sidechain's tubes (la2a-sidechain.cir) as their idle load
+Vraw raw 0 DC 353
+Rtr raw a1 100
+C7A a1 0 40u
+R29 a1 bplus 4.7k
+C7B bplus 0 40u
+Rsidechain bplus 0 23.7k
+*
+*@ output out o2 0
+*@ output wiper w2 0

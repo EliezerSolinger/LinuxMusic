@@ -1,0 +1,183 @@
+//! The LA-2A against its sources: the schematic's voltages (S-1014-1J), the manual's specifications (3-66), its
+//! Figure 1 (the limiting curve), and the T4's release and memory (the manual; Stroe, 2019).
+//!
+//! Known difference: the gain at full GAIN is 42.2 dB, over the manual's 40 +- 1 dB (the transformers' windings
+//! and the tubes of a real unit, which the schematic does not give, are where the 2 dB go).
+
+#![allow(clippy::print_stderr)]
+
+use lm_dsp::analog::la2a::{AUDIO_NETLIST, La2a, La2aSettings};
+use lm_dsp::analog::t4::T4Params;
+use lm_dsp::circuit::Circuit;
+use lm_dsp::gain_stage::VOLTS_PER_UNIT;
+use lm_dsp::math::{cos, log10, pow, sin};
+
+const RATE: f64 = 48000.0;
+const TAU: f64 = 2.0 * std::f64::consts::PI;
+
+fn dbu_peak(dbu: f64) -> f64 {
+    0.774_6 * std::f64::consts::SQRT_2 * pow(10.0, dbu / 20.0)
+}
+
+fn db(ratio: f64) -> f64 {
+    20.0 * log10(ratio)
+}
+
+/// A sine of @p peak volts at @p frequency for @p seconds; @p each sees every output sample (volts) and reduction
+fn tone(l: &mut La2a, frequency: f64, peak: f64, seconds: f64, n: &mut usize, mut each: impl FnMut(f64, f64)) {
+    let a = peak / f64::from(VOLTS_PER_UNIT);
+    for _ in 0..(seconds * RATE) as usize {
+        let x = (a * sin(TAU * frequency * *n as f64 / RATE)) as f32;
+        let y = f64::from(l.process(x)) * f64::from(VOLTS_PER_UNIT);
+        each(y, l.reduction());
+        *n += 1;
+    }
+}
+
+/// The output's fundamental (volts peak) and its harmonics (% of it), after 0.3 s of settling
+fn measure(l: &mut La2a, frequency: f64, peak: f64) -> (f64, f64) {
+    let mut n = 0;
+    tone(l, frequency, peak, 0.3, &mut n, |_, _| {});
+    let start = n;
+    let mut y = Vec::new();
+    tone(l, frequency, peak, 0.2, &mut n, |v, _| y.push(v));
+    let component = |k: f64| {
+        let (mut s, mut c) = (0.0, 0.0);
+        for (i, v) in y.iter().enumerate() {
+            let phase = TAU * frequency * k * (start + i) as f64 / RATE;
+            s += v * sin(phase);
+            c += v * cos(phase);
+        }
+        2.0 * (s * s + c * c).sqrt() / y.len() as f64
+    };
+    let fundamental = component(1.0);
+    let harmonics: f64 = (2..10)
+        .filter(|k| frequency * f64::from(*k) < 20000.0)
+        .map(|k| {
+            let c = component(f64::from(k));
+            c * c
+        })
+        .sum();
+    (fundamental, 100.0 * harmonics.sqrt() / fundamental)
+}
+
+#[test]
+fn the_operating_point_is_the_schematic_s() {
+    let nodes =
+        [("bplus", 275.0), ("pa", 115.0), ("ka", 1.2), ("pb", 120.0), ("kb", 1.1), ("p2u", 220.0), ("out2", 100.0)];
+    let mut text = AUDIO_NETLIST.to_string();
+    for (node, _) in nodes {
+        text += &format!("*@ output {node} {node} 0\n");
+    }
+    let mut c = Circuit::from_text(&text, 96000.0).unwrap();
+    let mut out = vec![0.0; c.probes()];
+    c.step(&[0.0], &mut out);
+    for (i, (node, label)) in nodes.iter().enumerate() {
+        let v = out[2 + i];
+        eprintln!("{node}: {v:.2} V (schematic {label} V)");
+        assert!((v / label - 1.0).abs() < 0.2, "{node}: {v} against {label}");
+    }
+}
+
+#[test]
+fn it_meets_the_manual_s_specifications() {
+    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    l.set(&La2aSettings { gain: 100.0, ..Default::default() });
+    let (out, _) = measure(&mut l, 1000.0, 0.01);
+    let gain = db(out / 0.01);
+    eprintln!("gain at full GAIN: {gain:.2} dB");
+    assert!((40.0..43.0).contains(&gain));
+
+    l.set(&La2aSettings { gain: 50.0, ..Default::default() });
+    let (out, _) = measure(&mut l, 1000.0, 0.01);
+    let g = out / 0.01;
+    // Distortion: under 0.35 % at +10 dBm, under 0.75 % at +16 dBm
+    for (level, limit) in [(10.0, 0.35), (16.0, 0.75)] {
+        let (_, thd) = measure(&mut l, 1000.0, dbu_peak(level) / g);
+        eprintln!("+{level} dBm: {thd:.3} %");
+        assert!(thd < limit, "{thd} % at +{level} dBm");
+        assert!(thd > 0.05, "a tube amplifier distorts a little");
+    }
+    // Response: +- 0.1 dB from 30 Hz to 15 kHz
+    let (reference, _) = measure(&mut l, 1000.0, 0.02);
+    for f in [30.0, 100.0, 5000.0, 10000.0, 15000.0] {
+        let (o, _) = measure(&mut l, f, 0.02);
+        let r = db(o / reference);
+        eprintln!("{f} Hz: {r:+.3} dB");
+        assert!(r.abs() < 0.1, "{f} Hz: {r} dB");
+    }
+}
+
+/// The output (dBu) and the reduction (dB) after a tone has settled
+fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
+    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    l.set(settings);
+    let mut n = 0;
+    tone(&mut l, 1000.0, dbu_peak(input_dbu), 2.5, &mut n, |_, _| {});
+    let (mut peak, mut reduction) = (0.0f64, 0.0);
+    tone(&mut l, 1000.0, dbu_peak(input_dbu), 0.1, &mut n, |v, r| {
+        peak = peak.max(v.abs());
+        reduction = r;
+    });
+    (db(peak / dbu_peak(0.0)), reduction)
+}
+
+#[test]
+fn it_compresses_and_limits_as_its_figure_1() {
+    let compress = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0 };
+    let limit = La2aSettings { limit: true, ..compress };
+    // Below its threshold, nothing
+    let (_, quiet) = settle(&compress, -30.0);
+    assert!(quiet < 0.1, "{quiet}");
+    // Compress: a soft ratio, about 3 or 4 to 1 well over the threshold
+    let (low, _) = settle(&compress, -10.0);
+    let (high, reduction) = settle(&compress, 10.0);
+    let ratio = 20.0 / (high - low);
+    eprintln!("compress: {ratio:.1}:1, {reduction:.1} dB at +10 dBu");
+    assert!((2.5..6.0).contains(&ratio), "{ratio}");
+    // Limit: the output holds within about a decibel over 20 dB more input (Figure 1)
+    let (low, _) = settle(&limit, -10.0);
+    let (high, reduction) = settle(&limit, 10.0);
+    eprintln!("limit: {:+.2} dB over 20 dB, {reduction:.1} dB at +10 dBu", high - low);
+    assert!((high - low).abs() < 1.5, "{}", high - low);
+    assert!(reduction > 25.0);
+}
+
+/// Reduction after a burst of @p seconds at -10 dBu: the reduction then, the 63 % attack, and the release's times
+/// to half the reduction and to 0.5 dB
+fn burst(seconds: f64) -> (f64, f64, f64, f64) {
+    let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0 };
+    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    l.set(&settings);
+    let mut n = 0;
+    tone(&mut l, 1000.0, dbu_peak(-40.0), 2.0, &mut n, |_, _| {});
+    let mut attack = Vec::new();
+    tone(&mut l, 1000.0, dbu_peak(-10.0), seconds, &mut n, |_, r| attack.push(r));
+    let reduction = *attack.last().unwrap();
+    let to_63 = attack.iter().position(|r| *r >= 0.63 * reduction).unwrap() as f64 / RATE;
+    let mut release = Vec::new();
+    tone(&mut l, 1000.0, dbu_peak(-40.0), 8.0, &mut n, |_, r| release.push(r));
+    let time = |below: f64| release.iter().position(|r| *r <= below).map_or(f64::INFINITY, |p| p as f64 / RATE);
+    (reduction, to_63, time(0.5 * reduction), time(0.5))
+}
+
+#[test]
+fn it_releases_in_two_stages_with_memory() {
+    let (short_reduction, short_attack, short_half, short_tail) = burst(0.15);
+    let (long_reduction, _, long_half, long_tail) = burst(4.0);
+    eprintln!(
+        "after 0.15 s: {short_reduction:.1} dB, attack {:.1} ms, half back in {:.0} ms, to 0.5 dB in {short_tail:.2} s",
+        short_attack * 1e3,
+        short_half * 1e3
+    );
+    eprintln!(
+        "after 4 s: {long_reduction:.1} dB, half back in {:.0} ms, to 0.5 dB in {long_tail:.2} s",
+        long_half * 1e3
+    );
+    // Fast: about 10 ms (UA); half the reduction back in about 60 ms (the manual: "0.06 seconds for 50% release")
+    assert!((0.002..0.015).contains(&short_attack));
+    assert!((0.04..0.1).contains(&short_half) && (0.04..0.12).contains(&long_half));
+    // Then slowly, "0.5 to 5 seconds for complete release depending upon amount of previous reduction"
+    assert!((0.1..0.6).contains(&short_tail), "{short_tail}");
+    assert!((1.0..5.0).contains(&long_tail), "{long_tail}");
+}

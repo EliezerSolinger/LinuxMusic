@@ -22,9 +22,18 @@ Decisões do usuário de 08/12, em quatro rodadas de perguntas:
 Cada aparelho fica pronto de ponta a ponta (circuito, modo econômico, A/B contra o ngspice, plugin, painel) antes do
 próximo.
 
-- [ ] Base comum: o motor de circuito (válvulas nos níveis, transformadores com histerese, a célula óptica, o FET, a
-      célula VCA), as tolerâncias congeladas, o crate `lm-plugins-analog` e o arnês do A/B contra o ngspice
+- [x] Motor de circuito (`lm-dsp/src/circuit`): netlist em subconjunto do SPICE, método DK com Newton só nas portas
+      não lineares (triodos de Koren com corrente de grade, pentodos, diodos, núcleos saturando, resistores variáveis),
+      ponto de operação DC; A/B contra o ngspice em `lm-dsp/tests/spice_ab.rs` (-91 a -140 dB nos circuitos
+      pequenos, -77 a -85 dB no LA-2A, o piso dos dois simuladores num circuito grande)
+- [ ] Base comum restante: histerese dos transformadores, o FET, a célula VCA, as tolerâncias congeladas por instância,
+      o ruído, o modo econômico, o crate `lm-plugins-analog`
 - [ ] Teletronix LA-2A
+  - [x] Circuito do esquema S-1014-1J (`spice/la2a.cir`, `spice/la2a-sidechain.cir`); ponto de operação perto das
+        tensões do esquema; distorção, resposta e ganho contra o manual (o ganho máximo fica em 42,2 dB, 1,2 dB acima
+        dos 40 +- 1 dB do manual); o T4 (`analog/t4.rs`): painel EL e fotocélula com armadilhas, calibrados contra o
+        manual, a Figura 1 e a tese de Stroe (`lm-dsp/tests/la2a.rs`)
+  - [ ] Tolerâncias, ruído, modo econômico, estéreo (os terminais 6 e 7), plugin, painel
 - [ ] UREI 1176LN
 - [ ] Empirical Labs Distressor (EL8-X)
 - [ ] Fairchild 670
