@@ -2699,8 +2699,11 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   13 V/µs), que nenhum sinal alcançava; os dois soavam idênticos. `rack.tube` passou à versão 3 e o upgrade troca
   `5532` por `5534`. A chave antiga ainda é lida pelo DSP como `5534` (os casos de comparação com o legado a usam).
 - O ruído dos amp ops do estágio de ganho entra sob a chave "Desk noise", com os números das folhas de dados.
-- **Calibrações diferentes entre estágios (a decidir):** o estágio de ganho trata o trilho do amp op (13 V) como
-  +24 dBFS, isto é, 0 dBFS perto do nível nominal; os VUs, o compressor de barramento e a célula de VCA tratam 0 VU
-  como -18 dBFS. Cada ruído usa a escala do seu próprio estágio, então a relação sinal-ruído de cada componente está
-  certa em si, mas os dois ruídos não estão na mesma referência entre si: o do amp op fica cerca de 25 dB mais alto
-  em relação ao do VCA do que ficaria numa mesa real.
+- **Calibração única (08/12, decisão do usuário: "vamos replicar o comportamento de uma mesa real"):** o estágio
+  de ganho tratava o trilho do amp op como +24 dBFS, enquanto os VUs, o compressor de barramento e a célula de VCA
+  tratam 0 VU como -18 dBFS; o ruído do amp op ficava cerca de 25 dB alto em relação ao do VCA e o amp op quase
+  nunca saturava. Agora o estágio de ganho usa a régua dos VUs (0 VU = +4 dBu = -18 dBFS), com os amp ops em
+  ±18 V: o 5534 satura a partir de -1,8 dBFS e o trilho fica em +1,1 dBFS. Muda o som de projetos que empurravam
+  o GAIN. Os casos de comparação com o legado que usam amp op saíram da comparação (`REPLACED` no teste A/B). As
+  válvulas ficaram na escala antiga. Limite conhecido, herdado do legado: com sinal de banda cheia muito acima do
+  trilho, a saída do estágio passa do trilho (o que os filtros de sobreamostragem não devolvem).

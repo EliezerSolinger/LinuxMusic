@@ -1519,6 +1519,14 @@ const REPLACED: &[&str] = &[
     "strip-filters-sweep",
     "strip-tolerance-ch3",
     "strip-everything",
+    // The op-amps on the desk's one calibration (decisoes-autonomas, 08/12: 0 VU at -18 dBFS, rails of 16 V at
+    // +1.3 dBFS, where the legacy had them at +24 dBFS); tested against their datasheets in `gain_stage`
+    "strip-4558-neutral",
+    "strip-4558-driven",
+    "strip-tl072-driven",
+    "strip-5532-driven",
+    "strip-5534-driven",
+    "master-pre-and-drive",
 ];
 
 #[test]

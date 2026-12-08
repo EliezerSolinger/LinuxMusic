@@ -10,8 +10,10 @@ use crate::tube::{Triode, TubeCircuit, TubeModel, TubeStage};
 /// 4 times
 const OVERSAMPLING_STAGES: usize = 2;
 const OVERSAMPLING: usize = 1 << OVERSAMPLING_STAGES;
-/// Volts per unit of the signal: an op-amp's rail of +24 dBFS is a swing of 13 V on a +-15 V supply
-const VOLTS_PER_UNIT: f32 = 13.0 / 16.0;
+/// Volts per unit of the signal, the desk's one calibration (its meters', its bus compressor's and its VCAs'):
+/// 0 VU is +4 dBu, a sine of 1.228 V RMS, at -18 dBFS. So the op-amps, on the +-18 V of a large desk, swing
+/// 16 V, +1.3 dBFS: 19 dB over 0 VU, a real desk's headroom
+pub const VOLTS_PER_UNIT: f32 = 1.228 * std::f32::consts::SQRT_2 / 0.125_892_54;
 const DC_BLOCKER_FREQUENCY: f32 = 5.0;
 /// The CLIP LED lights this close to the limit (-3 dB)
 const CLIP_WARNING: f32 = 0.708;
@@ -23,13 +25,13 @@ const TUBE_COLOR_RANGE: f32 = 12.0;
 /// - Op-amps, saturating softly from their knee towards their rails: the headroom of a desk above its nominal level,
 ///   so they are clean at usual levels and saturate when the gain is pushed (datasheet slew rates; knee and rails
 ///   approximate each chip's output swing):
-///   - 4558, of many Soundcraft and Mackie desks: knee at +18 dBFS, the negative rail 5% lower (even harmonics),
+///   - 4558, of many Soundcraft and Mackie desks: knee at 8 V (-4.7 dBFS), the negative rail 5% lower (even harmonics),
 ///     slow (1.7 V/us), its swing giving way a little into 600 ohms, and the crossover distortion of its class AB
 ///     output stage, which its feedback reduces less the higher the frequency (always there, very low);
-///   - TL072, JFET input, of Mackie desks and much studio gear: knee at +19 dBFS, rails a little lower and slightly
+///   - TL072, JFET input, of Mackie desks and much studio gear: knee at 8.9 V (-3.8 dBFS), rails a little lower and slightly
 ///     asymmetric, 13 V/us, weak into 600 ohms, and its output flipping to the positive rail when its input goes
-///     past its common mode range (+22.6 dBFS negative peaks): its ugly overload;
-///   - NE5534, the op-amp of most clean desks (SSL, Neve, Amek, Mackie Onyx): knee at +21 dBFS, symmetric rails,
+///     past its common mode range (negative peaks of 14 V, +0.1 dBFS): its ugly overload;
+///   - NE5534, the op-amp of most clean desks (SSL, Neve, Amek, Mackie Onyx): knee at 11.2 V (-1.8 dBFS), symmetric rails,
 ///     13 V/us, made to drive 600 ohms. The NE5532 is its dual and was a model of its own, which only differed
 ///     by a slew rate (9 V/us) that no signal ever met: its key now means this one.
 /// - Tubes, preamp triodes in a common cathode stage (Norman Koren's model, see [`TubeStage`]), driven in volts:
@@ -100,7 +102,7 @@ impl GainModel {
 
     /// The RMS, in the signal's units, of the op-amp's noise at its output over the whole band of `sample_rate`,
     /// for a stage of gain `gain` (its noise gain is that, and never under 1): the voltage noise alone, on the
-    /// stage's own scale (its rails of 13 V are +24 dBFS). The source's and the feedback network's thermal noise
+    /// desk's scale ([`VOLTS_PER_UNIT`]). The source's and the feedback network's thermal noise
     /// and the op-amp's current noise are not in it
     pub fn noise_rms(self, gain: f32, sample_rate: f32) -> Option<f32> {
         let density = self.noise_density()?;
@@ -146,28 +148,29 @@ pub struct OpAmpSpec {
 
 /// The load the op-amps drive, as a desk's line driver does: 600 ohms
 pub const LOAD: f32 = 600.0;
-/// Where FLAT would clip on a desk, for its CLIP LED (+24 dBFS, an op-amp's rail)
-pub const FLAT_CLIP_LEVEL: f32 = 16.0;
+/// Where FLAT would clip on a desk, for its CLIP LED (an op-amp's rail of 16 V, +1.3 dBFS)
+pub const FLAT_CLIP_LEVEL: f32 = 16.0 / VOLTS_PER_UNIT;
 
 pub fn op_amp_spec(model: GainModel) -> OpAmpSpec {
-    // Knee, rail, negative side, slew rate, output current into 600 ohms, gain bandwidth, crossover dead band, common
-    // mode limit (V- + 4 V on +-15 V, in units)
+    // Knee and rail in volts (on +-18 V), negative side, slew rate, output current into 600 ohms, gain bandwidth,
+    // crossover dead band, common mode limit (V- + 4 V, in units)
     let spec =
-        |knee, rail, negative_rail_ratio, slew_rate, output_current, gain_bandwidth, crossover, limit| OpAmpSpec {
-            knee,
-            rail,
-            negative_rail_ratio,
-            slew_rate,
-            output_current,
-            gain_bandwidth,
-            crossover,
-            common_mode_limit: limit,
+        |knee: f32, rail: f32, negative_rail_ratio, slew_rate, output_current, gain_bandwidth, crossover, limit| {
+            OpAmpSpec {
+                knee: knee / VOLTS_PER_UNIT,
+                rail: rail / VOLTS_PER_UNIT,
+                negative_rail_ratio,
+                slew_rate,
+                output_current,
+                gain_bandwidth,
+                crossover,
+                common_mode_limit: limit,
+            }
         };
     match model {
-        GainModel::OpAmp5534 => spec(11.22, 16.0, 1.0, 13.0, 0.026, 10e6, 0.0, 0.0), // knee at +21 dBFS
-        // Knee at +19 dBFS, rail at +23.4 dBFS
-        GainModel::OpAmpTL072 => spec(8.91, 14.8, 0.97, 13.0, 0.015, 3e6, 0.0, -11.0 / VOLTS_PER_UNIT),
-        _ => spec(8.0, 16.0, 0.95, 1.7, 0.02, 3e6, 0.04, 0.0), // 4558: knee at +18 dBFS
+        GainModel::OpAmp5534 => spec(11.22, 16.0, 1.0, 13.0, 0.026, 10e6, 0.0, 0.0),
+        GainModel::OpAmpTL072 => spec(8.91, 14.8, 0.97, 13.0, 0.015, 3e6, 0.0, -14.0 / VOLTS_PER_UNIT),
+        _ => spec(8.0, 16.0, 0.95, 1.7, 0.02, 3e6, 0.04, 0.0), // 4558
     }
 }
 
@@ -498,18 +501,30 @@ mod tests {
     use super::*;
 
     /// The 5532's key still reads (as the 5534), and the op-amps' noise is their datasheets': over 20 kHz at
-    /// unity gain, the 5534's 3.5 nV per root Hz is 0.5 uV, 148 dB under its 13 V rail
+    /// unity gain, the 5534's 3.5 nV per root Hz is 0.5 uV, 150 dB under its 16 V rail (-124 dBu, 128 dB under
+    /// 0 VU)
     #[test]
     fn the_5532_key_and_the_op_amps_noise() {
         assert_eq!(GainModel::from_key("5532"), Some(GainModel::OpAmp5534));
         assert!(GainModel::DISPLAY_ORDER.iter().all(|m| m.key() != "5532"));
         let rms = GainModel::OpAmp5534.noise_rms(1.0, 40000.0).unwrap();
-        let below_rail = 20.0 * (rms / 16.0).log10();
-        assert!((below_rail + 148.4).abs() < 0.5, "{below_rail}");
+        let below_rail = 20.0 * (rms * VOLTS_PER_UNIT / 16.0).log10();
+        assert!((below_rail + 150.2).abs() < 0.5, "{below_rail}");
+        let below_vu = 20.0 * (rms / (0.125_892_54 * std::f32::consts::FRAC_1_SQRT_2)).log10();
+        assert!((below_vu + 127.9).abs() < 0.5, "{below_vu}");
+        // the desk's headroom: the 5534 starts to saturate 16 dB over 0 VU and its rail is 19 dB over it
+        let spec = op_amp_spec(GainModel::OpAmp5534);
+        assert!(
+            (20.0 * spec.knee.log10() + 1.8).abs() < 0.2
+                && (20.0 * op_amp_rail(GainModel::OpAmp5534).log10() - 1.1).abs() < 0.2
+        );
         // more with gain, never less than at unity; the noisier chips are noisier; a tube or flat has none here
         assert!((GainModel::OpAmp5534.noise_rms(4.0, 40000.0).unwrap() / rms - 4.0).abs() < 1e-3);
         assert_eq!(GainModel::OpAmp5534.noise_rms(0.1, 40000.0), Some(rms));
-        assert!(GainModel::OpAmpTL072.noise_rms(1.0, 40000.0).unwrap() > GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap());
+        assert!(
+            GainModel::OpAmpTL072.noise_rms(1.0, 40000.0).unwrap()
+                > GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap()
+        );
         assert!(GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap() > rms);
         assert_eq!(GainModel::Tube12AX7.noise_rms(1.0, 40000.0), None);
         assert_eq!(GainModel::Flat.noise_rms(1.0, 40000.0), None);
@@ -518,8 +533,8 @@ mod tests {
     #[test]
     fn op_amps_are_clean_below_their_knee() {
         for model in GainModel::DISPLAY_ORDER.into_iter().filter(|m| m.is_op_amp()) {
-            assert_eq!(op_amp(model, 1.0), 1.0);
-            assert!(op_amp(model, 30.0) <= op_amp_rail(model) + 1e-4);
+            assert_eq!(op_amp(model, 0.25), 0.25);
+            assert!(op_amp(model, 3.0) <= op_amp_rail(model) + 1e-4);
         }
     }
 

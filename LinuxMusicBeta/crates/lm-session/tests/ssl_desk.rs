@@ -144,6 +144,9 @@ fn the_channel_eq_acts_through_the_engine() {
     let dir = TempDir::new("eq");
     let mut s = session(&dir);
     let c = setup(&mut s, &dir, "analog");
+    // the fader down, as on a desk: boosted 12 dB at full level the tone would meet the master's op-amp's rail
+    // (19 dB over 0 VU)
+    set_path(&mut s, c, &["volume"], real(0.25));
     let (l0, _) = render(&s, &dir, "plain.wav");
     set_path(&mut s, c, &["rack", "eq", "lmfFreq"], real(440.0));
     set_path(&mut s, c, &["rack", "eq", "lmfGain"], real(12.0));
