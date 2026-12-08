@@ -1,0 +1,12 @@
+* A PNP emitter follower
+VIN in 0 0
+C1 in b 1u
+R1 vcc b 100k
+R2 b 0 100k
+Q1 0 b e P5087
+Re vcc e 4.7k
+Vcc vcc 0 DC 15
+Co e out 1u
+Rl out 0 10k
+.model P5087 PNP(IS=5e-14 BF=250 BR=3 VAF=80)
+*@ output out out

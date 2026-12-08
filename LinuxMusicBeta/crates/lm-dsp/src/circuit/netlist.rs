@@ -13,6 +13,8 @@
 //! VIN in 0 0                    an input (every source named VIN...), in order of appearance; the value is its offset
 //! G1 a b c d 1e-3               current from a to b of 1e-3 times V(c, d)
 //! D1 a k CLIP                   diode, with `.model CLIP D(IS=2.52e-9 N=1.752)`
+//! Q4 c b e BC107                bipolar transistor, `.model BC107 NPN(IS=1e-14 BF=400 BR=4 VAF=100)` (or PNP)
+//! J1 d g s FET                  junction FET, `.model FET NJF(VTO=-1.37 BETA=1.1m LAMBDA=2.3m IS=34f)` (or PJF)
 //! X1 p g k 12AX7                a tube of the library: triodes take plate, grid, cathode; pentodes plate, screen,
 //!                               grid, cathode
 //! XT1 a b CORE LM=2.3 PHIS=0.05 a transformer core's saturation: across the winding whose inductance is LM, the
@@ -26,7 +28,7 @@
 //! Values take SPICE's suffixes (f p n u m k meg g t; `M` is milli, as in SPICE). Other dot lines (`.tran`,
 //! `.options`, `.end`, ...) are ignored, so that a whole deck parses.
 
-use super::devices::{PENTODES, Pentode, TRIODES};
+use super::devices::{Bjt, Jfet, PENTODES, Pentode, TRIODES};
 use crate::tube::Triode;
 
 /// A node: 0 is ground
@@ -80,6 +82,20 @@ pub enum Element {
         cathode: Node,
         saturation: f64,
         emission: f64,
+    },
+    Bjt {
+        name: String,
+        collector: Node,
+        base: Node,
+        emitter: Node,
+        transistor: Bjt,
+    },
+    Jfet {
+        name: String,
+        drain: Node,
+        gate: Node,
+        source: Node,
+        transistor: Jfet,
     },
     Triode {
         name: String,
@@ -175,6 +191,8 @@ pub fn value(text: &str) -> Option<f64> {
 
 struct Models {
     diodes: Vec<(String, f64, f64)>,
+    bjts: Vec<(String, Bjt)>,
+    jfets: Vec<(String, Jfet)>,
 }
 
 impl Netlist {
@@ -193,29 +211,45 @@ impl Netlist {
         }
 
         // Models first: an element may come before its model
-        let mut models = Models { diodes: Vec::new() };
+        let mut models = Models { diodes: Vec::new(), bjts: Vec::new(), jfets: Vec::new() };
         for (number, line) in &lines {
             let lower = line.to_ascii_lowercase();
             if let Some(rest) = lower.strip_prefix(".model") {
                 let rest = rest.replace(['(', ')', ','], " ");
                 let mut words = rest.split_whitespace();
                 let name = words.next().unwrap_or_default().to_string();
-                let kind = words.next().unwrap_or_default();
-                if kind != "d" {
-                    continue;
-                }
-                let mut saturation = 1e-14;
-                let mut emission = 1.0;
+                let kind = words.next().unwrap_or_default().to_string();
+                let mut parameters: Vec<(String, f64)> = Vec::new();
                 for word in words {
                     let Some((key, v)) = word.split_once('=') else { continue };
                     let v = value(v).ok_or_else(|| ParseError { line: *number, message: format!("bad value {v}") })?;
-                    match key {
-                        "is" => saturation = v,
-                        "n" => emission = v,
-                        _ => {}
-                    }
+                    parameters.push((key.to_string(), v));
                 }
-                models.diodes.push((name, saturation, emission));
+                let get = |key: &str, default: f64| parameters.iter().find(|(k, _)| k == key).map_or(default, |p| p.1);
+                match kind.as_str() {
+                    "d" => models.diodes.push((name, get("is", 1e-14), get("n", 1.0))),
+                    "npn" | "pnp" => models.bjts.push((
+                        name,
+                        Bjt {
+                            saturation: get("is", 1e-16),
+                            forward_beta: get("bf", 100.0),
+                            reverse_beta: get("br", 1.0),
+                            early: get("vaf", f64::INFINITY),
+                            pnp: kind == "pnp",
+                        },
+                    )),
+                    "njf" | "pjf" => models.jfets.push((
+                        name,
+                        Jfet {
+                            beta: get("beta", 1e-4),
+                            threshold: get("vto", -2.0),
+                            lambda: get("lambda", 0.0),
+                            saturation: get("is", 1e-14),
+                            p_channel: kind == "pjf",
+                        },
+                    )),
+                    _ => {}
+                }
             }
         }
 
@@ -300,6 +334,40 @@ impl Netlist {
                         .ok_or_else(|| error(format!("no diode model {model}")))?;
                     let (anode, cathode) = (netlist.node(words[1]), netlist.node(words[2]));
                     netlist.elements.push(Element::Diode { name, anode, cathode, saturation, emission });
+                }
+                b'q' => {
+                    need(5)?;
+                    let model = words[4].to_ascii_lowercase();
+                    let &(_, transistor) = models
+                        .bjts
+                        .iter()
+                        .find(|(n, _)| *n == model)
+                        .ok_or_else(|| error(format!("no NPN or PNP model {model}")))?;
+                    let nodes = [1, 2, 3].map(|i| netlist.node(words[i]));
+                    netlist.elements.push(Element::Bjt {
+                        name,
+                        collector: nodes[0],
+                        base: nodes[1],
+                        emitter: nodes[2],
+                        transistor,
+                    });
+                }
+                b'j' => {
+                    need(5)?;
+                    let model = words[4].to_ascii_lowercase();
+                    let &(_, transistor) = models
+                        .jfets
+                        .iter()
+                        .find(|(n, _)| *n == model)
+                        .ok_or_else(|| error(format!("no NJF or PJF model {model}")))?;
+                    let nodes = [1, 2, 3].map(|i| netlist.node(words[i]));
+                    netlist.elements.push(Element::Jfet {
+                        name,
+                        drain: nodes[0],
+                        gate: nodes[1],
+                        source: nodes[2],
+                        transistor,
+                    });
                 }
                 b'x' => {
                     // The model is the last word that is not a parameter
@@ -392,6 +460,8 @@ impl Netlist {
                 | Element::Source { name, .. }
                 | Element::Transconductance { name, .. }
                 | Element::Diode { name, .. }
+                | Element::Bjt { name, .. }
+                | Element::Jfet { name, .. }
                 | Element::Triode { name, .. }
                 | Element::Pentode { name, .. }
                 | Element::Core { name, .. } => *name = rename(name),
@@ -446,6 +516,16 @@ impl Netlist {
                 }
                 Element::Triode { plate, grid, cathode, .. } => {
                     for x in [plate, grid, cathode] {
+                        *x = map[*x];
+                    }
+                }
+                Element::Bjt { collector, base, emitter, .. } => {
+                    for x in [collector, base, emitter] {
+                        *x = map[*x];
+                    }
+                }
+                Element::Jfet { drain, gate, source, .. } => {
+                    for x in [drain, gate, source] {
                         *x = map[*x];
                     }
                 }
@@ -530,6 +610,17 @@ impl Netlist {
                     tube.kg2 /= perveance;
                     tube.mu *= draw(&name, 6, 0.02, 0.05, 0.05);
                     Element::Pentode { name, plate, screen, grid, cathode, tube }
+                }
+                Element::Bjt { name, collector, base, emitter, mut transistor } if !exact(&name) => {
+                    // (a type's current gains spread widely)
+                    transistor.forward_beta *= draw(&name, 7, 0.12, 0.3, 0.3);
+                    transistor.saturation *= draw(&name, 8, 0.1, 0.25, 0.25);
+                    Element::Bjt { name, collector, base, emitter, transistor }
+                }
+                Element::Jfet { name, drain, gate, source, mut transistor } if !exact(&name) => {
+                    transistor.threshold *= draw(&name, 9, 0.06, 0.15, 0.15);
+                    transistor.beta *= draw(&name, 10, 0.08, 0.2, 0.2);
+                    Element::Jfet { name, drain, gate, source, transistor }
                 }
                 other => other,
             })
