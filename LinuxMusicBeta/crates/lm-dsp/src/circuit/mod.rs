@@ -27,6 +27,8 @@ use crate::tube::Triode;
 const GMIN: f64 = 1e-12;
 /// S: an inductor at DC
 const SHORT: f64 = 1e3;
+/// kT/q at 27 °C, SPICE's nominal temperature (V)
+const THERMAL_VOLTAGE: f64 = 0.025_864_6;
 /// Newton's method's limits
 const MAX_ITERATIONS: usize = 60;
 /// Of the ports' last step, relative: the currents follow it to first order, so they are within its square (at the
@@ -46,6 +48,10 @@ enum Kind {
         inductance: f64,
         saturation: f64,
     },
+    /// Ports Vbe, Vbc; currents base to emitter, base to collector, collector to emitter
+    Bjt(devices::Bjt),
+    /// Ports Vgs, Vgd; currents gate to source, gate to drain, drain to source
+    Jfet(devices::Jfet),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -56,14 +62,40 @@ struct Device {
     out: usize,
     /// The largest step of a port voltage in one iteration (V)
     step: f64,
+    /// Its ports are p-n junctions, forward when positive (1) or negative (-1); 0 if not: a step that goes
+    /// further into conduction is limited to `step`, as SPICE limits a junction's (its exponential would
+    /// overshoot), the others are not
+    junction: f64,
 }
 
 impl Device {
     fn ports(&self) -> usize {
         match self.kind {
-            Kind::Triode(_) => 2,
+            Kind::Triode(_) | Kind::Bjt(_) | Kind::Jfet(_) => 2,
             Kind::Pentode(_) => 3,
             _ => 1,
+        }
+    }
+
+    fn outs(&self) -> usize {
+        match self.kind {
+            Kind::Triode(_) => 2,
+            Kind::Pentode(_) | Kind::Bjt(_) | Kind::Jfet(_) => 3,
+            _ => 1,
+        }
+    }
+
+    /// A port's step, limited
+    fn limit(&self, step: f64, voltage: f64) -> f64 {
+        if self.junction != 0.0 {
+            // Into conduction past 0.5 V: at most `step`; any other way, free
+            let forward = self.junction * step;
+            if forward > self.step && self.junction * (voltage + step) > 0.5 {
+                return self.junction * self.step;
+            }
+            step
+        } else {
+            step.clamp(-self.step, self.step)
         }
     }
 }
@@ -91,9 +123,12 @@ struct Linearized {
     /// The ports and the devices' slopes at the operating point
     ports: Vec<f64>,
     jacobian: Vec<f64>,
+    /// The linearized devices' ports and outputs, the variables' ports and outputs (one each)
     lin: Vec<usize>,
+    lin_outs: Vec<usize>,
     var: Vec<usize>,
-    /// J_L, by the linearized ports' order (output i by port j); the variables' conductances' indices
+    var_outs: Vec<usize>,
+    /// J_L, by the linearized outputs' and ports' orders (output i by port j); the variables' conductances' indices
     jl: Vec<f64>,
     conductance: Vec<usize>,
     /// (I - K_LL J_L)^-1, K_VL J_L M_L, K_VV + K_VL J_L M_L K_LV
@@ -414,7 +449,24 @@ impl Circuit {
         };
 
         let device = |c: &mut Circuit, kind: Kind, ports: &[(Node, Node)], outs: &[(Node, Node)], step: f64| {
-            c.devices.push(Device { kind, port: c.port_nodes.len(), out: c.out_nodes.len(), step });
+            let junction = match kind {
+                Kind::Bjt(t) => {
+                    if t.pnp {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                }
+                Kind::Jfet(t) => {
+                    if t.p_channel {
+                        -1.0
+                    } else {
+                        1.0
+                    }
+                }
+                _ => 0.0,
+            };
+            c.devices.push(Device { kind, port: c.port_nodes.len(), out: c.out_nodes.len(), step, junction });
             c.port_nodes.extend_from_slice(ports);
             c.out_nodes.extend_from_slice(outs);
         };
@@ -442,8 +494,7 @@ impl Circuit {
                     c.transconductances.push((*a, *b, *cc, *d, *gm))
                 }
                 Element::Diode { anode, cathode, saturation, emission, .. } => {
-                    // kT/q at 27 °C, SPICE's nominal temperature
-                    let vt = 0.025_864_6 * emission;
+                    let vt = THERMAL_VOLTAGE * emission;
                     device(&mut c, Kind::Diode(*saturation, vt), &[(*anode, *cathode)], &[(*anode, *cathode)], 0.1);
                 }
                 Element::Triode { plate, grid, cathode, tube, .. } => {
@@ -469,6 +520,24 @@ impl Circuit {
                     c.capacitors.push((*grid, *cathode, tube.grid_to_cathode));
                     c.capacitors.push((*plate, *cathode, tube.plate_to_cathode));
                     c.capacitors.push((*grid, *plate, tube.grid_to_plate));
+                }
+                Element::Bjt { collector, base, emitter, transistor, .. } => {
+                    device(
+                        &mut c,
+                        Kind::Bjt(*transistor),
+                        &[(*base, *emitter), (*base, *collector)],
+                        &[(*base, *emitter), (*base, *collector), (*collector, *emitter)],
+                        0.1,
+                    );
+                }
+                Element::Jfet { drain, gate, source, transistor, .. } => {
+                    device(
+                        &mut c,
+                        Kind::Jfet(*transistor),
+                        &[(*gate, *source), (*gate, *drain)],
+                        &[(*gate, *source), (*gate, *drain), (*drain, *source)],
+                        0.1,
+                    );
                 }
                 Element::Core { a, b, inductance, saturation, .. } => {
                     device(
@@ -889,6 +958,20 @@ impl Circuit {
                     i[0] = saturation * (e - 1.0);
                     j[0] = saturation * e / vt;
                 }
+                Kind::Bjt(t) => {
+                    let (currents, slopes) = devices::bjt_currents(&t, p[0], p[1], THERMAL_VOLTAGE);
+                    i[..3].copy_from_slice(&currents);
+                    for r in 0..3 {
+                        j[r * 3..r * 3 + 3].copy_from_slice(&[slopes[r][0], slopes[r][1], 0.0]);
+                    }
+                }
+                Kind::Jfet(t) => {
+                    let (currents, slopes) = devices::jfet_currents(&t, p[0], p[1], THERMAL_VOLTAGE);
+                    i[..3].copy_from_slice(&currents);
+                    for r in 0..3 {
+                        j[r * 3..r * 3 + 3].copy_from_slice(&[slopes[r][0], slopes[r][1], 0.0]);
+                    }
+                }
                 Kind::Variable(v) => {
                     let g = self.conductances[v];
                     i[0] = g * p[0];
@@ -951,7 +1034,7 @@ impl Circuit {
                 }
                 for device in &self.devices {
                     let ports = device.ports();
-                    for o in 0..ports {
+                    for o in 0..device.outs() {
                         let out = device.out + o;
                         let column = &self.k_columns[out * mv..out * mv + mv];
                         for c in 0..ports {
@@ -975,7 +1058,8 @@ impl Circuit {
             for device in &self.devices {
                 for c in 0..device.ports() {
                     let port = device.port + c;
-                    let step = self.residual[port].clamp(-device.step, device.step);
+                    let step = device.limit(self.residual[port], self.ports[port]);
+                    self.residual[port] = step;
                     largest = largest.max(step.abs() / (1.0 + self.ports[port].abs()));
                     self.ports[port] += step;
                 }
@@ -989,11 +1073,10 @@ impl Circuit {
                 // the step squared: Newton's method converges quadratically
                 for device in &self.devices {
                     let ports = device.ports();
-                    for o in 0..ports {
+                    for o in 0..device.outs() {
                         let mut di = 0.0;
                         for c in 0..ports {
-                            di += self.device_jacobian[(device.out + o) * 3 + c]
-                                * self.residual[device.port + c].clamp(-device.step, device.step);
+                            di += self.device_jacobian[(device.out + o) * 3 + c] * self.residual[device.port + c];
                         }
                         self.z[tail + device.out + o] += di;
                     }
@@ -1067,19 +1150,24 @@ impl Circuit {
         }
     }
 
-    /// Replaces every nonlinear part (tubes, diodes, cores) by its slopes at the operating point, for good: a linear
-    /// circuit, but for the variable resistors, solved without Newton's method (the analog units' economy mode).
-    /// Allocates: call when preparing
+    /// Replaces every nonlinear part (tubes, transistors, diodes, cores) by its slopes at the operating point, for
+    /// good: a linear circuit, but for the variable resistors, solved without Newton's method (the analog units'
+    /// economy mode). Allocates: call when preparing
     pub fn linearize(&mut self) {
         let mut l =
             Linearized { ports: self.ports.clone(), jacobian: self.device_jacobian.clone(), ..Default::default() };
         for device in &self.devices {
-            let target = if matches!(device.kind, Kind::Variable(_)) { &mut l.var } else { &mut l.lin };
-            target.extend(device.port..device.port + device.ports());
+            if matches!(device.kind, Kind::Variable(_)) {
+                l.var.push(device.port);
+                l.var_outs.push(device.out);
+            } else {
+                l.lin.extend(device.port..device.port + device.ports());
+                l.lin_outs.extend(device.out..device.out + device.outs());
+            }
         }
-        let (nl, nv) = (l.lin.len(), l.var.len());
-        l.jl = vec![0.0; nl * nl];
-        for (i, &o) in l.lin.iter().enumerate() {
+        let (nl, no, nv) = (l.lin.len(), l.lin_outs.len(), l.var.len());
+        l.jl = vec![0.0; no * nl];
+        for (i, &o) in l.lin_outs.iter().enumerate() {
             for (j, &c) in l.lin.iter().enumerate() {
                 l.jl[i * nl + j] = self.slope(&l, o, c);
             }
@@ -1105,7 +1193,7 @@ impl Circuit {
     fn slope(&self, l: &Linearized, o: usize, c: usize) -> f64 {
         self.devices
             .iter()
-            .find(|d| (d.out..d.out + d.ports()).contains(&o))
+            .find(|d| (d.out..d.out + d.outs()).contains(&o))
             .filter(|d| (d.port..d.port + d.ports()).contains(&c))
             .map_or(0.0, |d| l.jacobian[o * 3 + (c - d.port)])
     }
@@ -1115,17 +1203,16 @@ impl Circuit {
         let Some(mut l) = self.linearized.take() else { return };
         let columns = self.columns;
         let tail = self.states + self.inputs + 1;
-        // (Each device's outputs line up with its ports: output o of port o)
         let k = |row: usize, out: usize| self.port_matrix[row * columns + tail + out];
         let (nl, nv) = (l.lin.len(), l.var.len());
+        // K_LL J_L and K_VL J_L, by the linearized outputs
+        let kj = |row: usize, j: usize, l: &Linearized| -> f64 {
+            l.lin_outs.iter().enumerate().map(|(q, &o)| k(row, o) * l.jl[q * nl + j]).sum()
+        };
         // A = I - K_LL J_L
         for (i, &pi) in l.lin.iter().enumerate() {
             for j in 0..nl {
-                let mut v = if i == j { 1.0 } else { 0.0 };
-                for (q, &o) in l.lin.iter().enumerate() {
-                    v -= k(pi, o) * l.jl[q * nl + j];
-                }
-                l.a[i * nl + j] = v;
+                l.a[i * nl + j] = if i == j { 1.0 } else { 0.0 } - kj(pi, j, &l);
             }
         }
         let (mut a, mut m, mut pivots) =
@@ -1134,22 +1221,17 @@ impl Circuit {
         (l.a, l.m, l.pivots) = (a, m, pivots);
         // W = K_VL J_L M
         for (i, &pi) in l.var.iter().enumerate() {
+            let row: Vec<f64> = (0..nl).map(|q| kj(pi, q, &l)).collect();
             for j in 0..nl {
-                let mut v = 0.0;
-                for q in 0..nl {
-                    // (K_VL J_L)[i][q]
-                    let kj: f64 = l.lin.iter().enumerate().map(|(r, &o)| k(pi, o) * l.jl[r * nl + q]).sum();
-                    v += kj * l.m[q * nl + j];
-                }
-                l.w[i * nl + j] = v;
+                l.w[i * nl + j] = (0..nl).map(|q| row[q] * l.m[q * nl + j]).sum();
             }
         }
         // R = K_VV + W K_LV
         for (i, &pi) in l.var.iter().enumerate() {
-            for (j, &pj) in l.var.iter().enumerate() {
-                let mut v = k(pi, pj);
+            for (j, &oj) in l.var_outs.iter().enumerate() {
+                let mut v = k(pi, oj);
                 for (q, &pq) in l.lin.iter().enumerate() {
-                    v += l.w[i * nl + q] * k(pq, pj);
+                    v += l.w[i * nl + q] * k(pq, oj);
                 }
                 l.r[i * nv + j] = v;
             }
@@ -1173,9 +1255,9 @@ impl Circuit {
             for (j, &pj) in l.lin.iter().enumerate() {
                 q += l.w[i * nl + j] * l.b[pj];
             }
-            for (j, &pj) in l.var.iter().enumerate() {
+            for (j, (&pj, &oj)) in l.var.iter().zip(&l.var_outs).enumerate() {
                 let gj = self.conductances[l.conductance[j]];
-                q += l.r[i * nv + j] * (gj * l.ports[pj] - self.current_reference[pj]);
+                q += l.r[i * nv + j] * (gj * l.ports[pj] - self.current_reference[oj]);
                 l.system[i * nv + j] = if i == j { 1.0 } else { 0.0 } - l.r[i * nv + j] * gj;
             }
             l.rhs[i] = q;
@@ -1183,16 +1265,16 @@ impl Circuit {
         if nv > 0 {
             solve(&mut l.system, &mut l.rhs[..nv], nv);
         }
-        for (i, &pi) in l.var.iter().enumerate() {
+        for (i, (&pi, &oi)) in l.var.iter().zip(&l.var_outs).enumerate() {
             let gi = self.conductances[l.conductance[i]];
             self.ports[pi] = l.ports[pi] + l.rhs[i];
-            self.z[tail + pi] = gi * self.ports[pi] - self.current_reference[pi];
+            self.z[tail + oi] = gi * self.ports[pi] - self.current_reference[oi];
         }
         // The linearized ports: dp_L = M (b_L + K_LV di_V), and their currents di_L = J_L dp_L
         for (i, &pi) in l.lin.iter().enumerate() {
             let mut v = l.b[pi];
-            for &pv in &l.var {
-                v += self.port_matrix[pi * columns + tail + pv] * self.z[tail + pv];
+            for &ov in &l.var_outs {
+                v += self.port_matrix[pi * columns + tail + ov] * self.z[tail + ov];
             }
             l.rhs[i] = v;
         }
@@ -1200,7 +1282,7 @@ impl Circuit {
             let dp: f64 = (0..nl).map(|j| l.m[i * nl + j] * l.rhs[j]).sum();
             self.ports[pi] = l.ports[pi] + dp;
         }
-        for (i, &o) in l.lin.iter().enumerate() {
+        for (i, &o) in l.lin_outs.iter().enumerate() {
             let mut di = 0.0;
             for (j, &c) in l.lin.iter().enumerate() {
                 di += l.jl[i * nl + j] * (self.ports[c] - l.ports[c]);

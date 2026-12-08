@@ -1,0 +1,16 @@
+* A common emitter stage, as the 1176's preamplifier's (2N3391A)
+VIN in 0 0
+C1 in b 1u
+R1 vcc b 100k
+R2 b 0 22k
+Q1 c b e N3391
+Rc vcc c 4.7k
+Re e 0 1k
+Ce e 0 47u
+Cbc b c 4p
+Cbe b e 10p
+Vcc vcc 0 DC 30
+Co c out 1u
+Rl out 0 100k
+.model N3391 NPN(IS=1e-14 BF=400 BR=4 VAF=100)
+*@ output out out

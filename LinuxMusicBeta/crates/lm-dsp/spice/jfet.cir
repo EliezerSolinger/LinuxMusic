@@ -1,0 +1,8 @@
+* A junction FET as a voltage-variable resistor, as the 1176's gain reduction (its drain swinging both ways)
+VIN in 0 0
+R5 in d 27k
+J1 d g 0 FET
+Vg g 0 DC -0.9
+Rl d 0 1meg
+.model FET NJF(VTO=-1.372 BETA=1.125m LAMBDA=2.3m IS=33.57f)
+*@ output out d

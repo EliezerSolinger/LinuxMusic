@@ -354,3 +354,92 @@ mod bench {
         }
     }
 }
+
+/// A bipolar transistor, SPICE's Gummel-Poon model with what an audio circuit's transistor needs of it (its
+/// saturation current, forward and reverse beta, forward Early voltage; ngspice's defaults for the rest: no series
+/// resistances, no high injection, no junction capacitances, which the netlists give as capacitors): the base-emitter
+/// and base-collector diodes, IS / BF (e^(Vbe/Vt) - 1) and IS / BR (e^(Vbc/Vt) - 1), and the transport current
+/// IS (e^(Vbe/Vt) - e^(Vbc/Vt)) (1 - Vbc / VAF). A PNP is the same with every voltage and current reversed
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bjt {
+    pub saturation: f64,
+    pub forward_beta: f64,
+    pub reverse_beta: f64,
+    /// V; infinite: no Early effect
+    pub early: f64,
+    pub pnp: bool,
+}
+
+/// The currents of a [`Bjt`] (base to emitter, base to collector, collector to emitter) and their slopes by Vbe and
+/// Vbc
+pub(super) fn bjt_currents(t: &Bjt, vbe: f64, vbc: f64, vt: f64) -> ([f64; 3], [[f64; 2]; 3]) {
+    let s = if t.pnp { -1.0 } else { 1.0 };
+    let (v1, v2) = (s * vbe, s * vbc);
+    let e1 = exp((v1 / vt).min(80.0));
+    let e2 = exp((v2 / vt).min(80.0));
+    let (d1, d2) = (e1 / vt, e2 / vt);
+    let ibe = t.saturation / t.forward_beta * (e1 - 1.0);
+    let ibc = t.saturation / t.reverse_beta * (e2 - 1.0);
+    let early = if t.early.is_finite() { 1.0 - v2 / t.early } else { 1.0 };
+    let transport = t.saturation * (e1 - e2);
+    let ict = transport * early;
+    let dict_dv1 = t.saturation * d1 * early;
+    let dict_dv2 = -t.saturation * d2 * early - if t.early.is_finite() { transport / t.early } else { 0.0 };
+    // (reversed voltages and currents: the slopes keep their signs)
+    (
+        [s * ibe, s * ibc, s * ict],
+        [[t.saturation / t.forward_beta * d1, 0.0], [0.0, t.saturation / t.reverse_beta * d2], [dict_dv1, dict_dv2]],
+    )
+}
+
+/// A junction field effect transistor, SPICE's Shichman-Hodges model (ngspice's level 1 with its default B of 1):
+/// the channel, symmetric (its drain and source trade places when Vds goes negative, as a voltage-controlled resistor
+/// needs), beta (Vgs - VTO) (2 Vds... ) in the linear region and beta (Vgs - VTO)^2 in saturation, both times
+/// (1 + lambda Vds); and the gate's two diodes, IS (e^(V/Vt) - 1). A P channel is the same reversed
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Jfet {
+    pub beta: f64,
+    pub threshold: f64,
+    pub lambda: f64,
+    pub saturation: f64,
+    pub p_channel: bool,
+}
+
+/// The channel's current (from drain to source) for Vgs and Vds (normal mode, Vds >= 0), and its slopes by them
+fn channel(t: &Jfet, vgs: f64, vds: f64) -> (f64, f64, f64) {
+    let over = vgs - t.threshold;
+    if over <= 0.0 {
+        return (0.0, 0.0, 0.0);
+    }
+    let lam = 1.0 + t.lambda * vds;
+    if vds < over {
+        let core = t.beta * vds * (2.0 * over - vds);
+        (core * lam, 2.0 * t.beta * vds * lam, t.beta * (2.0 * over - 2.0 * vds) * lam + core * t.lambda)
+    } else {
+        let core = t.beta * over * over;
+        (core * lam, 2.0 * t.beta * over * lam, core * t.lambda)
+    }
+}
+
+/// The currents of a [`Jfet`] (gate to source, gate to drain, drain to source) and their slopes by Vgs and Vgd
+pub(super) fn jfet_currents(t: &Jfet, vgs: f64, vgd: f64, vt: f64) -> ([f64; 3], [[f64; 2]; 3]) {
+    let s = if t.p_channel { -1.0 } else { 1.0 };
+    let (vgs, vgd) = (s * vgs, s * vgd);
+    let egs = exp((vgs / vt).min(80.0));
+    let egd = exp((vgd / vt).min(80.0));
+    let vds = vgs - vgd;
+    // Normal mode: by Vgs and Vds; inverse: the drain is the source, Id = -channel(Vgd, -Vds)
+    let (id, by_gs, by_gd) = if vds >= 0.0 {
+        let (i, g, d) = channel(t, vgs, vds);
+        // Vds = Vgs - Vgd
+        (i, g + d, -d)
+    } else {
+        let (i, g, d) = channel(t, vgd, -vds);
+        // -channel(Vgd, Vgd - Vgs): by Vgs, d; by Vgd, -(g + d)
+        (-i, d, -(g + d))
+    };
+    (
+        [s * t.saturation * (egs - 1.0), s * t.saturation * (egd - 1.0), s * id],
+        [[t.saturation * egs / vt, 0.0], [0.0, t.saturation * egd / vt], [by_gs, by_gd]],
+    )
+}
