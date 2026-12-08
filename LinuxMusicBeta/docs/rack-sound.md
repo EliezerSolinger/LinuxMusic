@@ -66,6 +66,19 @@ Audite o algoritmo do seu efeito e conserte o que for defeito real, com o algori
 O conserto mora no **seu arquivo de plugin**: você pode deixar de usar o núcleo de `lm-dsp` e escrever ali o
 algoritmo melhor (como o `delay.rs` fez). Não edite `lm-dsp`; se o defeito é do núcleo, descreva-o no relatório.
 
+Notas de quem já fez:
+
+- Cada `character::Stage` atrasa o sinal em cerca de 3,5 amostras (a sobreamostragem). Num laço curto ou num atraso
+  de milissegundos, desconte isso do atraso; onde a latência pesa e o sinal fica longe do corte, use a curva direto
+  (`Colour::shape`) sem sobreamostrar.
+- Dentro de um compander, o expansor dobra em dB qualquer perda que houver entre as duas metades: um filtro ali
+  precisa de corte mais alto do que a resposta que você quer.
+- `Converter::with_hold` tem relógio fixo na construção; para um relógio que segue um knob, escreva o amostrador no
+  seu arquivo (veja `bitcrush.rs`).
+- `measure::render` não manda eventos de parâmetro: para testar uma mudança no meio do som, use `Bench` e `Timed`
+  no seu arquivo de testes (veja `tests/flanger.rs`).
+- Não rode formatador no crate inteiro: só nos seus arquivos.
+
 ## 5. Regras de tempo real (os testes de contrato cobram)
 
 - Nada de alocação, trava ou espera em `process`: tudo que for preciso, para qualquer valor de qualquer parâmetro, é
@@ -116,6 +129,8 @@ aparelhos reais daquele tipo são construídos e por que soam como soam, e traga
 | Plugin | Arquivo | O aparelho soa como |
 |---|---|---|
 | `bassbooster` (modelo) | `bass_booster.rs` | Caixa valvulada de broadcast: transformador, triodo na saída, chiado e zumbido |
+| `deesser` (feito) | `deesser.rs` | De-esser de estúdio dos anos 80: filtro dinâmico na faixa de cima, amp op limpo |
+| `flanger`, `bitcrush` (feitos) | | Veja os cabeçalhos dos arquivos |
 | `delay` (modelo) | `delay.rs` | Delay digital de 16 bits: conversores no laço, relógio que desliza |
 | `amplifier` | `amplifier.rs` | Amplificador de linha militar anos 60: transformadores na entrada e na saída, válvula, banda de comunicação larga mas não hi-fi |
 | `bitcrush` | `bitcrush.rs` | Sampler de 12 bits dos anos 80: amostragem com retenção audível, filtros de reconstrução imperfeitos |

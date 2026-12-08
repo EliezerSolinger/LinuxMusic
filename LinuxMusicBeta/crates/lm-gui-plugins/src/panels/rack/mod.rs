@@ -13,6 +13,7 @@ pub mod bassbooster;
 pub mod bitcrush;
 pub mod compressor;
 pub mod crossovereq;
+pub mod deesser;
 pub mod delay;
 pub mod dispersion;
 pub mod dualfilter;
@@ -42,6 +43,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (bitcrush::ID, || &bitcrush::FACE),
     (compressor::ID, || &compressor::FACE),
     (crossovereq::ID, || &crossovereq::FACE),
+    (deesser::ID, || &deesser::FACE),
     (delay::ID, || &delay::FACE),
     (dispersion::ID, || &dispersion::FACE),
     (dualfilter::ID, || &dualfilter::FACE),

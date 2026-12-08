@@ -78,6 +78,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("chords", "Chords"),
     ("compressor", "Compressor"),
     ("crossovereq", "Crossover EQ"),
+    ("deesser", "De-esser"),
     ("delay", "Delay"),
     ("dispersion", "Dispersion"),
     ("dualfilter", "Dual Filter"),

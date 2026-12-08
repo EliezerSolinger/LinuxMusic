@@ -14,6 +14,7 @@ pub mod bass_booster;
 pub mod bitcrush;
 pub mod compressor;
 pub mod crossover_eq;
+pub mod deesser;
 pub mod delay;
 pub mod dispersion;
 pub mod dual_filter;
@@ -42,6 +43,7 @@ pub static ALL: &[&Descriptor] = &[
     &bitcrush::DESCRIPTOR,
     &compressor::DESCRIPTOR,
     &crossover_eq::DESCRIPTOR,
+    &deesser::DESCRIPTOR,
     &delay::DESCRIPTOR,
     &dispersion::DESCRIPTOR,
     &dual_filter::DESCRIPTOR,

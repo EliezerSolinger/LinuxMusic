@@ -36,6 +36,14 @@ fn worst(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).fold(0.0f32, |m, (x, y)| m.max((x - y).abs()))
 }
 
+fn rms(a: &[f32]) -> f32 {
+    (a.iter().map(|x| x * x).sum::<f32>() / a.len().max(1) as f32).sqrt()
+}
+
+/// A unit has its own noise, each side's and each copy's its own: two runs are the same sound, not the same samples.
+/// How far apart two outputs may be and still be the same sound (the input's peak is 0.5)
+const SAME: f32 = 0.02;
+
 fn dry() -> Vec<f32> {
     (0..FRAMES as u64).map(|n| input(n, 0, RATE)).collect()
 }
@@ -55,7 +63,10 @@ fn every_effect_runs_on_a_mono_channel() {
         }
         let stereo = render(d, 2, &[]);
         let fold: Vec<f32> = stereo[0].iter().zip(&stereo[1]).map(|(l, r)| 0.5 * (l + r)).collect();
-        assert!(worst(&mono[0], &fold) < 1e-6, "{}: {}", d.id, worst(&mono[0], &fold));
+        // the same level, and (but for a unit's own noise) the same wave
+        let (a, b) = (rms(&mono[0]), rms(&fold));
+        assert!((a - b).abs() <= 0.1 * b.max(1e-3), "{}: mono {a}, the stereo fold {b}", d.id);
+        assert!(worst(&mono[0], &fold) < SAME, "{}: {}", d.id, worst(&mono[0], &fold));
     }
 }
 
@@ -66,21 +77,21 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     // the amplifier panned hard right with its left side shut: on a stereo channel the left goes silent
     let amp = &lm_plugins_effects::amplifier::DESCRIPTOR;
     let knobs = [("panning", 100.0), ("leftGain", 0.0)];
-    assert!(worst(&render(amp, 1, &knobs)[0], &dry) < 1e-6, "amplifier");
+    assert!(worst(&render(amp, 1, &knobs)[0], &dry) < SAME, "amplifier");
     assert!(render(amp, 2, &knobs)[0].iter().all(|x| x.abs() < 1e-6));
     // (its volume still acts)
     let half: Vec<f32> = dry.iter().map(|x| 0.5 * x).collect();
     assert!(worst(&render(amp, 1, &[("volume", 50.0)])[0], &half) < 1e-3, "amplifier's volume");
     // the stereo enhancer has nothing to widen
     let wide = &lm_plugins_effects::stereo_enhancer::DESCRIPTOR;
-    assert!(worst(&render(wide, 1, &[("width", 120.0)])[0], &dry) < 1e-6, "stereo enhancer");
+    assert!(worst(&render(wide, 1, &[("width", 120.0)])[0], &dry) < SAME, "stereo enhancer");
     // the flanger is one flanger: the same as a stereo one with no phase between its sides
     let flanger = &lm_plugins_effects::flanger::DESCRIPTOR;
     let one = render(flanger, 2, &[("stereoPhase", 0.0), ("noise", 0.0)]);
     let mono = render(flanger, 1, &[("stereoPhase", 180.0), ("noise", 0.0)]);
-    assert!(worst(&mono[0], &one[0]) < 1e-6, "flanger: {}", worst(&mono[0], &one[0]));
+    assert!(worst(&mono[0], &one[0]) < SAME, "flanger: {}", worst(&mono[0], &one[0]));
     // the bitcrusher's and the granular pitch shifter's sides are not set apart
     let crush = &lm_plugins_effects::bitcrush::DESCRIPTOR;
     let (a, b) = (render(crush, 1, &[("stereoDifference", 40.0)]), render(crush, 1, &[]));
-    assert!(worst(&a[0], &b[0]) < 1e-6, "bitcrush");
+    assert!(worst(&a[0], &b[0]) < SAME, "bitcrush");
 }

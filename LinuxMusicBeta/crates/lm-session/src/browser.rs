@@ -183,7 +183,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
         }
     } else {
         match id {
-            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" => ("dynamics", "Dynamics"),
+            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" | "deesser" => ("dynamics", "Dynamics"),
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
             "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" => {
@@ -224,6 +224,7 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("chords", "Turns each note into a chord"),
         ("click", "The metronome click"),
         ("compressor", "Evens out the loud and quiet parts"),
+        ("deesser", "Takes the harsh s sounds of a voice down"),
         ("crossovereq", "Splits the sound in bands with their own gain"),
         ("delay", "Echoes with feedback"),
         ("dispersion", "Smears the phase of the sound"),

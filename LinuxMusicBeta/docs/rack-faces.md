@@ -155,6 +155,7 @@ criatividade é livre.
 | `delay` (modelo) | 1U | Digital anos 80: preto anodizado, display fluorescente, encoders, barras de LED |
 | `compressor` (modelo) | 2U, rápido | Estúdio anos 70: martelado azul-cinza, VU, botões que acendem |
 | `stereoenhancer` (modelo) | 1U meia | Utilitário: esmalte vinho, um knob de alumínio |
+| `deesser` | 1U | Dinâmica de estúdio anos 80: marrom anodizado, serigrafia dourada, LEDs vermelhos de redução, botões que acendem ("SIBILEX S-3") |
 | `amplifier` | 1U meia | Amplificador de linha militar anos 60: cinza enrugado, knobs dial, plaqueta gravada |
 | `bitcrush` | 1U | Sampler/lo-fi anos 80: bege de computador, dígitos LED vermelhos, botões que acendem |
 | `crossovereq` | 1U | Crossover de PA anos 80: preto, knobs com capa colorida por banda, LEDs por banda |

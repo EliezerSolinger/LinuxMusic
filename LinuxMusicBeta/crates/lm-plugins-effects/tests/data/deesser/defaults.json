@@ -1,0 +1,15 @@
+{
+  "plugin:deesser": {
+    "defaults": {
+      "params": {
+        "depth": 50.0,
+        "listen": 0.0,
+        "sense": 50.0,
+        "soft": 0.0,
+        "stereo": 1.0,
+        "tune": 6000.0
+      }
+    },
+    "version": 1
+  }
+}
