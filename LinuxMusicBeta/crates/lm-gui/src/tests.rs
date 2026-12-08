@@ -2238,7 +2238,8 @@ fn effect_sidechain_source(cx: &mut TestAppContext) {
     let at = ch.inserts.iter().position(|x| &*x.plugin == "compressor").unwrap();
     let ins = ch.inserts[at].id;
     open_screen(&ws, cx, Screen::Effect, Some(ch.id));
-    let p = center(cx, &format!("ef-card-{at}"));
+    // (the compressor is in the rack as its face, a unit: the menu opens on it)
+    let p = center(cx, &format!("ef-unit-{at}"));
     button_at(cx, p, MouseButton::Right, 1);
     // move up, move down, replace with, load preset, save preset, then the sidechain source (the compressor has it)
     click(cx, "popup-item-5");
