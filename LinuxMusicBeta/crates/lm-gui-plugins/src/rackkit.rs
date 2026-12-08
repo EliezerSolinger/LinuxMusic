@@ -1046,8 +1046,13 @@ pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32)
             Kind::Knob(k) => {
                 let (w, h) = k.style.size();
                 let mut c = Canvas::new(w, h, scale);
-                let (v, lo, hi) = params(k.param);
-                let t = if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.5 };
+                // (a selector of a choice field is no parameter: drawn at its first position)
+                let t = if k.choices.is_some() || k.int_field {
+                    0.0
+                } else {
+                    let (v, lo, hi) = params(k.param);
+                    if hi > lo { ((v - lo) / (hi - lo)).clamp(0.0, 1.0) } else { 0.5 }
+                };
                 let angle = (-135.0 + 270.0 * t).round() as i32;
                 crate::widgets::draw_knob(&mut c, &k.style, angle, -135, true);
                 out.composite(&c, control.x, control.y);

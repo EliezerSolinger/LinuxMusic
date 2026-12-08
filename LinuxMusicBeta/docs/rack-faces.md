@@ -90,6 +90,16 @@ Controles (em `controls`, posicionados pelo **centro**):
 - `kit::switch("param", x, y, SwitchKind::{Lever, Rocker, LitButton, Slide, LedButton}, cor, "Nome")` para
   parâmetro de dois estados (0/1, `Scale::Stepped`).
 
+Notas de quem já fez:
+
+- `(cx.param)("chave")` e `cx.unit("chave")` devolvem `f64`; o desenho usa `f32` (`as f32`).
+- `.choices(&[...])` é só para campo de escolha (não parâmetro); num parâmetro comum ele tira o controle do ar.
+- `kit::seg7`: cada dígito ocupa cerca de 0,74 × a altura; cinco dígitos de 26 px são 96 px de largura.
+- Em meia largura sobram uns 348 px úteis: marca + quatro knobs pequenos já é o limite.
+- Em 1U cabe uma linha de legenda sob o knob (uma segunda só com knob de 26 e muito cuidado).
+- Marcas já usadas (não repita): LOW END, DDL, WIDE, SOLARIS, KESTREL, NEXAR, HALDEN, VOSS, TAPLINE, AUREON,
+  TELEMARK, KORTEX.
+
 Mostradores (superfícies; canto superior esquerdo em x, y; a função recebe `cx.w`, `cx.h`):
 
 - `kit::readout("id", x, y, w, h, &["params", "lidos"], draw)`: redesenha quando um parâmetro lido muda; dentro,
