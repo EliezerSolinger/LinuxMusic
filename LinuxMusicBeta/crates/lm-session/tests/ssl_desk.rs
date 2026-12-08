@@ -144,8 +144,6 @@ fn the_channel_eq_acts_through_the_engine() {
     let dir = TempDir::new("eq");
     let mut s = session(&dir);
     let c = setup(&mut s, &dir, "analog");
-    // the EQ alone: without the VCAs' sound, which is not linear at the level this boost reaches
-    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
     let (l0, _) = render(&s, &dir, "plain.wav");
     set_path(&mut s, c, &["rack", "eq", "lmfFreq"], real(440.0));
     set_path(&mut s, c, &["rack", "eq", "lmfGain"], real(12.0));
@@ -179,30 +177,57 @@ fn the_vca_action_groups_channels() {
     assert!(s.run_action("mixer.vca.group", &bad).is_err());
 }
 
-/// The sound of the VCAs (`mixer.vca`, I-23.12): off, the analog desk renders as it did; on, the faders' gain cells
-/// color the signal a little (the level barely moves), the same on every render; the digital desk has none
+/// The sound of the VCAs (`mixer.vca`, I-23.12): off, the analog desk renders as it did; on, the gain cells color the
+/// signal very little (the 2150 series' figures: thousandths of a percent near unity gain), the same on every
+/// render, and more with the fader far from unity; the digital desk has none
 #[test]
 fn the_vca_sound_colors_the_analog_desk_only() {
     let dir = TempDir::new("vca-sound");
     let mut s = session(&dir);
-    setup(&mut s, &dir, "analog");
+    let c = setup(&mut s, &dir, "analog");
     // a new project has it on
     assert_eq!(s.document().root().get("mixer").and_then(|m| m.get("vca")).and_then(Value::as_bool), Some(true));
-    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
-    let (off, _) = render(&s, &dir, "off.wav");
-    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(true));
-    let (on, _) = render(&s, &dir, "on.wav");
-    let (again, _) = render(&s, &dir, "again.wav");
-    assert_eq!(on, again, "the same on every render");
-    let n = off.len().min(on.len());
-    let diff = off[..n].iter().zip(&on[..n]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
-    assert!(diff > 1e-6, "the cells add something: {diff}");
-    // three faders and their channels' compressors in a row, at a level well over the nominal: a few percent at most
-    assert!(diff < 0.05 * peak(&off), "and little: {diff} of {}", peak(&off));
-    assert!((peak(&on) / peak(&off) - 1.0).abs() < 0.02, "the level barely moves");
+    // what the cells add, relative to the signal, with the channel's fader at `volume`
+    let mut added = |s: &mut Session, volume: f64, name: &str| {
+        set_path(s, c, &["volume"], real(volume));
+        set_path(s, ROOT, &["mixer", "vca"], Value::bool(false));
+        let (off, _) = render(s, &dir, &format!("{name}-off.wav"));
+        set_path(s, ROOT, &["mixer", "vca"], Value::bool(true));
+        let (on, _) = render(s, &dir, &format!("{name}-on.wav"));
+        let (again, _) = render(s, &dir, &format!("{name}-again.wav"));
+        assert_eq!(on, again, "the same on every render");
+        let n = off.len().min(on.len());
+        let diff = off[..n].iter().zip(&on[..n]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!((peak(&on) / peak(&off) - 1.0).abs() < 0.005, "the level does not move");
+        diff / peak(&off)
+    };
+    let unity = added(&mut s, 1.0, "unity");
+    assert!(unity > 1e-6, "the cells add something: {unity}");
+    assert!(unity < 0.005, "and very little: {unity}");
+    // the fader 20 dB down: its cell works far from unity and distorts several times more
+    let down = added(&mut s, 0.1, "down");
+    assert!(down > 1.5 * unity, "more with the fader down: {down} against {unity}");
+    assert!(down < 0.02, "still little: {down}");
     set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
     let (digital_on, _) = render(&s, &dir, "digital-on.wav");
     set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
     let (digital_off, _) = render(&s, &dir, "digital-off.wav");
     assert_eq!(digital_on, digital_off, "the digital desk has no VCA");
+}
+
+/// Two channels in one VCA group follow the same master
+#[test]
+fn two_channels_share_a_vca_group() {
+    let dir = TempDir::new("vca-two");
+    let mut s = session(&dir);
+    let c = setup(&mut s, &dir, "digital");
+    let other = s.document().root().get("mixer").and_then(|m| m.get("channels")).and_then(|l| l.at(1)).and_then(|v| v.get("id").and_then(Value::as_text).map(str::to_owned)).expect("the source channel");
+    let other = NodeId::parse(&other).expect("id");
+    let (l0, _) = render(&s, &dir, "plain.wav");
+    set_path(&mut s, c, &["vca"], Value::int(1));
+    set_path(&mut s, other, &["vca"], Value::int(1));
+    set_path(&mut s, lm_doc::MASTER, &["vca1"], real(0.5));
+    let (l, _) = render(&s, &dir, "both.wav");
+    // the source goes through both channels: the master halves each
+    assert!((peak(&l) / peak(&l0) - 0.25).abs() < 0.01, "both: {}", peak(&l) / peak(&l0));
 }

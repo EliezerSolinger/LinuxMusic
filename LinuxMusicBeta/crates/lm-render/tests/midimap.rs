@@ -472,3 +472,36 @@ fn midi_out_to_a_device() {
     assert!(got[0].at.0.abs_diff(want) <= ns(1) + 1, "{} vs {want}", got[0].at.0);
     assert_eq!(got[2].at.0 - got[0].at.0, ns(200));
 }
+
+/// A slot shared: two feeds take their gain from it (the channels of a VCA group and their master) and a
+/// processor's parameter follows it; a value set on the slot reaches the processor too
+#[test]
+fn a_host_slot_is_shared_and_a_processor_follows_it() {
+    let (mut control, mut dummy) = make(0);
+    let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+    let m = master(&mut b);
+    b.node(NodeDesc::insert(n(1), 2));
+    b.node(NodeDesc::insert(n(2), 2));
+    // both feeds' gains are the slot's: before, the second one was refused (`render.program.slot_twice`)
+    b.feed(Feed::new(n(1), m, 2).gain(HostParam::slot(SLOT, 1.0)));
+    b.feed(Feed::new(n(2), m, 2).gain(HostParam::slot(SLOT, 1.0)));
+    b.port(PortRoute { port: PortIndex(0), channel: None, node: n(1), fixed_velocity: None });
+    // and the first node's parameter follows it
+    b.param(SLOT, n(1), 0, ParamInfo { rate: Rate::Block, discrete: false, initial: 1.0 }, None);
+    let seen: Seen = Record::new(1 << 10);
+    let other: Seen = Record::new(1 << 10);
+    let mut i = Install::new(b.build().expect("a shared slot builds"));
+    i.add(n(1), core(Probe { seen: seen.clone() }));
+    i.add(n(2), core(Probe { seen: other.clone() }));
+    i.set_map(MidiMap::new(vec![cc_entry(1, 7, MapTarget::Param { slot: SLOT, range: RANGE })], 4, spec()));
+    install(&mut control, i);
+    block(&mut dummy, 256);
+    let at = host_at(&dummy, 10);
+    send(&mut control, at, [0xB0, 7, 127]);
+    for _ in 0..8 {
+        block(&mut dummy, 256);
+    }
+    assert!(seen.all().iter().any(|e| e.2 == 100.0), "the follower got the value: {:?}", seen.all());
+    assert!(other.all().is_empty(), "a node that does not follow gets nothing");
+    assert_eq!(control.params().read(SLOT), 100.0);
+}

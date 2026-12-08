@@ -1721,6 +1721,15 @@ impl CompilerCore {
                 .map(|p| (p, InsertPoint::parse(p.get("point").and_then(Value::as_text))))
                 .collect();
 
+            // The fader's cell (the `Vca` stage) follows the fader and its VCA group's master: their values now,
+            // and the master's slot of the group
+            let cell_group = if c.master { 0 } else { c.value.get("vca").and_then(Value::as_int).unwrap_or(0) };
+            let cell_group_key = (1..=8).contains(&cell_group).then(|| lm_doc::schemas::VCA_GAIN[cell_group as usize - 1]);
+            // (a cut group is silenced after the cell: the cell keeps the master's value, to be right when it opens)
+            let cell_group_level = cell_group_key.map_or(1.0, |k| master_view.as_ref().map_or(1.0, |m| real(m.value, k, 1.0)));
+            let cell_controls = Value::empty_object()
+                .with("volume", Value::real(real(c.value, "volume", 1.0)).unwrap_or_default())
+                .with("vcaGroup", Value::real(cell_group_level).unwrap_or_default());
             // The chain before the fader: (node, input width, output width)
             let mut prev = (input, w);
             let add_rack = |this: &Self, plan: &mut Plan, stages: Vec<Stage>, prev: &mut (usize, u16)| {
@@ -1738,6 +1747,9 @@ impl CompilerCore {
                 let mut seg = rack.clone();
                 if stages.iter().any(|st| matches!(st, Stage::Input | Stage::Polarity | Stage::MasterDrive)) {
                     seg = seg.with("channel", channel_controls.clone());
+                }
+                if stages.contains(&Stage::Vca) {
+                    seg = seg.with("channel", cell_controls.clone());
                 }
                 if stages.contains(&Stage::MasterTransformer)
                     && let Some(m) = &monitor
@@ -1768,11 +1780,20 @@ impl CompilerCore {
                             .and_then(|sec| sec.get(p.field))
                             .and_then(Value::as_real)
                             .unwrap_or(p.default);
+                        // the group's gain is the master's parameter: its slot, when the channel is in a group
+                        let (owner, slot_key) = if p.field == "vcaGroup" {
+                            match cell_group_key {
+                                Some(k) => (MASTER, key(k)),
+                                None => continue,
+                            }
+                        } else {
+                            (c.id, key(&p.key))
+                        };
                         plan.params.push(PParam {
                             node: n,
                             index: i as u32,
-                            owner: c.id,
-                            key: key(&p.key),
+                            owner,
+                            key: slot_key,
                             rate: Rate::Block,
                             discrete: false,
                             value: v as f32,

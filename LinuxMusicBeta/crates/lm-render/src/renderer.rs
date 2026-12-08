@@ -1392,7 +1392,10 @@ impl Renderer {
                     self.slot_state[s].current = value;
                     self.push_event(node, offset, EventKind::Param { index, value });
                 }
-                Target::Host(_) => self.slot_state[s].set_target(value, discrete),
+                Target::Host(_) => {
+                    self.slot_state[s].set_target(value, discrete);
+                    self.follow(bi, offset, value);
+                }
                 Target::Cc { node, channel, number } => self.cc_value(s, node, offset, channel, number, value),
                 Target::Modulator { modulator, index } => {
                     self.program.modulators[modulator as usize].params[index as usize] = value;
@@ -1785,7 +1788,10 @@ impl Renderer {
                         self.slot_state[s].current = value;
                         self.push_event(node, 0, EventKind::Param { index, value });
                     }
-                    Target::Host(_) => self.slot_state[s].set_target(value, discrete),
+                    Target::Host(_) => {
+                        self.slot_state[s].set_target(value, discrete);
+                        self.follow(bi, 0, value);
+                    }
                     Target::Cc { node, channel, number } => self.cc_value(s, node, 0, channel, number, value),
                     Target::Modulator { modulator, index } => {
                         self.program.modulators[modulator as usize].params[index as usize] = value;
@@ -1793,6 +1799,14 @@ impl Renderer {
                     }
                 }
             }
+        }
+    }
+
+    /// The processors that follow a host parameter's slot get its value as their own parameter
+    fn follow(&mut self, binding: u32, offset: u32, value: f32) {
+        for k in 0..self.program.bindings[binding as usize].followers.len() {
+            let (node, index) = self.program.bindings[binding as usize].followers[k];
+            self.push_event(node, offset, EventKind::Param { index, value });
         }
     }
 
@@ -1821,7 +1835,25 @@ impl Renderer {
             let (node, index, cc) = match b.target {
                 Target::Processor { node, index } => (node, index, None),
                 Target::Cc { node, channel, number } => (node, 0, Some((channel, number))),
-                Target::Host(_) | Target::Modulator { .. } => continue,
+                Target::Host(_) => {
+                    // The host reads its curve itself; the processors that follow the slot get the value at the
+                    // start of the block (a hand on the parameter reaches them as it is set)
+                    if let Some(curve) = b.curve.as_ref()
+                        && !b.followers.is_empty()
+                        && !self.slot_state[b.slot as usize].hand(self.params.touched_at(b.slot as usize), frame0)
+                    {
+                        let value = curve.value_at(pos0);
+                        for &(node, index) in &b.followers {
+                            if let Some(io) = nodes[node as usize].io.as_mut()
+                                && !io.events.push(0, EventKind::Param { index, value })
+                            {
+                                *dropped = dropped.saturating_add(1);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                Target::Modulator { .. } => continue,
             };
             let Some(curve) = b.curve.as_ref() else { continue };
             let slot = b.slot as usize;

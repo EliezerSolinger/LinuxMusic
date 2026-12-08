@@ -2327,16 +2327,39 @@ do gate), `BUS_GR` (dB, **≤ 0**, no master: a redução mais funda desde a úl
 `mixer.vca`: bool opcional; ausente = desligado (um projeto de antes soa como soava). O projeto novo do programa
 (`Document::new_desk_project`) nasce com ele ligado. Só vale na mesa analógica.
 
-Ligado, o compilador põe um estágio `Stage::Vca` do rack logo antes do fader de cada canal e do master, e marca os
-segmentos do rack com `vcaSound`. O processador do rack (`lm-session`) aplica `lm_dsp::vca::Vca`:
+**Fontes.** As placas de VCA da 4000 G levam o módulo dbx 202X ou o integrado dbx 2151 (manual de serviço da
+SL 4000 G, vistas dos componentes das placas de VCA). Os números da célula são os da folha de dados da série 2150
+(THAT Corporation, rev. 10/25/96), para o 2151/2150A no circuito de aplicação:
 
-- no estágio `Vca`: a célula do fader, com profundidade 1;
-- logo depois da dinâmica do canal, quando ela está ligada e o modelo de compressor é da família VCA (`ssl`,
-  `api2500`, `dbx160`): profundidade `1 + redução em dB / 12`;
-- depois do compressor de barramento do master, quando ligado: a mesma regra.
+| O quê | Folha de dados | Na célula |
+|---|---|---|
+| Distorção em ganho unitário | 0,004 a 0,005 % com 1 V; cerca de 0,03 % com 9 V (fig. 11) | segundo harmônico proporcional ao nível |
+| Distorção fora do unitário | 0,025 a 0,05 % em ±15 dB (tabela, fig. 10 e 12) | 4 vezes em ±15 dB, sobre o maior entre entrada e saída |
+| Ruído de saída | -98 dBV em 0 dB, -88 dBV em +15 dB, piso perto de -109 dBV (fig. 5) | o mesmo, em função do ganho |
+| Modulação do ruído | o piso sobe 4 dB com 1 V em ganho unitário | cresce com a raiz do nível instantâneo |
 
-A célula soma ao sinal um segundo e um terceiro harmônicos que crescem com o nível (perto de 0,04 % e 0,005 % em
-0 VU, 0,3 % cada em fundo de escala) e um chiado de -104 dBFS RMS só enquanto há sinal (trecho em silêncio continua
-em silêncio; nenhuma cauda própria). O chiado sai da semente do canal: igual em toda renderização. O ganho não é
-da célula: o fader e o compressor aplicam o seu, limpo. Os números são nossos, a partir do que se publica para essa
-classe de célula; não foram medidos numa mesa.
+Níveis: 0 VU = +4 dBu = 1,228 V RMS = -18 dBFS.
+
+**Onde age.** Ligado, o compilador põe um estágio `Stage::Vca` do rack logo antes do fader de cada canal e do master
+e marca os segmentos do rack com `vcaSound`. O processador do rack (`lm-session`) aplica `lm_dsp::vca::Vca`:
+
+- no estágio `Vca`: a célula do fader, no ganho do fader vezes o do mestre do seu grupo VCA. O estágio recebe os
+  dois como parâmetros que **seguem** os slots do fader (`volume`) e do mestre (`vcaN`) (I-3, lm-render: um
+  parâmetro de processador pode seguir o slot de um parâmetro do host; recebe o valor a cada mudança e, com
+  automação, uma vez por bloco);
+- logo depois da dinâmica do canal, quando ela está ligada e o modelo de compressor é de VCA (`ssl`, `api2500`,
+  `dbx160`): no ganho que a dinâmica aplica (o gate e o compressor usam a mesma célula, como no módulo);
+- depois do compressor de barramento do master, quando ligado: no ganho que ele aplica (redução e make-up).
+
+O ganho não é da célula: o fader e o compressor aplicam o seu, limpo. A célula só soma o que ela acrescenta naquele
+ganho. Uma célula fechada (abaixo de -60 dB) não acrescenta nada.
+
+**O que não é modelado.** O vazamento do sinal de controle (um estalo em mudança rápida de ganho, ajustado na mesa
+real); o aumento da distorção acima de 2 kHz (fig. 13); o corte do amplificador de saída; a modulação de um
+parâmetro do host não chega aos seguidores. O chiado só existe enquanto há sinal no trecho (a célula real chia
+sempre, 100 dB abaixo do nível nominal): assim um trecho em silêncio continua em silêncio e não há cauda sem fim.
+O chiado sai da semente do canal: igual em toda renderização.
+
+**Slots compartilhados (lm-render).** Vários parâmetros do host podem usar o mesmo slot (os canais de um grupo VCA
+usam todos o slot do mestre). Antes isso era recusado com `render.program.slot_twice`, e dois canais no mesmo grupo
+derrubavam o programa.

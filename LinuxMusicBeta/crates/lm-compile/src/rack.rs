@@ -175,11 +175,16 @@ fn extra_params(master: bool) -> Vec<RackParam> {
             p("preLeft", "channel", "preLeft", Stage::MasterDrive, 0.0, 4.0, 1.0),
             p("preRight", "channel", "preRight", Stage::MasterDrive, 0.0, 4.0, 1.0),
             p("monitor.level", "monitor", "level", Stage::MasterTransformer, -60.0, 6.0, 0.0),
+            // the fader's own gain, for its cell (the same slot as the fader's node)
+            p("volume", "channel", "volume", Stage::Vca, 0.0, 4.0, 1.0),
         ]
     } else {
         vec![
             p("trim", "channel", "trim", Stage::Input, -60.0, 24.0, 0.0),
             p("width", "channel", "width", Stage::Input, 0.0, 200.0, 100.0),
+            // the fader's own gain and its VCA group master's (the master's `vcaN` slot), for the fader's cell
+            p("volume", "channel", "volume", Stage::Vca, 0.0, 4.0, 1.0),
+            p("vcaGroup", "channel", "vcaGroup", Stage::Vca, 0.0, 4.0, 1.0),
         ]
     }
 }

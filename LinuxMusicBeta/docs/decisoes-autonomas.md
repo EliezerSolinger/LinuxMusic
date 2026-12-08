@@ -2671,3 +2671,17 @@ Ficou para decisão do usuário.
   - O teste do EQ pelo motor desliga a chave: com +12 dB o sinal passa de fundo de escala e a célula comprime.
 - **Knobs dos faders**: bloco alto com o rebaixo do dedo no meio, frisos acima e abaixo, traço de índice, laterais
   com luz e sombra, sombra no painel; o trilho com a borda iluminada.
+
+### VCAs refeitos a partir das fontes (08/12, a pedido do usuário: "pesquisa mais profundamente e corrige tudo isso")
+
+- **Fonte do componente.** O manual de serviço da 4000 G mostra nas placas de VCA o módulo dbx 202X e o integrado
+  dbx 2151. A célula passou a usar os números da folha de dados da série 2150 (distorção por nível e por ganho,
+  ruído por ganho, modulação do ruído). A primeira versão, feita de estimativa, distorcia cerca de 8 vezes mais do
+  que a folha de dados em ganho unitário e chiava 17 dB a mais.
+- **A célula agora lê o ganho.** A do fader trabalha no ganho do fader vezes o do mestre do grupo; as dos
+  compressores, no ganho que eles aplicam. Longe do unitário a distorção sobe, como nas curvas.
+- **Defeito achado e corrigido: dois canais no mesmo grupo VCA derrubavam o programa**
+  (`render.program.slot_twice`). O renderizador só aceitava um alvo por slot; os grupos VCA nunca funcionaram com
+  mais de um canal, e o teste existente só punha um. Agora vários parâmetros do host compartilham um slot, e um
+  parâmetro de processador pode seguir o slot de um do host. Testes novos no renderizador e pelo motor.
+- **Ainda é um modelo de folha de dados.** Não há medição de uma mesa real nem escuta minha do resultado.

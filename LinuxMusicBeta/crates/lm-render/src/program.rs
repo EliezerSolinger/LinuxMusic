@@ -704,6 +704,10 @@ pub(crate) struct Binding {
     /// A modulator drives this parameter: its modulator and the target in it. The automation and the document's
     /// value are the base the modulation is added to (the renderer emits the sum)
     pub(crate) modulated: Option<(u32, u32)>,
+    /// Processor parameters that follow a host parameter's slot (node, index): they get the slot's value as events,
+    /// at block rate, whenever it is set and along its automation (a rack stage that works at its fader's gain).
+    /// The modulation of a host parameter does not reach them
+    pub(crate) followers: Vec<(u32, u32)>,
 }
 
 /// A compiled target of a modulator
@@ -1119,7 +1123,17 @@ impl ProgramBuilder {
                 return Err(invalid("render.program.slot_out_of_range").arg("slot", i64::from(slot.0)));
             }
             if slot_map[s] != NONE {
-                return Err(invalid("render.program.slot_twice").arg("slot", i64::from(slot.0)));
+                // A slot bound again: several host parameters share theirs (the channels of a VCA group all take
+                // the group master's), and a processor's parameter may follow a host's. Anything else is an error
+                let existing = slot_map[s];
+                return match (bindings[existing as usize].target, target) {
+                    (Target::Host(_), Target::Host(_)) => Ok(existing),
+                    (Target::Host(_), Target::Processor { node, index }) => {
+                        bindings[existing as usize].followers.push((node, index));
+                        Ok(existing)
+                    }
+                    _ => Err(invalid("render.program.slot_twice").arg("slot", i64::from(slot.0))),
+                };
             }
             if !initial.is_finite() {
                 return Err(invalid("render.program.initial_not_finite").arg("slot", i64::from(slot.0)));
@@ -1134,6 +1148,7 @@ impl ProgramBuilder {
                 curve,
                 mode: AutomationMode::Read,
                 modulated: None,
+                followers: Vec::new(),
             });
             Ok(bindings.len() as u32 - 1)
         };

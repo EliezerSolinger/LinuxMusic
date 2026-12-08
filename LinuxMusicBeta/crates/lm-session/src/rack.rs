@@ -400,6 +400,8 @@ impl RackProcessor {
         let width = (self.value("channel", "width") / 100.0).clamp(0.0, 2.0);
         let pre = [self.value("channel", "preLeft"), self.value("channel", "preRight")];
         let level = self.value("monitor", "level");
+        // the fader's cell works at the fader's gain times its VCA group master's (1 on the master)
+        let fader_gain = self.value("channel", "volume") * if self.master { 1.0 } else { self.value("channel", "vcaGroup") };
         let tolerance = self.tolerance;
         let stages = &self.stages;
         let frames = &mut self.scratch[..n];
@@ -411,16 +413,18 @@ impl RackProcessor {
                 && c.comp_model.family() == lm_dsp::dynamics::Family::Vca
                 && self.strip_stages.contains(&lm_dsp::channel_strip::DYNAMICS);
             if comp_is_vca {
-                // Stage by stage (bit for bit the same as all at once), so the compressor's gain cell colors the
-                // signal right after the dynamics: more the deeper it is reducing
+                // Stage by stage (bit for bit the same as all at once), so the dynamics' gain cell colors the
+                // signal right after it, at the gain it is applying
                 for stage in lm_dsp::channel_strip::stage_order(c.pre_eq, c.split) {
                     if !self.strip_stages.contains(&stage) {
                         continue;
                     }
                     p.strip.process_stages(frames, &strip, had_input, &tolerance, &[stage]);
                     if stage == lm_dsp::channel_strip::DYNAMICS {
-                        let depth = 1.0 + p.strip.reductions().1.abs() / 12.0;
-                        p.comp_vca.process(frames, had_input, depth);
+                        // the gate and the compressor share the gain cell: its gain is both reductions
+                        let (gate, comp) = p.strip.reductions();
+                        let gain = lm_dsp::math::dbfs_to_amp(-(gate.abs() + comp.abs()));
+                        p.comp_vca.process(frames, had_input, gain, true);
                     }
                 }
             } else {
@@ -436,7 +440,7 @@ impl RackProcessor {
         for stage in stages {
             match stage {
                 Stage::Gain | Stage::Filter | Stage::Dynamics | Stage::Eq => {}
-                Stage::Vca => p.fader_vca.process(frames, had_input, 1.0),
+                Stage::Vca => p.fader_vca.process(frames, had_input, fader_gain, false),
                 Stage::Input => {
                     // TRIM (all the way down is off), then MONO crossfaded over the call (legacy Mixer.cpp)
                     if trim != 0.0 {
@@ -489,8 +493,9 @@ impl RackProcessor {
                     p.stereo.process(frames, &stereo);
                     p.bus.process(frames, &bus);
                     if c.vca && c.bus_on && !c.digital {
-                        // the bus compressor's gain cell, more the deeper it is reducing
-                        p.comp_vca.process(frames, had_input, 1.0 + p.bus.reduction().abs() / 12.0);
+                        // the bus compressor's gain cell, at the gain it is applying (the reduction and the make-up)
+                        let gain = lm_dsp::math::dbfs_to_amp(bus.makeup - p.bus.reduction().abs());
+                        p.comp_vca.process(frames, had_input, gain, true);
                     }
                 }
                 Stage::MasterTransformer => {
