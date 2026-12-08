@@ -367,6 +367,111 @@ impl Netlist {
         Ok(netlist)
     }
 
+    /// The number of the node named @p name
+    pub fn node_index(&self, name: &str) -> Option<Node> {
+        let name = name.to_ascii_lowercase();
+        if name == "0" || name == "gnd" {
+            return Some(0);
+        }
+        self.nodes.iter().position(|n| *n == name)
+    }
+
+    /// The same circuit with every node but ground and every part, probe and input renamed with `_suffix` (a unit
+    /// among others in one circuit)
+    pub fn suffixed(&self, suffix: &str) -> Netlist {
+        let rename = |name: &str| format!("{name}_{suffix}");
+        let mut n = self.clone();
+        for node in n.nodes.iter_mut().skip(1) {
+            *node = rename(node);
+        }
+        for e in &mut n.elements {
+            match e {
+                Element::Resistor { name, .. }
+                | Element::Capacitor { name, .. }
+                | Element::Inductor { name, .. }
+                | Element::Source { name, .. }
+                | Element::Transconductance { name, .. }
+                | Element::Diode { name, .. }
+                | Element::Triode { name, .. }
+                | Element::Pentode { name, .. }
+                | Element::Core { name, .. } => *name = rename(name),
+                Element::Coupling { first, second, .. } => {
+                    *first = rename(first);
+                    *second = rename(second);
+                }
+            }
+        }
+        for p in &mut n.probes {
+            p.name = rename(&p.name);
+        }
+        for v in n.variables.iter_mut().chain(n.exact.iter_mut()) {
+            *v = rename(v);
+        }
+        n
+    }
+
+    /// This circuit and @p other in one (their nodes apart but ground; @p other's inputs after this one's)
+    pub fn join(&self, other: &Netlist) -> Netlist {
+        let mut n = self.clone();
+        let mut map = vec![0; other.nodes.len()];
+        for (i, name) in other.nodes.iter().enumerate().skip(1) {
+            map[i] = n.node(name);
+        }
+        let offset = n.inputs;
+        for e in &other.elements {
+            let mut e = e.clone();
+            match &mut e {
+                Element::Resistor { a, b, .. }
+                | Element::Capacitor { a, b, .. }
+                | Element::Inductor { a, b, .. }
+                | Element::Core { a, b, .. } => {
+                    *a = map[*a];
+                    *b = map[*b];
+                }
+                Element::Source { a, b, input, .. } => {
+                    *a = map[*a];
+                    *b = map[*b];
+                    if let Some(i) = input {
+                        *i += offset;
+                    }
+                }
+                Element::Transconductance { a, b, c, d, .. } => {
+                    for x in [a, b, c, d] {
+                        *x = map[*x];
+                    }
+                }
+                Element::Diode { anode, cathode, .. } => {
+                    *anode = map[*anode];
+                    *cathode = map[*cathode];
+                }
+                Element::Triode { plate, grid, cathode, .. } => {
+                    for x in [plate, grid, cathode] {
+                        *x = map[*x];
+                    }
+                }
+                Element::Pentode { plate, screen, grid, cathode, .. } => {
+                    for x in [plate, screen, grid, cathode] {
+                        *x = map[*x];
+                    }
+                }
+                Element::Coupling { .. } => {}
+            }
+            n.elements.push(e);
+        }
+        n.probes.extend(other.probes.iter().map(|p| Probe { name: p.name.clone(), a: map[p.a], b: map[p.b] }));
+        n.variables.extend(other.variables.iter().cloned());
+        n.exact.extend(other.exact.iter().cloned());
+        n.inputs += other.inputs;
+        n
+    }
+
+    /// Adds a resistor between two named nodes (which must exist)
+    pub fn add_resistor(&mut self, name: &str, a: &str, b: &str, ohms: f64) -> Option<()> {
+        let (a, b) = (self.node_index(a)?, self.node_index(b)?);
+        self.elements.push(Element::Resistor { name: name.to_ascii_lowercase(), a, b, ohms });
+        Some(())
+    }
+
     /// The same circuit as one built unit: each part off its value as its kind's parts are (resistors within 5 %,
     /// film and paper capacitors 10 %, electrolytics -20 to +50 %, a tube's perveance 20 % and its mu 5 %,
     /// transformers' inductances and saturation 10 %), drawn from @p seed and the part's name, so that the same seed
@@ -475,6 +580,21 @@ mod tests {
         assert_eq!(n.variables, vec!["r2".to_string()]);
         assert!(n.elements.iter().any(|e| matches!(e, Element::Diode { saturation, .. } if *saturation == 1e-9)));
         assert!(n.elements.iter().any(|e| matches!(e, Element::Triode { .. })));
+    }
+
+    #[test]
+    fn two_units_join_into_one_circuit() {
+        let unit = Netlist::parse("VIN in 0 0\nR1 in out 1k\nR2 out 0 1k\n*@ output out out\n").unwrap();
+        let mut pair = unit.suffixed("l").join(&unit.suffixed("r"));
+        assert_eq!(pair.inputs, 2);
+        assert_eq!(pair.nodes.len(), 5);
+        pair.add_resistor("Rlink", "out_l", "out_r", 1.0).unwrap();
+        let mut c = crate::circuit::Circuit::new(&pair, 48000.0).unwrap();
+        let mut out = [0.0; 2];
+        c.step(&[1.0, 0.0], &mut out);
+        // Tied, both halves read the mean of the two dividers (nearly: through 1 ohm)
+        assert!((out[0] - 0.25).abs() < 1e-3 && (out[1] - 0.25).abs() < 1e-3, "{out:?}");
+        assert_eq!(c.probe("out_r"), Some(1));
     }
 
     #[test]
