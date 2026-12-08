@@ -1,0 +1,12 @@
+//! The classic analog units (docs/analogicos.md): each a plugin on its circuit, solved at each sample by
+//! `lm_dsp::circuit` (or linearized, in its economy mode), each instance its own unit (the `unit` field, drawn when
+//! it is inserted), mono on a mono channel and the unit's own stereo version on a stereo one.
+
+#![forbid(unsafe_code)]
+
+pub mod la2a;
+
+use lm_plugin::Descriptor;
+
+/// Every analog unit
+pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR];

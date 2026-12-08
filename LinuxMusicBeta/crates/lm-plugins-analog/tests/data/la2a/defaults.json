@@ -1,0 +1,18 @@
+{
+  "plugin:la2a": {
+    "defaults": {
+      "params": {
+        "economy": 0.0,
+        "emphasis": 0.0,
+        "gain": 50.0,
+        "limit": 0.0,
+        "link": 1.0,
+        "meter": 0.0,
+        "peakReduction": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
