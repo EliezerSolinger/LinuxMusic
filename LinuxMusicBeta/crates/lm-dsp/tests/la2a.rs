@@ -28,8 +28,10 @@ fn tone(l: &mut La2a, frequency: f64, peak: f64, seconds: f64, n: &mut usize, mu
     let a = peak / f64::from(VOLTS_PER_UNIT);
     for _ in 0..(seconds * RATE) as usize {
         let x = (a * sin(TAU * frequency * *n as f64 / RATE)) as f32;
-        let y = f64::from(l.process(x)) * f64::from(VOLTS_PER_UNIT);
-        each(y, l.reduction());
+        let mut frame = [x];
+        l.process(&mut frame);
+        let y = f64::from(frame[0]) * f64::from(VOLTS_PER_UNIT);
+        each(y, l.reduction(0));
         *n += 1;
     }
 }
@@ -81,7 +83,7 @@ fn the_operating_point_is_the_schematic_s() {
 
 #[test]
 fn it_meets_the_manual_s_specifications() {
-    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
     l.set(&La2aSettings { gain: 100.0, ..Default::default() });
     let (out, _) = measure(&mut l, 1000.0, 0.01);
     let gain = db(out / 0.01);
@@ -110,7 +112,7 @@ fn it_meets_the_manual_s_specifications() {
 
 /// The output (dBu) and the reduction (dB) after a tone has settled
 fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
-    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
     l.set(settings);
     let mut n = 0;
     tone(&mut l, 1000.0, dbu_peak(input_dbu), 2.5, &mut n, |_, _| {});
@@ -124,7 +126,8 @@ fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
 
 #[test]
 fn it_compresses_and_limits_as_its_figure_1() {
-    let compress = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
+    let compress =
+        La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
     let limit = La2aSettings { limit: true, ..compress };
     // Below its threshold, nothing
     let (_, quiet) = settle(&compress, -30.0);
@@ -146,8 +149,9 @@ fn it_compresses_and_limits_as_its_figure_1() {
 /// Reduction after a burst of @p seconds at -10 dBu: the reduction then, the 63 % attack, and the release's times
 /// to half the reduction and to 0.5 dB
 fn burst(seconds: f64) -> (f64, f64, f64, f64) {
-    let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
-    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+    let settings =
+        La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
     l.set(&settings);
     let mut n = 0;
     tone(&mut l, 1000.0, dbu_peak(-40.0), 2.0, &mut n, |_, _| {});
@@ -165,7 +169,7 @@ fn burst(seconds: f64) -> (f64, f64, f64, f64) {
 #[test]
 fn units_differ_as_built_ones_do() {
     let gain = |unit: Option<u64>| {
-        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit);
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit, 1);
         l.set(&La2aSettings { gain: 50.0, ..Default::default() });
         db(measure(&mut l, 1000.0, 0.01).0 / 0.01)
     };
@@ -176,8 +180,9 @@ fn units_differ_as_built_ones_do() {
     assert!(units.iter().any(|g| (g - reference).abs() > 0.05));
     assert_eq!(gain(Some(3)), units[2], "a unit is always itself");
     let reduction = |unit: Option<u64>| {
-        let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
-        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit);
+        let settings =
+            La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit, 1);
         l.set(&settings);
         let mut n = 0;
         let mut r = 0.0;
@@ -215,8 +220,8 @@ fn it_releases_in_two_stages_with_memory() {
 #[test]
 fn the_economy_mode_follows_the_circuit() {
     let run = |economy: bool, limit: bool, dbu: f64| -> (f64, f64) {
-        let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
-        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit, emphasis: 0.0, economy });
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
+        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit, emphasis: 0.0, economy, link: true });
         let mut n = 0;
         tone(&mut l, 1000.0, dbu_peak(dbu), 1.5, &mut n, |_, _| {});
         let (mut peak, mut reduction) = (0.0f64, 0.0);
@@ -234,7 +239,7 @@ fn the_economy_mode_follows_the_circuit() {
         }
     }
     // Switching while it plays
-    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
     let mut settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, ..Default::default() };
     l.set(&settings);
     let mut n = 0;
@@ -252,4 +257,27 @@ fn the_economy_mode_follows_the_circuit() {
     // (a 100 Hz sine moves at most 2 pi f / rate of its peak in a sample)
     let (peak, _) = run(false, false, -10.0);
     assert!(jump < 3.0 * 2.0 * std::f64::consts::PI * 100.0 / RATE * pow(10.0, peak / 20.0), "{jump}");
+}
+
+/// A stereo pair: its terminals 6 wired, a signal on one channel only reduces both (the same panels' drive); unwired,
+/// the other channel stays as it is
+#[test]
+fn a_linked_pair_reduces_both_channels() {
+    for link in [true, false] {
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 2);
+        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link });
+        let a = dbu_peak(-5.0) / f64::from(VOLTS_PER_UNIT);
+        for n in 0..(1.5 * RATE) as usize {
+            let mut frame = [(a * sin(TAU * 1000.0 * n as f64 / RATE)) as f32, 0.0];
+            l.process(&mut frame);
+        }
+        let (left, right) = (l.reduction(0), l.reduction(1));
+        eprintln!("link {link}: left {left:.2} dB, right {right:.2} dB");
+        assert!(left > 6.0);
+        if link {
+            assert!(right > 0.5 * left, "{right}");
+        } else {
+            assert!(right < 0.05, "{right}");
+        }
+    }
 }
