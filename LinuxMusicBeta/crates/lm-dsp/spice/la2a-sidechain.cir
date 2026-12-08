@@ -37,4 +37,5 @@ C7B bplus 0 40u
 Raudio bplus 0 42k
 *
 *@ output panel el elc
+*@ exact Rwiper Raudio R3a R3b
 *@ output el elc 0

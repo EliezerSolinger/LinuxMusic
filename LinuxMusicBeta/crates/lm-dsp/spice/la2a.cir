@@ -79,4 +79,5 @@ C7B bplus 0 40u
 Rsidechain bplus 0 23.7k
 *
 *@ output out o2 0
+*@ exact Rsrc Rload Rsidechain C4 R1a R1b R2a R2b R37
 *@ output wiper w2 0
