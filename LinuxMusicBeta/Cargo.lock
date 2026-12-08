@@ -3744,6 +3744,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "lm-plugins-analog"
+version = "0.1.0"
+dependencies = [
+ "lm-base",
+ "lm-dsp",
+ "lm-plugin",
+ "lm-render",
+ "lm-state",
+]
+
+[[package]]
 name = "lm-plugins-effects"
 version = "0.1.0"
 dependencies = [
@@ -3966,6 +3977,7 @@ dependencies = [
  "lm-plugin",
  "lm-plugin-proxy",
  "lm-plugins-ampandir",
+ "lm-plugins-analog",
  "lm-plugins-effects",
  "lm-plugins-freeboy",
  "lm-plugins-guitarix",

@@ -665,6 +665,8 @@ impl Edit<'_> {
         if node.get("id").is_some() {
             return Err(Error::new("doc.insert.has_id"));
         }
+        let seed = self.root().at_path(&[PathStep::key("project"), PathStep::key("seed")]).and_then(Value::as_int);
+        let node = ctx.draw(&item, node, seed.unwrap_or(0) as u64, self.w.issued)?;
         let full = ctx.with_defaults(&item, node)?;
         let w = &mut *self.w;
         let full = ctx.assign_ids(&item, full, &mut || w.issue(), &|_| false)?;

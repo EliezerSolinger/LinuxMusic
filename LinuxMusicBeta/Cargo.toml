@@ -78,6 +78,7 @@ lm-plugins-sid = { path = "crates/lm-plugins-sid" }
 lm-plugins-freeboy = { path = "crates/lm-plugins-freeboy" }
 lm-plugins-opulenz = { path = "crates/lm-plugins-opulenz" }
 lm-expr = { path = "crates/lm-expr" }
+lm-plugins-analog = { path = "crates/lm-plugins-analog" }
 lm-plugins-effects = { path = "crates/lm-plugins-effects" }
 lm-sampler = { path = "crates/lm-sampler" }
 lm-plugins-sampler = { path = "crates/lm-plugins-sampler" }

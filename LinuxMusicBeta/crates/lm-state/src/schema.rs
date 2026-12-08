@@ -87,12 +87,23 @@ pub struct FieldSpec {
     pub required: bool,
     /// `null` is accepted besides the kind
     pub nullable: bool,
+    /// An integer the document draws for each new node ([`Self::drawn`])
+    pub drawn: bool,
 }
 
 impl FieldSpec {
     /// A required, non-nullable field without default
     pub fn new(key: &'static str, kind: FieldKind) -> Self {
-        Self { key, kind, default: None, required: true, nullable: false }
+        Self { key, kind, default: None, required: true, nullable: false, drawn: false }
+    }
+
+    /// An integer field the document draws for each node it inserts without it, from the project's seed and its
+    /// issue counter (a hardware unit's tolerances: each instance is its own unit, and keeps it in the project; a
+    /// copy is the same unit). Its default stays the value of a state that has none (an older project's)
+    #[must_use]
+    pub fn drawn(mut self) -> Self {
+        self.drawn = true;
+        self
     }
 
     #[must_use]

@@ -828,6 +828,64 @@ impl Ctx {
         }
     }
 
+    /// The fields marked [`lm_state::FieldSpec::drawn`] that a plugin node about to be inserted leaves out, drawn
+    /// from the project's seed, the issue counter (no two inserts share it) and the field: the node's own unit
+    pub fn draw(&self, kind: &FieldKind, v: Value, seed: u64, issued: u64) -> Result<Value> {
+        let mut counter = 0u64;
+        self.draw_in(kind, v, seed, issued, &mut counter)
+    }
+
+    fn draw_in(&self, kind: &FieldKind, v: Value, seed: u64, issued: u64, counter: &mut u64) -> Result<Value> {
+        match kind {
+            FieldKind::List(inner) if v.is_list() => {
+                let mut items = Vec::with_capacity(v.len());
+                for item in v.items() {
+                    items.push(self.draw_in(inner, item.clone(), seed, issued, counter)?);
+                }
+                Ok(Value::list(items))
+            }
+            FieldKind::Object(t) if v.is_object() => {
+                let Some(schema) = self.registry.find(t) else { return Ok(v) };
+                let mut node = v.clone();
+                if schema.type_name == crate::schemas::types::PLUGIN {
+                    let name = v.get("plugin").and_then(Value::as_text).unwrap_or("");
+                    if let Some(plugin) = self.registry.find(&crate::schemas::plugin_type(name)) {
+                        let mut state = v.get("state").cloned().unwrap_or_else(Value::empty_object);
+                        if state.is_object() {
+                            for field in plugin.fields.iter().filter(|f| f.drawn) {
+                                let FieldKind::Int { min, max } = field.kind else { continue };
+                                if state.get(field.key).is_some() {
+                                    continue;
+                                }
+                                *counter += 1;
+                                let mut h = seed ^ issued.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ counter.rotate_left(32);
+                                for b in field.key.bytes() {
+                                    h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+                                }
+                                // SplitMix64's finalizer
+                                h = (h ^ (h >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                                h = (h ^ (h >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                                h ^= h >> 31;
+                                let span = (max - min) as u64 + 1;
+                                state = state.with(field.key, Value::int(min + (h % span) as i64));
+                            }
+                            node = node.with("state", state);
+                        }
+                    }
+                }
+                for field in &schema.fields {
+                    if let (Some(child), true) =
+                        (v.get(field.key), matches!(field.kind, FieldKind::List(_) | FieldKind::Object(_)))
+                    {
+                        node = node.with(field.key, self.draw_in(&field.kind, child.clone(), seed, issued, counter)?);
+                    }
+                }
+                Ok(node)
+            }
+            _ => Ok(v),
+        }
+    }
+
     fn plugin_defaults(&self, node: Value, given: &Value) -> Result<Value> {
         let name = node.get("plugin").and_then(Value::as_text).unwrap_or("");
         let Some(schema) = self.registry.find(&crate::schemas::plugin_type(name)) else { return Ok(node) };
