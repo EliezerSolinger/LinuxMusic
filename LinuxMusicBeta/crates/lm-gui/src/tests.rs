@@ -582,8 +582,10 @@ fn strip_switches(cx: &mut TestAppContext) {
     assert_eq!(rack_text(&ws, cx, id, "dynamics", "gateMode"), "kick");
     click(cx, &format!("cfg-{n}-eq-series-e"));
     assert_eq!(rack_text(&ws, cx, id, "eq", "series"), "e", "the E series");
-    click(cx, "cfg-mono");
-    assert!(channel(&ws, cx, id).mono, "mono");
+    // one switch for a mono or a stereo channel (the older mono switch has no control on the analog desk)
+    let stereo = channel(&ws, cx, id).stereo;
+    click(cx, "cfg-stereo");
+    assert_eq!(channel(&ws, cx, id).stereo, !stereo, "stereo");
     click(cx, "cfg-swap");
     assert!(channel(&ws, cx, id).swap, "swap");
     click(cx, "cfg-xfmr");

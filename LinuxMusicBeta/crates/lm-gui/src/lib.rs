@@ -72,6 +72,29 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                     // no project was given: the recent projects, to open one (the Project screen's Open)
                     ws.update(cx, |ws, cx| ws.open(screens::Screen::Project, None, window, cx));
                 }
+                // (LM_EFFECT=<plugin>[,<plugin>...] puts these effects on the master and opens its effects, for
+                // screenshots: nothing has to be clicked)
+                if let Some(list) = std::env::var_os("LM_EFFECT").and_then(|v| v.into_string().ok()) {
+                    ws.update(cx, |ws, cx| {
+                        let ops: Vec<lm_port::EditOp> = list
+                            .split(',')
+                            .filter(|id| !id.is_empty())
+                            .enumerate()
+                            .map(|(i, id)| lm_port::EditOp::Insert {
+                                temp: i as u32 + 1,
+                                parent: lm_port::Ref::Id(lm_port::NodeId { kind: b'm', number: 0 }),
+                                list: "inserts".into(),
+                                index: i,
+                                node: lm_port::Value::object([
+                                    ("plugin", lm_port::Value::text(id)),
+                                    ("state", lm_port::Value::empty_object()),
+                                ]),
+                            })
+                            .collect();
+                        ws.core.update(cx, |core, _| core.report(|pt| pt.apply(lm_port::Label::new("Add an effect"), ops)));
+                        ws.open(screens::Screen::Effect, Some(lm_port::NodeId { kind: b'm', number: 0 }), window, cx);
+                    });
+                }
                 // the window's close button asks before losing changes, like Quit
                 let weak = ws.downgrade();
                 window.on_window_should_close(cx, move |window, cx| {
@@ -86,7 +109,10 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
         );
         if opened.is_ok() {
             cx.on_window_closed(|cx, _| cx.quit()).detach();
-            cx.activate(true);
+            // (LM_NO_FOCUS leaves the focus where it is: a window opened only to be looked at)
+            if std::env::var_os("LM_NO_FOCUS").is_none() {
+                cx.activate(true);
+            }
         }
     });
 }
