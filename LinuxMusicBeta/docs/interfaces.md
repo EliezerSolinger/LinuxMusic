@@ -2321,3 +2321,22 @@ do gate), `BUS_GR` (dB, **≤ 0**, no master: a redução mais funda desde a úl
 - o limiar do compressor SSL ganha +0,2 de posição (da faixa +4 a -26 dBu para +10 a -20 dB);
 - o gate herda do modo antigo o expansor, o ataque rápido e o release (`gateExpander`, `gateFast`, `gateRelease`);
 - os quatro primeiros retornos (`return`) ganham `fx` de 1 a 4, na ordem da mesa.
+
+### I-23.12 O som dos VCAs (`mixer.vca`)
+
+`mixer.vca`: bool opcional; ausente = desligado (um projeto de antes soa como soava). O projeto novo do programa
+(`Document::new_desk_project`) nasce com ele ligado. Só vale na mesa analógica.
+
+Ligado, o compilador põe um estágio `Stage::Vca` do rack logo antes do fader de cada canal e do master, e marca os
+segmentos do rack com `vcaSound`. O processador do rack (`lm-session`) aplica `lm_dsp::vca::Vca`:
+
+- no estágio `Vca`: a célula do fader, com profundidade 1;
+- logo depois da dinâmica do canal, quando ela está ligada e o modelo de compressor é da família VCA (`ssl`,
+  `api2500`, `dbx160`): profundidade `1 + redução em dB / 12`;
+- depois do compressor de barramento do master, quando ligado: a mesma regra.
+
+A célula soma ao sinal um segundo e um terceiro harmônicos que crescem com o nível (perto de 0,04 % e 0,005 % em
+0 VU, 0,3 % cada em fundo de escala) e um chiado de -104 dBFS RMS só enquanto há sinal (trecho em silêncio continua
+em silêncio; nenhuma cauda própria). O chiado sai da semente do canal: igual em toda renderização. O ganho não é
+da célula: o fader e o compressor aplicam o seu, limpo. Os números são nossos, a partir do que se publica para essa
+classe de célula; não foram medidos numa mesa.

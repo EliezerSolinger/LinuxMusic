@@ -605,6 +605,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
         NodeSchema::new(ty::MIXER, 2)
             // Absent: "analog"
             .field(FieldSpec::new("mode", FieldKind::Choice(DESK_MODES)).optional())
+            // The sound of the analog desk's VCAs (the faders' and the VCA compressors' gain cells, I-23.12).
+            // Absent: off (a project from before it sounds as it did); a new project has it on
+            .field(FieldSpec::new("vca", FieldKind::Bool).optional())
             .field(object("master", ty::MASTER))
             .field(list_of("channels", ty::CHANNEL))
             .upgrade(1, mixer_v1),

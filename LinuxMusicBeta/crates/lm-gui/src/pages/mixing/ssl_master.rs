@@ -268,7 +268,7 @@ impl MixingPage {
             let key = VCA_MASTERS[i];
             let t = Target::Fader(id, key);
             let travel = self.travel_of(&t, cx);
-            let grab = fh - 20.0 * u;
+            let grab = fh - 22.0 * u;
             let muted = node.as_ref().and_then(|n| n.get(VCA_MUTES[i][0]).and_then(Value::as_bool)).unwrap_or(false);
             let path = VCA_MUTES[i];
             let (t1, t2, t3) = (t.clone(), t.clone(), t);

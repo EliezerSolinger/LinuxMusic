@@ -107,6 +107,7 @@ pub mod small_effects;
 pub mod sound_shaping;
 pub mod spectrum;
 pub mod tolerance;
+pub mod vca;
 pub mod tube;
 pub mod vibed;
 pub mod watsyn;

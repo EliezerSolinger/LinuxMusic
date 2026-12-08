@@ -413,11 +413,12 @@ pub fn panel_bg() -> gpui::Background {
 }
 
 fn cap_size(big: bool, u: f32) -> (f32, f32) {
-    ((if big { 26.0 } else { 20.0 }) * u, (if big { 20.0 } else { 16.0 }) * u)
+    ((if big { 30.0 } else { 22.0 }) * u, (if big { 15.0 } else { 12.0 }) * u)
 }
 
-/// A fader (the small or the big one): a slot and the cap with its line. `t` is the travel, `h` and `w` the size in
-/// pixels already scaled
+/// A fader (the small or the big one): the slot cut in the panel and the knob, a tall block with a finger dip
+/// across its middle, grip ridges above and below it and the index line. `t` is the travel, `h` and `w` the size
+/// in pixels already scaled
 pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
     canvas(
         |_, _, _| {},
@@ -426,25 +427,60 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
             let cx = b.origin.x + b.size.width / 2.0;
             let top = b.origin.y + px(cap_h / 2.0);
             let travel = (h - cap_h).max(1.0);
-            let slot = Bounds::new(point(cx - px(1.4 * u), top), size(px(2.8 * u), px(travel)));
-            window.paint_quad(fill(slot, rgb(0x0c0d0e)).corner_radii(px(1.4 * u)));
+            let a8 = |c: u32, a: f32| {
+                let c = rgb(c);
+                Rgba { r: c.r, g: c.g, b: c.b, a }
+            };
+            let rect = |x: gpui::Pixels, y: gpui::Pixels, ww: f32, hh: f32| Bounds::new(point(x, y), size(px(ww), px(hh)));
+            // the slot: a groove with its lit lower-right edge
+            window.paint_quad(fill(rect(cx - px(1.9 * u), top - px(1.0 * u), 3.8 * u, travel + 2.0 * u), a8(0xffffff, 0.10)).corner_radii(px(1.9 * u)));
+            window.paint_quad(fill(rect(cx - px(1.6 * u), top - px(1.0 * u), 3.0 * u, travel + 1.6 * u), rgb(0x050506)).corner_radii(px(1.5 * u)));
             let cy = top + px(travel * (1.0 - t.clamp(0.0, 1.0) as f32));
-            let body = Bounds::new(point(cx - px(cap_w / 2.0), cy - px(cap_h / 2.0)), size(px(cap_w), px(cap_h)));
-            window.paint_quad(gpui::quad(
-                body,
-                px(2.0 * u),
-                linear_gradient(180.0, linear_color_stop(rgb(0xe4e3d9), 0.0), linear_color_stop(rgb(0x9f9e94), 1.0)),
-                px(1.0),
-                rgb(0x0a0a0b),
+            let (x0, y0) = (cx - px(cap_w / 2.0), cy - px(cap_h / 2.0));
+            // the knob's shadow on the panel
+            for (k, a) in [(1.0f32, 0.12), (0.6, 0.16), (0.3, 0.20)] {
+                window.paint_quad(
+                    fill(rect(x0 + px(2.0 * u * k), y0 + px(2.6 * u * k), cap_w, cap_h), a8(0x000000, a)).corner_radii(px(1.8 * u)),
+                );
+            }
+            // the block: its two slopes fall to the dip in the middle
+            let (hi, mid, lo) = (0xf2f1e8, 0x9a998f, 0xcfcec4);
+            window.paint_quad(fill(rect(x0 - px(0.5), y0 - px(0.5), cap_w + 1.0, cap_h + 1.0), rgb(0x0a0a0b)).corner_radii(px(1.9 * u)));
+            let half = cap_h / 2.0;
+            let top_half = gpui::quad(
+                rect(x0, y0, cap_w, half),
+                px(0.0),
+                linear_gradient(180.0, linear_color_stop(rgb(hi), 0.0), linear_color_stop(rgb(mid), 1.0)),
+                px(0.0),
+                Hsla::transparent_black(),
                 BorderStyle::Solid,
-            ));
-            window.paint_quad(fill(
-                Bounds::new(
-                    point(cx - px(cap_w / 2.0 - 1.5 * u), cy - px(0.9 * u)),
-                    size(px(cap_w - 3.0 * u), px(1.8 * u)),
-                ),
-                rgb(0x141414),
-            ));
+            )
+            .corner_radii(gpui::Corners { top_left: px(1.6 * u), top_right: px(1.6 * u), bottom_left: px(0.0), bottom_right: px(0.0) });
+            let bottom_half = gpui::quad(
+                rect(x0, cy, cap_w, half),
+                px(0.0),
+                linear_gradient(180.0, linear_color_stop(rgb(mid), 0.0), linear_color_stop(rgb(lo), 1.0)),
+                px(0.0),
+                Hsla::transparent_black(),
+                BorderStyle::Solid,
+            )
+            .corner_radii(gpui::Corners { top_left: px(0.0), top_right: px(0.0), bottom_left: px(1.6 * u), bottom_right: px(1.6 * u) });
+            window.paint_quad(top_half);
+            window.paint_quad(bottom_half);
+            // the grip ridges: a dark groove and its lit edge, three above and three below the index
+            let ridges = if big { 3 } else { 2 };
+            for i in 1..=ridges {
+                for sign in [-1.0f32, 1.0] {
+                    let y = cy + px(sign * (2.2 + 2.6 * i as f32) * u);
+                    window.paint_quad(fill(rect(x0 + px(1.2 * u), y - px(0.4 * u), cap_w - 2.4 * u, 0.8 * u), a8(0x000000, 0.34)));
+                    window.paint_quad(fill(rect(x0 + px(1.2 * u), y + px(0.4 * u), cap_w - 2.4 * u, 0.6 * u), a8(0xffffff, 0.40)));
+                }
+            }
+            // the sides: light at the left, shade at the right
+            window.paint_quad(fill(rect(x0, y0 + px(1.5 * u), 0.9 * u, cap_h - 3.0 * u), a8(0xffffff, 0.45)));
+            window.paint_quad(fill(rect(x0 + px(cap_w - 1.1 * u), y0 + px(1.5 * u), 1.1 * u, cap_h - 3.0 * u), a8(0x000000, 0.28)));
+            // the index line
+            window.paint_quad(fill(rect(x0, cy - px(0.9 * u), cap_w, 1.8 * u), rgb(0x0c0c0c)));
         },
     )
     .w(px(w))

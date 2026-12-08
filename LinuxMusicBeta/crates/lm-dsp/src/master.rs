@@ -279,6 +279,11 @@ impl BusCompressor {
         }
     }
 
+    /// The gain reduction now, dB (0 or less)
+    pub fn reduction(&self) -> f32 {
+        self.reduction
+    }
+
     /// The deepest gain reduction since the last call, in dB (0 or less), for its meter
     pub fn take_gain_reduction(&mut self) -> f32 {
         core::mem::take(&mut self.deepest)

@@ -664,7 +664,7 @@ impl MixingPage {
         let t = Target::Fader(id, SMALL_FADER);
         let travel = self.travel_of(&t, cx);
         let hh = SMALL_H * u;
-        let grab = hh - 20.0 * u;
+        let grab = hh - 22.0 * u;
         let (t1, t2, t3) = (t.clone(), t.clone(), t);
         let f = div()
             .id(SharedString::from(format!("small-{}", id.number)))
@@ -730,7 +730,7 @@ impl MixingPage {
         let u = self.u;
         let id = ch.id;
         let travel = view::gain_to_travel(ch.volume);
-        let grab = h - 26.0 * u;
+        let grab = h - 30.0 * u;
         let group = self.core.read(cx).port().find(id).and_then(|n| n.get(VCA_KEY).and_then(Value::as_int)).unwrap_or(0);
         let vca_btn = ssl::sbutton(
             SharedString::from(format!("vca-{}", id.number)),

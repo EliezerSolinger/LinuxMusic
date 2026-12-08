@@ -144,6 +144,8 @@ fn the_channel_eq_acts_through_the_engine() {
     let dir = TempDir::new("eq");
     let mut s = session(&dir);
     let c = setup(&mut s, &dir, "analog");
+    // the EQ alone: without the VCAs' sound, which is not linear at the level this boost reaches
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
     let (l0, _) = render(&s, &dir, "plain.wav");
     set_path(&mut s, c, &["rack", "eq", "lmfFreq"], real(440.0));
     set_path(&mut s, c, &["rack", "eq", "lmfGain"], real(12.0));
@@ -175,4 +177,32 @@ fn the_vca_action_groups_channels() {
     assert_eq!(vca, Some(1));
     let bad = Value::object([("channels", Value::list([Value::text(c.to_string())])), ("group", Value::int(9))]);
     assert!(s.run_action("mixer.vca.group", &bad).is_err());
+}
+
+/// The sound of the VCAs (`mixer.vca`, I-23.12): off, the analog desk renders as it did; on, the faders' gain cells
+/// color the signal a little (the level barely moves), the same on every render; the digital desk has none
+#[test]
+fn the_vca_sound_colors_the_analog_desk_only() {
+    let dir = TempDir::new("vca-sound");
+    let mut s = session(&dir);
+    setup(&mut s, &dir, "analog");
+    // a new project has it on
+    assert_eq!(s.document().root().get("mixer").and_then(|m| m.get("vca")).and_then(Value::as_bool), Some(true));
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
+    let (off, _) = render(&s, &dir, "off.wav");
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(true));
+    let (on, _) = render(&s, &dir, "on.wav");
+    let (again, _) = render(&s, &dir, "again.wav");
+    assert_eq!(on, again, "the same on every render");
+    let n = off.len().min(on.len());
+    let diff = off[..n].iter().zip(&on[..n]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(diff > 1e-6, "the cells add something: {diff}");
+    // three faders and their channels' compressors in a row, at a level well over the nominal: a few percent at most
+    assert!(diff < 0.05 * peak(&off), "and little: {diff} of {}", peak(&off));
+    assert!((peak(&on) / peak(&off) - 1.0).abs() < 0.02, "the level barely moves");
+    set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
+    let (digital_on, _) = render(&s, &dir, "digital-on.wav");
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
+    let (digital_off, _) = render(&s, &dir, "digital-off.wav");
+    assert_eq!(digital_on, digital_off, "the digital desk has no VCA");
 }

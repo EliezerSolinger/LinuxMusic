@@ -1234,6 +1234,8 @@ impl CompilerCore {
         let mut plan = Plan { mpe: env.mpe_ports.clone(), ..Plan::default() };
         let mixer = root.get("mixer").cloned().unwrap_or_default();
         let analog = text(&mixer, "mode", "analog") != "digital";
+        // The sound of the desk's VCAs (I-23.12): the analog desk's, when the project has it on
+        let vca = analog && flag(&mixer, "vca", false);
         let transport = root.get("transport").cloned().unwrap_or_default();
         let project_transpose = int(&transport, "transpose", 0).clamp(-12, 12) as i32;
 
@@ -1745,6 +1747,9 @@ impl CompilerCore {
                 if !analog {
                     seg = seg.with("digital", Value::bool(true));
                 }
+                if vca {
+                    seg = seg.with("vcaSound", Value::bool(true));
+                }
                 let build = Build::Rack {
                     channel: c.id,
                     master: c.master,
@@ -1872,6 +1877,10 @@ impl CompilerCore {
             }
             if wants_polarity {
                 add_rack(self, &mut plan, vec![Stage::Polarity], &mut prev);
+            }
+            // The fader is a VCA: what its gain cell adds, right before the gain
+            if vca {
+                add_rack(self, &mut plan, vec![Stage::Vca], &mut prev);
             }
             let volume = HPlan::Param {
                 owner: c.id,

@@ -117,6 +117,8 @@ struct Choices {
     phase_invert: bool,
     swap: bool,
     digital: bool,
+    /// The sound of the desk's VCAs (`mixer.vca`, I-23.12): after the VCA compressors too
+    vca: bool,
     // The monitoring (the master's last segment, live only)
     monitor: Option<(bool, bool, bool, bool)>,
 }
@@ -170,6 +172,7 @@ impl Choices {
             phase_invert: flag(rack, "channel", "phaseInvert", false),
             swap: flag(rack, "channel", "swap", false),
             digital: rack.get("digital").and_then(Value::as_bool) == Some(true),
+            vca: rack.get("vcaSound").and_then(Value::as_bool) == Some(true),
             monitor: rack.get("monitor").map(|m| {
                 let b = |k: &str| m.get(k).and_then(Value::as_bool) == Some(true);
                 (b("dim"), b("cut"), b("mono"), b("side"))
@@ -187,6 +190,9 @@ struct Pair {
     bus: BusCompressor,
     pre: PreFaders,
     monitoring: Monitoring,
+    /// The fader's gain cell (the `Vca` stage) and the compressor's (after a VCA compressor that is in)
+    fader_vca: lm_dsp::vca::Vca,
+    comp_vca: lm_dsp::vca::Vca,
     /// The MONO switch's crossfade: the mix of the last frame (legacy `m_monoMix`)
     mono_mix: f32,
     /// The WIDTH knob's ramp: the width of the last frame (1 is untouched). NaN until the first call, which
@@ -280,6 +286,8 @@ impl RackProcessor {
                     p
                 },
                 monitoring: Monitoring::default(),
+                fader_vca: lm_dsp::vca::Vca::new(rate_f, seed.wrapping_mul(2).wrapping_add(i as u64)),
+                comp_vca: lm_dsp::vca::Vca::new(rate_f, seed.wrapping_mul(2).wrapping_add(i as u64) ^ 0x5bd1_e995),
                 // Built with MONO on, it starts summed (a change while playing is adopted and crossfades)
                 mono_mix: if choices.mono { 1.0 } else { 0.0 },
                 width_now: f32::NAN,
@@ -398,7 +406,26 @@ impl RackProcessor {
         let p = &mut self.pairs[pair];
         if !self.strip_stages.is_empty() {
             // The channel's segment: its stages of the strip, then the transformer after the EQ (the end of the rack)
-            p.strip.process_stages(frames, &strip, had_input, &tolerance, &self.strip_stages);
+            let comp_is_vca = c.vca
+                && c.dynamics_on
+                && c.comp_model.family() == lm_dsp::dynamics::Family::Vca
+                && self.strip_stages.contains(&lm_dsp::channel_strip::DYNAMICS);
+            if comp_is_vca {
+                // Stage by stage (bit for bit the same as all at once), so the compressor's gain cell colors the
+                // signal right after the dynamics: more the deeper it is reducing
+                for stage in lm_dsp::channel_strip::stage_order(c.pre_eq, c.split) {
+                    if !self.strip_stages.contains(&stage) {
+                        continue;
+                    }
+                    p.strip.process_stages(frames, &strip, had_input, &tolerance, &[stage]);
+                    if stage == lm_dsp::channel_strip::DYNAMICS {
+                        let depth = 1.0 + p.strip.reductions().1.abs() / 12.0;
+                        p.comp_vca.process(frames, had_input, depth);
+                    }
+                }
+            } else {
+                p.strip.process_stages(frames, &strip, had_input, &tolerance, &self.strip_stages);
+            }
             if self.ends_strip && c.transformer_on {
                 for f in frames.iter_mut() {
                     f[0] = p.transformer.process(f[0], 0);
@@ -409,6 +436,7 @@ impl RackProcessor {
         for stage in stages {
             match stage {
                 Stage::Gain | Stage::Filter | Stage::Dynamics | Stage::Eq => {}
+                Stage::Vca => p.fader_vca.process(frames, had_input, 1.0),
                 Stage::Input => {
                     // TRIM (all the way down is off), then MONO crossfaded over the call (legacy Mixer.cpp)
                     if trim != 0.0 {
@@ -460,6 +488,10 @@ impl RackProcessor {
                 Stage::MasterBus => {
                     p.stereo.process(frames, &stereo);
                     p.bus.process(frames, &bus);
+                    if c.vca && c.bus_on && !c.digital {
+                        // the bus compressor's gain cell, more the deeper it is reducing
+                        p.comp_vca.process(frames, had_input, 1.0 + p.bus.reduction().abs() / 12.0);
+                    }
                 }
                 Stage::MasterTransformer => {
                     if c.transformer_on && !c.digital {
@@ -596,6 +628,8 @@ impl Processor for RackProcessor {
             p.master.reset();
             p.stereo.reset();
             p.bus.reset();
+            p.fader_vca.reset();
+            p.comp_vca.reset();
         }
     }
 

@@ -2658,3 +2658,16 @@ Verificação dos VCAs (a pedido): o comportamento do grupo está certo (o mestr
 grupo, soma em dB, com rampa; o CUT silencia; os envios pós-fader acompanham; há teste). Não há emulação do som do
 componente VCA (distorção e ruído que variam com o ganho): o fader é uma multiplicação limpa. Não há SOLO de grupo.
 Ficou para decisão do usuário.
+
+### O som dos VCAs e os knobs dos faders (08/12, a pedido do usuário)
+
+- **Som dos VCAs** (I-23.12): `mixer.vca`, uma chave da mesa inteira ("VCA sound", no painel de configurar do
+  master). Ligada nos projetos novos, desligada (ausente) nos existentes, para que abram soando igual. A célula
+  (`lm-dsp/src/vca.rs`) fica antes do fader de cada canal e do master, e depois dos compressores de VCA (o do
+  canal SSL, API 2500 e dbx 160, e o de barramento), mais forte quanto mais o compressor reduz.
+  - A distorção depende do nível do sinal, não da posição do fader: o estágio fica antes do ganho e não o lê.
+  - O chiado só existe enquanto há sinal, para não criar cauda em trechos de silêncio nem em exportações.
+  - Os coeficientes são estimativas a partir de dados publicados de células dessa classe, não medições.
+  - O teste do EQ pelo motor desliga a chave: com +12 dB o sinal passa de fundo de escala e a célula comprime.
+- **Knobs dos faders**: bloco alto com o rebaixo do dedo no meio, frisos acima e abaixo, traço de índice, laterais
+  com luz e sombra, sombra no painel; o trilho com a borda iluminada.

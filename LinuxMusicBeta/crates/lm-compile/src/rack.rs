@@ -41,6 +41,8 @@ pub enum Stage {
     /// Channel: phase invert and swap, after the effects and before the fader (after the pre-fader tap). Built in both
     /// desk modes, when `phaseInvert` or `swap` is on
     Polarity,
+    /// Channel and master: the fader's gain cell, right before the fader (the analog desk with `mixer.vca` on)
+    Vca,
 }
 
 impl Stage {
@@ -69,6 +71,7 @@ impl Stage {
             Stage::MasterTransformer => "master-transformer",
             Stage::Input => "input",
             Stage::Polarity => "polarity",
+            Stage::Vca => "vca",
         }
     }
 }

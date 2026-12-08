@@ -124,7 +124,22 @@ impl MixingPage {
                         .child(knob(AIR, Cap::Solid(pal::GREY), "AIR", true)),
                 )
                 .child(Self::cfg_title("PRE faders"))
-                .child(self.pre_faders_panel(ch, cx));
+                .child(self.pre_faders_panel(ch, cx))
+                // the sound of the desk's VCAs (the faders' and the VCA compressors' gain cells), for the whole desk
+                .child(Self::cfg_title("Desk"))
+                .child({
+                    let on = model::at(self.core.read(cx).port().root(), &["mixer", "vca"]).and_then(Value::as_bool).unwrap_or(false);
+                    self.chip("cfg-vca-sound", format!("{} {}", if on { "\u{25cf}" } else { "\u{25cb}" }, tr("VCA sound")), on).on_click(
+                        cx.listener(move |p, _, _, cx| {
+                            let op = EditOp::Set {
+                                id: lm_port::Ref::Id(lm_port::ROOT),
+                                path: vec![lm_port::PathStep::key("mixer"), lm_port::PathStep::key("vca")],
+                                value: Value::bool(!on),
+                            };
+                            p.apply("VCA sound", vec![op], cx);
+                        }),
+                    )
+                });
         } else {
             body = body
                 .child(Self::cfg_title("Compressor model"))
