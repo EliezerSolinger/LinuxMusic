@@ -26,14 +26,22 @@ próximo.
       não lineares (triodos de Koren com corrente de grade, pentodos, diodos, núcleos saturando, resistores variáveis),
       ponto de operação DC; A/B contra o ngspice em `lm-dsp/tests/spice_ab.rs` (-91 a -140 dB nos circuitos
       pequenos, -77 a -85 dB no LA-2A, o piso dos dois simuladores num circuito grande)
-- [ ] Base comum restante: histerese dos transformadores, o FET, a célula VCA, as tolerâncias congeladas por instância,
-      o ruído, o modo econômico, o crate `lm-plugins-analog`
+- [x] Tolerâncias por unidade (`Netlist::toleranced`, `T4Params::unit`), sorteadas uma vez por instância e guardadas
+      no projeto (`FieldSpec::drawn`, sorteio no `Edit::insert` do lm-doc); modo econômico genérico
+      (`Circuit::linearize`); netlists juntáveis (`suffixed`, `join`) para as versões estéreo; o crate
+      `lm-plugins-analog`; o estilo de botão `KnobStyle::Analog` e os desenhos vivos em `lm-gui-plugins/src/analogwidgets.rs`;
+      painéis de rack pelo tamanho (`rack_size`, combinado com a sessão da mesa, que desenha o móvel)
+- [ ] Base comum restante: o ruído próprio dos circuitos (térmico dos resistores, das válvulas), a histerese dos
+      transformadores, o FET, a célula VCA; medir o custo em tempo real com a máquina livre
 - [ ] Teletronix LA-2A
   - [x] Circuito do esquema S-1014-1J (`spice/la2a.cir`, `spice/la2a-sidechain.cir`); ponto de operação perto das
         tensões do esquema; distorção, resposta e ganho contra o manual (o ganho máximo fica em 42,2 dB, 1,2 dB acima
         dos 40 +- 1 dB do manual); o T4 (`analog/t4.rs`): painel EL e fotocélula com armadilhas, calibrados contra o
         manual, a Figura 1 e a tese de Stroe (`lm-dsp/tests/la2a.rs`)
-  - [ ] Tolerâncias, ruído, modo econômico, estéreo (os terminais 6 e 7), plugin, painel
+  - [x] Unidades com tolerâncias, modo econômico (a 0,25 dB do circuito, umas 10 vezes mais barato), par estéreo com os
+        terminais 6 ligados (um circuito de sidechain com as duas unidades), plugin `la2a` (o pad do jumper J1: GAIN 50
+        dá ganho unitário), painel 3U fiel (frente e fundo)
+  - [ ] O ruído (75 dB abaixo de +10 dBm no manual), quando o ruído próprio entrar na base
 - [ ] UREI 1176LN
 - [ ] Empirical Labs Distressor (EL8-X)
 - [ ] Fairchild 670
