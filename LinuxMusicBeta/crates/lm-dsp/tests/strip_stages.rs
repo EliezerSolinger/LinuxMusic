@@ -3,10 +3,10 @@
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
 use lm_dsp::channel_strip::{ChannelStrip, InsertPoint, STRIP_STAGES, StripSettings, UNITY_POSITION, stage_after};
-use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, GateMode, GateSettings};
 use lm_dsp::gain_stage::GainModel;
 use lm_dsp::math::sinf;
+use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::tolerance::ChannelTolerance;
 
 #[global_allocator]
@@ -103,7 +103,14 @@ fn every_split_is_bit_for_bit_the_whole_strip() {
                 }
                 let (mut sat_a, mut sat_c) = (0.0, 0.0);
                 assert_no_alloc(|| {
-                    whole.process(&mut a, &s, had_input, &tolerance, point.unwrap_or(InsertPoint::PrePan), point.map(|_| &mut touch as _));
+                    whole.process(
+                        &mut a,
+                        &s,
+                        had_input,
+                        &tolerance,
+                        point.unwrap_or(InsertPoint::PrePan),
+                        point.map(|_| &mut touch as _),
+                    );
                     parts.process_stages(&mut c, &s, had_input, &tolerance, &order[..split]);
                     if point.is_some() {
                         touch(&mut c);

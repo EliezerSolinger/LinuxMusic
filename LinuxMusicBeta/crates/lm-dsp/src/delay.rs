@@ -80,7 +80,11 @@ impl Lfo {
 
     /// Ignored below 0 and above Nyquist
     pub fn set_frequency(&mut self, frequency: f64) {
-        if !frequency.is_finite() || frequency < 0.0 || frequency > f64::from(self.sample_rate) / 2.0 || frequency == self.frequency {
+        if !frequency.is_finite()
+            || frequency < 0.0
+            || frequency > f64::from(self.sample_rate) / 2.0
+            || frequency == self.frequency
+        {
             return;
         }
         self.frequency = frequency;

@@ -696,10 +696,8 @@ mod tests {
         strip.process(&mut frames, &loud, true, &ChannelTolerance::NONE, InsertPoint::PostEq, None);
         let (gate, comp) = strip.reductions();
         assert!(comp > 3.0 && gate == 0.0, "{gate} {comp}");
-        let gated = StripSettings {
-            gate: GateSettings { range: 30.0, threshold: 0.0, ..GateSettings::default() },
-            ..flat()
-        };
+        let gated =
+            StripSettings { gate: GateSettings { range: 30.0, threshold: 0.0, ..GateSettings::default() }, ..flat() };
         let mut quiet = sine(48000, 1000.0, 0.001, 0);
         let mut strip = ChannelStrip::new(RATE);
         strip.process(&mut quiet, &gated, true, &ChannelTolerance::NONE, InsertPoint::PostEq, None);

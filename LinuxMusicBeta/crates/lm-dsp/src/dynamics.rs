@@ -204,10 +204,10 @@ impl CompressorModel {
     pub fn threshold_for(self, amount: f32) -> f32 {
         let amount = amount.clamp(0.0, 1.0);
         match self {
-            CompressorModel::Ssl => 10.0 - 30.0 * amount,     // +10 to -20 (the 4000 G's)
+            CompressorModel::Ssl => 10.0 - 30.0 * amount, // +10 to -20 (the 4000 G's)
             CompressorModel::Api2500 => 10.0 - 30.0 * amount, // +10 to -20
-            CompressorModel::Dbx160 => 12.0 - 50.0 * amount,  // +12 to -38
-            _ => 10.0 - 40.0 * amount,                        // the input driving the unit: ours
+            CompressorModel::Dbx160 => 12.0 - 50.0 * amount, // +12 to -38
+            _ => 10.0 - 40.0 * amount,                    // the input driving the unit: ours
         }
     }
 
@@ -1455,7 +1455,13 @@ mod ssl_knob_tests {
     fn fast_attack_is_faster() {
         let attack = |fast: bool| {
             let mut c = ChannelCompressor::new(RATE);
-            c.begin(CompressorSettings { amount: 1.0, ratio: 1.0, fast, speed: CompressorSpeed::Fast, ..Default::default() });
+            c.begin(CompressorSettings {
+                amount: 1.0,
+                ratio: 1.0,
+                fast,
+                speed: CompressorSpeed::Fast,
+                ..Default::default()
+            });
             let mut frames = 0;
             for n in 0..4800 {
                 let x = 0.7 * crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * n as f32 / RATE);

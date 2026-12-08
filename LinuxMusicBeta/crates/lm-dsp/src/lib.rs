@@ -62,7 +62,6 @@
 #![allow(clippy::needless_range_loop, clippy::excessive_precision)]
 
 pub mod band_limited_wave;
-pub mod ssl_eq;
 pub mod basic_filters;
 pub mod bit_invader;
 pub mod channel_strip;
@@ -93,6 +92,7 @@ pub mod modulation_effects;
 pub mod mono_bass;
 pub mod monstro;
 pub mod nes;
+pub mod noise;
 pub mod organic;
 pub mod oscillator;
 pub mod oversampling;
@@ -106,10 +106,10 @@ pub mod slicert;
 pub mod small_effects;
 pub mod sound_shaping;
 pub mod spectrum;
-pub mod noise;
+pub mod ssl_eq;
 pub mod tolerance;
-pub mod vca;
 pub mod tube;
+pub mod vca;
 pub mod vibed;
 pub mod watsyn;
 pub mod xpressive;
