@@ -282,6 +282,7 @@ impl EffectWindow {
             .child(div().absolute().left(px(26.)).top(px(3.)).child(self.wet_knob(id, x, cx)))
             // the gear: the effect's controls
             .when(installed, |d| {
+                let gear_plugin = x.plugin.clone();
                 d.child(
                     div()
                         .id(("ef-gear", id.number as usize))
@@ -301,6 +302,13 @@ impl EffectWindow {
                         .child(crate::ui::icon("gear").size(px(18.)))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |w, _, _, cx| {
+                            // a panel too large for the dock opens in a window of its own
+                            if lm_gui_plugins::panel_place(&gear_plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
+                                let title = plugin_name(&w.scx.core.read(cx).port().plugins(), &gear_plugin).to_string();
+                                let plugin = gear_plugin.clone();
+                                let _ = w.scx.workspace.update(cx, |ws, cx| ws.open_plugin_popup(id, &plugin, title, cx));
+                                return;
+                            }
                             if let Some(k) = w.open.iter().position(|x| *x == id) {
                                 w.open.remove(k);
                             } else {
@@ -468,7 +476,11 @@ impl EffectWindow {
     fn update_panels(&mut self, inserts: &[PluginView], window: &mut Window, cx: &mut Context<Self>) {
         let want: Vec<(NodeId, Arc<str>)> = inserts
             .iter()
-            .filter(|x| self.open.contains(&x.id) && lm_gui_plugins::has_panel(&x.plugin))
+            .filter(|x| {
+                self.open.contains(&x.id)
+                    && lm_gui_plugins::has_panel(&x.plugin)
+                    && lm_gui_plugins::panel_place(&x.plugin) != Some(lm_gui_plugins::PanelPlace::Popup)
+            })
             .map(|x| (x.id, x.plugin.clone()))
             .collect();
         self.panels.retain(|id, (p, ..)| want.iter().any(|(w, wp)| w == id && wp == p));

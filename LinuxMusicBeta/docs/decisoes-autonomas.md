@@ -2744,3 +2744,15 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   do IMAGE PAN (potência constante, proporcional a 1 - |largura|); a ordem na entrada (fase, M/S, MONO).
 - Desvios de painel por falta de espaço: BAL junto da seção IMAGE (no módulo real fica na entrada), legendas
   "X WIDE" e "FILT", MONO L/R como "MONO" sobre os botões L e R.
+
+### Onde o painel de um efeito aparece (08/12, pedido do usuário)
+
+- Pedido: "os plugins com a janela muito grande têm que abrir em popup; os que têm janela muito pequena, com
+  pouquíssimos controles, não abrem e são desenhados direto no rack".
+- Regra, pelo tamanho do painel próprio (`lm_gui_plugins::panel_place`): até 220 × 130, no próprio rack da
+  Mixagem, sem botão "Controles" (Amplifier, Bass Booster, Bitcrush, Flanger, ReverbSC); acima de 430 em
+  qualquer lado, numa janela própria do tamanho do painel, flutuante, que fecha com o efeito (Compressor,
+  Equalizer, Spectrum Analyzer, Slew Distortion); o resto, na cadeia de efeitos da lateral, como antes.
+- Os limites são escolha minha (a largura do rack e o que cabe numa lateral). Efeitos sem painel próprio, mesmo
+  com poucos controles, continuam abrindo na lateral: desenhar os controles genéricos no rack fica a fazer. A
+  posição da janela própria não é lembrada.

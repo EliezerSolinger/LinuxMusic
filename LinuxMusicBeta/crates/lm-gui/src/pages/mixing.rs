@@ -318,6 +318,8 @@ pub struct MixingPage {
     /// group channels whose members are hidden (F-MIX-011): the interface's state, as in the legacy
     collapsed: HashSet<NodeId>,
     drag: Option<Drag>,
+    /// The small panels drawn in the rack itself (a plugin of a few controls has nothing to open), by insert
+    rack_panels: HashMap<NodeId, (std::sync::Arc<str>, gpui::AnyView)>,
     menu: Option<(Menu, Point<Pixels>)>,
     clipboard: Option<f64>,
     /// the highest peak since the last click, per channel, in dB (PeakIndicator)
@@ -393,6 +395,7 @@ impl MixingPage {
             linked,
             collapsed: HashSet::new(),
             drag: None,
+            rack_panels: HashMap::new(),
             menu: None,
             clipboard: None,
             peaks: HashMap::new(),
@@ -1036,6 +1039,36 @@ impl MixingPage {
 
     fn open_effect(&mut self, insert: NodeId, window: &mut Window, cx: &mut Context<Self>) {
         let _ = self.workspace.update(cx, |ws, cx| ws.open(Screen::Effect, Some(insert), window, cx));
+    }
+
+    /// Keeps a panel for each insert of the selected channel whose plugin's panel is small enough for the rack
+    fn update_rack_panels(&mut self, chs: &[ChannelView], window: &mut Window, cx: &mut Context<Self>) {
+        let want: Vec<(NodeId, std::sync::Arc<str>)> = chs
+            .iter()
+            .filter(|c| Some(c.id) == self.selected)
+            .flat_map(|c| c.inserts.iter())
+            .filter(|x| lm_gui_plugins::panel_place(&x.plugin) == Some(lm_gui_plugins::PanelPlace::Rack))
+            .map(|x| (x.id, x.plugin.clone()))
+            .collect();
+        self.rack_panels.retain(|id, (p, _)| want.iter().any(|(w, wp)| w == id && wp == p));
+        for (id, plugin) in want {
+            if !self.rack_panels.contains_key(&id)
+                && let Some(view) = lm_gui_plugins::open(&plugin, id, self.core.clone(), window, cx)
+            {
+                self.rack_panels.insert(id, (plugin, view));
+            }
+        }
+    }
+
+    /// The effect's controls: a large panel in a window of its own, the others in the effects' window
+    fn open_controls(&mut self, insert: NodeId, plugin: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if lm_gui_plugins::panel_place(plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
+            let title = crate::ui::i18n::plugin_name_text(&format!("plugin.{plugin}.name")).to_string();
+            let plugin = plugin.to_owned();
+            let _ = self.workspace.update(cx, |ws, cx| ws.open_plugin_popup(insert, &plugin, title, cx));
+        } else {
+            self.open_effect(insert, window, cx);
+        }
     }
 
     /// "Add effect": the browser's effects, to add to this channel (EffectRackView::addEffect)
@@ -2191,19 +2224,18 @@ impl MixingPage {
             .iter()
             .map(|ins| {
                 let (iid, bypass, point) = (ins.id, ins.bypass, ins.point.to_string());
-                div()
-                    .id(SharedString::from(format!("rack-{}", iid.number)))
-                    .debug_selector(move || format!("rack-{}", iid.number))
-                    .mx(px(6.))
-                    .mb(px(4.))
+                let plugin = ins.plugin.clone();
+                // a small panel is drawn here, under the row, and has nothing to open
+                let inline = self.rack_panels.get(&iid).filter(|(p, _)| *p == plugin).map(|(_, v)| v.clone());
+                let panel = inline.clone().and_then(|view| {
+                    let (w, h) = lm_gui_plugins::panel_size(&plugin)?;
+                    Some(div().flex().justify_center().pb(px(4.)).child(div().flex_none().w(px(w)).h(px(h)).child(view)))
+                });
+                let row = div()
                     .p(px(4.))
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .rounded(px(3.))
-                    .bg(c(THEME.bg3))
-                    .border_1()
-                    .border_color(c(THEME.line))
                     .child(
                         div()
                             .id(SharedString::from(format!("rack-led-{}", iid.number)))
@@ -2220,7 +2252,7 @@ impl MixingPage {
                             .overflow_hidden()
                             .text_size(px(11.))
                             .text_color(c(if bypass { THEME.text3 } else { THEME.text }))
-                            .child(effect_name(&ins.plugin)),
+                            .child(crate::ui::i18n::plugin_name_text(&format!("plugin.{}.name", ins.plugin))),
                     )
                     .when(analog && !master, |d| {
                         d.child(
@@ -2275,18 +2307,32 @@ impl MixingPage {
                                 cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0, id, ev, w, cx)),
                             )
                     })
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("controls-{}", iid.number)))
-                            .debug_selector(move || format!("controls-{}", iid.number))
-                            .px(px(4.))
-                            .rounded(px(2.))
-                            .bg(c(THEME.bg4))
-                            .text_size(px(9.))
-                            .cursor_pointer()
-                            .child(tr("Controls"))
-                            .on_click(cx.listener(move |p, _, w, cx| p.open_effect(iid, w, cx))),
-                    )
+                    .when(inline.is_none(), |d| {
+                        let plugin = plugin.clone();
+                        d.child(
+                            div()
+                                .id(SharedString::from(format!("controls-{}", iid.number)))
+                                .debug_selector(move || format!("controls-{}", iid.number))
+                                .px(px(4.))
+                                .rounded(px(2.))
+                                .bg(c(THEME.bg4))
+                                .text_size(px(9.))
+                                .cursor_pointer()
+                                .child(tr("Controls"))
+                                .on_click(cx.listener(move |p, _, w, cx| p.open_controls(iid, &plugin, w, cx))),
+                        )
+                    });
+                div()
+                    .id(SharedString::from(format!("rack-{}", iid.number)))
+                    .debug_selector(move || format!("rack-{}", iid.number))
+                    .mx(px(6.))
+                    .mb(px(4.))
+                    .rounded(px(3.))
+                    .bg(c(THEME.bg3))
+                    .border_1()
+                    .border_color(c(THEME.line))
+                    .child(row)
+                    .children(panel)
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -2804,6 +2850,7 @@ impl Render for MixingPage {
         if self.selected.is_none_or(|s| !chs.iter().any(|c| c.id == s)) {
             self.selected = chs.iter().find(|c| c.kind == ChannelKind::Master).map(|c| c.id);
         }
+        self.update_rack_panels(&chs, window, cx);
         // the peaks since the last click
         {
             let core = self.core.read(cx);

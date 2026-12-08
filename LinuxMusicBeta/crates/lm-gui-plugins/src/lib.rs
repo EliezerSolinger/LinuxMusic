@@ -44,6 +44,33 @@ pub fn panel_size(plugin: &str) -> Option<(f32, f32)> {
     panels::spec(plugin).map(|s| s.size)
 }
 
+/// Where a plugin's panel is shown, by its size
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PanelPlace {
+    /// A few controls in a small panel: drawn in the rack itself, under the effect's row, with nothing to open
+    Rack,
+    /// In the effects' window, under the effect's card
+    Window,
+    /// Too large for a dock: in a window of its own
+    Popup,
+}
+
+/// The largest panel the rack draws in itself, and the largest one a dock holds
+pub const RACK_PANEL: (f32, f32) = (220.0, 130.0);
+pub const DOCK_PANEL: (f32, f32) = (430.0, 430.0);
+
+/// Where the plugin's panel is shown; `None` for a plugin without one
+pub fn panel_place(plugin: &str) -> Option<PanelPlace> {
+    let (w, h) = panel_size(plugin)?;
+    Some(if w <= RACK_PANEL.0 && h <= RACK_PANEL.1 {
+        PanelPlace::Rack
+    } else if w > DOCK_PANEL.0 || h > DOCK_PANEL.1 {
+        PanelPlace::Popup
+    } else {
+        PanelPlace::Window
+    })
+}
+
 /// The panel of a plugin node, or `None` for a plugin without one
 pub fn open<H: PortHost>(
     plugin: &str,

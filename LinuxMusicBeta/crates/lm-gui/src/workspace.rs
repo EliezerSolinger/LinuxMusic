@@ -94,6 +94,8 @@ pub struct Workspace {
     device_failed: bool,
     /// The pages and screens in a window of their own (F-JAN-006), with the window
     detached: Vec<(Detachable, gpui::AnyWindowHandle)>,
+    /// The plugins whose panel is in a window of its own (too large for a dock), by node
+    popups: Vec<(NodeId, gpui::AnyWindowHandle)>,
 }
 
 /// What a detached window shows: the page or screen, with the guard that closes the gestures a release outside
@@ -110,6 +112,31 @@ impl Render for Hosted {
             self.activation = Some(lm_gui_plugins::guard_activation(self.core.clone(), window, cx));
         }
         div().size_full().child(self.view.clone()).child(lm_gui_plugins::release_guard(self.core.downgrade()))
+    }
+}
+
+/// A plugin's panel in a window of its own: it closes when its node is gone
+struct PluginPopup {
+    view: AnyView,
+    core: Entity<Core>,
+    node: NodeId,
+    activation: Option<gpui::Subscription>,
+    _observe: gpui::Subscription,
+}
+
+impl Render for PluginPopup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.activation.is_none() {
+            self.activation = Some(lm_gui_plugins::guard_activation(self.core.clone(), window, cx));
+        }
+        if self.core.read(cx).port().find(self.node).is_none() {
+            window.remove_window();
+        }
+        div()
+            .size_full()
+            .bg(c(THEME.bg1))
+            .child(self.view.clone())
+            .child(lm_gui_plugins::release_guard(self.core.downgrade()))
     }
 }
 
@@ -270,6 +297,7 @@ impl Workspace {
             native_menus: String::new(),
             device_failed: false,
             detached: Vec::new(),
+            popups: Vec::new(),
             _activation: activation,
         };
         // what is there at the start is not news: only the notices that come later float
@@ -1252,6 +1280,44 @@ impl Workspace {
                     cx.notify();
                 }),
             )
+    }
+
+    /// A plugin's panel in a window of its own, the panel's size (a panel too large for a dock): opened, or
+    /// brought to the front when it is open already
+    pub fn open_plugin_popup(&mut self, node: NodeId, plugin: &str, title: String, cx: &mut Context<Self>) {
+        self.popups.retain(|(_, h)| h.update(cx, |_, _, _| ()).is_ok());
+        if let Some((_, h)) = self.popups.iter().find(|(n, _)| *n == node) {
+            let _ = h.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        let Some((w, h)) = lm_gui_plugins::panel_size(plugin) else { return };
+        let core = self.core.clone();
+        let plugin = plugin.to_owned();
+        let options = gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(120.), px(120.)),
+                gpui::size(px(w), px(h)),
+            ))),
+            is_resizable: false,
+            kind: gpui::WindowKind::Floating,
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            let view = lm_gui_plugins::open(&plugin, node, core.clone(), window, cx)
+                .unwrap_or_else(|| cx.new(|_| gpui::Empty).into());
+            let popup = cx.new(|cx| PluginPopup {
+                view,
+                node,
+                activation: None,
+                _observe: cx.observe(&core, |_, _, cx| cx.notify()),
+                core,
+            });
+            cx.new(|cx| gpui_component::Root::new(popup, window, cx))
+        });
+        if let Ok(handle) = opened {
+            self.popups.push((node, handle.into()));
+        }
     }
 
     /// The right dock at least `width` wide (within its range): a plugin's own panel is as wide as it is
