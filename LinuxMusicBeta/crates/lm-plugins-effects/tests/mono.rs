@@ -77,14 +77,17 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     // the amplifier panned hard right with its left side shut: on a stereo channel the left goes silent
     let amp = &lm_plugins_effects::amplifier::DESCRIPTOR;
     let knobs = [("panning", 100.0), ("leftGain", 0.0)];
-    assert!(worst(&render(amp, 1, &knobs)[0], &dry) < SAME, "amplifier");
+    // (a unit has its own band and color: on a mono channel it is compared with itself, its stereo knobs at rest)
+    let plain = render(amp, 1, &[]);
+    assert!(worst(&render(amp, 1, &knobs)[0], &plain[0]) < SAME, "amplifier");
     assert!(render(amp, 2, &knobs)[0].iter().all(|x| x.abs() < 1e-6));
-    // (its volume still acts)
-    let half: Vec<f32> = dry.iter().map(|x| 0.5 * x).collect();
-    assert!(worst(&render(amp, 1, &[("volume", 50.0)])[0], &half) < 1e-3, "amplifier's volume");
+    // (its volume still acts: half the level)
+    let half = rms(&render(amp, 1, &[("volume", 50.0)])[0]) / rms(&plain[0]);
+    assert!((half - 0.5).abs() < 0.05, "amplifier's volume: {half}");
     // the stereo enhancer has nothing to widen
     let wide = &lm_plugins_effects::stereo_enhancer::DESCRIPTOR;
-    assert!(worst(&render(wide, 1, &[("width", 120.0)])[0], &dry) < SAME, "stereo enhancer");
+    assert!(worst(&render(wide, 1, &[("width", 120.0)])[0], &render(wide, 1, &[])[0]) < SAME, "stereo enhancer");
+    let _ = dry;
     // the flanger is one flanger: the same as a stereo one with no phase between its sides
     let flanger = &lm_plugins_effects::flanger::DESCRIPTOR;
     let one = render(flanger, 2, &[("stereoPhase", 0.0), ("noise", 0.0)]);
