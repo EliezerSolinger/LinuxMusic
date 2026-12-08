@@ -251,7 +251,8 @@ pub fn render(
 ) -> Result<SampleData> {
     let (plugin, state, view, mut events) = prepare(registry, source, rate, first_soundfont)?;
     let spec = ProcessSpec { sample_rate: rate, max_block: BLOCK };
-    let mut processor = registry.build(&plugin, &state, &BuildContext { spec, resources: &view, channels: 0, offline: true })?;
+    let mut processor =
+        registry.build(&plugin, &state, &BuildContext { spec, resources: &view, channels: 0, offline: true })?;
     let effect = registry.kind(&plugin) == Some(lm_plugin::PluginKind::Effect);
     let ins = if effect { 2 } else { 0 };
     let outputs: usize = registry

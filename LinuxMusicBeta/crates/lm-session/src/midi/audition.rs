@@ -13,7 +13,13 @@ use crate::session::Session;
 impl Session {
     /// Starts playing `item` alone, from `from` to `to` (ticks inside the item; the whole item, or its repeating
     /// part, by default), in a loop when `repeat`
-    pub(crate) fn audition_start(&mut self, item: NodeId, from: Option<i64>, to: Option<i64>, repeat: bool) -> Result<()> {
+    pub(crate) fn audition_start(
+        &mut self,
+        item: NodeId,
+        from: Option<i64>,
+        to: Option<i64>,
+        repeat: bool,
+    ) -> Result<()> {
         let root = self.document.root();
         let found = root
             .get("tracks")

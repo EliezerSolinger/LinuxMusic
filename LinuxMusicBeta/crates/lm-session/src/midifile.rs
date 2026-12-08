@@ -314,9 +314,11 @@ pub fn plan(smf: &Smf, ppq: i64) -> Value {
                             ("channel", int(0)),
                             (
                                 "points",
-                                Value::list(points.into_iter().map(|(t, v)| {
-                                    Value::object([("tick", int(t)), ("value", int(v))])
-                                })),
+                                Value::list(
+                                    points
+                                        .into_iter()
+                                        .map(|(t, v)| Value::object([("tick", int(t)), ("value", int(v))])),
+                                ),
                             ),
                         ])
                     });
@@ -749,7 +751,11 @@ mod tests {
                             ("plugin", Value::text("sampler")),
                             (
                                 "state",
-                                Value::object([("format", Value::text("sf2")), ("bank", int(133)), ("program", int(40))]),
+                                Value::object([
+                                    ("format", Value::text("sf2")),
+                                    ("bank", int(133)),
+                                    ("program", int(40)),
+                                ]),
                             ),
                         ]),
                     ),

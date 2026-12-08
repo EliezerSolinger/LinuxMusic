@@ -57,7 +57,8 @@ fn a_save_keeps_the_previous_file_in_backup() {
     let dir = TempDir::new("keep");
     let folder = dir.join("song");
     let mut s = session(&dir);
-    s.set_preference(&[lm_state::PathStep::key("backup"), lm_state::PathStep::key("kept")], Value::int(2)).expect("pref");
+    s.set_preference(&[lm_state::PathStep::key("backup"), lm_state::PathStep::key("kept")], Value::int(2))
+        .expect("pref");
     s.create(folder.clone()).expect("create");
     let mut versions = Vec::new();
     for name in ["A", "B", "C", "D"] {

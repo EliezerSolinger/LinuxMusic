@@ -74,7 +74,6 @@ fn set(s: &mut Session, id: NodeId, key: &str, v: Value) {
     settle(s);
 }
 
-
 fn set_path(s: &mut Session, id: NodeId, path: &[&str], v: Value) {
     let steps: Vec<PathStep> = path.iter().map(|k| PathStep::key(k)).collect();
     s.document_mut().transact(Label::new("test"), |e| e.set(id, &steps, v)).expect("set");
@@ -118,7 +117,12 @@ fn an_fx_send_reaches_its_return() {
     let mut ret = None;
     s.document_mut()
         .transact(Label::new("test.return"), |e| {
-            ret = Some(e.insert(ROOT, "mixer.channels", 0, Value::object([("return", Value::bool(true)), ("fx", Value::int(1))]))?);
+            ret = Some(e.insert(
+                ROOT,
+                "mixer.channels",
+                0,
+                Value::object([("return", Value::bool(true)), ("fx", Value::int(1))]),
+            )?);
             Ok(())
         })
         .expect("return");
@@ -169,10 +173,7 @@ fn the_vca_action_groups_channels() {
     let dir = TempDir::new("vca-action");
     let mut s = session(&dir);
     let c = setup(&mut s, &dir, "digital");
-    let params = Value::object([
-        ("channels", Value::list([Value::text(c.to_string())])),
-        ("group", Value::int(0)),
-    ]);
+    let params = Value::object([("channels", Value::list([Value::text(c.to_string())])), ("group", Value::int(0))]);
     s.run_action("mixer.vca.group", &params).expect("action");
     let vca = s.document().find(c).and_then(|n| n.get("vca").and_then(Value::as_int));
     assert_eq!(vca, Some(1));
@@ -240,7 +241,14 @@ fn two_channels_share_a_vca_group() {
     let dir = TempDir::new("vca-two");
     let mut s = session(&dir);
     let c = setup(&mut s, &dir, "digital");
-    let other = s.document().root().get("mixer").and_then(|m| m.get("channels")).and_then(|l| l.at(1)).and_then(|v| v.get("id").and_then(Value::as_text).map(str::to_owned)).expect("the source channel");
+    let other = s
+        .document()
+        .root()
+        .get("mixer")
+        .and_then(|m| m.get("channels"))
+        .and_then(|l| l.at(1))
+        .and_then(|v| v.get("id").and_then(Value::as_text).map(str::to_owned))
+        .expect("the source channel");
     let other = NodeId::parse(&other).expect("id");
     let (l0, _) = render(&s, &dir, "plain.wav");
     set_path(&mut s, c, &["vca"], Value::int(1));

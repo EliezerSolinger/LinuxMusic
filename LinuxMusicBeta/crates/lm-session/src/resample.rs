@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use lm_base::{Error, Label, Result};
 use lm_port::Target;
-use lm_state::{NodeId, Resource, ROOT, Value};
+use lm_state::{NodeId, ROOT, Resource, Value};
 
 use crate::export::{ExportRequest, FileFormat, Normalize, StemsBy};
 use crate::session::Session;
@@ -65,9 +65,11 @@ impl Session {
         self.start(Label::new("session.resampling"), Target::Project, true, "resample", move |cancel, progress| {
             let done = (|| {
                 let report = crate::export::export_request(job, &request, cancel, progress)?;
-                let file = report.get("file").and_then(Value::as_text).filter(|f| !f.is_empty()).ok_or_else(|| {
-                    Error::new("session.export.nothing")
-                })?;
+                let file = report
+                    .get("file")
+                    .and_then(Value::as_text)
+                    .filter(|f| !f.is_empty())
+                    .ok_or_else(|| Error::new("session.export.nothing"))?;
                 let imported = lm_io::import_file(std::path::Path::new(file), &project, rate, cancel, progress)?;
                 Ok(Value::object([
                     ("resource", Value::resource(Resource::new("audio", &imported.key)?)),
@@ -96,9 +98,9 @@ impl Session {
         let index = self.document().root().get("tracks").map_or(0, Value::len);
         let node = resample_track(&name, &resource, length);
         self.request(&resource);
-        let r = self.document_mut().transact(Label::new("session.resample"), |e| {
-            e.insert(ROOT, "tracks", index, node).map(|_| ())
-        });
+        let r = self
+            .document_mut()
+            .transact(Label::new("session.resample"), |e| e.insert(ROOT, "tracks", index, node).map(|_| ()));
         if let Err(e) = r {
             self.notices().error(&e, Some(Target::Project), None);
         }

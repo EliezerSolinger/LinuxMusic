@@ -161,7 +161,9 @@ fn folders_of(prefs: &Value) -> std::collections::BTreeMap<String, Vec<std::path
             .filter(|t| !t.is_empty() && t.len() <= MAX_FOLDER_LEN && !t.contains('\0'))
             .take(MAX_FOLDERS)
             .map(|t| match t.strip_prefix("~/") {
-                Some(rest) => std::env::var_os("HOME").map_or_else(|| t.into(), |h| std::path::Path::new(&h).join(rest)),
+                Some(rest) => {
+                    std::env::var_os("HOME").map_or_else(|| t.into(), |h| std::path::Path::new(&h).join(rest))
+                }
                 None => t.into(),
             })
             .collect();
@@ -747,11 +749,7 @@ mod tests {
     }
 
     fn entry(format: &str, uri: &str, reason: &str) -> Value {
-        Value::object([
-            ("format", Value::text(format)),
-            ("uri", Value::text(uri)),
-            ("reason", Value::text(reason)),
-        ])
+        Value::object([("format", Value::text(format)), ("uri", Value::text(uri)), ("reason", Value::text(reason))])
     }
 
     fn uris(v: &[Value]) -> Vec<&str> {

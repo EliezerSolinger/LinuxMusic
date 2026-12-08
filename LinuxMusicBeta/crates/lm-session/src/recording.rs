@@ -270,7 +270,8 @@ pub fn audio_item(
         let marked: Vec<Value> = gaps
             .iter()
             .filter_map(|g| {
-                let (a, b) = (i64::try_from(g.file_frame).ok()?, i64::try_from(g.file_frame.saturating_add(g.frames)).ok()?);
+                let (a, b) =
+                    (i64::try_from(g.file_frame).ok()?, i64::try_from(g.file_frame.saturating_add(g.frames)).ok()?);
                 (b > from && a < to && b > a)
                     .then(|| Value::object([("frame", Value::int(a)), ("frames", Value::int(b - a))]))
             })

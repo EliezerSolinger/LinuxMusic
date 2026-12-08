@@ -949,7 +949,8 @@ impl CorePort for LocalPort {
     fn prepare_preview(&mut self, entry: EntryId) -> Pending<Preview> {
         // An effect or an instrument of the plugin pages: by its id (these entries have no file)
         let plugin_source = self.session.registry().entries().find_map(|d| {
-            let instrument = entry_id(BrowsePage::Instruments, d.id) == entry && d.kind == lm_plugin::PluginKind::Instrument;
+            let instrument =
+                entry_id(BrowsePage::Instruments, d.id) == entry && d.kind == lm_plugin::PluginKind::Instrument;
             let effect = entry_id(BrowsePage::Effects, d.id) == entry && d.kind == lm_plugin::PluginKind::Effect;
             if instrument {
                 Some(crate::preview::Source::Instrument(d.id.to_owned()))

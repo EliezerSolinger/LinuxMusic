@@ -760,7 +760,8 @@ fn render_stem(
         files.push(path);
     }
     Ok(meter)
-}impl crate::session::Session {
+}
+impl crate::session::Session {
     /// "clip.export_sample" (F-PRJ-026): the sample an audio item plays (its first lane, from the lane's offset, as
     /// long as the item) written as a 24-bit FLAC at `path`, in an operation with cancel. The item's gain, fades and
     /// the comp are not applied: it is the sample, not the render (the track's export is that)
@@ -833,5 +834,3 @@ fn render_stem(
         ))
     }
 }
-
-

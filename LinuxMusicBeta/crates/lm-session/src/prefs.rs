@@ -58,7 +58,7 @@ pub fn defaults() -> Value {
                 ("channelMeter", Value::text("peak")),
             ]),
         ),
-(
+        (
             "metronome",
             o(vec![
                 ("when", Value::text("recording")),

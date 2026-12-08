@@ -844,4 +844,3 @@ impl Session {
 fn real(v: &Value, key: &str) -> f64 {
     v.get(key).and_then(Value::as_real).unwrap_or(0.0)
 }
-

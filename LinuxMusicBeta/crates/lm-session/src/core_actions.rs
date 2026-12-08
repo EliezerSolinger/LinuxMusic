@@ -67,7 +67,10 @@ pub fn factory_template(
                         e,
                         Value::object([
                             ("name", Value::text(format!("Audio {i}"))),
-                            ("input", Value::object([("device", Value::text("in")), ("channels", Value::list([n(i)]))])),
+                            (
+                                "input",
+                                Value::object([("device", Value::text("in")), ("channels", Value::list([n(i)]))]),
+                            ),
                         ]),
                     )?;
                 }
@@ -80,7 +83,10 @@ pub fn factory_template(
                         "instrument",
                         Value::object([
                             ("plugin", Value::text("sampler")),
-                            ("state", Value::object([("format", Value::text("kit")), ("kit", Value::text("black-pearl"))])),
+                            (
+                                "state",
+                                Value::object([("format", Value::text("kit")), ("kit", Value::text("black-pearl"))]),
+                            ),
                         ]),
                     ),
                 ]);
@@ -272,8 +278,10 @@ pub(crate) static ACTIONS: &[ActionSpec] = &[
         label: "action.browser.set_tags",
         run: |s, p| {
             let path = need(p, "path")?;
-            let tags: Vec<String> =
-                p.get("tags").map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect()).unwrap_or_default();
+            let tags: Vec<String> = p
+                .get("tags")
+                .map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect())
+                .unwrap_or_default();
             s.set_file_tags(&path, &tags)
         },
         enabled: always,
@@ -1759,7 +1767,7 @@ pub(crate) fn next_version_name(name: &str, exists: impl Fn(&str) -> bool) -> St
 
 #[cfg(test)]
 mod version_tests {
-    use super::{TAGS_MAX, TAG_LEN, clean_tags, next_version_name};
+    use super::{TAG_LEN, TAGS_MAX, clean_tags, next_version_name};
 
     #[test]
     fn tags_are_cleaned_and_limited() {

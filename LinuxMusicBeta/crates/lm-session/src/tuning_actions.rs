@@ -118,9 +118,8 @@ fn save(s: &mut Session, p: &Value) -> Result<()> {
         .ok_or_else(|| Error::new("tuning.file.none").arg("file", field))?;
     let from = lm_io::resource_path_of(s.project().folder.root(), TUNING_KIND, resource.key())?
         .ok_or_else(|| Error::new("tuning.file.none").arg("file", field))?;
-    std::fs::copy(&from, path).map_err(|e| {
-        Error::new("tuning.file.unwritable").arg("path", path.to_string()).arg("why", e.to_string())
-    })?;
+    std::fs::copy(&from, path)
+        .map_err(|e| Error::new("tuning.file.unwritable").arg("path", path.to_string()).arg("why", e.to_string()))?;
     Ok(())
 }
 

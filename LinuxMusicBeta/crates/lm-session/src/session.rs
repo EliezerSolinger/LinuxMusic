@@ -2947,8 +2947,13 @@ impl Session {
             gaps += take.gaps.len();
             let track = take.tracks.first().and_then(|t| NodeId::parse(t).ok()).filter(|t| self.document.exists(*t));
             for planned in crate::recording::plan_items(take, layered) {
-                let item =
-                    crate::recording::audio_item(map.as_ref().ok(), &planned, &resource, take.latency + take.pdc, &take.gaps);
+                let item = crate::recording::audio_item(
+                    map.as_ref().ok(),
+                    &planned,
+                    &resource,
+                    take.latency + take.pdc,
+                    &take.gaps,
+                );
                 placed.push((track, item));
             }
         }
@@ -3289,7 +3294,8 @@ mod calibration_tests {
 
     #[test]
     fn the_manual_offset_is_per_device_pair_and_limited() {
-        let entry = |pair: &str, frames: i64| Value::object([("devices", Value::text(pair)), ("frames", Value::int(frames))]);
+        let entry =
+            |pair: &str, frames: i64| Value::object([("devices", Value::text(pair)), ("frames", Value::int(frames))]);
         let list = Value::list([entry("a|b", 32), entry("c|d", 90_000)]);
         assert_eq!(manual_offset(Some(&list), "a|b"), 32);
         assert_eq!(manual_offset(Some(&list), "c|d"), 48_000);

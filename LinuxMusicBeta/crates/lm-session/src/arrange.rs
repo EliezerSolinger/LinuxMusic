@@ -491,7 +491,10 @@ impl Session {
             .map(|l| {
                 l.items()
                     .filter_map(|v| {
-                        Some((NodeId::parse(v.get("id")?.as_text()?).ok()?, v.get("vca").and_then(Value::as_int).unwrap_or(0)))
+                        Some((
+                            NodeId::parse(v.get("id")?.as_text()?).ok()?,
+                            v.get("vca").and_then(Value::as_int).unwrap_or(0),
+                        ))
                     })
                     .collect()
             })
@@ -559,7 +562,8 @@ impl Session {
             let track = tracks[index.min(tracks.len() - 1)];
             let raw = int(it, "start", 0);
             let map = tempo_map(self.document().root())?;
-            let start = if node.get("timebase").and_then(Value::as_text) == Some("audio") { map.tick_at(raw) } else { raw };
+            let start =
+                if node.get("timebase").and_then(Value::as_text) == Some("audio") { map.tick_at(raw) } else { raw };
             out.push(Copied {
                 clip: lm_doc::Clip { type_name: lm_doc::schemas::types::ITEM, node, source_uuid: uuid.clone() },
                 track,

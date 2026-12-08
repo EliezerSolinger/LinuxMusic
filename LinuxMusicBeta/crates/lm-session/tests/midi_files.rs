@@ -142,10 +142,13 @@ fn bend_aftertouch_and_cc_become_control_lanes_of_the_item() {
     let item = track.get("items").unwrap().at(0).unwrap().clone();
     let lanes: Vec<Value> = item.get("controls").unwrap().items().cloned().collect();
     let bend = lanes.iter().find(|l| l.get("kind").and_then(Value::as_text) == Some("pitchBend")).expect("bend lane");
-    let ticks: Vec<i64> = bend.get("points").unwrap().items().filter_map(|p| p.get("tick").and_then(Value::as_int)).collect();
+    let ticks: Vec<i64> =
+        bend.get("points").unwrap().items().filter_map(|p| p.get("tick").and_then(Value::as_int)).collect();
     assert_eq!(ticks, vec![0, 480], "480 file ppq to 960");
-    assert!(lanes.iter().any(|l| l.get("kind").and_then(Value::as_text) == Some("cc")
-        && l.get("number").and_then(Value::as_int) == Some(1)));
+    assert!(
+        lanes.iter().any(|l| l.get("kind").and_then(Value::as_text) == Some("cc")
+            && l.get("number").and_then(Value::as_int) == Some(1))
+    );
 }
 
 #[test]
@@ -157,7 +160,10 @@ fn only_an_audio_item_exports_its_sample() {
     let err = s
         .run_action(
             "clip.export_sample",
-            &Value::object([("item", Value::text(item.to_string())), ("path", Value::text(dir.join("x.flac").to_str().unwrap()))]),
+            &Value::object([
+                ("item", Value::text(item.to_string())),
+                ("path", Value::text(dir.join("x.flac").to_str().unwrap())),
+            ]),
         )
         .unwrap_err();
     assert_eq!(err.key(), "export.sample.no_audio");
