@@ -2368,16 +2368,19 @@ Sob a mesma chave, o **ruído do amplificador operacional do estágio de ganho**
 um amp op: a tensão de ruído equivalente de entrada da folha de dados (NE5534 3,5 nV/√Hz, RC4558 8 nV/√Hz, TL072
 18 nV/√Hz), sobre a banda inteira, multiplicada pelo ganho do estágio (nunca menos que 1), somada logo depois do
 estágio. Na calibração única da mesa (abaixo): o 5534 em ganho unitário fica em -124 dBu, 128 dB abaixo de 0 VU e
-150 dB abaixo do trilho. Não entram o ruído térmico da fonte e da rede de realimentação nem o ruído de corrente. As válvulas e o
-FLAT não têm ruído modelado.
+150 dB abaixo do trilho. Não entram o ruído térmico da fonte e da rede de realimentação nem o ruído de corrente. O FLAT não tem
+ruído; o das válvulas está descrito abaixo.
 
 **Calibração única da mesa analógica.** Todos os estágios usam a mesma régua: 0 VU = +4 dBu (1,228 V RMS) =
 -18 dBFS. Os amp ops do estágio de ganho ficam em ±18 V, como numa mesa grande, com os números em volts: o 5534
 começa a saturar em 11,2 V (-1,8 dBFS, 16 dB acima de 0 VU) e o trilho fica em 15,6 V para 600 ohms (+1,1 dBFS,
 19 dB acima de 0 VU); o TL072 tem joelho em 8,9 V e só entrega 9 V em 600 ohms; o 4558, joelho em 8 V e 12 V em
 600 ohms. Taxa de variação, banda morta do 4558 e limite de modo comum do TL072 (14 V negativos) seguem a mesma
-régua. O LED CLIP do FLAT acende perto de 16 V. As válvulas mantêm a própria escala (o 12AX7 começa a cortar em
-0 dBFS com o GAIN no meio). Antes, o trilho ficava em +24 dBFS: projetos antigos que empurravam o GAIN passam a
+régua. O LED CLIP do FLAT acende perto de 16 V. As válvulas usam como referência uma mesa valvulada, o pré do console Universal Audio 610 (12AX7 e
+12AT7 em dois estágios classe A; saída máxima de +20 dBm no manual do 2-610): com o GAIN no meio, o 12AX7 começa a
+cortar em +20 dBu, 16 dB acima de 0 VU (-2 dBFS; antes, 0 dBFS), e as outras válvulas nos próprios níveis em
+relação a ele. O ruído das válvulas entra sob `mixer.noise`: o ruído de disparo na grade, como o ruído térmico
+de 2,5/gm ohms (12AX7 5,1 nV/√Hz, 12AT7 2,7, 12AU7 4,3), sem o ruído de cintilação; não acompanha o GAIN. Antes, o trilho ficava em +24 dBFS: projetos antigos que empurravam o GAIN passam a
 saturar muito antes, como na mesa real.
 
 **Modelos do estágio de ganho.** `rack.tube` versão 3: o modelo `5532` saiu (só diferia do `5534` na taxa de

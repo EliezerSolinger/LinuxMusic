@@ -14,6 +14,10 @@ const OVERSAMPLING: usize = 1 << OVERSAMPLING_STAGES;
 /// 0 VU is +4 dBu, a sine of 1.228 V RMS, at -18 dBFS. So the op-amps, on the +-18 V of a large desk, swing
 /// 16 V, +1.3 dBFS: 19 dB over 0 VU, a real desk's headroom
 pub const VOLTS_PER_UNIT: f32 = 1.228 * std::f32::consts::SQRT_2 / 0.125_892_54;
+/// Where the 12AX7 stage starts to clip with the GAIN pot in the middle, linear: a tube desk's maximum output of
+/// +20 dBm (the Universal Audio 610 preamp's, a 12AX7 and a 12AT7 in two class A stages, as its maker's manual of
+/// the 2-610 gives it), 16 dB over 0 VU: -2 dBFS
+pub const TUBE_CLIP_LEVEL: f32 = 7.745_967 * std::f32::consts::SQRT_2 / VOLTS_PER_UNIT;
 const DC_BLOCKER_FREQUENCY: f32 = 5.0;
 /// The CLIP LED lights this close to the limit (-3 dB)
 const CLIP_WARNING: f32 = 0.708;
@@ -35,8 +39,8 @@ const TUBE_COLOR_RANGE: f32 = 12.0;
 ///     13 V/us, made to drive 600 ohms. The NE5532 is its dual and was a model of its own, which only differed
 ///     by a slew rate (9 V/us) that no signal ever met: its key now means this one.
 /// - Tubes, preamp triodes in a common cathode stage (Norman Koren's model, see [`TubeStage`]), driven in volts:
-///   with the GAIN pot in the middle, the 12AX7 starts to clip at 0 dBFS, so it colors from -6 dBFS; the others clip
-///   at their own levels:
+///   with the GAIN pot in the middle, the 12AX7 starts to clip at [`TUBE_CLIP_LEVEL`] (+20 dBu, -2 dBFS), so it
+///   colors from -8 dBFS; the others clip at their own levels:
 ///   - 12AX7, the usual stage;
 ///   - 12AX7 V (vintage): biased cold, clipping first towards cutoff, rich in even harmonics;
 ///   - 12AX7 H (hot): biased hot on a higher supply, clipping alike on both sides, stronger in odd harmonics;
@@ -90,9 +94,14 @@ impl GainModel {
     }
 
     /// The op-amp's equivalent input noise voltage, V per root Hz (the datasheets' typical figures at 1 kHz:
-    /// NE5534 3.5 nV, RC4558 8 nV, TL072 18 nV); `None` for what is not an op-amp
+    /// NE5534 3.5 nV, RC4558 8 nV, TL072 18 nV); a tube's, at its grid: its shot noise as the thermal noise of
+    /// 2.5 / gm ohms (the datasheets' transconductances: 12AX7 1.6 mA/V, 5.1 nV; 12AT7 5.5 mA/V, 2.7 nV; 12AU7
+    /// 2.2 mA/V, 4.3 nV), without its flicker noise; `None` for FLAT
     pub fn noise_density(self) -> Option<f32> {
         match self {
+            GainModel::Tube12AX7 | GainModel::Tube12AX7Vintage | GainModel::Tube12AX7Hot => Some(5.1e-9),
+            GainModel::Tube12AT7 => Some(2.7e-9),
+            GainModel::Tube12AU7 => Some(4.3e-9),
             GainModel::OpAmp5534 => Some(3.5e-9),
             GainModel::OpAmp4558 => Some(8.0e-9),
             GainModel::OpAmpTL072 => Some(18.0e-9),
@@ -100,12 +109,17 @@ impl GainModel {
         }
     }
 
-    /// The RMS, in the signal's units, of the op-amp's noise at its output over the whole band of `sample_rate`,
+    /// The RMS, in the signal's units, of the stage's noise at its output over the whole band of `sample_rate`.
+    /// A tube's is its grid's, on the grid's own scale (the pot drives the grid and the stage is brought back to
+    /// unity, so it does not follow the pot). An op-amp's is
     /// for a stage of gain `gain` (its noise gain is that, and never under 1): the voltage noise alone, on the
     /// desk's scale ([`VOLTS_PER_UNIT`]). The source's and the feedback network's thermal noise
     /// and the op-amp's current noise are not in it
     pub fn noise_rms(self, gain: f32, sample_rate: f32) -> Option<f32> {
         let density = self.noise_density()?;
+        if self.is_tube() {
+            return Some(density * (sample_rate * 0.5).max(0.0).sqrt() / tube_models().volts_per_unit);
+        }
         Some(density * (sample_rate * 0.5).max(0.0).sqrt() * gain.max(1.0) / VOLTS_PER_UNIT)
     }
 
@@ -206,7 +220,7 @@ struct TubeModels {
     at7: TubeModel,
     au7: TubeModel,
     /// Volts at the grid per unit of the signal with the GAIN pot in the middle: the 12AX7 starts to clip at
-    /// 0 dBFS, so it colors from -6 dBFS; the other tubes, at their own levels
+    /// [`TUBE_CLIP_LEVEL`]; the other tubes, at their own levels
     volts_per_unit: f32,
 }
 
@@ -231,7 +245,7 @@ fn tube_models() -> &'static TubeModels {
         let at7 = triode(60.0, 1.35, 460.0, 300.0, 300.0, 1.5e-12, 2.2e-12);
         let au7 = triode(21.5, 1.3, 1180.0, 84.0, 300.0, 1.5e-12, 1.6e-12);
         let ax7_model = TubeModel::new(TubeCircuit::new(ax7, 250.0, 100e3, 1.5e3, 22e-6));
-        let volts_per_unit = ax7_model.headroom as f32;
+        let volts_per_unit = ax7_model.headroom as f32 / TUBE_CLIP_LEVEL;
         TubeModels {
             ax7: ax7_model,
             ax7_cold: TubeModel::new(TubeCircuit::new(ax7, 250.0, 100e3, 2.7e3, 22e-6)),
@@ -261,7 +275,7 @@ pub fn tube(model: GainModel, sample: f32) -> f32 {
     stage.at(sample * volts).plate / (stage.gain * f64::from(volts)) as f32
 }
 
-/// Where a tube starts to clip, linear, with the GAIN pot in the middle (0 dBFS for the 12AX7)
+/// Where a tube starts to clip, linear, with the GAIN pot in the middle ([`TUBE_CLIP_LEVEL`] for the 12AX7)
 pub fn tube_clip_level(model: GainModel) -> f32 {
     tube_model(model).headroom as f32 / tube_models().volts_per_unit
 }
@@ -526,7 +540,12 @@ mod tests {
                 > GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap()
         );
         assert!(GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap() > rms);
-        assert_eq!(GainModel::Tube12AX7.noise_rms(1.0, 40000.0), None);
+        // a tube's noise is its grid's, whatever the pot: the 12AX7's 0.7 uV over 20 kHz against a grid that
+        // clips at about a volt, so more than 100 dB under 0 VU
+        let tube = GainModel::Tube12AX7.noise_rms(1.0, 40000.0).unwrap();
+        assert_eq!(GainModel::Tube12AX7.noise_rms(8.0, 40000.0), Some(tube));
+        let below_vu = 20.0 * (tube / (0.125_892_54 * std::f32::consts::FRAC_1_SQRT_2)).log10();
+        assert!(below_vu < -100.0 && below_vu > -125.0, "{below_vu}");
         assert_eq!(GainModel::Flat.noise_rms(1.0, 40000.0), None);
     }
 
@@ -544,7 +563,9 @@ mod tests {
             let y = tube(model, 0.01);
             assert!((y / 0.01 - 1.0).abs() < 0.02, "{model:?}: {y}");
         }
-        assert!((tube_clip_level(GainModel::Tube12AX7) - 1.0).abs() < 1e-6);
+        assert!((tube_clip_level(GainModel::Tube12AX7) - TUBE_CLIP_LEVEL).abs() < 1e-6);
+        // +20 dBu: 16 dB over 0 VU
+        assert!((20.0 * TUBE_CLIP_LEVEL.log10() + 2.0).abs() < 0.1);
     }
 
     #[test]

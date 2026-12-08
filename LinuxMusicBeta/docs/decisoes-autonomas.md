@@ -2707,3 +2707,12 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   o GAIN. Os casos de comparação com o legado que usam amp op saíram da comparação (`REPLACED` no teste A/B). As
   válvulas ficaram na escala antiga. Limite conhecido, herdado do legado: com sinal de banda cheia muito acima do
   trilho, a saída do estágio passa do trilho (o que os filtros de sobreamostragem não devolvem).
+- **Válvulas pela referência de uma mesa valvulada (08/12, decisão do usuário):** a referência é o pré do console
+  Universal Audio 610 (manual do 2-610 do fabricante: 12AX7 + 12AT7, dois estágios classe A com realimentação
+  variável, saída máxima +20 dBm, relação sinal-ruído acima de 82 dB). O 12AX7 passa a cortar em +20 dBu (-2 dBFS)
+  com o GAIN no meio, 2 dB antes de onde cortava. O esquema original do 610-A não foi lido (só achei o anexo num
+  fórum, sem acesso), então a referência calibra nível e margem; o circuito continua o triodo em catodo comum,
+  sem o segundo estágio, a realimentação nem o transformador de saída do 610. O ruído das válvulas vem da física
+  do triodo (2,5/gm), não do número de 82 dB do manual, que inclui o ganho de microfone. Três casos A/B do
+  caminho leve das válvulas passaram a ter tolerância: o estágio é o mesmo (bate bit a bit com escala potência de
+  dois), mas os estados lentos em precisão simples divergem pelo arredondamento da escala (até -33 dBFS num caso).

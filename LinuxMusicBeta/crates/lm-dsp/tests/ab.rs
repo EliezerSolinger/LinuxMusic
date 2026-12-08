@@ -27,6 +27,21 @@ const NULL: f32 = 3.162_277_7e-5;
 /// Cases where the port differs from the legacy program on purpose, with the largest difference allowed and why
 const INTENTIONAL: &[(&str, f32, &str)] = &[
     (
+        "strip-12ax7-light",
+        0.004,
+        "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",
+    ),
+    (
+        "strip-12ax7-vintage",
+        0.005,
+        "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",
+    ),
+    (
+        "strip-12at7-exact-gain",
+        0.03,
+        "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",
+    ),
+    (
         "kicker-default",
         0.001,
         "The legacy SweepOsc kept its phase growing in single precision: its pitch drifts with the rate and the note's length (2 cents at 96 kHz after a second, so the tuning differs between rates, U36). The port wraps the phase into one period, the same sine; the two part by the legacy's rounding, about -64 dBFS half a second into the note",
@@ -1459,7 +1474,12 @@ fn run(case: &Value) -> Vec<[f32; 2]> {
         // The static curve alone: the tube's transfer function and where it clips
         let model = GainModel::from_key(case["settings"]["drive"].as_str().unwrap()).unwrap();
         for frame in &mut out {
-            *frame = [lm_dsp::gain_stage::tube(model, frame[0]), lm_dsp::gain_stage::tube_clip_level(model)];
+            // on the legacy's scale, where the 12AX7 clipped at 0 dBFS (it does at a tube desk's +20 dBu now)
+            let scale = lm_dsp::gain_stage::TUBE_CLIP_LEVEL;
+            *frame = [
+                lm_dsp::gain_stage::tube(model, frame[0] * scale) / scale,
+                lm_dsp::gain_stage::tube_clip_level(model) / scale,
+            ];
         }
         return out;
     }
@@ -1469,6 +1489,12 @@ fn run(case: &Value) -> Vec<[f32; 2]> {
     let mut strip = ChannelStrip::new(RATE);
     let mut master = Master::new();
     let (mut settings, mut tolerance) = strip_settings(&case["settings"]);
+    // A strip with a tube, on the legacy's scale (see the tube's curve above): the rest of these cases is linear
+    let tube_scale = (strip_unit && case["settings"]["drive"].as_str().is_some_and(|k| k.starts_with("12a")))
+        .then_some(lm_dsp::gain_stage::TUBE_CLIP_LEVEL);
+    if let Some(scale) = tube_scale {
+        out.iter_mut().for_each(|f| *f = [f[0] * scale, f[1] * scale]);
+    }
     if !strip_unit {
         master.apply(&case["settings"]);
     }
@@ -1489,6 +1515,9 @@ fn run(case: &Value) -> Vec<[f32; 2]> {
             master.process(span);
         }
         start += block;
+    }
+    if let Some(scale) = tube_scale {
+        out.iter_mut().for_each(|f| *f = [f[0] / scale, f[1] / scale]);
     }
     out
 }

@@ -13,13 +13,13 @@ use std::any::Any;
 use lm_base::{Error, Result};
 use lm_compile::{RackParam, Stage};
 use lm_dsp::channel_strip::{ChannelStrip, StripSettings, UNITY_POSITION};
-use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, GateMode, GateSettings};
 use lm_dsp::gain_stage::GainModel;
 use lm_dsp::master::{
     BusCompressor, BusCompressorSettings, BusRatio, Correlation, MasterAnalog, MonitorSettings, Monitoring, PreFaders,
     StereoSection, StereoSettings,
 };
+use lm_dsp::ssl_eq::{EqSettings, Series};
 use lm_dsp::tolerance::{ChannelTolerance, OutputTransformer, TransformerCore};
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};
 use lm_state::{PathStep, Value};
@@ -254,16 +254,14 @@ impl RackProcessor {
         }
         // The channel strip's stages, as lm-dsp numbers them (none for the input, polarity and master segments)
         let indices: Vec<usize> = stages.iter().filter_map(|s| Stage::CHANNEL.iter().position(|c| c == s)).collect();
-        if !master
-            && !indices.is_empty()
-            && stages.iter().any(|s| matches!(s, Stage::Input | Stage::Polarity))
-        {
+        if !master && !indices.is_empty() && stages.iter().any(|s| matches!(s, Stage::Input | Stage::Polarity)) {
             return Err(Error::new("session.rack.stages")
                 .arg("stages", stages.iter().map(|s| s.key()).collect::<Vec<_>>().join(",")));
         }
         let strip_stages = if master { Vec::new() } else { indices };
         let choices = Choices::read(rack)?;
-        let last_of_strip = lm_dsp::channel_strip::stage_order(choices.pre_eq, choices.split)[lm_dsp::channel_strip::STRIP_STAGES - 1];
+        let last_of_strip =
+            lm_dsp::channel_strip::stage_order(choices.pre_eq, choices.split)[lm_dsp::channel_strip::STRIP_STAGES - 1];
         let ends_strip = strip_stages.contains(&last_of_strip);
         let mut values = Vec::with_capacity(params.len());
         for p in &params {
@@ -407,7 +405,8 @@ impl RackProcessor {
         let pre = [self.value("channel", "preLeft"), self.value("channel", "preRight")];
         let level = self.value("monitor", "level");
         // the fader's cell works at the fader's gain times its VCA group master's (1 on the master)
-        let fader_gain = self.value("channel", "volume") * if self.master { 1.0 } else { self.value("channel", "vcaGroup") };
+        let fader_gain =
+            self.value("channel", "volume") * if self.master { 1.0 } else { self.value("channel", "vcaGroup") };
         let tolerance = self.tolerance;
         let stages = &self.stages;
         let frames = &mut self.scratch[..n];
@@ -418,7 +417,7 @@ impl RackProcessor {
                 && c.dynamics_on
                 && c.comp_model.family() == lm_dsp::dynamics::Family::Vca
                 && self.strip_stages.contains(&lm_dsp::channel_strip::DYNAMICS);
-            // The desk's noise of the gain stage: its op-amp's, at the gain the GAIN pot gives it
+            // The desk's noise of the gain stage: its op-amp's, at the gain the GAIN pot gives it, or its tube's
             let op_amp_noise = (c.noise && c.tube_on && self.strip_stages.contains(&lm_dsp::channel_strip::GAIN))
                 .then(|| c.model.noise_rms(lm_dsp::channel_strip::pot_gain(strip.gain), self.rate as f32))
                 .flatten();
@@ -503,7 +502,7 @@ impl RackProcessor {
                     p.pre.process(frames, pre);
                     if !c.digital && c.tube_on && c.model != GainModel::Flat {
                         p.master.process_drive(frames, c.model, c.realistic);
-                        // the desk's noise: the master's op-amp at unity gain
+                        // the desk's noise: the master's op-amp at unity gain, or its tube
                         if c.noise
                             && let Some(rms) = c.model.noise_rms(1.0, self.rate as f32)
                         {
