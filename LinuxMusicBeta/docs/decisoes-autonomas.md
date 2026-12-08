@@ -2642,5 +2642,6 @@ uma foto de um canal G remontado em rack (cores dos knobs).
   em sombra), números da escala, ponteiro afilado com sombra, a tampa do mecanismo no pé e o reflexo do vidro.
   O medidor do compressor é o mesmo desenho com fundo escuro. O arco da escala se ajusta à largura do mostrador.
 - Knob: sombra suave no painel, parede com borda iluminada em cima à esquerda e escura embaixo à direita,
-  serrilha em relevo, tampa colorida abaulada com brilho, traço indicador com contorno.
+  corpo liso (o knob real é um cilindro quase reto, sem serrilha), tampa colorida abaulada com brilho ocupando
+  quase todo o corpo, traço indicador na tampa e descendo pela lateral.
 - Painel: filete de luz na borda esquerda de cada módulo e a área do fader grande numa placa mais escura.

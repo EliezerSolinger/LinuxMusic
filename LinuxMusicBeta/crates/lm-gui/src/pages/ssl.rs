@@ -150,20 +150,8 @@ pub fn knob_face(cap: Cap, t: f64, d: f32, u: f32, enabled: bool, bipolar: bool,
             window.paint_quad(grad_at(c, shade(body, 124.0 * dim), shade(body, 52.0 * dim), cr, 135.0));
             arc(cr - 0.5 * u, -100.0, 10.0, 0.8 * u, a8(0xffffff, 0.45 * dim), window);
             arc(cr - 0.5 * u, 80.0, 190.0, 0.8 * u, a8(0x000000, 0.35), window);
-            let ir = cr * 0.64;
-            // the knurl: a dark groove and its lit edge, all around the wall
-            for k in 0..24 {
-                let a = (k as f32 / 24.0) * std::f32::consts::TAU;
-                for (da, color) in [(0.0f32, a8(0x000000, 0.30)), (0.07, a8(0xffffff, 0.22 * dim))] {
-                    let (sn, cs) = (a + da).sin_cos();
-                    let mut pb = PathBuilder::stroke(px(0.5 * u));
-                    pb.move_to(point(c.x + px(sn * (ir + 1.0 * u)), c.y - px(cs * (ir + 1.0 * u))));
-                    pb.line_to(point(c.x + px(sn * (cr - 0.9 * u)), c.y - px(cs * (cr - 0.9 * u))));
-                    if let Ok(p) = pb.build() {
-                        window.paint_path(p, color);
-                    }
-                }
-            }
+            // the body is a smooth cylinder only a little wider at its foot: the cap is most of what is seen
+            let ir = cr * 0.82;
             // the cap in its recess: a dark joint, the colored top slightly domed, its gloss
             let top = match cap {
                 Cap::Black(_) => 0x1c1d1f,
@@ -186,12 +174,12 @@ pub fn knob_face(cap: Cap, t: f64, d: f32, u: f32, enabled: bool, bipolar: bool,
             let gloss = point(c.x - px(ir * 0.34), c.y - px(ir * 0.38));
             window.paint_quad(fill(disc_at(gloss, ir * 0.42), a8(0xffffff, 0.16 * dim)).corner_radii(px(ir * 0.42)));
             window.paint_quad(fill(disc_at(gloss, ir * 0.20), a8(0xffffff, 0.22 * dim)).corner_radii(px(ir * 0.20)));
-            // the indicator: a white line across the cap (dark on a light cap) with its edge, a groove down the wall
+            // the indicator: a white line on the cap (dark on a light cap) from near its edge inward, and down the wall
             let light_cap = matches!(cap, Cap::Solid(_)) && !cap.dark();
             let segments: [(f32, f32, f32, Rgba); 3] = [
-                (0.10, 0.64, 2.3, a8(0x000000, 0.35)),
-                (0.10, 0.64, 1.4, if light_cap { rgb(0x151515) } else { rgb(0xfafafa) }),
-                (0.66, 1.0, 1.2, if band.is_some() { rgb(0xf0f0f0) } else { rgb(0x1a1a1a) }),
+                (0.30, 0.82, 2.3, a8(0x000000, 0.35)),
+                (0.30, 0.82, 1.4, if light_cap { rgb(0x151515) } else { rgb(0xfafafa) }),
+                (0.84, 1.0, 1.4, if band.is_some() { rgb(0xf0f0f0) } else { rgb(0x1a1a1a) }),
             ];
             for (from, to, width, color) in segments {
                 let mut pb = PathBuilder::stroke(px(width * u));
