@@ -1,7 +1,7 @@
 //! The nonlinear parts of [`super::Circuit`] and their library, with the same equations written for ngspice in
 //! [`spice_library`].
 
-use super::fast::{logistic, pow, softplus};
+use super::fast::{exp, ln};
 use crate::math::atan;
 use crate::tube::{Current, Triode};
 
@@ -35,7 +35,7 @@ pub struct PentodeCurrents {
 impl Pentode {
     pub fn currents(&self, vg1k: f64, vg2k: f64, vpk: f64) -> PentodeCurrents {
         let mut c = PentodeCurrents::default();
-        let grid = TRIODE_GRID.grid_current(vg1k);
+        let grid = grid_current(vg1k);
         c.grid = grid.value;
         c.jacobian[0][0] = grid.by_grid;
 
@@ -51,12 +51,11 @@ impl Pentode {
             }
             // The plate
             let x = self.kp * (1.0 / self.mu + vg1k / vg2k);
-            let soft = softplus(x);
+            let (soft, sigma) = softplus_logistic(x);
             let e1 = vg2k / self.kp * soft;
             if e1 > 1e-12 && vpk > 0.0 {
-                let sigma = logistic(x);
                 let knee = atan(vpk / self.kvb);
-                let power = pow(e1, self.ex - 1.0);
+                let power = exp((self.ex - 1.0) * ln(e1));
                 let base = 2.0 * power * e1 / self.kg1;
                 c.plate = base * knee;
                 let by_e1 = 2.0 * self.ex * power / self.kg1 * knee;
@@ -70,10 +69,6 @@ impl Pentode {
         c
     }
 }
-
-/// Whose grid current every tube shares (the triode's [`Triode::grid_current`] does not use the other parameters)
-const TRIODE_GRID: Triode =
-    Triode { mu: 1.0, ex: 1.0, kg1: 1.0, kp: 1.0, kvb: 1.0, grid_to_plate: 0.0, grid_to_cathode: 0.0 };
 
 /// The triodes, by the name a netlist uses: Koren's parameters, and the datasheets' capacitances
 pub const TRIODES: &[(&str, Triode)] = &[
@@ -157,32 +152,63 @@ pub const TRIODE_PLATE_TO_CATHODE: f64 = 0.46e-12;
 /// [`Triode::plate_current`], with the solver's fast exp and ln
 #[inline]
 pub(super) fn triode_currents(t: &Triode, vgk: f64, vpk: f64) -> (Current, Current) {
-    // Dempwolf and Zölzer's grid current (crate::tube's constants)
-    let x = 13.9 * vgk;
-    let soft = softplus(x) / 13.9;
-    let grid = if soft <= 1e-300 {
-        Current::default()
-    } else {
-        let power = pow(soft, 0.354);
-        Current { value: 6.06e-4 * power * soft, by_grid: 6.06e-4 * 1.354 * power * logistic(x), by_plate: 0.0 }
-    };
+    let grid = grid_current(vgk);
     if vpk <= 0.0 {
         return (grid, Current::default());
     }
     let root = (t.kvb + vpk * vpk).sqrt();
     let x = t.kp * (1.0 / t.mu + vgk / root);
-    let soft = softplus(x);
+    let (soft, sigma) = softplus_logistic(x);
     let e1 = vpk / t.kp * soft;
     if e1 <= 1e-12 {
         return (grid, Current::default());
     }
-    let sigma = logistic(x);
-    let power = pow(e1, t.ex - 1.0);
+    let power = exp((t.ex - 1.0) * ln(e1));
     let value = 2.0 * power * e1 / t.kg1;
     let by_e1 = 2.0 * t.ex * power / t.kg1;
     let e1_by_grid = vpk * sigma / root;
     let e1_by_plate = soft / t.kp - vpk * vpk * vgk * sigma / (root * root * root);
     (grid, Current { value, by_grid: by_e1 * e1_by_grid, by_plate: by_e1 * e1_by_plate })
+}
+
+/// ln(1 + e^x) and its derivative, the logistic function, from one exponential
+#[inline]
+fn softplus_logistic(x: f64) -> (f64, f64) {
+    if x > 36.0 {
+        (x, 1.0)
+    } else if x < -36.0 {
+        let e = exp(x);
+        (e, e)
+    } else {
+        let e = exp(x);
+        let u = 1.0 + e;
+        // ln(1 + e), accurate where e is small too
+        (ln(u) - ((u - 1.0) - e) / u, e / u)
+    }
+}
+
+/// Dempwolf and Zölzer's grid current, 6.06e-4 (ln(1 + e^(13.9 v)) / 13.9)^1.354 (crate::tube's), and its
+/// derivative. Below -0.66 V (the grid's usual place) ln(1 + e) is e (1 - e / 2) within e^3 / 3 < 4e-13, so one
+/// more exponential gives the power without a logarithm
+#[inline]
+fn grid_current(vgk: f64) -> Current {
+    const G: f64 = 6.06e-4;
+    const N: f64 = 1.354;
+    const SHARPNESS: f64 = 13.9;
+    const LN_SHARPNESS: f64 = 2.631_888_840_136_646;
+    let x = SHARPNESS * vgk;
+    if x < -700.0 {
+        return Current::default();
+    }
+    if x < -9.2 {
+        let e = exp(x);
+        let value = G * exp(N * (x - LN_SHARPNESS - e / 2.0 - e * e / 8.0));
+        return Current { value, by_grid: N * SHARPNESS * value * (1.0 - e / 2.0), by_plate: 0.0 };
+    }
+    let (soft, sigma) = softplus_logistic(x);
+    let s = soft / SHARPNESS;
+    let power = exp((N - 1.0) * ln(s));
+    Current { value: G * power * s, by_grid: G * N * power * sigma, by_plate: 0.0 }
 }
 
 /// The same devices for ngspice: subcircuits whose behavioral sources compute the same equations

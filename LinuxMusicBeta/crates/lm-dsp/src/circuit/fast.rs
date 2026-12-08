@@ -1,5 +1,6 @@
 //! What the devices evaluate many times a sample, written for speed: exp and ln accurate to a few ulps (range
-//! reduction and polynomials, the same on every platform), and a dot product the compiler vectorizes.
+//! reduction and polynomials, the same on every platform), softplus (its tests' reference), and a dot product the
+//! compiler vectorizes.
 
 const LN2_HI: f64 = 6.931_471_803_691_238_164_90e-1;
 const LN2_LO: f64 = 1.908_214_929_270_587_700_02e-10;
@@ -65,14 +66,8 @@ pub fn ln(x: f64) -> f64 {
     e * LN2_HI + (e * LN2_LO + ln_m)
 }
 
-/// x^y for x > 0
-#[inline]
-pub fn pow(x: f64, y: f64) -> f64 {
-    exp(y * ln(x))
-}
-
 /// ln(1 + e^x), without overflow
-#[inline]
+#[cfg(test)]
 pub fn softplus(x: f64) -> f64 {
     if x > 36.0 {
         x
@@ -84,12 +79,6 @@ pub fn softplus(x: f64) -> f64 {
         let u = 1.0 + e;
         ln(u) - ((u - 1.0) - e) / u
     }
-}
-
-/// The logistic function, the derivative of [`softplus`]
-#[inline]
-pub fn logistic(x: f64) -> f64 {
-    1.0 / (1.0 + exp(-x))
 }
 
 /// a . b, over the shorter length, in four lanes

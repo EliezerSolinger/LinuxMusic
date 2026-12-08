@@ -29,8 +29,9 @@ const GMIN: f64 = 1e-12;
 const SHORT: f64 = 1e3;
 /// Newton's method's limits
 const MAX_ITERATIONS: usize = 60;
-/// Of the ports' last step, relative: the currents follow it to first order, so they are within its square
-const TOLERANCE: f64 = 1e-5;
+/// Of the ports' last step, relative: the currents follow it to first order, so they are within its square (at the
+/// LA-2A's rate, its output within -123 dB of a solution to 1e-9)
+const TOLERANCE: f64 = 1e-3;
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -164,8 +165,9 @@ pub struct Circuit {
     conductances: Vec<f64>,
     flux: Vec<f64>,
     last_voltage: Vec<f64>,
-    /// The ports one sample before, for the next sample's first guess
+    /// The ports one and two samples before, for the next sample's first guess
     previous_ports: Vec<f64>,
+    older_ports: Vec<f64>,
     /// The ports at the operating point, where [`Self::reset`] puts them back
     rest_ports: Vec<f64>,
     /// The states and the devices' currents at the DC operating point: z holds their deviations from these, so that
@@ -176,8 +178,10 @@ pub struct Circuit {
     /// Linearized ([`Self::linearize`]): every nonlinear part replaced by its slopes at the operating point
     linearized: Option<Linearized>,
     dirty: bool,
-    /// Iterations of the last sample, for tests and statistics
+    /// Iterations of the last sample, and the samples Newton's method did not converge on from its first guess (it
+    /// starts again from the linear part's), for tests and statistics
     pub iterations: usize,
+    pub restarts: u64,
 
     // Scratch
     a: Vec<f64>,
@@ -189,6 +193,9 @@ pub struct Circuit {
     residual: Vec<f64>,
     device_jacobian: Vec<f64>,
     next: Vec<f64>,
+    /// K by columns (each device output's column of port voltages), and the ports' LU's row exchanges
+    k_columns: Vec<f64>,
+    port_pivots: Vec<usize>,
 }
 
 fn index(node: Node) -> Option<usize> {
@@ -256,6 +263,60 @@ fn invert(a: &mut [f64], inverse: &mut [f64], pivots: &mut [usize], n: usize) ->
         }
     }
     true
+}
+
+/// Factors @p m (n x n, row major) in place as P m = L U, the multipliers below the diagonal; false if singular
+fn lu_factor(m: &mut [f64], pivots: &mut [usize], n: usize) -> bool {
+    for k in 0..n {
+        let mut best = k;
+        let mut size = m[k * n + k].abs();
+        for r in k + 1..n {
+            let v = m[r * n + k].abs();
+            if v > size {
+                best = r;
+                size = v;
+            }
+        }
+        if size == 0.0 || !size.is_finite() {
+            return false;
+        }
+        pivots[k] = best;
+        if best != k {
+            for c in 0..n {
+                m.swap(k * n + c, best * n + c);
+            }
+        }
+        let inverse = 1.0 / m[k * n + k];
+        let (top, rest) = m.split_at_mut((k + 1) * n);
+        let pivot_row = &top[k * n + k + 1..k * n + n];
+        for row in rest.chunks_exact_mut(n) {
+            let f = row[k] * inverse;
+            row[k] = f;
+            if f != 0.0 {
+                for (x, p) in row[k + 1..].iter_mut().zip(pivot_row) {
+                    *x -= f * p;
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Solves with [`lu_factor`]'s factors, @p b in place
+fn lu_solve(m: &[f64], pivots: &[usize], b: &mut [f64], n: usize) {
+    for k in 0..n {
+        b.swap(k, pivots[k]);
+    }
+    for r in 0..n {
+        let row = &m[r * n..r * n + r];
+        let v: f64 = row.iter().zip(&b[..r]).map(|(a, x)| a * x).sum();
+        b[r] -= v;
+    }
+    for r in (0..n).rev() {
+        let row = &m[r * n + r + 1..r * n + n];
+        let v: f64 = row.iter().zip(&b[r + 1..n]).map(|(a, x)| a * x).sum();
+        b[r] = (b[r] - v) / m[r * n + r];
+    }
 }
 
 /// Solves m x = b in place (m destroyed); false if singular
@@ -331,12 +392,14 @@ impl Circuit {
             flux: Vec::new(),
             last_voltage: Vec::new(),
             previous_ports: Vec::new(),
+            older_ports: Vec::new(),
             rest_ports: Vec::new(),
             state_reference: Vec::new(),
             current_reference: Vec::new(),
             linearized: None,
             dirty: false,
             iterations: 0,
+            restarts: 0,
             a: Vec::new(),
             inverse: Vec::new(),
             pivots: Vec::new(),
@@ -346,6 +409,8 @@ impl Circuit {
             residual: Vec::new(),
             device_jacobian: Vec::new(),
             next: Vec::new(),
+            k_columns: Vec::new(),
+            port_pivots: Vec::new(),
         };
 
         let device = |c: &mut Circuit, kind: Kind, ports: &[(Node, Node)], outs: &[(Node, Node)], step: f64| {
@@ -486,6 +551,7 @@ impl Circuit {
         c.z = vec![0.0; c.columns];
         c.ports = vec![0.0; mv];
         c.previous_ports = vec![0.0; mv];
+        c.older_ports = vec![0.0; mv];
         c.state_reference = vec![0.0; c.states];
         c.current_reference = vec![0.0; mi];
         c.flux = vec![0.0; c.devices.len()];
@@ -499,6 +565,8 @@ impl Circuit {
         c.residual = vec![0.0; mv];
         c.device_jacobian = vec![0.0; mi * 3];
         c.next = vec![0.0; c.states.max(1)];
+        c.k_columns = vec![0.0; mv * mi];
+        c.port_pivots = vec![0; mv];
 
         c.operating_point()?;
         Ok(c)
@@ -705,7 +773,19 @@ impl Circuit {
             }
             self.fold_references();
         }
+        self.refresh_k();
         Ok(())
+    }
+
+    /// K by columns, from the port matrix's tail
+    fn refresh_k(&mut self) {
+        let (mv, columns) = (self.port_nodes.len(), self.columns);
+        let tail = self.states + self.inputs + 1;
+        for o in 0..self.out_nodes.len() {
+            for port in 0..mv {
+                self.k_columns[o * mv + port] = self.port_matrix[port * columns + tail + o];
+            }
+        }
     }
 
     /// Moves the reduced matrices to work on deviations from the operating point: each row's constant takes what the
@@ -775,6 +855,7 @@ impl Circuit {
         self.z[..self.states].iter_mut().for_each(|v| *v = 0.0);
         self.z[tail..].iter_mut().for_each(|v| *v = 0.0);
         self.previous_ports.copy_from_slice(&self.ports);
+        self.older_ports.copy_from_slice(&self.ports);
         self.rest_ports = self.ports.clone();
         Ok(())
     }
@@ -848,30 +929,48 @@ impl Circuit {
         }
         for iteration in 0..MAX_ITERATIONS {
             self.evaluate(dc);
-            // Residual and Jacobian: F = p - linear - K i, J = I - K di/dp
-            for port in 0..mv {
-                let k = &self.port_matrix[port * columns + tail..port * columns + columns];
-                let ki = fast::dot(k, &self.z[tail..]);
-                self.residual[port] = -(self.ports[port] - self.linear[port] - ki);
-                let row = &mut self.jacobian[port * mv..port * mv + mv];
-                row.iter_mut().for_each(|v| *v = 0.0);
-                row[port] = 1.0;
-                for device in &self.devices {
-                    let ports = device.ports();
-                    for o in 0..ports {
-                        let kk = k[device.out + o];
-                        if kk == 0.0 {
-                            continue;
-                        }
-                        for c in 0..ports {
-                            row[device.port + c] -= kk * self.device_jacobian[(device.out + o) * 3 + c];
-                        }
+            // The residual, F = linear + K i - p (K by its columns)
+            self.residual[..mv].copy_from_slice(&self.linear[..mv]);
+            for (o, &i) in self.z[tail..].iter().enumerate() {
+                if i != 0.0 {
+                    let column = &self.k_columns[o * mv..o * mv + mv];
+                    for (r, k) in self.residual[..mv].iter_mut().zip(column) {
+                        *r += k * i;
                     }
                 }
             }
-            if !solve(&mut self.jacobian, &mut self.residual, mv) {
-                return false;
+            for (r, p) in self.residual[..mv].iter_mut().zip(&self.ports) {
+                *r -= p;
             }
+            // The Jacobian, I - K di/dp (K by its columns), factored
+            {
+                let jacobian = &mut self.jacobian[..mv * mv];
+                jacobian.iter_mut().for_each(|v| *v = 0.0);
+                for d in 0..mv {
+                    jacobian[d * mv + d] = 1.0;
+                }
+                for device in &self.devices {
+                    let ports = device.ports();
+                    for o in 0..ports {
+                        let out = device.out + o;
+                        let column = &self.k_columns[out * mv..out * mv + mv];
+                        for c in 0..ports {
+                            let slope = self.device_jacobian[out * 3 + c];
+                            if slope == 0.0 {
+                                continue;
+                            }
+                            let col = device.port + c;
+                            for (r, k) in column.iter().enumerate() {
+                                jacobian[r * mv + col] -= k * slope;
+                            }
+                        }
+                    }
+                }
+                if !lu_factor(jacobian, &mut self.port_pivots, mv) {
+                    return false;
+                }
+            }
+            lu_solve(&self.jacobian[..mv * mv], &self.port_pivots, &mut self.residual[..mv], mv);
             let mut largest = 0.0f64;
             for device in &self.devices {
                 for c in 0..device.ports() {
@@ -886,7 +985,8 @@ impl Circuit {
             }
             if largest < TOLERANCE {
                 // The currents were evaluated before this last step: they follow it to first order, from their
-                // derivatives, which leaves an error of the order of the step squared
+                // slopes (so that the circuit's linear equations hold exactly), which leaves an error of the order of
+                // the step squared: Newton's method converges quadratically
                 for device in &self.devices {
                     let ports = device.ports();
                     for o in 0..ports {
@@ -945,13 +1045,17 @@ impl Circuit {
     }
 
     fn solve_nonlinear(&mut self) {
-        // The first guess: the ports' last two values, extrapolated
-        for (port, previous) in self.ports.iter_mut().zip(self.previous_ports.iter_mut()) {
+        // The first guess: the ports' last three values, extrapolated by a parabola
+        for ((port, previous), older) in
+            self.ports.iter_mut().zip(self.previous_ports.iter_mut()).zip(self.older_ports.iter_mut())
+        {
             let last = *port;
-            *port = 2.0 * last - *previous;
+            *port = 3.0 * (last - *previous) + *older;
+            *older = *previous;
             *previous = last;
         }
         if !self.newton(false) {
+            self.restarts += 1;
             // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
             for p in 0..self.ports.len() {
                 self.ports[p] = if self.linear[p].is_finite() { self.linear[p] } else { 0.0 };
@@ -1115,8 +1219,20 @@ impl Circuit {
         self.z[tail..].iter_mut().for_each(|v| *v = 0.0);
         self.ports.copy_from_slice(&self.rest_ports);
         self.previous_ports.copy_from_slice(&self.rest_ports);
+        self.older_ports.copy_from_slice(&self.rest_ports);
         self.flux.iter_mut().for_each(|v| *v = 0.0);
         self.last_voltage.iter_mut().for_each(|v| *v = 0.0);
+    }
+
+    /// The reduced system's size: states, ports, columns (for the cost's accounting)
+    pub fn shape(&self) -> String {
+        format!(
+            "{} states, {} ports, {} columns, {} unknowns",
+            self.states,
+            self.port_nodes.len(),
+            self.columns,
+            self.size
+        )
     }
 
     /// Whether the state is finite (a test of the solver)
