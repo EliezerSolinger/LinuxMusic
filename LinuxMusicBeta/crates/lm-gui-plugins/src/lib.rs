@@ -53,6 +53,48 @@ pub enum PanelPlace {
     Window,
     /// Too large for a dock: in a window of its own
     Popup,
+    /// A rack unit ([`rack_format`]): always shown, in the effects' rack, between its ears
+    RackUnit,
+}
+
+/// A rack unit's panel: 19 inches wide and a whole number of units high, at one scale (482.6 mm and 44.45 mm). A
+/// panel says it is one by its size alone ([`rack_size`]); it draws the faceplate between the ears, which the rack
+/// draws with their screws
+pub const RACK_W: f32 = 760.0;
+pub const RACK_U: f32 = 70.0;
+
+/// The width of a rack unit: the whole rack's or half of it (two side by side)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RackWidth {
+    Full,
+    Half,
+}
+
+/// The size of the panel of a rack unit `units` high
+pub const fn rack_size(units: u8, width: RackWidth) -> (f32, f32) {
+    let w = match width {
+        RackWidth::Full => RACK_W,
+        RackWidth::Half => RACK_W / 2.0,
+    };
+    (w, units as f32 * RACK_U)
+}
+
+/// The rack format of a panel's size: its height in units and its width; `None` for a panel that is not one
+pub fn rack_format_of(size: (f32, f32)) -> Option<(u8, RackWidth)> {
+    let width = if size.0 == RACK_W {
+        RackWidth::Full
+    } else if size.0 == RACK_W / 2.0 {
+        RackWidth::Half
+    } else {
+        return None;
+    };
+    let units = size.1 / RACK_U;
+    (units >= 1.0 && units <= 12.0 && units.fract() == 0.0).then_some((units as u8, width))
+}
+
+/// The rack format of a plugin's panel
+pub fn rack_format(plugin: &str) -> Option<(u8, RackWidth)> {
+    rack_format_of(panel_size(plugin)?)
 }
 
 /// The largest panel the rack draws in itself, and the largest one a dock holds
@@ -62,6 +104,9 @@ pub const DOCK_PANEL: (f32, f32) = (430.0, 430.0);
 /// Where the plugin's panel is shown; `None` for a plugin without one
 pub fn panel_place(plugin: &str) -> Option<PanelPlace> {
     let (w, h) = panel_size(plugin)?;
+    if rack_format_of((w, h)).is_some() {
+        return Some(PanelPlace::RackUnit);
+    }
     Some(if w <= RACK_PANEL.0 && h <= RACK_PANEL.1 {
         PanelPlace::Rack
     } else if w > DOCK_PANEL.0 || h > DOCK_PANEL.1 {
@@ -104,3 +149,21 @@ pub fn plugins_with_panels() -> Vec<&'static str> {
 mod tests;
 #[cfg(test)]
 mod tests_data;
+
+#[cfg(test)]
+mod rack_tests {
+    use super::*;
+
+    /// A panel is a rack unit by its size alone: the rack's width (or half of it) and whole units
+    #[test]
+    fn a_rack_unit_is_known_by_its_size() {
+        assert_eq!(rack_format_of(rack_size(3, RackWidth::Full)), Some((3, RackWidth::Full)));
+        assert_eq!(rack_format_of(rack_size(1, RackWidth::Half)), Some((1, RackWidth::Half)));
+        assert_eq!(rack_format_of((RACK_W, 100.0)), None);
+        assert_eq!(rack_format_of((800.0, 560.0)), None);
+        // no panel of today's is taken for one, and a unit is neither drawn small nor sent to a window
+        for id in plugins_with_panels() {
+            assert_eq!(rack_format(id), None, "{id}");
+        }
+    }
+}

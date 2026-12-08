@@ -88,6 +88,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("frequencyshifter", "Frequency Shifter"),
     ("granularpitchshifter", "Granular Pitch Shifter"),
     ("kicker", "Kicker"),
+    ("la2a", "Teletronix LA-2A"),
     ("lb302", "LB302"),
     ("lomm", "LOMM"),
     ("mallets", "Mallets"),

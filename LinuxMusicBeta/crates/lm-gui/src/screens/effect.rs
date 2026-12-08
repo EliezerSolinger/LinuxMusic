@@ -43,6 +43,44 @@ fn point_label(p: &str) -> &'static str {
 
 /// The legacy's card: 60 px tall
 const CARD_H: f32 = 62.0;
+/// The rack's ears, at each side of every unit and card
+const EAR_W: f32 = 18.0;
+
+/// An ear of the rack: the rail's strip with its screws, as high as what it holds
+fn ear(h: f32) -> gpui::Div {
+    let screw = || {
+        div()
+            .size(px(8.))
+            .rounded(px(4.))
+            .bg(gpui::rgb(0x8a8c90))
+            .border_1()
+            .border_color(gpui::rgb(0x2a2b2d))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(div().w(px(5.)).h(px(1.)).bg(gpui::rgb(0x3a3b3e)))
+    };
+    div()
+        .w(px(EAR_W))
+        .h(px(h))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_between()
+        .py(px(if h >= 40.0 { 6.0 } else { (h - 8.0).max(0.0) / 2.0 }))
+        .bg(gpui::rgb(0x202124))
+        .border_l_1()
+        .border_r_1()
+        .border_color(gpui::rgb(0x101112))
+        .child(screw())
+        .children((h >= 40.0).then(screw))
+}
+
+/// A row of the rack: what it holds between its two ears
+fn rack_row(h: f32, content: impl IntoElement) -> gpui::Div {
+    div().flex().flex_none().child(ear(h)).child(div().flex_1().min_w(px(0.)).child(content)).child(ear(h))
+}
 
 #[derive(Clone, Debug)]
 pub enum EfPopup {
@@ -447,6 +485,32 @@ impl EffectWindow {
             .into_any_element()
     }
 
+    /// A rack unit: its panel as its faceplate, always shown. A click with the right button on it opens the
+    /// effect's menu; bypassed, it is dimmed
+    fn rack_unit(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> AnyElement {
+        let id = x.id;
+        let (w, h) = lm_gui_plugins::panel_size(&x.plugin).unwrap_or((lm_gui_plugins::RACK_W, lm_gui_plugins::RACK_U));
+        let face = self.panels.get(&id).filter(|(p, ..)| *p == x.plugin).map(|(_, view, _)| view.clone());
+        div()
+            .id(("ef-unit", id.number as usize))
+            .debug_selector(move || format!("ef-unit-{index}"))
+            .w(px(w))
+            .h(px(h))
+            .flex_none()
+            .bg(gpui::rgb(0x18191b))
+            .when(x.bypass, |d| d.opacity(0.55))
+            .children(face)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                    w.editor.popup = Some((Popup::Own(EfPopup::Menu(id)), ev.position));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .into_any_element()
+    }
+
     /// The controls of an open insert, under its card: the loading in their place while it builds (I-2.3)
     fn controls(&self, x: &PluginView, plugins: &[PluginInfo], cx: &mut Context<Self>) -> Vec<AnyElement> {
         let target = Target::Node(x.id);
@@ -476,10 +540,11 @@ impl EffectWindow {
     fn update_panels(&mut self, inserts: &[PluginView], window: &mut Window, cx: &mut Context<Self>) {
         let want: Vec<(NodeId, Arc<str>)> = inserts
             .iter()
-            .filter(|x| {
-                self.open.contains(&x.id)
-                    && lm_gui_plugins::has_panel(&x.plugin)
-                    && lm_gui_plugins::panel_place(&x.plugin) != Some(lm_gui_plugins::PanelPlace::Popup)
+            .filter(|x| match lm_gui_plugins::panel_place(&x.plugin) {
+                // a rack unit is always in the rack, a large panel is in a window of its own
+                Some(lm_gui_plugins::PanelPlace::RackUnit) => true,
+                Some(lm_gui_plugins::PanelPlace::Popup) | None => false,
+                Some(_) => self.open.contains(&x.id),
             })
             .map(|x| (x.id, x.plugin.clone()))
             .collect();
@@ -504,7 +569,7 @@ impl EffectWindow {
             if let Some((w, _)) = lm_gui_plugins::panel_size(&plugin) {
                 let workspace = self.scx.workspace.clone();
                 cx.defer(move |cx| {
-                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 16.0, cx));
+                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 2.0 * EAR_W + 30.0, cx));
                 });
             }
             self.panels.insert(id, (plugin, entity.into(), sub));
@@ -587,7 +652,19 @@ impl ParamHost<EfPopup> for EffectWindow {
                 let installed = plugins.iter().any(|p| p.id == x.plugin);
                 let len = ch.inserts.len();
                 let plugin = x.plugin.clone();
-                let mut items = vec![
+                let bypass = x.bypass;
+                let mut items = Vec::new();
+                // (a rack unit has no card with the LED: it is bypassed here)
+                if lm_gui_plugins::rack_format(&x.plugin).is_some() {
+                    items.push(
+                        MenuItem::new(tr("Bypass"), move |w: &mut Self, _, cx| {
+                            let core = w.scx.core.clone();
+                            apply_ops(&core, "Bypass", vec![EditOp::set(ins, &["bypass"], Value::bool(!bypass))], cx);
+                        })
+                        .checked(bypass),
+                    );
+                }
+                items.extend([
                     MenuItem::new(tr("Move up"), move |w: &mut Self, _, cx| w.move_to(ins, at.saturating_sub(1), cx))
                         .enabled(at > 0),
                     MenuItem::new(tr("Move down"), move |w: &mut Self, _, cx| w.move_to(ins, at + 1, cx))
@@ -610,7 +687,7 @@ impl ParamHost<EfPopup> for EffectWindow {
                         run_action(&core, "plugin.save_preset", params, cx);
                     })
                     .enabled(installed),
-                ];
+                ]);
                 if plugins.iter().any(|p| p.id == x.plugin && p.sidechain) {
                     items.push(MenuItem::new(tr("Sidechain source…"), move |w: &mut Self, _, cx| {
                         w.reopen(EfPopup::Sidechain(ins), cx)
@@ -731,12 +808,50 @@ impl Render for EffectWindow {
         let latency: u32 =
             ch.inserts.iter().map(|x| plugins.iter().find(|p| p.id == x.plugin).map_or(0, |p| p.latency)).sum();
         let mut rows: Vec<AnyElement> = Vec::new();
-        for (k, x) in ch.inserts.iter().enumerate() {
-            rows.push(self.card(k, x, &plugins, analog, cx));
+        // The rack: every effect between the ears. A rack unit is its own faceplate, always there (two of half
+        // width share a row); any other effect is its card, with its controls under it when open
+        let has_units = ch.inserts.iter().any(|x| lm_gui_plugins::rack_format(&x.plugin).is_some());
+        let mut k = 0;
+        while k < ch.inserts.len() {
+            let x = &ch.inserts[k];
+            if let Some((units, width)) = lm_gui_plugins::rack_format(&x.plugin) {
+                let h = f32::from(units) * lm_gui_plugins::RACK_U;
+                let mut faces = vec![self.rack_unit(k, x, cx)];
+                // a second unit of half width, of the same height, beside it
+                let pair = ch.inserts.get(k + 1).filter(|n| {
+                    width == lm_gui_plugins::RackWidth::Half
+                        && lm_gui_plugins::rack_format(&n.plugin) == Some((units, lm_gui_plugins::RackWidth::Half))
+                });
+                if let Some(n) = pair {
+                    faces.push(self.rack_unit(k + 1, n, cx));
+                    k += 1;
+                } else if width == lm_gui_plugins::RackWidth::Half {
+                    // a blank plate fills the other half
+                    faces.push(
+                        div()
+                            .w(px(lm_gui_plugins::RACK_W / 2.0))
+                            .h(px(h))
+                            .bg(gpui::rgb(0x18191b))
+                            .border_1()
+                            .border_color(gpui::rgb(0x0c0d0e))
+                            .into_any_element(),
+                    );
+                }
+                rows.push(
+                    rack_row(h, div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces))
+                        .w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W))
+                        .into_any_element(),
+                );
+                k += 1;
+                continue;
+            }
+            let card = rack_row(CARD_H, self.card(k, x, &plugins, analog, cx));
+            rows.push(if has_units { card.w(px(lm_gui_plugins::RACK_W + 2.0 * EAR_W)) } else { card }.into_any_element());
             if self.open.contains(&x.id) {
                 let ctl = self.controls(x, &plugins, cx);
-                rows.push(div().flex().flex_col().gap(px(6.)).pl(px(8.)).children(ctl).into_any_element());
+                rows.push(div().flex().flex_col().gap(px(6.)).pl(px(EAR_W + 8.0)).children(ctl).into_any_element());
             }
+            k += 1;
         }
         if ch.inserts.is_empty() {
             rows.push(caption(tr("No effects")).into_any_element());
@@ -817,7 +932,16 @@ impl Render for EffectWindow {
                     .child(button("ef-close", "×", false, 0).on_click(cx.listener(|w, _, _, cx| w.scx.close(cx)))),
             )
             .child(
-                div().id("ef-rack").flex_1().overflow_scroll().p(px(6.)).flex().flex_col().gap(px(4.)).children(rows),
+                div()
+                    .id("ef-rack")
+                    .flex_1()
+                    .overflow_scroll()
+                    .p(px(6.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .bg(gpui::rgb(0x121314))
+                    .children(rows),
             )
             .child(
                 div().p(px(6.)).border_t_1().border_color(c(THEME.line)).child(

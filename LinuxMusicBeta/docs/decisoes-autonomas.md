@@ -2756,3 +2756,18 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
 - Os limites são escolha minha (a largura do rack e o que cabe numa lateral). Efeitos sem painel próprio, mesmo
   com poucos controles, continuam abrindo na lateral: desenhar os controles genéricos no rack fica a fazer. A
   posição da janela própria não é lembrada.
+
+### O rack de efeitos como rack de aparelhos (08/12, pedido do usuário, combinado com a sessão do pack analógico)
+
+- Divisão: a sessão do pack (docs/analogicos.md) faz os aparelhos e os painéis; esta faz o móvel do rack em
+  `lm-gui` e o contrato em `lm-gui-plugins/src/lib.rs`.
+- Contrato: um painel é um aparelho de rack só pelo tamanho, `rack_size(unidades, RackWidth::{Full, Half})`, com
+  `RACK_W` = 760 px e `RACK_U` = 70 px (19 pol. e 1U na mesma escala). Sem campo novo no `PanelSpec`, para não
+  quebrar os 44 painéis existentes nem os que a outra sessão está escrevendo. O painel desenha só o frontal; as
+  orelhas e os parafusos são do móvel.
+- Na cadeia de efeitos: toda linha fica entre orelhas com parafusos; um aparelho de rack aparece sempre, com o
+  painel como frontal (sem cartão nem engrenagem), dois de meia largura dividem a linha e um sozinho ganha uma
+  placa cega; os outros efeitos continuam como cartão. O bypass de um aparelho fica no menu do botão direito
+  (item "Bypass", só nos aparelhos de rack), e bypassado ele fica esmaecido.
+- Ainda sem aparelho de rack para testar na tela (o primeiro painel, do LA-2A, é da outra sessão): o caminho do
+  aparelho está só compilado e com teste do contrato.
