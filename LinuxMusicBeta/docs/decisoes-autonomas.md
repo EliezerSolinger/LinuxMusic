@@ -2692,3 +2692,15 @@ Ficou para decisão do usuário.
 mesa analógica. Ligado, o chiado das células de VCA existe sempre, com ou sem sinal, como no componente real (antes
 só existia com sinal). Desligado, não há chiado nenhum. Ligado em projetos novos, ausente (desligado) nos
 existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescentados depois sob a mesma chave.
+
+### Sai o 5532, entra o ruído dos amplificadores operacionais (08/12, decisão do usuário)
+
+- O modelo de estágio de ganho `5532` foi removido: no código só diferia do `5534` pela taxa de variação (9 contra
+  13 V/µs), que nenhum sinal alcançava; os dois soavam idênticos. `rack.tube` passou à versão 3 e o upgrade troca
+  `5532` por `5534`. A chave antiga ainda é lida pelo DSP como `5534` (os casos de comparação com o legado a usam).
+- O ruído dos amp ops do estágio de ganho entra sob a chave "Desk noise", com os números das folhas de dados.
+- **Calibrações diferentes entre estágios (a decidir):** o estágio de ganho trata o trilho do amp op (13 V) como
+  +24 dBFS, isto é, 0 dBFS perto do nível nominal; os VUs, o compressor de barramento e a célula de VCA tratam 0 VU
+  como -18 dBFS. Cada ruído usa a escala do seu próprio estágio, então a relação sinal-ruído de cada componente está
+  certa em si, mas os dois ruídos não estão na mesma referência entre si: o do amp op fica cerca de 25 dB mais alto
+  em relação ao do VCA do que ficaria numa mesa real.

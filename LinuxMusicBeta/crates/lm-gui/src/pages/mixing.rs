@@ -101,7 +101,7 @@ const fn knob(
 }
 
 pub const GAIN_MODELS: &[&str] =
-    &["flat", "4558", "tl072", "5532", "5534", "12ax7", "12ax7-vintage", "12ax7-hot", "12at7", "12au7"];
+    &["flat", "4558", "tl072", "5534", "12ax7", "12ax7-vintage", "12ax7-hot", "12at7", "12au7"];
 pub const COMPRESSOR_MODELS: &[&str] =
     &["ssl", "api2500", "dbx160", "urei1176", "la2a", "fairchild670", "gates-sta-level", "altec436", "rca-ba6a"];
 pub const COMPRESSOR_SPEEDS: &[&str] = &["fast", "norm", "slow"];

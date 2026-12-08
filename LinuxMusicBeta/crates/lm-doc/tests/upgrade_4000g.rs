@@ -86,3 +86,26 @@ fn the_first_four_returns_become_the_fx_slots() {
     let fx: Vec<Option<i64>> = up.get("channels").unwrap().items().map(|c| c.get("fx").and_then(Value::as_int)).collect();
     assert_eq!(fx, [Some(1), None, Some(2)]);
 }
+
+/// The "5532" gain stage model is gone (it never sounded apart from the "5534"): a project that used it opens on
+/// the "5534", and the others keep theirs
+#[test]
+fn the_5532_gain_stage_becomes_the_5534() {
+    let reg = project_registry().unwrap();
+    let old = Value::object([
+        ("on", Value::bool(true)),
+        ("model", Value::text("5532")),
+        ("drive", r(0.4)),
+        ("realistic", Value::bool(false)),
+    ]);
+    let tube = reg.upgrade("rack.tube", 2, old).unwrap();
+    assert_eq!(tube.get("model").and_then(Value::as_text), Some("5534"));
+    assert_eq!(tube.get("drive").and_then(Value::as_real), Some(0.4));
+    reg.validate("rack.tube", &tube).unwrap();
+    let other = Value::object([("on", Value::bool(true)), ("model", Value::text("tl072"))]);
+    let tube = reg.upgrade("rack.tube", 2, other).unwrap();
+    assert_eq!(tube.get("model").and_then(Value::as_text), Some("tl072"));
+    // and the key is no longer a choice
+    let bad = Value::object([("on", Value::bool(true)), ("model", Value::text("5532")), ("drive", r(0.25)), ("realistic", Value::bool(false))]);
+    assert!(reg.validate("rack.tube", &bad).is_err());
+}

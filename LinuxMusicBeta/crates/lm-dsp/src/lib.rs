@@ -106,6 +106,7 @@ pub mod slicert;
 pub mod small_effects;
 pub mod sound_shaping;
 pub mod spectrum;
+pub mod noise;
 pub mod tolerance;
 pub mod vca;
 pub mod tube;

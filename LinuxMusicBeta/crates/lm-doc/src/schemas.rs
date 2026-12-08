@@ -120,7 +120,7 @@ pub const TUNING_KIND: &str = "tuning";
 
 /// The gain stage models of the rack, by their permanent keys (`lm-dsp`, `GainModel::key`)
 pub const GAIN_MODELS: &[&str] =
-    &["flat", "4558", "tl072", "5532", "5534", "12ax7", "12ax7-vintage", "12ax7-hot", "12at7", "12au7"];
+    &["flat", "4558", "tl072", "5534", "12ax7", "12ax7-vintage", "12ax7-hot", "12at7", "12au7"];
 /// The channel compressor's models (`lm-dsp`, `CompressorModel::key`)
 pub const COMPRESSOR_MODELS: &[&str] =
     &["ssl", "api2500", "dbx160", "urei1176", "la2a", "fairchild670", "gates-sta-level", "altec436", "rca-ba6a"];
@@ -721,13 +721,16 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(object("transformer", ty::TRANSFORMER))
             .upgrade(1, unchanged),
         // The gain stage: the GAIN pot (`drive`, unity at 0.25) into an op-amp or a tube. Version 2: no LCUT (it is the
-        // filters' HPF now)
-        NodeSchema::new(ty::TUBE, 2)
+        // filters' HPF now). Version 3: no "5532" model (it never sounded apart from the "5534", which it becomes)
+        NodeSchema::new(ty::TUBE, 3)
             .field(FieldSpec::bool("on", true))
             .field(FieldSpec::choice("model", GAIN_MODELS, "4558"))
             .field(FieldSpec::real("drive", 0.0, 1.0, 0.25))
             .field(FieldSpec::bool("realistic", false))
-            .upgrade(1, |n| Ok(n.without("lowCut"))),
+            .upgrade(1, |n| Ok(n.without("lowCut")))
+            .upgrade(2, |n| {
+                Ok(if n.get("model").and_then(Value::as_text) == Some("5532") { n.with("model", Value::text("5534")) } else { n })
+            }),
         // The filters (4000 G: HPF 18 dB/oct, LPF 12 dB/oct), the mono bass and SPLIT. `split` puts the filters
         // before the dynamics
         NodeSchema::new(ty::FILTERS, 1)

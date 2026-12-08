@@ -196,6 +196,8 @@ struct Pair {
     /// The fader's gain cell (the `Vca` stage) and the compressor's (after a VCA compressor that is in)
     fader_vca: lm_dsp::vca::Vca,
     comp_vca: lm_dsp::vca::Vca,
+    /// The gain stage's op-amp noise (the desk's noise)
+    op_amp_noise: lm_dsp::noise::White,
     /// The MONO switch's crossfade: the mix of the last frame (legacy `m_monoMix`)
     mono_mix: f32,
     /// The WIDTH knob's ramp: the width of the last frame (1 is untouched). NaN until the first call, which
@@ -291,6 +293,7 @@ impl RackProcessor {
                 monitoring: Monitoring::default(),
                 fader_vca: lm_dsp::vca::Vca::new(rate_f, seed.wrapping_mul(2).wrapping_add(i as u64)),
                 comp_vca: lm_dsp::vca::Vca::new(rate_f, seed.wrapping_mul(2).wrapping_add(i as u64) ^ 0x5bd1_e995),
+                op_amp_noise: lm_dsp::noise::White::new(seed.wrapping_mul(2).wrapping_add(i as u64) ^ 0x2545_f491),
                 // Built with MONO on, it starts summed (a change while playing is adopted and crossfades)
                 mono_mix: if choices.mono { 1.0 } else { 0.0 },
                 width_now: f32::NAN,
@@ -415,15 +418,25 @@ impl RackProcessor {
                 && c.dynamics_on
                 && c.comp_model.family() == lm_dsp::dynamics::Family::Vca
                 && self.strip_stages.contains(&lm_dsp::channel_strip::DYNAMICS);
-            if comp_is_vca {
-                // Stage by stage (bit for bit the same as all at once), so the dynamics' gain cell colors the
-                // signal right after it, at the gain it is applying
+            // The desk's noise of the gain stage: its op-amp's, at the gain the GAIN pot gives it
+            let op_amp_noise = (c.noise && c.tube_on && self.strip_stages.contains(&lm_dsp::channel_strip::GAIN))
+                .then(|| c.model.noise_rms(lm_dsp::channel_strip::pot_gain(strip.gain), self.rate as f32))
+                .flatten();
+            if comp_is_vca || op_amp_noise.is_some() {
+                // Stage by stage (bit for bit the same as all at once), so what each section's parts add lands
+                // right after it: the op-amp's noise after the gain stage, the dynamics' gain cell after the
+                // dynamics, at the gain it is applying
                 for stage in lm_dsp::channel_strip::stage_order(c.pre_eq, c.split) {
                     if !self.strip_stages.contains(&stage) {
                         continue;
                     }
                     p.strip.process_stages(frames, &strip, had_input, &tolerance, &[stage]);
-                    if stage == lm_dsp::channel_strip::DYNAMICS {
+                    if stage == lm_dsp::channel_strip::GAIN
+                        && let Some(rms) = op_amp_noise
+                    {
+                        p.op_amp_noise.add(frames, rms);
+                    }
+                    if stage == lm_dsp::channel_strip::DYNAMICS && comp_is_vca {
                         // the gate and the compressor share the gain cell: its gain is both reductions
                         let (gate, comp) = p.strip.reductions();
                         let gain = lm_dsp::math::dbfs_to_amp(-(gate.abs() + comp.abs()));
@@ -490,6 +503,12 @@ impl RackProcessor {
                     p.pre.process(frames, pre);
                     if !c.digital && c.tube_on && c.model != GainModel::Flat {
                         p.master.process_drive(frames, c.model, c.realistic);
+                        // the desk's noise: the master's op-amp at unity gain
+                        if c.noise
+                            && let Some(rms) = c.model.noise_rms(1.0, self.rate as f32)
+                        {
+                            p.op_amp_noise.add(frames, rms);
+                        }
                     }
                 }
                 Stage::MasterBus => {

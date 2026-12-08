@@ -29,9 +29,9 @@ const TUBE_COLOR_RANGE: f32 = 12.0;
 ///   - TL072, JFET input, of Mackie desks and much studio gear: knee at +19 dBFS, rails a little lower and slightly
 ///     asymmetric, 13 V/us, weak into 600 ohms, and its output flipping to the positive rail when its input goes
 ///     past its common mode range (+22.6 dBFS negative peaks): its ugly overload;
-///   - NE5532, the dual NE5534, the op-amp of most clean desks (SSL, Neve, Amek, Mackie Onyx): knee at +21 dBFS,
-///     symmetric rails, 9 V/us, made to drive 600 ohms;
-///   - NE5534, the single one: as the NE5532, 13 V/us.
+///   - NE5534, the op-amp of most clean desks (SSL, Neve, Amek, Mackie Onyx): knee at +21 dBFS, symmetric rails,
+///     13 V/us, made to drive 600 ohms. The NE5532 is its dual and was a model of its own, which only differed
+///     by a slew rate (9 V/us) that no signal ever met: its key now means this one.
 /// - Tubes, preamp triodes in a common cathode stage (Norman Koren's model, see [`TubeStage`]), driven in volts:
 ///   with the GAIN pot in the middle, the 12AX7 starts to clip at 0 dBFS, so it colors from -6 dBFS; the others clip
 ///   at their own levels:
@@ -43,7 +43,6 @@ const TUBE_COLOR_RANGE: f32 = 12.0;
 pub enum GainModel {
     Flat,
     OpAmp4558,
-    OpAmp5532,
     Tube12AX7,
     Tube12AX7Vintage,
     Tube12AX7Hot,
@@ -55,11 +54,10 @@ pub enum GainModel {
 
 impl GainModel {
     /// The order the models are offered in: flat, the op-amps, the tubes
-    pub const DISPLAY_ORDER: [GainModel; 10] = [
+    pub const DISPLAY_ORDER: [GainModel; 9] = [
         GainModel::Flat,
         GainModel::OpAmp4558,
         GainModel::OpAmpTL072,
-        GainModel::OpAmp5532,
         GainModel::OpAmp5534,
         GainModel::Tube12AX7,
         GainModel::Tube12AX7Vintage,
@@ -73,7 +71,6 @@ impl GainModel {
         match self {
             GainModel::Flat => "flat",
             GainModel::OpAmp4558 => "4558",
-            GainModel::OpAmp5532 => "5532",
             GainModel::Tube12AX7 => "12ax7",
             GainModel::Tube12AX7Vintage => "12ax7-vintage",
             GainModel::Tube12AX7Hot => "12ax7-hot",
@@ -85,7 +82,29 @@ impl GainModel {
     }
 
     pub fn from_key(key: &str) -> Option<GainModel> {
+        // "5532" was a model of its own, the same as the 5534 in all that was ever heard
+        let key = if key == "5532" { "5534" } else { key };
         Self::DISPLAY_ORDER.into_iter().find(|m| m.key() == key)
+    }
+
+    /// The op-amp's equivalent input noise voltage, V per root Hz (the datasheets' typical figures at 1 kHz:
+    /// NE5534 3.5 nV, RC4558 8 nV, TL072 18 nV); `None` for what is not an op-amp
+    pub fn noise_density(self) -> Option<f32> {
+        match self {
+            GainModel::OpAmp5534 => Some(3.5e-9),
+            GainModel::OpAmp4558 => Some(8.0e-9),
+            GainModel::OpAmpTL072 => Some(18.0e-9),
+            _ => None,
+        }
+    }
+
+    /// The RMS, in the signal's units, of the op-amp's noise at its output over the whole band of `sample_rate`,
+    /// for a stage of gain `gain` (its noise gain is that, and never under 1): the voltage noise alone, on the
+    /// stage's own scale (its rails of 13 V are +24 dBFS). The source's and the feedback network's thermal noise
+    /// and the op-amp's current noise are not in it
+    pub fn noise_rms(self, gain: f32, sample_rate: f32) -> Option<f32> {
+        let density = self.noise_density()?;
+        Some(density * (sample_rate * 0.5).max(0.0).sqrt() * gain.max(1.0) / VOLTS_PER_UNIT)
     }
 
     pub fn is_tube(self) -> bool {
@@ -100,7 +119,7 @@ impl GainModel {
     }
 
     pub fn is_op_amp(self) -> bool {
-        matches!(self, GainModel::OpAmp4558 | GainModel::OpAmp5532 | GainModel::OpAmp5534 | GainModel::OpAmpTL072)
+        matches!(self, GainModel::OpAmp4558 | GainModel::OpAmp5534 | GainModel::OpAmpTL072)
     }
 }
 
@@ -145,8 +164,7 @@ pub fn op_amp_spec(model: GainModel) -> OpAmpSpec {
             common_mode_limit: limit,
         };
     match model {
-        GainModel::OpAmp5532 => spec(11.22, 16.0, 1.0, 9.0, 0.026, 10e6, 0.0, 0.0), // knee at +21 dBFS
-        GainModel::OpAmp5534 => spec(11.22, 16.0, 1.0, 13.0, 0.026, 10e6, 0.0, 0.0),
+        GainModel::OpAmp5534 => spec(11.22, 16.0, 1.0, 13.0, 0.026, 10e6, 0.0, 0.0), // knee at +21 dBFS
         // Knee at +19 dBFS, rail at +23.4 dBFS
         GainModel::OpAmpTL072 => spec(8.91, 14.8, 0.97, 13.0, 0.015, 3e6, 0.0, -11.0 / VOLTS_PER_UNIT),
         _ => spec(8.0, 16.0, 0.95, 1.7, 0.02, 3e6, 0.04, 0.0), // 4558: knee at +18 dBFS
@@ -478,6 +496,24 @@ impl GainStage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The 5532's key still reads (as the 5534), and the op-amps' noise is their datasheets': over 20 kHz at
+    /// unity gain, the 5534's 3.5 nV per root Hz is 0.5 uV, 148 dB under its 13 V rail
+    #[test]
+    fn the_5532_key_and_the_op_amps_noise() {
+        assert_eq!(GainModel::from_key("5532"), Some(GainModel::OpAmp5534));
+        assert!(GainModel::DISPLAY_ORDER.iter().all(|m| m.key() != "5532"));
+        let rms = GainModel::OpAmp5534.noise_rms(1.0, 40000.0).unwrap();
+        let below_rail = 20.0 * (rms / 16.0).log10();
+        assert!((below_rail + 148.4).abs() < 0.5, "{below_rail}");
+        // more with gain, never less than at unity; the noisier chips are noisier; a tube or flat has none here
+        assert!((GainModel::OpAmp5534.noise_rms(4.0, 40000.0).unwrap() / rms - 4.0).abs() < 1e-3);
+        assert_eq!(GainModel::OpAmp5534.noise_rms(0.1, 40000.0), Some(rms));
+        assert!(GainModel::OpAmpTL072.noise_rms(1.0, 40000.0).unwrap() > GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap());
+        assert!(GainModel::OpAmp4558.noise_rms(1.0, 40000.0).unwrap() > rms);
+        assert_eq!(GainModel::Tube12AX7.noise_rms(1.0, 40000.0), None);
+        assert_eq!(GainModel::Flat.noise_rms(1.0, 40000.0), None);
+    }
 
     #[test]
     fn op_amps_are_clean_below_their_knee() {

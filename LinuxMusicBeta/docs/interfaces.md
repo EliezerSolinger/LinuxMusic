@@ -2364,6 +2364,16 @@ como no componente (a exportação tem duração fixa e a cauda de um nó tem te
 independente de `mixer.vca`: com um ligado e o outro não, a célula soma só os harmônicos ou só o chiado. Outros
 ruídos da mesa entram sob a mesma chave quando existirem.
 
+Sob a mesma chave, o **ruído do amplificador operacional do estágio de ganho** (canal e master), quando o modelo é
+um amp op: a tensão de ruído equivalente de entrada da folha de dados (NE5534 3,5 nV/√Hz, RC4558 8 nV/√Hz, TL072
+18 nV/√Hz), sobre a banda inteira, multiplicada pelo ganho do estágio (nunca menos que 1), somada logo depois do
+estágio. Na escala do próprio estágio (trilho de 13 V = +24 dBFS): o 5534 em ganho unitário fica 148 dB abaixo do
+trilho. Não entram o ruído térmico da fonte e da rede de realimentação nem o ruído de corrente. As válvulas e o
+FLAT não têm ruído modelado.
+
+**Modelos do estágio de ganho.** `rack.tube` versão 3: o modelo `5532` saiu (só diferia do `5534` na taxa de
+variação, que nenhum sinal alcançava); um projeto que o usava abre com `5534`.
+
 **Slots compartilhados (lm-render).** Vários parâmetros do host podem usar o mesmo slot (os canais de um grupo VCA
 usam todos o slot do mestre). Antes isso era recusado com `render.program.slot_twice`, e dois canais no mesmo grupo
 derrubavam o programa.
