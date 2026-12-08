@@ -24,6 +24,7 @@ pub mod multitapecho;
 pub mod nes;
 pub mod opulenz;
 pub mod organic;
+pub mod rack;
 pub mod oscilloscope;
 pub mod sampler;
 mod sampler_wave;

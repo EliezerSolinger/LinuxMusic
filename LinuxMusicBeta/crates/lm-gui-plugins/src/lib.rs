@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analogwidgets;
+pub mod rackkit;
 pub mod assets;
 pub mod graphs;
 pub mod gxwidgets;
@@ -102,6 +103,18 @@ pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// The rack face of a plugin (`panels::rack`): the faceplate the effects' rack shows for it, a rack unit drawn with
+/// the [`rackkit`]. A plugin may have a face and a panel: the face has its quick controls and the panel all of them
+pub fn rack_face(plugin: &str) -> Option<&'static spec::PanelSpec> {
+    panels::rack::face(plugin)
+}
+
+/// The rack face of a plugin node as a view
+pub fn open_face<H: PortHost>(plugin: &str, node: NodeId, host: Entity<H>, cx: &mut App) -> Option<AnyView> {
+    let spec = rack_face(plugin)?;
+    Some(cx.new(|cx| PluginPanel::new(host, node, spec, cx)).into())
+}
+
 /// The rack format of a plugin's panel
 pub fn rack_format(plugin: &str) -> Option<(u8, RackWidth)> {
     rack_format_of(panel_size(plugin)?)
@@ -159,6 +172,9 @@ pub fn plugins_with_panels() -> Vec<&'static str> {
 mod tests;
 #[cfg(test)]
 mod tests_data;
+
+#[cfg(test)]
+mod rack_faces;
 
 #[cfg(test)]
 mod rack_tests {

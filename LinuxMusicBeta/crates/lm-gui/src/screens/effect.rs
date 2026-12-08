@@ -49,6 +49,11 @@ const EAR_W: f32 = 18.0;
 /// An ear of the rack: the rail's strip with a screw at each end, as high as the row it is in (the rows touch, so
 /// the ears of a rack make its two rails)
 pub(crate) fn rack_ear(w: f32) -> gpui::Div {
+    rack_ear_with(w, Vec::new())
+}
+
+/// [`rack_ear`] with `between` its two screws (a unit's bypass light, its panel's button)
+pub(crate) fn rack_ear_with(w: f32, between: Vec<AnyElement>) -> gpui::Div {
     let d = (w - 6.0).clamp(4.0, 8.0);
     let screw = move || {
         div()
@@ -80,7 +85,18 @@ pub(crate) fn rack_ear(w: f32) -> gpui::Div {
         .border_r_1()
         .border_color(gpui::rgb(0x0e0f10))
         .child(screw())
+        .children(between)
         .child(screw())
+}
+
+/// What an insert is in the rack as a unit: its panel when that is a rack unit, else its rack face
+/// (`lm_gui_plugins::rack_face`); `None` for an effect shown as a card. The flag says it is a face
+fn unit_of(plugin: &str) -> Option<(u8, lm_gui_plugins::RackWidth, bool)> {
+    if let Some((units, width)) = lm_gui_plugins::rack_format(plugin) {
+        return Some((units, width, false));
+    }
+    let (units, width) = lm_gui_plugins::rack_format_of(lm_gui_plugins::rack_face(plugin)?.size)?;
+    Some((units, width, true))
 }
 
 /// A side of the rack's cabinet: wood, as high as the rack
@@ -162,6 +178,8 @@ pub struct EffectWindow {
     editor: EditorState<EfPopup>,
     /// The open inserts' own panels (I-22, lm-gui-plugins), by insert, for the plugin they were made for
     panels: HashMap<NodeId, (Arc<str>, AnyView, Subscription)>,
+    /// The rack faces of the inserts that have one, always shown
+    faces: HashMap<NodeId, (Arc<str>, AnyView)>,
     _subs: Vec<Subscription>,
 }
 
@@ -185,6 +203,7 @@ impl EffectWindow {
             presets: Vec::new(),
             editor: EditorState::default(),
             panels: HashMap::new(),
+            faces: HashMap::new(),
             _subs: vec![observe],
         };
         w.set_channel(channel, cx);
@@ -506,12 +525,88 @@ impl EffectWindow {
             .into_any_element()
     }
 
+    /// A unit's bypass light on its ear: green when it works, dark when bypassed; a click turns it
+    fn ear_light(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> AnyElement {
+        let (id, bypass) = (x.id, x.bypass);
+        div()
+            .id(("ef-ear-led", id.number as usize))
+            .debug_selector(move || format!("ef-ear-led-{index}"))
+            .size(px(9.))
+            .flex_none()
+            .rounded(px(4.5))
+            .border_1()
+            .border_color(gpui::rgb(0x0a0a0a))
+            .bg(gpui::rgb(if bypass { 0x1d2a1f } else { 0x38e070 }))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |w, _, _, cx| {
+                let core = w.scx.core.clone();
+                apply_ops(&core, "Bypass", vec![EditOp::set(id, &["bypass"], Value::bool(!bypass))], cx);
+            }))
+            .into_any_element()
+    }
+
+    /// The button of a face's whole panel on its ear: the plugin's own panel (in a window of its own when it is
+    /// large) or its controls, pulled out under the unit. None for a unit that is its whole panel already
+    fn ear_button(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> Option<AnyElement> {
+        if !unit_of(&x.plugin).is_some_and(|u| u.2) {
+            return None;
+        }
+        let id = x.id;
+        let plugin = x.plugin.clone();
+        let open = self.open.contains(&id);
+        Some(
+            div()
+                .id(("ef-ear-open", id.number as usize))
+                .debug_selector(move || format!("ef-ear-open-{index}"))
+                .w(px(12.))
+                .h(px(12.))
+                .flex_none()
+                .rounded(px(2.))
+                .border_1()
+                .border_color(gpui::rgb(0x0a0a0a))
+                .bg(gpui::rgb(if open { 0xc8ccd0 } else { 0x5a5d62 }))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(8.))
+                .text_color(gpui::rgb(0x101112))
+                .child("\u{2261}")
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    if lm_gui_plugins::panel_place(&plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
+                        let title = plugin_name(&w.scx.core.read(cx).port().plugins(), &plugin).to_string();
+                        let p = plugin.clone();
+                        let _ = w.scx.workspace.update(cx, |ws, cx| ws.open_plugin_popup(id, &p, title, cx));
+                        return;
+                    }
+                    if let Some(k) = w.open.iter().position(|o| *o == id) {
+                        w.open.remove(k);
+                    } else {
+                        w.open.push(id);
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// A rack unit: its panel as its faceplate, always shown. A click with the right button on it opens the
     /// effect's menu; bypassed, it is dimmed
     fn rack_unit(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> AnyElement {
         let id = x.id;
-        let (w, h) = lm_gui_plugins::panel_size(&x.plugin).unwrap_or((lm_gui_plugins::RACK_W, lm_gui_plugins::RACK_U));
-        let face = self.panels.get(&id).filter(|(p, ..)| *p == x.plugin).map(|(_, view, _)| view.clone());
+        let is_face = unit_of(&x.plugin).is_some_and(|u| u.2);
+        let (w, h) = if is_face {
+            lm_gui_plugins::rack_face(&x.plugin).map_or((lm_gui_plugins::RACK_W, lm_gui_plugins::RACK_U), |f| f.size)
+        } else {
+            lm_gui_plugins::panel_size(&x.plugin).unwrap_or((lm_gui_plugins::RACK_W, lm_gui_plugins::RACK_U))
+        };
+        let face = if is_face {
+            self.faces.get(&id).filter(|(p, _)| *p == x.plugin).map(|(_, view)| view.clone())
+        } else {
+            self.panels.get(&id).filter(|(p, ..)| *p == x.plugin).map(|(_, view, _)| view.clone())
+        };
         div()
             .id(("ef-unit", id.number as usize))
             .debug_selector(move || format!("ef-unit-{index}"))
@@ -578,6 +673,26 @@ impl EffectWindow {
 
     /// Keeps a panel for each open insert whose plugin has one, remade when the plugin changes (I-22)
     fn update_panels(&mut self, inserts: &[PluginView], window: &mut Window, cx: &mut Context<Self>) {
+        // the faces first: one for each insert shown as a face
+        let faces: Vec<(NodeId, Arc<str>)> = inserts
+            .iter()
+            .filter(|x| unit_of(&x.plugin).is_some_and(|u| u.2))
+            .map(|x| (x.id, x.plugin.clone()))
+            .collect();
+        self.faces.retain(|id, (p, _)| faces.iter().any(|(w, wp)| w == id && wp == p));
+        for (id, plugin) in faces {
+            if !self.faces.contains_key(&id)
+                && let Some(view) = lm_gui_plugins::open_face(&plugin, id, self.scx.core.clone(), cx)
+            {
+                self.faces.insert(id, (plugin, view));
+                // the dock opens as wide as the rack
+                let workspace = self.scx.workspace.clone();
+                cx.defer(move |cx| {
+                    let _ = workspace
+                        .update(cx, |ws, cx| ws.right_dock_at_least(lm_gui_plugins::RACK_W + 2.0 * EAR_W + 60.0, cx));
+                });
+            }
+        }
         let want: Vec<(NodeId, Arc<str>)> = inserts
             .iter()
             .filter(|x| match lm_gui_plugins::panel_place(&x.plugin) {
@@ -850,20 +965,22 @@ impl Render for EffectWindow {
         let mut rows: Vec<AnyElement> = Vec::new();
         // The rack: every effect between the ears. A rack unit is its own faceplate, always there (two of half
         // width share a row); any other effect is its card, with its controls under it when open
-        let has_units = ch.inserts.iter().any(|x| lm_gui_plugins::rack_format(&x.plugin).is_some());
+        let has_units = ch.inserts.iter().any(|x| unit_of(&x.plugin).is_some());
         let mut k = 0;
         while k < ch.inserts.len() {
             let x = &ch.inserts[k];
-            if let Some((units, width)) = lm_gui_plugins::rack_format(&x.plugin) {
+            if let Some((units, width, _)) = unit_of(&x.plugin) {
                 let h = f32::from(units) * lm_gui_plugins::RACK_U;
                 let mut faces = vec![self.rack_unit(k, x, cx)];
+                let mut in_row = vec![(k, x)];
                 // a second unit of half width, of the same height, beside it
                 let pair = ch.inserts.get(k + 1).filter(|n| {
                     width == lm_gui_plugins::RackWidth::Half
-                        && lm_gui_plugins::rack_format(&n.plugin) == Some((units, lm_gui_plugins::RackWidth::Half))
+                        && unit_of(&n.plugin).is_some_and(|u| (u.0, u.1) == (units, lm_gui_plugins::RackWidth::Half))
                 });
                 if let Some(n) = pair {
                     faces.push(self.rack_unit(k + 1, n, cx));
+                    in_row.push((k + 1, n));
                     k += 1;
                 } else if width == lm_gui_plugins::RackWidth::Half {
                     // a blank plate fills the other half
@@ -877,9 +994,36 @@ impl Render for EffectWindow {
                             .into_any_element(),
                     );
                 }
+                // The ears hold what a face has no place for: its bypass light and the button of its whole
+                // panel. A unit alone has the light at the left and the button at the right; two in a row have
+                // each its own ear
+                let (left, right) = match in_row.as_slice() {
+                    [(i, a), (j, b)] => {
+                        let mut l = vec![self.ear_light(*i, a, cx)];
+                        l.extend(self.ear_button(*i, a, cx));
+                        let mut r = vec![self.ear_light(*j, b, cx)];
+                        r.extend(self.ear_button(*j, b, cx));
+                        (l, r)
+                    }
+                    [(i, a)] => (vec![self.ear_light(*i, a, cx)], self.ear_button(*i, a, cx).into_iter().collect()),
+                    _ => (Vec::new(), Vec::new()),
+                };
                 rows.push(
-                    rack_row(EAR_W, div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces)).into_any_element(),
+                    div()
+                        .flex()
+                        .flex_none()
+                        .child(rack_ear_with(EAR_W, left))
+                        .child(div().w(px(lm_gui_plugins::RACK_W)).h(px(h)).flex().children(faces))
+                        .child(rack_ear_with(EAR_W, right))
+                        .into_any_element(),
                 );
+                for (_, u) in in_row {
+                    if self.open.contains(&u.id) {
+                        let ctl = self.controls(u, &plugins, cx);
+                        let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
+                        rows.push(rack_row(EAR_W, drawer).into_any_element());
+                    }
+                }
                 k += 1;
                 continue;
             }
