@@ -5,9 +5,9 @@
 
 use std::cell::Cell;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Descriptor, Registry};
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 pub const RATE: u32 = 48_000;
@@ -50,6 +50,24 @@ fn input(frame: u64, _ch: usize, rate: u32) -> f32 {
 /// The effect's output (one vector per channel) for `frames` of `signal`, on a channel of `channels` channels, with
 /// `params` over its defaults
 pub fn render(d: &'static Descriptor, channels: u16, params: &[(&str, f64)], signal: Signal, frames: usize) -> Vec<Vec<f32>> {
+    render_with(d, channels, params, signal, frames, &[])
+}
+
+/// A parameter of `d` taking `value` at frame `at`, for [`render_with`]
+pub fn change(d: &'static Descriptor, key: &str, value: f32, at: u64) -> Timed {
+    let index = d.schema().params.iter().position(|p| p.key == key).unwrap_or_else(|| panic!("{}: no parameter {key}", d.id));
+    Timed::new(at, EventKind::Param { index: index as u32, value })
+}
+
+/// [`render`] with parameters changing while it plays ([`change`]), in the order of their frames
+pub fn render_with(
+    d: &'static Descriptor,
+    channels: u16,
+    params: &[(&str, f64)],
+    signal: Signal,
+    frames: usize,
+    events: &[Timed],
+) -> Vec<Vec<f32>> {
     SIGNAL.with(|s| s.set(signal));
     let registry = Registry::new(&[d]).unwrap();
     let mut p = Value::empty_object();
@@ -63,7 +81,7 @@ pub fn render(d: &'static Descriptor, channels: u16, params: &[(&str, f64)], sig
     let cx = BuildContext { spec, resources: &resources, channels, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap_or_else(|e| panic!("{}: {e}", d.id));
     let mut bench = Bench::effect(processor, spec, usize::from(channels), 0, input);
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, 256, events, false)
 }
 
 /// The peak of the component at `hz` in `x` from frame `from` on (by correlation: exact for a steady tone)

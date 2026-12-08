@@ -75,8 +75,10 @@ Notas de quem já fez:
   precisa de corte mais alto do que a resposta que você quer.
 - `Converter::with_hold` tem relógio fixo na construção; para um relógio que segue um knob, escreva o amostrador no
   seu arquivo (veja `bitcrush.rs`).
-- `measure::render` não manda eventos de parâmetro: para testar uma mudança no meio do som, use `Bench` e `Timed`
-  no seu arquivo de testes (veja `tests/flanger.rs`).
+- Para testar uma mudança de controle no meio do som: `measure::render_with(..., &[measure::change(d, "chave",
+  valor, quadro)])`.
+- O ferro de um transformador satura mais nos graves (o fluxo cresce quando a frequência cai): o `Stage` não tem
+  memória, então levante os graves antes dele e devolva depois (veja o transformador de saída em `compressor.rs`).
 - Não rode formatador no crate inteiro: só nos seus arquivos.
 
 ## 5. Regras de tempo real (os testes de contrato cobram)
@@ -130,7 +132,7 @@ aparelhos reais daquele tipo são construídos e por que soam como soam, e traga
 |---|---|---|
 | `bassbooster` (modelo) | `bass_booster.rs` | Caixa valvulada de broadcast: transformador, triodo na saída, chiado e zumbido |
 | `deesser` (feito) | `deesser.rs` | De-esser de estúdio dos anos 80: filtro dinâmico na faixa de cima, amp op limpo |
-| `flanger`, `bitcrush` (feitos) | | Veja os cabeçalhos dos arquivos |
+| `flanger`, `bitcrush`, `compressor` (feitos) | | Veja os cabeçalhos dos arquivos |
 | `delay` (modelo) | `delay.rs` | Delay digital de 16 bits: conversores no laço, relógio que desliza |
 | `amplifier` | `amplifier.rs` | Amplificador de linha militar anos 60: transformadores na entrada e na saída, válvula, banda de comunicação larga mas não hi-fi |
 | `bitcrush` | `bitcrush.rs` | Sampler de 12 bits dos anos 80: amostragem com retenção audível, filtros de reconstrução imperfeitos |
