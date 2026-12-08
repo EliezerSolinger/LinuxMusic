@@ -84,7 +84,9 @@ Controles (em `controls`, posicionados pelo **centro**):
 
 - `kit::knob("param", x, y, RackKnob::new(KnobKind::…, diâmetro, cor_do_corpo, cor_da_marca), passo_da_roda,
   "Nome", "unidade")`; tipos: `Pointer`, `Fluted`, `Skirted`, `Capped`, `Encoder`, `Dial`. Para um parâmetro de
-  escala logarítmica acrescente `.log()`; para um seletor de campo de escolha, `.choices(&[chaves])`;
+  escala logarítmica acrescente `.log()`; para um seletor de campo de escolha, `.choices(&[chaves])`. O passo da
+  roda é na unidade do parâmetro: cerca de 1/100 da faixa (1.0 para graus, Hz ou ms largos; 0.01 a 0.05 para
+  parâmetros de 0 a 1; 0.5 para dB);
 - `kit::switch("param", x, y, SwitchKind::{Lever, Rocker, LitButton, Slide, LedButton}, cor, "Nome")` para
   parâmetro de dois estados (0/1, `Scale::Stepped`).
 
@@ -130,6 +132,7 @@ criatividade é livre.
 
 | Plugin | Formato | Caráter |
 |---|---|---|
+| `flanger` (feito) | 1U | Efeito de rack anos 70: alumínio escovado, knobs com saia pretos, basculante, lâmpada âmbar ("SOLARIS FL-7") |
 | `bassbooster` (modelo) | 1U | Broadcast anos 50: esmalte creme, knobs ponteiro, lâmpada piloto |
 | `delay` (modelo) | 1U | Digital anos 80: preto anodizado, display fluorescente, encoders, barras de LED |
 | `compressor` (modelo) | 2U, rápido | Estúdio anos 70: martelado azul-cinza, VU, botões que acendem |
@@ -141,7 +144,6 @@ criatividade é livre.
 | `dualfilter` | 2U | Módulo de sintetizador anos 70: preto com serigrafia branca, knobs com capa colorida, basculantes |
 | `dynamicsprocessor` | 2U, rápido | Processador digital anos 90: grafite, LCD verde com a curva, encoders |
 | `eq` | 2U, rápido | Equalizador paramétrico digital: LCD azul com a resposta, encoders, botões por banda |
-| `flanger` | 1U | Efeito de rack anos 70: alumínio escovado, knobs com saia, basculante, lâmpada âmbar |
 | `frequencyshifter` | 2U | Instrumento híbrido: azul-marinho, knobs de alumínio, display fluorescente em Hz |
 | `granularpitchshifter` | 2U | Harmonizador digital anos 90: cinza claro, LCD azul, encoders, botões com LED |
 | `lomm` | 2U, rápido | Compressor multibanda de masterização: preto, três medidores de LED por banda, poucos knobs |
