@@ -2626,3 +2626,12 @@ uma foto de um canal G remontado em rack (cores dos knobs).
 - **Legendas do painel analógico em inglês**, como impressas no módulo (as dicas e os menus continuam traduzidos).
 - Os números das escalas em volta dos knobs do canal não são impressos: a 1080p ficariam com menos de 5 px.
 - `LM_PAGE=mixing` abre direto na Mixagem sem o diálogo de projetos recentes (para capturas de tela).
+
+### Segunda passada (08/12): detalhes da serigrafia
+
+- A escala dos knobs é em pontos, com os números das pontas impressos (os valores reais das faixas de cada knob).
+- Linhas impressas: a diagonal entre COMPRESS e EXPAND, o colchete dos LEDs do gate, as linhas de ×3 e ÷3 até as
+  frequências que elas alteram, as de "DYNAMICS to", e a de cada envio até o seu PRE.
+- Botões como capas marfim que acendem por inteiro; CH IN e CH OUT com o LED redondo embaixo, como no módulo.
+- OVERLOAD (o LED de clipe) no pé do EQ, onde o módulo o tem. As formas de sino nas pontas dos Qs.
+- Knob com serrilha no corpo e sombra no painel; capas de fader claras com o traço escuro.

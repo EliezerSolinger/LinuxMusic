@@ -93,16 +93,23 @@ pub fn knob_face(cap: Cap, t: f64, d: f32, u: f32, enabled: bool, bipolar: bool,
             let disc = |r: f32| Bounds::new(point(c.x - px(r), c.y - px(r)), size(px(2.0 * r), px(2.0 * r)));
             let r = d / 2.0 * u;
             let tick_color = rgb(if enabled { pal::LEGEND } else { pal::LEGEND_DIM });
+            // the printed scale: dots around the knob, the ends and the middle a little bigger
             for i in 0..ticks {
                 let f = i as f64 / (ticks.max(2) - 1) as f64;
                 let major = (bipolar && (f - 0.5).abs() < 1e-6) || i == 0 || i + 1 == ticks;
-                let mut pb = PathBuilder::stroke(px(if major { 1.1 } else { 0.8 } * u));
-                pb.move_to(arc_point(c, f, r + 1.6 * u));
-                pb.line_to(arc_point(c, f, r + (if major { 4.2 } else { 3.2 }) * u));
-                if let Ok(p) = pb.build() {
-                    window.paint_path(p, tick_color);
-                }
+                let p = arc_point(c, f, r + 3.4 * u);
+                let dr = (if major { 0.95 } else { 0.7 }) * u;
+                window.paint_quad(
+                    fill(Bounds::new(point(p.x - px(dr), p.y - px(dr)), size(px(2.0 * dr), px(2.0 * dr))), tick_color)
+                        .corner_radii(px(dr)),
+                );
             }
+            // the knob's shadow on the panel, then its skirt
+            let sh = point(c.x + px(1.2 * u), c.y + px(1.6 * u));
+            window.paint_quad(
+                fill(Bounds::new(point(sh.x - px(r + 0.8 * u), sh.y - px(r + 0.8 * u)), size(px(2.0 * r + 1.6 * u), px(2.0 * r + 1.6 * u))), gpui::rgba(0x00000055))
+                    .corner_radii(px(r + 0.8 * u)),
+            );
             window.paint_quad(fill(disc(r + 0.6 * u), rgb(0x0e0f10)).corner_radii(px(r + 0.6 * u)));
             let cr = r - 1.2 * u;
             let grad = |hi: gpui::Rgba, lo: gpui::Rgba, rr: f32| {
@@ -132,11 +139,22 @@ pub fn knob_face(cap: Cap, t: f64, d: f32, u: f32, enabled: bool, bipolar: bool,
                     ));
                 }
                 // the module's knob: a light grey body and the colored cap on its top
-                Cap::Solid(c) => {
+                Cap::Solid(col) => {
                     window.paint_quad(grad(shade(pal::BODY, 112.0 * dim), shade(pal::BODY, 66.0 * dim), cr));
                     let ir = cr * 0.66;
+                    // the body's knurl: fine radial grooves between the cap and the edge
+                    for k in 0..28 {
+                        let a = (k as f32 / 28.0) * std::f32::consts::TAU;
+                        let (sn, cs) = a.sin_cos();
+                        let mut pb = PathBuilder::stroke(px(0.55 * u));
+                        pb.move_to(point(c.x + px(sn * (ir + 0.8 * u)), c.y - px(cs * (ir + 0.8 * u))));
+                        pb.line_to(point(c.x + px(sn * (cr - 0.5 * u)), c.y - px(cs * (cr - 0.5 * u))));
+                        if let Ok(p) = pb.build() {
+                            window.paint_path(p, gpui::rgba(0x00000030));
+                        }
+                    }
                     window.paint_quad(fill(disc(ir + 0.5 * u), shade(pal::BODY, 50.0 * dim)).corner_radii(px(ir + 0.5 * u)));
-                    window.paint_quad(grad(shade(c, 122.0 * dim), shade(c, 78.0 * dim), ir));
+                    window.paint_quad(grad(shade(col, 122.0 * dim), shade(col, 78.0 * dim), ir));
                 }
             }
             // the indicator: across the cap in white (dark on a light cap), down the body in black
@@ -237,7 +255,7 @@ pub fn step_switch(cap: Cap, labels: &[&'static str], index: usize, d: f32, u: f
     )
 }
 
-/// A small rectangular button with its LED above the legend; `led` is the lamp's color when on
+/// A small rectangular button, an ivory cap that lights in `led`'s color when on
 pub fn sbutton(
     id: impl Into<gpui::ElementId>,
     label: impl Into<SharedString>,
@@ -247,39 +265,65 @@ pub fn sbutton(
     h: f32,
     u: f32,
 ) -> Stateful<Div> {
+    let (top, bottom) = if on { (shade(led, 118.0), shade(led, 82.0)) } else { (rgb(0xdcdacd), rgb(0xa9a79b)) };
     div()
         .id(id.into())
         .w(px(w * u))
         .h(px(h * u))
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(0.8 * u))
-        .rounded(px(1.5 * u))
+        .rounded(px(1.2 * u))
         .border_1()
         .border_color(rgb(pal::SHADOW))
-        .bg(linear_gradient(
-            180.0,
-            linear_color_stop(rgb(if on { 0xdedfdc } else { 0xe4e5e2 }), 0.0),
-            linear_color_stop(rgb(if on { 0xb4b6b2 } else { 0xaeb0ac }), 1.0),
-        ))
+        .bg(linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0)))
         .cursor_pointer()
         .child(
             div()
-                .w(px((w * 0.46).max(5.0) * u))
-                .h(px(2.6 * u))
-                .rounded(px(0.8 * u))
-                .bg(rgb(if on { led } else { pal::LED_OFF })),
-        )
-        .child(
-            div()
-                .text_size(px(5.8 * u))
+                .text_size(px(5.6 * u))
                 .line_height(px(6.4 * u))
                 .font_weight(FontWeight::BOLD)
                 .text_color(rgb(pal::INK))
                 .child(label.into()),
         )
+}
+
+/// A routing button as on the module: the cap with two lines of legend, and its round LED under it
+pub fn route_button(
+    id: impl Into<gpui::ElementId>,
+    lines: [&'static str; 2],
+    on: bool,
+    led: u32,
+    w: f32,
+    u: f32,
+) -> Stateful<Div> {
+    div()
+        .id(id.into())
+        .w(px(w * u))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(1.2 * u))
+        .cursor_pointer()
+        .child(
+            div()
+                .w(px(w * u))
+                .h(px(15.0 * u))
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .rounded(px(1.2 * u))
+                .border_1()
+                .border_color(rgb(pal::SHADOW))
+                .bg(linear_gradient(180.0, linear_color_stop(rgb(0xdcdacd), 0.0), linear_color_stop(rgb(0xa9a79b), 1.0)))
+                .text_size(px(5.4 * u))
+                .line_height(px(6.0 * u))
+                .font_weight(FontWeight::BOLD)
+                .text_color(rgb(pal::INK))
+                .children(lines.into_iter().filter(|l| !l.is_empty())),
+        )
+        .child(lamp(if on { 1.0 } else { 0.0 }, led, 4.5, u))
 }
 
 /// CUT and SOLO: big, lit when on
@@ -367,13 +411,13 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
             let top = b.origin.y + px(cap_h / 2.0);
             let travel = (h - cap_h).max(1.0);
             let slot = Bounds::new(point(cx - px(1.4 * u), top), size(px(2.8 * u), px(travel)));
-            window.paint_quad(fill(slot, rgb(0x15171a)).corner_radii(px(1.4 * u)));
+            window.paint_quad(fill(slot, rgb(0x0c0d0e)).corner_radii(px(1.4 * u)));
             let cy = top + px(travel * (1.0 - t.clamp(0.0, 1.0) as f32));
             let body = Bounds::new(point(cx - px(cap_w / 2.0), cy - px(cap_h / 2.0)), size(px(cap_w), px(cap_h)));
             window.paint_quad(gpui::quad(
                 body,
                 px(2.0 * u),
-                linear_gradient(180.0, linear_color_stop(rgb(0x4a4d52), 0.0), linear_color_stop(rgb(0x202225), 1.0)),
+                linear_gradient(180.0, linear_color_stop(rgb(0xe4e3d9), 0.0), linear_color_stop(rgb(0x9f9e94), 1.0)),
                 px(1.0),
                 rgb(0x0a0a0b),
                 BorderStyle::Solid,
@@ -383,7 +427,7 @@ pub fn fader(t: f64, h: f32, w: f32, u: f32, big: bool) -> impl IntoElement {
                     point(cx - px(cap_w / 2.0 - 1.5 * u), cy - px(0.9 * u)),
                     size(px(cap_w - 3.0 * u), px(1.8 * u)),
                 ),
-                rgb(0xf4f4f4),
+                rgb(0x141414),
             ));
         },
     )
