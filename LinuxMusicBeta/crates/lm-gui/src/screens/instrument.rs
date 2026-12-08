@@ -242,7 +242,7 @@ pub fn choice_label(key: &str, option: &str) -> SharedString {
 /// A plugin's name: `plugin.<name key>` from `PluginInfo`, else the id
 pub fn plugin_name(plugins: &[PluginInfo], id: &str) -> SharedString {
     let key = plugins.iter().find(|p| &*p.id == id).map_or(id, |p| &p.name);
-    tr_first(&[&format!("plugin.{key}")], key)
+    tr_first(&[&format!("plugin.{key}")], crate::ui::i18n::plugin_name_text(key))
 }
 
 /// The schemas the windows read, by plugin (they do not change while the program runs)

@@ -188,6 +188,14 @@ pub struct Browser {
     _subs: Vec<Subscription>,
 }
 
+/// The name an entry shows: a plugin's is its descriptor's key (rule 7), read as its name
+fn shown_name(e: &BrowseEntry) -> String {
+    match e.kind {
+        EntryKind::Plugin => crate::ui::i18n::plugin_name_text(&e.name).to_string(),
+        _ => e.name.to_string(),
+    }
+}
+
 impl Browser {
     pub fn new(scx: ScreenCx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search")));
@@ -198,7 +206,13 @@ impl Browser {
             }
         });
         let observe = cx.observe(&scx.core, |_, _, cx| cx.notify());
-        let page = cx.try_global::<BrowserState>().and_then(|s| s.page).unwrap_or(BrowsePage::Samples);
+        let mut page = cx.try_global::<BrowserState>().and_then(|s| s.page).unwrap_or(BrowsePage::Samples);
+        // Opened for a channel ("Add effect"): the effects, and what is chosen goes to that channel
+        if let Some(channel) = scx.target.filter(|t| t.kind == b'c' || t.kind == b'm') {
+            page = BrowsePage::Effects;
+            cx.set_global(ActiveChannel(channel));
+            cx.default_global::<BrowserState>().page = Some(page);
+        }
         Browser {
             scx,
             page,
@@ -590,7 +604,7 @@ impl Browser {
         match e.kind {
             EntryKind::Plugin => {
                 if let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id && x.instrument)) {
-                    self.new_track(&e.name, &p.id, cx);
+                    self.new_track(&shown_name(e), &p.id, cx);
                 }
             }
             EntryKind::Preset => {
@@ -762,7 +776,7 @@ impl Browser {
         let selected = self.sel == Some(id);
         let open = e.kind == EntryKind::Folder && cx.try_global::<BrowserState>().is_some_and(|s| s.open.contains(&id));
         let (ec, ed, er) = (e.clone(), e.clone(), e.clone());
-        let label: SharedString = e.name.to_string().into();
+        let label: SharedString = shown_name(e).into();
         let blocked = e.info.get("blocked").and_then(Value::as_bool).unwrap_or(false);
         let drag = match (e.kind, e.info.get("plugin").and_then(Value::as_shared_text)) {
             (EntryKind::Plugin, Some(p)) => Dragged::Plugin(p.clone()),
@@ -818,7 +832,7 @@ impl Browser {
             .child(
                 crate::ui::icon(kind_icon_of(e.kind, open, e.info.get("type").and_then(Value::as_text))).size(px(14.)),
             )
-            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(e.name.to_string()))
+            .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(shown_name(e)))
             .when(e.favorite, |d| d.child(crate::ui::icon("star").size(px(12.))))
             .when(blocked, |d| d.child(div().text_size(px(9.5)).text_color(c(THEME.red)).child(tr("blocked"))))
             .into_any_element()
@@ -930,7 +944,7 @@ impl Browser {
                                 .text_size(px(11.))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(c(THEME.text2))
-                                .child(e.name.to_string()),
+                                .child(shown_name(&e)),
                         )
                         .on_mouse_down_out(cx.listener(|b, _, _, cx| {
                             b.menu = None;

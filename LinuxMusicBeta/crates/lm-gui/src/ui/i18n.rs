@@ -66,6 +66,69 @@ pub fn tr_str(key: &str) -> &'static str {
     tr(lm_port::intern(key))
 }
 
+/// The names of the program's plugins, in English, by the middle of their name key (`plugin.<this>.name`): the
+/// keys the descriptors carry (rule 7) are not texts, and the tables translate the English names
+const PLUGIN_NAMES: &[(&str, &str)] = &[
+    ("ampandir", "Amp + IR"),
+    ("amplifier", "Amplifier"),
+    ("arpeggiator", "Arpeggiator"),
+    ("bassbooster", "Bass Booster"),
+    ("bitcrush", "Bitcrush"),
+    ("bitinvader", "BitInvader"),
+    ("chords", "Chords"),
+    ("compressor", "Compressor"),
+    ("crossovereq", "Crossover EQ"),
+    ("delay", "Delay"),
+    ("dispersion", "Dispersion"),
+    ("dualfilter", "Dual Filter"),
+    ("dynamicsprocessor", "Dynamics Processor"),
+    ("eq", "Equalizer"),
+    ("flanger", "Flanger"),
+    ("freeboy", "FreeBoy"),
+    ("frequencyshifter", "Frequency Shifter"),
+    ("granularpitchshifter", "Granular Pitch Shifter"),
+    ("kicker", "Kicker"),
+    ("lb302", "LB302"),
+    ("lomm", "LOMM"),
+    ("mallets", "Mallets"),
+    ("monstro", "Monstro"),
+    ("multitapecho", "Multitap Echo"),
+    ("nes", "Nescaline"),
+    ("opulenz", "OpulenZ"),
+    ("organic", "Organic"),
+    ("oscilloscope", "Oscilloscope"),
+    ("reverbsc", "ReverbSC"),
+    ("sampler", "Sampler"),
+    ("scale", "Scale"),
+    ("sfxr", "sfxr"),
+    ("sid", "SID"),
+    ("slewdistortion", "Slew Distortion"),
+    ("slicert", "SlicerT"),
+    ("spectrumanalyzer", "Spectrum Analyzer"),
+    ("stereoenhancer", "Stereo Enhancer"),
+    ("stereomatrix", "Stereo Matrix"),
+    ("testsine", "Test sine"),
+    ("tripleoscillator", "TripleOscillator"),
+    ("vectorscope", "Vectorscope"),
+    ("velocity", "Velocity"),
+    ("vibed", "Vibed"),
+    ("watsyn", "Watsyn"),
+    ("waveshaper", "Waveshaper"),
+    ("xpressive", "Xpressive"),
+];
+
+/// The shown name of a plugin from what its descriptor calls it: a key of the program's (`plugin.<x>.name`) is its
+/// English name, translated; anything else (a third-party plugin's own name) is shown as it is
+pub fn plugin_name_text(name: &str) -> &'static str {
+    let Some(middle) = name.strip_prefix("plugin.").and_then(|n| n.strip_suffix(".name")) else {
+        return lm_port::intern(name);
+    };
+    match PLUGIN_NAMES.iter().find(|(k, _)| *k == middle) {
+        Some((_, english)) => tr(english),
+        None => lm_port::intern(middle),
+    }
+}
+
 /// `tr` with `{0}`, `{1}`... replaced
 pub fn trf(key: &'static str, args: &[&dyn std::fmt::Display]) -> String {
     let mut s = tr(key).to_string();

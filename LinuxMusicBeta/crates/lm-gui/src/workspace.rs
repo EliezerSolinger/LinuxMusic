@@ -1254,6 +1254,16 @@ impl Workspace {
             )
     }
 
+    /// The right dock at least `width` wide (within its range): a plugin's own panel is as wide as it is
+    pub fn right_dock_at_least(&mut self, width: f32, cx: &mut Context<Self>) {
+        let (lo, hi) = DockEdge::Right.range();
+        let wanted = width.clamp(lo, hi);
+        if self.docks.right < wanted {
+            self.docks.right = wanted;
+            cx.notify();
+        }
+    }
+
     fn splitter_move(&mut self, ev: &gpui::MouseMoveEvent, _window: &mut Window, cx: &mut Context<Self>) {
         let Some((edge, from, size)) = self.dock_drag else { return };
         let (lo, hi) = edge.range();

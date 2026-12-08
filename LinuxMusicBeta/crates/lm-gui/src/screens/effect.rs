@@ -488,6 +488,13 @@ impl EffectWindow {
                         crate::ui::midi::open_modulator(&core, &workspace, target.clone(), window, cx)
                     }
                 });
+            // the dock opens as wide as the panel (it scrolls sideways when the window has no room for that)
+            if let Some((w, _)) = lm_gui_plugins::panel_size(&plugin) {
+                let workspace = self.scx.workspace.clone();
+                cx.defer(move |cx| {
+                    let _ = workspace.update(cx, |ws, cx| ws.right_dock_at_least(w + 16.0, cx));
+                });
+            }
             self.panels.insert(id, (plugin, entity.into(), sub));
         }
     }
@@ -798,7 +805,7 @@ impl Render for EffectWindow {
                     .child(button("ef-close", "×", false, 0).on_click(cx.listener(|w, _, _, cx| w.scx.close(cx)))),
             )
             .child(
-                div().id("ef-rack").flex_1().overflow_y_scroll().p(px(6.)).flex().flex_col().gap(px(4.)).children(rows),
+                div().id("ef-rack").flex_1().overflow_scroll().p(px(6.)).flex().flex_col().gap(px(4.)).children(rows),
             )
             .child(
                 div().p(px(6.)).border_t_1().border_color(c(THEME.line)).child(
