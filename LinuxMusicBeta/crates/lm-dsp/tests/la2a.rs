@@ -81,7 +81,7 @@ fn the_operating_point_is_the_schematic_s() {
 
 #[test]
 fn it_meets_the_manual_s_specifications() {
-    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
     l.set(&La2aSettings { gain: 100.0, ..Default::default() });
     let (out, _) = measure(&mut l, 1000.0, 0.01);
     let gain = db(out / 0.01);
@@ -110,7 +110,7 @@ fn it_meets_the_manual_s_specifications() {
 
 /// The output (dBu) and the reduction (dB) after a tone has settled
 fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
-    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
     l.set(settings);
     let mut n = 0;
     tone(&mut l, 1000.0, dbu_peak(input_dbu), 2.5, &mut n, |_, _| {});
@@ -124,7 +124,7 @@ fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
 
 #[test]
 fn it_compresses_and_limits_as_its_figure_1() {
-    let compress = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0 };
+    let compress = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
     let limit = La2aSettings { limit: true, ..compress };
     // Below its threshold, nothing
     let (_, quiet) = settle(&compress, -30.0);
@@ -146,8 +146,8 @@ fn it_compresses_and_limits_as_its_figure_1() {
 /// Reduction after a burst of @p seconds at -10 dBu: the reduction then, the 63 % attack, and the release's times
 /// to half the reduction and to 0.5 dB
 fn burst(seconds: f64) -> (f64, f64, f64, f64) {
-    let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0 };
-    let mut l = La2a::new(RATE, T4Params::REFERENCE);
+    let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
     l.set(&settings);
     let mut n = 0;
     tone(&mut l, 1000.0, dbu_peak(-40.0), 2.0, &mut n, |_, _| {});
@@ -159,6 +159,34 @@ fn burst(seconds: f64) -> (f64, f64, f64, f64) {
     tone(&mut l, 1000.0, dbu_peak(-40.0), 8.0, &mut n, |_, r| release.push(r));
     let time = |below: f64| release.iter().position(|r| *r <= below).map_or(f64::INFINITY, |p| p as f64 / RATE);
     (reduction, to_63, time(0.5 * reduction), time(0.5))
+}
+
+/// Two units differ a little, as two built LA-2As: their gain and their T4s
+#[test]
+fn units_differ_as_built_ones_do() {
+    let gain = |unit: Option<u64>| {
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit);
+        l.set(&La2aSettings { gain: 50.0, ..Default::default() });
+        db(measure(&mut l, 1000.0, 0.01).0 / 0.01)
+    };
+    let reference = gain(None);
+    let units: Vec<f64> = (1..=4).map(|seed| gain(Some(seed))).collect();
+    eprintln!("gain at half GAIN: reference {reference:.2} dB, units {units:.2?}");
+    assert!(units.iter().all(|g| (g - reference).abs() < 2.0));
+    assert!(units.iter().any(|g| (g - reference).abs() > 0.05));
+    assert_eq!(gain(Some(3)), units[2], "a unit is always itself");
+    let reduction = |unit: Option<u64>| {
+        let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false };
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit);
+        l.set(&settings);
+        let mut n = 0;
+        let mut r = 0.0;
+        tone(&mut l, 1000.0, dbu_peak(-10.0), 1.5, &mut n, |_, g| r = g);
+        r
+    };
+    let reductions: Vec<f64> = [None, Some(1), Some(2)].into_iter().map(reduction).collect();
+    eprintln!("reduction at -10 dBu: {reductions:.2?}");
+    assert!(reductions[1..].iter().all(|r| (r - reductions[0]).abs() < 4.0 && (r - reductions[0]).abs() > 0.05));
 }
 
 #[test]
@@ -180,4 +208,48 @@ fn it_releases_in_two_stages_with_memory() {
     // Then slowly, "0.5 to 5 seconds for complete release depending upon amount of previous reduction"
     assert!((0.1..0.6).contains(&short_tail), "{short_tail}");
     assert!((1.0..5.0).contains(&long_tail), "{long_tail}");
+}
+
+/// The economy mode: the circuits linearized, at the rate, with the measured saturations; within half a decibel of
+/// the whole circuit in level and reduction, and a switch of mode crosses over without a jump
+#[test]
+fn the_economy_mode_follows_the_circuit() {
+    let run = |economy: bool, limit: bool, dbu: f64| -> (f64, f64) {
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit, emphasis: 0.0, economy });
+        let mut n = 0;
+        tone(&mut l, 1000.0, dbu_peak(dbu), 1.5, &mut n, |_, _| {});
+        let (mut peak, mut reduction) = (0.0f64, 0.0);
+        tone(&mut l, 1000.0, dbu_peak(dbu), 0.1, &mut n, |v, r| {
+            peak = peak.max(v.abs());
+            reduction = r;
+        });
+        (db(peak), reduction)
+    };
+    for limit in [false, true] {
+        for dbu in [-25.0, -10.0, 5.0] {
+            let ((a, ra), (b, rb)) = (run(false, limit, dbu), run(true, limit, dbu));
+            eprintln!("limit {limit}, {dbu} dBu: circuit {a:.2} dB, {ra:.2} dB; economy {b:.2} dB, {rb:.2} dB");
+            assert!((a - b).abs() < 0.5 && (ra - rb).abs() < 0.5);
+        }
+    }
+    // Switching while it plays
+    let mut l = La2a::new(RATE, T4Params::REFERENCE, None);
+    let mut settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, ..Default::default() };
+    l.set(&settings);
+    let mut n = 0;
+    let mut last = 0.0f64;
+    let mut jump = 0.0f64;
+    for switch in 0..4 {
+        settings.economy = switch % 2 == 0;
+        l.set(&settings);
+        tone(&mut l, 100.0, dbu_peak(-10.0), 0.3, &mut n, |v, _| {
+            assert!(v.is_finite());
+            jump = jump.max((v - last).abs());
+            last = v;
+        });
+    }
+    // (a 100 Hz sine moves at most 2 pi f / rate of its peak in a sample)
+    let (peak, _) = run(false, false, -10.0);
+    assert!(jump < 3.0 * 2.0 * std::f64::consts::PI * 100.0 / RATE * pow(10.0, peak / 20.0), "{jump}");
 }

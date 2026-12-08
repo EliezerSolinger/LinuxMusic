@@ -83,6 +83,30 @@ struct Source {
     input: Option<usize>,
 }
 
+/// What a linearized circuit solves with at each sample: the ports split into the linearized parts' (L) and the
+/// variable resistors' (V); L's eliminated once
+#[derive(Clone, Debug, Default)]
+struct Linearized {
+    /// The ports and the devices' slopes at the operating point
+    ports: Vec<f64>,
+    jacobian: Vec<f64>,
+    lin: Vec<usize>,
+    var: Vec<usize>,
+    /// J_L, by the linearized ports' order (output i by port j); the variables' conductances' indices
+    jl: Vec<f64>,
+    conductance: Vec<usize>,
+    /// (I - K_LL J_L)^-1, K_VL J_L M_L, K_VV + K_VL J_L M_L K_LV
+    m: Vec<f64>,
+    w: Vec<f64>,
+    r: Vec<f64>,
+    // Scratch
+    a: Vec<f64>,
+    pivots: Vec<usize>,
+    b: Vec<f64>,
+    rhs: Vec<f64>,
+    system: Vec<f64>,
+}
+
 #[derive(Debug)]
 pub struct CircuitError(pub String);
 
@@ -142,11 +166,15 @@ pub struct Circuit {
     last_voltage: Vec<f64>,
     /// The ports one sample before, for the next sample's first guess
     previous_ports: Vec<f64>,
+    /// The ports at the operating point, where [`Self::reset`] puts them back
+    rest_ports: Vec<f64>,
     /// The states and the devices' currents at the DC operating point: z holds their deviations from these, so that
     /// a big capacitor's history current at a fine step (2C/T times hundreds of volts) never meets the milliamperes
     /// that flow through it in the same sum (the reduced matrices' constant column carries them, summed once)
     state_reference: Vec<f64>,
     current_reference: Vec<f64>,
+    /// Linearized ([`Self::linearize`]): every nonlinear part replaced by its slopes at the operating point
+    linearized: Option<Linearized>,
     dirty: bool,
     /// Iterations of the last sample, for tests and statistics
     pub iterations: usize,
@@ -303,8 +331,10 @@ impl Circuit {
             flux: Vec::new(),
             last_voltage: Vec::new(),
             previous_ports: Vec::new(),
+            rest_ports: Vec::new(),
             state_reference: Vec::new(),
             current_reference: Vec::new(),
+            linearized: None,
             dirty: false,
             iterations: 0,
             a: Vec::new(),
@@ -745,6 +775,7 @@ impl Circuit {
         self.z[..self.states].iter_mut().for_each(|v| *v = 0.0);
         self.z[tail..].iter_mut().for_each(|v| *v = 0.0);
         self.previous_ports.copy_from_slice(&self.ports);
+        self.rest_ports = self.ports.clone();
         Ok(())
     }
 
@@ -883,25 +914,15 @@ impl Circuit {
             self.assemble(false);
             // (A circuit that was not singular stays so with positive resistances)
             let _ = self.reduce(false);
+            self.relinearize();
         }
         let states = self.states;
         self.z[states..states + self.inputs].copy_from_slice(&inputs[..self.inputs]);
         self.z[states + self.inputs] = 1.0;
-        // The first guess: the ports' last two values, extrapolated
-        for (port, previous) in self.ports.iter_mut().zip(self.previous_ports.iter_mut()) {
-            let last = *port;
-            *port = 2.0 * last - *previous;
-            *previous = last;
-        }
-        if !self.newton(false) {
-            // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
-            for p in 0..self.ports.len() {
-                self.ports[p] = if self.linear[p].is_finite() { self.linear[p] } else { 0.0 };
-            }
-            if !self.newton(false) {
-                self.ports.iter_mut().for_each(|p| *p = 0.0);
-                self.evaluate(false);
-            }
+        if self.linearized.is_some() {
+            self.solve_linear();
+        } else {
+            self.solve_nonlinear();
         }
         let columns = self.columns;
         for (probe, out) in probes.iter_mut().enumerate().take(self.probes.len()) {
@@ -921,6 +942,181 @@ impl Circuit {
                 self.last_voltage[d] = v;
             }
         }
+    }
+
+    fn solve_nonlinear(&mut self) {
+        // The first guess: the ports' last two values, extrapolated
+        for (port, previous) in self.ports.iter_mut().zip(self.previous_ports.iter_mut()) {
+            let last = *port;
+            *port = 2.0 * last - *previous;
+            *previous = last;
+        }
+        if !self.newton(false) {
+            // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
+            for p in 0..self.ports.len() {
+                self.ports[p] = if self.linear[p].is_finite() { self.linear[p] } else { 0.0 };
+            }
+            if !self.newton(false) {
+                self.ports.iter_mut().for_each(|p| *p = 0.0);
+                self.evaluate(false);
+            }
+        }
+    }
+
+    /// Replaces every nonlinear part (tubes, diodes, cores) by its slopes at the operating point, for good: a linear
+    /// circuit, but for the variable resistors, solved without Newton's method (the analog units' economy mode).
+    /// Allocates: call when preparing
+    pub fn linearize(&mut self) {
+        let mut l =
+            Linearized { ports: self.ports.clone(), jacobian: self.device_jacobian.clone(), ..Default::default() };
+        for device in &self.devices {
+            let target = if matches!(device.kind, Kind::Variable(_)) { &mut l.var } else { &mut l.lin };
+            target.extend(device.port..device.port + device.ports());
+        }
+        let (nl, nv) = (l.lin.len(), l.var.len());
+        l.jl = vec![0.0; nl * nl];
+        for (i, &o) in l.lin.iter().enumerate() {
+            for (j, &c) in l.lin.iter().enumerate() {
+                l.jl[i * nl + j] = self.slope(&l, o, c);
+            }
+        }
+        for &v in &l.var {
+            let device = self.devices.iter().find(|d| d.port == v);
+            l.conductance
+                .push(device.and_then(|d| if let Kind::Variable(x) = d.kind { Some(x) } else { None }).unwrap_or(0));
+        }
+        l.m = vec![0.0; nl * nl];
+        l.w = vec![0.0; nv * nl];
+        l.r = vec![0.0; nv * nv];
+        l.a = vec![0.0; nl * nl];
+        l.pivots = vec![0; nl.max(1)];
+        l.b = vec![0.0; self.port_nodes.len()];
+        l.rhs = vec![0.0; nl.max(nv)];
+        l.system = vec![0.0; nv * nv];
+        self.linearized = Some(l);
+        self.relinearize();
+    }
+
+    /// The device's slope of output @p o by port @p c (both global), at the operating point; 0 across devices
+    fn slope(&self, l: &Linearized, o: usize, c: usize) -> f64 {
+        self.devices
+            .iter()
+            .find(|d| (d.out..d.out + d.ports()).contains(&o))
+            .filter(|d| (d.port..d.port + d.ports()).contains(&c))
+            .map_or(0.0, |d| l.jacobian[o * 3 + (c - d.port)])
+    }
+
+    /// The linearized matrices, from the reduced ones (again after a pot moved)
+    fn relinearize(&mut self) {
+        let Some(mut l) = self.linearized.take() else { return };
+        let columns = self.columns;
+        let tail = self.states + self.inputs + 1;
+        // (Each device's outputs line up with its ports: output o of port o)
+        let k = |row: usize, out: usize| self.port_matrix[row * columns + tail + out];
+        let (nl, nv) = (l.lin.len(), l.var.len());
+        // A = I - K_LL J_L
+        for (i, &pi) in l.lin.iter().enumerate() {
+            for j in 0..nl {
+                let mut v = if i == j { 1.0 } else { 0.0 };
+                for (q, &o) in l.lin.iter().enumerate() {
+                    v -= k(pi, o) * l.jl[q * nl + j];
+                }
+                l.a[i * nl + j] = v;
+            }
+        }
+        let (mut a, mut m, mut pivots) =
+            (std::mem::take(&mut l.a), std::mem::take(&mut l.m), std::mem::take(&mut l.pivots));
+        invert(&mut a, &mut m, &mut pivots, nl);
+        (l.a, l.m, l.pivots) = (a, m, pivots);
+        // W = K_VL J_L M
+        for (i, &pi) in l.var.iter().enumerate() {
+            for j in 0..nl {
+                let mut v = 0.0;
+                for q in 0..nl {
+                    // (K_VL J_L)[i][q]
+                    let kj: f64 = l.lin.iter().enumerate().map(|(r, &o)| k(pi, o) * l.jl[r * nl + q]).sum();
+                    v += kj * l.m[q * nl + j];
+                }
+                l.w[i * nl + j] = v;
+            }
+        }
+        // R = K_VV + W K_LV
+        for (i, &pi) in l.var.iter().enumerate() {
+            for (j, &pj) in l.var.iter().enumerate() {
+                let mut v = k(pi, pj);
+                for (q, &pq) in l.lin.iter().enumerate() {
+                    v += l.w[i * nl + q] * k(pq, pj);
+                }
+                l.r[i * nv + j] = v;
+            }
+        }
+        self.linearized = Some(l);
+    }
+
+    /// One linearized sample's ports and currents (z's tail), in place of Newton's method
+    fn solve_linear(&mut self) {
+        let Some(mut l) = self.linearized.take() else { return };
+        let columns = self.columns;
+        let tail = self.states + self.inputs + 1;
+        let (nl, nv) = (l.lin.len(), l.var.len());
+        for port in 0..self.port_nodes.len() {
+            let row = &self.port_matrix[port * columns..port * columns + tail];
+            l.b[port] = fast::dot(row, &self.z[..tail]) - l.ports[port];
+        }
+        // The variables: (I - R G) dp_V = b_V + W b_L + R (G p0_V - i0_V)
+        for (i, &pi) in l.var.iter().enumerate() {
+            let mut q = l.b[pi];
+            for (j, &pj) in l.lin.iter().enumerate() {
+                q += l.w[i * nl + j] * l.b[pj];
+            }
+            for (j, &pj) in l.var.iter().enumerate() {
+                let gj = self.conductances[l.conductance[j]];
+                q += l.r[i * nv + j] * (gj * l.ports[pj] - self.current_reference[pj]);
+                l.system[i * nv + j] = if i == j { 1.0 } else { 0.0 } - l.r[i * nv + j] * gj;
+            }
+            l.rhs[i] = q;
+        }
+        if nv > 0 {
+            solve(&mut l.system, &mut l.rhs[..nv], nv);
+        }
+        for (i, &pi) in l.var.iter().enumerate() {
+            let gi = self.conductances[l.conductance[i]];
+            self.ports[pi] = l.ports[pi] + l.rhs[i];
+            self.z[tail + pi] = gi * self.ports[pi] - self.current_reference[pi];
+        }
+        // The linearized ports: dp_L = M (b_L + K_LV di_V), and their currents di_L = J_L dp_L
+        for (i, &pi) in l.lin.iter().enumerate() {
+            let mut v = l.b[pi];
+            for &pv in &l.var {
+                v += self.port_matrix[pi * columns + tail + pv] * self.z[tail + pv];
+            }
+            l.rhs[i] = v;
+        }
+        for (i, &pi) in l.lin.iter().enumerate() {
+            let dp: f64 = (0..nl).map(|j| l.m[i * nl + j] * l.rhs[j]).sum();
+            self.ports[pi] = l.ports[pi] + dp;
+        }
+        for (i, &o) in l.lin.iter().enumerate() {
+            let mut di = 0.0;
+            for (j, &c) in l.lin.iter().enumerate() {
+                di += l.jl[i * nl + j] * (self.ports[c] - l.ports[c]);
+            }
+            self.z[tail + o] = di;
+        }
+        self.linearized = Some(l);
+    }
+
+    /// Back at the operating point, as after [`Self::new`] (no allocation; the operating point of the pots the circuit
+    /// was built with: one that moved since settles from there)
+    pub fn reset(&mut self) {
+        let states = self.states;
+        let tail = states + self.inputs + 1;
+        self.z[..states].iter_mut().for_each(|v| *v = 0.0);
+        self.z[tail..].iter_mut().for_each(|v| *v = 0.0);
+        self.ports.copy_from_slice(&self.rest_ports);
+        self.previous_ports.copy_from_slice(&self.rest_ports);
+        self.flux.iter_mut().for_each(|v| *v = 0.0);
+        self.last_voltage.iter_mut().for_each(|v| *v = 0.0);
     }
 
     /// Whether the state is finite (a test of the solver)
@@ -1028,6 +1224,41 @@ mod tests {
         }
         assert!((peak / 0.01 / model.gain.abs() - 1.0).abs() < 0.05, "{} {}", peak / 0.01, model.gain);
         assert!(c.iterations <= 4, "{}", c.iterations);
+    }
+
+    /// Linearized, a stage is the same for a small signal, and does not clip for a big one
+    #[test]
+    fn a_linearized_stage_is_its_small_signal() {
+        let text = "VIN in 0 0\nC1 in g 22n\nRg g 0 1meg\nX1 p g k 12AX7\nRp p bplus 100k\nVb bplus 0 DC 250\n\
+                    Rk k 0 1.5k\nCk k 0 22u\nCo p out 22n\nRl out 0 1meg\nRv out 0 1meg\n*@ variable Rv\n\
+                    *@ output out out\n";
+        let rate = 96000.0;
+        let run = |linear: bool, amplitude: f64, load: f64| {
+            let mut c = Circuit::from_text(text, rate).unwrap();
+            if linear {
+                c.linearize();
+            }
+            let v = c.variable("Rv").unwrap();
+            c.set_variable(v, load);
+            let mut out = [0.0];
+            let mut y = Vec::new();
+            for n in 0..9600 {
+                c.step(&[amplitude * crate::math::sin(2.0 * PI * 1000.0 * n as f64 / rate)], &mut out);
+                y.push(out[0]);
+            }
+            y
+        };
+        for load in [1e6, 30e3] {
+            let (a, b) = (run(false, 1e-4, load), run(true, 1e-4, load));
+            let peak = a.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0f64, f64::max);
+            assert!(worst / peak < 1e-3, "{load}: {}", worst / peak);
+        }
+        let big = run(true, 3.0, 1e6);
+        let peak = big[4800..].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        let small = run(true, 1e-3, 1e6);
+        let small_peak = small[4800..].iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        assert!((peak / small_peak / 3000.0 - 1.0).abs() < 1e-6, "linear");
     }
 
     #[test]

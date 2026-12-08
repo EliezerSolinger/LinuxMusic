@@ -96,6 +96,10 @@ pub fn cosh(x: f64) -> f64 {
     libm::cosh(x)
 }
 #[inline]
+pub fn tanh(x: f64) -> f64 {
+    libm::tanh(x)
+}
+#[inline]
 pub fn atan(x: f64) -> f64 {
     libm::atan(x)
 }

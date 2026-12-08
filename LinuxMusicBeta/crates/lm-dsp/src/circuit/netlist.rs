@@ -20,6 +20,7 @@
 //!                               coupled inductor carries the linear phi / LM)
 //! *@ output out o 0             what the circuit gives: the voltage from o to 0
 //! *@ variable R7                a resistor set at each sample (a photocell): a port of the solver
+//! *@ exact C4 Rsrc              parts a unit's tolerances leave alone: trimmed at the factory, or not the unit's
 //! ```
 //!
 //! Values take SPICE's suffixes (f p n u m k meg g t; `M` is milli, as in SPICE). Other dot lines (`.tran`,
@@ -121,6 +122,8 @@ pub struct Netlist {
     pub probes: Vec<Probe>,
     /// Resistors that are ports of the solver, set at each sample
     pub variables: Vec<String>,
+    /// Parts [`Netlist::toleranced`] leaves at their values
+    pub exact: Vec<String>,
     pub inputs: usize,
 }
 
@@ -230,6 +233,7 @@ impl Netlist {
                         netlist.probes.push(Probe { name: words[1].to_string(), a, b });
                     }
                     Some("variable") if words.len() == 2 => netlist.variables.push(words[1].to_ascii_lowercase()),
+                    Some("exact") => netlist.exact.extend(words[1..].iter().map(|w| w.to_ascii_lowercase())),
                     _ => return Err(error(format!("unknown directive {directive}"))),
                 }
                 continue;
@@ -363,6 +367,71 @@ impl Netlist {
         Ok(netlist)
     }
 
+    /// The same circuit as one built unit: each part off its value as its kind's parts are (resistors within 5 %,
+    /// film and paper capacitors 10 %, electrolytics -20 to +50 %, a tube's perveance 20 % and its mu 5 %,
+    /// transformers' inductances and saturation 10 %), drawn from @p seed and the part's name, so that the same seed
+    /// is always the same unit and a part added to the netlist leaves the others where they were. Parts marked
+    /// `*@ exact`, variables and sources keep their values
+    pub fn toleranced(&self, seed: u64) -> Netlist {
+        let mut n = self.clone();
+        // A normal deviate for the part, of standard deviation sigma, clipped at -low and +high
+        let draw = |name: &str, salt: u64, sigma: f64, low: f64, high: f64| -> f64 {
+            let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            for b in name.bytes() {
+                h = (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+            }
+            let mut next = || {
+                h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+                let mut z = h;
+                z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let (u, v) = (next().max(1e-300), next());
+            let gauss = (-2.0 * crate::math::log(u)).sqrt() * crate::math::cos(2.0 * core::f64::consts::PI * v);
+            (1.0 + sigma * gauss).clamp(1.0 - low, 1.0 + high)
+        };
+        let exact = |name: &str| n.exact.iter().any(|e| e == name) || n.variables.iter().any(|v| v == name);
+        let elements = std::mem::take(&mut n.elements);
+        n.elements = elements
+            .into_iter()
+            .map(|e| match e {
+                Element::Resistor { name, a, b, ohms } if !exact(&name) => {
+                    let ohms = ohms * draw(&name, 1, 0.02, 0.05, 0.05);
+                    Element::Resistor { name, a, b, ohms }
+                }
+                Element::Capacitor { name, a, b, farads } if !exact(&name) => {
+                    // (electrolytics: the big ones)
+                    let factor =
+                        if farads >= 1e-6 { draw(&name, 2, 0.12, 0.2, 0.5) } else { draw(&name, 2, 0.04, 0.1, 0.1) };
+                    Element::Capacitor { name, a, b, farads: farads * factor }
+                }
+                Element::Inductor { name, a, b, henries } if !exact(&name) => {
+                    let henries = henries * draw(&name, 3, 0.04, 0.1, 0.1);
+                    Element::Inductor { name, a, b, henries }
+                }
+                Element::Core { name, a, b, inductance, saturation } if !exact(&name) => {
+                    let saturation = saturation * draw(&name, 4, 0.04, 0.1, 0.1);
+                    Element::Core { name, a, b, inductance, saturation }
+                }
+                Element::Triode { name, plate, grid, cathode, mut tube } if !exact(&name) => {
+                    tube.kg1 /= draw(&name, 5, 0.08, 0.2, 0.2);
+                    tube.mu *= draw(&name, 6, 0.02, 0.05, 0.05);
+                    Element::Triode { name, plate, grid, cathode, tube }
+                }
+                Element::Pentode { name, plate, screen, grid, cathode, mut tube } if !exact(&name) => {
+                    let perveance = draw(&name, 5, 0.08, 0.2, 0.2);
+                    tube.kg1 /= perveance;
+                    tube.kg2 /= perveance;
+                    tube.mu *= draw(&name, 6, 0.02, 0.05, 0.05);
+                    Element::Pentode { name, plate, screen, grid, cathode, tube }
+                }
+                other => other,
+            })
+            .collect();
+        n
+    }
+
     /// The number of a node, added if new
     fn node(&mut self, name: &str) -> Node {
         let name = name.to_ascii_lowercase();
@@ -406,5 +475,29 @@ mod tests {
         assert_eq!(n.variables, vec!["r2".to_string()]);
         assert!(n.elements.iter().any(|e| matches!(e, Element::Diode { saturation, .. } if *saturation == 1e-9)));
         assert!(n.elements.iter().any(|e| matches!(e, Element::Triode { .. })));
+    }
+
+    #[test]
+    fn a_unit_s_parts_are_off_their_values_and_stay_so() {
+        let n = Netlist::parse("R1 a 0 10k\nR2 a b 10k\nC1 b 0 1u\nC2 a 0 10n\nRx b 0 1k\n*@ exact Rx\n").unwrap();
+        let value = |n: &Netlist, i: usize| match &n.elements[i] {
+            Element::Resistor { ohms, .. } => *ohms,
+            Element::Capacitor { farads, .. } => *farads,
+            _ => 0.0,
+        };
+        let (a, b) = (n.toleranced(7), n.toleranced(8));
+        assert_eq!(a, n.toleranced(7));
+        assert_ne!(value(&a, 0), value(&b, 0));
+        assert_ne!(value(&a, 0), value(&a, 1), "each part its own");
+        assert_eq!(value(&a, 4), 1e3, "exact");
+        for seed in 0..200 {
+            let t = n.toleranced(seed);
+            assert!((value(&t, 0) / 10e3 - 1.0).abs() <= 0.05 + 1e-12);
+            assert!((0.8 - 1e-12..=1.5 + 1e-12).contains(&(value(&t, 2) / 1e-6)));
+            assert!((value(&t, 3) / 10e-9 - 1.0).abs() <= 0.1 + 1e-12);
+        }
+        // Adding a part leaves the others where they were
+        let more = Netlist::parse("R1 a 0 10k\nR0 a 0 1k\nR2 a b 10k\nC1 b 0 1u\nC2 a 0 10n\nRx b 0 1k\n").unwrap();
+        assert_eq!(value(&more.toleranced(7), 0), value(&a, 0));
     }
 }

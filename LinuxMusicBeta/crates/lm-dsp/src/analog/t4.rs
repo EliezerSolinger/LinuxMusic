@@ -62,6 +62,36 @@ impl T4Params {
     };
 }
 
+impl T4Params {
+    /// One built T4, off these: its panel and its cell as cells of one batch differ ("a wide variation in
+    /// attack/release times between photocells within the same batch"): the cell's sensitivity within 30 %, its
+    /// lifetime 20 %, its traps' release 25 %, its traps' capacity 20 %, the panel's field 10 %; from @p seed, the same
+    /// seed the same T4
+    pub fn unit(&self, seed: u64) -> T4Params {
+        let mut h = seed ^ 0x7454_4234_cafe_f00d;
+        let mut next = || {
+            h = h.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = h;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let mut factor = |sigma: f64, limit: f64| {
+            let (u, v) = (next().max(1e-300), next());
+            let gauss = (-2.0 * crate::math::log(u)).sqrt() * crate::math::cos(2.0 * core::f64::consts::PI * v);
+            (1.0 + sigma * gauss).clamp(1.0 - limit, 1.0 + limit)
+        };
+        T4Params {
+            generation: self.generation * factor(0.12, 0.3),
+            lifetime: self.lifetime * factor(0.08, 0.2),
+            release: self.release * factor(0.1, 0.25),
+            trap_capacity: self.trap_capacity * factor(0.08, 0.2),
+            panel_field: self.panel_field * factor(0.04, 0.1),
+            ..*self
+        }
+    }
+}
+
 /// A T4 at a sample rate
 #[derive(Clone, Debug)]
 pub struct T4 {
