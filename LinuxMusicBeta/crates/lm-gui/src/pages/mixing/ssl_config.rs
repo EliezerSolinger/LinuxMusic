@@ -125,20 +125,23 @@ impl MixingPage {
                 )
                 .child(Self::cfg_title("PRE faders"))
                 .child(self.pre_faders_panel(ch, cx))
-                // the sound of the desk's VCAs (the faders' and the VCA compressors' gain cells), for the whole desk
+                // for the whole desk: the sound of its VCAs (the faders' and the VCA compressors' gain cells) and its noise
                 .child(Self::cfg_title("Desk"))
                 .child({
-                    let on = model::at(self.core.read(cx).port().root(), &["mixer", "vca"]).and_then(Value::as_bool).unwrap_or(false);
-                    self.chip("cfg-vca-sound", format!("{} {}", if on { "\u{25cf}" } else { "\u{25cb}" }, tr("VCA sound")), on).on_click(
-                        cx.listener(move |p, _, _, cx| {
-                            let op = EditOp::Set {
-                                id: lm_port::Ref::Id(lm_port::ROOT),
-                                path: vec![lm_port::PathStep::key("mixer"), lm_port::PathStep::key("vca")],
-                                value: Value::bool(!on),
-                            };
-                            p.apply("VCA sound", vec![op], cx);
-                        }),
-                    )
+                    let root = self.core.read(cx).port().root().clone();
+                    let chip = |key: &'static str, label: &'static str| {
+                        let on = model::at(&root, &["mixer", key]).and_then(Value::as_bool).unwrap_or(false);
+                        self.chip(format!("cfg-desk-{key}"), format!("{} {}", if on { "\u{25cf}" } else { "\u{25cb}" }, tr(label)), on)
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                let op = EditOp::Set {
+                                    id: lm_port::Ref::Id(lm_port::ROOT),
+                                    path: vec![lm_port::PathStep::key("mixer"), lm_port::PathStep::key(key)],
+                                    value: Value::bool(!on),
+                                };
+                                p.apply(label, vec![op], cx);
+                            }))
+                    };
+                    div().flex().flex_wrap().gap(px(3.0)).child(chip("vca", "VCA sound")).child(chip("noise", "Desk noise"))
                 });
         } else {
             body = body

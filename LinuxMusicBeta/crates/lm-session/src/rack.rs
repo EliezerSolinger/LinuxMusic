@@ -119,6 +119,8 @@ struct Choices {
     digital: bool,
     /// The sound of the desk's VCAs (`mixer.vca`, I-23.12): after the VCA compressors too
     vca: bool,
+    /// The desk's noise (`mixer.noise`): the cells' hiss, with or without signal
+    noise: bool,
     // The monitoring (the master's last segment, live only)
     monitor: Option<(bool, bool, bool, bool)>,
 }
@@ -173,6 +175,7 @@ impl Choices {
             swap: flag(rack, "channel", "swap", false),
             digital: rack.get("digital").and_then(Value::as_bool) == Some(true),
             vca: rack.get("vcaSound").and_then(Value::as_bool) == Some(true),
+            noise: rack.get("deskNoise").and_then(Value::as_bool) == Some(true),
             monitor: rack.get("monitor").map(|m| {
                 let b = |k: &str| m.get(k).and_then(Value::as_bool) == Some(true);
                 (b("dim"), b("cut"), b("mono"), b("side"))
@@ -408,7 +411,7 @@ impl RackProcessor {
         let p = &mut self.pairs[pair];
         if !self.strip_stages.is_empty() {
             // The channel's segment: its stages of the strip, then the transformer after the EQ (the end of the rack)
-            let comp_is_vca = c.vca
+            let comp_is_vca = (c.vca || c.noise)
                 && c.dynamics_on
                 && c.comp_model.family() == lm_dsp::dynamics::Family::Vca
                 && self.strip_stages.contains(&lm_dsp::channel_strip::DYNAMICS);
@@ -424,7 +427,7 @@ impl RackProcessor {
                         // the gate and the compressor share the gain cell: its gain is both reductions
                         let (gate, comp) = p.strip.reductions();
                         let gain = lm_dsp::math::dbfs_to_amp(-(gate.abs() + comp.abs()));
-                        p.comp_vca.process(frames, had_input, gain, true);
+                        p.comp_vca.process(frames, gain, true, c.vca, c.noise);
                     }
                 }
             } else {
@@ -440,7 +443,7 @@ impl RackProcessor {
         for stage in stages {
             match stage {
                 Stage::Gain | Stage::Filter | Stage::Dynamics | Stage::Eq => {}
-                Stage::Vca => p.fader_vca.process(frames, had_input, fader_gain, false),
+                Stage::Vca => p.fader_vca.process(frames, fader_gain, false, c.vca, c.noise),
                 Stage::Input => {
                     // TRIM (all the way down is off), then MONO crossfaded over the call (legacy Mixer.cpp)
                     if trim != 0.0 {
@@ -492,10 +495,10 @@ impl RackProcessor {
                 Stage::MasterBus => {
                     p.stereo.process(frames, &stereo);
                     p.bus.process(frames, &bus);
-                    if c.vca && c.bus_on && !c.digital {
+                    if (c.vca || c.noise) && c.bus_on && !c.digital {
                         // the bus compressor's gain cell, at the gain it is applying (the reduction and the make-up)
                         let gain = lm_dsp::math::dbfs_to_amp(bus.makeup - p.bus.reduction().abs());
-                        p.comp_vca.process(frames, had_input, gain, true);
+                        p.comp_vca.process(frames, gain, true, c.vca, c.noise);
                     }
                 }
                 Stage::MasterTransformer => {

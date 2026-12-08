@@ -2685,3 +2685,10 @@ Ficou para decisão do usuário.
   mais de um canal, e o teste existente só punha um. Agora vários parâmetros do host compartilham um slot, e um
   parâmetro de processador pode seguir o slot de um do host. Testes novos no renderizador e pelo motor.
 - **Ainda é um modelo de folha de dados.** Não há medição de uma mesa real nem escuta minha do resultado.
+
+### Ruído da mesa com chave própria (08/12, decisão do usuário)
+
+`mixer.noise` ("Desk noise", ao lado de "VCA sound" no painel de configurar do master): liga o ruído próprio da
+mesa analógica. Ligado, o chiado das células de VCA existe sempre, com ou sem sinal, como no componente real (antes
+só existia com sinal). Desligado, não há chiado nenhum. Ligado em projetos novos, ausente (desligado) nos
+existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescentados depois sob a mesma chave.

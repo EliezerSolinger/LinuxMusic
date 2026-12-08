@@ -326,6 +326,7 @@ impl Document {
             root = root.with_path(&[PathStep::key("mixer"), PathStep::key("channels")], Value::list(channels))?;
             // the desk a new project starts with has the sound of its VCAs (I-23.12)
             root = root.with_path(&[PathStep::key("mixer"), PathStep::key("vca")], Value::bool(true))?;
+            root = root.with_path(&[PathStep::key("mixer"), PathStep::key("noise")], Value::bool(true))?;
         }
         let uuid = new_uuid();
         let seed = i64::from_str_radix(&uuid.replace('-', "")[..12], 16).unwrap_or(0);

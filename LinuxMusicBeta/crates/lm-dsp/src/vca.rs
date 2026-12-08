@@ -87,15 +87,17 @@ impl Vca {
 
     /// Colors the frames in place for a cell at `gain` (linear: the fader's, or what a compressor is applying).
     /// `post`: the frames already went through that gain (a compressor's output); else they are about to (the
-    /// fader's input). `had_input`: whether the piece carries signal: a silent piece stays silent and the state is
-    /// cleared (the real cell hisses on, 100 dB under the nominal level; here that would be a tail with no end). A
-    /// closed cell (under -60 dB) adds nothing. Neither allocates nor locks
-    pub fn process(&mut self, frames: &mut [[f32; 2]], had_input: bool, gain: f32, post: bool) {
-        if !had_input || !gain.is_finite() || gain < CLOSED {
+    /// fader's input). `distortion` and `hiss` choose what the cell adds: its harmonics, its noise (the desk's
+    /// two switches). The hiss is there with or without signal, as the real cell's; a closed cell (under -60 dB)
+    /// adds nothing. Neither allocates nor locks
+    pub fn process(&mut self, frames: &mut [[f32; 2]], gain: f32, post: bool, distortion: bool, hiss: bool) {
+        if !gain.is_finite() || gain < CLOSED || !(distortion || hiss) {
             self.mean = [0.0; 2];
             return;
         }
-        let (k2, k3, hiss) = terms(gain, post);
+        let (k2, k3, level) = terms(gain, post);
+        let (k2, k3) = if distortion { (k2, k3) } else { (0.0, 0.0) };
+        let hiss = if hiss { level } else { 0.0 };
         // the level at the cell's input, for the noise modulation
         let to_input = if post { 1.0 / gain.max(CLOSED) } else { 1.0 };
         for f in frames.iter_mut() {
@@ -140,23 +142,32 @@ mod tests {
     fn thd(volts: f32, gain: f32, post: bool) -> f32 {
         let mut vca = Vca::new(48000.0, 7);
         let mut x = sine(volts * VOLT * if post { gain } else { 1.0 }, 48000);
-        vca.process(&mut x, true, gain, post);
+        vca.process(&mut x, gain, post, true, true);
         let (h2, h3) = (harmonic(&x[4800..], 2.0), harmonic(&x[4800..], 3.0));
         (h2 * h2 + h3 * h3).sqrt() * 100.0
     }
 
+    /// The hiss is the cell's own: there in silence at the datasheet's level when its switch is on, absent when
+    /// it is off; and a closed cell adds nothing
     #[test]
-    fn silence_stays_silent_and_a_closed_cell_adds_nothing() {
+    fn the_hiss_is_always_there_when_on_and_never_when_off() {
         let mut vca = Vca::new(48000.0, 7);
-        let mut loud = sine(0.5, 4800);
-        vca.process(&mut loud, true, 1.0, false);
+        let mut quiet = vec![[0.0f32; 2]; 48000];
+        vca.process(&mut quiet, 1.0, false, true, true);
+        let rms = (quiet.iter().map(|f| f64::from(f[0]) * f64::from(f[0])).sum::<f64>() / quiet.len() as f64).sqrt();
+        let dbv = 20.0 * (rms / f64::from(VOLT * std::f32::consts::FRAC_1_SQRT_2)).log10();
+        assert!((dbv + 98.0).abs() < 1.0, "the hiss in silence at unity: {dbv} dBV");
         let mut quiet = vec![[0.0f32; 2]; 480];
-        vca.process(&mut quiet, false, 1.0, false);
-        assert!(quiet.iter().all(|f| f[0] == 0.0 && f[1] == 0.0));
+        vca.process(&mut quiet, 1.0, false, true, false);
+        assert!(quiet.iter().all(|f| f[0] == 0.0 && f[1] == 0.0), "no hiss with its switch off");
         let mut closed = sine(0.5, 480);
         let before = closed.clone();
-        vca.process(&mut closed, true, 0.0, false);
+        vca.process(&mut closed, 0.0, false, true, true);
         assert_eq!(closed, before);
+        // the hiss alone leaves the signal's harmonics out
+        let mut clean = sine(0.5, 48000);
+        vca.process(&mut clean, 1.0, false, false, true);
+        assert!(harmonic(&clean[4800..], 2.0) < 1e-5);
     }
 
     /// The datasheet's table and figures 10 to 12
@@ -193,7 +204,7 @@ mod tests {
     fn the_level_does_not_move_and_no_dc_is_left() {
         let mut vca = Vca::new(48000.0, 7);
         let mut x = sine(0.126, 48000);
-        vca.process(&mut x, true, 1.0, false);
+        vca.process(&mut x, 1.0, false, true, true);
         let tail = &x[24000..];
         let peak = tail.iter().fold(0.0f32, |m, f| m.max(f[0].abs()));
         assert!((peak / 0.126 - 1.0).abs() < 0.0005, "{peak}");
@@ -206,7 +217,7 @@ mod tests {
         let run = |seed| {
             let mut vca = Vca::new(48000.0, seed);
             let mut x = sine(0.2, 2000);
-            vca.process(&mut x, true, 0.5, false);
+            vca.process(&mut x, 0.5, false, true, true);
             x
         };
         assert_eq!(run(3), run(3));

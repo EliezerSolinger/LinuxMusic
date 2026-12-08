@@ -2356,9 +2356,13 @@ ganho. Uma célula fechada (abaixo de -60 dB) não acrescenta nada.
 
 **O que não é modelado.** O vazamento do sinal de controle (um estalo em mudança rápida de ganho, ajustado na mesa
 real); o aumento da distorção acima de 2 kHz (fig. 13); o corte do amplificador de saída; a modulação de um
-parâmetro do host não chega aos seguidores. O chiado só existe enquanto há sinal no trecho (a célula real chia
-sempre, 100 dB abaixo do nível nominal): assim um trecho em silêncio continua em silêncio e não há cauda sem fim.
-O chiado sai da semente do canal: igual em toda renderização.
+parâmetro do host não chega aos seguidores. O chiado sai da semente do canal: igual em toda renderização.
+
+**O ruído da mesa (`mixer.noise`).** Bool opcional, ausente = desligado; o projeto novo nasce com ele ligado. É a
+chave de todo ruído próprio da mesa analógica. Hoje liga o chiado das células de VCA, que existe com ou sem sinal,
+como no componente (a exportação tem duração fixa e a cauda de um nó tem teto, então isso não a prende). É
+independente de `mixer.vca`: com um ligado e o outro não, a célula soma só os harmônicos ou só o chiado. Outros
+ruídos da mesa entram sob a mesma chave quando existirem.
 
 **Slots compartilhados (lm-render).** Vários parâmetros do host podem usar o mesmo slot (os canais de um grupo VCA
 usam todos o slot do mestre). Antes isso era recusado com `render.program.slot_twice`, e dois canais no mesmo grupo

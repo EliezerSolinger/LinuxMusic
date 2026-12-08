@@ -208,11 +208,27 @@ fn the_vca_sound_colors_the_analog_desk_only() {
     let down = added(&mut s, 0.1, "down");
     assert!(down > 1.5 * unity, "more with the fader down: {down} against {unity}");
     assert!(down < 0.02, "still little: {down}");
+    // the desk's noise has its own switch (on in a new project): the cells' hiss, far under the signal, the same
+    // on every render, and there with the VCAs' sound off too
+    assert_eq!(s.document().root().get("mixer").and_then(|m| m.get("noise")).and_then(Value::as_bool), Some(true));
+    set_path(&mut s, c, &["volume"], real(1.0));
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
+    let (hiss, _) = render(&s, &dir, "hiss.wav");
+    let (hiss_again, _) = render(&s, &dir, "hiss-again.wav");
+    assert_eq!(hiss, hiss_again);
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
+    let (clean, _) = render(&s, &dir, "clean.wav");
+    let n = hiss.len().min(clean.len());
+    let noise = hiss[..n].iter().zip(&clean[..n]).fold(0.0f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(noise > 1e-8 && noise < 1e-4, "the hiss: {noise}");
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(true));
+    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(true));
     set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
     let (digital_on, _) = render(&s, &dir, "digital-on.wav");
     set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     let (digital_off, _) = render(&s, &dir, "digital-off.wav");
-    assert_eq!(digital_on, digital_off, "the digital desk has no VCA");
+    assert_eq!(digital_on, digital_off, "the digital desk has no VCA and no noise");
 }
 
 /// Two channels in one VCA group follow the same master

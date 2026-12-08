@@ -1236,6 +1236,8 @@ impl CompilerCore {
         let analog = text(&mixer, "mode", "analog") != "digital";
         // The sound of the desk's VCAs (I-23.12): the analog desk's, when the project has it on
         let vca = analog && flag(&mixer, "vca", false);
+        // The desk's noise: the hiss of the same cells, with its own switch
+        let noise = analog && flag(&mixer, "noise", false);
         let transport = root.get("transport").cloned().unwrap_or_default();
         let project_transpose = int(&transport, "transpose", 0).clamp(-12, 12) as i32;
 
@@ -1762,6 +1764,9 @@ impl CompilerCore {
                 if vca {
                     seg = seg.with("vcaSound", Value::bool(true));
                 }
+                if noise {
+                    seg = seg.with("deskNoise", Value::bool(true));
+                }
                 let build = Build::Rack {
                     channel: c.id,
                     master: c.master,
@@ -1899,8 +1904,8 @@ impl CompilerCore {
             if wants_polarity {
                 add_rack(self, &mut plan, vec![Stage::Polarity], &mut prev);
             }
-            // The fader is a VCA: what its gain cell adds, right before the gain
-            if vca {
+            // The fader is a VCA: what its gain cell adds (its harmonics, its hiss), right before the gain
+            if vca || noise {
                 add_rack(self, &mut plan, vec![Stage::Vca], &mut prev);
             }
             let volume = HPlan::Param {
