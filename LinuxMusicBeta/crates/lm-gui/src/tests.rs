@@ -567,7 +567,7 @@ fn strip_switches(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "ssl-config"), "closed at first");
     click(cx, &format!("config-{n}"));
     assert!(drawn(cx, "ssl-config"), "the panel opens on the strip's button");
-    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "4558");
+    assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "5534");
     click(cx, &format!("cfg-{n}-tube-model-12ax7"));
     assert_eq!(rack_text(&ws, cx, id, "tube", "model"), "12ax7", "the gain stage's model");
     click(cx, &format!("sat-{n}"));
