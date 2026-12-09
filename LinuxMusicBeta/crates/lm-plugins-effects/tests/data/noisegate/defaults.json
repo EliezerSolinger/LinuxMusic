@@ -1,0 +1,20 @@
+{
+  "plugin:noisegate": {
+    "defaults": {
+      "params": {
+        "attack": 0.5,
+        "duck": 0.0,
+        "hold": 50.0,
+        "hysteresis": 4.0,
+        "keyhp": 20.0,
+        "keylp": 20000.0,
+        "listen": 0.0,
+        "lookahead": 0.0,
+        "range": 40.0,
+        "release": 200.0,
+        "threshold": -20.0
+      }
+    },
+    "version": 1
+  }
+}

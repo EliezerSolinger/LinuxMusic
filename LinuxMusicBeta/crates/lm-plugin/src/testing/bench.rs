@@ -38,6 +38,10 @@ pub struct Bench {
     frame: u64,
     bpm: f64,
     ppq: u32,
+    /// The tick at frame `tick_from` (the tempo changed there: the tick goes on from it, not back to the start)
+    tick_base: f64,
+    tick_from: u64,
+    playing: bool,
     input: Option<InputFn>,
     /// The keys of the notes played, mapped (an instrument that sounds on some keys only: a drum kit)
     key_map: Option<fn(u8) -> u8>,
@@ -65,6 +69,19 @@ impl Bench {
     /// An instrument with `outputs` output channels
     pub fn instrument(processor: Box<dyn Processor>, spec: ProcessSpec, outputs: usize, seed: u64) -> Self {
         Self::new(processor, spec, BlockShape { inputs: 0, outputs, sidechain: 0, in_place: false }, seed, None)
+    }
+
+    /// The tempo from the next block on (the tick goes on from where it is: a tempo change moves no tick)
+    pub fn set_tempo(&mut self, bpm: f64) {
+        let per = self.bpm * f64::from(self.ppq) / (60.0 * f64::from(self.spec.sample_rate));
+        self.tick_base += (self.frame - self.tick_from) as f64 * per;
+        self.tick_from = self.frame;
+        self.bpm = bpm;
+    }
+
+    /// Whether the transport plays (from the next block on)
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
     }
 
     /// An effect working in place on `channels` channels, hearing `input`
@@ -98,6 +115,9 @@ impl Bench {
             frame: 0,
             bpm: 120.0,
             ppq: 960,
+            tick_base: 0.0,
+            tick_from: 0,
+            playing: true,
             input,
             key_map: None,
         }
@@ -175,10 +195,10 @@ impl Bench {
             let ticks_per_sample = self.bpm * f64::from(self.ppq) / (60.0 * f64::from(self.spec.sample_rate));
             let transport = TransportInfo {
                 sample_rate: self.spec.sample_rate,
-                playing: true,
+                playing: self.playing,
                 recording: false,
                 position,
-                tick: (position as f64 * ticks_per_sample).floor() as i64,
+                tick: (self.tick_base + (start - self.tick_from) as f64 * ticks_per_sample).floor() as i64,
                 ppq: self.ppq,
                 bpm: self.bpm,
                 time_signature: TimeSignature::COMMON,

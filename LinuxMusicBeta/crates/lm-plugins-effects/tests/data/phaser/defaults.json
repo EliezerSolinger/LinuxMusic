@@ -1,0 +1,17 @@
+{
+  "plugin:phaser": {
+    "defaults": {
+      "params": {
+        "depth": 70.0,
+        "drive": 0.0,
+        "feedback": 0.0,
+        "manual": 800.0,
+        "mix": 50.0,
+        "rate": 0.5,
+        "stereo": 0.0
+      },
+      "stages": "6"
+    },
+    "version": 1
+  }
+}

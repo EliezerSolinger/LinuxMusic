@@ -1,0 +1,15 @@
+{
+  "plugin:tremolo": {
+    "defaults": {
+      "kind": "bias",
+      "params": {
+        "depth": 50.0,
+        "phase": 0.0,
+        "rate": 4.5,
+        "shape": 0.0
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

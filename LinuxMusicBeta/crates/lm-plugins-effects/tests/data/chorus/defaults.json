@@ -1,0 +1,15 @@
+{
+  "plugin:chorus": {
+    "defaults": {
+      "mode": "chorus",
+      "params": {
+        "depth": 50.0,
+        "level": 70.0,
+        "manual": 4.0,
+        "rate": 0.8,
+        "spread": 100.0
+      }
+    },
+    "version": 1
+  }
+}

@@ -23,6 +23,28 @@ use lm_state::Value;
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Ports, StateView};
 
+/// Where the music is at the start of a piece: what an effect that follows the host's tempo needs (rule U37). A copy,
+/// made without allocating, handed over before each piece is processed
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Transport {
+    /// The tempo, beats (quarter notes) per minute
+    pub bpm: f64,
+    /// The tick at the start of the piece, with the fraction the piece's offset adds (the grid's pieces start between
+    /// the block's ticks)
+    pub tick: f64,
+    /// Ticks in a quarter note
+    pub ppq: u32,
+    /// Whether the transport is playing (stopped: the tick does not move)
+    pub playing: bool,
+    pub sample_rate: u32,
+}
+
+impl Default for Transport {
+    fn default() -> Self {
+        Self { bpm: 120.0, tick: 0.0, ppq: 960, playing: false, sample_rate: 48_000 }
+    }
+}
+
 /// A stereo effect algorithm with its settings
 pub trait Effect: Send + 'static {
     /// Whether a parameter change cuts the piece where it falls (`true`), or waits for the next grid point (an
@@ -35,6 +57,10 @@ pub trait Effect: Send + 'static {
 
     /// Parameter `index` (its place in the schema's `params`) takes `value`, in its own unit
     fn set_param(&mut self, index: usize, value: f32);
+
+    /// The transport at the start of the piece about to be processed, called before each [`Effect::process`]. Most
+    /// effects do not follow the tempo and keep this default
+    fn transport(&mut self, _t: &Transport) {}
 
     /// Processes a piece of up to [`GRID`] frames in place. Never allocates, locks or blocks
     fn process(&mut self, frames: &mut [[f32; 2]]);
@@ -118,7 +144,17 @@ impl<E: Effect> EffectProcessor<E> {
 
     fn run_piece(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
         let channels = self.channels;
+        let tp = cx.transport;
+        let ticks_per_sample = tp.bpm * f64::from(tp.ppq) / (60.0 * f64::from(tp.sample_rate.max(1)));
+        let transport = Transport {
+            bpm: tp.bpm,
+            tick: tp.tick as f64 + if tp.playing { at as f64 * ticks_per_sample } else { 0.0 },
+            ppq: tp.ppq,
+            playing: tp.playing,
+            sample_rate: tp.sample_rate,
+        };
         for (p, fx) in self.pairs.iter_mut().enumerate() {
+            fx.transport(&transport);
             let (l, r) = (2 * p, (2 * p + 1).min(channels - 1));
             let piece = &mut self.piece[..n];
             {

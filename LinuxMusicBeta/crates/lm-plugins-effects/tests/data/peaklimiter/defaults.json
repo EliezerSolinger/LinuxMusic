@@ -1,0 +1,15 @@
+{
+  "plugin:peaklimiter": {
+    "defaults": {
+      "character": "clean",
+      "params": {
+        "auto": 1.0,
+        "ceiling": -1.0,
+        "drive": 0.0,
+        "link": 100.0,
+        "release": 200.0
+      }
+    },
+    "version": 1
+  }
+}

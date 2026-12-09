@@ -186,10 +186,10 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
             // The classic units, each a real piece of gear by its own name (`lm-plugins-analog`, and the Maletomp)
             "la2a" | "urei1176" | "fairchild670" | "dbx160x" | "dbx166xl" | "dbx266xl" | "pultec-eqp1a" | "pultec-meq5"
             | "maletomp" => ("classics", "Analog classics"),
-            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "deesser" => ("dynamics", "Dynamics"),
+            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => ("dynamics", "Dynamics"),
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
-            "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" => {
+            "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo" => {
                 ("time", "Delay, reverb and modulation")
             }
             "stereomatrix" | "stereoenhancer" => ("stereo", "Stereo"),
@@ -230,6 +230,11 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("compressor", "Evens out the loud and quiet parts"),
         ("deesser", "Takes the harsh s sounds of a voice down"),
         ("maletomp", "Handmade tube vari-mu compressor: stereo linked, four modes, one big VU"),
+        ("chorus", "Stereo bucket-brigade chorus and ensemble, with a vibrato mode"),
+        ("phaser", "Studio phase shifter: 4 to 12 stages swept in octaves, with feedback"),
+        ("tremolo", "Tube tremolo: bias, optical, harmonic and auto-pan, free or locked to the tempo"),
+        ("noisegate", "Noise gate with key filters, hold, hysteresis and look-ahead; gate or duck"),
+        ("peaklimiter", "Look-ahead true-peak limiter: drive, ceiling, auto release, a clean, FET or diode character"),
         ("crossovereq", "Splits the sound in bands with their own gain"),
         ("delay", "Echoes with feedback"),
         ("dispersion", "Smears the phase of the sound"),

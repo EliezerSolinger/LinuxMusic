@@ -12,6 +12,7 @@ pub mod effect;
 pub mod amplifier;
 pub mod bass_booster;
 pub mod bitcrush;
+pub mod chorus;
 pub mod compressor;
 pub mod crossover_eq;
 pub mod deesser;
@@ -26,12 +27,16 @@ pub mod granular_pitch_shifter;
 pub mod lomm;
 pub mod maletomp;
 pub mod multitap_echo;
+pub mod noise_gate;
 pub mod oscilloscope;
+pub mod peak_limiter;
+pub mod phaser;
 pub mod reverb_sc;
 pub mod slew_distortion;
 pub mod spectrum_analyzer;
 pub mod stereo_enhancer;
 pub mod stereo_matrix;
+pub mod tremolo;
 pub mod vectorscope;
 pub mod wave_shaper;
 
@@ -42,6 +47,7 @@ pub static ALL: &[&Descriptor] = &[
     &amplifier::DESCRIPTOR,
     &bass_booster::DESCRIPTOR,
     &bitcrush::DESCRIPTOR,
+    &chorus::DESCRIPTOR,
     &compressor::DESCRIPTOR,
     &crossover_eq::DESCRIPTOR,
     &deesser::DESCRIPTOR,
@@ -56,12 +62,16 @@ pub static ALL: &[&Descriptor] = &[
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
     &multitap_echo::DESCRIPTOR,
+    &noise_gate::DESCRIPTOR,
     &oscilloscope::DESCRIPTOR,
+    &peak_limiter::DESCRIPTOR,
+    &phaser::DESCRIPTOR,
     &reverb_sc::DESCRIPTOR,
     &slew_distortion::DESCRIPTOR,
     &spectrum_analyzer::DESCRIPTOR,
     &stereo_enhancer::DESCRIPTOR,
     &stereo_matrix::DESCRIPTOR,
+    &tremolo::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,
 ];
