@@ -7,6 +7,7 @@ pub mod dbx_xl;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
 pub mod pultec_eqp1a_fit;
+pub mod pultec_eqh2;
 pub mod pultec_meq5;
 pub mod re201;
 pub mod sections;

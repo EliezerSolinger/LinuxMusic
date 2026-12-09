@@ -160,7 +160,13 @@ próximo.
       de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para
       as frequências marcadas), as resistências dos indutores. A/B contra o ngspice -118 dB; picos de graves 11 dB,
       dip 11 a 12 dB, picos de agudos 8 dB (o manual: cerca de 10). Plugin `pultec-meq5`, painel 3U no estilo da EQP-1
-- [ ] Pultec EQH-2
+- [x] Pultec EQH-2 (09/12), por equações: sem esquema publicado. Pelas especificações da Pulse Techniques (1956):
+      os graves idênticos aos da EQP-1A, pico de agudos em 3/5/8/10/12 kc de banda fixa até 18 dB, prateleira de
+      corte fixa em 10 kc até 16 dB, o amplificador classe A single-ended da MEQ-5 (12AX7, 6AQ5: no máximo 0,15 % a
+      +10 dBm). Portanto a rede passiva da EQP-1A (`analog::network` sobre os valores das peças) nessas posições, a
+      BANDWIDTH fixa em 8,5 (a que dá os 18 dB: dedução), ATTEN SEL em 10 kc; o amplificador pela especificação
+      (ganho unitário, 2ª harmônica de 0,15 % a +10 dBm, excursão até +24 dBm). Graves +14,5/-18,7 dB, picos 17,7 a
+      19,2 dB. Plugin `pultec-eqh2`, painel 2U no traje da EQP-1
 - [ ] Pultec HLF-3C
 - [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
       Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
