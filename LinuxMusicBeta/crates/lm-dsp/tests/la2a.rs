@@ -6,7 +6,7 @@
 
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::la2a::{AUDIO_NETLIST, La2a, La2aSettings};
+use lm_dsp::analog::la2a::{AUDIO_NETLIST, La2a, La2aCircuit, La2aSettings};
 use lm_dsp::analog::t4::T4Params;
 use lm_dsp::circuit::Circuit;
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
@@ -23,8 +23,32 @@ fn db(ratio: f64) -> f64 {
     20.0 * log10(ratio)
 }
 
+/// What plays (the equations) and the reference circuit, alike to the tests
+trait Unit {
+    fn process(&mut self, frame: &mut [f32]);
+    fn reduction(&self, u: usize) -> f64;
+}
+
+impl Unit for La2a {
+    fn process(&mut self, frame: &mut [f32]) {
+        La2a::process(self, frame);
+    }
+    fn reduction(&self, u: usize) -> f64 {
+        La2a::reduction(self, u)
+    }
+}
+
+impl Unit for La2aCircuit {
+    fn process(&mut self, frame: &mut [f32]) {
+        La2aCircuit::process(self, frame);
+    }
+    fn reduction(&self, u: usize) -> f64 {
+        La2aCircuit::reduction(self, u)
+    }
+}
+
 /// A sine of @p peak volts at @p frequency for @p seconds; @p each sees every output sample (volts) and reduction
-fn tone(l: &mut La2a, frequency: f64, peak: f64, seconds: f64, n: &mut usize, mut each: impl FnMut(f64, f64)) {
+fn tone(l: &mut impl Unit, frequency: f64, peak: f64, seconds: f64, n: &mut usize, mut each: impl FnMut(f64, f64)) {
     let a = peak / f64::from(VOLTS_PER_UNIT);
     for _ in 0..(seconds * RATE) as usize {
         let x = (a * sin(TAU * frequency * *n as f64 / RATE)) as f32;
@@ -37,7 +61,7 @@ fn tone(l: &mut La2a, frequency: f64, peak: f64, seconds: f64, n: &mut usize, mu
 }
 
 /// The output's fundamental (volts peak) and its harmonics (% of it), after 0.3 s of settling
-fn measure(l: &mut La2a, frequency: f64, peak: f64) -> (f64, f64) {
+fn measure(l: &mut impl Unit, frequency: f64, peak: f64) -> (f64, f64) {
     let mut n = 0;
     tone(l, frequency, peak, 0.3, &mut n, |_, _| {});
     let start = n;
@@ -126,8 +150,7 @@ fn settle(settings: &La2aSettings, input_dbu: f64) -> (f64, f64) {
 
 #[test]
 fn it_compresses_and_limits_as_its_figure_1() {
-    let compress =
-        La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
+    let compress = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, link: true };
     let limit = La2aSettings { limit: true, ..compress };
     // Below its threshold, nothing
     let (_, quiet) = settle(&compress, -30.0);
@@ -149,8 +172,7 @@ fn it_compresses_and_limits_as_its_figure_1() {
 /// Reduction after a burst of @p seconds at -10 dBu: the reduction then, the 63 % attack, and the release's times
 /// to half the reduction and to 0.5 dB
 fn burst(seconds: f64) -> (f64, f64, f64, f64) {
-    let settings =
-        La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
+    let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, link: true };
     let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
     l.set(&settings);
     let mut n = 0;
@@ -180,8 +202,7 @@ fn units_differ_as_built_ones_do() {
     assert!(units.iter().any(|g| (g - reference).abs() > 0.05));
     assert_eq!(gain(Some(3)), units[2], "a unit is always itself");
     let reduction = |unit: Option<u64>| {
-        let settings =
-            La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link: true };
+        let settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, link: true };
         let mut l = La2a::new(RATE, T4Params::REFERENCE, unit, 1);
         l.set(&settings);
         let mut n = 0;
@@ -215,48 +236,85 @@ fn it_releases_in_two_stages_with_memory() {
     assert!((1.0..5.0).contains(&long_tail), "{long_tail}");
 }
 
-/// The economy mode: the circuits linearized, at the rate, with the measured saturations; within half a decibel of
-/// the whole circuit in level and reduction, and a switch of mode crosses over without a jump
+/// The equations against the reference circuit: the output's level and the reduction within half a decibel, settled,
+/// LIMIT and COMPRESS, with and without the emphasis; and the reduction's course through a burst and its release within
+/// a decibel
 #[test]
-fn the_economy_mode_follows_the_circuit() {
-    let run = |economy: bool, limit: bool, dbu: f64| -> (f64, f64) {
-        let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
-        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit, emphasis: 0.0, economy, link: true });
+fn the_equations_follow_the_circuit() {
+    let run = |circuit: bool, s: La2aSettings, dbu: f64| -> (f64, f64) {
         let mut n = 0;
-        tone(&mut l, 1000.0, dbu_peak(dbu), 1.5, &mut n, |_, _| {});
         let (mut peak, mut reduction) = (0.0f64, 0.0);
-        tone(&mut l, 1000.0, dbu_peak(dbu), 0.1, &mut n, |v, r| {
-            peak = peak.max(v.abs());
-            reduction = r;
-        });
+        let mut go = |l: &mut dyn FnMut(&mut [f32]) -> f64| {
+            let a = dbu_peak(dbu) / f64::from(VOLTS_PER_UNIT);
+            for i in 0..(1.6 * RATE) as usize {
+                let mut frame = [(a * sin(TAU * 1000.0 * n as f64 / RATE)) as f32];
+                let r = l(&mut frame);
+                if i >= (1.5 * RATE) as usize {
+                    peak = peak.max(f64::from(frame[0]).abs() * f64::from(VOLTS_PER_UNIT));
+                    reduction = r;
+                }
+                n += 1;
+            }
+        };
+        if circuit {
+            let mut l = La2aCircuit::new(RATE, T4Params::REFERENCE, None, 1);
+            l.set(&s);
+            go(&mut |f| {
+                l.process(f);
+                l.reduction(0)
+            });
+        } else {
+            let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
+            l.set(&s);
+            go(&mut |f| {
+                l.process(f);
+                l.reduction(0)
+            });
+        }
         (db(peak), reduction)
     };
-    for limit in [false, true] {
+    for (limit, emphasis) in [(false, 0.0), (true, 0.0), (false, 0.7)] {
+        let s = La2aSettings { gain: 30.0, peak_reduction: 60.0, limit, emphasis, link: true };
         for dbu in [-25.0, -10.0, 5.0] {
-            let ((a, ra), (b, rb)) = (run(false, limit, dbu), run(true, limit, dbu));
-            eprintln!("limit {limit}, {dbu} dBu: circuit {a:.2} dB, {ra:.2} dB; economy {b:.2} dB, {rb:.2} dB");
+            let ((a, ra), (b, rb)) = (run(true, s, dbu), run(false, s, dbu));
+            eprintln!(
+                "limit {limit}, emphasis {emphasis}, {dbu} dBu: circuit {a:.2} dB, {ra:.2} dB; equations {b:.2} dB, {rb:.2} dB"
+            );
             assert!((a - b).abs() < 0.5 && (ra - rb).abs() < 0.5);
         }
     }
-    // Switching while it plays
-    let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 1);
-    let mut settings = La2aSettings { gain: 30.0, peak_reduction: 60.0, ..Default::default() };
-    l.set(&settings);
-    let mut n = 0;
-    let mut last = 0.0f64;
-    let mut jump = 0.0f64;
-    for switch in 0..4 {
-        settings.economy = switch % 2 == 0;
-        l.set(&settings);
-        tone(&mut l, 100.0, dbu_peak(-10.0), 0.3, &mut n, |v, _| {
-            assert!(v.is_finite());
-            jump = jump.max((v - last).abs());
-            last = v;
-        });
-    }
-    // (a 100 Hz sine moves at most 2 pi f / rate of its peak in a sample)
-    let (peak, _) = run(false, false, -10.0);
-    assert!(jump < 3.0 * 2.0 * std::f64::consts::PI * 100.0 / RATE * pow(10.0, peak / 20.0), "{jump}");
+    // A burst and its release: the reduction's course, every 10 ms
+    let s = La2aSettings { gain: 30.0, peak_reduction: 60.0, ..Default::default() };
+    let course = |circuit: bool| -> Vec<f64> {
+        let a = dbu_peak(0.0) / f64::from(VOLTS_PER_UNIT);
+        let mut out = Vec::new();
+        let mut c = La2aCircuit::new(RATE, T4Params::REFERENCE, None, 1);
+        let mut e = La2a::new(RATE, T4Params::REFERENCE, None, 1);
+        c.set(&s);
+        e.set(&s);
+        for i in 0..(2.0 * RATE) as usize {
+            let x = if i < (0.5 * RATE) as usize { a * sin(TAU * 1000.0 * i as f64 / RATE) } else { 0.0 };
+            let mut frame = [x as f32];
+            let r = if circuit {
+                c.process(&mut frame);
+                c.reduction(0)
+            } else {
+                e.process(&mut frame);
+                e.reduction(0)
+            };
+            if i % 480 == 0 {
+                out.push(r);
+            }
+        }
+        out
+    };
+    let (a, b) = (course(true), course(false));
+    let worst = a.iter().zip(&b).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+    eprintln!(
+        "a burst and its release: worst {worst:.2} dB (the circuit's most {:.1} dB)",
+        a.iter().cloned().fold(0.0, f64::max)
+    );
+    assert!(worst < 1.0, "{worst}");
 }
 
 /// A stereo pair: its terminals 6 wired, a signal on one channel only reduces both (the same panels' drive); unwired,
@@ -265,7 +323,7 @@ fn the_economy_mode_follows_the_circuit() {
 fn a_linked_pair_reduces_both_channels() {
     for link in [true, false] {
         let mut l = La2a::new(RATE, T4Params::REFERENCE, None, 2);
-        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, economy: false, link });
+        l.set(&La2aSettings { gain: 30.0, peak_reduction: 60.0, limit: false, emphasis: 0.0, link });
         let a = dbu_peak(-5.0) / f64::from(VOLTS_PER_UNIT);
         for n in 0..(1.5 * RATE) as usize {
             let mut frame = [(a * sin(TAU * 1000.0 * n as f64 / RATE)) as f32, 0.0];

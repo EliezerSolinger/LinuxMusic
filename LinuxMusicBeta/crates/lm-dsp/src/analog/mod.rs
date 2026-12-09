@@ -18,6 +18,7 @@ pub mod re201;
 pub mod sections;
 pub mod spring;
 pub mod la2a;
+pub mod la2a_fit;
 pub mod network;
 pub mod t4;
 pub mod urei1176;

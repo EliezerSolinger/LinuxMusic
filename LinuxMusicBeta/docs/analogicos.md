@@ -34,6 +34,17 @@ próximo.
 - [ ] Base comum restante: o ruído próprio dos circuitos (térmico dos resistores, das válvulas), a histerese dos
       transformadores, o FET, a célula VCA; medir o custo em tempo real com a máquina livre
 - [ ] Teletronix LA-2A
+  - [x] Por equações (09/12): o atenuador (a fonte do transformador, R5, R6, R7, a célula, o pot de GAIN e o ramo do
+        sidechain) pela sua álgebra resistiva a cada amostra, com a célula do momento; a ênfase (R37 com C12 no pot
+        de PEAK REDUCTION) pela sua função de primeira ordem; as respostas do amplificador e do sidechain (até as
+        placas da V3, delas à da V4) ajustadas ao circuito; da placa da V4 ao painel (C11, R8, o painel) pela rede
+        passiva (`NetworkFilter`); a corrente do painel pela sua capacitância (i = C dv/dt); o clip da placa da V4
+        (assimétrico) ajustado à luz do painel e depois à redução em malha fechada contra o circuito (8 pontos, 0,01
+        dB). Medido do circuito: a resistência de fonte (11,6 k: o atenuador bate a 0,001 dB em toda a faixa da
+        célula), o EMF (10,0 por volt), os ganhos (`la2a_fit.rs`, `tests/la2a_fit.rs`). Contra o circuito: nível e
+        redução a 0,5 dB (quase sempre 0,05), COMPRESS e LIMIT, com e sem ênfase; uma rajada e o seu release a 0,7
+        dB. 1,3 % de um núcleo. Estado versão 2, sem modo econômico. Lição: as medições por impulso de 1 s precisam
+        das frequências nos bins (a tela da V4, 30 µF com 220 k, tem 6,6 s de cauda)
   - [x] Circuito do esquema S-1014-1J (`spice/la2a.cir`, `spice/la2a-sidechain.cir`); ponto de operação perto das
         tensões do esquema; distorção, resposta e ganho contra o manual (o ganho máximo fica em 42,2 dB, 1,2 dB acima
         dos 40 +- 1 dB do manual); o T4 (`analog/t4.rs`): painel EL e fotocélula com armadilhas, calibrados contra o

@@ -139,6 +139,11 @@ impl T4 {
         self.trapped = 0.0;
     }
 
+    /// The panel's instantaneous excitation at @p current and @p voltage (for fits: what lights the panel)
+    pub fn excitation(&self, current: f64, voltage: f64) -> f64 {
+        excitation(&self.params, current, voltage)
+    }
+
     /// The panel's light now
     pub fn light(&self) -> f64 {
         self.light

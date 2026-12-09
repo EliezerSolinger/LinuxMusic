@@ -1,10 +1,11 @@
 //! Teletronix LA-2A Leveling Amplifier (`lm_dsp::analog::la2a`): its front panel's GAIN, PEAK REDUCTION and meter
-//! selector, its back's LIMIT/COMPRESS switch and LIM. RESP. ADJ. (R37), the stereo pair's wire, and the economy mode.
+//! selector, its back's LIMIT/COMPRESS switch and LIM. RESP. ADJ. (R37), the stereo pair's wire.
 //!
-//! State, version 1: `gain` (0–100, 50), `peakReduction` (0–100, 0), `limit` (switch, off: COMPRESS), `meter` (the selector as it
-//! turns, left to right: 0 OUTPUT +10, 1 GAIN REDUCTION, 2 OUTPUT +4; 1), `emphasis` (0–100 %, 0: flat), `link` (switch, on), `economy`
-//! (switch, off); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the reference
-//! unit instead, every part at its value; off).
+//! State, version 2: `gain` (0–100, 50), `peakReduction` (0–100, 0), `limit` (switch, off: COMPRESS), `meter` (the
+//! selector as it turns, left to right: 0 OUTPUT +10, 1 GAIN REDUCTION, 2 OUTPUT +4; 1), `emphasis` (0–100 %, 0:
+//! flat), `link` (switch, on); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the
+//! reference unit instead, every part at its value; off). Version 1 had `economy` (the circuits linearized): the unit
+//! now plays its equations only (the circuits are lm-dsp's reference), and it goes.
 //!
 //! In front of it the jumper plug's fixed pad the manual asks for, "to allow normal output at approximately 50%
 //! setting of the gain control": at GAIN 50 the reference unit gives what it takes. A mono channel is one unit; a
@@ -30,21 +31,19 @@ pub const ID: &str = "la2a";
 const PAD_DB: f64 = 22.18;
 
 /// The parameters: key, min, max, default, scale, unit
-const PARAMS: [(&str, f64, f64, f64, Scale, &str); 7] = [
+const PARAMS: [(&str, f64, f64, f64, Scale, &str); 6] = [
     ("gain", 0.0, 100.0, 50.0, Scale::Linear, ""),
     ("peakReduction", 0.0, 100.0, 0.0, Scale::Linear, ""),
     ("limit", 0.0, 1.0, 0.0, Scale::Stepped, ""),
     ("meter", 0.0, 2.0, 1.0, Scale::Stepped, ""),
     ("emphasis", 0.0, 100.0, 0.0, Scale::Linear, "%"),
     ("link", 0.0, 1.0, 1.0, Scale::Stepped, ""),
-    ("economy", 0.0, 1.0, 0.0, Scale::Stepped, ""),
 ];
 const GAIN: usize = 0;
 const PEAK_REDUCTION: usize = 1;
 const LIMIT: usize = 2;
 const EMPHASIS: usize = 4;
 const LINK: usize = 5;
-const ECONOMY: usize = 6;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -62,8 +61,19 @@ fn no_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: Vec::new() }
 }
 
+/// Version 1 had the economy switch: it goes
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(match state.get("params") {
+        Some(params) => {
+            let params = params.clone().without("economy");
+            state.with("params", params)
+        }
+        None => state,
+    })
+}
+
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:la2a", 1);
+    let mut s = NodeSchema::new("plugin:la2a", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale, unit) in PARAMS {
         let mut p = ParamSpec::new(key, min, max, def).scale(scale);
         if !unit.is_empty() {
@@ -78,7 +88,7 @@ fn schemas() -> Vec<NodeSchema> {
 struct La2aProcessor {
     units: Vec<La2a>,
     channels: usize,
-    knobs: [f32; 7],
+    knobs: [f32; 6],
     pad: f32,
     /// The display's sums since its last frame: each of two channels' squares, and the count
     squares: [f64; 2],
@@ -101,7 +111,6 @@ impl La2aProcessor {
             peak_reduction: f64::from(k[PEAK_REDUCTION]),
             limit: k[LIMIT] >= 0.5,
             emphasis: f64::from(k[EMPHASIS]) / 100.0,
-            economy: k[ECONOMY] >= 0.5,
             link: k[LINK] >= 0.5,
         }
     }
@@ -210,7 +219,7 @@ impl Processor for La2aProcessor {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let mut knobs = [0.0f32; 7];
+    let mut knobs = [0.0f32; 6];
     for (k, (key, ..)) in knobs.iter_mut().zip(PARAMS) {
         *k = view.param_f32(key)?;
     }
