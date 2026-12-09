@@ -104,6 +104,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("lomm", "LOMM"),
     ("maletomp", "Maletomp"),
     ("mallets", "Mallets"),
+    ("memoryman", "Electro-Harmonix Deluxe Memory Man"),
     ("monstro", "Monstro"),
     ("multitapecho", "Multitap Echo"),
     ("nes", "Nescaline"),

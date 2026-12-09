@@ -243,6 +243,12 @@ próximo.
     250 pF, e algo do seco passa no fim molhado, como no aparelho
   - Plugin `fender6g15`, painel no formato 3U da foto do aparelho do Dick Dale (CC BY 2.0): o tolex loiro, a placa
     marrom de controles, a tela cor de vinho
-- [ ] Electro-Harmonix Memory Man
+- [x] Electro-Harmonix Deluxe Memory Man (09/12), por equações: o esquema que circula é contestado (o Tourbus da
+      MadBean, clone fiel, documenta peças e funcionamento). Pré LEVEL (-10 a +20 dB, unidade a 1/3 do curso, o ponto
+      de calibração do Tourbus) com o teto do op-amp nos 24 V e o LED OVERLOAD; o compander NE570 pelas equações da
+      folha (2:1 e 1:2, retificador de 22 ms); dois MN3005 (8192 estágios) por um modelo de baldes que amostra no
+      próprio clock (as clocks baixas dos atrasos longos com aliasing e imagens, como o pedal), 30 a 550 ms; filtros
+      de 4ª ordem a 3,5 kHz (estimativa); LFO no clock, chorus 0,6 Hz e vibrato 6 Hz, até 12 % (estimativas); FEEDBACK
+      até disparar; BLEND. Plugin `memoryman`, painel do pedal em meio rack 4U da foto (CC BY-SA)
 - [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
 - [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12
