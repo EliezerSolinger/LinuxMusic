@@ -22,9 +22,9 @@ pub const ID: &str = "amplifikation";
 
 pub static BACKGROUND: Asset = asset!("amplifikation/background.png");
 pub static SILVER_KNOB: Asset = asset!("amplifikation/silverknob.png");
-static SILVER_SWITCH: Asset = asset!("amplifikation/silverswitch.png");
-static IR_LOAD: Asset = asset!("amplifikation/irload.png");
-static LOGO: Asset = asset!("amplifikation/logo.png");
+pub(crate) static SILVER_SWITCH: Asset = asset!("amplifikation/silverswitch.png");
+pub(crate) static IR_LOAD: Asset = asset!("amplifikation/irload.png");
+pub(crate) static LOGO: Asset = asset!("amplifikation/logo.png");
 static ABOUT: Asset = asset!("amplifikation/about.png");
 
 pub static ASSETS: &[&Asset] = &[&BACKGROUND, &SILVER_KNOB, &SILVER_SWITCH, &IR_LOAD, &LOGO, &ABOUT];
@@ -32,7 +32,7 @@ pub static ASSETS: &[&Asset] = &[&BACKGROUND, &SILVER_KNOB, &SILVER_SWITCH, &IR_
 /// The panel (the background's size)
 const SIZE: (f32, f32) = (600.0, 230.0);
 /// Each control's top-left corner, as in the legacy view
-const KNOBS: [(&str, f32, f32, &str); 7] = [
+pub(crate) const KNOBS: [(&str, f32, f32, &str); 7] = [
     ("input", 53.0, 146.0, "Input"),
     ("gain", 168.0, 146.0, "Gain"),
     ("bass", 236.0, 146.0, "Bass"),
@@ -41,22 +41,22 @@ const KNOBS: [(&str, f32, f32, &str); 7] = [
     ("presence", 406.0, 146.0, "Presence"),
     ("volume", 475.0, 146.0, "Volume"),
 ];
-const CHANNEL_SWITCH: (f32, f32) = (141.0, 145.0);
-const CABINET_SWITCH: (f32, f32) = (525.0, 145.0);
-const IR_BUTTON: (f32, f32) = (557.0, 160.0);
+pub(crate) const CHANNEL_SWITCH: (f32, f32) = (141.0, 145.0);
+pub(crate) const CABINET_SWITCH: (f32, f32) = (525.0, 145.0);
+pub(crate) const IR_BUTTON: (f32, f32) = (557.0, 160.0);
 /// The About hotspot: x, y, w, h
 const ABOUT_AREA: (f32, f32, f32, f32) = (562.0, 198.0, 26.0, 26.0);
-const SWITCH_W: f32 = 31.0;
-const SWITCH_FRAME_H: f32 = 39.0;
+pub(crate) const SWITCH_W: f32 = 31.0;
+pub(crate) const SWITCH_FRAME_H: f32 = 39.0;
 
-const CHANNELS: [&str; 3] = ["clean", "rhythm", "lead"];
-const CABINETS: [&str; 3] = ["int", "off", "ext"];
+pub(crate) const CHANNELS: [&str; 3] = ["clean", "rhythm", "lead"];
+pub(crate) const CABINETS: [&str; 3] = ["int", "off", "ext"];
 
 /// The view with the About picture
 const ABOUT_VIEW: u8 = 1;
 
 /// A decorated surface that draws only (the mouse passes through)
-fn decoration(
+pub(crate) fn decoration(
     w: f32,
     h: f32,
     draw: crate::spec::SurfDrawFn,
@@ -86,7 +86,7 @@ fn decoration(
 }
 
 /// The lever of a switch, at the frame its field's key is at (tag 0: the channel, 1: the cabinet)
-fn draw_switch(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+pub(crate) fn draw_switch(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let (field, keys) = if cx.tag == 0 { ("channel", CHANNELS) } else { ("cabinet", CABINETS) };
     let value = (cx.field)(field);
     let position = value.as_text().and_then(|t| keys.iter().position(|k| *k == t)).unwrap_or(0);
@@ -134,7 +134,7 @@ fn view0(mut c: Control) -> Control {
     c
 }
 
-fn draw_nothing(_: &mut Canvas, _: bool) {}
+pub(crate) fn draw_nothing(_: &mut Canvas, _: bool) {}
 
 pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     let mut controls: Vec<Control> = Vec::new();
@@ -222,12 +222,12 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     }
 });
 
-fn leak(s: String) -> &'static str {
+pub(crate) fn leak(s: String) -> &'static str {
     lm_port::intern(&s)
 }
 
 /// The fields a lever reads, as the static slice a surface wants
-fn leak_fields(field: &'static str) -> &'static [&'static str] {
+pub(crate) fn leak_fields(field: &'static str) -> &'static [&'static str] {
     match field {
         "channel" => &["channel"],
         _ => &["cabinet"],

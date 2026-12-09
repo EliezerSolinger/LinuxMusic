@@ -9,6 +9,7 @@ use crate::spec::PanelSpec;
 
 pub mod ampandir;
 pub mod amplifier;
+pub mod amplifikation;
 pub mod bassbooster;
 pub mod bitcrush;
 pub mod chorus;
@@ -50,6 +51,7 @@ type SpecFn = fn() -> &'static PanelSpec;
 pub static FACES: &[(&str, SpecFn)] = &[
     (ampandir::ID, || &ampandir::FACE),
     (amplifier::ID, || &amplifier::FACE),
+    (amplifikation::ID, || &amplifikation::FACE),
     (bassbooster::ID, || &bassbooster::FACE),
     (bitcrush::ID, || &bitcrush::FACE),
     (chorus::ID, || &chorus::FACE),
