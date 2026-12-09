@@ -43,22 +43,14 @@ fn unit(s: Dbx160xSettings) -> Dbx160x {
 #[test]
 fn threshold_range() {
     for threshold in [-40.0, -10.0, 20.0] {
-        for economy in [false, true] {
-            let mut u = unit(Dbx160xSettings {
-                threshold_dbu: threshold,
-                ratio: 1.0,
-                over_easy: false,
-                economy,
-                ..Default::default()
-            });
+        {
+            let mut u =
+                unit(Dbx160xSettings { threshold_dbu: threshold, ratio: 1.0, over_easy: false, ..Default::default() });
             let below = tone(&mut u, threshold - 10.0, 0.6);
             // (+20 dBu less 5 dB: the input's own ceiling)
             let over = if threshold > 10.0 { 3.0 } else { 15.0 };
             let above = tone(&mut u, threshold + over, 0.6);
-            eprintln!(
-                "threshold {threshold} (economy {economy}): {:.2} below, {above:.2} with {over} dB over",
-                below - (threshold - 10.0)
-            );
+            eprintln!("threshold {threshold}: {:.2} below, {above:.2} with {over} dB over", below - (threshold - 10.0));
             assert!((below - (threshold - 10.0)).abs() < 0.3, "{below}");
             assert!((above - threshold).abs() < 1.0, "{above}");
         }
@@ -139,4 +131,35 @@ fn strapped() {
         eprintln!("link {link}: GR left {:.1}, right {:.1}", u.reduction(0), u.reduction(1));
         if link { assert!(u.reduction(1) > 5.0) } else { assert!(u.reduction(1) < 0.5) }
     }
+}
+
+/// The curves played against the reference circuit's: the generated table is the circuit's static curve, and the
+/// circuit run sample by sample on a detector's swing (its fastest, 38 ms) stays on it
+#[test]
+fn curves_follow_the_circuit() {
+    use lm_dsp::analog::dbx160x::{CONTROL_NETLIST, CURVE_FROM, CURVE_STEP, over_easy_db, reference_curves};
+    use lm_dsp::circuit::Circuit;
+    let (easy, _) = reference_curves();
+    for (i, e) in easy.iter().enumerate().step_by(20) {
+        let db = (CURVE_FROM + CURVE_STEP * i as f64) / 0.0061;
+        // (the table written to 7 decimals of a volt)
+        assert!((over_easy_db(db) - (-e / 0.148)).abs() < 1e-5, "{db}");
+    }
+    let mut c = Circuit::from_text(CONTROL_NETLIST, RATE).unwrap();
+    let (a, b) = (c.resistor("RV146a").unwrap(), c.resistor("RV146b").unwrap());
+    c.set_resistance(a, 10e3);
+    c.set_resistance(b, 10e3);
+    c.settle(&[-0.3]).unwrap();
+    let mut out = [0.0; 3];
+    let mut worst = 0.0f64;
+    for i in 0..(0.5 * RATE) as usize {
+        // the detector's output rising and falling at 125 dB/s, its own pace
+        let t = i as f64 / RATE;
+        let v = -0.3 + 0.6 * (1.0 - (2.0 * t - 0.5).abs() * 2.0).max(0.0);
+        c.step(&[v], &mut out);
+        let db = v / 0.0061;
+        worst = worst.max((-out[0] / 0.148 - over_easy_db(db)).abs());
+    }
+    eprintln!("the circuit run against its static curve: {worst:.3} dB");
+    assert!(worst < 0.1, "{worst}");
 }

@@ -1,0 +1,14 @@
+{
+  "params": {
+    "bypass": 0.0,
+    "display": 1.0,
+    "economy": 1.0,
+    "output": 3.0,
+    "overEasy": 1.0,
+    "ratio": 4.0,
+    "slave": 1.0,
+    "threshold": -15.0
+  },
+  "reference": false,
+  "unit": 1234
+}

@@ -4,7 +4,6 @@
       "params": {
         "bypass": 0.0,
         "display": 1.0,
-        "economy": 0.0,
         "output": 0.0,
         "overEasy": 1.0,
         "ratio": 2.0,
@@ -14,6 +13,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

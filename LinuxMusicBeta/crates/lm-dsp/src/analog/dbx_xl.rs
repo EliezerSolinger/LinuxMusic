@@ -9,7 +9,7 @@
 //!   reduction (to 1 dB of its end), RELEASE 200 to 3 dB/s (the 166XL's specifications, the 266XL's AutoDynamic the
 //!   same); the level cannot fall faster than the mean square does (4.34 dB per time constant), so a slow ATTACK
 //!   slows a fast RELEASE.
-//! - The OverEasy curve: the 160X control circuit's (`dbx160x::over_easy_table`), which at infinity:1 gives 6 dB of
+//! - The OverEasy curve: the 160X control circuit's, as measured from it (`dbx160x::over_easy_db`), which at infinity:1 gives 6 dB of
 //!   compression at the threshold, as the original 166's manual says of its own; or the hard knee.
 //! - The VCA (the dbx V2, a 2150 descendant): exponential gain, its slight second harmonic (<0.04 % THD+N).
 //! - The 166XL's gate: a fast RMS detector (as the 166's block diagram, "RMS FAST"), 10:1 below the threshold to 60 dB
@@ -21,8 +21,6 @@
 //! - STEREO COUPLE: channel 1's controls for both, the detectors fed with the two channels' summed power.
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
-
-use std::sync::OnceLock;
 
 use crate::gain_stage::VOLTS_PER_UNIT;
 use crate::math::{exp, log, log10, pow};
@@ -40,15 +38,8 @@ const OUTPUT_SWING: f64 = 12.3;
 const VCA_SECOND: f64 = 2e-4;
 /// The most the gate attenuates (dB)
 const GATE_DEPTH: f64 = 60.0;
-/// The OverEasy table: from -40 to +60 dB over the threshold, by 0.25 dB
-const TABLE_FROM: f64 = -40.0;
-const TABLE_STEP: f64 = 0.25;
-const TABLE_N: usize = 401;
-
-fn over_easy() -> &'static [f64] {
-    static TABLE: OnceLock<Vec<f64>> = OnceLock::new();
-    TABLE.get_or_init(|| super::dbx160x::over_easy_table(TABLE_FROM, TABLE_STEP, TABLE_N))
-}
+/// The 160X's curve's reach (dB over the threshold): beyond, its asymptote, one dB for each
+const CURVE_REACH: f64 = 98.0;
 
 /// Which unit
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,10 +207,8 @@ pub struct DbxXl {
 }
 
 impl DbxXl {
-    /// The unit whose seed is @p unit (`None`: the reference one). Solves the OverEasy circuit the first time: never
-    /// on the audio thread
+    /// The unit whose seed is @p unit (`None`: the reference one). Allocates: never on the audio thread
     pub fn new(model: Model, sample_rate: f64, unit: Option<u64>) -> Self {
-        over_easy();
         let parts = match unit {
             Some(seed) => [Parts::drawn(seed), Parts::drawn(seed ^ 0x0266_0166)],
             None => [Parts::REFERENCE; 2],
@@ -314,14 +303,7 @@ impl DbxXl {
             let level = ch.level;
             let over = level - s.threshold_dbu - parts.threshold_db;
             let compression = if s.over_easy {
-                let table = over_easy();
-                let x = ((over - TABLE_FROM) / TABLE_STEP).clamp(0.0, (TABLE_N - 1) as f64);
-                let i = (x as usize).min(TABLE_N - 2);
-                let f = x - i as f64;
-                // (far above the table: the asymptote, one dB for each)
-                table[i]
-                    + f * (table[i + 1] - table[i])
-                    + (over - (TABLE_FROM + TABLE_STEP * (TABLE_N - 1) as f64)).max(0.0)
+                super::dbx160x::over_easy_db(over) + (over - CURVE_REACH).max(0.0)
             } else {
                 over.max(0.0)
             };

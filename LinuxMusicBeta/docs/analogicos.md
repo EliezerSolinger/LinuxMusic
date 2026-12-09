@@ -112,6 +112,11 @@ próximo.
   - [x] Contra o manual (`lm-dsp/tests/dbx160x.rs`): limiar de -40 a +20 dBu; razões 1:1, 2:1, 4:1, infinito e -1:1
         com 0,25 dB; OverEasy contra o joelho duro; OUTPUT GAIN até +20 dB; +25 dBu de saída; o par ligado. Custo
         4,4 % de um núcleo (o econômico, a curva estática tirada do próprio circuito, 0,2 %)
+  - [x] Por equações (09/12, como os Pultecs): as curvas do controle (OverEasy, joelho duro) medidas do circuito
+        de referência numa tabela (`dbx160x_fit.rs`, gerada por `tests/dbx160x_fit.rs`); o circuito rodado amostra a
+        amostra fica a 0,001 dB da sua curva estática (não tem dinâmica própria no passo do detector). Sem circuito
+        em tempo real e sem modo econômico (estado versão 2); 0,3 % de um núcleo. O 166XL e o 266XL leem a mesma
+        tabela, sem resolver o circuito na primeira construção
   - [x] Plugin `dbx160x` (o mostrador de RATIO nas suas marcas, 1:1 a 10:1, ∞:1 e -1:1; um canal estéreo são duas
         unidades ligadas pelo SLAVE; cada instância é uma unidade com as suas tolerâncias, ou a de referência), painel 1U
         fiel à foto (Commons, CC0): os botões pretos, os knobs de tampa vermelha, azul e verde, os LEDs de limiar, as

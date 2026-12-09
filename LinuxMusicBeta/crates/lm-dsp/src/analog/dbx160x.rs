@@ -1,17 +1,17 @@
-//! The dbx 160X compressor/limiter: its two dbx chips by their datasheets (the 146732 VCA, a 2150: gain exponential in
-//! its control, 6.1 mV/dB; the 146742 RMS detector, a 2252: the log of the mean square, averaged exponentially over
-//! its time constant, 6.1 mV/dB of the rms level) and its gain control as a circuit (`spice/dbx160x-control.cir`: the
-//! threshold amplifier, the OverEasy curve, the hard knee's rectifier). The RATIO and OUTPUT GAIN controls and the
-//! VCA's driver are on an output board whose schematic is not published: their law is the manual's (1:1 to infinity
-//! and on to -1:1; up to +20 dB).
+//! The dbx 160X compressor/limiter, by equations: its two dbx chips by their datasheets (the 146732 VCA, a 2150: gain
+//! exponential in its control, 6.1 mV/dB; the 146742 RMS detector, a 2252: the log of the mean square, averaged
+//! exponentially over its time constant, 6.1 mV/dB of the rms level) and its gain control's curves (the OverEasy knee,
+//! the hard knee) measured from its reference circuit (`spice/dbx160x-control.cir`: the threshold amplifier, the
+//! OverEasy curve, the hard knee's rectifier; static at the detector's pace) into `dbx160x_fit.rs`
+//! (`tests/dbx160x_fit.rs`). The RATIO and OUTPUT GAIN controls and the VCA's driver are on an output board whose
+//! schematic is not published: their law is the manual's (1:1 to infinity and on to -1:1; up to +20 dB).
 //!
 //! One unit, or two strapped as a stereo pair (their detectors fed with both channels' sum).
 //!
-//! The economy mode: the control circuit as its own static curve (taken from it at construction), every sample.
-//!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
 
-use crate::circuit::{Circuit, Netlist, ResistorId};
+use super::dbx160x_fit as fit;
+use crate::circuit::Circuit;
 use crate::gain_stage::VOLTS_PER_UNIT;
 
 pub const CONTROL_NETLIST: &str = include_str!("../../spice/dbx160x-control.cir");
@@ -26,7 +26,6 @@ pub const RMS_TIME: f64 = 10e-6 * 0.0259 / ((12.0 - 0.6) / 1.69e6);
 pub const DETECTOR_ZERO_DBU: f64 = -10.0;
 /// THRESHOLD's pot (20 k across the rails)
 const THRESHOLD_POT: f64 = 20e3;
-const POT_END: f64 = 1.0;
 /// The compression voltage's slope far above the threshold (V per dB of the detector), both knees' (`tests/dbx160x.rs`)
 pub const COMPRESSION_SLOPE: f64 = 0.148;
 /// The level meter's detector (U203, a second 2252: C130 10 uF, R196 1.65 M)
@@ -53,20 +52,11 @@ pub struct Dbx160xSettings {
     pub bypass: bool,
     /// Two units' SLAVE (strapped)
     pub link: bool,
-    pub economy: bool,
 }
 
 impl Default for Dbx160xSettings {
     fn default() -> Self {
-        Self {
-            threshold_dbu: -10.0,
-            ratio: 0.5,
-            output_db: 0.0,
-            over_easy: true,
-            bypass: false,
-            link: true,
-            economy: false,
-        }
+        Self { threshold_dbu: -10.0, ratio: 0.5, output_db: 0.0, over_easy: true, bypass: false, link: true }
     }
 }
 
@@ -107,53 +97,60 @@ impl Rms {
     }
 }
 
-/// The control circuit's static curve (the economy mode's): the compression voltage against the threshold
-/// amplifier's input, for each knee
-#[derive(Debug)]
-struct Curve {
-    from: f64,
-    step: f64,
-    easy: Vec<f64>,
-    hard: Vec<f64>,
+/// The curves' grid: the threshold amplifier's input (the detector's output against the threshold, volts) from
+/// [`CURVE_FROM`] by [`CURVE_STEP`], [`CURVE_POINTS`] points (-100 to +100 dB of the detector)
+pub const CURVE_FROM: f64 = -0.6;
+pub const CURVE_STEP: f64 = 0.0025;
+pub const CURVE_POINTS: usize = 481;
+
+/// The reference circuit's static curves on the grid: the compression voltage (OverEasy, hard knee), THRESHOLD at the
+/// middle of its travel (for the fit generator and the tests: it solves the circuit)
+pub fn reference_curves() -> (Vec<f64>, Vec<f64>) {
+    let mut control = Circuit::from_text(CONTROL_NETLIST, 48000.0).expect("dbx160x-control.cir solves");
+    let a = control.resistor("RV146a").expect("RV146a");
+    let b = control.resistor("RV146b").expect("RV146b");
+    control.set_resistance(a, THRESHOLD_POT / 2.0);
+    control.set_resistance(b, THRESHOLD_POT / 2.0);
+    let mut out = [0.0; 3];
+    let (mut easy, mut hard) = (Vec::with_capacity(CURVE_POINTS), Vec::with_capacity(CURVE_POINTS));
+    for i in 0..CURVE_POINTS {
+        let v = CURVE_FROM + CURVE_STEP * i as f64;
+        control.settle(&[v]).expect("the 160X control's operating point");
+        control.step(&[v], &mut out);
+        easy.push(out[0]);
+        hard.push(out[1]);
+    }
+    (easy, hard)
 }
 
-impl Curve {
-    /// Taken from the circuit: its input from -0.6 to +0.6 V (-100 to +100 dB of the detector)
-    fn new(circuit: &mut Circuit, threshold_id: (ResistorId, ResistorId)) -> Self {
-        let (from, to, n) = (-0.6, 0.6, 481);
-        let step = (to - from) / (n - 1) as f64;
-        // THRESHOLD at the middle: the curve's input is the detector's output against the threshold
-        circuit.set_resistance(threshold_id.0, THRESHOLD_POT / 2.0);
-        circuit.set_resistance(threshold_id.1, THRESHOLD_POT / 2.0);
-        let mut out = [0.0; 3];
-        let (mut easy, mut hard) = (Vec::with_capacity(n), Vec::with_capacity(n));
-        for i in 0..n {
-            let v = from + step * i as f64;
-            circuit.settle(&[v]).expect("the 160X control's operating point");
-            circuit.step(&[v], &mut out);
-            easy.push(out[0]);
-            hard.push(out[1]);
-        }
-        Self { from, step, easy, hard }
-    }
-
-    #[inline]
-    fn at(&self, v: f64, over_easy: bool) -> f64 {
-        let table = if over_easy { &self.easy } else { &self.hard };
-        let x = ((v - self.from) / self.step).clamp(0.0, (table.len() - 1) as f64);
-        let i = (x as usize).min(table.len() - 2);
-        let f = x - i as f64;
-        table[i] + f * (table[i + 1] - table[i])
-    }
+/// A curve's compression voltage at the threshold amplifier's input @p v
+#[inline]
+fn curve(table: &[f64; CURVE_POINTS], v: f64) -> f64 {
+    let x = ((v - CURVE_FROM) / CURVE_STEP).clamp(0.0, (CURVE_POINTS - 1) as f64);
+    let i = (x as usize).min(CURVE_POINTS - 2);
+    let f = x - i as f64;
+    table[i] + f * (table[i + 1] - table[i])
 }
 
-/// One channel: its detector, its control circuit
+/// The OverEasy curve, the dbx OverEasy circuit the later units share (166XL, 266XL): the compression (dB, at
+/// infinity:1) at @p over_db of the detector's level over the threshold
+#[inline]
+pub fn over_easy_db(over_db: f64) -> f64 {
+    -curve(&fit::EASY, over_db * MV_PER_DB) / COMPRESSION_SLOPE
+}
+
+/// A unit's own parts: its THRESHOLD's offset (dB) and its curves' scale, drawn from its seed
+#[derive(Clone, Copy, Debug)]
+struct Parts {
+    threshold_db: f64,
+    scale: f64,
+}
+
+/// One channel: its detector, its meters
 #[derive(Debug)]
 struct Channel {
     rms: Rms,
-    control: Circuit,
-    threshold: (ResistorId, ResistorId),
-    out: [f64; 3],
+    parts: Parts,
     /// The gain reduction (dB) of the last sample
     reduction: f64,
     /// The level meter's detectors (input, output) and the detector's level against the threshold (dB)
@@ -165,49 +162,40 @@ struct Channel {
 #[derive(Debug)]
 pub struct Dbx160x {
     channels: Vec<Channel>,
-    curve: Curve,
     settings: Dbx160xSettings,
 }
 
 impl Dbx160x {
-    /// @p channels units (1 or 2) whose seed is @p unit (each part of their control circuits off its value as a built
-    /// unit's; `None`: the reference unit). Allocates and solves operating points: never on the audio thread
+    /// @p channels units (1 or 2) whose seed is @p unit (their THRESHOLD a little off and their curves a little
+    /// steeper or flatter, as built units' are; `None`: the reference unit). Allocates: never on the audio thread
     pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
-        let netlist = |i: u64| {
-            let n = Netlist::parse(CONTROL_NETLIST).expect("dbx160x-control.cir parses");
-            match unit {
-                Some(seed) => n.toleranced(seed ^ i.wrapping_mul(0x0160_0160_2252)),
-                None => n,
+        let parts = |i: u64| match unit {
+            Some(seed) => {
+                let draw = |k: u64| {
+                    let mut z = seed ^ i.wrapping_mul(0x0160_0160_2252) ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+                };
+                // (the threshold divider's 1 % resistors: half a dB; the curve's, 2 %)
+                Parts { threshold_db: 0.5 * draw(1), scale: 1.0 + 0.02 * draw(2) }
             }
+            None => Parts { threshold_db: 0.0, scale: 1.0 },
         };
-        let make = |i: u64| {
-            let mut control = Circuit::new(&netlist(i), sample_rate).expect("dbx160x-control.cir solves");
-            let threshold = (control.resistor("RV146a").expect("RV146a"), control.resistor("RV146b").expect("RV146b"));
-            control.settle(&[0.0]).expect("the 160X control's operating point");
-            (control, threshold)
-        };
-        let (mut first, ids) = make(0);
-        let curve = Curve::new(&mut first, ids);
         let channels = (0..channels.clamp(1, 2) as u64)
             .map(|i| {
-                let (control, threshold) = make(i);
                 let mut meter = Rms::new(sample_rate);
                 meter.coefficient = 1.0 - crate::math::exp(-1.0 / (METER_TIME * sample_rate));
                 Channel {
                     rms: Rms::new(sample_rate),
-                    control,
-                    threshold,
-                    out: [0.0; 3],
+                    parts: parts(i),
                     reduction: 0.0,
                     meters: [meter; 2],
                     over: -100.0,
                 }
             })
             .collect();
-        let mut u =
-            Self { channels, curve, settings: Dbx160xSettings { threshold_dbu: f64::NAN, ..Default::default() } };
-        u.set(&Dbx160xSettings::default());
-        u
+        Self { channels, settings: Dbx160xSettings::default() }
     }
 
     pub fn channels(&self) -> usize {
@@ -215,28 +203,16 @@ impl Dbx160x {
     }
 
     pub fn set(&mut self, s: &Dbx160xSettings) {
-        if s == &self.settings {
-            return;
-        }
-        // THRESHOLD: its wiper from -12 V (bottom) to +12 V; the threshold falls as it rises (the detector's output is
-        // set against it), +-30 dB over the travel
-        let position = ((s.threshold_dbu - DETECTOR_ZERO_DBU) / 60.0 + 0.5).clamp(0.0, 1.0);
-        for c in &mut self.channels {
-            c.control.set_resistance(c.threshold.0, ((1.0 - position) * THRESHOLD_POT).max(POT_END));
-            c.control.set_resistance(c.threshold.1, (position * THRESHOLD_POT).max(POT_END));
-        }
         self.settings = *s;
     }
 
     pub fn reset(&mut self) {
         for c in &mut self.channels {
             c.rms.mean_square = 0.0;
-            c.control.reset();
             c.reduction = 0.0;
             c.meters.iter_mut().for_each(|m| m.mean_square = 0.0);
         }
     }
-
     /// The gain reduction channel @p c's meter reads (dB, positive)
     pub fn reduction(&self, c: usize) -> f64 {
         self.channels[c.min(self.channels.len() - 1)].reduction.max(0.0)
@@ -275,12 +251,8 @@ impl Dbx160x {
             let detector = if strapped { 0.5 * (volts[0] + volts[1]) } else { volts[c] };
             let level = channel.rms.step(detector);
             channel.over = (level - threshold_shift) / MV_PER_DB;
-            let compression = if s.economy {
-                self.curve.at(level - threshold_shift, s.over_easy)
-            } else {
-                channel.control.step(&[level], &mut channel.out);
-                if s.over_easy { channel.out[0] } else { channel.out[1] }
-            };
+            let input = level - threshold_shift - channel.parts.threshold_db * MV_PER_DB;
+            let compression = channel.parts.scale * curve(if s.over_easy { &fit::EASY } else { &fit::HARD }, input);
             // RATIO: the compression voltage scaled from none (1:1) through its own slope (infinity:1) to twice it
             let reduction = s.ratio.clamp(0.0, 2.0) * (-compression) / COMPRESSION_SLOPE;
             channel.reduction = reduction;
@@ -300,24 +272,4 @@ impl Dbx160x {
             *x = (y / f64::from(VOLTS_PER_UNIT)) as f32;
         }
     }
-}
-
-/// The 160X control circuit's OverEasy curve, the dbx OverEasy circuit the later units share (166XL, 266XL): the
-/// compression (dB, at infinity:1) at each dB of the detector's level over the threshold, from @p from_db by @p
-/// step_db. Allocates and solves the circuit: never on the audio thread
-pub fn over_easy_table(from_db: f64, step_db: f64, n: usize) -> Vec<f64> {
-    let mut control = Circuit::from_text(CONTROL_NETLIST, 48000.0).expect("dbx160x-control.cir solves");
-    let a = control.resistor("RV146a").expect("RV146a");
-    let b = control.resistor("RV146b").expect("RV146b");
-    control.set_resistance(a, THRESHOLD_POT / 2.0);
-    control.set_resistance(b, THRESHOLD_POT / 2.0);
-    let mut out = [0.0; 3];
-    (0..n)
-        .map(|i| {
-            let v = (from_db + step_db * i as f64) * MV_PER_DB;
-            control.settle(&[v]).expect("the 160X control's operating point");
-            control.step(&[v], &mut out);
-            -out[0] / COMPRESSION_SLOPE
-        })
-        .collect()
 }
