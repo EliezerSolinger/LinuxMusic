@@ -92,6 +92,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("la2a", "Teletronix LA-2A"),
     ("lb302", "LB302"),
     ("lomm", "LOMM"),
+    ("maletomp", "Maletomp"),
     ("mallets", "Mallets"),
     ("monstro", "Monstro"),
     ("multitapecho", "Multitap Echo"),

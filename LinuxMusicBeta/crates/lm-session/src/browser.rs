@@ -183,7 +183,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
         }
     } else {
         match id {
-            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" | "urei1176" | "deesser" => ("dynamics", "Dynamics"),
+            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" | "urei1176" | "deesser" | "maletomp" => ("dynamics", "Dynamics"),
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
             "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" => {
@@ -226,6 +226,7 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("click", "The metronome click"),
         ("compressor", "Evens out the loud and quiet parts"),
         ("deesser", "Takes the harsh s sounds of a voice down"),
+        ("maletomp", "Handmade tube vari-mu compressor: stereo linked, four modes, one big VU"),
         ("crossovereq", "Splits the sound in bands with their own gain"),
         ("delay", "Echoes with feedback"),
         ("dispersion", "Smears the phase of the sound"),

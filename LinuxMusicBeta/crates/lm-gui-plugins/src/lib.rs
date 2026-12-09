@@ -99,6 +99,7 @@ pub fn rack_format_of(size: (f32, f32)) -> Option<(u8, RackWidth)> {
 pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
     match plugin {
         "la2a" => Some((643.0, 145.0)),
+        "maletomp" => Some(panels::rack::maletomp::POWER),
         _ => None,
     }
 }

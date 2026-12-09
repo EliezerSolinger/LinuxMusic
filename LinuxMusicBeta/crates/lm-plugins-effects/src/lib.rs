@@ -24,6 +24,7 @@ pub mod flanger;
 pub mod frequency_shifter;
 pub mod granular_pitch_shifter;
 pub mod lomm;
+pub mod maletomp;
 pub mod multitap_echo;
 pub mod oscilloscope;
 pub mod reverb_sc;
@@ -53,6 +54,7 @@ pub static ALL: &[&Descriptor] = &[
     &frequency_shifter::DESCRIPTOR,
     &granular_pitch_shifter::DESCRIPTOR,
     &lomm::DESCRIPTOR,
+    &maletomp::DESCRIPTOR,
     &multitap_echo::DESCRIPTOR,
     &oscilloscope::DESCRIPTOR,
     &reverb_sc::DESCRIPTOR,

@@ -23,6 +23,7 @@ pub mod flanger;
 pub mod frequencyshifter;
 pub mod granularpitchshifter;
 pub mod lomm;
+pub mod maletomp;
 pub mod multitapecho;
 pub mod oscilloscope;
 pub mod reverbsc;
@@ -53,6 +54,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (frequencyshifter::ID, || &frequencyshifter::FACE),
     (granularpitchshifter::ID, || &granularpitchshifter::FACE),
     (lomm::ID, || &lomm::FACE),
+    (maletomp::ID, || &maletomp::FACE),
     (multitapecho::ID, || &multitapecho::FACE),
     (oscilloscope::ID, || &oscilloscope::FACE),
     (reverbsc::ID, || &reverbsc::FACE),

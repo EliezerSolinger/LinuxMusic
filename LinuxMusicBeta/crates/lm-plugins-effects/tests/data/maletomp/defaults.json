@@ -1,0 +1,14 @@
+{
+  "plugin:maletomp": {
+    "defaults": {
+      "mode": "sm",
+      "params": {
+        "bypass": 0.0,
+        "comp": 5.0,
+        "left": 0.0,
+        "right": 0.0
+      }
+    },
+    "version": 1
+  }
+}
