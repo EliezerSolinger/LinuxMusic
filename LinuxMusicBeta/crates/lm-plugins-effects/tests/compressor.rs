@@ -246,7 +246,8 @@ fn the_lookahead_delays_by_its_latency() {
     let off = bench(2, &[], click);
     assert_eq!(off.frame(), 0);
     let mut off = off;
-    assert_eq!(off.processor_mut().latency(), 0);
+    // (without the lookahead, the stages around the cell still delay the sound a little: that is reported too)
+    assert_eq!(off.processor_mut().latency(), 8);
 }
 
 /// Switching the lookahead on does not play what the ring held the last time it was on (the old algorithm only

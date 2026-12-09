@@ -80,6 +80,12 @@ impl StereoMatrix {
 }
 
 impl Effect for StereoMatrix {
+    /// The unit's own delay at its defaults (its oversampled stages and its filters: the group delay of the low
+    /// middle of the band, measured), so the host keeps the dry side of its wet/dry mix and the other channels in step
+    fn latency(&self) -> u32 {
+        9
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }

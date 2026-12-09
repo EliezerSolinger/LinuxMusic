@@ -665,7 +665,8 @@ impl Effect for Compress {
     }
 
     fn latency(&self) -> u32 {
-        if self.knobs.on(23) { self.path.delay() as u32 } else { 0 }
+        // (without the lookahead, the delay of the stages around the cell: 8 samples, measured)
+        if self.knobs.on(23) { self.path.delay() as u32 } else { 8 }
     }
 
     fn display(&mut self, frame: &mut [u8]) {

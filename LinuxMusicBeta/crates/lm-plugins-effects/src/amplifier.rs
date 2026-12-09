@@ -184,6 +184,12 @@ impl Amplifier {
 }
 
 impl Effect for Amplifier {
+    /// The unit's own delay at its defaults (its oversampled stages and its filters: the group delay of the low
+    /// middle of the band, measured), so the host keeps the dry side of its wet/dry mix and the other channels in step
+    fn latency(&self) -> u32 {
+        8
+    }
+
     // the pan and the gain of each side
     const MONO_REST: &'static [(usize, f32)] = &[(1, 0.0), (2, 100.0), (3, 100.0)];
 

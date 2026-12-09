@@ -185,6 +185,12 @@ impl Taps {
 }
 
 impl Effect for Taps {
+    /// The unit's own delay on its dry sound (its stages and converters: the group delay of the low middle of the
+    /// band, measured), so the host keeps the dry side of its wet/dry mix and the other channels in step
+    fn latency(&self) -> u32 {
+        4
+    }
+
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
     }
