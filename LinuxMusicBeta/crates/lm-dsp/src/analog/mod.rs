@@ -5,6 +5,7 @@ pub mod dbx160x;
 pub mod dbx_xl;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
+pub mod pultec_meq5;
 pub mod la2a;
 pub mod t4;
 pub mod urei1176;

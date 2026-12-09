@@ -1,0 +1,209 @@
+* Pultec MEQ-5 mid-range equalizer (Pulse Techniques), one channel. Its filter sections from J. Erland's schematic
+* (gyraf.dk, February 2002: "the amplifier section seems cross-compatible with the PEQ1A"), its amplifier the EQP-1A's
+* (pultec-eqp1a.cir, the same parts), its feedback set again for unity gain with the equalizer flat.
+*
+* The three sections in a chain: LOW PEAK (200 to 1000 cps), a series resonance across part of a 2.5 k pot (in series
+* from the input, 1 k to ground after it); MID DIP (200 to 7000 cps), a series resonance from a 2.5 k pot's wiper (the
+* pot from the line to ground, 510 ohms before it), through 270 ohms; HIGH PEAK (1.5 to 5 kc), a series resonance
+* across part of a 10 k pot (5.1 k to ground after it, the interstage's load). The drawing's switch wiring cannot be
+* read pair by pair: each frequency takes the tap and the drawn capacitor nearest it (LOW and HIGH), and MID DIP's
+* capacitors are computed for its marked frequencies on the taps (a deduction). The inductors' resistances: 60 ohms
+* times the root of their henries (a deduction).
+*
+* The controls: the pots as two resistors at their wipers (RLBa/RLBb, RMCa/RMCb, RHBa/RHBb), the switches as
+* resistors (0.1 ohm made, 100 M open), RSW* IN/OUT.
+VIN in 0 0
+Rsrc in i1 50
+Rt1a i1 t1 62
+Lt1 t1 0 20
+Rt1b t1 a 62
+R620 a 0 620
+*
+* LOW PEAK
+RLBa a lw 1
+RLBb lw n1 2.5k
+RSLt0 lw lt0 1e8
+Llt0 lt0 ltr0 0.12
+Rlt0 ltr0 lc 20.8
+RSLt1 lw lt1 1e8
+Llt1 lt1 ltr1 0.28
+Rlt1 ltr1 lc 31.7
+RSLt2 lw lt2 1e8
+Llt2 lt2 ltr2 0.42
+Rlt2 ltr2 lc 38.9
+RSLt3 lw lt3 1e8
+Llt3 lt3 ltr3 0.52
+Rlt3 ltr3 lc 43.3
+RSLc0 lc lcc0 1e8
+Clc0 lcc0 lsw 1e-06
+RSLc1 lc lcc1 1e8
+Clc1 lcc1 lsw 4.7e-07
+RSLc2 lc lcc2 1e8
+Clc2 lcc2 lsw 2e-07
+RSWl lsw n1 0.1
+R1k n1 0 1k
+*
+* MID DIP
+R510 n1 n2 510
+RMCa n2 mw 2.5k
+RMCb mw 0 1
+R270 mw mq 270
+RSMt0 mq mt0 1e8
+Lmt0 mt0 mtr0 0.034
+Rmt0 mtr0 mc 11.1
+RSMt1 mq mt1 1e8
+Lmt1 mt1 mtr1 0.061
+Rmt1 mtr1 mc 14.8
+RSMt2 mq mt2 1e8
+Lmt2 mt2 mtr2 0.108
+Rmt2 mtr2 mc 19.7
+RSMt3 mq mt3 1e8
+Lmt3 mt3 mtr3 0.145
+Rmt3 mtr3 mc 22.8
+RSMt4 mq mt4 1e8
+Lmt4 mt4 mtr4 0.277
+Rmt4 mtr4 mc 31.6
+RSMt5 mq mt5 1e8
+Lmt5 mt5 mtr5 0.42
+Rmt5 mtr5 mc 38.9
+RSMc0 mc mcc0 1e8
+Cmc0 mcc0 msw 1.508e-06
+RSMc1 mc mcc1 1e8
+Cmc1 mcc1 msw 1.016e-06
+RSMc2 mc mcc2 1e8
+Cmc2 mcc2 msw 6.988e-07
+RSMc3 mc mcc3 1e8
+Cmc3 mcc3 msw 3.565e-07
+RSMc4 mc mcc4 1e8
+Cmc4 mcc4 msw 2.345e-07
+RSMc5 mc mcc5 1e8
+Cmc5 mcc5 msw 1.846e-07
+RSMc6 mc mcc6 1e8
+Cmc6 mcc6 msw 1.038e-07
+RSMc7 mc mcc7 1e8
+Cmc7 mcc7 msw 8.278e-08
+RSMc8 mc mcc8 1e8
+Cmc8 mcc8 msw 4.656e-08
+RSMc9 mc mcc9 1e8
+Cmc9 mcc9 msw 2.98e-08
+RSMc10 mc mcc10 1e8
+Cmc10 mcc10 msw 1.52e-08
+RSWm msw 0 0.1
+*
+* HIGH PEAK
+RHBa n2 hw 1
+RHBb hw b 10k
+RSHt0 hw ht0 1e8
+Lht0 ht0 htr0 0.477
+Rht0 htr0 hc 41.4
+RSHt1 hw ht1 1e8
+Lht1 ht1 htr1 0.625
+Rht1 htr1 hc 47.4
+RSHc0 hc hcc0 1e8
+Chc0 hcc0 hsw 1.6e-08
+RSHc1 hc hcc1 1e8
+Chc1 hcc1 hsw 8.2e-09
+RSHc2 hc hcc2 1e8
+Chc2 hcc2 hsw 3.9e-09
+RSHc3 hc hcc3 1e8
+Chc3 hcc3 hsw 2e-09
+RSWh hsw b 0.1
+R5k1 b 0 5.1k
+*
+* T2, the interstage (10 k : 10 k + 10 k): the primary's 637 ohms and magnetizing inductance (100 H, a deduction, with
+* 200 k of core loss), each half of the secondary 1:1 to it with its 513 ohms and a little leakage (5 mH, damped by
+* 10 k), the centre tap grounded, 15 k and 100 pF across the grids
+Rt2 b t2p 637
+Lt2 t2p 0 100
+Rt2c t2p 0 200k
+* (each half its own two-winding ideal transformer from the primary: one core node under three windings holds
+* only their sum)
+Gt2pa1 0 t2p x2a 0 0.001
+Gt2pa2 x2a 0 t2p 0 0.001
+Gt2a1 0 sa x2a 0 0.001
+Gt2a2 x2a 0 sa 0 0.001
+Gx2a x2a 0 x2a 0 1e-12
+Gt2pb1 0 t2p x2b 0 0.001
+Gt2pb2 x2b 0 t2p 0 0.001
+Gt2b1 sb 0 x2b 0 0.001
+Gt2b2 x2b 0 0 sb 0.001
+Gx2b x2b 0 x2b 0 1e-12
+Rsa sa la 513
+Lsa la ga 5m
+Rda la ga 10k
+Rsb sb lb 513
+Lsb lb gb 5m
+Rdb lb gb 10k
+R15k ga z1 15k
+C100 z1 gb 100p
+*
+* V1, the 12AX7's halves: 20 k plate loads from 235 V, the cathodes by 360 ohms each to the feedback winding's ends,
+* 820 ohms between them, the winding's centre by 1 k to ground
+VB1 b1 0 DC 235
+XV1A p1a ga k1a 12AX7
+XV1B p1b gb k1b 12AX7
+R20a b1 p1a 20k
+R20b b1 p1b 20k
+R360a k1a fa 360
+R360b k1b fb 360
+R820 k1a k1b 820
+Rfa fa fa2 12
+Rfb fb2 fb 12
+Rfc fc 0 1k
+*
+* V2, the 12AU7's halves: 270 nF from V1's plates, 1 M grid leaks (100 pF across) to the bias (235 V by 470 k and
+* 60 k, 12 nF across: 26.6 V), the cathodes by 4.7 k with 47 uF
+C270a p1a g2a 270n
+C270b p1b g2b 270n
+R1Ma g2a gb2 1meg
+C1a g2a gb2 100p
+R1Mb g2b gb2 1meg
+C1b g2b gb2 100p
+R470 b1 gb2 470k
+R60 gb2 0 60k
+C12 gb2 0 12n
+XV2A p2a g2a k2a 12AU7
+XV2B p2b g2b k2b 12AU7
+R47a k2a 0 4.7k
+C47ua k2a 0 47u
+R47b k2b 0 4.7k
+C47ub k2b 0 47u
+*
+* T3, the output transformer: each half of the primary from a plate to 265 V (250 ohms each), 10 k plate to plate
+* into 600 ohms (each half 2.04 times the secondary's turns: deduced), its magnetizing inductance on the line's side
+* (6 H, 100 H plate to plate), the feedback winding's two halves (12 ohms each) 0.053 times the secondary's turns
+* (the deduction that makes the unit unity gain here: 8 dB of feedback), the secondary loaded by 1 k and 3.3 nF and the line
+VB2 b2 0 DC 265
+Rpa p2a q2a 250
+Rpb q2b p2b 250
+* (one ideal core per half, each to the secondary: the halves' DC flows in opposite senses, which one core's
+* gyrators cannot carry)
+Gt3a1 b2 q2a xa 0 0.00049
+Gt3a2 xa 0 q2a b2 0.00049
+Gt3ao1 0 o xa 0 0.001
+Gt3ao2 xa 0 o 0 0.001
+Gxxa xa 0 xa 0 1e-12
+Gt3b1 q2b b2 xb 0 0.00049
+Gt3b2 xb 0 b2 q2b 0.00049
+Gt3bo1 0 o xb 0 0.001
+Gt3bo2 xb 0 o 0 0.001
+Gxxb xb 0 xb 0 1e-12
+Gt3f1 fc fa2 xf 0 0.0188
+Gt3f2 xf 0 fa2 fc 0.0188
+Gt3fo1 0 o xf 0 0.001
+Gt3fo2 xf 0 o 0 0.001
+Gxxf xf 0 xf 0 1e-12
+Gt3g1 fb2 fc xg 0 0.0188
+Gt3g2 xg 0 fc fb2 0.0188
+Gt3go1 0 o xg 0 0.001
+Gt3go2 xg 0 o 0 0.001
+Gxxg xg 0 xg 0 1e-12
+Lt3 o 0 6
+Rt3c o 0 20k
+R1ko o z2 1k
+C33o z2 0 3.3n
+Rload o 0 600
+*@ output out o 0
+*@ output net b 0
+*@ output pa p2a 0
+*@ exact RLBa RLBb RSLt0 RSLt1 RSLt2 RSLt3 RSLc0 RSLc1 RSLc2 RSWl RMCa RMCb RSMt0 RSMt1 RSMt2 RSMt3 RSMt4 RSMt5 RSMc0 RSMc1 RSMc2 RSMc3 RSMc4 RSMc5 RSMc6 RSMc7 RSMc8 RSMc9 RSMc10 RSWm RHBa RHBb RSHt0 RSHt1 RSHc0 RSHc1 RSHc2 RSHc3 RSWh

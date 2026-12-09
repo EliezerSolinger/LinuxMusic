@@ -1141,3 +1141,14 @@ High frequency: = High Frequency:
 Atten select = Atten Sel
 Atten select: = Atten Sel:
 In = In
+
+# Pultec MEQ-5 (lm-plugins-analog)
+Low peak frequency = Frequência do Low Peak
+Mid dip frequency = Frequência do Mid Dip
+High peak frequency = Frequência do High Peak
+Low peak = Low Peak
+Low peak: = Low Peak:
+Mid dip = Mid Dip
+Mid dip: = Mid Dip:
+High peak = High Peak
+High peak: = High Peak:
