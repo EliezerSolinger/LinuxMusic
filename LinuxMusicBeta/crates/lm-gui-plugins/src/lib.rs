@@ -207,7 +207,7 @@ mod rack_tests {
                 "la2a" => Some((3, RackWidth::Full)),
                 "urei1176" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
-                "dbx160x" => Some((1, RackWidth::Full)),
+                "dbx160x" | "dbx166xl" | "dbx266xl" => Some((1, RackWidth::Full)),
                 // every Guitarix unit is one, of whatever size its legacy window asks
                 _ if id.starts_with("gx-") => {
                     assert!(rack_format(id).is_some(), "{id}");

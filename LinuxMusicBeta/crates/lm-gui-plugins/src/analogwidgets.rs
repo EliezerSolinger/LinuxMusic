@@ -29,6 +29,8 @@ pub enum AnalogKnob {
     DbxRed,
     DbxBlue,
     DbxGreen,
+    /// The 166XL's and 266XL's small black knob with its white line
+    DbxXl,
 }
 
 impl AnalogKnob {
@@ -43,6 +45,7 @@ impl AnalogKnob {
             AnalogKnob::FairchildLarge => (70.0, 70.0),
             AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
             AnalogKnob::DbxRed | AnalogKnob::DbxBlue | AnalogKnob::DbxGreen => (30.0, 30.0),
+            AnalogKnob::DbxXl => (20.0, 20.0),
         }
     }
 }
@@ -345,6 +348,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxRed => capped(c, center, 13.0, Rgba::rgb(196, 38, 30), angle as f32, enabled),
         AnalogKnob::DbxBlue => capped(c, center, 13.0, Rgba::rgb(30, 92, 186), angle as f32, enabled),
         AnalogKnob::DbxGreen => capped(c, center, 13.0, Rgba::rgb(30, 128, 84), angle as f32, enabled),
+        AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright

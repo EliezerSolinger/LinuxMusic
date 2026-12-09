@@ -817,6 +817,16 @@ fn dbx160x(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn dbx166xl(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::dbx_xl::xl166::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn dbx266xl(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::dbx_xl::xl266::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }
