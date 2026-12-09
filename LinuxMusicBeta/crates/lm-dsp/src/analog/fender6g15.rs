@@ -5,7 +5,8 @@
 //!   the tank's input coil): a gain, the two couplings' first-order high-passes and a second-order low-pass (the
 //!   coil's inductance reflected to the plate, resonating with the tube's capacitances near 11 kHz) fitted by least squares to the circuit's small-signal response at each of DWELL's positions, and the
 //!   power tube's saturation measured on it (the coil's current against the input at 1 kHz: a tanh of the fitted
-//!   ceiling) (`fender6g15_fit.rs`, made by `tests/fender6g15_fit.rs` with `LM_FIT=1`).
+//!   ceiling) (`fender6g15_fit.rs`, made by `tests/fender6g15_fit.rs` with `LM_FIT=1`). At four times the rate (the
+//!   saturation's harmonics would fold back at the rate itself).
 //! - The tank: the Accutronics 4AB3C1B, a "Type 4" (two springs, a medium decay: 1.75 to 3 s; transits and the
 //!   chirps' cutoff estimates), as `analog::spring`; driven by the coil's current, heard at its pickup (its EMF scaled
 //!   so that 30 mA of drive, Type 4's nominal, gives a 10 mV pickup: an estimate).
@@ -20,6 +21,7 @@ use super::network::{Network, NetworkFilter, Part};
 use super::spring::{Tank, TankSpec};
 use crate::gain_stage::VOLTS_PER_UNIT;
 use crate::math::{pow, tan, tanh};
+use crate::oversampling::{Downsampler, Upsampler};
 
 /// The tank: two springs (Type 4)
 pub const TANK: TankSpec =
@@ -150,6 +152,8 @@ pub struct F6g15 {
     settings: Option<F6g15Settings>,
     /// The coil's current's peak since the last read (A)
     drive: f64,
+    up: Upsampler<2>,
+    down: Downsampler<2>,
 }
 
 impl F6g15 {
@@ -166,6 +170,8 @@ impl F6g15 {
             nets: (Network::new(11, 1, 7), Network::new(11, 1, 7)),
             settings: None,
             drive: 0.0,
+            up: Upsampler::new(sample_rate as f32),
+            down: Downsampler::new(sample_rate as f32),
         };
         u.set(&F6g15Settings::default());
         u
@@ -176,10 +182,11 @@ impl F6g15 {
             return;
         }
         let (g, h1, h2, l1, l2) = driver(s.dwell);
+        let fast = 4.0 * self.rate;
         self.gain = g;
-        self.pre[0].set(h1, self.rate, true);
-        self.pre[1].set(h2, self.rate, true);
-        self.coil.set(l1, l2, self.rate);
+        self.pre[0].set(h1, fast, true);
+        self.pre[1].set(h2, fast, true);
+        self.coil.set(l1, l2, fast);
         let (wet, dry) = (&mut self.nets.0, &mut self.nets.1);
         mixer_networks(s, wet, dry);
         self.wet.set(wet);
@@ -194,6 +201,8 @@ impl F6g15 {
         });
         self.coil.z = [0.0; 2];
         self.tank.clear();
+        self.up.reset();
+        self.down.reset();
         self.wet.reset();
         self.dry.reset();
     }
@@ -216,8 +225,14 @@ impl F6g15 {
     pub fn process(&mut self, x: &mut f32) {
         let volts = f64::from(VOLTS_PER_UNIT);
         let input = f64::from(*x) * volts;
-        let i = self.drive_current(input);
-        let current = self.coil.run(i);
+        // The driver at four times the rate (in amperes per volt: the oversamplers carry it as a sample)
+        let mut buffer = [0.0f32; 8];
+        self.up.process(&mut buffer, *x);
+        for v in buffer.iter_mut().take(4) {
+            let i = self.drive_current(f64::from(*v) * volts);
+            *v = self.coil.run(i) as f32;
+        }
+        let current = f64::from(self.down.process(&mut buffer));
         self.drive = self.drive.max(current.abs());
         let pickup = PICKUP * self.tank.run(current);
         let y = self.wet.process(V1A.0 * pickup) + self.dry.process(V1B.0 * input);

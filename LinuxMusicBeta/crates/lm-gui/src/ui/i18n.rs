@@ -90,6 +90,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("dynamicsprocessor", "Dynamics Processor"),
     ("emt140", "EMT 140"),
     ("eq", "Equalizer"),
+    ("fender6g15", "Fender Reverb (6G15)"),
     ("fairchild670", "Fairchild 670"),
     ("flanger", "Flanger"),
     ("freeboy", "FreeBoy"),

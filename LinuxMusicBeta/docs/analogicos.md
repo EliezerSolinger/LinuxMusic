@@ -218,7 +218,20 @@ próximo.
       5 s; correlação dos captadores 0,02. Plugin `emt140` (o motor do amortecedor a 1,5 s/s numa grade de 32
       amostras; MIX atrás, 1 = só a placa, como o aparelho); painel 2U: o aglomerado e as placas de módulo da foto
       (CC BY-SA), o medidor NACHHALLZEIT do controle remoto
-- [ ] Reverb de mola
+- [x] Reverb de mola: o Fender Reverb 6G15 (09/12), o clássico com esquema publicado (o desenho do kit '64 da
+      StewMac; a 6V6 dele é a 6AQ5 do motor, a mesma válvula). Por equações sobre as referências:
+  - `spice/fender6g15-driver.cir` (as 12AT7 com o DWELL entre elas, a saída do 1º estágio na derivação da carga de
+    placa, a 6V6 no transformador e na bobina do tanque: transformador 25 k:8 e bobina 1,25 mH deduzidos) e
+    `-recovery.cir` (V1A, TONE, o seguidor do seco, MIXER; o nó do TONE com a fuga dos capacitores, sem a qual flutua).
+    A/B contra o ngspice -98 e -105 dB
+  - Excitação: ganho, dois passa-altas e um passa-baixas de 2ª ordem (a bobina refletida ressoando com a 6V6 perto
+    de 11 kHz) ajustados em cada posição do DWELL (dentro de 0,7 dB), a saturação da 6V6 medida (dentro de 1,3 dB),
+    a 4x a taxa. O tanque Accutronics 4AB3C1B (tipo 4: duas molas, decaimento médio) pelo `analog::spring` (agora
+    com o K dos allpasses fracionário: a estrutura igual a qualquer taxa). V1A e V1B pelos Thévenin medidos nas redes
+    exatas de TONE e MIXER (dentro de 0,06 dB do circuito). O MIXER do 6G15 não é um crossfade: o molhado entra por
+    250 pF, e algo do seco passa no fim molhado, como no aparelho
+  - Plugin `fender6g15`, painel no formato 3U da foto do aparelho do Dick Dale (CC BY 2.0): o tolex loiro, a placa
+    marrom de controles, a tela cor de vinho
 - [ ] Electro-Harmonix Memory Man
 - [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
 - [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12

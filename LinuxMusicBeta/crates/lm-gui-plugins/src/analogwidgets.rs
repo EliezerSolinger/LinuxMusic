@@ -38,6 +38,8 @@ pub enum AnalogKnob {
     /// The RE-201's knobs: a knurled aluminium skirt and cap, the line black; and its big MODE SELECTOR
     Re201,
     Re201Mode,
+    /// The Fender 6G15's brown knobs ("brownface": a brown cap over a darker knurled skirt, a cream line)
+    FenderBrown,
 }
 
 impl AnalogKnob {
@@ -57,6 +59,7 @@ impl AnalogKnob {
             AnalogKnob::PultecBar => (46.0, 46.0),
             AnalogKnob::Re201 => (46.0, 46.0),
             AnalogKnob::Re201Mode => (66.0, 66.0),
+            AnalogKnob::FenderBrown => (34.0, 34.0),
         }
     }
 }
@@ -423,6 +426,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),
+        AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright
