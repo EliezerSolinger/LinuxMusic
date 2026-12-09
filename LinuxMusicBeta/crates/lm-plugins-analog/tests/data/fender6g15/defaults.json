@@ -1,0 +1,12 @@
+{
+  "plugin:fender6g15": {
+    "defaults": {
+      "params": {
+        "dwell": 0.5,
+        "mixer": 0.5,
+        "tone": 0.5
+      }
+    },
+    "version": 1
+  }
+}

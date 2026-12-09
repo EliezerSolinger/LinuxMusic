@@ -1,6 +1,16 @@
-//! The Teletronix LA-2A leveling amplifier, its circuit solved at each sample (`spice/la2a.cir`, the audio path at
-//! twice the rate; `spice/la2a-sidechain.cir`, the sidechain at the rate) with its T4 ([`super::t4`]) between them:
-//! the sidechain's tubes light the panel, whose light sets the photocell that shunts the audio path's input.
+//! The Teletronix LA-2A leveling amplifier: the sidechain's tubes light the panel of its T4 ([`super::t4`]), whose
+//! light sets the photocell that shunts the audio path's input.
+//!
+//! [`La2a`], what plays: equations. The attenuator (the input transformer's source, R5, R6, R7, the cell and the GAIN
+//! pot, the sidechain's branch) as its resistive algebra each sample, with the cell's resistance of the moment; the
+//! sidechain's emphasis (R37 across C12 into the PEAK REDUCTION pot) as its first order filter; the amplifier's
+//! response and the sidechain's (to V3's plates, and from there to the panel's phosphor) as sections fitted to the
+//! reference circuit's, its source resistance and gains measured from it (`la2a_fit.rs`, made by
+//! `tests/la2a_fit.rs`); the panel's current from its own capacitance (i = C dv/dt); V4's swing into the panel and the
+//! output stage's second harmonic, measured from the whole circuit.
+//!
+//! [`La2aCircuit`], the reference: the circuits solved at each sample (`spice/la2a.cir`, the audio path at twice the
+//! rate; `spice/la2a-sidechain.cir`, the sidechain at the rate). Not for the audio thread: for the fits and the tests.
 //!
 //! One unit, or two as a stereo pair: two LA-2As whose terminals 6 and 7 are wired together (the manual's "stereo
 //! set-up") have their V3s' outputs on one wire, so that both panels light from what both channels send. The pair's
@@ -9,8 +19,11 @@
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu), at the input
 //! terminals and at the output into its 600 ohm line.
 
+use super::la2a_fit as fit;
+use super::network::{Network, NetworkFilter, Part};
 use super::t4::{T4, T4Params};
 use crate::circuit::{Circuit, Netlist, ResistorId, VariableId};
+use crate::filters::Biquad;
 use crate::gain_stage::VOLTS_PER_UNIT;
 use crate::oversampling::{Downsampler, Upsampler};
 
@@ -32,13 +45,8 @@ const R6: f64 = 68e3;
 /// The stereo wire between the pair's terminals 6, and the same wire left off
 const LINKED: f64 = 1.0;
 const UNLINKED: f64 = 1e12;
-/// The economy mode's saturations, from the whole circuit: V4's swing into the panel (a tanh of this peak voltage,
-/// within a few volts of the circuit's from 0.05 to 2 V on the wiper), and the output's second harmonic (0.05 % at
-/// 1 V peak, in proportion to the level)
-const PANEL_SWING: f64 = 147.0;
+/// The output's second harmonic, from the whole circuit (0.05 % at 1 V peak, in proportion to the level)
 const SECOND_HARMONIC: f64 = 2.0 * 0.000_514 / 1.04;
-/// Samples over which a switch of mode crosses from one engine to the other
-const CROSSFADE: usize = 960;
 /// The second unit of a pair is drawn from the first's seed and this
 const SECOND_UNIT: u64 = 0x005e_c0d0_1a2a;
 
@@ -53,16 +61,13 @@ pub struct La2aSettings {
     pub limit: bool,
     /// The back's LIM. RESP. ADJ. (R37): 0 flat, 1 the most sidechain emphasis of the highs
     pub emphasis: f64,
-    /// The economy mode: the circuits linearized at their operating points and run at the rate, with the saturations
-    /// that matter measured from the whole circuit (the panel's drive, the output stage's second harmonic)
-    pub economy: bool,
     /// A pair's terminals 6 wired together (a single unit has none)
     pub link: bool,
 }
 
 impl Default for La2aSettings {
     fn default() -> Self {
-        Self { gain: 40.0, peak_reduction: 0.0, limit: false, emphasis: 0.0, economy: false, link: true }
+        Self { gain: 40.0, peak_reduction: 0.0, limit: false, emphasis: 0.0, link: true }
     }
 }
 
@@ -96,20 +101,14 @@ struct Engine {
     audio_out: [f64; 2],
     sidechain_out: Vec<f64>,
     wipers: [f64; 2],
-    /// Linearized (the economy mode): its audio at the rate, and what it adds
-    linear: bool,
     up: [Upsampler<1>; 2],
     down: [Downsampler<1>; 2],
-    /// The output's DC blocker after the second harmonic: each unit's last input and output
-    blocker: [(f64, f64); 2],
-    blocker_coefficient: f64,
 }
 
 impl Engine {
-    fn new(units: &[(Netlist, Netlist)], sample_rate: f64, linear: bool) -> Self {
-        let rate = if linear { sample_rate } else { sample_rate * OVERSAMPLING as f64 };
-        let mut audio: Vec<Circuit> =
-            units.iter().map(|(a, _)| Circuit::new(a, rate).expect("la2a.cir solves")).collect();
+    fn new(units: &[(Netlist, Netlist)], sample_rate: f64) -> Self {
+        let rate = sample_rate * OVERSAMPLING as f64;
+        let audio: Vec<Circuit> = units.iter().map(|(a, _)| Circuit::new(a, rate).expect("la2a.cir solves")).collect();
         let suffix = |i: usize| if i == 0 { "l" } else { "r" };
         let joined = if units.len() == 1 {
             units[0].1.clone()
@@ -118,11 +117,7 @@ impl Engine {
             j.add_resistor("Rlink", "d3_l", "d3_r", LINKED).expect("the sidechains' V3 outputs");
             j
         };
-        let mut sidechain = Circuit::new(&joined, sample_rate).expect("la2a-sidechain.cir solves");
-        if linear {
-            audio.iter_mut().for_each(Circuit::linearize);
-            sidechain.linearize();
-        }
+        let sidechain = Circuit::new(&joined, sample_rate).expect("la2a-sidechain.cir solves");
         let name =
             |base: &str, i: usize| if units.len() == 1 { base.to_string() } else { format!("{base}_{}", suffix(i)) };
         let ids = audio
@@ -152,11 +147,8 @@ impl Engine {
             panels,
             audio_out: [0.0; 2],
             wipers: [0.0; 2],
-            linear,
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
-            blocker: [(0.0, 0.0); 2],
-            blocker_coefficient: crate::math::exp(-2.0 * core::f64::consts::PI * 2.0 / sample_rate),
         }
     }
 
@@ -187,7 +179,6 @@ impl Engine {
         self.up.iter_mut().for_each(Upsampler::reset);
         self.down.iter_mut().for_each(Downsampler::reset);
         self.wipers = [0.0; 2];
-        self.blocker = [(0.0, 0.0); 2];
     }
 
     /// The panels' currents and voltages for this sample, from the wipers' last voltages
@@ -195,14 +186,7 @@ impl Engine {
         let n = self.audio.len();
         self.sidechain.step(&self.wipers[..n], &mut self.sidechain_out);
         for (u, &(current, voltage)) in self.panels.iter().enumerate() {
-            let (i, v) = (self.sidechain_out[current] / 1e3, self.sidechain_out[voltage]);
-            panels[u] = if self.linear {
-                // V4's swing into the panel: its voltage through a tanh, its current with the tanh's slope
-                let t = crate::math::tanh(v / PANEL_SWING);
-                (i * (1.0 - t * t), PANEL_SWING * t)
-            } else {
-                (i, v)
-            };
+            panels[u] = (self.sidechain_out[current] / 1e3, self.sidechain_out[voltage]);
         }
     }
 
@@ -211,37 +195,22 @@ impl Engine {
         for (u, x) in frame.iter_mut().enumerate().take(self.audio.len()) {
             let audio = &mut self.audio[u];
             audio.set_variable(self.ids[u].cell, cells[u]);
-            if self.linear {
-                audio.step(&[f64::from(*x) * f64::from(VOLTS_PER_UNIT)], &mut self.audio_out);
-                // The output stage's second harmonic, and the output transformer that blocks its offset
-                let v = self.audio_out[0];
-                let y = v - SECOND_HARMONIC * v * v;
-                let (last_in, last_out) = self.blocker[u];
-                let out = y - last_in + self.blocker_coefficient * last_out;
-                self.blocker[u] = (y, out);
-                *x = (out / f64::from(VOLTS_PER_UNIT)) as f32;
-            } else {
-                let mut buffer = [0.0f32; 8];
-                self.up[u].process(&mut buffer, *x);
-                for sample in buffer.iter_mut().take(OVERSAMPLING) {
-                    audio.step(&[f64::from(*sample) * f64::from(VOLTS_PER_UNIT)], &mut self.audio_out);
-                    *sample = (self.audio_out[0] / f64::from(VOLTS_PER_UNIT)) as f32;
-                }
-                *x = self.down[u].process(&mut buffer);
+            let mut buffer = [0.0f32; 8];
+            self.up[u].process(&mut buffer, *x);
+            for sample in buffer.iter_mut().take(OVERSAMPLING) {
+                audio.step(&[f64::from(*sample) * f64::from(VOLTS_PER_UNIT)], &mut self.audio_out);
+                *sample = (self.audio_out[0] / f64::from(VOLTS_PER_UNIT)) as f32;
             }
+            *x = self.down[u].process(&mut buffer);
             self.wipers[u] = self.audio_out[1];
         }
     }
 }
 
-/// An LA-2A, or a stereo pair of them
+/// The reference circuit: an LA-2A, or a stereo pair of them
 #[derive(Debug)]
-pub struct La2a {
+pub struct La2aCircuit {
     circuit: Engine,
-    economy: Engine,
-    /// Which engine plays, and how far a switch has crossed (0 to CROSSFADE)
-    economic: bool,
-    crossing: usize,
     t4: Vec<T4>,
     cells: [f64; 2],
     /// S, each cell's in the dark, for the meter
@@ -249,11 +218,11 @@ pub struct La2a {
     settings: La2aSettings,
 }
 
-impl La2a {
+impl La2aCircuit {
     /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (each part off its value as a built
     /// unit's are; the pair's second unit drawn from it too; `None`: reference units, every part at its value), with
     /// @p t4 for their T4s (the units' draws apply to them as well). Allocates and finds the circuits' operating
-    /// points: never on the audio thread
+    /// points
     pub fn new(sample_rate: f64, t4: T4Params, unit: Option<u64>, channels: usize) -> Self {
         let channels = channels.clamp(1, 2);
         let seed =
@@ -270,10 +239,7 @@ impl La2a {
         let t4s: Vec<T4Params> = (0..channels).map(|i| seed(i).map_or(t4, |s| t4.unit(s))).collect();
         let last = t4s.len() - 1;
         let mut la2a = Self {
-            circuit: Engine::new(&units, sample_rate, false),
-            economy: Engine::new(&units, sample_rate, true),
-            economic: false,
-            crossing: CROSSFADE,
+            circuit: Engine::new(&units, sample_rate),
             t4: t4s.iter().map(|p| T4::new(*p, sample_rate)).collect(),
             cells: [1.0 / t4s[0].dark, 1.0 / t4s[last].dark],
             dark: [t4s[0].dark, t4s[last].dark],
@@ -287,44 +253,312 @@ impl La2a {
         self.t4.len()
     }
 
-    /// The controls; pots move at once (call at block rate with smoothed values). The engine that is not playing
-    /// rebuilds its matrices only when it comes in
     pub fn set(&mut self, settings: &La2aSettings) {
         if *settings == self.settings {
             return;
         }
         self.circuit.set(settings);
-        self.economy.set(settings);
-        if settings.economy != self.economic {
-            // The engine coming in starts from rest, and the switch crosses over
-            if settings.economy {
-                self.economy.reset();
-            } else {
-                self.circuit.reset();
-            }
-            self.economic = settings.economy;
-            self.crossing = 0;
-        }
         self.settings = *settings;
     }
 
     pub fn reset(&mut self) {
         self.t4.iter_mut().for_each(T4::reset);
         self.circuit.reset();
-        self.economy.reset();
         for (cell, dark) in self.cells.iter_mut().zip(self.dark) {
             *cell = 1.0 / dark;
         }
-        self.crossing = CROSSFADE;
+    }
+
+    /// The gain reduction unit @p u's meter reads (dB, positive)
+    pub fn reduction(&self, u: usize) -> f64 {
+        meter(&self.settings, self.dark[u], self.cells[u])
+    }
+
+    /// Unit @p u's T4: its cell's resistance (ohms) and memory (0 to 1)
+    pub fn cell(&self, u: usize) -> (f64, f64) {
+        (self.cells[u], self.t4[u].memory())
+    }
+
+    /// One sample of each unit, in place (`frame`: one per channel)
+    pub fn process(&mut self, frame: &mut [f32]) {
+        let n = self.t4.len().min(frame.len());
+        let mut panels = [(0.0, 0.0); 2];
+        self.circuit.light(&mut panels);
+        for (u, t4) in self.t4.iter_mut().enumerate() {
+            self.cells[u] = t4.step(panels[u].0, panels[u].1);
+        }
+        self.circuit.play(&mut frame[..n], &self.cells);
+    }
+}
+
+/// The meter: the attenuator's loss against its loss with the cell dark (dB, positive)
+fn meter(s: &La2aSettings, dark: f64, cell: f64) -> f64 {
+    let r7 = if s.limit { R7 } else { R7_SHORTED };
+    let shunt = |cell: f64| cell * GAIN_POT / (cell + GAIN_POT);
+    let loss = |cell: f64| shunt(cell) / (R6 + r7 + shunt(cell));
+    20.0 * crate::math::log10(loss(1.0 / dark) / loss(cell))
+}
+
+/// The reference circuits' responses for the fits (linearized at their operating points, at 96 kHz, 1 s impulses):
+/// the audio path's output and wiper over its input, with the cell at @p cell ohms and @p s; the sidechain's V3
+/// plates, V4's plate and the panel's voltage over its input. Each a list of (real, imaginary) at @p frequencies
+pub fn reference_responses(s: &La2aSettings, cell: f64, frequencies: &[f64]) -> [Vec<(f64, f64)>; 5] {
+    let rate = 96000.0;
+    let n = 96000;
+    // (each frequency on the 1 s record's bins, 1 Hz apart: the slowest parts' tails, V4's screen's 6.6 s, have not
+    // died in it, and between bins they would leak into every frequency)
+    let frequencies: Vec<f64> = frequencies.iter().map(|f| f.round().max(1.0)).collect();
+    let frequencies = &frequencies[..];
+    let dft = |h: &[f64]| -> Vec<(f64, f64)> {
+        frequencies
+            .iter()
+            .map(|f| {
+                let w = 2.0 * core::f64::consts::PI * f / rate;
+                let (mut re, mut im) = (0.0, 0.0);
+                for (k, v) in h.iter().enumerate() {
+                    re += v * crate::math::cos(w * k as f64);
+                    im -= v * crate::math::sin(w * k as f64);
+                }
+                (re, im)
+            })
+            .collect()
+    };
+    let units = [(Netlist::parse(AUDIO_NETLIST).unwrap(), Netlist::parse(SIDECHAIN_NETLIST).unwrap())];
+    let mut engine = Engine::new(&units, rate / OVERSAMPLING as f64);
+    engine.set(s);
+    let audio = &mut engine.audio[0];
+    audio.set_variable(engine.ids[0].cell, cell);
+    audio.linearize();
+    let mut out = [0.0; 2];
+    let (mut o, mut w) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        audio.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut out);
+        o.push(out[0]);
+        w.push(out[1]);
+    }
+    let side = &mut engine.sidechain;
+    side.linearize();
+    let d3 = side.probe("d3").expect("d3");
+    let el = side.probe("el").expect("el");
+    let p4 = side.probe("p4").expect("p4");
+    let mut probes = vec![0.0; side.probes()];
+    let (mut d, mut v, mut p) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    // (the sidechain at 48 kHz: its impulse at its own rate)
+    for i in 0..n / 2 {
+        side.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut probes);
+        d.push(probes[d3]);
+        v.push(probes[el]);
+        p.push(probes[p4]);
+    }
+    let dft48 = |h: &[f64]| -> Vec<(f64, f64)> {
+        frequencies
+            .iter()
+            .map(|f| {
+                let w = 2.0 * core::f64::consts::PI * f / (rate / 2.0);
+                let (mut re, mut im) = (0.0, 0.0);
+                for (k, x) in h.iter().enumerate() {
+                    re += x * crate::math::cos(w * k as f64);
+                    im -= x * crate::math::sin(w * k as f64);
+                }
+                (re, im)
+            })
+            .collect()
+    };
+    [dft(&o), dft(&w), dft48(&d), dft48(&p), dft48(&v)]
+}
+
+/// The attenuator's equations: the input transformer's source (its EMF behind [`la2a_fit::SOURCE_OHMS`]), R5 to
+/// ground, R6 into node a, the sidechain's branch from a (@p branch ohms: [`branch`]), R7 into node b, the cell and
+/// the GAIN pot from b to ground: the voltages at a and b over the EMF
+#[inline]
+pub fn attenuator(cell: f64, r7: f64, branch: f64) -> (f64, f64) {
+    let par = |x: f64, y: f64| x * y / (x + y);
+    let zb = par(cell, GAIN_POT);
+    let zab = r7 + zb;
+    let za = par(zab, branch);
+    let zsa = R6 + za;
+    let zs = par(zsa, 68e3);
+    let vs = zs / (fit::SOURCE_OHMS + zs);
+    let va = vs * za / zsa;
+    (va, va * zb / zab)
+}
+
+/// R37's resistance at the emphasis knob
+fn r37(emphasis: f64) -> f64 {
+    (emphasis.clamp(0.0, 1.0) * 1e6).max(POT_END)
+}
+
+/// The sidechain's branch from node a, as the attenuator sees it: the PEAK REDUCTION pot after R37 across C12, its
+/// impedance's magnitude at 1 kHz (|100 k + R37 / (1 + j w R37 C12)|)
+pub fn branch(emphasis: f64) -> f64 {
+    let r = r37(emphasis);
+    let x = 2.0 * core::f64::consts::PI * 1000.0 * r * 0.001e-6;
+    let d = 1.0 + x * x;
+    let (re, im) = (PEAK_REDUCTION_POT + r / d, -r * x / d);
+    (re * re + im * im).sqrt()
+}
+
+/// The emphasis: R37 across C12, into the PEAK REDUCTION pot (its 100 k): (1 + s R37 C12) / (1 + R37 / 100k + s R37
+/// C12), by the bilinear transform at @p rate, prewarped at its zero
+fn emphasis_filter(emphasis: f64, rate: f64) -> Biquad {
+    let r = r37(emphasis);
+    let tau = r * 0.001e-6;
+    let k0 = 1.0 + r / PEAK_REDUCTION_POT;
+    let w = 1.0 / tau;
+    let c = if w * 0.5 / rate < 1.0 { w / crate::math::tan(w * 0.5 / rate) } else { 2.0 * rate };
+    // (1 + s tau) / (k0 + s tau), s = c (1 - z^-1) / (1 + z^-1)
+    let (b0, b1) = (1.0 + c * tau, 1.0 - c * tau);
+    let (a0, a1) = (k0 + c * tau, k0 - c * tau);
+    Biquad { b0: b0 / a0, b1: b1 / a0, b2: 0.0, a1: a1 / a0, a2: 0.0 }
+}
+
+/// A biquad's state, one channel
+#[derive(Clone, Copy, Debug, Default)]
+struct State([f64; 2]);
+
+impl State {
+    #[inline]
+    fn run(&mut self, b: &Biquad, x: f64) -> f64 {
+        let y = b.b0 * x + self.0[0];
+        self.0[0] = b.b1 * x - b.a1 * y + self.0[1];
+        self.0[1] = b.b2 * x - b.a2 * y;
+        y
+    }
+}
+
+/// One unit's equations' state
+#[derive(Clone, Copy, Debug, Default)]
+struct Unit {
+    amp: [State; 3],
+    emphasis: State,
+    side: [State; 2],
+    plate: [State; 2],
+    /// The panel's last voltage and current (i = C dv/dt by the bilinear transform)
+    last_v: f64,
+    last_i: f64,
+    /// The output's DC blocker: its last input and output
+    blocker: (f64, f64),
+}
+
+/// The panel's capacitance (Cel)
+const PANEL_FARADS: f64 = 1.5e-9;
+
+/// From V4's plate to the panel (the schematic's parts): C11 into the panel's node, R8 to ground, the panel (its
+/// 1 k and its capacitance)
+fn panel_network() -> Network {
+    let mut n = Network::new(4, 1, 3);
+    n.add(1, 2, Part::C(0.01e-6));
+    n.add(2, 0, Part::R(2.2e6));
+    n.add(2, 3, Part::R(1e3));
+    n.add(3, 0, Part::C(PANEL_FARADS));
+    n
+}
+
+/// A unit's own parts: its amplifier's gain and its sidechain's (factors), drawn from its seed (the tubes' and the
+/// resistors' spread)
+#[derive(Clone, Copy, Debug)]
+struct Parts {
+    amp: f64,
+    side: f64,
+}
+
+/// An LA-2A by its equations, or a stereo pair of them
+#[derive(Debug)]
+pub struct La2a {
+    rate: f64,
+    parts: [Parts; 2],
+    t4: Vec<T4>,
+    cells: [f64; 2],
+    dark: [f64; 2],
+    units: [Unit; 2],
+    amp: [Biquad; 3],
+    side: [Biquad; 2],
+    plate: [Biquad; 2],
+    panels: [NetworkFilter; 2],
+    emphasis: Biquad,
+    blocker_coefficient: f64,
+    /// V4's swing: up, down, its order (the fit's)
+    swing: (f64, f64, f64),
+    settings: La2aSettings,
+}
+
+impl La2a {
+    /// (for the fit generator: V4's swing other than the fit's)
+    #[doc(hidden)]
+    pub fn set_swing(&mut self, up: f64, down: f64, order: f64) {
+        self.swing = (up, down, order);
+    }
+
+    /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (their T4s as built ones; `None`: the
+    /// reference T4s), with @p t4 for their T4s. Allocates: never on the audio thread
+    pub fn new(sample_rate: f64, t4: T4Params, unit: Option<u64>, channels: usize) -> Self {
+        let channels = channels.clamp(1, 2);
+        let seed =
+            |i: usize| unit.map(|s| if i == 0 { s } else { s ^ SECOND_UNIT.wrapping_mul(0x9e37_79b9_7f4a_7c15) });
+        let t4s: Vec<T4Params> = (0..channels).map(|i| seed(i).map_or(t4, |s| t4.unit(s))).collect();
+        let last = t4s.len() - 1;
+        let pair = |s: &[super::sections::Section; 2], rate: f64| [s[0].biquad(rate), s[1].biquad(rate)];
+        let mut panel = NetworkFilter::new(sample_rate);
+        panel.set(&panel_network());
+        let draw = |seed: u64, k: u64| {
+            let mut z = seed ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        // (the tubes' gain, 10 %: the amplifier's feedback holds its to 3 %)
+        let parts = |i: usize| match seed(i) {
+            Some(s) => Parts { amp: 1.0 + 0.03 * draw(s, 1), side: 1.0 + 0.1 * draw(s, 2) },
+            None => Parts { amp: 1.0, side: 1.0 },
+        };
+        let mut la2a = Self {
+            rate: sample_rate,
+            parts: [parts(0), parts(channels - 1)],
+            t4: t4s.iter().map(|p| T4::new(*p, sample_rate)).collect(),
+            cells: [1.0 / t4s[0].dark, 1.0 / t4s[last].dark],
+            dark: [t4s[0].dark, t4s[last].dark],
+            units: [Unit::default(); 2],
+            amp: [fit::AMP[0].biquad(sample_rate), fit::AMP[1].biquad(sample_rate), fit::AMP[2].biquad(sample_rate)],
+            side: pair(&fit::SIDE, sample_rate),
+            plate: pair(&fit::PLATE, sample_rate),
+            panels: [panel.clone(), panel],
+            emphasis: emphasis_filter(0.0, sample_rate),
+            blocker_coefficient: crate::math::exp(-2.0 * core::f64::consts::PI * 2.0 / sample_rate),
+            swing: (fit::SWING_UP, fit::SWING_DOWN, fit::SWING_ORDER),
+            settings: La2aSettings { gain: -1.0, ..Default::default() },
+        };
+        la2a.set(&La2aSettings::default());
+        la2a
+    }
+
+    pub fn channels(&self) -> usize {
+        self.t4.len()
+    }
+
+    /// The controls; pots move at once (call at block rate with smoothed values)
+    pub fn set(&mut self, settings: &La2aSettings) {
+        if *settings == self.settings {
+            return;
+        }
+        if settings.emphasis != self.settings.emphasis {
+            self.emphasis = emphasis_filter(settings.emphasis, self.rate);
+        }
+        self.settings = *settings;
+    }
+
+    pub fn reset(&mut self) {
+        self.t4.iter_mut().for_each(T4::reset);
+        self.units = [Unit::default(); 2];
+        self.panels.iter_mut().for_each(NetworkFilter::reset);
+        for (cell, dark) in self.cells.iter_mut().zip(self.dark) {
+            *cell = 1.0 / dark;
+        }
     }
 
     /// The gain reduction unit @p u's meter reads (dB, positive): its attenuator's loss against its loss with its
     /// cell dark
     pub fn reduction(&self, u: usize) -> f64 {
-        let r7 = if self.settings.limit { R7 } else { R7_SHORTED };
-        let shunt = |cell: f64| cell * GAIN_POT / (cell + GAIN_POT);
-        let loss = |cell: f64| shunt(cell) / (R6 + r7 + shunt(cell));
-        20.0 * crate::math::log10(loss(1.0 / self.dark[u]) / loss(self.cells[u]))
+        meter(&self.settings, self.dark[u], self.cells[u])
     }
 
     /// Unit @p u's T4: its cell's resistance (ohms) and memory (0 to 1)
@@ -336,30 +570,59 @@ impl La2a {
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
         let n = self.t4.len().min(frame.len());
-        let frame = &mut frame[..n];
-        let (playing, other) =
-            if self.economic { (&mut self.economy, &mut self.circuit) } else { (&mut self.circuit, &mut self.economy) };
-        // The engine that plays lights the T4s
-        let mut panels = [(0.0, 0.0); 2];
-        playing.light(&mut panels);
-        for (u, t4) in self.t4.iter_mut().enumerate() {
-            self.cells[u] = t4.step(panels[u].0, panels[u].1);
+        let s = self.settings;
+        let volts = f64::from(VOLTS_PER_UNIT);
+        let r7 = if s.limit { R7 } else { R7_SHORTED };
+        let branch = branch(s.emphasis);
+        let gain = audio_taper(s.gain / 100.0);
+        let peak = audio_taper(s.peak_reduction / 100.0);
+        // The sidechains to V3's plates, from the wipers (the transformer's EMF through the attenuator's node a, the
+        // emphasis, the pot)
+        let mut plates = [0.0f64; 2];
+        let mut emf = [0.0f64; 2];
+        for u in 0..n {
+            emf[u] = f64::from(frame[u]) * volts * fit::EMF_PER_VOLT;
+            let (va, _) = attenuator(self.cells[u], r7, branch);
+            let unit = &mut self.units[u];
+            let wiper = unit.emphasis.run(&self.emphasis, emf[u] * va) * peak * self.parts[u].side;
+            let d = unit.side[0].run(&self.side[0], wiper);
+            plates[u] = unit.side[1].run(&self.side[1], d);
         }
-        if self.crossing >= CROSSFADE {
-            playing.play(frame, &self.cells);
-            return;
+        // A pair's V3 outputs on one wire
+        if n == 2 && s.link {
+            let mean = 0.5 * (plates[0] + plates[1]);
+            plates = [mean; 2];
         }
-        // A switch of mode: the one going out plays on with the same cells, and the two cross
-        let fade = self.crossing as f32 / CROSSFADE as f32;
-        self.crossing += 1;
-        let mut out = [0.0f32; 2];
-        out[..n].copy_from_slice(frame);
-        let mut ignored = [(0.0, 0.0); 2];
-        other.light(&mut ignored);
-        other.play(&mut out[..n], &self.cells);
-        playing.play(frame, &self.cells);
-        for (x, o) in frame.iter_mut().zip(out) {
-            *x = *x * fade + o * (1.0 - fade);
+        // The panels: V4's plates (their swing, a soft clip), through C11 into the panels (their equations), the
+        // panels' currents from their capacitance; the T4s
+        let k = 2.0 * self.rate * PANEL_FARADS;
+        for u in 0..n {
+            let unit = &mut self.units[u];
+            let p = unit.plate[0].run(&self.plate[0], plates[u]);
+            let p = unit.plate[1].run(&self.plate[1], p);
+            let (up, down, order) = self.swing;
+            let r = crate::math::pow((p / if p > 0.0 { up } else { down }).abs(), order);
+            let p = p * crate::math::exp(-crate::math::log(1.0 + r) / order);
+            let v = self.panels[u].process(p);
+            let i = k * (v - unit.last_v) - unit.last_i;
+            unit.last_v = v;
+            unit.last_i = i;
+            self.cells[u] = self.t4[u].step(i, v);
+        }
+        // The audio paths, with the cells of the moment
+        for u in 0..n {
+            let (_, vb) = attenuator(self.cells[u], r7, branch);
+            let unit = &mut self.units[u];
+            let mut v = emf[u] * vb * gain * fit::AMP_GAIN * self.parts[u].amp;
+            for (b, st) in self.amp.iter().zip(unit.amp.iter_mut()) {
+                v = st.run(b, v);
+            }
+            // The output stage's second harmonic, and the output transformer that blocks its offset
+            let y = v - SECOND_HARMONIC * v * v;
+            let (last_in, last_out) = unit.blocker;
+            let out = y - last_in + self.blocker_coefficient * last_out;
+            unit.blocker = (y, out);
+            frame[u] = (out / volts) as f32;
         }
     }
 }

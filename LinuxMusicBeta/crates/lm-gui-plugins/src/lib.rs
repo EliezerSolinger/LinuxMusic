@@ -209,7 +209,7 @@ mod rack_tests {
                 "urei1176" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" => Some((1, RackWidth::Full)),
-                "pultec-eqp1a" | "pultec-meq5" => Some((3, RackWidth::Full)),
+                "pultec-eqp1a" | "pultec-meq5" | "fender6g15" => Some((3, RackWidth::Full)),
                 "dbx231" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" => Some((2, RackWidth::Full)),
                 "re201" => Some((4, RackWidth::Full)),
                 // every Guitarix unit is one, of whatever size its legacy window asks

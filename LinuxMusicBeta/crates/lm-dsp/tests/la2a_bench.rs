@@ -29,9 +29,9 @@ fn run_long() {
 fn cost() {
     let rate = 48000.0;
     let n = 48000;
-    for economy in [false, true] {
+    {
         let mut l = La2a::new(rate, T4Params::REFERENCE, None, 1);
-        l.set(&La2aSettings { gain: 50.0, peak_reduction: 60.0, economy, ..Default::default() });
+        l.set(&La2aSettings { gain: 50.0, peak_reduction: 60.0, ..Default::default() });
         let us = best(|| {
             let t = std::time::Instant::now();
             for i in 0..n {
@@ -40,10 +40,7 @@ fn cost() {
             }
             t.elapsed().as_secs_f64() * 1e6 / n as f64
         });
-        eprintln!(
-            "economy {economy}: {us:.3} us per sample, {:.1} % of a core per mono unit at 48 kHz",
-            us * rate / 1e4
-        );
+        eprintln!("equations: {us:.3} us per sample, {:.1} % of a core per mono unit at 48 kHz", us * rate / 1e4);
     }
     for (name, text, r) in [("audio at 96k", AUDIO_NETLIST, 96000.0), ("sidechain at 48k", SIDECHAIN_NETLIST, 48000.0)]
     {

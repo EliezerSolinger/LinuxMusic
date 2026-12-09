@@ -3,7 +3,7 @@
 //! +4), the VU meter, the LIMIT/COMPRESS switch (the power switch, on, is the artwork's: the insert's bypass is the
 //! host's). Its back,
 //! the button at the lower right turning the unit around: the LIM. RESP. ADJ. screwdriver pot (R37), the stereo
-//! wire on terminals 6, and the two choices the program adds (the economy mode, the reference unit).
+//! wire on terminals 6, and the choice the program adds (the reference unit).
 //!
 //! The meter shows what its selector picks, from the live frame (each channel's gain reduction in dB, and its
 //! output's mean square), with a VU's movement; on a stereo pair, the channel that reads more.
@@ -215,8 +215,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             )
             .in_view_n(1),
             led(Bind::Switch { param: "link" }, "link", 160.0, 150.0, LedColor::Green, "", "Stereo link").in_view_n(1),
-            led(Bind::Switch { param: "economy" }, "economy", 470.0, 150.0, LedColor::Yellow, "", "Economy mode")
-                .in_view_n(1),
             led(Bind::Flag { field: "reference" }, "reference", 470.0, 172.0, LedColor::Yellow, "", "Reference unit")
                 .in_view_n(1),
             button(Bind::View(1), "rear", 727.0, 186.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0),
@@ -224,7 +222,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         ],
         labels: vec![
             back_label(180.0, 149.0, "Stereo pair: terminals 6 wired together"),
-            back_label(490.0, 149.0, "Economy mode (linearized circuit)"),
             back_label(490.0, 171.0, "Reference unit (every part at its value)"),
         ],
         file_drop: None,

@@ -1,0 +1,13 @@
+{
+  "params": {
+    "economy": 1.0,
+    "emphasis": 20.0,
+    "gain": 50.0,
+    "limit": 0.0,
+    "link": 1.0,
+    "meter": 1.0,
+    "peakReduction": 40.0
+  },
+  "reference": false,
+  "unit": 1234
+}

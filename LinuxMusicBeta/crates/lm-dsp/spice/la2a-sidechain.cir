@@ -39,3 +39,5 @@ Raudio bplus 0 42k
 *@ output panel el elc
 *@ exact Rwiper Raudio R3a R3b
 *@ output el elc 0
+*@ output d3 d3 0
+*@ output p4 p4 0

@@ -1227,3 +1227,11 @@ Reverberation time meter = Medidor do tempo de reverberação
 Mix = Mix
 Mix: = Mix:
 Mix (the plate alone: as the unit gives it) = Mix (só a placa: como o aparelho entrega)
+
+# Fender 6G15 (lm-plugins-analog)
+Dwell = Dwell
+Dwell: = Dwell:
+Mixer = Mixer
+Mixer: = Mixer:
+Tone = Tone
+Tone: = Tone:

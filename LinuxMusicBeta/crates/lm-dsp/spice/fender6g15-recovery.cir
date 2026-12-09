@@ -1,0 +1,35 @@
+* Fender 6G15 reverb unit (1961; the StewMac '64 kit's schematic): the recovery side and the mixer. The tank's pickup
+* (Accutronics 4AB3C1B: "B", 2250 ohms) into V1A (12AX7, 100 k load, 1500 ohms with 250 uF), .1 uF to TONE (100 k
+* linear: .01 uF from its end to ground, its wiper by 250 pF to the MIXER's wet end); the dry signal from the INPUT by
+* .047 uF into V1B (12AX7), a cathode follower (2.2 M and 2.2 M bias its grid, 100 k its cathode), .1 uF to the
+* MIXER's dry end; the MIXER (250 k linear) its wiper the output, into a 1 M amplifier input.
+*
+* Inputs: VIN the pickup's voltage (behind its 2250 ohms), VINDRY the INPUT. The pots as two resistors at their
+* wipers (RTa/RTb: TONE, RMa/RMb: MIXER).
+VIN pick 0 0
+VINDRY dry 0 0
+VB1 b1 0 DC 250
+Rpick pick g1 2250
+XV1A p1a g1 k1 12AX7
+R100 p1a b1 100k
+R1500 k1 0 1500
+C250 k1 0 250u
+C1 p1a t0 0.1u
+RTa t0 tw 50k
+RTb tw t2 50k
+C01 t2 0 0.01u
+* (TONE's node has no path to ground but its capacitors' leakage: 10 M, so that it rests at 0 V rather than wherever
+* a simulator's minimum conductance puts it)
+Rleak t0 0 10meg
+C250p tw wet 250p
+C047 dry g1b 0.047u
+R22a b1 g1b 2.2meg
+R22b g1b 0 2.2meg
+XV1B b1 g1b k1b 12AX7
+Rk1b k1b 0 100k
+C1b k1b dryo 0.1u
+RMa wet mw 125k
+RMb mw dryo 125k
+Rload mw 0 1meg
+*@ output out mw 0
+*@ exact RTa RTb RMa RMb

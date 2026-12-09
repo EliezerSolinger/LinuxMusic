@@ -28,10 +28,12 @@ const LOW_STAGES: usize = 60;
 const HIGH_STAGES: usize = 12;
 const HIGH_SHARE: f64 = 0.25;
 
-/// A first-order allpass whose delay element is K samples long
+/// A first-order allpass whose delay element is K samples long, K not a whole number (read between two samples):
+/// the allpass then has the same structure at any rate (its cutoff fs / 2K the spec's, not rounded to a whole K)
 #[derive(Clone, Debug)]
 struct Stretched {
-    k: usize,
+    whole: usize,
+    frac: f64,
     a: f64,
     x: Vec<f64>,
     y: Vec<f64>,
@@ -39,18 +41,25 @@ struct Stretched {
 }
 
 impl Stretched {
-    fn new(k: usize, a: f64) -> Self {
-        Self { k, a, x: vec![0.0; k], y: vec![0.0; k], at: 0 }
+    fn new(k: f64, a: f64) -> Self {
+        let k = k.max(1.0);
+        let whole = k.floor() as usize;
+        let size = whole + 2;
+        Self { whole, frac: k - whole as f64, a, x: vec![0.0; size], y: vec![0.0; size], at: 0 }
     }
 
     #[inline]
     fn run(&mut self, input: f64) -> f64 {
-        // y[n] = a x[n] + x[n-K] - a y[n-K]
-        let i = self.at;
-        let out = self.a * input + self.x[i] - self.a * self.y[i];
-        self.x[i] = input;
-        self.y[i] = out;
-        self.at = if i + 1 == self.k { 0 } else { i + 1 };
+        // y[n] = a x[n] + x[n-K] - a y[n-K], n-K between n-whole and n-whole-1
+        let n = self.x.len();
+        let (i0, i1) = ((self.at + n - self.whole) % n, (self.at + n - self.whole - 1) % n);
+        let (f, g) = (1.0 - self.frac, self.frac);
+        let x_k = f * self.x[i0] + g * self.x[i1];
+        let y_k = f * self.y[i0] + g * self.y[i1];
+        let out = self.a * input + x_k - self.a * y_k;
+        self.x[self.at] = input;
+        self.y[self.at] = out;
+        self.at = if self.at + 1 == n { 0 } else { self.at + 1 };
         out
     }
 
@@ -115,14 +124,14 @@ pub struct Tank {
 impl Tank {
     /// Allocates: never on the audio thread
     pub fn new(spec: &TankSpec, sample_rate: f64) -> Self {
-        let k = ((sample_rate / (2.0 * spec.cutoff)).round() as usize).max(1);
+        let k = sample_rate / (2.0 * spec.cutoff);
         let springs = spec.transits[..spec.springs.clamp(1, 3)]
             .iter()
             .map(|t| {
-                let length = ((2.0 * t * sample_rate) as usize).max(1);
+                let length = ((2.0 * t * sample_rate).round() as usize).max(1);
                 Spring {
                     low: (0..LOW_STAGES).map(|_| Stretched::new(k, spec.dispersion)).collect(),
-                    high: (0..HIGH_STAGES).map(|_| Stretched::new(1, -spec.dispersion)).collect(),
+                    high: (0..HIGH_STAGES).map(|_| Stretched::new(1.0, -spec.dispersion)).collect(),
                     cutoff: LowPass::new(spec.cutoff, sample_rate),
                     line: vec![0.0; length],
                     at: 0,

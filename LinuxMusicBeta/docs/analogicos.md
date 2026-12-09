@@ -34,6 +34,17 @@ próximo.
 - [ ] Base comum restante: o ruído próprio dos circuitos (térmico dos resistores, das válvulas), a histerese dos
       transformadores, o FET, a célula VCA; medir o custo em tempo real com a máquina livre
 - [ ] Teletronix LA-2A
+  - [x] Por equações (09/12): o atenuador (a fonte do transformador, R5, R6, R7, a célula, o pot de GAIN e o ramo do
+        sidechain) pela sua álgebra resistiva a cada amostra, com a célula do momento; a ênfase (R37 com C12 no pot
+        de PEAK REDUCTION) pela sua função de primeira ordem; as respostas do amplificador e do sidechain (até as
+        placas da V3, delas à da V4) ajustadas ao circuito; da placa da V4 ao painel (C11, R8, o painel) pela rede
+        passiva (`NetworkFilter`); a corrente do painel pela sua capacitância (i = C dv/dt); o clip da placa da V4
+        (assimétrico) ajustado à luz do painel e depois à redução em malha fechada contra o circuito (8 pontos, 0,01
+        dB). Medido do circuito: a resistência de fonte (11,6 k: o atenuador bate a 0,001 dB em toda a faixa da
+        célula), o EMF (10,0 por volt), os ganhos (`la2a_fit.rs`, `tests/la2a_fit.rs`). Contra o circuito: nível e
+        redução a 0,5 dB (quase sempre 0,05), COMPRESS e LIMIT, com e sem ênfase; uma rajada e o seu release a 0,7
+        dB. 1,3 % de um núcleo. Estado versão 2, sem modo econômico. Lição: as medições por impulso de 1 s precisam
+        das frequências nos bins (a tela da V4, 30 µF com 220 k, tem 6,6 s de cauda)
   - [x] Circuito do esquema S-1014-1J (`spice/la2a.cir`, `spice/la2a-sidechain.cir`); ponto de operação perto das
         tensões do esquema; distorção, resposta e ganho contra o manual (o ganho máximo fica em 42,2 dB, 1,2 dB acima
         dos 40 +- 1 dB do manual); o T4 (`analog/t4.rs`): painel EL e fotocélula com armadilhas, calibrados contra o
@@ -218,7 +229,20 @@ próximo.
       5 s; correlação dos captadores 0,02. Plugin `emt140` (o motor do amortecedor a 1,5 s/s numa grade de 32
       amostras; MIX atrás, 1 = só a placa, como o aparelho); painel 2U: o aglomerado e as placas de módulo da foto
       (CC BY-SA), o medidor NACHHALLZEIT do controle remoto
-- [ ] Reverb de mola
+- [x] Reverb de mola: o Fender Reverb 6G15 (09/12), o clássico com esquema publicado (o desenho do kit '64 da
+      StewMac; a 6V6 dele é a 6AQ5 do motor, a mesma válvula). Por equações sobre as referências:
+  - `spice/fender6g15-driver.cir` (as 12AT7 com o DWELL entre elas, a saída do 1º estágio na derivação da carga de
+    placa, a 6V6 no transformador e na bobina do tanque: transformador 25 k:8 e bobina 1,25 mH deduzidos) e
+    `-recovery.cir` (V1A, TONE, o seguidor do seco, MIXER; o nó do TONE com a fuga dos capacitores, sem a qual flutua).
+    A/B contra o ngspice -98 e -105 dB
+  - Excitação: ganho, dois passa-altas e um passa-baixas de 2ª ordem (a bobina refletida ressoando com a 6V6 perto
+    de 11 kHz) ajustados em cada posição do DWELL (dentro de 0,7 dB), a saturação da 6V6 medida (dentro de 1,3 dB),
+    a 4x a taxa. O tanque Accutronics 4AB3C1B (tipo 4: duas molas, decaimento médio) pelo `analog::spring` (agora
+    com o K dos allpasses fracionário: a estrutura igual a qualquer taxa). V1A e V1B pelos Thévenin medidos nas redes
+    exatas de TONE e MIXER (dentro de 0,06 dB do circuito). O MIXER do 6G15 não é um crossfade: o molhado entra por
+    250 pF, e algo do seco passa no fim molhado, como no aparelho
+  - Plugin `fender6g15`, painel no formato 3U da foto do aparelho do Dick Dale (CC BY 2.0): o tolex loiro, a placa
+    marrom de controles, a tela cor de vinho
 - [ ] Electro-Harmonix Memory Man
 - [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
 - [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12

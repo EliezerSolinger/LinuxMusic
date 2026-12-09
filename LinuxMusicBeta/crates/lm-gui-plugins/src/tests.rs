@@ -862,6 +862,11 @@ fn emt140(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fender6g15(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::fender6g15::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

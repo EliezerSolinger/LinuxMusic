@@ -399,6 +399,37 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The Fender 6G15's driver (DWELL at its middle), driven into the 6V6's saturation, and its recovery and mixer
+    Case {
+        name: "6g15-driver",
+        netlist: "fender6g15-driver.cir",
+        probe: "coil",
+        rate: 96000.0,
+        amplitude: 0.2,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 4800,
+        tolerance_db: -60.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    Case {
+        name: "6g15-recovery",
+        netlist: "fender6g15-recovery.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.01,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 4800,
+        tolerance_db: -60.0,
+        options: BIG,
+        edits: &[],
+        dc: &[0.0],
+        nodeset: "",
+    },
     // The dbx 160X's gain control: the detector's output swept through the threshold, the OverEasy curve's diodes
     // and the hard knee's rectifier
     Case {
