@@ -41,10 +41,6 @@ pub enum Dragged {
 pub struct ActiveTrack(pub lm_port::NodeId);
 impl Global for ActiveTrack {}
 
-/// The desk channel the browser adds effects to: the effect window's, set by it
-pub struct ActiveChannel(pub lm_port::NodeId);
-impl Global for ActiveChannel {}
-
 /// What the browser remembers between openings: the page, the open folders, the hidden files (F-BRW-001/002)
 #[derive(Default)]
 struct BrowserState {
@@ -59,9 +55,9 @@ struct BrowserState {
 }
 impl Global for BrowserState {}
 
-const PAGES: [BrowsePage; 7] = [
+// (no Effects page: the effects are added from the "Add effect" window, effect_picker.rs)
+const PAGES: [BrowsePage; 6] = [
     BrowsePage::Instruments,
-    BrowsePage::Effects,
     BrowsePage::Samples,
     BrowsePage::Presets,
     BrowsePage::Projects,
@@ -122,9 +118,8 @@ fn kind_icon_of(k: EntryKind, open: bool, ty: Option<&str>) -> &'static str {
 const ROW_H: f32 = 18.0;
 
 /// The type filters of the index view: the word the search takes, and the chip's label
-const FILTERS: [(&str, &str); 6] = [
+const FILTERS: [(&str, &str); 5] = [
     ("instruments", "Instruments"),
-    ("effects", "Effects"),
     ("samples", "Samples"),
     ("presets", "Presets"),
     ("midi", "MIDI"),
@@ -206,13 +201,11 @@ impl Browser {
             }
         });
         let observe = cx.observe(&scx.core, |_, _, cx| cx.notify());
-        let mut page = cx.try_global::<BrowserState>().and_then(|s| s.page).unwrap_or(BrowsePage::Samples);
-        // Opened for a channel ("Add effect"): the effects, and what is chosen goes to that channel
-        if let Some(channel) = scx.target.filter(|t| t.kind == b'c' || t.kind == b'm') {
-            page = BrowsePage::Effects;
-            cx.set_global(ActiveChannel(channel));
-            cx.default_global::<BrowserState>().page = Some(page);
-        }
+        let page = cx
+            .try_global::<BrowserState>()
+            .and_then(|s| s.page)
+            .filter(|p| PAGES.contains(p))
+            .unwrap_or(BrowsePage::Samples);
         Browser {
             scx,
             page,
@@ -338,7 +331,16 @@ impl Browser {
     /// The rows shown, in order (what the keys walk), with their depth
     fn rows(&mut self, cx: &mut Context<Self>) -> Vec<(BrowseEntry, usize)> {
         if let Some(r) = &self.results {
-            return r.iter().map(|e| (e.clone(), 0)).collect();
+            // (an effect found by the search is not offered here: it is added from the "Add effect" window)
+            let plugins = self.scx.core.read(cx).port().plugins();
+            let effect = |e: &BrowseEntry| {
+                e.kind == EntryKind::Plugin
+                    && e.info
+                        .get("plugin")
+                        .and_then(Value::as_shared_text)
+                        .is_some_and(|id| plugins.iter().any(|p| p.id == *id && !p.instrument))
+            };
+            return r.iter().filter(|e| !effect(e)).map(|e| (e.clone(), 0)).collect();
         }
         if cx.try_global::<BrowserState>().is_some_and(|s| s.index) {
             return Vec::new();
@@ -458,14 +460,7 @@ impl Browser {
             .map(|t| (t.id, t.instrument.clone()))
     }
 
-    fn active_channel(&self, cx: &App) -> Option<model::ChannelView> {
-        let chs = model::channels(self.scx.core.read(cx).port().root());
-        let want = cx.try_global::<ActiveChannel>().map(|a| a.0);
-        chs.iter().find(|c| Some(c.id) == want).or(chs.first()).cloned()
-    }
-
-    /// Double click / Enter (F-BRW-006): an instrument swaps the active track's instrument; an effect goes to the end
-    /// of the active channel's inserts; a preset loads on its plugin; a project opens
+    /// Double click / Enter (F-BRW-006): an instrument swaps the active track's instrument; a preset loads on its plugin; a project opens
     fn send(&mut self, e: &BrowseEntry, cx: &mut Context<Self>) {
         let core = self.scx.core.clone();
         let plugin = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
@@ -479,16 +474,6 @@ impl Browser {
                             Value::object([("plugin", Value::text(p.id.clone())), ("state", Value::empty_object())]);
                         apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx);
                     }
-                } else if let Some(ch) = self.active_channel(cx) {
-                    let node = Value::object([("plugin", Value::text(p.id.clone())), ("state", Value::empty_object())]);
-                    let op = EditOp::Insert {
-                        temp: 1,
-                        parent: Ref::Id(ch.id),
-                        list: "inserts".into(),
-                        index: ch.inserts.len(),
-                        node,
-                    };
-                    apply_ops(&core, "Add an effect", vec![op], cx);
                 }
             }
             EntryKind::Preset => {

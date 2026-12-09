@@ -1150,6 +1150,14 @@ impl Settings {
             )),
             wide("Controllers", Some(Apply::Now), div().flex().flex_col().gap(px(3.)).children(profile_lines))
                 .hint(tr("A profile maps a controller's faders, knobs and buttons, with the return to its lights and motorized faders; banks of 8")),
+            wide(
+                "MIDI maps",
+                None,
+                button("open-midi-maps", tr("Open the MIDI maps…"), false, 0)
+                    .debug_selector(|| "open-midi-maps".into())
+                    .on_click(cx.listener(|s, _, window, cx| s.scx.open(super::Screen::MidiMaps, None, window, cx))),
+            )
+            .hint(tr("Every mapping of the project and of this machine, with search, editing in place and the activity monitor")),
             row("OSC", Apply::Now, switch("osc-on", osc_on, cx, |s, v, cx| s.set(cx, &["osc", "on"], b(v)))),
             row(
                 "OSC port",

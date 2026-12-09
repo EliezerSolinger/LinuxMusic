@@ -19,12 +19,14 @@ pub mod automation;
 pub mod browser;
 pub mod browser_drop;
 pub mod effect;
+pub mod effect_picker;
 pub mod export;
 pub mod files;
 pub mod instrument;
 pub mod live;
 pub mod manual;
 pub mod midi_binding;
+pub mod midi_maps;
 pub mod modulator;
 pub mod new_project;
 pub mod notices;
@@ -56,6 +58,7 @@ pub enum Screen {
     About,
     MidiBinding,
     Modulator,
+    MidiMaps,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,7 +94,7 @@ impl ScreenCx {
 }
 
 impl Screen {
-    pub const ALL: [Screen; 16] = [
+    pub const ALL: [Screen; 17] = [
         Screen::PianoRoll,
         Screen::Automation,
         Screen::Steps,
@@ -108,6 +111,7 @@ impl Screen {
         Screen::About,
         Screen::MidiBinding,
         Screen::Modulator,
+        Screen::MidiMaps,
     ];
 
     /// The English key of the title (translated by `ui::tr`)
@@ -129,6 +133,7 @@ impl Screen {
             Screen::About => "About",
             Screen::MidiBinding => "MIDI binding",
             Screen::Modulator => "Modulator",
+            Screen::MidiMaps => "MIDI maps",
         }
     }
 
@@ -151,6 +156,7 @@ impl Screen {
             Screen::About => "help",
             Screen::MidiBinding => "setup_midi",
             Screen::Modulator => "automation",
+            Screen::MidiMaps => "setup_midi",
         }
     }
 
@@ -168,6 +174,7 @@ impl Screen {
             | Screen::NewProject
             | Screen::About
             | Screen::MidiBinding
+            | Screen::MidiMaps
             | Screen::Modulator => Placement::Modal,
         }
     }
@@ -192,5 +199,6 @@ pub fn open(scx: ScreenCx, window: &mut Window, cx: &mut App) -> AnyView {
         Screen::About => cx.new(|cx| about::About::new(scx, window, cx)).into(),
         Screen::MidiBinding => cx.new(|cx| midi_binding::MidiBinding::new(scx, window, cx)).into(),
         Screen::Modulator => cx.new(|cx| modulator::Modulator::new(scx, window, cx)).into(),
+        Screen::MidiMaps => cx.new(|cx| midi_maps::MidiMapsPage::new(scx, window, cx)).into(),
     }
 }

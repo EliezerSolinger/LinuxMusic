@@ -2431,3 +2431,53 @@ variação, que nenhum sinal alcançava); um projeto que o usava abre com `5534`
 **Slots compartilhados (lm-render).** Vários parâmetros do host podem usar o mesmo slot (os canais de um grupo VCA
 usam todos o slot do mestre). Antes isso era recusado com `render.program.slot_twice`, e dois canais no mesmo grupo
 derrubavam o programa.
+### I-23.15 A janela "Adicionar efeito"
+
+Uma janela flutuante (980 x 640, única: abrir de novo a põe na frente, apontada para o novo destino) que parece um
+explorador de arquivos de equipamentos, no lugar do menu plano. À esquerda as categorias como pastas (Todos, depois
+cada categoria que tem efeitos, com a contagem; as dos formatos de terceiros por último); em cima o campo de busca,
+que filtra pelo nome em todas as pastas, sem diferença de maiúsculas nem de acentos; no meio a grade de cartões,
+cada um com a foto da frente do aparelho e o nome embaixo; embaixo o aparelho escolhido, com a categoria, a descrição
+e o botão Adicionar. Um clique escolhe; duplo clique ou Enter adiciona; as setas andam (cima e baixo por linha,
+esquerda e direita de um em um, enquanto a busca está vazia); Esc fecha.
+
+- **Adicionar** faz o que o menu fazia: um passo de desfazer, no fim da cadeia do canal que o rack mostra. A mesma
+  janela serve a "Trocar por…" num insert (título "Trocar efeito"): o novo entra no lugar, num passo só. Ela fecha ao
+  adicionar e quando o canal (ou o insert a trocar) deixa de existir.
+- **As fotos** (`lm_gui_plugins::thumbs`): a frente do aparelho nos valores padrão dos parâmetros (do esquema do
+  plugin), desenhada pelo mesmo código que a desenha no rack: a face do rack quando o plugin tem uma, senão o painel
+  próprio quando é uma unidade de rack (as unidades Guitarix e os clássicos analógicos). Desenhadas fora da janela e
+  fora da thread principal, até três de cada vez, na ordem em que os cartões aparecem, e guardadas até o programa
+  fechar; o cartão mostra uma placa neutra com as proporções do aparelho até a foto ficar pronta. Os textos fixos de
+  um painel (`labels`) são do GPUI, não do pintor, e por isso faltam nas fotos dos painéis que os têm.
+- **Sem foto:** um aparelho sem frente tem um cartão genérico, uma placa escura com o nome. É provisório: todo
+  aparelho deve ter a sua frente.
+- **O navegador lateral** não lista mais os efeitos (nem a página Efeitos, nem o filtro `type:effects`, nem os
+  efeitos achados pela busca); ele continua com arquivos, amostras, presets, projetos e instrumentos. A janela é a
+  única forma de adicionar um efeito. A página `Effects` continua no núcleo: a janela lê dela as descrições.
+
+
+### I-23.16 A barra de cima, como um aparelho (09/12)
+
+Duas linhas num painel só, na paleta da mesa (`pages/ssl.rs::pal`), sem caixa em volta de cada coisa. Peças em
+`pages/gear.rs`; as ferramentas de cada página em `pages/toolbar.rs`.
+
+- **Linha 1, o transporte** (`pages/transport.rs`): o controle remoto (voltar ao início, parar, tocar, gravar, laço:
+  teclas de marfim que acendem, verde ao tocar, vermelho ao gravar, âmbar no laço); UMA janela de vidro escuro com a
+  posição grande em dígitos de sete segmentos (clique troca o formato: compassos, tempo, amostras, timecode), o
+  outro relógio menor, o andamento (arrastar, roda, clique duplo digita, botão direito abre Digitar / 120 / Tap),
+  TAP ao lado, a fórmula de compasso (clique abre os passos do numerador e do denominador no lugar, OK fecha) e as
+  indicações acesas PUNCH, PRÉ-ROLL n, CONTAGEM n, METRO, AUTO (clique percorre os modos), TRANSP ±n (clique sobe,
+  Alt desce, duplo clique zera), REARMAR (só quando a mão ganhou) e XRUNS n (só quando maior que 0), cada uma com a
+  mesma ação do botão antigo; depois os medidores de LEDs CPU e OUT e a tecla de mudo do master. Os nomes inteiros
+  vão nas dicas.
+- **Linha 2:** o seletor de duas posições COMPOSIÇÃO | MIXAGEM, o nome do projeto pequeno (• se não salvo) e SALVAR;
+  à direita as ferramentas da página, um divisor e as globais.
+- **Ferramentas por página:** Composição: Piano Roll, Automação, Editor de passos, Instrumento, Navegador. Mixagem:
+  Roteamento, Efeito, Navegador. As duas: Projeto novo, Abrir, Exportar, Mapas MIDI, Configurações, Paleta, Avisos,
+  Sobre. Ligação MIDI e Modulador saíram da barra (só abrem a partir do menu de um controle).
+- **Mapas MIDI** não é mais página: é uma janela (tela modal `Screen::MidiMaps`), aberta pelo menu Ver, pela paleta,
+  por Ctrl/Cmd+3, pelo ícone MIDI da barra e pelo botão na seção MIDI das configurações.
+- **Nome do projeto sem salvar:** `status.project.name` é `untitled` (e `status.project.untitled` é verdadeiro) até a
+  primeira gravação; a interface mostra "Sem título". A pasta `untitled-<uuid>` é detalhe interno.
+- Altura da barra: 52 + 30 px (antes 56 + 34).

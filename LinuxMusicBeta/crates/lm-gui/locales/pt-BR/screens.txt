@@ -18,3 +18,15 @@ Projects folder = Pasta dos projetos
 Audio block size = Tamanho do bloco do áudio
 {0} samples · applies when the device reopens = {0} amostras · vale ao reabrir o dispositivo
 Follow the cursor while playing = Seguir o cursor ao tocar
+
+# The "Add effect" window (effect_picker.rs)
+Search effects = Buscar efeitos
+{0} units = {0} unidades
+Replace effect = Trocar efeito
+No effect found = Nenhum efeito encontrado
+Filters and EQ = Filtros e EQ
+Delay, reverb and modulation = Atraso, reverb e modulação
+Pitch and frequency = Altura e frequência
+Guitar rack = Rack de guitarra
+Other = Outros
+Third party = De terceiros

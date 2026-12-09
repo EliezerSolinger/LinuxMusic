@@ -731,8 +731,17 @@ fn effects(cx: &mut TestAppContext) {
     assert!(!ws.read_with(cx, |ws, _| ws.is_open(Screen::Effect)), "the effect's controls are in the page's rack");
     let p = center(cx, &format!("led-{}-4", id.number));
     button_at(cx, p, MouseButton::Left, 2);
-    assert!(ws.read_with(cx, |ws, _| ws.is_open(Screen::Browser)), "an empty slot: add an effect");
-    ws.update(cx, |ws, cx| ws.close(Screen::Browser, cx));
+    assert!(
+        cx.update(|_, app| crate::screens::effect_picker::current(app).is_some()),
+        "an empty slot: the window to add an effect"
+    );
+    assert!(!ws.read_with(cx, |ws, _| ws.is_open(Screen::Browser)), "(not the side browser)");
+    cx.update(|_, app| app.windows().into_iter().for_each(|w| {
+        // the picker's window closes; the main one stays
+        if crate::screens::effect_picker::current(app).is_some_and(|(_, h)| h == w) {
+            let _ = w.update(app, |_, window, _| window.remove_window());
+        }
+    }));
     cx.run_until_parked();
     let insert = ch.inserts[0].id;
     // the page's rack: the effect's light bypasses it (a card's LED, or a rack unit's light on its ear)
@@ -1498,7 +1507,10 @@ fn effect_rack(cx: &mut TestAppContext) {
     open_screen(&ws, cx, Screen::Effect, Some(ch));
     let n = channel(&ws, cx, ch).inserts.len();
     click(cx, "ef-add");
-    click(cx, "popup-item-1");
+    // (an effect without a face of its own: its card has the LED)
+    let (view, _) = cx.update(|_, app| crate::screens::effect_picker::current(app)).expect("the window to add");
+    view.update(cx, |p, cx| p.choose("limiter", cx));
+    crate::screens::effect_picker::add_selected_in_window(cx);
     let ins = channel(&ws, cx, ch).inserts;
     assert_eq!(ins.len(), n + 1);
     let last = ins.len() - 1;
@@ -1917,9 +1929,9 @@ fn the_track_knob_menu(cx: &mut TestAppContext) {
     assert_eq!(mappings(&ws, cx)[0].target, crate::ui::midi::param(t, "volume"));
 }
 
-/// The MIDI maps page lists the mappings (search, in-place edits, remove) and shows the activity
+/// The MIDI maps screen lists the mappings (search, in-place edits, remove) and shows the activity
 #[gpui::test]
-fn the_midi_maps_page(cx: &mut TestAppContext) {
+fn the_midi_maps_screen(cx: &mut TestAppContext) {
     let (ws, cx, outside) = open_outside(cx);
     let t = model::tracks(&root(&ws, cx))[1].id;
     let core = core(&ws, cx);
@@ -1930,7 +1942,8 @@ fn the_midi_maps_page(cx: &mut TestAppContext) {
     outside.midi("Teclado", 0, lm_port::MidiMessage::Note { key: 60 }, 100);
     settle(cx);
     keys(cx, "secondary-3");
-    assert_eq!(ws.read_with(cx, |ws, _| ws.page), Page::MidiMaps);
+    assert!(ws.read_with(cx, |ws, _| ws.is_open(Screen::MidiMaps)), "a screen, not a page");
+    assert_eq!(ws.read_with(cx, |ws, _| ws.page), Page::Composition);
     assert!(drawn(cx, "map-0"), "the mapping is listed");
     assert!(!drawn(cx, "map-1"));
     let fb = mappings(&ws, cx)[0].feedback;
@@ -1941,6 +1954,58 @@ fn the_midi_maps_page(cx: &mut TestAppContext) {
     click(cx, "map-0-remove");
     assert!(!drawn(cx, "map-0"), "removed");
     assert!(drawn(cx, "midi-activity"));
+}
+
+/// The top bar (09/12): each tool only on its page, the MIDI maps behind their icon, a name without the id
+#[gpui::test]
+fn the_top_bar_shows_each_tool_on_its_page(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    for id in ["Piano Roll", "Automation", "Instrument", "Settings", "MIDI maps", "Composition", "Mixing"] {
+        assert!(drawn(cx, id), "{id} on Composition");
+    }
+    assert!(!drawn(cx, "Routing"), "a desk tool is not on Composition");
+    show(&ws, cx, Page::Mixing);
+    for id in ["Routing", "Settings", "MIDI maps"] {
+        assert!(drawn(cx, id), "{id} on Mixing");
+    }
+    assert!(!drawn(cx, "Piano Roll") && !drawn(cx, "Automation"), "arrangement tools are not on Mixing");
+    click(cx, "MIDI maps");
+    assert!(ws.read_with(cx, |ws, _| ws.is_open(Screen::MidiMaps)));
+    assert_eq!(ws.read_with(cx, |ws, _| ws.page), Page::Mixing, "a window over the page, not a page");
+    assert_eq!(crate::workspace::shown_name("untitled"), crate::ui::tr("Untitled"));
+    assert_eq!(crate::workspace::shown_name(""), crate::ui::tr("Untitled"));
+    assert_eq!(crate::workspace::shown_name("song"), "song");
+}
+
+/// The display: the signature steps in place, the pre-roll and the automation annunciators cycle, the tempo's menu
+#[gpui::test]
+fn the_display_edits_its_values(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    for id in ["lcd", "tempo", "sig", "tap", "cpu", "out", "master-mute", "punch", "preroll", "countin", "metro"] {
+        assert!(drawn(cx, id), "{id} in the display");
+    }
+    assert!(!drawn(cx, "xruns"), "dropouts only show when there were some");
+    let sig = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
+        let root = root(ws, cx);
+        model::tempo_map(&root).time_signature_at(0).numerator()
+    };
+    let n = sig(&ws, cx);
+    click(cx, "sig");
+    click(cx, "sig-n+");
+    assert_eq!(sig(&ws, cx), n + 1);
+    click(cx, "sig");
+    assert!(!drawn(cx, "sig-n+"), "OK closes the steppers");
+    let pre = model::song(&root(&ws, cx)).pre_roll;
+    click(cx, "preroll");
+    assert_eq!(model::song(&root(&ws, cx)).pre_roll, (pre + 1) % 3);
+    click(cx, "punch");
+    assert!(model::song(&root(&ws, cx)).punch_on);
+    let p = center(cx, "tempo");
+    button_at(cx, p, MouseButton::Right, 1);
+    assert!(drawn(cx, "tempo-menu"));
+    click(cx, "tempo-menu-1");
+    assert!(!drawn(cx, "tempo-menu"));
+    assert!((model::tempo_map(&root(&ws, cx)).bpm_at_sample(0) - 120.0).abs() < 1e-9);
 }
 
 /// A mapped interface action arrives through the port's feed and runs as if its key was pressed
@@ -2477,4 +2542,5 @@ fn a_forgotten_request_leaves_no_answer(cx: &mut TestAppContext) {
     });
 }
 
+mod effect_picker;
 mod keymap_tests;

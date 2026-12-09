@@ -56,7 +56,9 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
             keymap::set_user_presets(keymap::presets::load_user(&dir));
         }
         workspace::start(cx, port.preferences());
-        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(view::WINDOW_W), px(view::WINDOW_H)));
+        // (LM_WINDOW_W=<pixels> opens a narrower window, to look at the layout at 1280 px)
+        let width = std::env::var("LM_WINDOW_W").ok().and_then(|w| w.parse::<f32>().ok()).unwrap_or(view::WINDOW_W);
+        let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(view::WINDOW_H)));
         let titlebar =
             options.title.clone().map(|t| gpui::TitlebarOptions { title: Some(t.into()), ..Default::default() });
         let recents = options.recents;
@@ -96,6 +98,13 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                         if std::env::var("LM_PAGE").as_deref() != Ok("mixing") {
                             ws.open(screens::Screen::Effect, Some(lm_port::NodeId { kind: b'm', number: 0 }), window, cx);
                         }
+                    });
+                }
+                // (LM_PICKER=1 opens the "Add effect" window on the master at start, for screenshots)
+                if std::env::var_os("LM_PICKER").is_some() {
+                    let core = ws.read(cx).core.clone();
+                    cx.defer(move |cx| {
+                        screens::effect_picker::open(core, lm_port::NodeId { kind: b'm', number: 0 }, None, cx)
                     });
                 }
                 // the window's close button asks before losing changes, like Quit

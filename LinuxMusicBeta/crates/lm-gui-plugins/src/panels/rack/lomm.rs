@@ -102,14 +102,14 @@ fn level(cx: &SurfaceCx<'_>, i: usize) -> f32 {
     ((held - FLOOR) / -FLOOR).clamp(0.0, 1.0)
 }
 
-/// Three bands, each an IN ladder and an OUT ladder (the louder of the two sides), 36 segments over 72 dB
+/// Three bands, each an IN ladder and a POST ladder (the band after its compressor and its gain, not the box's output; the louder of the two sides), 36 segments over 72 dB
 fn draw_ladders(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     for band in 0..3 {
         let y = BAND_Y[band] - LADDERS.1 - 12.0;
         if band > 0 {
             kit::rule(c, (6.0, y - 1.5), (cx.w - 6.0, y - 1.5), 0.6, 0x2c2f31);
         }
-        for (row, (name, first)) in [("IN", band * 2), ("OUT", 6 + band * 2)].into_iter().enumerate() {
+        for (row, (name, first)) in [("IN", band * 2), ("POST", 6 + band * 2)].into_iter().enumerate() {
             let lvl = level(cx, first).max(level(cx, first + 1));
             let top = y + row as f32 * 12.0 + 1.0;
             kit::text(c, 8.0, top, name, 3.8, SOFT, Align::Left);

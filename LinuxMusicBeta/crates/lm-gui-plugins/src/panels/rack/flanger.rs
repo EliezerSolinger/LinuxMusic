@@ -51,8 +51,8 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         kit::text(c, x + 25.0, KNOB_Y + 12.0, hi, 3.6, INK, Align::Center);
         kit::text(c, x, KNOB_Y + 24.0, name, 4.4, INK, Align::Center);
     }
-    kit::text(c, SWITCH_X, 4.5, "INVERT", 4.0, INK, Align::Center);
-    kit::text(c, SWITCH_X, 61.0, "REGEN PHASE", 3.6, INK, Align::Center);
+    kit::text(c, SWITCH_X, 4.5, "CROSS", 4.0, INK, Align::Center);
+    kit::text(c, SWITCH_X, 61.0, "REGEN L-R", 3.6, INK, Align::Center);
     // a serial plate at the right
     kit::round_rect(c, 716.0, 22.0, 32.0, 26.0, 2.0, Rgba::hex(0x2a2a2c));
     kit::text(c, 732.0, 27.0, "SER", 3.6, 0xc8c8c0, Align::Center);

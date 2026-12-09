@@ -6,7 +6,7 @@
 //! shape selector (an amber window names the shape), drive, slew up, slew down, output and mix; then the multiband
 //! and DC switches, the split frequency and the oversampling. Bias, warp, crush, the envelope and the slew link stay
 //! in the whole panel. The meter reads the output's peaks of the live frame (the highest of the four), 0 VU being
-//! a peak of 0.5, with a VU's movement; the jewel lamp glows with the input's peaks.
+//! the desk's (a peak of 0.126, -18 dBFS), with a VU's movement; the jewel lamp glows with the input's peaks.
 
 use std::sync::LazyLock;
 
@@ -153,10 +153,10 @@ fn reading(mut control: Control, fields: &'static [&'static str]) -> Control {
     control
 }
 
-/// The loudest of the four output peaks (frame 4 to 7) as a meter's deflection: 0 VU at a peak of 0.5
+/// The loudest of the four output peaks (frame 4 to 7) as a meter's deflection: 0 VU at the desk's level, a peak of 0.126
 fn deflection(frame: &[f32]) -> f32 {
     let peak = (4..8).map(|i| frame.get(i).copied().filter(|v| v.is_finite()).unwrap_or(0.0)).fold(0.0, f32::max);
-    (0.71 * peak / 0.5).clamp(0.0, 1.05)
+    (0.71 * peak / 0.126).clamp(0.0, 1.05)
 }
 
 fn draw_meter(c: &mut Canvas, cx: &SurfaceCx<'_>) {

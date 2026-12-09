@@ -2570,7 +2570,9 @@ impl Session {
             .collect();
         let (unused, templates) = self.slow_status();
         let project = Value::object([
-            ("name", Value::text(self.project.folder.name())),
+            // an unsaved project is just "untitled" to the interface: its folder's unique id is an internal detail
+            ("name", Value::text(if self.project.untitled { "untitled".to_owned() } else { self.project.folder.name() })),
+            ("untitled", Value::bool(self.project.untitled)),
             ("folder", Value::text(self.project.folder.root().display().to_string())),
             ("readOnly", Value::bool(self.project.read_only)),
             ("lockedBy", self.project.locked_by.as_ref().map_or(Value::NULL, |o| o.status())),

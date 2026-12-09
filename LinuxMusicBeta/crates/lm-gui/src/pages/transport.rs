@@ -1,20 +1,28 @@
-//! The transport bar (design 03): one big display with the position (its format chosen in one click), a smaller
-//! clock, the state in a word and by the display's border color (stopped, playing, recording, count-in), tempo
-//! editable in place (drag = one gesture, wheel = 1 BPM, double click back to 120), signature, metronome, count-in,
-//! pre-roll, loop and punch, the global transposition (P-37) and the xrun count, always shown (P-14). It is the
-//! workspace's, over both pages. Everything through the port: the song's fields as `EditOp`s on the root, the
-//! transport as actions.
+//! The transport as a piece of gear (design 03, redone 09/12 to match the desk): the remote of lit keys, ONE display
+//! window of dark glass with the position (its format chosen in one click), a smaller clock, the state, the tempo
+//! (drag = one gesture, wheel = 1 BPM, double click to type, right click for the menu), the signature and lit
+//! annunciators (punch, pre-roll, count-in, metronome, automation mode, transposition (P-37), the dropouts when
+//! there are some), then the CPU and output LED meters and the monitor key. It is the workspace's, over both pages.
+//! Everything through the port: the song's fields as `EditOp`s on the root, the transport as actions.
 
-use gpui::{Context, FontWeight, IntoElement, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px};
+use gpui::{AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::{EditOp, HostTime, Label, Position, ROOT, Value};
 
+use super::gear::{
+    Glyph, chip, glass_legend, glass_rule, led_meter, seg_text, tip_text, transport_key, window_frame, word_key,
+};
+use super::ssl::{pal, panel_bg};
 use crate::keymap;
 use crate::model;
-use crate::ui::{THEME, c, icon, tbutton, tr, trf};
+use crate::screens::piano_roll::kit::{MenuItem, popup, tip};
+use crate::ui::{tr, trf};
 use crate::view;
 use crate::workspace::Workspace;
+
+/// The transposition annunciator's lamp
+const TRANSPOSE_LED: u32 = 0x6cb4ff;
 
 /// The big display's formats (design 03, item 5)
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -142,21 +150,6 @@ pub fn toggle_master_mute(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     cx.notify();
 }
 
-/// A small level bar of the transport (CPU, OUT): red above 95 %
-fn level_bar(id: &'static str, label: &'static str, fraction: f32) -> impl IntoElement {
-    let f = fraction.clamp(0.0, 1.0);
-    div()
-        .id(id)
-        .debug_selector(move || id.to_string())
-        .flex()
-        .flex_col()
-        .gap(px(2.))
-        .child(div().text_size(px(9.)).text_color(c(THEME.text3)).child(tr(label)))
-        .child(div().w(px(44.)).h(px(5.)).rounded(px(2.)).bg(c(THEME.lcd_bg)).child(
-            div().h_full().w(gpui::relative(f)).rounded(px(2.)).bg(c(if f > 0.95 { THEME.red } else { THEME.green })),
-        ))
-}
-
 /// The tempo, as a number written by the user or a step: one undo step
 pub fn set_bpm(ws: &mut Workspace, bpm: f64, cx: &mut Context<Workspace>) {
     let bpm = (bpm.clamp(20.0, 400.0) * 100.0).round() / 100.0;
@@ -219,6 +212,30 @@ pub fn end_tempo(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     }
 }
 
+/// The state's word in the display and the color of its glass: stopped, paused, playing, recording, count-in
+fn state_of(
+    position: Position,
+    tele_pre_roll: bool,
+    tele_counting_in: bool,
+    paused: bool,
+) -> (&'static str, u32, Option<u32>) {
+    if tele_pre_roll {
+        ("Pre-roll", pal::LED_AMBER, Some(pal::LED_AMBER))
+    } else if tele_counting_in {
+        ("Count-in", pal::LED_AMBER, Some(pal::LED_AMBER))
+    } else if position.recording {
+        ("Recording", pal::LED_RED, Some(pal::LED_RED))
+    } else if position.playing {
+        ("Playing", pal::LED_GREEN, Some(pal::LED_GREEN))
+    } else if paused {
+        ("Paused", pal::LED_GREEN, None)
+    } else {
+        ("Stopped", pal::LED_GREEN, None)
+    }
+}
+
+/// The transport as a piece of gear (09/12): the remote with its lit keys, one display window with the position, the
+/// time, the tempo, the signature and the lit annunciators, the two LED meters and the monitor key
 pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> impl IntoElement {
     let port = ws.core.read(cx).port();
     let root = port.root();
@@ -234,204 +251,269 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
         DisplayFormat::Samples => format!("{:>10}", samples.max(0.0) as i64),
         DisplayFormat::Timecode => view::format_timecode(samples, rate),
     };
+    let format_name = |f: DisplayFormat| match f {
+        DisplayFormat::Bars => tr("Bars"),
+        DisplayFormat::Time => tr("Time"),
+        DisplayFormat::Samples => tr("Samples"),
+        DisplayFormat::Timecode => tr("Timecode"),
+    };
     // Stopped where it was left (the stop behaviour "stay"): paused
     let paused = !position.playing
         && !position.recording
         && samples > 0.0
         && port.preferences().get("interface").and_then(|i| i.get("stopBehavior")).and_then(Value::as_text)
             == Some("stay");
-    let (word, word_color, border) = if tele.pre_roll {
-        (tr("Pre-roll").to_string(), THEME.yellow, THEME.yellow)
-    } else if tele.counting_in {
-        (tr("Count-in").to_string(), THEME.yellow, THEME.yellow)
-    } else if position.recording {
-        (tr("Recording").to_string(), THEME.red, THEME.red)
-    } else if position.playing {
-        (tr("Playing").to_string(), THEME.green, THEME.green)
-    } else if paused {
-        (tr("Paused").to_string(), THEME.text2, THEME.line)
-    } else {
-        (tr("Stopped").to_string(), THEME.text3, THEME.line)
-    };
+    let (word, digits, edge) = state_of(position, tele.pre_roll, tele.counting_in, paused);
     let bpm = first_bpm(root);
     let sig = map.time_signature_at(tick);
     let other = if ws.display_format == DisplayFormat::Bars { DisplayFormat::Time } else { DisplayFormat::Bars };
     let master = model::channels(root).into_iter().find(|c| c.kind == model::ChannelKind::Master);
     let master_muted = master.as_ref().is_some_and(|m| m.mute);
     let out_level = master.as_ref().map_or(0.0, |m| ws.core.read(cx).meter(m.id));
-    let load = tele.load;
     let (sig_n, sig_d) = (sig.numerator() as i64, sig.denominator() as i64);
     let sig_open = ws.sig_editor;
     let (loop_on, punch_on, metro, count_in, pre_roll, transpose) =
         (song.loop_on, song.punch_on, song.metronome, song.count_in, song.pre_roll, song.transpose);
-    div()
-        .h(px(view::TRANSPORT_H))
+    let auto =
+        model::at(root, &["transport", "automationMode"]).and_then(Value::as_text).unwrap_or("lanes").to_string();
+    let (auto_word, auto_help, auto_led) = match auto.as_str() {
+        "off" => ("Off", "Auto: Off", pal::LED_AMBER),
+        "read" => ("Read", "Auto: Read", pal::LED_GREEN),
+        "touch" => ("Touch", "Auto: Touch", pal::LED_AMBER),
+        "latch" => ("Latch", "Auto: Latch", pal::LED_AMBER),
+        "write" => ("Write", "Auto: Write", pal::LED_RED),
+        _ => ("Lanes", "Auto: Lanes", pal::LED_GREEN),
+    };
+    let rearm = !tele.hand_won.is_empty();
+    let me = cx.entity().downgrade();
+    let amber = pal::LED_AMBER;
+    let run = |id: &'static str, param: Value| {
+        cx.listener(move |ws, _: &gpui::ClickEvent, _, cx| {
+            let param = param.clone();
+            ws.core.update(cx, |core, _| {
+                core.report(|pt| pt.run_action(id.into(), param));
+            });
+            cx.notify();
+        })
+    };
+
+    // the remote
+    let remote = div()
         .flex()
         .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .px(px(12.))
-        .bg(c(THEME.bg2))
-        .border_b_1()
-        .border_color(c(THEME.line))
-        .child(tbutton("rew", "", false, 0).child(icon("back_to_start")).on_click(cx.listener(|ws, _, _, cx| {
-            ws.core.update(cx, |core, _| {
-                core.report(|pt| pt.run_action("transport.locate".into(), Value::int(0)));
-            });
-            cx.notify();
-        })))
-        .child(tbutton("stop", "", false, 0).child(icon("stop")).on_click(cx.listener(|ws, _, _, cx| {
-            ws.core.update(cx, |core, _| {
-                core.report(|pt| pt.run_action("transport.stop".into(), Value::NULL));
-            });
-            cx.notify();
-        })))
-        .child(tbutton("play", "", position.playing && !position.recording, THEME.green).child(icon("play")).on_click(
-            cx.listener(|ws, _, _, cx| {
-                ws.core.update(cx, |core, _| {
-                    core.report(|pt| pt.run_action("transport.play".into(), Value::NULL));
-                });
-                cx.notify();
-            }),
-        ))
+        .gap(px(3.))
         .child(
-            tbutton("rec", "", position.recording, THEME.red)
-                .child(icon("record"))
+            transport_key("rew", Glyph::Rewind, None)
+                .debug_selector(|| "rew".into())
+                .tooltip(tip("Rewind"))
+                .on_click(run("transport.locate", Value::int(0))),
+        )
+        .child(
+            transport_key("stop", Glyph::Stop, None)
+                .debug_selector(|| "stop".into())
+                .tooltip(tip("Stop"))
+                .on_click(run("transport.stop", Value::NULL)),
+        )
+        .child(
+            transport_key("play", Glyph::Play, (position.playing && !position.recording).then_some(pal::GREEN))
+                .debug_selector(|| "play".into())
+                .tooltip(tip("Play"))
+                .on_click(run("transport.play", Value::NULL)),
+        )
+        .child(
+            transport_key("rec", Glyph::Record, position.recording.then_some(pal::RED))
+                .debug_selector(|| "rec".into())
+                .tooltip(tip("Record"))
                 .on_click(cx.listener(|ws, _, _, cx| record(ws, cx))),
         )
         .child(
-            tbutton("loop", "", loop_on, THEME.green)
-                .child(icon(if loop_on { "loop_points_on" } else { "loop_points_off" }))
+            transport_key("loop", Glyph::Loop, loop_on.then_some(pal::ORANGE))
+                .debug_selector(|| "loop".into())
+                .tooltip(tip("Loop"))
                 .on_click(cx.listener(|ws, _, _, cx| toggle_loop(ws, cx))),
-        )
-        .child(tbutton("punch", tr("Punch"), punch_on, THEME.red).on_click(
-            cx.listener(move |ws, _, _, cx| set_song(ws, &["transport", "punch", "on"], Value::bool(!punch_on), cx)),
-        ))
+        );
+
+    // the position, big: a click changes its format
+    let position_col = div()
+        .id("lcd")
+        .debug_selector(|| "lcd".into())
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(1.))
+        .cursor_pointer()
+        .tooltip(tip("Position: click to change the format"))
+        .child(seg_text(&format(ws.display_format), 22.0, digits))
         .child(
             div()
-                .id("lcd")
-                .debug_selector(|| "lcd".into())
-                .ml(px(6.))
-                .px(px(10.))
-                .py(px(2.))
-                .min_w(px(170.))
-                .rounded(px(6.))
-                .bg(c(THEME.lcd_bg))
-                .border_1()
-                .border_color(c(border))
-                .font_family("Menlo")
-                .text_size(px(26.))
-                .text_color(c(THEME.green))
-                .cursor_pointer()
-                .child(format(ws.display_format))
-                .on_click(cx.listener(|ws, _, _, cx| {
-                    ws.display_format = ws.display_format.next();
-                    cx.notify();
-                })),
+                .flex()
+                .justify_between()
+                .child(glass_legend(format_name(ws.display_format).to_uppercase(), digits))
+                .child(glass_legend(tr(word).to_uppercase(), digits)),
         )
-        .child(
-            div()
-                .px(px(8.))
-                .py(px(4.))
-                .rounded(px(5.))
-                .bg(c(THEME.lcd_bg))
-                .font_family("Menlo")
-                .text_size(px(14.))
-                .text_color(c(THEME.text2))
-                .child(format(other)),
-        )
-        .child(div().w(px(110.)).text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(c(word_color)).child(word))
-        .child(match &ws.tempo_input {
-            Some((input, _)) => div()
-                .w(px(84.))
-                .debug_selector(|| "tempo-input".into())
-                .child(crate::ui::text_entry(Input::new(input)))
-                .into_any_element(),
-            None => tbutton("tempo", format!("♩ {bpm:.2}"), ws.tempo_drag.is_some(), THEME.blue)
-                .debug_selector(|| "tempo".into())
-                .cursor_ns_resize()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(|ws, ev: &MouseDownEvent, window, cx| begin_tempo(ws, ev, window, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(|ws, _: &MouseDownEvent, _, cx| {
-                        ws.tempo_menu = !ws.tempo_menu;
-                        cx.notify();
-                    }),
-                )
-                .on_scroll(cx.listener(|ws, ev: &ScrollEvent, _, cx| {
-                    let d = ev.delta.pixel_delta(px(16.0)).y.as_f32();
-                    let step = if ev.modifiers.shift { 10.0 } else { 1.0 };
-                    let bpm = first_bpm(ws.core.read(cx).port().root()) + d.signum() as f64 * step;
-                    set_bpm(ws, bpm, cx);
-                }))
-                .into_any_element(),
-        })
-        .when(ws.tempo_menu, |d| {
-            d.child(tbutton("tempo-type", tr("Type the tempo"), false, 0).on_click(cx.listener(|ws, _, window, cx| {
-                ws.tempo_menu = false;
-                type_tempo(ws, window, cx);
-            })))
-            .child(tbutton("tempo-120", "120", false, 0).on_click(cx.listener(|ws, _, _, cx| {
-                ws.tempo_menu = false;
-                set_bpm(ws, 120.0, cx);
-            })))
-            .child(tbutton("tempo-tap", tr("Tap"), false, 0).on_click(cx.listener(|ws, _, _, cx| {
-                ws.tempo_menu = false;
-                tap_tempo(ws, cx);
-            })))
-        })
-        .child(
-            tbutton("sig", format!("{sig_n}/{sig_d}"), sig_open, THEME.blue).debug_selector(|| "sig".into()).on_click(
-                cx.listener(|ws, _, _, cx| {
-                    ws.sig_editor = !ws.sig_editor;
+        .on_click(cx.listener(|ws, _, _, cx| {
+            ws.display_format = ws.display_format.next();
+            cx.notify();
+        }));
+    let time_col = div()
+        .flex()
+        .flex_col()
+        .flex_none()
+        .gap(px(2.))
+        .child(seg_text(&format(other), 13.0, digits))
+        .child(glass_legend(format_name(other).to_uppercase(), digits));
+
+    // the tempo: drag it, wheel, double click to type, right click for the menu
+    let tempo_value = match &ws.tempo_input {
+        Some((input, _)) => div()
+            .w(px(84.))
+            .debug_selector(|| "tempo-input".into())
+            .child(crate::ui::text_entry(Input::new(input)))
+            .into_any_element(),
+        None => div()
+            .id("tempo")
+            .debug_selector(|| "tempo".into())
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(2.))
+            .cursor_ns_resize()
+            .tooltip(tip("Tempo: drag or wheel; double click to type; right click for more"))
+            .child(seg_text(&format!("{bpm:.2}"), 16.0, if ws.tempo_drag.is_some() { 0xffffff } else { amber }))
+            .child(glass_legend(tr("Tempo").to_uppercase(), amber))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|ws, ev: &MouseDownEvent, window, cx| begin_tempo(ws, ev, window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|ws, ev: &MouseDownEvent, _, cx| {
+                    ws.tempo_menu = if ws.tempo_menu.is_some() { None } else { Some(ev.position) };
                     cx.notify();
                 }),
-            ),
-        )
-        .when(sig_open, |d| {
-            d.child(
-                tbutton("sig-n-", "-", false, 0)
-                    .on_click(cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n - 1, sig_d, cx))),
+            )
+            .on_scroll(cx.listener(|ws, ev: &ScrollEvent, _, cx| {
+                let d = ev.delta.pixel_delta(px(16.0)).y.as_f32();
+                let step = if ev.modifiers.shift { 10.0 } else { 1.0 };
+                let bpm = first_bpm(ws.core.read(cx).port().root()) + d.signum() as f64 * step;
+                set_bpm(ws, bpm, cx);
+            }))
+            .into_any_element(),
+    };
+    let tap = word_key("tap", tr("Tap").to_uppercase(), ws.tap.count() > 0, amber, 28.0, 16.0)
+        .debug_selector(|| "tap".into())
+        .tooltip(tip("Tap Tempo"))
+        .on_click(cx.listener(|ws, _, _, cx| tap_tempo(ws, cx)));
+
+    // the signature: its value, or in its place the steppers of the numerator and the denominator
+    let step_key = |id: &'static str, label: &'static str| {
+        word_key(id, label, false, amber, 13.0, 11.0).debug_selector(move || id.to_string())
+    };
+    let signature = if sig_open {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(
+                                step_key("sig-n-", "-")
+                                    .on_click(cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n - 1, sig_d, cx))),
+                            )
+                            .child(div().w(px(16.)).child(seg_text(&sig_n.to_string(), 10.0, amber)))
+                            .child(
+                                step_key("sig-n+", "+")
+                                    .on_click(cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n + 1, sig_d, cx))),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(2.))
+                            .child(step_key("sig-d-", "-").on_click(cx.listener(move |ws, _, _, cx| {
+                                set_signature(ws, sig_n, step_denominator(sig_d, false), cx)
+                            })))
+                            .child(div().w(px(16.)).child(seg_text(&sig_d.to_string(), 10.0, amber)))
+                            .child(step_key("sig-d+", "+").on_click(cx.listener(move |ws, _, _, cx| {
+                                set_signature(ws, sig_n, step_denominator(sig_d, true), cx)
+                            }))),
+                    ),
             )
             .child(
-                tbutton("sig-n+", "+", false, 0)
-                    .on_click(cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n + 1, sig_d, cx))),
+                word_key("sig", "OK", true, amber, 20.0, 16.0)
+                    .debug_selector(|| "sig".into())
+                    .on_click(cx.listener(|ws, _, _, cx| {
+                        ws.sig_editor = false;
+                        cx.notify();
+                    })),
             )
-            .child(div().text_size(px(12.)).text_color(c(THEME.text3)).child("/"))
-            .child(tbutton("sig-d-", "-", false, 0).on_click(
-                cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n, step_denominator(sig_d, false), cx)),
-            ))
-            .child(
-                tbutton("sig-d+", "+", false, 0).on_click(
-                    cx.listener(move |ws, _, _, cx| set_signature(ws, sig_n, step_denominator(sig_d, true), cx)),
-                ),
-            )
-        })
-        .child(
-            tbutton("tap", tr("Tap"), ws.tap.count() > 0, THEME.blue)
-                .debug_selector(|| "tap".into())
-                .on_click(cx.listener(|ws, _, _, cx| tap_tempo(ws, cx))),
-        )
+            .into_any_element()
+    } else {
+        div()
+            .id("sig")
+            .debug_selector(|| "sig".into())
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(2.))
+            .cursor_pointer()
+            .tooltip(tip("Time signature"))
+            .child(seg_text(&format!("{sig_n}/{sig_d}"), 16.0, amber))
+            .child(glass_legend(tr("Sig").to_uppercase(), amber))
+            .on_click(cx.listener(|ws, _, _, cx| {
+                ws.sig_editor = true;
+                cx.notify();
+            }))
+            .into_any_element()
+    };
+
+    // the annunciators: each lit while its state is on, each one a click away from changing
+    let mut chips: Vec<AnyElement> = vec![
+        chip("punch", tr("Punch").to_uppercase(), None, punch_on, pal::LED_RED)
+            .debug_selector(|| "punch".into())
+            .tooltip(tip("Punch"))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                set_song(ws, &["transport", "punch", "on"], Value::bool(!punch_on), cx)
+            }))
+            .into_any_element(),
+        chip("preroll", tr("Pre-roll").to_uppercase(), Some(pre_roll.to_string()), pre_roll > 0, amber)
+            .debug_selector(|| "preroll".into())
+            .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll])))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                set_song(ws, &["transport", "preRoll", "bars"], Value::int((pre_roll + 1) % 3), cx)
+            }))
+            .into_any_element(),
+        chip("countin", tr("Count-in").to_uppercase(), Some(count_in.to_string()), count_in > 0, amber)
+            .debug_selector(|| "countin".into())
+            .tooltip(tip_text(trf("Count-in {0}", &[&count_in])))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                set_song(ws, &["transport", "metronome", "countIn"], Value::int((count_in + 1) % 3), cx)
+            }))
+            .into_any_element(),
+        chip("metro", tr("Metro").to_uppercase(), None, metro, pal::LED_GREEN)
+            .debug_selector(|| "metro".into())
+            .tooltip(tip("Metronome"))
+            .on_click(cx.listener(move |ws, _, _, cx| {
+                set_song(ws, &["transport", "metronome", "on"], Value::bool(!metro), cx)
+            }))
+            .into_any_element(),
         // the global automation button (I-21.5): "Lanes" lets each lane use its own mode
-        .child({
-            let now = model::at(root, &["transport", "automationMode"])
-                .and_then(Value::as_text)
-                .unwrap_or("lanes")
-                .to_string();
-            let (label, color) = match now.as_str() {
-                "off" => ("Auto: Off", THEME.text3),
-                "read" => ("Auto: Read", THEME.green),
-                "touch" => ("Auto: Touch", THEME.yellow),
-                "latch" => ("Auto: Latch", THEME.orange),
-                "write" => ("Auto: Write", THEME.red),
-                _ => ("Auto: Lanes", THEME.blue),
-            };
-            tbutton("automation", tr(label), now != "lanes", color)
-                .debug_selector(|| "automation-mode".into())
-                .on_click(cx.listener(move |ws, _, _, cx| {
+        chip("automation", tr("Auto").to_uppercase(), Some(tr(auto_word).to_uppercase()), auto != "lanes", auto_led)
+            .debug_selector(|| "automation-mode".into())
+            .tooltip(tip(auto_help))
+            .on_click(cx.listener({
+                let now = auto.clone();
+                move |ws, _, _, cx| {
                     let next = match now.as_str() {
                         "lanes" => "off",
                         "off" => "read",
@@ -441,69 +523,137 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
                         _ => "lanes",
                     };
                     set_song(ws, &["transport", "automationMode"], Value::text(next), cx)
-                }))
-        })
-        // the hand won somewhere: re-arm every lane back to its curve
-        .when(!tele.hand_won.is_empty(), |d| {
-            d.child(tbutton("rearm", tr("Re-arm"), true, THEME.yellow).debug_selector(|| "rearm-all".into()).on_click(
-                cx.listener(|ws, _, _, cx| {
+                }
+            }))
+            .into_any_element(),
+        // the global transposition (P-37): click up, Alt+click down, double click back to 0
+        chip("transpose", tr("Transp").to_uppercase(), Some(format!("{transpose:+}")), transpose != 0, TRANSPOSE_LED)
+            .debug_selector(|| "transpose".into())
+            .tooltip(tip_text(trf("Transpose {0}", &[&format!("{transpose:+}")])))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
+                    let reset = keymap::fires(
+                        "Transport",
+                        "transport.transpose_reset",
+                        ev.button,
+                        ev.click_count,
+                        &ev.modifiers,
+                    );
+                    let v = if reset {
+                        0
+                    } else if keymap::holds("Transport", "transport.transpose_down", &ev.modifiers) {
+                        transpose - 1
+                    } else {
+                        transpose + 1
+                    };
+                    set_song(ws, &["transport", "transpose"], Value::int(v.clamp(-12, 12)), cx);
+                }),
+            )
+            .into_any_element(),
+    ];
+    // the hand won somewhere: re-arm every lane back to its curve
+    if rearm {
+        chips.push(
+            chip("rearm", tr("Re-arm").to_uppercase(), None, true, amber)
+                .debug_selector(|| "rearm-all".into())
+                .on_click(cx.listener(|ws, _, _, cx| {
                     ws.core.update(cx, |core, _| {
                         core.report(|pt| pt.run_action("automation.rearm".into(), Value::empty_object()));
                     });
                     cx.notify();
-                }),
-            ))
-        })
-        .child(tbutton("metro", "", metro, THEME.green).child(icon("metronome")).on_click(
-            cx.listener(move |ws, _, _, cx| set_song(ws, &["transport", "metronome", "on"], Value::bool(!metro), cx)),
-        ))
-        .child(tbutton("countin", trf("Count-in {0}", &[&count_in]), count_in > 0, THEME.yellow).on_click(cx.listener(
-            move |ws, _, _, cx| {
-                set_song(ws, &["transport", "metronome", "countIn"], Value::int((count_in + 1) % 3), cx)
-            },
-        )))
-        .child(tbutton("preroll", trf("Pre-roll {0}", &[&pre_roll]), pre_roll > 0, THEME.yellow).on_click(cx.listener(
-            move |ws, _, _, cx| set_song(ws, &["transport", "preRoll", "bars"], Value::int((pre_roll + 1) % 3), cx),
-        )))
-        // the global transposition (P-37): click up, Alt+click down, double click back to 0
+                }))
+                .into_any_element(),
+        );
+    }
+    // the dropouts show only when there were some
+    if tele.xruns > 0 {
+        chips.push(
+            chip("xruns", "XRUNS", Some(tele.xruns.to_string()), true, pal::LED_RED)
+                .debug_selector(|| "xruns".into())
+                .tooltip(tip_text(trf("xruns {0}", &[&tele.xruns])))
+                .into_any_element(),
+        );
+    }
+    let columns = if chips.len() > 6 { 4 } else { 3 };
+    let annunciators = div().flex().flex_row().flex_wrap().w(px(70. * columns as f32)).gap_y(px(2.)).children(chips);
+
+    let display = window_frame(
+        edge,
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(10.))
+            .child(position_col)
+            .child(time_col)
+            .child(glass_rule())
+            .child(div().flex().items_center().gap(px(6.)).child(tempo_value).child(tap))
+            .child(glass_rule())
+            .child(signature)
+            .child(glass_rule())
+            .child(annunciators),
+    );
+
+    let meters = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(8.))
+        .child(led_meter("cpu", tr("CPU"), "CPU load", tele.load))
+        .child(led_meter("out", tr("OUT"), "Output level", out_level))
         .child(
-            tbutton("transpose", trf("Transpose {0}", &[&format!("{transpose:+}")]), transpose != 0, THEME.purple)
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |ws, ev: &MouseDownEvent, _, cx| {
-                        let v = if keymap::fires(
-                            "Transport",
-                            "transport.transpose_reset",
-                            ev.button,
-                            ev.click_count,
-                            &ev.modifiers,
-                        ) {
-                            0
-                        } else if keymap::holds("Transport", "transport.transpose_down", &ev.modifiers) {
-                            transpose - 1
-                        } else {
-                            transpose + 1
-                        };
-                        set_song(ws, &["transport", "transpose"], Value::int(v.clamp(-12, 12)), cx);
-                    }),
-                ),
-        )
-        .child(
-            div()
-                .px(px(6.))
-                .text_size(px(11.))
-                .text_color(c(if tele.xruns > 0 { THEME.red } else { THEME.text3 }))
-                .child(trf("xruns {0}", &[&tele.xruns])),
-        )
-        .child(div().flex_1())
-        .child(level_bar("cpu", "CPU", load))
-        .child(level_bar("out", "OUT", out_level))
-        .child(
-            tbutton("master-mute", "", master_muted, THEME.red)
-                .child(icon(if master_muted { "speaker_slash" } else { "speaker" }))
+            transport_key(
+                "master-mute",
+                if master_muted { Glyph::SpeakerOff } else { Glyph::Speaker },
+                master_muted.then_some(pal::RED),
+            )
                 .debug_selector(|| "master-mute".into())
+                .tooltip(tip("Mute the master"))
                 .on_click(cx.listener(|ws, _, _, cx| toggle_master_mute(ws, cx))),
-        )
+        );
+
+    div()
+        .h(px(view::TRANSPORT_H))
+        .flex()
+        .flex_row()
+        .items_center()
+        .px(px(12.))
+        .bg(panel_bg())
+        .child(remote)
+        .child(div().flex_1())
+        .child(display)
+        .child(div().flex_1())
+        .child(meters)
+        .children(ws.tempo_menu.map(|at| {
+            let (e1, e2) = (me.clone(), me);
+            popup(
+                "tempo-menu",
+                at,
+                vec![
+                    MenuItem::new(tr("Type the tempo"), false),
+                    MenuItem::new("120", false),
+                    MenuItem::new(tr("Tap Tempo"), false),
+                ],
+                move |i, window, cx| {
+                    let _ = e1.update(cx, |ws, cx| {
+                        ws.tempo_menu = None;
+                        match i {
+                            0 => type_tempo(ws, window, cx),
+                            1 => set_bpm(ws, 120.0, cx),
+                            _ => tap_tempo(ws, cx),
+                        }
+                        cx.notify();
+                    });
+                },
+                move |_, cx| {
+                    let _ = e2.update(cx, |ws, cx| {
+                        ws.tempo_menu = None;
+                        cx.notify();
+                    });
+                },
+            )
+        }))
 }
 
 #[cfg(test)]

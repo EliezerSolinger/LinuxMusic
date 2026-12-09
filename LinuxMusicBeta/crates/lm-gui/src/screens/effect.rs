@@ -17,10 +17,9 @@ use gpui::{
 use lm_port::{BrowsePage, EditOp, Feed, Loading, NodeId, Pending, PluginInfo, Ref, Target, Topic, Value};
 
 use super::ScreenCx;
-use super::browser::{ActiveChannel, Dragged};
 use super::instrument::{
     EditorState, MenuItem, ParamHost, Popup, PresetEntry, apply_ops, cancel_target, controls_of, drag_end, drag_move,
-    grouped, plugin_chip, plugin_name, popup_layer, run_action, schema_of, tr_first,
+    grouped, plugin_chip, plugin_name, popup_layer, run_action, schema_of,
 };
 use crate::core::Core;
 use crate::model::{self, ChannelView, PluginView};
@@ -128,9 +127,7 @@ pub(crate) fn rack_row(ear_w: f32, content: impl IntoElement) -> gpui::Div {
 #[derive(Clone, Debug)]
 pub enum EfPopup {
     Channels,
-    Add,
     Menu(NodeId),
-    Replace(NodeId),
     Presets(NodeId),
     Point(NodeId),
     Sidechain(NodeId),
@@ -246,9 +243,6 @@ impl EffectWindow {
             self.feed = ch.map(|c| self.scx.core.update(cx, |core, _| core.port_mut().feed(Topic::Node(c))));
         }
         self.channel = ch;
-        if let Some(c) = ch {
-            cx.set_global(ActiveChannel(c));
-        }
         cx.notify();
     }
 
@@ -264,23 +258,6 @@ impl EffectWindow {
         }
         let at = self.channel.and_then(|c| ids.iter().position(|x| *x == c)).unwrap_or(0) as i32;
         self.set_channel(Some(ids[(at + d).rem_euclid(ids.len() as i32) as usize]), cx);
-    }
-
-    fn new_node(plugin: &str) -> Value {
-        Value::object([("plugin", Value::text(plugin)), ("state", Value::empty_object())])
-    }
-
-    fn add(&mut self, plugin: &str, index: Option<usize>, cx: &mut Context<Self>) {
-        let Some(ch) = self.channel_view(cx) else { return };
-        let op = EditOp::Insert {
-            temp: 1,
-            parent: Ref::Id(ch.id),
-            list: "inserts".into(),
-            index: index.unwrap_or(ch.inserts.len()).min(ch.inserts.len()),
-            node: Self::new_node(plugin),
-        };
-        let core = self.scx.core.clone();
-        apply_ops(&core, "Add an effect", vec![op], cx);
     }
 
     fn move_to(&mut self, id: NodeId, index: usize, cx: &mut Context<Self>) {
@@ -354,12 +331,6 @@ impl EffectWindow {
                     cx.notify();
                 }),
             )
-            .on_drop(cx.listener(move |w, d: &Dragged, _, cx| {
-                if let Dragged::Plugin(p) = d {
-                    let p = p.clone();
-                    w.add(&p, Some(index), cx);
-                }
-            }))
             // the LED: on or bypassed (red when the plugin did not build)
             .child(
                 div()
@@ -790,21 +761,6 @@ impl ParamHost<EfPopup> for EffectWindow {
         let Some(ch) = self.channel.and_then(|id| chs.iter().find(|c| c.id == id)) else { return Vec::new() };
         let chid = ch.id;
         let plugins = port.plugins();
-        let effects = |make: &dyn Fn(Arc<str>) -> MenuItem<Self>| {
-            let mut list: Vec<&PluginInfo> =
-                plugins.iter().filter(|p| !p.instrument && &*p.category != "note").collect();
-            list.sort_by_key(|p| (p.third_party, p.category.clone(), p.id.clone()));
-            let mut items = Vec::new();
-            let mut last: Option<Arc<str>> = None;
-            for p in list {
-                if last.as_ref() != Some(&p.category) {
-                    items.push(MenuItem::heading(tr_first(&[&format!("category.{}", p.category)], &p.category)));
-                    last = Some(p.category.clone());
-                }
-                items.push(make(p.id.clone()));
-            }
-            items
-        };
         match p {
             EfPopup::Channels => chs
                 .iter()
@@ -814,29 +770,6 @@ impl ParamHost<EfPopup> for EffectWindow {
                         .checked(id == chid)
                 })
                 .collect(),
-            EfPopup::Add => effects(&|id| {
-                let name = plugin_name(&plugins, &id);
-                MenuItem::new(name, move |w: &mut Self, _, cx| w.add(&id, None, cx))
-            }),
-            EfPopup::Replace(ins) => {
-                let ins = *ins;
-                let Some(at) = ch.inserts.iter().position(|x| x.id == ins) else { return Vec::new() };
-                effects(&|id| {
-                    let name = plugin_name(&plugins, &id);
-                    MenuItem::new(name, move |w: &mut Self, _, cx| {
-                        // in the same place, one undo step
-                        let op = EditOp::Insert {
-                            temp: 1,
-                            parent: Ref::Id(chid),
-                            list: "inserts".into(),
-                            index: at,
-                            node: Self::new_node(&id),
-                        };
-                        let core = w.scx.core.clone();
-                        apply_ops(&core, "Replace an effect", vec![EditOp::Remove { id: Ref::Id(ins) }, op], cx);
-                    })
-                })
-            }
             EfPopup::Menu(ins) => {
                 let ins = *ins;
                 let Some(at) = ch.inserts.iter().position(|x| x.id == ins) else { return Vec::new() };
@@ -862,7 +795,8 @@ impl ParamHost<EfPopup> for EffectWindow {
                     MenuItem::new(tr("Move down"), move |w: &mut Self, _, cx| w.move_to(ins, at + 1, cx))
                         .enabled(at + 1 < len),
                     MenuItem::new(tr("Replace with…"), move |w: &mut Self, _, cx| {
-                        w.reopen(EfPopup::Replace(ins), cx)
+                        // the "Add effect" window, aimed at this insert: the new one takes its place
+                        super::effect_picker::open(w.scx.core.clone(), chid, Some(ins), cx)
                     }),
                     MenuItem::new(tr("Load preset…"), move |w: &mut Self, _, cx| {
                         w.refresh_presets(&plugin, cx);
@@ -1187,18 +1121,10 @@ impl Render for EffectWindow {
                         .h(px(24.))
                         .w_full()
                         .debug_selector(|| "ef-add".into())
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|w, ev: &MouseDownEvent, _, cx| {
-                                w.editor.popup = Some((Popup::Own(EfPopup::Add), ev.position));
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        )
-                        .on_drop(cx.listener(|w, d: &Dragged, _, cx| {
-                            if let Dragged::Plugin(p) = d {
-                                let p = p.clone();
-                                w.add(&p, None, cx);
+                        .on_click(cx.listener(|w, _, _, cx| {
+                            // the "Add effect" window, for the channel this rack shows
+                            if let Some(channel) = w.channel {
+                                super::effect_picker::open(w.scx.core.clone(), channel, None, cx);
                             }
                         })),
                 ),

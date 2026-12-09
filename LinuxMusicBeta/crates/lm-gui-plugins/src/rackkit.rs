@@ -1059,15 +1059,36 @@ pub fn held(cx: &SurfaceCx<'_>, i: usize, fall: f32) -> f32 {
 pub type ParamOf<'a> = &'a dyn Fn(&str) -> (f64, f64, f64);
 
 /// Draws a whole face as it looks with the parameters at `params` and the live frame `frame`, at `scale` device
-/// pixels per pixel, without a window: the surfaces and the knobs of view 0 (the other kinds of control are left
-/// out). The faces' tests save it as a PNG to be looked at
+/// pixels per pixel, without a window: its surfaces, knobs and the other controls in their state at `params` (the
+/// graphs, lists and text fields are left out). The faces' tests save it as a PNG to be looked at
 pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32) -> Canvas {
     let mut out = Canvas::new(spec.size.0, spec.size.1, scale);
     out.fill_rect(0.0, 0.0, spec.size.0, spec.size.1, Rgba::hex(spec.fill));
+    paint_controls(&mut out, spec, params, frame);
+    out
+}
+
+/// The controls of view 0 over what is already on `out` (the fill, the artwork), each in the state `params` gives it:
+/// a switch is on when its parameter is 1 or more, a choice is at its first position, a control that exists only for
+/// one choice is left out
+pub(crate) fn paint_controls(out: &mut Canvas, spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32]) {
+    use crate::spec::Bind;
+    let scale = out.scale;
     let value = |k: &str| params(k).0;
     let range = |k: &str| (params(k).1, params(k).2);
     let field = |_: &str| Value::default();
-    for control in spec.controls.iter().filter(|c| c.in_view(0)) {
+    let on = |b: Bind| match b {
+        Bind::Switch { param } => value(param) >= 0.5,
+        Bind::Step { param, value: v } => (value(param) - v).abs() < 0.5,
+        _ => false,
+    };
+    for control in spec.controls.iter().filter(|c| c.in_view(0) && c.only.is_none()) {
+        if let Some((param, wanted)) = control.when
+            && (value(param) >= 0.5) != wanted
+        {
+            continue;
+        }
+        let (w, h) = control.size();
         match &control.kind {
             Kind::Surface(s) => {
                 let mut c = Canvas::new(s.w, s.h, scale);
@@ -1107,10 +1128,49 @@ pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32)
                 crate::widgets::draw_knob(&mut c, &k.style, angle, -135, true);
                 out.composite(&c, control.x, control.y);
             }
+            Kind::Button(b) => {
+                let asset = if on(b.bind) { b.active } else { b.inactive };
+                let mut c = Canvas::new(w, h, scale);
+                match crate::widgets::wave_icon_of(asset.path) {
+                    Some((name, lit)) => crate::widgets::draw_wave_icon(&mut c, name, lit, w, h),
+                    None => c.pixmap(crate::assets::image(asset), 0.0, 0.0, false),
+                }
+                out.composite(&c, control.x, control.y);
+            }
+            Kind::Toggle(t) => {
+                let mut c = Canvas::new(w, h, scale);
+                (t.draw)(&mut c, on(t.bind));
+                out.composite(&c, control.x, control.y);
+            }
+            Kind::Led(l) => {
+                let mut c = Canvas::new(w, h, scale);
+                crate::widgets::draw_led(&mut c, l.color, on(l.bind));
+                out.composite(&c, control.x, control.y);
+            }
+            Kind::Lcd(l) => {
+                let mut c = Canvas::new(w, h, scale);
+                let v = value(l.param);
+                if l.frac > 0 {
+                    let texts = crate::widgets::lcd_float_texts(v, l.frac);
+                    crate::widgets::draw_lcd_float(&mut c, l.sheet, l.digits, l.frac, &texts, true);
+                } else {
+                    let text = crate::widgets::lcd_text(v, l.digits, l.leading_zero);
+                    crate::widgets::draw_lcd(&mut c, l.sheet, l.digits, &text, true);
+                }
+                out.composite(&c, control.x, control.y);
+            }
+            Kind::Combo(cb) => {
+                let mut c = Canvas::new(w, h, scale);
+                if cb.gx {
+                    crate::gxwidgets::draw_selector(&mut c, cb.w);
+                } else {
+                    crate::widgets::draw_combo(&mut c, cb.w, None, false);
+                }
+                out.composite(&c, control.x, control.y);
+            }
             _ => {}
         }
     }
-    out
 }
 
 // ---- the checks ------------------------------------------------------------------------------------------------

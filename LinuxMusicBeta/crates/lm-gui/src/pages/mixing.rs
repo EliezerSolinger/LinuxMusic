@@ -1037,9 +1037,9 @@ impl MixingPage {
         }
     }
 
-    /// "Add effect": the browser's effects, to add to this channel (EffectRackView::addEffect)
-    fn add_effect(&mut self, channel: NodeId, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.workspace.update(cx, |ws, cx| ws.open(Screen::Browser, Some(channel), window, cx));
+    /// "Add effect": the window of the effects, to add to this channel (EffectRackView::addEffect)
+    fn add_effect(&mut self, channel: NodeId, _window: &mut Window, cx: &mut Context<Self>) {
+        crate::screens::effect_picker::open(self.core.clone(), channel, None, cx);
     }
 
     fn move_effect(&mut self, channel: NodeId, insert: NodeId, by: isize, cx: &mut Context<Self>) {

@@ -75,6 +75,16 @@ fn edits_as_data_undo_redo_gestures_and_parameters() {
     assert!(port.status().get("project").is_some() && port.preferences().get("audio").is_some());
 }
 
+/// The interface never sees the unique id of an unsaved project's folder: it is "untitled" until the first save
+#[test]
+fn an_unsaved_project_is_untitled_to_the_interface() {
+    let dir = TempDir::new("untitled-name");
+    let port = LocalPort::new(session(&dir));
+    let project = |port: &LocalPort, key: &str| port.status().get("project").and_then(|p| p.get(key)).cloned();
+    assert_eq!(project(&port, "name").and_then(|v| v.as_text().map(str::to_owned)).as_deref(), Some("untitled"));
+    assert_eq!(project(&port, "untitled").and_then(|v| v.as_bool()), Some(true));
+}
+
 #[test]
 fn paste_between_projects_never_repeats_ids() {
     let dir = TempDir::new("paste");

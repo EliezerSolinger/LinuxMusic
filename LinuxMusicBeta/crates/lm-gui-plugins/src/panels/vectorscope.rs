@@ -70,9 +70,10 @@ fn draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
                 r *= factor;
             }
         }
-        // side across, mid up (the legacy's y is flipped, so "−mid" is down on the screen)
+        // a goniometer: mid up, the left side up and to the left, the right side up and to the right (the legacy
+        // drew it upside down and mirrored, against its own "L" mark; the rack face had it right)
         let (side, mid) = (l - r, l + r);
-        let p = (mx + scale * side, my + scale * mid);
+        let p = (mx - scale * side, my - scale * mid);
         // `QColor::darker(100 + i)`: the value divided by (100 + i) / 100
         let k = 100.0 / (100.0 + i as f32);
         let paint = Paint::Solid(Rgba::rgb(

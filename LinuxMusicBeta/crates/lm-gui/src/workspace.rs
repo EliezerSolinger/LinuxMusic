@@ -17,11 +17,13 @@ use crate::actions::*;
 use crate::core::Core;
 use crate::pages::composition::CompositionPage;
 use crate::pages::mixing::MixingPage;
-use crate::pages::{Page, transport};
+use crate::pages::ssl::{pal, panel_bg};
+use crate::pages::desk::rgb as gear_rgb;
+use crate::pages::{Page, gear, toolbar, transport};
 use crate::screens::{self, Placement, Screen, ScreenCx};
-use crate::ui::{THEME, button, c, tab, tr};
+use crate::ui::{THEME, button, c, tr};
 
-pub const TABS_H: f32 = 34.0;
+pub const TABS_H: f32 = 30.0;
 /// Height of what is above the page: the transport bar and the tabs
 pub const CHROME_H: f32 = crate::view::TRANSPORT_H + TABS_H;
 const BOTTOM_DOCK_H: f32 = 300.0;
@@ -42,7 +44,6 @@ pub struct Workspace {
     pub page: Page,
     pub composition: Entity<CompositionPage>,
     pub mixing: Entity<MixingPage>,
-    pub midi_maps: Entity<crate::pages::midi_maps::MidiMapsPage>,
     open: Vec<(Screen, AnyView)>,
     /// The plugin whose window is open (the instrument's or an effect's): the selection's `plugin` (I-21.2)
     focused_plugin: Option<NodeId>,
@@ -72,7 +73,8 @@ pub struct Workspace {
     pub sig_editor: bool,
     /// The tempo typed in place (double click on it), with its subscription; and the tempo's click menu (right click)
     pub tempo_input: Option<(Entity<gpui_component::input::InputState>, Subscription)>,
-    pub tempo_menu: bool,
+    /// The tempo's menu (right click), open at the click
+    pub tempo_menu: Option<gpui::Point<gpui::Pixels>>,
     /// The floating notices (F-JAN-013), and the notices already seen (id and how many times it came)
     pub toasts: Vec<Toast>,
     seen_notices: HashMap<u64, u32>,
@@ -175,7 +177,7 @@ impl Detachable {
     pub fn parse(key: &str) -> Option<Detachable> {
         let (kind, name) = key.split_once(':')?;
         match kind {
-            "page" => [Page::Composition, Page::Mixing, Page::MidiMaps]
+            "page" => [Page::Composition, Page::Mixing]
                 .into_iter()
                 .find(|p| format!("{p:?}") == name)
                 .map(Detachable::Page),
@@ -240,7 +242,6 @@ impl Workspace {
         let weak = cx.weak_entity();
         let composition = cx.new(|cx| CompositionPage::new(core.clone(), weak.clone(), cx));
         let mixing = cx.new(|cx| MixingPage::new(core.clone(), weak.clone(), cx));
-        let midi_maps = cx.new(|cx| crate::pages::midi_maps::MidiMapsPage::new(core.clone(), weak.clone(), window, cx));
         let observe = cx.observe(&core, |_, _, cx| cx.notify());
         let activation = lm_gui_plugins::guard_activation(core.clone(), window, cx);
         let pages = [
@@ -267,7 +268,6 @@ impl Workspace {
             page: if std::env::var("LM_PAGE").as_deref() == Ok("mixing") { Page::Mixing } else { Page::Composition },
             composition,
             mixing,
-            midi_maps,
             open: Vec::new(),
             focused_plugin: None,
             display_format: Default::default(),
@@ -285,7 +285,7 @@ impl Workspace {
             tap_clock: Instant::now(),
             sig_editor: false,
             tempo_input: None,
-            tempo_menu: false,
+            tempo_menu: None,
             toasts: Vec::new(),
             seen_notices: HashMap::new(),
             toast_seq: 0,
@@ -416,7 +416,6 @@ impl Workspace {
         match d {
             Detachable::Page(Page::Composition) => Some(self.composition.clone().into()),
             Detachable::Page(Page::Mixing) => Some(self.mixing.clone().into()),
-            Detachable::Page(Page::MidiMaps) => Some(self.midi_maps.clone().into()),
             Detachable::Screen(s) => self.open.iter().find(|(o, _)| *o == s).map(|(_, v)| v.clone()),
         }
     }
@@ -866,7 +865,6 @@ impl Render for Workspace {
             match self.page {
                 Page::Composition => self.composition.clone().into(),
                 Page::Mixing => self.mixing.clone().into(),
-                Page::MidiMaps => self.midi_maps.clone().into(),
             }
         };
         let prefs = self.core.read(cx).port().preferences().clone();
@@ -903,10 +901,7 @@ impl Render for Workspace {
                 ws.page = Page::Composition;
                 cx.notify();
             }))
-            .on_action(cx.listener(|ws, _: &ShowMidiMaps, _, cx| {
-                ws.page = Page::MidiMaps;
-                cx.notify();
-            }))
+            .on_action(cx.listener(|ws, _: &ShowMidiMaps, window, cx| ws.toggle_screen(Screen::MidiMaps, window, cx)))
             .on_action(cx.listener(|ws, _: &ShowMixing, _, cx| {
                 ws.page = Page::Mixing;
                 cx.notify();
@@ -914,8 +909,7 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &NextPage, _, cx| {
                 ws.page = match ws.page {
                     Page::Composition => Page::Mixing,
-                    Page::Mixing => Page::MidiMaps,
-                    Page::MidiMaps => Page::Composition,
+                    Page::Mixing => Page::Composition,
                 };
                 cx.notify();
             }))
@@ -1065,9 +1059,13 @@ fn scrim(id: &'static str) -> gpui::Stateful<gpui::Div> {
 /// The folder name of the session's own project before the first save
 const UNTITLED_FOLDER: &str = "untitled";
 
-/// The project's name as shown: the session's unsaved project is "Untitled"
+/// The project's name as shown: an unsaved project is "Untitled", never its folder's unique id
 pub fn shown_name(name: &str) -> String {
-    if name.is_empty() || name == UNTITLED_FOLDER { tr("Untitled").to_string() } else { name.to_string() }
+    if name.is_empty() || name == UNTITLED_FOLDER || name.starts_with("untitled-") {
+        tr("Untitled").to_string()
+    } else {
+        name.to_string()
+    }
 }
 
 /// The title of the window (F-JAN-007): the project, a bullet when it has changes not saved, read-only noted
@@ -1135,41 +1133,59 @@ impl Workspace {
                 .and_then(Value::as_text)
                 .unwrap_or(""),
         );
+        let name_color = if modified { pal::LED_AMBER } else { pal::LEGEND_DIM };
+        let tools = |list: &[Screen], cx: &Context<Self>| -> Vec<gpui::AnyElement> {
+            list.iter()
+                .map(|&s| {
+                    gear::tool_key(s.title(), s.icon(), self.is_open(s), s.title())
+                        .on_click(cx.listener(move |ws, _, window, cx| ws.toggle_screen(s, window, cx)))
+                        .into_any_element()
+                })
+                .collect()
+        };
+        // one panel with the transport: the page selector and the project's name at the left, the tools of the
+        // page, a divider, and the tools of both pages at the right
         div()
             .h(px(TABS_H))
             .flex()
             .flex_row()
-            .items_end()
-            .px(px(8.))
-            .gap(px(2.))
-            .bg(c(THEME.bg2))
+            .items_center()
+            .gap(px(8.))
+            .px(px(12.))
+            .bg(panel_bg())
+            .border_t_1()
+            .border_color(gear_rgb(0x2a2c2f))
             .border_b_1()
-            .border_color(c(THEME.line))
-            .children([Page::Composition, Page::Mixing, Page::MidiMaps].into_iter().map(|p| {
-                tab(p.title(), tr(p.title()), self.page == p).on_click(cx.listener(move |ws, _, _, cx| {
-                    ws.page = p;
-                    cx.notify();
-                }))
-            }))
-            .child(div().pb(px(8.)).pl(px(12.)).text_size(px(11.)).text_color(c(THEME.text3)).child(if modified {
-                format!("{name} •")
-            } else {
-                name
-            }))
+            .border_color(gear_rgb(pal::SHADOW))
+            .child(gear::slot().children([Page::Composition, Page::Mixing].into_iter().map(|p| {
+                gear::selector_key(p.title(), tr(p.title()).to_uppercase(), self.page == p).on_click(cx.listener(
+                    move |ws, _, _, cx| {
+                        ws.page = p;
+                        cx.notify();
+                    },
+                ))
+            })))
+            .child(gear::divider(16.))
             .child(
-                div().pb(px(6.)).pl(px(8.)).child(
-                    button("save-project", tr("Save"), self.save_flash.is_some(), THEME.green)
-                        .debug_selector(|| "save-project".into())
-                        .on_click(cx.listener(|ws, _, _, cx| ws.run("project.save", Value::NULL, cx))),
-                ),
+                div()
+                    .id("project-name")
+                    .debug_selector(|| "project-name".into())
+                    .max_w(px(220.))
+                    .overflow_hidden()
+                    .text_size(px(10.))
+                    .text_color(gear_rgb(name_color))
+                    .child(if modified { format!("{name} •") } else { name }),
+            )
+            .child(
+                gear::word_key("save-project", tr("Save").to_uppercase(), self.save_flash.is_some(), pal::LED_GREEN, 38., 16.)
+                    .debug_selector(|| "save-project".into())
+                    .tooltip(crate::screens::piano_roll::kit::tip("Save"))
+                    .on_click(cx.listener(|ws, _, _, cx| ws.run("project.save", Value::NULL, cx))),
             )
             .child(div().flex_1())
-            // the launcher for every other screen (the real program reaches them from menus, the palette and
-            // context actions too)
-            .child(div().flex().flex_row().gap(px(3.)).pb(px(6.)).children(Screen::ALL.iter().map(|&s| {
-                crate::screens::piano_roll::kit::icon_button(s.title(), s.icon(), self.is_open(s), s.title())
-                    .on_click(cx.listener(move |ws, _, window, cx| ws.toggle_screen(s, window, cx)))
-            })))
+            .child(div().flex().flex_row().gap(px(2.)).children(tools(toolbar::page_tools(self.page), cx)))
+            .child(gear::divider(16.))
+            .child(div().flex().flex_row().gap(px(2.)).children(tools(&toolbar::GLOBAL_TOOLS, cx)))
     }
 
     fn render_confirm(&self, what: Pending, cx: &Context<Self>) -> impl IntoElement {
@@ -1400,7 +1416,6 @@ mod detach_tests {
     fn detached_keys_round_trip() {
         for d in [
             Detachable::Page(Page::Mixing),
-            Detachable::Page(Page::MidiMaps),
             Detachable::Screen(Screen::PianoRoll),
             Detachable::Screen(Screen::Browser),
         ] {

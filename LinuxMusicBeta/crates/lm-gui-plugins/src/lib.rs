@@ -27,6 +27,7 @@ pub mod panel;
 pub mod panels;
 pub mod raster;
 pub mod spec;
+pub mod thumbs;
 pub mod widgets;
 
 use gpui::{AnyView, App, AppContext, Entity, Window};

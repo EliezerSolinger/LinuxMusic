@@ -1,4 +1,6 @@
-//! The MIDI maps page (I-21.2): every mapping of the project and of this machine in one list, with search, editing in
+//! The MIDI maps screen (I-21.2; a page of its own until 09/12, when it became a window like the program's other
+//! secondary screens: View menu, command palette, Ctrl/Cmd+3, the toolbar's MIDI icon, the settings' MIDI section):
+//! every mapping of the project and of this machine in one list, with search, editing in
 //! place (the mode, the takeover, the feedback) and in the binding window (everything else), removal, and the
 //! activity monitor (the raw MIDI as it arrives, mapped or not). Through the port only.
 
@@ -19,6 +21,7 @@ const TAKEOVERS: &[&str] = &["jump", "pickup", "scale"];
 pub struct MidiMapsPage {
     core: Entity<Core>,
     workspace: WeakEntity<Workspace>,
+    scx: super::ScreenCx,
     search: Entity<InputState>,
     activity: Vec<MidiActivity>,
     seen: u64,
@@ -28,19 +31,15 @@ pub struct MidiMapsPage {
 }
 
 impl MidiMapsPage {
-    pub fn new(
-        core: Entity<Core>,
-        workspace: WeakEntity<Workspace>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(scx: super::ScreenCx, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let (core, workspace) = (scx.core.clone(), scx.workspace.clone());
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Search the mappings…")));
         let sub = cx.subscribe(&search, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 cx.notify();
             }
         });
-        MidiMapsPage { core, workspace, search, activity: Vec::new(), seen: 0, pick: None, _sub: sub }
+        MidiMapsPage { core, workspace, scx, search, activity: Vec::new(), seen: 0, pick: None, _sub: sub }
     }
 
     /// Sets a key path of a mapping: a node edit in the project, a preference on this machine
@@ -227,12 +226,18 @@ impl Render for MidiMapsPage {
                 },
             )
         });
+        let scx = self.scx.clone();
         div()
             .id("midi-maps")
-            .size_full()
+            .w(px(1000.))
+            .h(px(620.))
             .flex()
             .flex_row()
-            .bg(c(THEME.bg1))
+            .rounded(px(10.))
+            .overflow_hidden()
+            .border_1()
+            .border_color(c(THEME.line2))
+            .bg(c(THEME.bg2))
             .child(
                 div()
                     .flex_1()
@@ -241,7 +246,19 @@ impl Render for MidiMapsPage {
                     .flex_col()
                     .p(px(12.))
                     .gap(px(8.))
-                    .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr("MIDI maps")))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div().flex_1().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr("MIDI maps")),
+                            )
+                            .child(
+                                button("midi-maps-close", tr("Close"), false, 0)
+                                    .debug_selector(|| "midi-maps-close".into())
+                                    .on_click(move |_, _, cx| scx.close(cx)),
+                            ),
+                    )
                     .child(
                         div()
                             .flex()

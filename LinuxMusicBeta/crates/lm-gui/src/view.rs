@@ -6,7 +6,7 @@ use lm_time::TempoMap;
 
 pub const WINDOW_W: f32 = 1600.0;
 pub const WINDOW_H: f32 = 980.0;
-pub const TRANSPORT_H: f32 = 56.0;
+pub const TRANSPORT_H: f32 = 52.0;
 pub const RULER_H: f32 = 22.0;
 /// Design 02, normal height
 pub const TRACK_H: f32 = 70.0;

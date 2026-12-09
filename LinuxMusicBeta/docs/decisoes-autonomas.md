@@ -2783,3 +2783,30 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   "canal limpo", passaram a usar a mesa analógica (canais marcados `stereo` e sem o ruído dos VCAs onde a conta
   precisava ser exata; o canal mono no centro sai a -3 dB).
 
+
+### A janela "Adicionar efeito" no lugar do menu e dos efeitos do navegador (09/12, pedido do usuário)
+
+- **O que mudou:** "Adicionar efeito" e "Trocar por…" abrem uma janela de explorador de equipamentos (I-23.15):
+  pastas por categoria, busca, grade com a foto da frente de cada aparelho, descrição e o botão Adicionar. Saíram o
+  menu plano (`EfPopup::Add` e `Replace`), a página Efeitos e o filtro de efeitos do navegador lateral, o
+  `ActiveChannel` e o soltar de um efeito na janela de efeitos: a janela é o único caminho para adicionar um efeito.
+- **Provisório:** todo aparelho deve ter uma frente; enquanto não tem, o cartão genérico (placa escura com o nome) a
+  substitui. As fotos dos painéis que têm textos fixos (`labels`) saem sem eles até o pintor da CPU desenhar texto.
+- **Não há categoria própria dos clássicos analógicos:** `plugin_category` os põe em Dinâmica; a janela segue o
+  núcleo.
+
+## A barra de cima redesenhada (09/12, pedido do usuário)
+
+- **Mapas MIDI saem das abas:** são uma janela (tela), como as outras telas secundárias: menu Ver, paleta de comandos,
+  Ctrl/Cmd+3 (a mesma tecla de antes), ícone MIDI na barra e um botão na seção MIDI das configurações. Nada da função
+  se perdeu; `Page::MidiMaps` deixou de existir (as páginas são só Composição e Mixagem).
+- **Nome de projeto sem salvar:** "Sem título" (`Untitled`) na janela, na barra e onde mais o nome aparecer; o id
+  único da pasta em disco (`untitled-<uuid>`) fica só por dentro. Um projeto salvo mostra o nome do arquivo. Só há um
+  projeto aberto por vez, então não existe "Sem título 2".
+- **Cada botão na página a que pertence:** ferramentas de arranjo (Piano Roll, Automação, Passos, Instrumento) só na
+  Composição; as da mesa (Roteamento, Efeito) só na Mixagem; Navegador nas duas; arquivo, MIDI, configurações, ajuda
+  nas duas, depois de um divisor. Ligação MIDI e Modulador, que sem um controle escolhido não tinham o que mostrar,
+  saíram da barra.
+- **A barra como aparelho de estúdio:** controle remoto de teclas acesas, uma janela de vidro com dígitos de sete
+  segmentos e indicações acesas no lugar dos botões de texto, medidores de LEDs, tudo na paleta da 4000 G; poucas
+  palavras, em maiúsculas, e os nomes inteiros nas dicas. Toda ação, atalho e id de teste foi mantido.

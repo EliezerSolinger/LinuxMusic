@@ -351,6 +351,23 @@ impl Canvas {
         Arc::new(RenderImage::new(vec![Frame::new(buf)]))
     }
 
+    /// Draws device-pixel data (BGRA, premultiplied: what GPUI's SVG renderer gives) over the canvas at its top-left
+    /// corner, as large as it is: the backgrounds of the previews
+    pub fn draw_bgra_premultiplied(&mut self, data: &[u8], w: usize, h: usize) {
+        for yy in 0..h.min(self.height) {
+            for xx in 0..w.min(self.width) {
+                let i = (yy * w + xx) * 4;
+                let Some(px) = data.get(i..i + 4) else { return };
+                let s = [px[2] as f32 / 255.0, px[1] as f32 / 255.0, px[0] as f32 / 255.0, px[3] as f32 / 255.0];
+                let d = &mut self.px[yy * self.width + xx];
+                let k = 1.0 - s[3];
+                for c in 0..4 {
+                    d[c] = s[c] + d[c] * k;
+                }
+            }
+        }
+    }
+
     /// Draws another canvas of the same scale over this one at logical `x`, `y` (the snapshots)
     pub fn composite(&mut self, other: &Canvas, x: f32, y: f32) {
         let (ox, oy) = ((x * self.scale).round() as usize, (y * self.scale).round() as usize);
