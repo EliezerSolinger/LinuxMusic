@@ -19,6 +19,7 @@ pub mod sections;
 pub mod spring;
 pub mod la2a;
 pub mod la2a_fit;
+pub mod memoryman;
 pub mod network;
 pub mod t4;
 pub mod urei1176;

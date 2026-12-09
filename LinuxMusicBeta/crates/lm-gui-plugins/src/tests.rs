@@ -867,6 +867,11 @@ fn fender6g15(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn memoryman(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::memoryman::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

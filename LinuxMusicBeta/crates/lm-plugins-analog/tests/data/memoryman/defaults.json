@@ -1,0 +1,16 @@
+{
+  "plugin:memoryman": {
+    "defaults": {
+      "params": {
+        "blend": 0.5,
+        "delay": 0.4,
+        "depth": 0.0,
+        "engaged": 1.0,
+        "feedback": 0.3,
+        "level": 0.33,
+        "vibrato": 0.0
+      }
+    },
+    "version": 1
+  }
+}

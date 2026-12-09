@@ -212,6 +212,7 @@ mod rack_tests {
                 "pultec-eqp1a" | "pultec-meq5" | "fender6g15" => Some((3, RackWidth::Full)),
                 "dbx231" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" => Some((2, RackWidth::Full)),
                 "re201" => Some((4, RackWidth::Full)),
+                "memoryman" => Some((4, RackWidth::Half)),
                 // every Guitarix unit is one, of whatever size its legacy window asks
                 _ if id.starts_with("gx-") => {
                     assert!(rack_format(id).is_some(), "{id}");

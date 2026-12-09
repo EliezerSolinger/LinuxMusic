@@ -32,6 +32,7 @@ pub mod urei1176;
 pub mod lb302;
 pub mod lomm;
 pub mod mallets;
+pub mod memoryman;
 pub mod monstro;
 pub mod multitapecho;
 pub mod nes;
@@ -94,6 +95,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (re201::ID, || &re201::PANEL),
     (emt140::ID, || &emt140::PANEL),
     (fender6g15::ID, || &fender6g15::PANEL),
+    (memoryman::ID, || &memoryman::PANEL),
     (urei1176::ID, || &urei1176::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
@@ -148,6 +150,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     re201::ASSETS,
     emt140::ASSETS,
     fender6g15::ASSETS,
+    memoryman::ASSETS,
     urei1176::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,

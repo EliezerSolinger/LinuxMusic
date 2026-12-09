@@ -1235,3 +1235,19 @@ Mixer = Mixer
 Mixer: = Mixer:
 Tone = Tone
 Tone: = Tone:
+
+# Deluxe Memory Man (lm-plugins-analog)
+Level = Level
+Level: = Level:
+Blend = Blend
+Blend: = Blend:
+Feedback = Feedback
+Feedback: = Feedback:
+Delay = Delay
+Delay: = Delay:
+Chorus-Vibrato depth = Profundidade do Chorus-Vibrato
+Depth: = Profundidade:
+Overload = OverLoad
+Power = Power
+Chorus-Vibrato switch = Chave Chorus-Vibrato
+Footswitch = Pedal
