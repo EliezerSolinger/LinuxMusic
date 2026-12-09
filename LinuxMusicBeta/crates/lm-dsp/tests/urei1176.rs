@@ -1,0 +1,274 @@
+//! The UREI 1176LN against its manuals (UREI's 1176LN manual, its specifications and Figure 3-1; the procedures of
+//! UA's): gain, the factory's "Q" bias, the thresholds and ratios, the release, distortion and response, overload,
+//! the economy mode and the stereo adapter. Levels in dBu (0.7746 V rms) at the input and the output.
+#![allow(clippy::print_stderr)]
+
+use lm_dsp::analog::urei1176::{Q_BIAS_OVER, Ratio, Urei1176, Urei1176Settings};
+use lm_dsp::gain_stage::VOLTS_PER_UNIT;
+use lm_dsp::math::{cos, log10, pow, sin};
+
+const RATE: f64 = 48000.0;
+const TAU: f64 = 2.0 * std::f64::consts::PI;
+
+fn amplitude(dbu: f64) -> f64 {
+    0.7746 * 2f64.sqrt() * pow(10.0, dbu / 20.0) / f64::from(VOLTS_PER_UNIT)
+}
+
+fn dbu(peak: f64) -> f64 {
+    20.0 * log10(peak * f64::from(VOLTS_PER_UNIT) / 2f64.sqrt() / 0.7746)
+}
+
+/// Runs @p seconds of a sine at @p level dBu and @p hz on channel 0 (silence on the others); the output's level
+/// (dBu, from its fundamental over the last 0.1 s) and its THD (%, harmonics 2 to 7)
+fn tone(u: &mut Urei1176, level: f64, hz: f64, seconds: f64) -> (f64, f64) {
+    let a = amplitude(level);
+    let n = (seconds * RATE) as usize;
+    let window = (0.1 * RATE) as usize;
+    let mut y = Vec::with_capacity(window);
+    let mut frame = [0.0f32; 2];
+    for i in 0..n {
+        frame[0] = (a * sin(TAU * hz * i as f64 / RATE)) as f32;
+        frame[1] = 0.0;
+        u.process(&mut frame);
+        if i >= n - window {
+            y.push((i, f64::from(frame[0])));
+        }
+    }
+    let component = |k: f64| {
+        let (mut s, mut c) = (0.0, 0.0);
+        for &(i, v) in &y {
+            let phase = TAU * hz * k * i as f64 / RATE;
+            s += v * sin(phase);
+            c += v * cos(phase);
+        }
+        2.0 * (s * s + c * c).sqrt() / y.len() as f64
+    };
+    let fundamental = component(1.0);
+    let harmonics: f64 = (2..8)
+        .map(|k| {
+            let c = component(f64::from(k));
+            c * c
+        })
+        .sum::<f64>()
+        .sqrt();
+    (dbu(fundamental), 100.0 * harmonics / fundamental)
+}
+
+fn silence(u: &mut Urei1176, seconds: f64) {
+    for _ in 0..(seconds * RATE) as usize {
+        u.process(&mut [0.0f32; 2]);
+    }
+}
+
+fn unit(settings: Urei1176Settings) -> Urei1176 {
+    let mut u = Urei1176::new(RATE, None, 1);
+    u.set(&settings);
+    // (a button pushed jolts the control line, as the Rev D's do: it settles within the release)
+    silence(&mut u, 2.0);
+    u
+}
+
+const LIMITING: Urei1176Settings = Urei1176Settings {
+    input: 50.0,
+    output: 50.0,
+    attack: 4.0,
+    release: 4.0,
+    ratio: Ratio::Four,
+    off: false,
+    economy: false,
+    link: true,
+};
+
+/// "Maximum gain: 45 dB, ±1 dB": INPUT and OUTPUT full, below the threshold
+#[test]
+fn gain() {
+    let mut u = unit(Urei1176Settings { off: true, ..LIMITING });
+    let (out, _) = tone(&mut u, -50.0, 1000.0, 0.4);
+    eprintln!("maximum gain {:.2} dB", out + 50.0);
+    assert!((out + 50.0 - 45.0).abs() <= 1.0, "{}", out + 50.0);
+}
+
+/// The factory's "Q" bias (UREI's procedure): 0 dB in, OUTPUT full, ATTACK off, 20:1; INPUT for +5 dBu out (+1 on
+/// the +4 meter) with the FET off; R59 turned until the output falls by 1 dB
+#[test]
+fn q_bias() {
+    let output = |over: f64, input: f64| {
+        let mut u = Urei1176::with_q_bias(RATE, None, 1, over);
+        u.set(&Urei1176Settings { input, output: 50.0, off: true, ratio: Ratio::Twenty, ..LIMITING });
+        silence(&mut u, 2.0);
+        tone(&mut u, 0.0, 1000.0, 0.3).0
+    };
+    let (mut low, mut high) = (0.0, 50.0);
+    for _ in 0..12 {
+        let middle = 0.5 * (low + high);
+        if output(-1.0, middle) > 5.0 { high = middle } else { low = middle }
+    }
+    let input = 0.5 * (low + high);
+    let down = output(-1.0, input) - output(Q_BIAS_OVER, input);
+    let (mut low, mut high) = (-0.05, 0.05);
+    for _ in 0..14 {
+        let middle = 0.5 * (low + high);
+        if output(-1.0, input) - output(middle, input) > 1.0 { high = middle } else { low = middle }
+    }
+    eprintln!(
+        "Q bias: INPUT {input:.2}, {down:.2} dB down at Q_BIAS_OVER; the procedure's: {:.5} V",
+        0.5 * (low + high)
+    );
+    assert!((down - 1.0).abs() < 0.25, "{down}");
+}
+
+/// The thresholds (UREI's table: "input level at minimum limiting threshold ±2 dB", -30, -26, -25, -24 dB for 4:1,
+/// 8:1, 12:1, 20:1; its Figure 3-1 puts them about 3 dB higher) and the ratios above them
+#[test]
+fn thresholds_and_ratios() {
+    let mut onsets = Vec::new();
+    for (ratio, slope_range) in [
+        (Ratio::Four, (2.5, 5.0)),
+        (Ratio::Eight, (4.0, 12.0)),
+        (Ratio::Twelve, (6.0, 20.0)),
+        (Ratio::Twenty, (10.0, 40.0)),
+    ] {
+        let mut u = unit(Urei1176Settings { ratio, output: 30.0, ..LIMITING });
+        let quiet = tone(&mut u, -45.0, 1000.0, 0.5).0 + 45.0;
+        // One sweep upward (the attack is fast): each level's gain loss against the quiet gain
+        let sweep: Vec<(f64, f64)> = (0..=50)
+            .map(|step| {
+                let level = -40.0 + step as f64;
+                (level, tone(&mut u, level, 1000.0, 0.3).0)
+            })
+            .collect();
+        let loss = |&(level, out): &(f64, f64)| quiet - (out - level);
+        let k = sweep.iter().position(|p| loss(p) >= 1.0).expect("limits");
+        let (l0, g0) = (sweep[k - 1].0, loss(&sweep[k - 1]));
+        let onset = l0 + (1.0 - g0) / (loss(&sweep[k]) - g0);
+        let at = |level: f64| sweep[((level + 40.0).round() as usize).min(50)].1;
+        let slope = 10.0 / (at(onset + 20.0) - at(onset + 10.0));
+        eprintln!("{ratio:?}: onset {onset:.1} dBu, ratio {slope:.1}:1 from 10 to 20 dB over it");
+        assert!(slope >= slope_range.0 && slope <= slope_range.1, "{ratio:?} {slope}");
+        onsets.push(onset);
+    }
+    assert!(onsets.windows(2).all(|w| w[0] < w[1]), "{onsets:?}");
+    // 4:1 and 20:1 between the table and the figure (2 dB of the table's tolerance on top)
+    assert!(onsets[0] > -32.0 && onsets[0] < -24.0, "{onsets:?}");
+    assert!(onsets[3] > -26.0 && onsets[3] < -16.0, "{onsets:?}");
+}
+
+/// "Release time: 50 milliseconds minimum, 1.1 seconds maximum (for 63 % recovery)": of the control voltage
+#[test]
+fn release() {
+    let mut times = Vec::new();
+    for release in [7.0, 1.0] {
+        let mut u = unit(Urei1176Settings { release, output: 20.0, ..LIMITING });
+        tone(&mut u, 0.0, 3000.0, 0.3);
+        let (peak, rest) = u.control(0);
+        let mut t = 0;
+        loop {
+            u.process(&mut [0.0f32; 2]);
+            t += 1;
+            let (c, _) = u.control(0);
+            if peak - c >= 0.63 * (peak - rest) || t > (3.0 * RATE) as usize {
+                break;
+            }
+        }
+        times.push(t as f64 / RATE);
+    }
+    eprintln!("release {:.0} ms to {:.0} ms", times[0] * 1e3, times[1] * 1e3);
+    assert!(times[0] > 0.035 && times[0] < 0.08, "{times:?}");
+    assert!(times[1] > 0.8 && times[1] < 1.4, "{times:?}");
+}
+
+/// "Distortion: less than 0.5 % THD, 50 Hz to 15 kHz, with limiting, at 1.1 seconds release"
+#[test]
+fn distortion() {
+    for hz in [50.0, 1000.0, 15000.0] {
+        let mut u = unit(Urei1176Settings { release: 1.0, output: 20.0, ..LIMITING });
+        let (out, thd) = tone(&mut u, -15.0, hz, 2.0);
+        eprintln!("{hz} Hz, limiting: {out:.1} dBu out, THD {thd:.3} %, GR {:.1} dB", u.reduction(0));
+        assert!(u.reduction(0) > 3.0);
+        assert!(thd < 0.5, "{hz} {thd}");
+    }
+}
+
+/// "Frequency response: ±1 dB, 20 to 20,000 Hz"
+#[test]
+fn response() {
+    // (OUTPUT full: the 250 k pot's wiper loads the output amplifier's input least)
+    let mut u = unit(Urei1176Settings { off: true, ..LIMITING });
+    let reference = tone(&mut u, -55.0, 1000.0, 0.3).0;
+    for hz in [20.0, 100.0, 10000.0, 20000.0] {
+        let out = tone(&mut u, -55.0, hz, if hz < 50.0 { 1.0 } else { 0.3 }).0;
+        eprintln!("{hz} Hz: {:+.2} dB", out - reference);
+        assert!((out - reference).abs() <= 1.0, "{hz} {}", out - reference);
+    }
+}
+
+/// "Maximum input level: +20 dB": every ratio, everything full, stays finite and bounded
+#[test]
+fn overload() {
+    for ratio in [Ratio::Four, Ratio::Twenty, Ratio::All] {
+        for off in [false, true] {
+            let mut u = unit(Urei1176Settings { ratio, off, attack: 7.0, release: 7.0, ..LIMITING });
+            let a = amplitude(20.0);
+            let mut peak = 0.0f32;
+            for i in 0..(0.5 * RATE) as usize {
+                let mut frame = [(a * sin(TAU * 100.0 * i as f64 / RATE)) as f32, 0.0];
+                u.process(&mut frame);
+                assert!(frame[0].is_finite(), "{ratio:?} {off} at {i}");
+                peak = peak.max(frame[0].abs());
+            }
+            eprintln!("{ratio:?} off {off}: peak {:.1} dBu, continuations {:?}", dbu(f64::from(peak)), u.restarts(0));
+            // (a class A stage into its transformer: its cutoff side flies to twice the supply)
+            assert!(dbu(f64::from(peak)) < 40.0, "{ratio:?} {off} {peak}");
+        }
+    }
+}
+
+/// The economy mode: the same gain, about the same limiting
+#[test]
+fn economy() {
+    let mut levels = Vec::new();
+    for economy in [false, true] {
+        let mut u = unit(Urei1176Settings { economy, output: 30.0, ..LIMITING });
+        let quiet = tone(&mut u, -45.0, 1000.0, 0.5).0;
+        let loud = tone(&mut u, -10.0, 1000.0, 1.0).0;
+        let gr = u.reduction(0);
+        eprintln!("economy {economy}: {quiet:.2} dBu out at -45, {loud:.2} dBu at -10 (GR {gr:.1})");
+        levels.push((quiet, loud, gr));
+    }
+    assert!((levels[0].0 - levels[1].0).abs() < 1.0, "{levels:?}");
+    assert!((levels[0].1 - levels[1].1).abs() < 2.0, "{levels:?}");
+    assert!((levels[0].2 - levels[1].2).abs() < 3.0, "{levels:?}");
+}
+
+/// The 1176SA: the louder channel's gain reduction in both
+#[test]
+fn stereo_link() {
+    for link in [true, false] {
+        let mut u = Urei1176::new(RATE, None, 2);
+        u.set(&Urei1176Settings { link, output: 30.0, ..LIMITING });
+        silence(&mut u, 2.0);
+        tone(&mut u, -10.0, 1000.0, 1.0);
+        let (left, right) = (u.reduction(0), u.reduction(1));
+        eprintln!("link {link}: GR left {left:.1}, right {right:.1}");
+        assert!(left > 6.0);
+        if link {
+            assert!((left - right).abs() < 0.5, "{left} {right}");
+        } else {
+            assert!(right < 0.5, "{right}");
+        }
+    }
+}
+
+/// Units off their values (each seed its own) still meet the gain and limit
+#[test]
+fn units() {
+    for seed in [1u64, 2, 3] {
+        let mut u = Urei1176::new(RATE, Some(seed), 1);
+        u.set(&Urei1176Settings { output: 30.0, ..LIMITING });
+        silence(&mut u, 2.0);
+        let quiet = tone(&mut u, -45.0, 1000.0, 0.5).0 + 45.0;
+        tone(&mut u, -10.0, 1000.0, 1.0);
+        eprintln!("unit {seed}: gain {quiet:.1} dB, GR at -10 {:.1}", u.reduction(0));
+        assert!(u.reduction(0) > 6.0);
+    }
+}

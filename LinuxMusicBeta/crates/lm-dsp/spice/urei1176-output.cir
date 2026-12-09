@@ -1,0 +1,53 @@
+* UREI 1176LN (Rev D): the output amplifier, the Universal Audio 1108's: Q4 (2N3391A), the Darlington Q5 (2N3707)
+* and Q6 (2N3053) in class A into T2 (UA-5002). The feedback: T2's tertiary (SLT to VIO, VIO grounded) through R28
+* to Q4's emitter (the audio's), and two paths for the highs (R31 and C13 from the emitter winding's foot, R33 and C15
+* from the collector to SLT). T2's data are not published: its windings deduced from the circuit and the manual
+* (Q6's 51 mA from +30 V; the gain, 45 dB with the input's 600:250 and the preamplifier's; +22 dBm at under 0.5 %):
+* the secondary 1:1 with the primary, the emitter winding a tenth of its turns, the tertiary 0.87 of the
+* secondary's, wound so that its feedback is negative; one core, every pair coupled at 0.9999 (1 mH of leakage on the primary: flat to 20 kHz)
+VIN w 0 0
+C8 w b4 0.15u
+R24 c4 b4 2.7meg
+R25 b4 0 2.7meg
+Q4 c4 b4 e4 N3391
+R27 e4 0 1.5k
+R28 e4 slt 22k
+R26 vf c4 68k
+R34 vcc vf 8.2k
+C12 vf 0 5u
+C10 c4 b5 1u
+Q5 vf b5 e5 N3707
+Q6 brn e5 wb N3053
+R29 brn b5 1.2meg
+C11 brn b5 10p
+R30 b5 n30 150k
+D1 n30 0 D914
+R31 e4 fb1 10k
+C13 fb1 wr 270p
+* T2: primary (BLK to BRN, from the supply), emitter winding (WHT/BLK to WHT/RED), secondary, tertiary (SLT to VIO)
+L1 vcc brn 10
+L2 wb wr 0.1
+L3 x 0 10
+L4 0 slt 7.57
+K12 L1 L2 0.9999
+K13 L1 L3 0.9999
+K14 L1 L4 0.9999
+K23 L2 L3 0.9999
+K24 L2 L4 0.9999
+K34 L3 L4 0.9999
+XT2 vcc brn CORE LM=10 PHIS=0.25
+R32 wr 0 39
+C14 wb 0 0.033u
+R33 brn r33 560
+C15 r33 slt 0.0047u
+Rload x 0 600
+Cbc4 b4 c4 4p
+Cbc5 b5 vf 4p
+Cbc6 e5 brn 15p
+Vcc vcc 0 DC 30
+.model N3391 NPN(IS=1e-14 BF=400 BR=4 VAF=100)
+.model N3707 NPN(IS=1e-14 BF=250 BR=4 VAF=100)
+.model N3053 NPN(IS=5e-14 BF=120 BR=4 VAF=80)
+.model D914 D(IS=2.52n N=1.752)
+*@ output out x 0
+*@ exact Rload

@@ -123,15 +123,16 @@ struct Linearized {
     /// The ports and the devices' slopes at the operating point
     ports: Vec<f64>,
     jacobian: Vec<f64>,
-    /// The linearized devices' ports and outputs, the variables' ports and outputs (one each)
+    /// The linearized devices' ports and outputs; the devices kept (variable resistors, and the nonlinear ones asked
+    /// for), their ports and outputs
     lin: Vec<usize>,
     lin_outs: Vec<usize>,
+    kept: Vec<usize>,
     var: Vec<usize>,
     var_outs: Vec<usize>,
-    /// J_L, by the linearized outputs' and ports' orders (output i by port j); the variables' conductances' indices
+    /// J_L, by the linearized outputs' and ports' orders (output i by port j)
     jl: Vec<f64>,
-    conductance: Vec<usize>,
-    /// (I - K_LL J_L)^-1, K_VL J_L M_L, K_VV + K_VL J_L M_L K_LV
+    /// (I - K_LL J_L)^-1, K_VL J_L M_L, K_VV + K_VL J_L M_L K_LV (the kept ports by the kept outputs)
     m: Vec<f64>,
     w: Vec<f64>,
     r: Vec<f64>,
@@ -140,7 +141,9 @@ struct Linearized {
     pivots: Vec<usize>,
     b: Vec<f64>,
     rhs: Vec<f64>,
+    c: Vec<f64>,
     system: Vec<f64>,
+    var_pivots: Vec<usize>,
 }
 
 #[derive(Debug)]
@@ -179,6 +182,8 @@ pub struct Circuit {
     transconductances: Vec<(Node, Node, Node, Node, f64)>,
     sources: Vec<Source>,
     devices: Vec<Device>,
+    /// The devices' names (the netlist's), for [`Self::linearize_except`]
+    device_names: Vec<String>,
     port_nodes: Vec<(Node, Node)>,
     out_nodes: Vec<(Node, Node)>,
     probes: Vec<(String, Node, Node)>,
@@ -203,6 +208,11 @@ pub struct Circuit {
     /// The ports one and two samples before, for the next sample's first guess
     previous_ports: Vec<f64>,
     older_ports: Vec<f64>,
+    /// The linear part of the ports' equations at the last solution, where a sample Newton's method fails on is
+    /// continued from ([`Self::continuation`]), and scratch for it
+    last_linear: Vec<f64>,
+    target_linear: Vec<f64>,
+    saved_ports: Vec<f64>,
     /// The ports at the operating point, where [`Self::reset`] puts them back
     rest_ports: Vec<f64>,
     /// The states and the devices' currents at the DC operating point: z holds their deviations from these, so that
@@ -354,45 +364,6 @@ fn lu_solve(m: &[f64], pivots: &[usize], b: &mut [f64], n: usize) {
     }
 }
 
-/// Solves m x = b in place (m destroyed); false if singular
-fn solve(m: &mut [f64], b: &mut [f64], n: usize) -> bool {
-    for k in 0..n {
-        let mut best = k;
-        for r in k + 1..n {
-            if m[r * n + k].abs() > m[best * n + k].abs() {
-                best = r;
-            }
-        }
-        if m[best * n + k] == 0.0 || !m[best * n + k].is_finite() {
-            return false;
-        }
-        if best != k {
-            for c in 0..n {
-                m.swap(k * n + c, best * n + c);
-            }
-            b.swap(k, best);
-        }
-        let pivot = m[k * n + k];
-        for r in k + 1..n {
-            let f = m[r * n + k] / pivot;
-            if f != 0.0 {
-                for c in k..n {
-                    m[r * n + c] -= f * m[k * n + c];
-                }
-                b[r] -= f * b[k];
-            }
-        }
-    }
-    for r in (0..n).rev() {
-        let mut v = b[r];
-        for c in r + 1..n {
-            v -= m[r * n + c] * b[c];
-        }
-        b[r] = v / m[r * n + r];
-    }
-    true
-}
-
 impl Circuit {
     /// Parses @p text and prepares it for @p sample_rate, at its DC operating point
     pub fn from_text(text: &str, sample_rate: f64) -> Result<Circuit, CircuitError> {
@@ -411,6 +382,7 @@ impl Circuit {
             transconductances: Vec::new(),
             sources: Vec::new(),
             devices: Vec::new(),
+            device_names: Vec::new(),
             port_nodes: Vec::new(),
             out_nodes: Vec::new(),
             probes: netlist.probes.iter().map(|p| (p.name.clone(), p.a, p.b)).collect(),
@@ -427,6 +399,9 @@ impl Circuit {
             flux: Vec::new(),
             last_voltage: Vec::new(),
             previous_ports: Vec::new(),
+            last_linear: Vec::new(),
+            target_linear: Vec::new(),
+            saved_ports: Vec::new(),
             older_ports: Vec::new(),
             rest_ports: Vec::new(),
             state_reference: Vec::new(),
@@ -448,28 +423,32 @@ impl Circuit {
             port_pivots: Vec::new(),
         };
 
-        let device = |c: &mut Circuit, kind: Kind, ports: &[(Node, Node)], outs: &[(Node, Node)], step: f64| {
-            let junction = match kind {
-                Kind::Bjt(t) => {
-                    if t.pnp {
-                        -1.0
-                    } else {
-                        1.0
+        let device =
+            |c: &mut Circuit, name: &str, kind: Kind, ports: &[(Node, Node)], outs: &[(Node, Node)], step: f64| {
+                let junction = match kind {
+                    Kind::Bjt(t) => {
+                        if t.pnp {
+                            -1.0
+                        } else {
+                            1.0
+                        }
                     }
-                }
-                Kind::Jfet(t) => {
-                    if t.p_channel {
-                        -1.0
-                    } else {
-                        1.0
+                    Kind::Jfet(t) => {
+                        if t.p_channel {
+                            -1.0
+                        } else {
+                            1.0
+                        }
                     }
-                }
-                _ => 0.0,
+                    // (a diode's, too: free to swing in reverse, held back only into conduction)
+                    Kind::Diode(..) => 1.0,
+                    _ => 0.0,
+                };
+                c.devices.push(Device { kind, port: c.port_nodes.len(), out: c.out_nodes.len(), step, junction });
+                c.device_names.push(name.to_string());
+                c.port_nodes.extend_from_slice(ports);
+                c.out_nodes.extend_from_slice(outs);
             };
-            c.devices.push(Device { kind, port: c.port_nodes.len(), out: c.out_nodes.len(), step, junction });
-            c.port_nodes.extend_from_slice(ports);
-            c.out_nodes.extend_from_slice(outs);
-        };
         let mut inductors: Vec<(String, Node, Node, f64)> = Vec::new();
         let mut couplings: Vec<(String, String, f64)> = Vec::new();
         for element in &netlist.elements {
@@ -479,7 +458,7 @@ impl Circuit {
                         let conductance = 1.0 / ohms;
                         let id = c.conductances.len();
                         c.conductances.push(conductance);
-                        device(&mut c, Kind::Variable(id), &[(*a, *b)], &[(*a, *b)], f64::INFINITY);
+                        device(&mut c, name, Kind::Variable(id), &[(*a, *b)], &[(*a, *b)], f64::INFINITY);
                     } else {
                         c.resistors.push((name.clone(), *a, *b, *ohms));
                     }
@@ -493,13 +472,21 @@ impl Circuit {
                 Element::Transconductance { a, b, c: cc, d, gm, .. } => {
                     c.transconductances.push((*a, *b, *cc, *d, *gm))
                 }
-                Element::Diode { anode, cathode, saturation, emission, .. } => {
+                Element::Diode { name, anode, cathode, saturation, emission } => {
                     let vt = THERMAL_VOLTAGE * emission;
-                    device(&mut c, Kind::Diode(*saturation, vt), &[(*anode, *cathode)], &[(*anode, *cathode)], 0.1);
-                }
-                Element::Triode { plate, grid, cathode, tube, .. } => {
                     device(
                         &mut c,
+                        name,
+                        Kind::Diode(*saturation, vt),
+                        &[(*anode, *cathode)],
+                        &[(*anode, *cathode)],
+                        0.1,
+                    );
+                }
+                Element::Triode { name, plate, grid, cathode, tube } => {
+                    device(
+                        &mut c,
+                        name,
                         Kind::Triode(*tube),
                         &[(*grid, *cathode), (*plate, *cathode)],
                         &[(*grid, *cathode), (*plate, *cathode)],
@@ -509,9 +496,10 @@ impl Circuit {
                     c.capacitors.push((*grid, *cathode, tube.grid_to_cathode));
                     c.capacitors.push((*plate, *cathode, TRIODE_PLATE_TO_CATHODE));
                 }
-                Element::Pentode { plate, screen, grid, cathode, tube, .. } => {
+                Element::Pentode { name, plate, screen, grid, cathode, tube } => {
                     device(
                         &mut c,
+                        name,
                         Kind::Pentode(*tube),
                         &[(*grid, *cathode), (*screen, *cathode), (*plate, *cathode)],
                         &[(*grid, *cathode), (*screen, *cathode), (*plate, *cathode)],
@@ -521,27 +509,30 @@ impl Circuit {
                     c.capacitors.push((*plate, *cathode, tube.plate_to_cathode));
                     c.capacitors.push((*grid, *plate, tube.grid_to_plate));
                 }
-                Element::Bjt { collector, base, emitter, transistor, .. } => {
+                Element::Bjt { name, collector, base, emitter, transistor } => {
                     device(
                         &mut c,
+                        name,
                         Kind::Bjt(*transistor),
                         &[(*base, *emitter), (*base, *collector)],
                         &[(*base, *emitter), (*base, *collector), (*collector, *emitter)],
                         0.1,
                     );
                 }
-                Element::Jfet { drain, gate, source, transistor, .. } => {
+                Element::Jfet { name, drain, gate, source, transistor } => {
                     device(
                         &mut c,
+                        name,
                         Kind::Jfet(*transistor),
                         &[(*gate, *source), (*gate, *drain)],
                         &[(*gate, *source), (*gate, *drain), (*drain, *source)],
                         0.1,
                     );
                 }
-                Element::Core { a, b, inductance, saturation, .. } => {
+                Element::Core { name, a, b, inductance, saturation } => {
                     device(
                         &mut c,
+                        name,
                         Kind::Core { inductance: *inductance, saturation: *saturation },
                         &[(*a, *b)],
                         &[(*a, *b)],
@@ -621,6 +612,9 @@ impl Circuit {
         c.ports = vec![0.0; mv];
         c.previous_ports = vec![0.0; mv];
         c.older_ports = vec![0.0; mv];
+        c.last_linear = vec![0.0; mv];
+        c.target_linear = vec![0.0; mv];
+        c.saved_ports = vec![0.0; mv];
         c.state_reference = vec![0.0; c.states];
         c.current_reference = vec![0.0; mi];
         c.flux = vec![0.0; c.devices.len()];
@@ -882,16 +876,31 @@ impl Circuit {
 
     /// Finds the DC operating point and sets the states from it
     fn operating_point(&mut self) -> Result<(), CircuitError> {
+        self.operating_point_at(&[])
+    }
+
+    /// The operating point again, after parameter resistors moved, with the inputs held at @p inputs (absent ones
+    /// at 0): the state the next sample starts from. Allocates: never on the audio thread
+    pub fn settle(&mut self, inputs: &[f64]) -> Result<(), CircuitError> {
+        self.dirty = false;
+        self.operating_point_at(inputs)
+    }
+
+    fn operating_point_at(&mut self, inputs: &[f64]) -> Result<(), CircuitError> {
         self.assemble(true);
         self.reduce(true)?;
         let constant = self.states + self.inputs;
         self.z.iter_mut().for_each(|v| *v = 0.0);
         self.ports.iter_mut().for_each(|v| *v = 0.0);
-        // Source stepping: the supplies ramped up, Newton's method from each point
+        // Source stepping: the supplies (and the inputs' levels) ramped up, Newton's method from each point
         let steps = 40;
         let mut converged = false;
         for step in 1..=steps {
-            self.z[constant] = step as f64 / steps as f64;
+            let fraction = step as f64 / steps as f64;
+            self.z[constant] = fraction;
+            for (k, v) in inputs.iter().enumerate().take(self.inputs) {
+                self.z[self.states + k] = fraction * v;
+            }
             converged = self.newton(true);
         }
         if !converged {
@@ -931,9 +940,24 @@ impl Circuit {
 
     /// The devices' currents at the ports, into z's tail, and their derivatives (each device's block)
     fn evaluate(&mut self, dc: bool) {
+        for d in 0..self.devices.len() {
+            self.evaluate_device(d, dc);
+        }
+        if !dc {
+            let tail = self.states + self.inputs + 1;
+            for (i, reference) in self.z[tail..].iter_mut().zip(&self.current_reference) {
+                *i -= reference;
+            }
+        }
+    }
+
+    /// One device's currents (into z's tail, not yet less their references) and slopes, at the ports' values
+    #[inline]
+    fn evaluate_device(&mut self, d: usize, dc: bool) {
         let tail = self.states + self.inputs + 1;
         let half = self.period / 2.0;
-        for (d, device) in self.devices.iter().enumerate() {
+        let device = self.devices[d];
+        {
             let p = &self.ports[device.port..];
             let i = &mut self.z[tail + device.out..];
             let j = &mut self.device_jacobian[device.out * 3..];
@@ -990,11 +1014,6 @@ impl Circuit {
                 }
             }
         }
-        if !dc {
-            for (i, reference) in self.z[tail..].iter_mut().zip(&self.current_reference) {
-                *i -= reference;
-            }
-        }
     }
 
     /// Newton's method on the ports, from their last values: p = linear + K i(p)
@@ -1006,6 +1025,17 @@ impl Circuit {
             let row = &self.port_matrix[port * columns..port * columns + tail];
             self.linear[port] = fast::dot(row, &self.z[..tail]);
         }
+        let converged = self.iterate(dc);
+        if converged {
+            self.last_linear[..mv].copy_from_slice(&self.linear[..mv]);
+        }
+        converged
+    }
+
+    /// Newton's method from the ports' values, on the linear part in `self.linear`
+    fn iterate(&mut self, dc: bool) -> bool {
+        let mv = self.port_nodes.len();
+        let tail = self.states + self.inputs + 1;
         if mv == 0 {
             self.iterations = 0;
             return true;
@@ -1128,63 +1158,100 @@ impl Circuit {
     }
 
     fn solve_nonlinear(&mut self) {
-        // The first guess: the ports' last three values, extrapolated by a parabola
-        for ((port, previous), older) in
-            self.ports.iter_mut().zip(self.previous_ports.iter_mut()).zip(self.older_ports.iter_mut())
-        {
-            let last = *port;
-            *port = 3.0 * (last - *previous) + *older;
-            *older = *previous;
-            *previous = last;
+        // The first guess: the ports' last three values, extrapolated by a parabola (a junction's no further into
+        // conduction than a Newton step would go)
+        for device in &self.devices {
+            for c in device.port..device.port + device.ports() {
+                let last = self.ports[c];
+                let guess = 3.0 * (last - self.previous_ports[c]) + self.older_ports[c];
+                self.ports[c] = if device.junction != 0.0 { last + device.limit(guess - last, last) } else { guess };
+                self.older_ports[c] = self.previous_ports[c];
+                self.previous_ports[c] = last;
+            }
         }
         if !self.newton(false) {
             self.restarts += 1;
-            // Out of the circuit's reach (a NaN in, a divergence): start again from the linear part's guess
-            for p in 0..self.ports.len() {
-                self.ports[p] = if self.linear[p].is_finite() { self.linear[p] } else { 0.0 };
-            }
-            if !self.newton(false) {
-                self.ports.iter_mut().for_each(|p| *p = 0.0);
+            if !self.continuation() {
+                // Out of the circuit's reach (a NaN in): the last sample's solution
+                self.ports.copy_from_slice(&self.previous_ports);
                 self.evaluate(false);
             }
         }
+    }
+
+    /// A sample Newton's method failed on (a hard edge: a transistor saturating into a transformer), solved by
+    /// continuation: the ports' equations moved from the last sample's, which its solution solves, to this one's in
+    /// steps, each from the last step's solution, shorter after a failure and longer after a success
+    fn continuation(&mut self) -> bool {
+        let mv = self.port_nodes.len();
+        self.target_linear[..mv].copy_from_slice(&self.linear[..mv]);
+        if self.target_linear[..mv].iter().any(|v| !v.is_finite()) {
+            return false;
+        }
+        self.ports.copy_from_slice(&self.previous_ports);
+        let (mut done, mut step) = (0.0f64, 0.125f64);
+        while done < 1.0 {
+            let to = (done + step).min(1.0);
+            for p in 0..mv {
+                self.linear[p] = self.last_linear[p] + to * (self.target_linear[p] - self.last_linear[p]);
+            }
+            self.saved_ports[..mv].copy_from_slice(&self.ports[..mv]);
+            if self.iterate(false) {
+                done = to;
+                step *= 2.0;
+            } else {
+                self.ports[..mv].copy_from_slice(&self.saved_ports[..mv]);
+                step *= 0.25;
+                if step < 1e-6 {
+                    return false;
+                }
+            }
+        }
+        self.last_linear[..mv].copy_from_slice(&self.target_linear[..mv]);
+        true
     }
 
     /// Replaces every nonlinear part (tubes, transistors, diodes, cores) by its slopes at the operating point, for
     /// good: a linear circuit, but for the variable resistors, solved without Newton's method (the analog units'
     /// economy mode). Allocates: call when preparing
     pub fn linearize(&mut self) {
+        self.linearize_except(&[]);
+    }
+
+    /// [`Self::linearize`], but for the devices named in @p keep (a gain cell's FET, a rectifier's diodes), which stay
+    /// nonlinear: Newton's method on their ports alone, the rest of the circuit folded into a few matrices. Allocates
+    pub fn linearize_except(&mut self, keep: &[&str]) {
         let mut l =
             Linearized { ports: self.ports.clone(), jacobian: self.device_jacobian.clone(), ..Default::default() };
-        for device in &self.devices {
-            if matches!(device.kind, Kind::Variable(_)) {
-                l.var.push(device.port);
-                l.var_outs.push(device.out);
+        for (d, device) in self.devices.iter().enumerate() {
+            if matches!(device.kind, Kind::Variable(_))
+                || keep.iter().any(|k| k.eq_ignore_ascii_case(&self.device_names[d]))
+            {
+                l.kept.push(d);
+                l.var.extend(device.port..device.port + device.ports());
+                l.var_outs.extend(device.out..device.out + device.outs());
             } else {
                 l.lin.extend(device.port..device.port + device.ports());
                 l.lin_outs.extend(device.out..device.out + device.outs());
             }
         }
-        let (nl, no, nv) = (l.lin.len(), l.lin_outs.len(), l.var.len());
+        let (nl, no, nv, nvo) = (l.lin.len(), l.lin_outs.len(), l.var.len(), l.var_outs.len());
         l.jl = vec![0.0; no * nl];
         for (i, &o) in l.lin_outs.iter().enumerate() {
             for (j, &c) in l.lin.iter().enumerate() {
                 l.jl[i * nl + j] = self.slope(&l, o, c);
             }
         }
-        for &v in &l.var {
-            let device = self.devices.iter().find(|d| d.port == v);
-            l.conductance
-                .push(device.and_then(|d| if let Kind::Variable(x) = d.kind { Some(x) } else { None }).unwrap_or(0));
-        }
         l.m = vec![0.0; nl * nl];
         l.w = vec![0.0; nv * nl];
-        l.r = vec![0.0; nv * nv];
+        l.r = vec![0.0; nv * nvo];
         l.a = vec![0.0; nl * nl];
         l.pivots = vec![0; nl.max(1)];
         l.b = vec![0.0; self.port_nodes.len()];
         l.rhs = vec![0.0; nl.max(nv)];
+        l.c = vec![0.0; nv];
         l.system = vec![0.0; nv * nv];
+        l.var_pivots = vec![0; nv.max(1)];
         self.linearized = Some(l);
         self.relinearize();
     }
@@ -1204,7 +1271,7 @@ impl Circuit {
         let columns = self.columns;
         let tail = self.states + self.inputs + 1;
         let k = |row: usize, out: usize| self.port_matrix[row * columns + tail + out];
-        let (nl, nv) = (l.lin.len(), l.var.len());
+        let nl = l.lin.len();
         // K_LL J_L and K_VL J_L, by the linearized outputs
         let kj = |row: usize, j: usize, l: &Linearized| -> f64 {
             l.lin_outs.iter().enumerate().map(|(q, &o)| k(row, o) * l.jl[q * nl + j]).sum()
@@ -1227,13 +1294,14 @@ impl Circuit {
             }
         }
         // R = K_VV + W K_LV
+        let nvo = l.var_outs.len();
         for (i, &pi) in l.var.iter().enumerate() {
             for (j, &oj) in l.var_outs.iter().enumerate() {
                 let mut v = k(pi, oj);
                 for (q, &pq) in l.lin.iter().enumerate() {
                     v += l.w[i * nl + q] * k(pq, oj);
                 }
-                l.r[i * nv + j] = v;
+                l.r[i * nvo + j] = v;
             }
         }
         self.linearized = Some(l);
@@ -1249,26 +1317,17 @@ impl Circuit {
             let row = &self.port_matrix[port * columns..port * columns + tail];
             l.b[port] = fast::dot(row, &self.z[..tail]) - l.ports[port];
         }
-        // The variables: (I - R G) dp_V = b_V + W b_L + R (G p0_V - i0_V)
+        // The kept ports: dp_V = c + R di_V(p_V), c = b_V + W b_L, by Newton's method from their last values (one
+        // step for variable resistors alone: they are linear)
         for (i, &pi) in l.var.iter().enumerate() {
             let mut q = l.b[pi];
             for (j, &pj) in l.lin.iter().enumerate() {
                 q += l.w[i * nl + j] * l.b[pj];
             }
-            for (j, (&pj, &oj)) in l.var.iter().zip(&l.var_outs).enumerate() {
-                let gj = self.conductances[l.conductance[j]];
-                q += l.r[i * nv + j] * (gj * l.ports[pj] - self.current_reference[oj]);
-                l.system[i * nv + j] = if i == j { 1.0 } else { 0.0 } - l.r[i * nv + j] * gj;
-            }
-            l.rhs[i] = q;
+            l.c[i] = q;
         }
         if nv > 0 {
-            solve(&mut l.system, &mut l.rhs[..nv], nv);
-        }
-        for (i, (&pi, &oi)) in l.var.iter().zip(&l.var_outs).enumerate() {
-            let gi = self.conductances[l.conductance[i]];
-            self.ports[pi] = l.ports[pi] + l.rhs[i];
-            self.z[tail + oi] = gi * self.ports[pi] - self.current_reference[oi];
+            self.solve_kept(&mut l);
         }
         // The linearized ports: dp_L = M (b_L + K_LV di_V), and their currents di_L = J_L dp_L
         for (i, &pi) in l.lin.iter().enumerate() {
@@ -1290,6 +1349,84 @@ impl Circuit {
             self.z[tail + o] = di;
         }
         self.linearized = Some(l);
+    }
+
+    /// Newton's method on the kept ports of a linearized circuit: F = c + R di_V(p_V) - dp_V
+    fn solve_kept(&mut self, l: &mut Linearized) {
+        let tail = self.states + self.inputs + 1;
+        let (nv, nvo) = (l.var.len(), l.var_outs.len());
+        for _ in 0..MAX_ITERATIONS {
+            for &d in &l.kept {
+                self.evaluate_device(d, false);
+            }
+            for &o in &l.var_outs {
+                self.z[tail + o] -= self.current_reference[o];
+            }
+            // The residual, and the Jacobian I - R J_V (J_V block diagonal: each device's outputs by its ports)
+            for (i, &pi) in l.var.iter().enumerate() {
+                let mut f = l.c[i] - (self.ports[pi] - l.ports[pi]);
+                for (j, &oj) in l.var_outs.iter().enumerate() {
+                    f += l.r[i * nvo + j] * self.z[tail + oj];
+                }
+                l.rhs[i] = f;
+                let row = &mut l.system[i * nv..i * nv + nv];
+                row.iter_mut().for_each(|v| *v = 0.0);
+                row[i] = 1.0;
+            }
+            let mut vo = 0;
+            let mut vp = 0;
+            for &d in &l.kept {
+                let device = self.devices[d];
+                for o in 0..device.outs() {
+                    for c in 0..device.ports() {
+                        let slope = self.device_jacobian[(device.out + o) * 3 + c];
+                        if slope != 0.0 {
+                            for i in 0..nv {
+                                l.system[i * nv + vp + c] -= l.r[i * nvo + vo + o] * slope;
+                            }
+                        }
+                    }
+                }
+                vo += device.outs();
+                vp += device.ports();
+            }
+            if !lu_factor(&mut l.system, &mut l.var_pivots, nv) {
+                return;
+            }
+            lu_solve(&l.system, &l.var_pivots, &mut l.rhs[..nv], nv);
+            let mut largest = 0.0f64;
+            let mut vp = 0;
+            for &d in &l.kept {
+                let device = self.devices[d];
+                for c in 0..device.ports() {
+                    let port = device.port + c;
+                    let step = device.limit(l.rhs[vp + c], self.ports[port]);
+                    l.rhs[vp + c] = step;
+                    largest = largest.max(step.abs() / (1.0 + self.ports[port].abs()));
+                    self.ports[port] += step;
+                }
+                vp += device.ports();
+            }
+            if !largest.is_finite() {
+                return;
+            }
+            if largest < TOLERANCE {
+                // The currents follow the last step to first order (as in `iterate`)
+                let mut vp = 0;
+                for &d in &l.kept {
+                    let device = self.devices[d];
+                    for o in 0..device.outs() {
+                        let mut di = 0.0;
+                        for c in 0..device.ports() {
+                            di += self.device_jacobian[(device.out + o) * 3 + c] * l.rhs[vp + c];
+                        }
+                        self.z[tail + device.out + o] += di;
+                    }
+                    vp += device.ports();
+                }
+                return;
+            }
+        }
     }
 
     /// Back at the operating point, as after [`Self::new`] (no allocation; the operating point of the pots the circuit

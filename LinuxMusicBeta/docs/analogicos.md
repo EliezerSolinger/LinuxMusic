@@ -42,7 +42,33 @@ próximo.
         terminais 6 ligados (um circuito de sidechain com as duas unidades), plugin `la2a` (o pad do jumper J1: GAIN 50
         dá ganho unitário), painel 3U fiel (frente e fundo)
   - [ ] O ruído (75 dB abaixo de +10 dBm no manual), quando o ruído próprio entrar na base
-- [ ] UREI 1176LN
+- [ ] UREI 1176LN (Rev D, black face)
+  - [x] Motor: transistores bipolares e FET de junção (Gummel-Poon básico, Shichman-Hodges, como os do ngspice);
+        continuação nas amostras em que o Newton falha (um transistor saturando num transformador); linearização
+        parcial (`Circuit::linearize_except`: o modo econômico mantém não lineares as peças pedidas)
+  - [x] Circuito do esquema Rev D (`spice/urei1176.cir`: entrada em T com ponte, T1 UTC O-12, estágio de redução com
+        o FET e o LN, pré-amplificador, OUTPUT de 250 k; `spice/urei1176-output.cir`: o amplificador de saída do 1108
+        em classe A no T2; `spice/urei1176-sidechain.cir`: escada de razões, amplificador de controle, retificador de
+        onda completa, ATTACK e RELEASE no C22). A/B contra o ngspice de -72 a -94 dB
+  - [x] Contra o manual da UREI (`lm-dsp/tests/urei1176.rs`): ganho máximo 45,4 dB (45 +- 1); resposta +- 0,3 dB de
+        20 Hz a 20 kHz; o Q bias pelo procedimento da fábrica (1 dB a menos em +5 dBu); razões 3,8, 7,3, 11 e 18,5:1
+        de 10 a 20 dB acima do limiar; release de 59 ms a 1,06 s (63 %, especificação 50 ms a 1,1 s); THD abaixo de
+        0,23 % limitando de 50 Hz a 15 kHz (< 0,5 %); sobrecarga de +20 dBu estável em todas as razões
+  - [x] Unidades com tolerâncias (cada uma calibrada pelo seu Q bias), modo econômico (o FET e os diodos não lineares,
+        à taxa do host: 4,5 % de um núcleo contra 18 %), par estéreo pelo 1176SA (as linhas de controle ligadas)
+  - [ ] Plugin `urei1176`, painel 2U fiel, traduções
+  - Diferenças conhecidas e o que foi deduzido:
+    - O T2 (UA-5002) não tem dados publicados: as espiras deduzidas do circuito e do manual (secundário 1:1, enrolamento
+      de emissor 1/10, terciário 0,87 do secundário, acoplamento 0,9999); o terciário pelo R28 é a realimentação.
+    - O amplificador de controle segue a Figura 5 do manual da UA (topologia e valores) com o que a Rev D mostra
+      diferente (R78 na escada, R38 e R47 do trilho desacoplado, C18 ao terra); o R83 (selecionado na fábrica) não
+      está impresso.
+    - Os limiares: 4:1 começa em -28 dBu (tabela: -30 +- 2; a Figura 3-1 do mesmo manual põe uns 3 dB acima); 8:1,
+      12:1 e 20:1 em -23, -21 e -18 dBu, 3 a 6 dB acima da tabela (-26, -25, -24).
+    - O ataque (de 42 a 250 us em dB de GR, de 52 us a 1,8 ms na tensão de controle) contra 20 a 800 us: o manual não
+      diz como mede.
+    - A troca de razão dá um tranco na linha de controle, como na Rev D (a Rev E pôs 10 M nas chaves contra isso).
+    - O par estéreo custa 46 % de um núcleo (o sidechain junto cresce ao quadrado); a otimizar.
 - [ ] Empirical Labs Distressor (EL8-X)
 - [ ] Fairchild 670
 - [ ] dbx 160A/160X
