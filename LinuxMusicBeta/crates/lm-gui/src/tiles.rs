@@ -297,11 +297,13 @@ mod tests {
     #[test]
     fn a_waiting_block_that_scrolled_away_is_not_asked_again() {
         let mut port = FakePort::new(Config { tracks: 1, slow_delay: None, slow_track: usize::MAX }).expect("the demo");
-        let res = Resource::new("sample", "0000000000000000").expect("a valid key");
+        let res = Resource::new("sample", &format!("{:064x}", 0)).expect("a valid key");
+        // its peaks are being made: the port answers Waiting
+        port.regenerate(res.clone(), std::time::Duration::from_secs(3600));
         let mut cache = TileCache::default();
         cache.want(&res, 0, 0..1);
         cache.fetch(&mut port, Default::default());
-        // unknown to the port: answered Waiting, so another frame is asked
+        // so another frame is asked
         assert!(cache.waiting());
         // the next frame no longer wants it: it is dropped, and the animation stops
         cache.fetch(&mut port, Default::default());
@@ -311,7 +313,8 @@ mod tests {
     #[test]
     fn a_block_in_flight_is_asked_once_and_a_failure_stops_it() {
         let mut port = FakePort::new(Config { tracks: 1, slow_delay: None, slow_track: usize::MAX }).expect("the demo");
-        let res = Resource::new("sample", "0000000000000001").expect("a valid key");
+        let res = Resource::new("sample", &format!("{:064x}", 1)).expect("a valid key");
+        port.regenerate(res.clone(), std::time::Duration::from_secs(3600));
         let mut cache = TileCache::default();
         cache.want(&res, 0, 0..1);
         cache.fetch(&mut port, Default::default());
@@ -334,11 +337,11 @@ mod tests {
     fn the_resources_kept_are_bounded_and_forget_removes_the_name() {
         let mut cache = TileCache::default();
         for i in 0..(MAX_RESOURCES + 40) {
-            let res = Resource::new("sample", &format!("{i:016x}")).expect("a valid key");
+            let res = Resource::new("sample", &format!("{i:064x}")).expect("a valid key");
             cache.want(&res, 0, 0..1);
         }
         assert_eq!(cache.resources(), MAX_RESOURCES);
-        let res = Resource::new("sample", &format!("{:016x}", MAX_RESOURCES + 39)).expect("a valid key");
+        let res = Resource::new("sample", &format!("{:064x}", MAX_RESOURCES + 39)).expect("a valid key");
         assert_eq!(cache.resources(), cache.by_slot.len());
         cache.forget(&res);
         assert_eq!(cache.resources(), MAX_RESOURCES - 1);

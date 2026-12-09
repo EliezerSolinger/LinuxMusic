@@ -1359,7 +1359,18 @@ impl CorePort for FakePort {
     }
 
     fn set_ui(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
-        Pending::Ready(self.ui.with_path(&path, value).map(|u| self.ui = u))
+        // the path is made when absent, as the session's document does (an object key that is not there yet starts
+        // empty): `["instrument", "tab"]` is written before any `instrument` exists
+        let mut ui = self.ui.clone();
+        for n in 1..path.len() {
+            if ui.at_path(&path[..n]).is_none() && matches!(path[n - 1], PathStep::Key(_)) {
+                match ui.with_path(&path[..n], Value::empty_object()) {
+                    Ok(u) => ui = u,
+                    Err(e) => return Pending::Ready(Err(e)),
+                }
+            }
+        }
+        Pending::Ready(ui.with_path(&path, value).map(|u| self.ui = u))
     }
 
     fn midi_learn(&mut self, target: lm_port::MapTarget, scope: lm_port::MapScope) -> Pending<lm_port::LearnId> {

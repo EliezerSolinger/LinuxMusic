@@ -1240,6 +1240,8 @@ pub struct InstrumentWindow {
     /// (the height is the full range whatever the amount)
     env_scale: u8,
     held: Option<u8>,
+    /// a note was started by the mouse and the button is still down: the release is read wherever the pointer is
+    pointer_down: bool,
     /// the notes this window has sounding (I-15), released on mouse-up, focus loss and close
     live: Live,
     /// the computer keys held, by key name
@@ -1383,6 +1385,7 @@ impl InstrumentWindow {
             keyboard: false,
             env_scale: 0,
             held: None,
+            pointer_down: false,
             live: Live::default(),
             played: HashMap::new(),
             focus: cx.focus_handle(),
@@ -1443,6 +1446,7 @@ impl InstrumentWindow {
         let core = self.scx.core.clone();
         self.live.release_all(&core, cx);
         self.held = None;
+        self.pointer_down = false;
         cx.notify();
     }
 
@@ -1851,6 +1855,7 @@ impl InstrumentWindow {
                         w.held = key_at(b, ev.position);
                         if let Some(k) = w.held {
                             w.play(k, key_velocity(b, ev.position), cx);
+                            w.pointer_down = true;
                         }
                         cx.notify();
                     }
@@ -2063,9 +2068,10 @@ impl InstrumentWindow {
                             if let Some(k) = hit {
                                 if let Some(key) = keys.get(k) {
                                     w.play(*key, live::DEFAULT_VELOCITY, cx);
+                                    w.pointer_down = true;
                                 }
+                                // the render asks for the frames that fade the light
                                 w.lit = Some((k, Instant::now()));
-                                window.request_animation_frame();
                                 cx.notify();
                             }
                         }),
@@ -2642,6 +2648,8 @@ impl InstrumentWindow {
         mrows.push(
             div()
                 .flex()
+                // five buttons are wider than the dock: the row wraps, so none is out of reach
+                .flex_wrap()
                 .gap(px(6.))
                 .child(
                     button("iw-tuning-scale", "Scale .scl", has("scale"), THEME.green)
@@ -2871,6 +2879,14 @@ impl InstrumentWindow {
     }
 }
 
+/// Where the first piece of the kit is, for the tests that click it
+#[cfg(test)]
+pub(crate) fn first_kit_piece(t: &TrackView, plugin: &str, b: Bounds<Pixels>) -> Point<Pixels> {
+    let n =
+        if plugin != "drummachines" && t.outputs.len() > 1 { t.outputs.len() } else { super::steps::GM_DRUMS.len() };
+    piece_at(b, 0, n.max(1)).0
+}
+
 /// Where a kit piece is drawn: a row of circles, the first (the kick) bigger
 fn piece_at(b: Bounds<Pixels>, k: usize, n: usize) -> (Point<Pixels>, Pixels) {
     let w = b.size.width.as_f32() / n as f32;
@@ -3084,6 +3100,14 @@ impl Render for InstrumentWindow {
                     .children(body),
             )
             .when(self.keyboard, |d| d.child(self.keyboard_view(cx)))
+            // a note the mouse started ends wherever the button comes up, even outside this window's panel
+            .children(self.pointer_down.then(|| {
+                super::piano_roll::kit::capture(
+                    cx.entity().downgrade(),
+                    |_, _, _, _| {},
+                    |w, _, _, cx| w.release_notes(cx),
+                )
+            }))
             .child(self.footer(&t, &ctls, cx))
             .children(popup_layer(self, cx))
     }

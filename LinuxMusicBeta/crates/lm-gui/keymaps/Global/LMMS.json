@@ -11,6 +11,15 @@
     "view.midi_maps": [
       "secondary-6"
     ],
+    "view.steps": [
+      "secondary-2"
+    ],
+    "view.piano_roll": [
+      "secondary-3"
+    ],
+    "view.automation": [
+      "secondary-4"
+    ],
     "view.next_page": [
       "ctrl-tab"
     ],
@@ -65,6 +74,9 @@
   "unsure": {
     "view.composition": "F-JAN-022: Ctrl+1 is the arrangement",
     "view.mixing": "F-JAN-022: Ctrl+5 is the mixer",
-    "view.midi_maps": "F-JAN-022: Ctrl+6 is the controllers"
+    "view.midi_maps": "F-JAN-022: Ctrl+6 is the controllers",
+    "view.steps": "F-JAN-022: Ctrl+2 is the patterns",
+    "view.piano_roll": "F-JAN-022: Ctrl+3 is the notes",
+    "view.automation": "F-JAN-022: Ctrl+4 is the automation"
   }
 }

@@ -394,7 +394,8 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
             )
             .on_scroll(cx.listener(|ws, ev: &ScrollEvent, _, cx| {
                 let d = ev.delta.pixel_delta(px(16.0)).y.as_f32();
-                let step = if ev.modifiers.shift { 10.0 } else { 1.0 };
+                let coarse = keymap::wheel("Transport", "transport.tempo_wheel_coarse", &ev.modifiers);
+                let step = if coarse { 10.0 } else { 1.0 };
                 let bpm = first_bpm(ws.core.read(cx).port().root()) + d.signum() as f64 * step;
                 set_bpm(ws, bpm, cx);
             }))

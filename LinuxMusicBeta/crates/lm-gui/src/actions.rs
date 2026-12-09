@@ -522,7 +522,7 @@ pub const REGISTRY: &[ActionDef] = &[
         "piano_roll::PrStepShorter",
         "Step input: shorter",
         "Notes",
-        &["alt-left"],
+        &["secondary-alt-left"],
         Some("PianoRoll"),
     ),
     a(
@@ -530,7 +530,7 @@ pub const REGISTRY: &[ActionDef] = &[
         "piano_roll::PrStepLonger",
         "Step input: longer",
         "Notes",
-        &["alt-right"],
+        &["secondary-alt-right"],
         Some("PianoRoll"),
     ),
     a("notes.scroll_up", "piano_roll::PrScrollUp", "Scroll up", "Notes", &["up"], Some("PianoRoll")),

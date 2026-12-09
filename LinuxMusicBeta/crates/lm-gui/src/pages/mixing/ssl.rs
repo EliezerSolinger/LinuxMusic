@@ -879,7 +879,7 @@ impl MixingPage {
         )
         .debug_selector(move || format!("vca-{}", id.number))
         .on_click(cx.listener(move |p, ev: &gpui::ClickEvent, _, cx| {
-            let back = ev.modifiers().shift;
+            let back = crate::keymap::holds("Mixing", "mix.vca.previous", &ev.modifiers());
             let next = if back { (group + 8) % 9 } else { (group + 1) % 9 };
             p.apply("VCA group", vec![EditOp::set(id, &[VCA_KEY], Value::int(next))], cx);
         }))

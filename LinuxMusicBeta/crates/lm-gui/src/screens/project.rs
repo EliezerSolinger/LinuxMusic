@@ -77,6 +77,10 @@ impl ProjectDialog {
         let status = scx.core.read(cx).port().status().clone();
         let folder_v = status.get("project").map(|p| text(p, "folder")).unwrap_or_default();
         let path = cx.new(|cx| InputState::new(window, cx).placeholder(tr("/path/to/a/project or a .zip")));
+        // a window that asks for a path is ready to be typed in
+        if matches!(part, Part::Open | Part::Import | Part::ExportMidi) {
+            path.update(cx, |st, cx| st.focus(window, cx));
+        }
         let folder = cx.new(|cx| InputState::new(window, cx).default_value(folder_v));
         let notes_before = {
             let root = scx.core.read(cx).port().root().clone();

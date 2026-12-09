@@ -17,7 +17,7 @@ fn a_chosen_preset_rebinds_the_contexts_keys(cx: &mut TestAppContext) {
         cx.clear_key_bindings();
         crate::actions::bind_keys(cx, &prefs)
     });
-    keys(cx, "ctrl-5");
+    keys(cx, "secondary-5");
     assert_eq!(ws.read_with(cx, |ws, _| ws.page), Page::Mixing, "the LMMS preset puts the mixer on Ctrl+5");
 }
 

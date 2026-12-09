@@ -225,6 +225,7 @@ impl Settings {
                     .gap(px(6.))
                     .child(
                         button("krestore", tr("Restore the preset"), false, 0)
+                            .debug_selector(|| "krestore".into())
                             .when(!keymap::has_changes(prefs, ctx), |b| b.opacity(0.4))
                             .on_click(cx.listener(move |s, _, _, cx| {
                                 let node = keymap::restored(s.prefs(cx), ctx);

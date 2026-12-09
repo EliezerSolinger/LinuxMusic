@@ -32,12 +32,12 @@ impl InstrumentWindow {
                 .gap(px(6.))
                 .w_full()
                 .child(
-                    button(SharedString::from(format!("iw-ne-on-{}", id.number)), tr("On"), on, THEME.green).on_click(
-                        cx.listener(move |w, _, _, cx| {
+                    button(SharedString::from(format!("iw-ne-on-{}", id.number)), tr("On"), on, THEME.green)
+                        .debug_selector(move || format!("iw-ne-on-{}", id.number))
+                        .on_click(cx.listener(move |w, _, _, cx| {
                             let core = w.scx.core.clone();
                             apply_ops(&core, "Bypass", vec![EditOp::set(id, &["bypass"], Value::bool(on))], cx);
-                        }),
-                    ),
+                        })),
                 )
                 .child(
                     div()
@@ -48,6 +48,7 @@ impl InstrumentWindow {
                 )
                 .child(
                     button(SharedString::from(format!("iw-ne-up-{}", id.number)), "↑", false, 0)
+                        .debug_selector(move || format!("iw-ne-up-{}", id.number))
                         .opacity(if i > 0 { 1.0 } else { 0.4 })
                         .on_click(cx.listener(move |w, _, _, cx| {
                             if i > 0 {
@@ -57,6 +58,7 @@ impl InstrumentWindow {
                 )
                 .child(
                     button(SharedString::from(format!("iw-ne-down-{}", id.number)), "↓", false, 0)
+                        .debug_selector(move || format!("iw-ne-down-{}", id.number))
                         .opacity(if i + 1 < count { 1.0 } else { 0.4 })
                         .on_click(cx.listener(move |w, _, _, cx| {
                             if i + 1 < count {
@@ -64,12 +66,14 @@ impl InstrumentWindow {
                             }
                         })),
                 )
-                .child(button(SharedString::from(format!("iw-ne-remove-{}", id.number)), "×", false, 0).on_click(
-                    cx.listener(move |w, _, _, cx| {
-                        let core = w.scx.core.clone();
-                        apply_ops(&core, "Remove a note effect", vec![EditOp::Remove { id: Ref::Id(id) }], cx);
-                    }),
-                ))
+                .child(
+                    button(SharedString::from(format!("iw-ne-remove-{}", id.number)), "×", false, 0)
+                        .debug_selector(move || format!("iw-ne-remove-{}", id.number))
+                        .on_click(cx.listener(move |w, _, _, cx| {
+                            let core = w.scx.core.clone();
+                            apply_ops(&core, "Remove a note effect", vec![EditOp::Remove { id: Ref::Id(id) }], cx);
+                        })),
+                )
                 .into_any_element();
             let controls = match schema_of(&core, &plugin, cx) {
                 Some(schema) => controls_of(id, v, &schema, &root),
@@ -90,7 +94,9 @@ impl InstrumentWindow {
             .into_iter()
             .map(|p| {
                 let plugin = p.id.clone();
+                let selector = format!("iw-ne-add-{}", p.id);
                 button(SharedString::from(format!("iw-ne-add-{}", p.id)), plugin_name(plugins, &p.id), false, 0)
+                    .debug_selector(move || selector.clone())
                     .h(px(24.))
                     .px(px(10.))
                     .on_click(cx.listener(move |w, _, _, cx| w.add_note_effect(&plugin, cx)))

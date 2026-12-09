@@ -189,6 +189,20 @@ pub const MOUSE: &[MouseDef] = &[
         target: "Tempo",
         gestures: &["shift-drag"],
     },
+    MouseDef {
+        id: "transport.tempo_wheel_coarse",
+        ctx: "Transport",
+        label: "Tempo, 10 BPM by the wheel",
+        target: "Tempo",
+        gestures: &["shift-wheel"],
+    },
+    MouseDef {
+        id: "mix.vca.previous",
+        ctx: "Mixing",
+        label: "VCA group, the previous one",
+        target: "VCA button",
+        gestures: &["shift-click"],
+    },
     MouseDef { id: "mix.fader.fine", ctx: "Mixing", label: "Fine", target: "Fader", gestures: &["shift-drag"] },
     MouseDef { id: "mix.fader.wheel", ctx: "Mixing", label: "Fader, 1 dB", target: "Fader", gestures: &["wheel"] },
     MouseDef {

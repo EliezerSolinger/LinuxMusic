@@ -156,7 +156,8 @@ impl Core {
         let midi = (self.port.midi_activity(u64::MAX).0, self.port.learning());
         let midi_changed = midi != self.midi_seen || !self.midi_ui.is_empty();
         self.midi_seen = midi;
-        if changed || redraw || midi_changed || self.shown.values().any(|m| *m > 0.0) {
+        // an error of a call made since the last pump: the workspace redraws to show it as a notice
+        if changed || redraw || midi_changed || !self.errors.is_empty() || self.shown.values().any(|m| *m > 0.0) {
             cx.notify();
         }
     }

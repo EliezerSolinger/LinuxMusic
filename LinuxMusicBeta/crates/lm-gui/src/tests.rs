@@ -779,7 +779,8 @@ fn sends(cx: &mut TestAppContext) {
     assert!(!channel(&ws, cx, a).sends.iter().any(|s| s.to == b), "a second click removes it");
 }
 
-/// ←/→ select; ↑/↓ the selected fader 1 dB, Shift 3 dB, Alt 0.1 dB; Alt+→ moves the channel; Delete removes it;
+/// ←/→ select; ↑/↓ the selected fader 1 dB, Shift 3 dB, Ctrl 0.1 dB (F-MIX-013); Alt+→ moves the channel; Delete
+/// removes it;
 /// Shift+Insert adds one
 #[gpui::test]
 fn desk_keys(cx: &mut TestAppContext) {
@@ -792,8 +793,8 @@ fn desk_keys(cx: &mut TestAppContext) {
     assert!((db(cx) - 1.0).abs() < 1e-6, "up: +1 dB, {}", db(cx));
     keys(cx, "shift-down");
     assert!((db(cx) + 2.0).abs() < 1e-6, "shift+down: -3 dB, {}", db(cx));
-    keys(cx, "alt-up");
-    assert!((db(cx) + 1.9).abs() < 1e-6, "alt+up: +0.1 dB, {}", db(cx));
+    keys(cx, "secondary-up");
+    assert!((db(cx) + 1.9).abs() < 1e-6, "ctrl+up: +0.1 dB, {}", db(cx));
     let m = mixing(&ws, cx);
     keys(cx, "right");
     assert_ne!(m.read_with(cx, |m, _| m.selected), Some(id), "right selects the next one");
@@ -836,6 +837,17 @@ fn strip_menu(cx: &mut TestAppContext) {
         button_at(cx, p, MouseButton::Right, 1);
     };
     menu(cx);
+    // (the menu is a scrolling list of at most 420 px: the channel counts and the outputs are far down it)
+    let down = |cx: &mut VisualTestContext, by: f32| {
+        let at = center(cx, "menu-rename");
+        cx.simulate_event(gpui::ScrollWheelEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    down(cx, 300.);
     click(cx, "menu-channels-4");
     assert_eq!(channel(&ws, cx, id).channels, 4, "track channels");
     menu(cx);
@@ -846,12 +858,19 @@ fn strip_menu(cx: &mut TestAppContext) {
     assert!(channel(&ws, cx, id).color.is_none(), "reset");
     let group = model::channels(&root(&ws, cx)).iter().find(|c| c.kind == ChannelKind::Group).unwrap().id;
     menu(cx);
+    for _ in 0..5 {
+        down(cx, 300.);
+    }
     click(cx, &format!("menu-output-{}", group.number));
     assert_eq!(channel(&ws, cx, id).output, Some(group), "the output");
     // remove unused: a new channel nothing uses goes away
-    let n = model::channels(&root(&ws, cx)).len();
+    let before: Vec<NodeId> = model::channels(&root(&ws, cx)).iter().map(|c| c.id).collect();
+    let n = before.len();
     keys(cx, "shift-insert");
-    menu(cx);
+    // (the page follows the new channel: its strip is the one on screen)
+    let new = model::channels(&root(&ws, cx)).iter().map(|c| c.id).find(|c| !before.contains(c)).expect("a new channel");
+    let p = center(cx, &format!("name-{}", new.number));
+    button_at(cx, p, MouseButton::Right, 1);
     click(cx, "menu-remove-unused");
     assert!(model::channels(&root(&ws, cx)).len() <= n, "the unused channel is gone");
 }
@@ -1514,6 +1533,9 @@ fn effect_rack(cx: &mut TestAppContext) {
     let ins = channel(&ws, cx, ch).inserts;
     assert_eq!(ins.len(), n + 1);
     let last = ins.len() - 1;
+    // (the add was made from the picker's window: the chain's own window draws again to show the new card)
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
     click(cx, &format!("ef-led-{last}"));
     assert!(channel(&ws, cx, ch).inserts[last].bypass);
     click(cx, &format!("ef-gear-{last}"));
@@ -2458,7 +2480,9 @@ fn kit_picture_plays(cx: &mut TestAppContext) {
         .find(|t| t.instrument.as_ref().is_some_and(|(_, p)| &**p == "avldrums"));
     let Some(t) = t else { return };
     open_screen(&ws, cx, Screen::Instrument, Some(t.id));
-    let p = center(cx, "iw-kit");
+    // the first piece of the row (the centre of the row falls between two pieces when their number is even)
+    let plugin = t.instrument.as_ref().map(|(_, p)| p.clone()).expect("an instrument");
+    let p = crate::screens::instrument::first_kit_piece(&t, &plugin, bounds(cx, "iw-kit"));
     cx.simulate_mouse_down(p, MouseButton::Left, Modifiers::none());
     cx.run_until_parked();
     assert_eq!(log.held().len(), 1);

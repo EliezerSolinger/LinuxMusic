@@ -92,10 +92,10 @@
       "left"
     ],
     "notes.step_shorter": [
-      "alt-left"
+      "secondary-alt-left"
     ],
     "notes.step_longer": [
-      "alt-right"
+      "secondary-alt-right"
     ],
     "notes.scroll_up": [
       "up"
