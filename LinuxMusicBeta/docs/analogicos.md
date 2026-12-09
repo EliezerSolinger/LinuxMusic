@@ -167,7 +167,14 @@ próximo.
       BANDWIDTH fixa em 8,5 (a que dá os 18 dB: dedução), ATTEN SEL em 10 kc; o amplificador pela especificação
       (ganho unitário, 2ª harmônica de 0,15 % a +10 dBm, excursão até +24 dBm). Graves +14,5/-18,7 dB, picos 17,7 a
       19,2 dB. Plugin `pultec-eqh2`, painel 2U no traje da EQP-1
-- [ ] Pultec HLF-3C
+- [x] Pultec HLF-3C (09/12), por equações sobre a rede passiva exata (`analog::network`). O esquema (engenharia
+      reversa de J. Erland, gyraf.dk) não pôde ser lido aqui (a GroupDIY bloqueia); o que se sabe: seções Butterworth
+      em T de 500 Ω terminadas em 600, indutâncias de ~20 a 800 mH (corte de graves) e ~6,5 a 80 mH (corte de
+      agudos), as posições OFF, 50…2000 cps e 15…1,5 kc, OFF. Peças de cada posição do protótipo de 3ª ordem
+      (L = R/2ω dá exatamente os 800 e 20 mH citados), resistências dos indutores deduzidas; fonte e carga de 600 Ω,
+      os 6 dB do divisor são a perda de inserção do aparelho passivo. Algumas fontes dizem 12 dB/oitava; as seções
+      em T e as indutâncias citadas são de 3ª ordem, 18. Uma posição nova zera os biquads (as chaves rotativas
+      cortam a rede: o estado antigo não serve às seções novas). Plugin `pultec-hlf3c`, painel 2U
 - [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
       Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
       controles do manual diz 40 Hz e 18 dB/oitava); 31 picos de Q constante (1/3 de oitava entre os pontos 3 dB

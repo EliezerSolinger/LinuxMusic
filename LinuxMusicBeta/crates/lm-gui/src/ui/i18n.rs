@@ -89,6 +89,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("dbx266xl", "dbx 266XL"),
     ("pultec-eqh2", "Pultec EQH-2"),
     ("pultec-eqp1a", "Pultec EQP-1A"),
+    ("pultec-hlf3c", "Pultec HLF-3C"),
     ("pultec-meq5", "Pultec MEQ-5"),
     ("dynamicsprocessor", "Dynamics Processor"),
     ("eq", "Equalizer"),
