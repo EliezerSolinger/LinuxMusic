@@ -1,0 +1,42 @@
+* Fender 6G15 reverb unit (1961; the StewMac '64 kit's schematic, which has the 6K6GT's miniature twin, a 6V6,
+* here the engine's 6AQ5: the same tube in a smaller bottle): the driver side, from the INPUT to the tank's input coil.
+* V2A (12AT7) with its plate load tapped (100 k over 10 k: the stage's output from the tap, 21 dB down), .01 uF to
+* DWELL (250 k audio, as two resistors at the wiper), V2B (12AT7, its cathode unbypassed), .0022 uF to the 6V6's grid,
+* the reverb transformer to the tank. B+ 250 V for the 12AT7s, 295 V for the 6V6.
+*
+* Deductions (not on the schematic): the reverb transformer 68319-A as 25 k : 8 ohms (56:1), its primary 15 H and
+* 300 ohms, its secondary 0.5 ohm; the tank's input coil (Accutronics 4AB3C1B: "A", 8 ohms at 1 kHz) as 1.25 mH and
+* 0.8 ohm.
+VIN in 0 0
+R1M in 0 1meg
+VB1 b1 0 DC 250
+VB2 b2 0 DC 295
+XV2A p2a in k2a 12AT7
+R100a p2a tap 100k
+R10k tap b1 10k
+R15a k2a 0 1.5k
+C25a k2a 0 25u
+C01 tap d1 0.01u
+RDa d1 dw 125k
+RDb dw 0 125k
+XV2B p2b dw k2b 12AT7
+R100b p2b b1 100k
+R15b k2b 0 1.5k
+C0022 p2b g3 0.0022u
+R220 g3 0 220k
+XV3 p3 b2 g3 k3 6AQ5
+R1k k3 0 1k
+C25b k3 0 25u
+Rpri b2 t1 300
+Lpri t1 p3 15
+Gtp1 t1 p3 xt 0 1.785714285714286e-05
+Gtp2 xt 0 p3 t1 1.785714285714286e-05
+Gts1 0 s1 xt 0 0.001
+Gts2 xt 0 s1 0 0.001
+Gxt xt 0 xt 0 1e-12
+Rsec s1 c1 0.5
+Lcoil c1 c2 1.25m
+Rcoil c2 0 0.8
+*@ output coil c2 0
+*@ output plate p3 0
+*@ exact RDa RDb
