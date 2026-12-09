@@ -1,0 +1,26 @@
+Reference renders of Calf's TapeSimulator (the LADSPA build, veal.so), for tests/calf_tape_simulator.rs.
+
+Inputs: made by the test itself (calf_tape_simulator.rs: `noise`, `burst`, `sine`, `sweep`, `hot`, `mixed`; the case
+table CASES). `LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_tape_simulator write_references_inputs`
+writes <case>.in.f32 (stereo, interleaved little-endian f32) and commands.txt. The inputs are not kept here: the test
+makes them again.
+
+Renderer: tools/ladspa-ab/render.c (its control values are written back after the ports are connected, since Calf
+writes each control's default into its port when it is connected). Built as:
+
+    cc -O2 -o render tools/ladspa-ab/render.c -lm
+
+Every port is set explicitly, at Calf's metadata defaults (Input Gain 0.5, Filter 12500, Noise 0.1, Mechanical 0.2,
+not the LADSPA wrapper's own defaults), then the case's changes. Choices by index: Speed Simulation 0 Slow, 1 Fast;
+Magnetical and Post-Filter 0 or 1. Bypass 0 in every case (it is not ported).
+
+Each file: stereo f32, interleaved. defaults is 14400 frames (0.3 s, the LFO's first 0.3 of a cycle); the four others
+are 4800 frames (0.1 s). Together 262 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so TapeSimulator 48000 defaults.in.f32 defaults.f32 "Bypass=0" "Input Gain=0.5" "Output Gain=1" "Mix=1" "Filter=12500" "Speed Simulation=1" "Noise=0.1" "Mechanical=0.2" "Magnetical=1" "Post-Filter=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so TapeSimulator 48000 slow_sweep_clean.in.f32 slow_sweep_clean.f32 "Bypass=0" "Input Gain=0.5" "Output Gain=1" "Mix=1" "Post-Filter=0" "Filter=3000" "Speed Simulation=0" "Noise=0" "Mechanical=0" "Magnetical=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so TapeSimulator 48000 mech_noise_post.in.f32 mech_noise_post.f32 "Bypass=0" "Input Gain=0.5" "Output Gain=1" "Filter=12500" "Speed Simulation=1" "Mechanical=0.8" "Noise=0.5" "Mix=0.6" "Magnetical=0" "Post-Filter=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so TapeSimulator 48000 hot_drive.in.f32 hot_drive.f32 "Bypass=0" "Mix=1" "Noise=0.1" "Magnetical=1" "Post-Filter=0" "Input Gain=4" "Output Gain=0.5" "Mechanical=1" "Filter=8000" "Speed Simulation=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so TapeSimulator 48000 sine_mix_post.in.f32 sine_mix_post.f32 "Bypass=0" "Input Gain=0.5" "Output Gain=1" "Speed Simulation=1" "Magnetical=1" "Mix=0.3" "Filter=2000" "Noise=0.3" "Mechanical=0.5" "Post-Filter=1"

@@ -1,0 +1,21 @@
+{
+  "plugin:calf-rotaryspeaker": {
+    "defaults": {
+      "params": {
+        "am_depth": 0.6,
+        "bass_speed": 30.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "mic_distance": 0.7,
+        "mod_depth": 0.6,
+        "reflection": 0.3,
+        "shift": 0.5,
+        "spacing": 0.5,
+        "test": 0.0,
+        "treble_speed": 36.0
+      },
+      "vib_speed": "manual"
+    },
+    "version": 1
+  }
+}

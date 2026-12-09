@@ -1,0 +1,17 @@
+Reference renders of Calf's Reverb (the LADSPA build, veal.so), for tests/calf_reverb.rs.
+
+Inputs: made by the test itself (calf_reverb.rs: make_input, the case table CASES). The test writes them with
+  CALF_REVERB_WRITE=<dir> cargo test -p lm-plugins-effects --test calf_reverb write_inputs -- --ignored
+as <case>.in.f32 (stereo, interleaved little-endian f32; 14400, 9600 and 4800 frames).
+
+Renderer: tools/ladspa-ab/render.c (built with cc -O2 -o render render.c -lm). Every control is set explicitly, at
+Calf's metadata defaults (Active=1, Input Gain=1, Output Gain=1, Decay time=1.5, High Frq Damp=5000, Room size=2,
+Diffusion=0.5, Wet Amount=0.25, Dry Amount=1, Pre Delay=0, Bass Cut=300, Treble Cut=5000), then the case's changes.
+Room size is the index (0 small, 1 medium, 2 large, 3 tunnel, 4 large/smooth, 5 experimental).
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so):
+
+render <veal.so> Reverb 48000 defaults.in.f32 defaults.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Decay time=1.5" "High Frq Damp=5000" "Room size=2" "Diffusion=0.5" "Wet Amount=0.25" "Dry Amount=1" "Pre Delay=0" "Bass Cut=300" "Treble Cut=5000"
+render <veal.so> Reverb 48000 small_predelay.in.f32 small_predelay.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Decay time=0.8" "High Frq Damp=3000" "Room size=0" "Diffusion=0.2" "Wet Amount=0.5" "Dry Amount=0.7" "Pre Delay=20" "Bass Cut=150" "Treble Cut=8000"
+render <veal.so> Reverb 48000 hot_tunnel.in.f32 hot_tunnel.f32 "Active=1" "Input Gain=4" "Output Gain=0.5" "Decay time=4" "High Frq Damp=5000" "Room size=3" "Diffusion=0.9" "Wet Amount=1.5" "Dry Amount=0.5" "Pre Delay=0" "Bass Cut=300" "Treble Cut=5000"
+render <veal.so> Reverb 48000 large_smooth_sine.in.f32 large_smooth_sine.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Decay time=10" "High Frq Damp=2000" "Room size=4" "Diffusion=0.5" "Wet Amount=0.25" "Dry Amount=1" "Pre Delay=100" "Bass Cut=300" "Treble Cut=5000"

@@ -1,0 +1,23 @@
+Reference renders of Calf's RingModulator (the LADSPA build, veal.so), for tests/calf_ring_modulator.rs.
+
+Inputs: made by the test itself (calf_ring_modulator.rs: `noise`, `burst`, `hot`, `sine`, `mixed`, `sweep`; the case
+table CASES). `LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_ring_modulator write_references_inputs`
+writes <case>.in.f32 (6000 frames, stereo, interleaved little-endian f32) and commands.txt.
+
+Renderer: tools/ladspa-ab/render.c (its connect step restores the chosen controls, which Calf overwrites with its
+defaults when they are connected). Built as: cc -O2 -o render render.c
+
+Every port is set explicitly, at Calf's metadata defaults (not the LADSPA wrapper's own defaults), then the case's
+changes. Choices by index: Modulator and LFO 1 / LFO 2 waves 0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down.
+Bypass 0 (the rack's, not ported).
+
+Each file: 6000 frames of stereo f32 (48000 bytes); the five together 240 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+render <veal.so> RingModulator 48000 defaults.in.f32 defaults.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Modulator=0" "Mod Freq=1000" "Mod Amount=0.5" "Mod Phase=0.5" "Mod Detune=0" "Listen=0" "LFO 1=0" "LFO 1 Freq=0.1" "Reset 1=0" "Mod Freq LO=100" "Mod Freq HI=10000" "Mod Freq Active=0" "Mod Detune LO=-100" "Mod Detune HI=100" "Mod Detune Active=0" "LFO 2=0" "LFO 2 Freq=0.2" "Reset 2=0" "LFO Freq LO=0.05" "LFO Freq HI=0.5" "LFO 1 Freq Active=0" "Mod Amount LO=0.3" "Mod Amount HI=0.6" "Mod Amount Active=0"
+render <veal.so> RingModulator 48000 saw_detuned.in.f32 saw_detuned.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Listen=0" "LFO 1=0" "LFO 1 Freq=0.1" "Reset 1=0" "Mod Freq LO=100" "Mod Freq HI=10000" "Mod Freq Active=0" "Mod Detune LO=-100" "Mod Detune HI=100" "Mod Detune Active=0" "LFO 2=0" "LFO 2 Freq=0.2" "Reset 2=0" "LFO Freq LO=0.05" "LFO Freq HI=0.5" "LFO 1 Freq Active=0" "Mod Amount LO=0.3" "Mod Amount HI=0.6" "Mod Amount Active=0" "Modulator=4" "Mod Freq=440" "Mod Detune=37" "Mod Phase=0.25" "Mod Amount=0.8"
+render <veal.so> RingModulator 48000 square_listen.in.f32 square_listen.f32 "Bypass=0" "Mod Phase=0.5" "Mod Detune=0" "LFO 1=0" "LFO 1 Freq=0.1" "Reset 1=0" "Mod Freq LO=100" "Mod Freq HI=10000" "Mod Freq Active=0" "Mod Detune LO=-100" "Mod Detune HI=100" "Mod Detune Active=0" "LFO 2=0" "LFO 2 Freq=0.2" "Reset 2=0" "LFO Freq LO=0.05" "LFO Freq HI=0.5" "LFO 1 Freq Active=0" "Mod Amount LO=0.3" "Mod Amount HI=0.6" "Mod Amount Active=0" "Modulator=2" "Mod Freq=150" "Mod Amount=1" "Listen=1" "Input Gain=2" "Output Gain=0.5"
+render <veal.so> RingModulator 48000 lfo_modulated.in.f32 lfo_modulated.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Modulator=0" "Mod Freq=1000" "Mod Amount=0.5" "Mod Phase=0.5" "Mod Detune=0" "Listen=0" "Reset 1=0" "LFO 2=0" "Reset 2=0" "LFO Freq LO=0.05" "LFO Freq HI=0.5" "LFO 1 Freq Active=0" "LFO 1=1" "LFO 1 Freq=8" "Mod Freq Active=1" "Mod Freq LO=100" "Mod Freq HI=2000" "Mod Detune Active=1" "Mod Detune LO=-50" "Mod Detune HI=50" "LFO 2 Freq=8" "Mod Amount Active=1" "Mod Amount LO=0.2" "Mod Amount HI=0.9"
+render <veal.so> RingModulator 48000 lfo_drives_lfo.in.f32 lfo_drives_lfo.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Modulator=0" "Mod Freq=1000" "Mod Amount=0.5" "Mod Phase=0.5" "Mod Detune=0" "Listen=0" "Reset 1=0" "Mod Freq LO=100" "Mod Freq HI=10000" "Mod Freq Active=0" "Mod Detune LO=-100" "Mod Detune HI=100" "Mod Detune Active=0" "Reset 2=0" "Mod Amount LO=0.3" "Mod Amount HI=0.6" "Mod Amount Active=0" "LFO 2=1" "LFO 2 Freq=8" "LFO Freq LO=0.5" "LFO Freq HI=8" "LFO 1 Freq Active=1" "LFO 1=3" "LFO 1 Freq=0.5"
+
+The mono copy has no reference: its check is in the test (the_mono_copy_is_the_unit_with_its_sides_alike).

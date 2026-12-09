@@ -12,6 +12,7 @@ pub mod effect;
 pub mod amplifier;
 pub mod bass_booster;
 pub mod bitcrush;
+pub mod calf;
 pub mod chorus;
 pub mod compressor;
 pub mod crossover_eq;
@@ -55,6 +56,16 @@ pub static ALL: &[&Descriptor] = &[
     &chorus::DESCRIPTOR,
     &compressor::DESCRIPTOR,
     &crossover_eq::DESCRIPTOR,
+    &calf::envelope_filter::DESCRIPTOR,
+    &calf::multi_chorus::DESCRIPTOR,
+    &calf::multiband_compressor::DESCRIPTOR,
+    &calf::reverb::DESCRIPTOR,
+    &calf::ring_modulator::DESCRIPTOR,
+    &calf::rotary_speaker::DESCRIPTOR,
+    &calf::saturator::DESCRIPTOR,
+    &calf::tape_simulator::DESCRIPTOR,
+    &calf::transient_designer::DESCRIPTOR,
+    &calf::vintage_delay::DESCRIPTOR,
     &deesser::DESCRIPTOR,
     &delay::DESCRIPTOR,
     &dispersion::DESCRIPTOR,

@@ -1,0 +1,41 @@
+Reference renders of Calf's MultiChorus (the LADSPA build, veal.so), for tests/calf_multi_chorus.rs.
+
+Inputs: made by the test itself (calf_multi_chorus.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_multi_chorus write_references_inputs` writes
+<case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo at 48000 Hz,
+4800 frames (0.1 s), 38400 bytes. The six together: 230 KB.
+
+Renderer: tools/ladspa-ab/render.c (its control values are restored after the ports are connected, since Calf's
+connect_port writes each control's default into it). Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with
+cc -O2 -o render tools/ladspa-ab/render.c). Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA hints differ:
+Mod Depth, Mod Rate, Stereo Phase, Inter-Voice Phase, Center Frq 2, Q and the others). Units as Calf's: ms, Hz,
+degrees, linear gains, 0..1 for Overlap. "Active" is Calf's switch (not ported: always 1 here). "LFO" is the
+LFO switch (0 or 1). Voices is a whole number 1 to 8.
+
+Defaults of metadata.cpp: "Active=1" "Min Delay=5" "Mod Depth=6" "Mod Rate=0.1" "Stereo Phase=180" "Voices=4"
+"Inter-Voice Phase=64" "Amount=0.5" "Dry Amount=0.5" "Center Frq 1=100" "Center Frq 2=5000" "Q=0.125"
+"Overlap=0.75" "LFO=1" "Input Gain=1" "Output Gain=1"
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+defaults (input: tone, 1000 Hz left, 1500 Hz right; the defaults):
+  render <veal.so> MultiChorus 48000 defaults.in.f32 defaults.f32 "Active=1" "Min Delay=5" "Mod Depth=6" "Mod Rate=0.1" "Stereo Phase=180" "Voices=4" "Inter-Voice Phase=64" "Amount=0.5" "Dry Amount=0.5" "Center Frq 1=100" "Center Frq 2=5000" "Q=0.125" "Overlap=0.75" "LFO=1" "Input Gain=1" "Output Gain=1"
+
+ten_hz_voices (input: tone; Mod Rate 10 Hz, 8 voices, Inter-Voice Phase 45, Overlap 0.5, Stereo Phase 90, Mod Depth 4, Min Delay 2):
+  render <veal.so> MultiChorus 48000 ten_hz_voices.in.f32 ten_hz_voices.f32 "Active=1" "Min Delay=2" "Mod Depth=4" "Mod Rate=10" "Stereo Phase=90" "Voices=8" "Inter-Voice Phase=45" "Amount=0.5" "Dry Amount=0.5" "Center Frq 1=100" "Center Frq 2=5000" "Q=0.125" "Overlap=0.5" "LFO=1" "Input Gain=1" "Output Gain=1"
+
+bandpass_sweep (input: sweep 20 Hz to 8 kHz; 3 voices, Overlap 1, Center Frq 300 and 3000 Hz, Q 1.5, Amount 1.5, Dry 0.25, Input Gain 2, Output Gain 0.5, LFO off):
+  render <veal.so> MultiChorus 48000 bandpass_sweep.in.f32 bandpass_sweep.f32 "Active=1" "Min Delay=5" "Mod Depth=6" "Mod Rate=0.1" "Stereo Phase=180" "Voices=3" "Inter-Voice Phase=64" "Amount=1.5" "Dry Amount=0.25" "Center Frq 1=300" "Center Frq 2=3000" "Q=1.5" "Overlap=1" "LFO=0" "Input Gain=2" "Output Gain=0.5"
+
+mono_rest (input: fixed-seed noise, 0.3 full scale; Stereo Phase 0, Mod Rate 0.5, Mod Depth 1, Min Delay 1, 2 voices):
+  render <veal.so> MultiChorus 48000 mono_rest.in.f32 mono_rest.f32 "Active=1" "Min Delay=1" "Mod Depth=1" "Mod Rate=0.5" "Stereo Phase=0" "Voices=2" "Inter-Voice Phase=64" "Amount=0.5" "Dry Amount=0.5" "Center Frq 1=100" "Center Frq 2=5000" "Q=0.125" "Overlap=0.75" "LFO=1" "Input Gain=1" "Output Gain=1"
+
+hot_full (input: fixed-seed noise at 0.9 full scale; Min Delay 10, Mod Depth 10, Mod Rate 3, 8 voices, Overlap 0, Amount 4, Dry 2, Input Gain 4, Output Gain 0.25, Stereo Phase 270):
+  render <veal.so> MultiChorus 48000 hot_full.in.f32 hot_full.f32 "Active=1" "Min Delay=10" "Mod Depth=10" "Mod Rate=3" "Stereo Phase=270" "Voices=8" "Inter-Voice Phase=64" "Amount=4" "Dry Amount=2" "Center Frq 1=100" "Center Frq 2=5000" "Q=0.125" "Overlap=0" "LFO=1" "Input Gain=4" "Output Gain=0.25"
+
+fast_min (input: tone; Min Delay 0.1, Mod Depth 0.1, Mod Rate 20, 1 voice, Stereo Phase 45, Center Frq 2000 and 200 Hz, Q 8):
+  render <veal.so> MultiChorus 48000 fast_min.in.f32 fast_min.f32 "Active=1" "Min Delay=0.1" "Mod Depth=0.1" "Mod Rate=20" "Stereo Phase=45" "Voices=1" "Inter-Voice Phase=64" "Amount=0.5" "Dry Amount=0.5" "Center Frq 1=2000" "Center Frq 2=200" "Q=8" "Overlap=0.75" "LFO=1" "Input Gain=1" "Output Gain=1"

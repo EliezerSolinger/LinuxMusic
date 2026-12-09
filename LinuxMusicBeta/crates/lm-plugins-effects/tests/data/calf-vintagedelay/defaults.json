@@ -1,0 +1,27 @@
+{
+  "plugin:calf-vintagedelay": {
+    "defaults": {
+      "fragmentation": "repeating",
+      "medium": "tape",
+      "mix_mode": "pingpong",
+      "params": {
+        "amount": 0.25,
+        "bpm": 120.0,
+        "dry": 1.0,
+        "feedback": 0.5,
+        "hz": 2.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "ms": 500.0,
+        "pbeats": 4.0,
+        "pfrag": 4.0,
+        "subdiv": 4.0,
+        "time_l": 3.0,
+        "time_r": 5.0,
+        "width": 1.0
+      },
+      "timing": "bpm"
+    },
+    "version": 1
+  }
+}

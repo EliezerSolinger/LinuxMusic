@@ -1,0 +1,26 @@
+{
+  "plugin:calf-transientdesigner": {
+    "defaults": {
+      "hp_mode": "off",
+      "lp_mode": "off",
+      "params": {
+        "attack_boost": 0.0,
+        "attack_time": 30.0,
+        "display": 2000.0,
+        "display_threshold": 0.000244140625,
+        "hipass": 100.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "listen": 0.0,
+        "lookahead": 0.0,
+        "lopass": 5000.0,
+        "mix": 1.0,
+        "release_boost": 0.0,
+        "release_time": 300.0,
+        "sustain_threshold": 1.0
+      },
+      "view": "output"
+    },
+    "version": 1
+  }
+}

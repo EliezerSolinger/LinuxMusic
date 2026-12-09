@@ -1,0 +1,52 @@
+{
+  "plugin:calf-multibandcompressor": {
+    "defaults": {
+      "detection0": "rms",
+      "detection1": "rms",
+      "detection2": "rms",
+      "detection3": "rms",
+      "mode": "lr8",
+      "params": {
+        "attack0": 150.0,
+        "attack1": 150.0,
+        "attack2": 150.0,
+        "attack3": 150.0,
+        "bypass0": 1.0,
+        "bypass1": 1.0,
+        "bypass2": 1.0,
+        "bypass3": 1.0,
+        "freq0": 120.0,
+        "freq1": 1000.0,
+        "freq2": 6000.0,
+        "knee0": 2.828427125,
+        "knee1": 2.828427125,
+        "knee2": 2.828427125,
+        "knee3": 2.828427125,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "makeup0": 1.0,
+        "makeup1": 1.0,
+        "makeup2": 1.0,
+        "makeup3": 1.0,
+        "notebook": 0.0,
+        "ratio0": 2.0,
+        "ratio1": 2.0,
+        "ratio2": 2.0,
+        "ratio3": 2.0,
+        "release0": 300.0,
+        "release1": 300.0,
+        "release2": 300.0,
+        "release3": 300.0,
+        "solo0": 0.0,
+        "solo1": 0.0,
+        "solo2": 0.0,
+        "solo3": 0.0,
+        "threshold0": 0.25,
+        "threshold1": 0.25,
+        "threshold2": 0.25,
+        "threshold3": 0.25
+      }
+    },
+    "version": 1
+  }
+}

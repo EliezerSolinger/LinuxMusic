@@ -1,0 +1,17 @@
+Reference renders of Calf's RotarySpeaker (the LADSPA build, veal.so), for tests/calf_rotary_speaker.rs.
+
+Inputs: made by the test itself (calf_rotary_speaker.rs: noise, half_noise, tones, hot; the case table CASES).
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_rotary_speaker write_references_inputs` writes
+<case>.in.f32 (12000 frames, stereo, interleaved little-endian f32) and commands.txt.
+
+Renderer: tools/ladspa-ab/render.c (its control values are written back after connect, see the file).
+Every port is set explicitly, at metadata.cpp defaults, then the case's changes. Choices by index: Speed Mode 0 off,
+1 chorale, 2 tremolo, 3 hold pedal, 4 mod wheel, 5 manual. Bypass 0.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+render <veal.so> RotarySpeaker 48000 defaults.in.f32 defaults.f32 "Speed Mode=5" "Tap Spacing=0.5" "Tap Offset=0.5" "FM Depth=0.6" "Treble Motor=36" "Bass Motor=30" "Mic Distance=0.7" "Reflection=0.3" "AM Depth=0.6" "Test=0" "Bypass=0" "Input Gain=1" "Output Gain=1"
+render <veal.so> RotarySpeaker 48000 chorale_tones.in.f32 chorale_tones.f32 "FM Depth=0.6" "Treble Motor=36" "Bass Motor=30" "Mic Distance=0.7" "Reflection=0.3" "Test=0" "Bypass=0" "Input Gain=1" "Output Gain=1" "Speed Mode=1" "Tap Spacing=0.3" "Tap Offset=0.4" "AM Depth=0.9"
+render <veal.so> RotarySpeaker 48000 tremolo_hot.in.f32 tremolo_hot.f32 "Treble Motor=36" "Bass Motor=30" "AM Depth=0.6" "Bypass=0" "Speed Mode=2" "FM Depth=1" "Mic Distance=0.2" "Reflection=0.9" "Test=0.6" "Tap Spacing=0.9" "Tap Offset=0.2" "Input Gain=4" "Output Gain=0.5"
+
+Each file: 12000 frames of stereo f32 (96000 bytes); the three together 288 KB.

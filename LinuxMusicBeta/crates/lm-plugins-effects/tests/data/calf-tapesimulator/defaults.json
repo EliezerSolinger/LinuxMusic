@@ -1,0 +1,18 @@
+{
+  "plugin:calf-tapesimulator": {
+    "defaults": {
+      "magnetical": true,
+      "params": {
+        "level_in": 0.5,
+        "level_out": 1.0,
+        "lowpass": 12500.0,
+        "mechanical": 0.2,
+        "mix": 1.0,
+        "noise": 0.1
+      },
+      "post": false,
+      "speed": "fast"
+    },
+    "version": 1
+  }
+}

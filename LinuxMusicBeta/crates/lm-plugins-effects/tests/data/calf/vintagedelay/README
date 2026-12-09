@@ -1,0 +1,29 @@
+Reference renders of Calf's VintageDelay (the LADSPA build, veal.so), for tests/calf_vintage_delay.rs.
+
+Inputs: made by the test itself (calf_vintage_delay.rs: `noise`, `burst`, `sine`, `hot`, `mixed`; the case table
+CASES). `LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_vintage_delay write_references_inputs`
+writes <case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt.
+
+Renderer: the patched copy of tools/ladspa-ab/render.c. The unpatched one loses every control value it is given:
+Calf's connect_port writes each parameter's default into the location it is connected to, after the renderer has set
+the value. The patch keeps a copy of the controls and writes them back after the connections (before activate):
+
+    saved[p] = ctl[p] (before the connect loop); after it: ctl[p] = saved[p] for every control port
+
+Built as: cc -O2 -o render_fixed render_fixed.c -lm (in the scratchpad of the port session).
+
+Every port is set explicitly, at Calf's metadata defaults (not the LADSPA wrapper's own defaults), then the case's
+changes. Timing: the renderer's Host BPM is the host tempo of the case (sync_host: 133, the bench's tempo).
+Choices by index: Mix mode 0 stereo, 1 ping-pong, 2 L then R, 3 R then L; Medium 0 plain, 1 tape, 2 old tape;
+Timing 0 BPM, 1 ms, 2 Hz, 3 Sync; Fragmentation 0.
+
+Each file: 4800 frames of stereo f32 (38400 bytes); the six together 230 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+render_fixed <veal.so> VintageDelay 48000 defaults.in.f32 defaults.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Subdivide=4" "Time L=3" "Time R=5" "Feedback=0.5" "Wet=0.25" "Mix mode=1" "Medium=1" "Dry=1" "Stereo Width=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "Timing=0" "BPM=120" "ms=500" "Frequency=2" "Host BPM=120"
+render_fixed <veal.so> VintageDelay 48000 pingpong_fast.in.f32 pingpong_fast.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Mix mode=1" "Medium=1" "Dry=1" "Stereo Width=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "Timing=0" "ms=500" "Frequency=2" "Host BPM=120" "Subdivide=8" "Time L=2" "Time R=3" "Feedback=0.6" "Wet=0.5" "BPM=240"
+render_fixed <veal.so> VintageDelay 48000 stereo_oldtape.in.f32 stereo_oldtape.f32 "Active=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "Timing=0" "ms=500" "Frequency=2" "Host BPM=120" "Subdivide=8" "BPM=240" "Time L=1" "Time R=2" "Feedback=0.7" "Wet=1" "Dry=0.5" "Stereo Width=0.3" "Input Gain=0.5" "Output Gain=2" "Mix mode=0" "Medium=2"
+render_fixed <veal.so> VintageDelay 48000 lr_plain_hot.in.f32 lr_plain_hot.f32 "Active=1" "Dry=1" "Stereo Width=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "BPM=120" "ms=500" "Host BPM=120" "Subdivide=8" "Time L=1" "Time R=3" "Feedback=0.9" "Wet=0.8" "Input Gain=4" "Output Gain=0.5" "Timing=2" "Frequency=5" "Mix mode=2" "Medium=0"
+render_fixed <veal.so> VintageDelay 48000 rl_ms_wide.in.f32 rl_ms_wide.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Dry=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "BPM=120" "Frequency=2" "Host BPM=120" "Subdivide=8" "Time L=2" "Time R=1" "Feedback=0.4" "Wet=0.6" "Stereo Width=-1" "ms=125" "Timing=1" "Mix mode=3" "Medium=1"
+render_fixed <veal.so> VintageDelay 48000 sync_host.in.f32 sync_host.f32 "Active=1" "Input Gain=1" "Output Gain=1" "Feedback=0.5" "Mix mode=1" "Medium=1" "Dry=1" "Stereo Width=1" "Fragmentation=0" "Pattern Beats=4" "Pattern Fragmentation=4" "BPM=120" "ms=500" "Frequency=2" "Subdivide=16" "Time L=1" "Time R=2" "Wet=0.5" "Timing=3" "Host BPM=133"

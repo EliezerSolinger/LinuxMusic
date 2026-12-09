@@ -58,7 +58,13 @@ fn every_effect_runs_on_a_mono_channel() {
         assert_eq!(mono.len(), 1, "{}", d.id);
         assert!(mono[0].iter().all(|x| x.is_finite()), "{}", d.id);
         // (the granular pitch shifter's grains fall at random: its mono copy has drawn some already, settling)
-        if d.id == lm_plugins_effects::flanger::ID || d.id == lm_plugins_effects::granular_pitch_shifter::ID {
+        // (Calf's multi chorus sets its sides apart by its stereo phase at the defaults, as the flanger does: on one
+        // channel it rests that phase at 0, the test below)
+        if d.id == lm_plugins_effects::flanger::ID
+            || d.id == lm_plugins_effects::granular_pitch_shifter::ID
+            || d.id == "calf-multichorus"
+            || d.id == "calf-ringmodulator"
+        {
             continue;
         }
         let stereo = render(d, 2, &[]);
@@ -93,6 +99,16 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     let one = render(flanger, 2, &[("stereoPhase", 0.0), ("noise", 0.0)]);
     let mono = render(flanger, 1, &[("stereoPhase", 180.0), ("noise", 0.0)]);
     assert!(worst(&mono[0], &one[0]) < SAME, "flanger: {}", worst(&mono[0], &one[0]));
+    // Calf's multi chorus likewise: one chorus with both sides on one LFO
+    let chorus = lm_plugins_effects::ALL.iter().find(|d| d.id == "calf-multichorus").expect("calf-multichorus");
+    let one = render(chorus, 2, &[("stereo", 0.0)]);
+    let mono = render(chorus, 1, &[("stereo", 180.0)]);
+    assert!(worst(&mono[0], &one[0]) < SAME, "calf-multichorus: {}", worst(&mono[0], &one[0]));
+    // Calf's ring modulator: its right modulator runs half a turn behind at the defaults; one channel rests it at 0
+    let ring = lm_plugins_effects::ALL.iter().find(|d| d.id == "calf-ringmodulator").expect("calf-ringmodulator");
+    let one = render(ring, 2, &[("mod_phase", 0.0)]);
+    let mono = render(ring, 1, &[("mod_phase", 0.5)]);
+    assert!(worst(&mono[0], &one[0]) < SAME, "calf-ringmodulator: {}", worst(&mono[0], &one[0]));
     // the bitcrusher's and the granular pitch shifter's sides are not set apart
     let crush = &lm_plugins_effects::bitcrush::DESCRIPTOR;
     let (a, b) = (render(crush, 1, &[("stereoDifference", 40.0)]), render(crush, 1, &[]));

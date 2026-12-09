@@ -1,0 +1,21 @@
+{
+  "plugin:calf-envelopefilter": {
+    "defaults": {
+      "mode": "12db_bp",
+      "params": {
+        "attack": 20.0,
+        "gain": 1.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lower": 80.0,
+        "mix": 0.85,
+        "release": 200.0,
+        "res": 2.0,
+        "response": 0.0,
+        "sidechain_enable": 0.0,
+        "upper": 3000.0
+      }
+    },
+    "version": 1
+  }
+}

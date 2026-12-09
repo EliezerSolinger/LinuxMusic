@@ -1,0 +1,35 @@
+{
+  "plugin:calf-ringmodulator": {
+    "defaults": {
+      "lfo1_mode": "sine",
+      "lfo2_mode": "sine",
+      "mod_mode": "sine",
+      "params": {
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lfo1_freq": 0.1,
+        "lfo1_mod_detune_active": 0.0,
+        "lfo1_mod_detune_hi": 100.0,
+        "lfo1_mod_detune_lo": -100.0,
+        "lfo1_mod_freq_active": 0.0,
+        "lfo1_mod_freq_hi": 10000.0,
+        "lfo1_mod_freq_lo": 100.0,
+        "lfo1_reset": 0.0,
+        "lfo2_freq": 0.2,
+        "lfo2_lfo1_freq_active": 0.0,
+        "lfo2_lfo1_freq_hi": 0.5,
+        "lfo2_lfo1_freq_lo": 0.05,
+        "lfo2_mod_amount_active": 0.0,
+        "lfo2_mod_amount_hi": 0.6,
+        "lfo2_mod_amount_lo": 0.3,
+        "lfo2_reset": 0.0,
+        "mod_amount": 0.5,
+        "mod_detune": 0.0,
+        "mod_freq": 1000.0,
+        "mod_listen": 0.0,
+        "mod_phase": 0.5
+      }
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "plugin:calf-multichorus": {
+    "defaults": {
+      "params": {
+        "amount": 0.5,
+        "dry": 0.5,
+        "freq": 100.0,
+        "freq2": 5000.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lfo": 1.0,
+        "min_delay": 5.0,
+        "mod_depth": 6.0,
+        "mod_rate": 0.1,
+        "overlap": 0.75,
+        "q": 0.125,
+        "stereo": 180.0,
+        "voices": 4.0,
+        "vphase": 64.0
+      }
+    },
+    "version": 1
+  }
+}
