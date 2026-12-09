@@ -1,0 +1,16 @@
+{
+  "plugin:platereverb": {
+    "defaults": {
+      "params": {
+        "decay": 2.4,
+        "drive": 0.0,
+        "highcut": 12000.0,
+        "level": 0.0,
+        "lowcut": 80.0,
+        "predelay": 15.0,
+        "width": 100.0
+      }
+    },
+    "version": 1
+  }
+}

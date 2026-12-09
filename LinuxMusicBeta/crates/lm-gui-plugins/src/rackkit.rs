@@ -993,6 +993,147 @@ pub fn switch(param: &'static str, x: f32, y: f32, kind: SwitchKind, color: u32,
     )
 }
 
+// ---- sliders ---------------------------------------------------------------------------------------------------
+
+/// The caps of a vertical slider
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SliderCap {
+    /// A broad flat cap with a white line across the middle (a graphic equalizer's fader)
+    Bar,
+    /// A narrow tall cap with ridges (a mixer's fader)
+    Ridged,
+}
+
+impl SliderCap {
+    fn code(self) -> u32 {
+        match self {
+            SliderCap::Bar => 0,
+            SliderCap::Ridged => 1,
+        }
+    }
+}
+
+/// How far in from the box's ends the cap's centre travels (px): half the cap's height
+const SLIDER_PAD: f32 = 8.0;
+
+/// Draws a vertical slider in a canvas of `w` by `h`: the slot with its groove, and the cap at `unit` (0 at the
+/// bottom, 1 at the top), of `color`. The cap's centre travels from `SLIDER_PAD` px under the top to as far over the
+/// bottom, so the box is the cap's whole reach
+pub fn draw_slider(c: &mut Canvas, w: f32, h: f32, unit: f32, cap: SliderCap, color: u32) {
+    let cx = w / 2.0;
+    // the slot: a dark groove with a lighter lip, the length the cap's centre travels
+    round_rect(c, cx - 2.2, SLIDER_PAD - 3.0, 4.4, h - 2.0 * SLIDER_PAD + 6.0, 2.0, Rgba::rgb(6, 6, 7));
+    round_rect(c, cx - 1.0, SLIDER_PAD - 2.0, 2.0, h - 2.0 * SLIDER_PAD + 4.0, 1.0, Rgba::rgb(0, 0, 0));
+    let y = slider_y(h, unit);
+    let body = Rgba::hex(color);
+    match cap {
+        SliderCap::Bar => {
+            let (cw, ch) = ((w - 1.0).min(15.0), 14.0);
+            round_rect(c, cx - cw / 2.0 + 0.7, y - ch / 2.0 + 1.2, cw, ch, 1.6, Rgba::alpha(0, 0, 0, 120));
+            gradient_rect(c, cx - cw / 2.0, y - ch / 2.0, cw, ch, shade(body, 0.28), shade(body, -0.32));
+            c.fill_rect(cx - cw / 2.0, y - ch / 2.0, cw, 1.0, Rgba::alpha(255, 255, 255, 120));
+            c.fill_rect(cx - cw / 2.0 + 1.0, y - 0.6, cw - 2.0, 1.2, Rgba::rgb(236, 236, 230));
+            c.fill_rect(cx - cw / 2.0, y + ch / 2.0 - 1.0, cw, 1.0, Rgba::alpha(0, 0, 0, 110));
+        }
+        SliderCap::Ridged => {
+            let (cw, ch) = ((w - 2.0).min(11.0), 16.0);
+            round_rect(c, cx - cw / 2.0 + 0.7, y - ch / 2.0 + 1.2, cw, ch, 1.4, Rgba::alpha(0, 0, 0, 120));
+            gradient_rect(c, cx - cw / 2.0, y - ch / 2.0, cw, ch, shade(body, 0.2), shade(body, -0.35));
+            for k in 0..5 {
+                c.fill_rect(cx - cw / 2.0 + 1.0, y - ch / 2.0 + 2.5 + k as f32 * 2.7, cw - 2.0, 0.8, Rgba::alpha(0, 0, 0, 100));
+            }
+            c.fill_rect(cx - 0.5, y - ch / 2.0, 1.0, ch, Rgba::rgb(236, 236, 230));
+        }
+    }
+}
+
+/// The cap's centre in a slider box of height `h` at `unit`
+fn slider_y(h: f32, unit: f32) -> f32 {
+    SLIDER_PAD + (1.0 - unit.clamp(0.0, 1.0)) * (h - 2.0 * SLIDER_PAD)
+}
+
+/// The slider position (0 to 1) of a point `y` px down a box of height `h`: where a press or a drag has the cap
+pub fn slider_unit_at(h: f32, y: f32) -> f64 {
+    f64::from(1.0 - (y - SLIDER_PAD) / (h - 2.0 * SLIDER_PAD)).clamp(0.0, 1.0)
+}
+
+fn slider_draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+    let cap = if (cx.tag >> 24) == 1 { SliderCap::Ridged } else { SliderCap::Bar };
+    draw_slider(c, cx.w, cx.h, cx.unit(cx.primary) as f32, cap, cx.tag & 0xff_ffff);
+}
+
+fn slider_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
+    vec![SurfaceHandle { x: cx.w / 2.0, y: slider_y(cx.h, cx.unit(cx.primary) as f32) }]
+}
+
+/// The parameter's value for a drag to `y`, from the range of the parameter, with a click to nothing where the slider
+/// is within a pixel of the middle of the range (the detent of a graphic equalizer's flat position)
+pub fn slider_value_at(cx: &SurfaceCx<'_>, key: &'static str, y: f32) -> f64 {
+    let (lo, hi) = (cx.range)(key);
+    let mut v = lo + slider_unit_at(cx.h, y) * (hi - lo);
+    let mid = 0.5 * (lo + hi);
+    if lo < 0.0 && hi > 0.0 && (v - mid).abs() < (hi - lo) / (cx.h - 2.0 * SLIDER_PAD) as f64 * 1.5 {
+        v = mid;
+    }
+    v
+}
+
+fn slider_drag(cx: &SurfaceCx<'_>, _: usize, _: f32, y: f32) -> Vec<(&'static str, f64)> {
+    vec![(cx.primary, slider_value_at(cx, cx.primary, y))]
+}
+
+/// A vertical slider on the parameter `param`: a slot `h` px long and `w` wide with a cap (of `color`) that is dragged
+/// (a press puts the cap there), takes the wheel, MIDI and automation as any control of the face. Its box's top-left
+/// corner at `(x, y)`. A slider of a symmetric range has a detent in the middle. `w` of 16 and `h` of 120 for a
+/// graphic equalizer's fader; its scale is drawn by the face's backdrop
+pub fn slider(param: &'static str, x: f32, y: f32, w: f32, h: f32, cap: SliderCap, color: u32, name: &'static str) -> Control {
+    slider_surface(param, std::slice::from_ref(Box::leak(Box::new(param))), x, y, w, h, (cap.code() << 24) | (color & 0xff_ffff), slider_draw, slider_drag, name)
+}
+
+/// A slider of the face's own, with its own `draw` (which calls [`draw_slider`]) and `drag` (which can say which
+/// parameters a drag moves, by [`slider_value_at`]): for a slider that edits one parameter or another by a switch.
+/// `reads` are the parameters the drawing depends on and `tag` is the number `SurfaceCx::tag` gives them
+#[allow(clippy::too_many_arguments)]
+pub fn slider_surface(
+    param: &'static str,
+    reads: &'static [&'static str],
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    tag: u32,
+    draw: SurfDrawFn,
+    drag: crate::spec::SurfDragFn,
+    name: &'static str,
+) -> Control {
+    surface(
+        SurfaceSpec {
+            w,
+            h,
+            primary: param,
+            reads,
+            field_reads: &[],
+            draw,
+            texts: None,
+            handles: Some(slider_handles),
+            drag: Some(drag),
+            grab: f32::INFINITY,
+            set_on_press: true,
+            live: false,
+            wheel: true,
+            wheel_edit: None,
+            wheel_at: None,
+            peaks: None,
+            markers: None,
+            tag,
+        },
+        param,
+        x,
+        y,
+        name,
+    )
+}
+
 // ---- surfaces --------------------------------------------------------------------------------------------------
 
 fn plain(w: f32, h: f32, draw: SurfDrawFn, reads: &'static [&'static str], live: bool) -> SurfaceSpec {

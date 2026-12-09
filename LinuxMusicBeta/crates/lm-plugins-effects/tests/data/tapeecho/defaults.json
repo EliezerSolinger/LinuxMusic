@@ -1,0 +1,19 @@
+{
+  "plugin:tapeecho": {
+    "defaults": {
+      "heads": "h12",
+      "params": {
+        "echoonly": 1.0,
+        "flutter": 0.25,
+        "intensity": 3.0,
+        "level": 0.0,
+        "record": 0.0,
+        "repeat": 180.0,
+        "tone": 5.0,
+        "wow": 0.25
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

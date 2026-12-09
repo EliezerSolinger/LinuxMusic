@@ -191,9 +191,10 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
             "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => {
                 ("dynamics", "Dynamics")
             }
-            "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
+            "eq" | "crossovereq" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
-            "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo" => {
+            "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
+            | "tapeecho" | "springreverb" | "platereverb" => {
                 ("time", "Delay, reverb and modulation")
             }
             "stereomatrix" | "stereoenhancer" => ("stereo", "Stereo"),
@@ -239,6 +240,11 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("tremolo", "Tube tremolo: bias, optical, harmonic and auto-pan, free or locked to the tempo"),
         ("noisegate", "Noise gate with key filters, hold, hysteresis and look-ahead; gate or duck"),
         ("peaklimiter", "Look-ahead true-peak limiter: drive, ceiling, auto release, a clean, FET or diode character"),
+        ("tapeecho", "Tape loop echo: three playback heads, a speed that glides the pitch, wow, flutter, self-oscillation"),
+        ("springreverb", "Tube-driven three-spring tank: chirp and drip, a boing when hit hard, dwell, tone and a damper"),
+        ("platereverb", "Steel plate reverb: dense and bright, decay set in seconds, send filters, pre-delay and width"),
+        ("exciter", "Harmonic exciter: adds harmonics to a high band and weight to the low end; solo to hear what it adds"),
+        ("graphiceq", "31-band third-octave graphic equalizer: the bands sum to the curve the faders draw"),
         ("crossovereq", "Splits the sound in bands with their own gain"),
         ("delay", "Echoes with feedback"),
         ("dispersion", "Smears the phase of the sound"),

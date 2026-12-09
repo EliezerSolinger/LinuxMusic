@@ -1,0 +1,16 @@
+{
+  "plugin:exciter": {
+    "defaults": {
+      "params": {
+        "drive": 45.0,
+        "link": 1.0,
+        "low": 40.0,
+        "lowtune": 80.0,
+        "mix": 50.0,
+        "solo": 0.0,
+        "tune": 3500.0
+      }
+    },
+    "version": 1
+  }
+}

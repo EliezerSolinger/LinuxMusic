@@ -21,8 +21,10 @@ pub mod dispersion;
 pub mod dual_filter;
 pub mod dynamics_processor;
 pub mod eq;
+pub mod exciter;
 pub mod flanger;
 pub mod frequency_shifter;
+pub mod graphic_eq;
 pub mod granular_pitch_shifter;
 pub mod lomm;
 pub mod maletomp;
@@ -31,11 +33,14 @@ pub mod noise_gate;
 pub mod oscilloscope;
 pub mod peak_limiter;
 pub mod phaser;
+pub mod plate_reverb;
 pub mod reverb_sc;
 pub mod slew_distortion;
 pub mod spectrum_analyzer;
+pub mod spring_reverb;
 pub mod stereo_enhancer;
 pub mod stereo_matrix;
+pub mod tape_echo;
 pub mod tremolo;
 pub mod vectorscope;
 pub mod wave_shaper;
@@ -56,8 +61,10 @@ pub static ALL: &[&Descriptor] = &[
     &dual_filter::DESCRIPTOR,
     &dynamics_processor::DESCRIPTOR,
     &eq::DESCRIPTOR,
+    &exciter::DESCRIPTOR,
     &flanger::DESCRIPTOR,
     &frequency_shifter::DESCRIPTOR,
+    &graphic_eq::DESCRIPTOR,
     &granular_pitch_shifter::DESCRIPTOR,
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
@@ -66,11 +73,14 @@ pub static ALL: &[&Descriptor] = &[
     &oscilloscope::DESCRIPTOR,
     &peak_limiter::DESCRIPTOR,
     &phaser::DESCRIPTOR,
+    &plate_reverb::DESCRIPTOR,
     &reverb_sc::DESCRIPTOR,
     &slew_distortion::DESCRIPTOR,
     &spectrum_analyzer::DESCRIPTOR,
+    &spring_reverb::DESCRIPTOR,
     &stereo_enhancer::DESCRIPTOR,
     &stereo_matrix::DESCRIPTOR,
+    &tape_echo::DESCRIPTOR,
     &tremolo::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,

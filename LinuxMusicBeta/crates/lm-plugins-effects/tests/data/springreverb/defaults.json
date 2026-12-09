@@ -1,0 +1,13 @@
+{
+  "plugin:springreverb": {
+    "defaults": {
+      "params": {
+        "damp": 0.0,
+        "dwell": 5.0,
+        "mix": 35.0,
+        "tone": 5.0
+      }
+    },
+    "version": 1
+  }
+}

@@ -90,6 +90,15 @@ Controles (em `controls`, posicionados pelo **centro**):
 - `kit::switch("param", x, y, SwitchKind::{Lever, Rocker, LitButton, Slide, LedButton}, cor, "Nome")` para
   parâmetro de dois estados (0/1, `Scale::Stepped`).
 
+- `kit::slider("param", x, y, w, h, SliderCap::{Bar, Ridged}, cor, "Nome")`: um **fader vertical** de verdade (arrasta,
+  a roda, MIDI e automação, como qualquer controle), em um parâmetro de faixa qualquer; `(x, y)` é o canto
+  superior esquerdo da caixa, `w` 15 e `h` 94 num equalizador gráfico. A caixa é todo o alcance da capa (o centro da
+  capa anda de 8 px abaixo do topo a 8 px acima da base); a ranhura e a capa são desenhadas pelo próprio fader, a
+  escala (números e linhas) é do fundo. Um clique põe a capa ali, e numa faixa simétrica há um engate no meio. Para
+  um fader que edita um parâmetro ou outro conforme uma chave (o canal esquerdo ou o direito), use
+  `kit::slider_surface(...)` com o seu `draw` (que chama `kit::draw_slider`) e o seu `drag` (que usa
+  `kit::slider_value_at` e devolve os parâmetros que mexe): veja `graphiceq.rs`, com 31 deles.
+
 Notas de quem já fez:
 
 - `(cx.param)("chave")` e `cx.unit("chave")` devolvem `f64`; o desenho usa `f32` (`as f32`).
@@ -98,7 +107,7 @@ Notas de quem já fez:
 - Em meia largura sobram uns 348 px úteis: marca + quatro knobs pequenos já é o limite.
 - Em 1U cabe uma linha de legenda sob o knob (uma segunda só com knob de 26 e muito cuidado).
 - Marcas já usadas (não repita): LOW END, DDL, WIDE, SOLARIS, KESTREL, NEXAR, HALDEN, VOSS, TAPLINE, AUREON,
-  TELEMARK, KORTEX, DUNMORE, CALDER, QUELLIN, VANTEL, PYRAL, CORVANE, ORVELL, CALDWYN, BRANT.
+  TELEMARK, KORTEX, DUNMORE, CALDER, QUELLIN, VANTEL, PYRAL, CORVANE, ORVELL, CALDWYN, BRANT, TARNOW.
 - Um mostrador que lê **campo** (escolha, lista) em vez de parâmetro: `(cx.field)("chave")` dá o valor, e para
   redesenhar quando o campo muda é preciso preencher `field_reads` da superfície (veja `reading()` em
   `dualfilter.rs`). A bancada entrega campos vazios: o desenho precisa de um padrão para esse caso.
@@ -174,4 +183,5 @@ criatividade é livre.
 | `stereomatrix` | 1U meia | Matriz de broadcast: martelado verde, quatro knobs pequenos, legenda L/R |
 | `vectorscope` | 2U, rápido | Monitor de fase de estúdio de TV: preto, tela verde redonda, pouca coisa mais |
 | `waveshaper` | 1U | Saturador híbrido: esmalte amarelo, telinha âmbar com a curva, knobs com saia |
+| `graphiceq` | 2U | Equalizador gráfico de 31 bandas do fim dos anos 70: prata anodizado, campo preto com 31 faders de verdade, knobs ribbed, botões que acendem, escada de LED de nível ocupando a esquerda ("TARNOW GQ-31") |
 | `ampandir` | 2U, rápido | Pré de guitarra de rack: preto enrugado, knobs ponteiro creme, lâmpada piloto vermelha |
