@@ -169,6 +169,11 @@ pub fn open_entity<H: PortHost>(
     Some(cx.new(|cx| PluginPanel::new(host, node, spec, cx)))
 }
 
+/// The name of a Guitarix unit (`gx-ts9sim`: "Tube Screamer"), `None` for another plugin
+pub fn guitarix_title(plugin: &str) -> Option<&'static str> {
+    panels::guitarix::title(plugin)
+}
+
 /// The plugins that have a panel, in the registry's order
 pub fn plugins_with_panels() -> Vec<&'static str> {
     panels::ALL.iter().map(|(id, _)| *id).chain(panels::guitarix::ids()).collect()

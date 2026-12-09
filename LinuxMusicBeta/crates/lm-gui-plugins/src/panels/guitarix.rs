@@ -364,3 +364,8 @@ pub fn spec(plugin: &str) -> Option<&'static PanelSpec> {
 pub fn ids() -> Vec<&'static str> {
     UNITS.iter().filter_map(|u| PANELS.get(plugin_id(u.unit).as_str()).map(|p| p.plugin)).collect()
 }
+
+/// The name of a Guitarix unit by its plugin id (`gx-ts9sim`: "Tube Screamer")
+pub fn title(plugin: &str) -> Option<&'static str> {
+    UNITS.iter().find(|u| plugin_id(u.unit) == plugin).map(|u| u.title)
+}

@@ -128,7 +128,8 @@ pub fn plugin_name_text(name: &str) -> &'static str {
     };
     match PLUGIN_NAMES.iter().find(|(k, _)| *k == middle) {
         Some((_, english)) => tr(english),
-        None => lm_port::intern(middle),
+        // a Guitarix unit: the name on its faceplate (a product's name, not translated)
+        None => lm_gui_plugins::guitarix_title(middle).unwrap_or_else(|| lm_port::intern(middle)),
     }
 }
 
@@ -143,6 +144,16 @@ pub fn trf(key: &'static str, args: &[&dyn std::fmt::Display]) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A Guitarix unit is shown by the name on its faceplate, not by its id
+    #[test]
+    fn a_guitarix_unit_has_its_name() {
+        assert_eq!(super::plugin_name_text("plugin.gx-ts9sim.name"), "Tube Screamer");
+        for id in lm_gui_plugins::plugins_with_panels().into_iter().filter(|id| id.starts_with("gx-")) {
+            let name = super::plugin_name_text(&format!("plugin.{id}.name"));
+            assert!(!name.starts_with("gx-") && !name.is_empty(), "{id}: {name}");
+        }
+    }
+
     #[test]
     fn tables_parse_without_duplicates() {
         let mut seen = std::collections::HashSet::new();
