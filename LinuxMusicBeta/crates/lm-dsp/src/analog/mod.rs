@@ -2,10 +2,17 @@
 //! what no netlist holds (an optical cell, a tape, a spring) modeled from its physics beside it.
 
 pub mod dbx160x;
+pub mod dbx231;
 pub mod dbx_xl;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
+pub mod pultec_eqp1a_fit;
+pub mod pultec_eqh2;
 pub mod pultec_meq5;
+pub mod re201;
+pub mod sections;
+pub mod spring;
 pub mod la2a;
+pub mod network;
 pub mod t4;
 pub mod urei1176;

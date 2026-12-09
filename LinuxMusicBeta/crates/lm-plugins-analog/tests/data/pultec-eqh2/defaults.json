@@ -1,0 +1,18 @@
+{
+  "plugin:pultec-eqh2": {
+    "defaults": {
+      "params": {
+        "highAtten": 0.0,
+        "highBoost": 0.0,
+        "highFrequency": 3.0,
+        "in": 1.0,
+        "lowAtten": 0.0,
+        "lowBoost": 0.0,
+        "lowFrequency": 2.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,40 @@
+* Roland RE-201 Space Echo: the BASS and TREBLE stage of the OP-14B board (service notes, 1977-78: the circuit diagram
+* "OP-16/OP-14B/FL-7"), which shapes the echo and the reverb. A Baxandall network around an inverting amplifier: from
+* the source (Q7's emitter follower, by C64 1 uF, R79 1 M to ground) R78 10 k to BASS (VR7, 100 k linear, C65 and C66
+* 0.039 uF across its halves) and R82 10 k from it to the feedback; TREBLE (VR8, 100 k linear) between the source and
+* the feedback, its wiper by C67 0.0039 uF and R81 4.7 k to the summing node, BASS's wiper by R80 10 k; the summing
+* node by C68 4.7 uF into Q8 (a common emitter stage: R84 68 k and R83 27 k bias, R85 3.9 k collector, R87 2.2 k with
+* C70 47 uF) and Q9 (an emitter follower), C69 4.7 uF back to the network.
+*
+* The amplifier is drawn here by what it does (the scan's wiring of Q9's base cannot be read with certainty): Q8's
+* transconductance at its operating point (1.9 mA: 1 / 13.7 ohms) into its 3.9 k collector, inverting, 285 times; its
+* input 2.9 k (its base, 250 times 13.7 ohms, beside 68 k and 27 k); Q9 an ideal follower. The network is the
+* schematic's.
+*
+* The pots as two resistors at their wipers (RBa/RBb: BASS, RTa/RTb: TREBLE, at the middle here).
+VIN in 0 0
+C64 in s 1u
+R79 s 0 1meg
+R78 s b3 10k
+RBa b3 bw 50k
+RBb bw b1 50k
+C65 b3 bw 39n
+C66 bw b1 39n
+R82 b1 f 10k
+R80 bw m 10k
+RTa s tw 50k
+RTb tw f 50k
+C67 tw t1 3.9n
+R81 t1 m 4.7k
+C68 m qb 4.7u
+Rin qb 0 2.9k
+Gq ao 0 qb 0 0.073
+Rc ao 0 3.9k
+Gf 0 bo ao 0 1
+Rbo bo 0 1
+C69 bo f 4.7u
+C72 bo out 10u
+R89 out o 1.5k
+Rload o 0 100k
+*@ output out o 0
+*@ exact RBa RBb RTa RTb

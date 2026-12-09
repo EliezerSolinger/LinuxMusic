@@ -35,6 +35,9 @@ pub enum AnalogKnob {
     PultecLarge,
     /// The Pultec's selectors: a black bakelite bar, tapered to its pointer
     PultecBar,
+    /// The RE-201's knobs: a knurled aluminium skirt and cap, the line black; and its big MODE SELECTOR
+    Re201,
+    Re201Mode,
 }
 
 impl AnalogKnob {
@@ -52,6 +55,8 @@ impl AnalogKnob {
             AnalogKnob::DbxXl => (20.0, 20.0),
             AnalogKnob::PultecLarge => (58.0, 58.0),
             AnalogKnob::PultecBar => (46.0, 46.0),
+            AnalogKnob::Re201 => (46.0, 46.0),
+            AnalogKnob::Re201Mode => (66.0, 66.0),
         }
     }
 }
@@ -416,6 +421,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
         AnalogKnob::PultecLarge => fluted(c, center, 26.0, angle as f32, enabled),
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
+        AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
+        AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright

@@ -3,7 +3,7 @@
 
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::pultec_eqp1a::{EqP1a, EqP1aSettings};
+use lm_dsp::analog::pultec_eqp1a::{EqP1a, EqP1aCircuit, EqP1aSettings};
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
 use lm_dsp::math::{cos, log10, pow, sin};
 
@@ -12,20 +12,26 @@ use lm_dsp::math::{cos, log10, pow, sin};
 fn cost() {
     let rate = 48000.0;
     let n = 48000;
-    for economy in [false, true] {
-        let mut u = EqP1a::new(rate, None, 1);
-        u.set(&EqP1aSettings { economy, low_boost: 5.0, high_boost: 5.0, ..Default::default() });
+    let s = EqP1aSettings { low_boost: 5.0, high_boost: 5.0, ..Default::default() };
+    let mut equations = EqP1a::new(rate, None, 1);
+    equations.set(&s);
+    let mut circuit = EqP1aCircuit::new(rate, None, 1);
+    circuit.set(&s);
+    type Run = Box<dyn FnMut(&mut [f32])>;
+    let mut units: [(&str, Run); 2] =
+        [("equations", Box::new(move |f| equations.process(f))), ("circuit", Box::new(move |f| circuit.process(f)))];
+    for (name, u) in &mut units {
         let us = (0..3)
             .map(|_| {
                 let t = std::time::Instant::now();
                 for i in 0..n {
                     let mut f = [(0.3 * sin(2.0 * std::f64::consts::PI * 1000.0 * i as f64 / rate)) as f32];
-                    u.process(&mut f);
+                    u(&mut f);
                 }
                 t.elapsed().as_secs_f64() * 1e6 / n as f64
             })
             .fold(f64::MAX, f64::min);
-        eprintln!("economy {economy}: {us:.3} us per sample, {:.1} % of a core at 48 kHz", us * rate / 1e4);
+        eprintln!("{name}: {us:.3} us per sample, {:.1} % of a core at 48 kHz", us * rate / 1e4);
     }
 }
 

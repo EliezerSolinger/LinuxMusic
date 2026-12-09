@@ -837,6 +837,21 @@ fn pultec_meq5(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn dbx231(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::dbx231::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn re201(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::re201::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn pultec_eqh2(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::pultec_eqh2::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }
