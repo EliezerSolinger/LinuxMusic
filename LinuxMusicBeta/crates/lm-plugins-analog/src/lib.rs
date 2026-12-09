@@ -4,6 +4,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod dbx160x;
+pub mod dbx_xl;
 pub mod fairchild670;
 pub mod la2a;
 pub mod urei1176;
@@ -11,4 +13,4 @@ pub mod urei1176;
 use lm_plugin::Descriptor;
 
 /// Every analog unit
-pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR];
+pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR, &dbx160x::DESCRIPTOR, &dbx_xl::xl166::DESCRIPTOR, &dbx_xl::xl266::DESCRIPTOR];

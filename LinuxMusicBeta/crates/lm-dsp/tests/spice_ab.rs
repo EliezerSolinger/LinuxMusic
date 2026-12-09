@@ -321,6 +321,38 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The dbx 160X's gain control: the detector's output swept through the threshold, the OverEasy curve's diodes
+    // and the hard knee's rectifier
+    Case {
+        name: "dbx160x-easy",
+        netlist: "dbx160x-control.cir",
+        probe: "easy",
+        rate: 48000.0,
+        amplitude: 0.3,
+        frequency: 50.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    Case {
+        name: "dbx160x-hard",
+        netlist: "dbx160x-control.cir",
+        probe: "hard",
+        rate: 48000.0,
+        amplitude: 0.3,
+        frequency: 50.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // The 1176LN's input, gain reduction stage and preamplifier, its FET part on (the control at -1.25 V)
     Case {
         name: "1176-audio",

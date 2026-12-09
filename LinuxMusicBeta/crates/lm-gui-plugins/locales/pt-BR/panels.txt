@@ -1095,3 +1095,32 @@ AGC = AGC
 AGC: = AGC:
 Input: = Entrada:
 Output: = Saída:
+
+# dbx 160X (lm-plugins-analog)
+Bypass = Bypass
+Slave = Slave
+OverEasy = OverEasy
+Display = Display
+Compression ratio = Compression Ratio
+Ratio: = Ratio:
+Output gain = Output Gain
+Output gain: = Output Gain:
+Level and gain reduction = Nível e redução de ganho
+Threshold LEDs = LEDs do limiar
+Display LEDs = LEDs do Display
+Economy mode (the control circuit's static curve) = Modo econômico (a curva estática do circuito de controle)
+
+# dbx 166XL, 266XL (lm-plugins-analog)
+Gate threshold = Limiar do gate
+Gate threshold: = Limiar do gate:
+Gate release = Release do gate
+Gate release: = Release do gate:
+Gate ratio = Razão do gate
+Gate ratio: = Razão do gate:
+PeakStop level = Nível do PeakStop
+PeakStop: = PeakStop:
+Contour = Contour
+Auto = Auto
+Channel one LEDs = LEDs do canal 1
+Channel two LEDs = LEDs do canal 2
+Stereo couple = Stereo Couple

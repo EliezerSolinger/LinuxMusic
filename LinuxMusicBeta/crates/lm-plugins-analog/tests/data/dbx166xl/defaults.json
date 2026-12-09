@@ -1,0 +1,36 @@
+{
+  "plugin:dbx166xl": {
+    "defaults": {
+      "params": {
+        "attack1": 0.5,
+        "attack2": 0.5,
+        "auto1": 0.0,
+        "auto2": 0.0,
+        "bypass1": 0.0,
+        "bypass2": 0.0,
+        "contour1": 0.0,
+        "contour2": 0.0,
+        "couple": 1.0,
+        "gateRelease1": 0.5,
+        "gateRelease2": 0.5,
+        "gateThreshold1": -47.0,
+        "gateThreshold2": -47.0,
+        "output1": 0.0,
+        "output2": 0.0,
+        "overEasy1": 1.0,
+        "overEasy2": 1.0,
+        "peakstop1": 20.0,
+        "peakstop2": 20.0,
+        "ratio1": 0.5,
+        "ratio2": 0.5,
+        "release1": 0.5,
+        "release2": 0.5,
+        "threshold1": 0.0,
+        "threshold2": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

@@ -102,9 +102,40 @@ próximo.
       e a dispersão oscilam muito acima da banda); T104 com as relações do artigo e 20 H por meia primária.
     - O custo: 18 % de um núcleo por canal sem limitar, até ~80 % limitando forte (o sidechain em classe B e as 6973
       saturando: Newton de 4 passos e continuação em 5 % das amostras); o econômico pela metade. A otimizar.
-- [ ] dbx 160A/160X
-- [ ] dbx 166XL/166xs
-- [ ] dbx 266XL/266xs
+- [ ] dbx 160X (09/12: o 160X, que tem esquema publicado, no lugar do 160A; os chips dbx, o VCA 2150 e o RMS 2252,
+      pelas equações das folhas de dados; o resto, op-amps e a rede de diodos do OverEasy, como circuito)
+  - [x] Controle como circuito (`spice/dbx160x-control.cir`, do esquema do manual de serviço 5.2): o amplificador de
+        limiar U104B, a curva OverEasy U104A com os diodos D107–D109, o retificador D110 e U105B, o retificador de
+        precisão do joelho duro U105A; op-amps 4558 por macromodelo. A/B contra o ngspice -82 a -106 dB
+  - [x] Os chips pelas folhas (`analog/dbx160x.rs`): o 2252 como média quadrática exponencial com τ = CT 0,0259 / IT
+        (C150 10 µF, R195 1,69 M: 38,4 ms), o 2150 com o seu ganho exponencial (6,1 mV/dB) e a sua 2ª harmônica
+  - [x] Contra o manual (`lm-dsp/tests/dbx160x.rs`): limiar de -40 a +20 dBu; razões 1:1, 2:1, 4:1, infinito e -1:1
+        com 0,25 dB; OverEasy contra o joelho duro; OUTPUT GAIN até +20 dB; +25 dBu de saída; o par ligado. Custo
+        4,4 % de um núcleo (o econômico, a curva estática tirada do próprio circuito, 0,2 %)
+  - [x] Plugin `dbx160x` (o mostrador de RATIO nas suas marcas, 1:1 a 10:1, ∞:1 e -1:1; um canal estéreo são duas
+        unidades ligadas pelo SLAVE; cada instância é uma unidade com as suas tolerâncias, ou a de referência), painel 1U
+        fiel à foto (Commons, CC0): os botões pretos, os knobs de tampa vermelha, azul e verde, os LEDs de limiar, as
+        fileiras LEVEL e GAIN REDUCTION; atrás, o modo econômico e a unidade de referência
+  - Deduzido: a entrada de 10 k do U105A vem da saída do U104B (a linha some no feixe do desenho; assim as duas curvas
+    têm a mesma assíntota, 0,148 V/dB, como têm de ter); a placa de saída (RATIO, OUTPUT GAIN, o driver do VCA, esquema
+    340275) não está publicada: a sua lei é a do manual; o ligamento estéreo como a soma das duas entradas nos
+    detectores.
+- [x] dbx 166XL (09/12: pelas especificações; a dbx não publicou esquema do 166XL nem do 266XL, e o do 166 original,
+      no manual do usuário, está borrado demais para ler as peças)
+  - `analog/dbx_xl.rs`, comum ao 266XL: o detector RMS verdadeiro com a média sobre a constante do ATTACK e a queda
+    limitada pela taxa do RELEASE (12:00 = o detector clássico dbx, 34,7 ms e 125 dB/s, "a mesma resposta da linha
+    160"; as pontas das especificações: 3 a 340 ms para 15 dB, 200 a 3 dB/s; AUTO = o clássico); a curva OverEasy
+    tirada do circuito de controle do 160X (6 dB de compressão no limiar em infinito:1, como diz o manual do 166);
+    o VCA V2; o gate 10:1, 60 dB, abrindo em menos de 500 µs e fechando em ritmo acelerado (30 ms a 3 s até 30 dB);
+    CONTOUR (uma prateleira de uns 12 dB abaixo de 100 Hz no detector: dedução); PeakStop (um clipador suave depois
+    do ganho de saída); STEREO COUPLE pela soma das potências. Testes contra as especificações (`tests/dbx_xl.rs`)
+  - Plugin `dbx166xl` (os dois canais como no painel, STEREO COUPLE), painel 1U do desenho do manual (azul-marinho,
+    as escalas ciano, as faixas das seções). O SC ENABLE está desenhado mas sem função: o plugin ainda não tem
+    entrada de sidechain
+  - Sem modo econômico: o modelo já custa pouco (não há circuito por amostra)
+- [x] dbx 266XL (09/12: o mesmo motor; o expansor/gate com RATIO 1:1 a 4:1, dependente do programa, abrindo em
+      menos de 100 µs; o medidor mostra o maior entre compressor e gate). Plugin `dbx266xl`, painel 1U cinza do
+      desenho do manual
 - [ ] Os compressores da faixa de canal da mesa sobre os motores novos
 - [ ] Pultec EQP-1A
 - [ ] Pultec MEQ-5
@@ -115,3 +146,5 @@ próximo.
 - [ ] EMT 140
 - [ ] Reverb de mola
 - [ ] Electro-Harmonix Memory Man
+- [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
+- [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12
