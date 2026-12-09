@@ -14,6 +14,7 @@ pub mod frequencyshifter;
 pub mod granularpitchshifter;
 pub mod guitarix;
 mod guitarix_units;
+mod guitarix_looks;
 pub mod kicker;
 pub mod la2a;
 pub mod urei1176;

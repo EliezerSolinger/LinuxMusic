@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use super::guitarix_looks as looks;
 use super::guitarix_units::UNITS;
 use crate::gxwidgets::{self as gx, GxKnob};
 use crate::spec::{Bind, ComboItem, Control, PanelSpec, StaticText, SurfaceSpec, Text, combo, knob, surface, toggle};
@@ -142,7 +143,7 @@ fn decoration(w: f32, h: f32, draw: crate::spec::SurfDrawFn, live: bool, tag: u3
     }
 }
 
-fn knob_kind(k: K) -> GxKnob {
+pub(super) fn knob_kind(k: K) -> GxKnob {
     match k {
         K::Small => GxKnob::Small,
         K::Mid => GxKnob::Mid,
@@ -164,21 +165,60 @@ fn restrict(c: Control, it: &Item) -> Control {
     }
 }
 
+/// The width of the two handles of the skin, which the controls keep clear of
+pub(super) const HANDLE: f32 = 34.0;
+
+/// A unit in the rack: the faceplate's size (half the rack's width for a narrow unit, the whole of it for the others;
+/// as many units high as the legacy window needs, its 12 pixels of foot not counted) and where a control of the
+/// legacy layout goes on it (centred; moved up under the title where the plate is a little lower than the window
+/// was; and, for the one unit wider than the rack, the amp head, its controls drawn closer together, each one's
+/// centre moved towards the middle by the same proportion)
+pub(super) fn rack_fit(u: &Unit) -> ((f32, f32), impl Fn(&Item) -> Item) {
+    let width = if u.w <= crate::RACK_W / 2.0 { crate::RackWidth::Half } else { crate::RackWidth::Full };
+    let units = ((u.h - 12.0) / crate::RACK_U).ceil().clamp(1.0, 12.0) as u8;
+    let (w, h) = crate::rack_size(units, width);
+    let dx = ((w - u.w) / 2.0).round();
+    let dy = if h >= u.h { ((h - u.h) / 2.0).round() } else { h - u.h };
+    let left = u.items.iter().map(|i| i.x).fold(f32::INFINITY, f32::min);
+    let right = u.items.iter().map(|i| i.x + i.w).fold(f32::NEG_INFINITY, f32::max);
+    // (middle of the controls, and how much closer they are drawn: 1 where they fit as they are)
+    let (mid, squeeze) = if left.is_finite() && (left + dx < 0.0 || right + dx > w) {
+        let mid = (left + right) / 2.0;
+        let room = u.items.iter().map(|i| (w / 2.0 - HANDLE - i.w / 2.0) / ((i.x + i.w / 2.0 - mid).abs()).max(1.0));
+        (Some(mid), room.fold(1.0f32, f32::min))
+    } else {
+        (None, 1.0)
+    };
+    let place = move |it: &Item| {
+        let x = match mid {
+            Some(mid) => (w / 2.0 + (it.x + it.w / 2.0 - mid) * squeeze - it.w / 2.0).round(),
+            None => it.x + dx,
+        };
+        Item { x, y: it.y + dy, ..*it }
+    };
+    ((w, h), place)
+}
+
 fn build(u: &'static Unit) -> PanelSpec {
     let id = intern(&plugin_id(u.unit));
+    let ((w, h), place) = rack_fit(u);
+    let index = UNITS.iter().position(|x| x.unit == u.unit).unwrap_or(0);
+    let look = looks::look_of(u.unit);
     let mut controls: Vec<Control> =
-        vec![surface(decoration(u.w, u.h, gx::skin_surface, false, 0), "skin", 0.0, 0.0, "Unit")];
-    let mut labels =
-        vec![StaticText { x: 36.0, y: 8.0, px: 13.0, text: Text::new(u.title), color: 0x222222, view: None }];
+        vec![surface(decoration(w, h, looks::skin_surface, false, index as u32), "skin", 0.0, 0.0, "Unit")];
+    let mut labels = Vec::new();
     for it in u.items {
+        let it = &place(it);
         match it.k {
+            // (a label of the plate is silk-screened on it by the skin; a notebook page's label comes with its page)
+            K::Label if it.view == 255 => {}
             K::Label => labels.push(StaticText {
                 x: it.x,
                 y: it.y,
                 px: it.a as f32,
                 text: Text::new(it.name),
-                color: it.b,
-                view: (it.view != 255).then_some(it.view),
+                color: look.ink,
+                view: Some(it.view),
             }),
             K::Dark => {
                 controls.push(surface(decoration(it.w, it.h, gx::dark_surface, false, 0), "dark", it.x, it.y, "Panel"))
@@ -205,7 +245,10 @@ fn build(u: &'static Unit) -> PanelSpec {
             }
             K::Small | K::SmallR | K::Mid | K::Big => {
                 let hint = intern(&format!("{}:", it.name));
-                let mut c = knob(it.key, it.x, it.y, KnobStyle::Gx(knob_kind(it.k)), it.step, it.name, hint, "");
+                let style = looks::knob(look, it.k);
+                let (cx, cy) = looks::knob_center(it);
+                let (kw, kh) = style.size();
+                let mut c = knob(it.key, cx - kw / 2.0, cy - kh / 2.0, KnobStyle::Rack(style), it.step, it.name, hint, "");
                 if it.a != 0 {
                     c = c.log();
                 }
@@ -289,7 +332,7 @@ fn build(u: &'static Unit) -> PanelSpec {
     }
     PanelSpec {
         plugin: id,
-        size: (u.w, u.h),
+        size: (w, h),
         background: None,
         view_backgrounds: &[],
         fill: 0x1d1d1d,

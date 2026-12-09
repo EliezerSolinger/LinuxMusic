@@ -191,6 +191,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
             }
             "stereomatrix" | "stereoenhancer" => ("stereo", "Stereo"),
             "granularpitchshifter" | "frequencyshifter" => ("pitch", "Pitch and frequency"),
+            _ if id.starts_with("gx-") => ("guitar", "Guitar rack"),
             _ => ("other", "Other"),
         }
     }
