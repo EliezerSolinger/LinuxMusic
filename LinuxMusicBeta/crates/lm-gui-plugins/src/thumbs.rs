@@ -110,3 +110,29 @@ mod tests {
         assert!(render("scale", &Vec::new(), 100, &SvgRenderer::new(Arc::new(()))).is_none());
     }
 }
+
+#[cfg(test)]
+mod crash_hunt {
+    use super::*;
+
+    /// The picture thread is a background one with a small stack: every faceplate draws on one
+    #[test]
+    fn every_faceplate_draws_on_a_small_stack() {
+        let mut ids: Vec<&'static str> = crate::panels::rack::FACES.iter().map(|(id, _)| *id).collect();
+        ids.extend(crate::plugins_with_panels());
+        ids.sort_unstable();
+        ids.dedup();
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(move || {
+                let svg = SvgRenderer::new(Arc::new(()));
+                for id in ids {
+                    eprintln!("{id}");
+                    let _ = render(id, &Vec::new(), 440, &svg);
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+}

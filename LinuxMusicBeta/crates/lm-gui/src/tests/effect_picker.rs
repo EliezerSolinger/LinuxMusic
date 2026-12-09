@@ -145,3 +145,40 @@ fn the_browser_no_longer_lists_the_effects(cx: &mut TestAppContext) {
     assert!(cx.debug_bounds("br-tab-Samples").is_some());
     assert!(cx.debug_bounds("br-tab-Effects").is_none(), "no Effects page");
 }
+
+/// Every effect the real session lists, added through the window to a channel of the Mixing page (which draws the
+/// rack with it) and removed again: none may take the program down. (The user's crash: adding a Behringer-style unit.)
+#[gpui::test]
+fn every_effect_of_the_real_session_can_be_added_and_drawn_in_the_rack(cx: &mut TestAppContext) {
+    let song = crate::tests_app::folder("every-effect");
+    let (ws, cx) = crate::tests_app::open_real(cx, &song);
+    show(&ws, cx, Page::Mixing);
+    let ch = model::channels(&root(&ws, cx)).first().expect("a channel").id;
+    let core = core(&ws, cx);
+    select_strip(&ws, cx, ch);
+    cx.update(|_, app| effect_picker::open(core.clone(), ch, None, app));
+    cx.run_until_parked();
+    let ids = picker(cx).read_with(cx, |p, _| p.shown_ids());
+    assert!(ids.iter().any(|i| i == "vx2000") && ids.iter().any(|i| i == "mdx1400"), "the analog units are listed: {ids:?}");
+    for id in ids {
+        eprintln!("adding {id}");
+        if !is_open(cx) {
+            cx.update(|_, app| effect_picker::open(core.clone(), ch, None, app));
+            cx.run_until_parked();
+        }
+        picker(cx).update(cx, |p, cx| p.choose(&id, cx));
+        add_selected(cx);
+        settle(cx);
+        cx.update(|window, _| window.refresh());
+        settle(cx);
+        let added = channel(&ws, cx, ch).inserts.last().cloned().unwrap_or_else(|| panic!("{id}: not added"));
+        assert_eq!(&*added.plugin, id.as_str());
+        core.update(cx, |c, _| {
+            let p = c
+                .port_mut()
+                .apply(lm_port::Label::new("Remove an effect"), vec![EditOp::Remove { id: Ref::Id(added.id) }]);
+            let _ = c.settle(p);
+        });
+        settle(cx);
+    }
+}

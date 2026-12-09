@@ -28,18 +28,22 @@ use crate::model;
 use crate::ui::{THEME, c, tr, tr_str, trf};
 
 /// Cards per row: the window is not resizable, so the grid has a fixed number of columns (the arrows walk by it)
-const COLS: usize = 3;
-const CARD_W: f32 = 224.0;
+const COLS: usize = 2;
+const CARD_W: f32 = 410.0;
 const CARD_GAP: f32 = 14.0;
 /// The picture's box inside a card
-const PICTURE_W: f32 = 208.0;
-const PICTURE_H: f32 = 104.0;
+/// (the units are wide and low: the picture fills the card's width, its height follows the unit's proportions)
+const PICTURE_W: f32 = 390.0;
+/// The tallest a picture gets
+const PICTURE_MAX_H: f32 = 190.0;
+/// The height of the plate of a unit without a face
+const PLATE_H: f32 = 56.0;
 /// How wide the faceplates are drawn (device pixels): twice the box, for a sharp picture on a dense screen
-const PICTURE_DEVICE_W: u32 = 440;
+const PICTURE_DEVICE_W: u32 = 800;
 /// How many pictures are drawn at once
 const DRAWING_AT_ONCE: usize = 3;
 
-pub const WINDOW_W: f32 = 980.0;
+pub const WINDOW_W: f32 = 1100.0;
 pub const WINDOW_H: f32 = 640.0;
 
 // ---- adding and replacing (what the menus did, and still do for the rack's own use) -------------------------------
@@ -535,16 +539,17 @@ impl EffectPicker {
     fn picture(&self, item: &Item, cx: &App) -> gpui::AnyElement {
         let plate = |w: f32, h: f32| div().w(px(w)).h(px(h)).flex().items_center().justify_center();
         let Some((fw, fh)) = lm_gui_plugins::thumbs::faceplate_size(&item.id) else {
-            return generic_plate(&item.name, PICTURE_W, PICTURE_H);
+            return generic_plate(&item.name, PICTURE_W, PLATE_H);
         };
-        // contained in the box, whatever the unit's format
-        let k = (PICTURE_W / fw).min(PICTURE_H / fh);
+        // the card's full width, at the unit's own aspect ratio
+        // (a panel of its own, nearly square, is held to a height: it is a card, not the unit)
+        let k = (PICTURE_W / fw).min(PICTURE_MAX_H / fh);
         let (w, h) = ((fw * k).round(), (fh * k).round());
         match cx.try_global::<Pictures>().and_then(|p| p.by_plugin.get(&item.id)) {
             Some(Picture::Ready(image)) => {
                 plate(w, h).child(img(image.clone()).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill)).into_any_element()
             }
-            Some(Picture::Failed) => generic_plate(&item.name, PICTURE_W, PICTURE_H),
+            Some(Picture::Failed) => generic_plate(&item.name, PICTURE_W, PLATE_H),
             // being drawn, or about to be
             _ => plate(w, h).bg(c(THEME.bg3)).rounded(px(2.)).opacity(0.5).into_any_element(),
         }
@@ -577,7 +582,7 @@ impl EffectPicker {
             }))
             .child(
                 div()
-                    .h(px(PICTURE_H + 12.))
+                    .py(px(6.))
                     .flex()
                     .items_center()
                     .justify_center()
@@ -590,7 +595,7 @@ impl EffectPicker {
             )
             .child(
                 div()
-                    .h(px(30.))
+                    .h(px(26.))
                     .px(px(8.))
                     .flex()
                     .items_center()
@@ -811,6 +816,7 @@ impl Render for EffectPicker {
                                             .flex_wrap()
                                             .gap(px(CARD_GAP))
                                             .content_start()
+                                            .items_start()
                                             .children(cards)
                                             .when(empty, |d| {
                                                 d.child(

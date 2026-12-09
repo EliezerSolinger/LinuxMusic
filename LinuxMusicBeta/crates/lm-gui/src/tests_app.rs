@@ -19,14 +19,14 @@ use crate::screens::Screen;
 use crate::screens::piano_roll::PianoRoll;
 use crate::workspace::{self, Workspace};
 
-fn folder(name: &str) -> PathBuf {
+pub(crate) fn folder(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lm-gui-app-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     d
 }
 
 /// The interface on a real session, with a project made in `song`
-fn open_real<'a>(cx: &'a mut TestAppContext, song: &std::path::Path) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+pub(crate) fn open_real<'a>(cx: &'a mut TestAppContext, song: &std::path::Path) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let config = SessionConfig::headless(song.with_file_name("untitled")).expect("config");
     let mut session = Session::new(config).expect("a session");
     session.create(song.to_path_buf()).expect("a new project");

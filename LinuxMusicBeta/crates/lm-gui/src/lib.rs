@@ -119,8 +119,16 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                 cx.new(|cx| Root::new(ws, window, cx))
             },
         );
-        if opened.is_ok() {
-            cx.on_window_closed(|cx, _| cx.quit()).detach();
+        if let Ok(main) = &opened {
+            // Only the main window ends the program: a plugin's popup or the Add effect window closing (it closes
+            // itself after adding) must not take the program with it
+            let main = main.window_id();
+            cx.on_window_closed(move |cx, closed| {
+                if closed == main {
+                    cx.quit();
+                }
+            })
+            .detach();
             // (LM_NO_FOCUS leaves the focus where it is: a window opened only to be looked at)
             if std::env::var_os("LM_NO_FOCUS").is_none() {
                 cx.activate(true);
