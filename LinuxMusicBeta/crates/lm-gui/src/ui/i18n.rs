@@ -111,6 +111,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("phaser", "Phaser"),
     ("pultec-eqh2", "Pultec EQH-2"),
     ("pultec-eqp1a", "Pultec EQP-1A"),
+    ("pultec-hlf3c", "Pultec HLF-3C"),
     ("pultec-meq5", "Pultec MEQ-5"),
     ("re201", "Roland RE-201 Space Echo"),
     ("reverbsc", "ReverbSC"),

@@ -1209,3 +1209,9 @@ Mode: = Mode:
 Mic volume = Mic Volume
 VU = VU
 Peak level = Peak Level
+
+# Pultec HLF-3C (lm-plugins-analog)
+Low cut-off frequency = Low Cut-Off Frequency
+High cut-off frequency = High Cut-Off Frequency
+Low cut: = Low Cut:
+High cut: = High Cut:

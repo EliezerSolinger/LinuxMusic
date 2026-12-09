@@ -852,6 +852,11 @@ fn pultec_eqh2(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn pultec_hlf3c(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::pultec_hlf3c::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

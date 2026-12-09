@@ -1,0 +1,13 @@
+{
+  "plugin:pultec-hlf3c": {
+    "defaults": {
+      "params": {
+        "highCut": 10.0,
+        "lowCut": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
