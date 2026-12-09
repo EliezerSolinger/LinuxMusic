@@ -1124,3 +1124,20 @@ Auto = Auto
 Channel one LEDs = LEDs do canal 1
 Channel two LEDs = LEDs do canal 2
 Stereo couple = Stereo Couple
+
+# Pultec EQP-1A (lm-plugins-analog)
+Low frequency boost = Boost dos graves
+Low frequency atten = Atenuação dos graves
+High frequency boost = Boost dos agudos
+High frequency atten = Atenuação dos agudos
+Boost: = Boost:
+Atten: = Atenuação:
+Low frequency = Low Frequency
+Low frequency: = Low Frequency:
+Bandwidth = Bandwidth
+Bandwidth: = Bandwidth:
+High frequency = High Frequency
+High frequency: = High Frequency:
+Atten select = Atten Sel
+Atten select: = Atten Sel:
+In = In

@@ -87,7 +87,8 @@ struct Ids {
     low_cut_caps: [ResistorId; 4],
     low_boost_caps: [ResistorId; 4],
     high_cut_caps: [ResistorId; 2],
-    /// IN/OUT: the network's bypass (M to the output), the high cut's return, P to ground, the high boost's branch
+    /// IN/OUT: the low cut shorted (M to Q: OUT keeps the flat network's loss), the high cut's return, P to ground,
+    /// the high boost's branch
     out: [ResistorId; 4],
 }
 

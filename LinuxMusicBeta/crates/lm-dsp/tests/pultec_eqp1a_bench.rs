@@ -55,7 +55,7 @@ fn distortion() {
             (s * s + c * c).sqrt()
         };
         let f = h(1.0);
-        let rest: f64 = (2..8).map(|k| h(k as f64).powi(2)).sum::<f64>().sqrt();
+        let rest: f64 = (2..8).map(|k| h(k as f64)).map(|v| v * v).sum::<f64>().sqrt();
         eprintln!(
             "{dbu} dBu: THD {:.3} %, gain {:.2} dB",
             100.0 * rest / f,

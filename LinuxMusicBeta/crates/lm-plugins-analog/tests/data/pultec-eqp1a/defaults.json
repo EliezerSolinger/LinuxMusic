@@ -1,0 +1,21 @@
+{
+  "plugin:pultec-eqp1a": {
+    "defaults": {
+      "params": {
+        "attenSelect": 2.0,
+        "bandwidth": 5.0,
+        "economy": 0.0,
+        "highAtten": 0.0,
+        "highBoost": 0.0,
+        "highFrequency": 4.0,
+        "in": 1.0,
+        "lowAtten": 0.0,
+        "lowBoost": 0.0,
+        "lowFrequency": 2.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

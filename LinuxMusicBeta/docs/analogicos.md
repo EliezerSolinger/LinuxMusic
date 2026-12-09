@@ -136,8 +136,16 @@ próximo.
 - [x] dbx 266XL (09/12: o mesmo motor; o expansor/gate com RATIO 1:1 a 4:1, dependente do programa, abrindo em
       menos de 100 µs; o medidor mostra o maior entre compressor e gate). Plugin `dbx266xl`, painel 1U cinza do
       desenho do manual
-- [ ] Os compressores da faixa de canal da mesa sobre os motores novos
-- [ ] Pultec EQP-1A
+- [x] Pultec EQP-1A (09/12): o circuito do esquema reverso "Tubetec PE-1a" (gyraf.dk, a parte do filtro corrigida
+      pelo original): a rede passiva Western Electric, o interestágio 1:2, o push-pull 12AX7/12AU7, o transformador de
+      saída e o enrolamento de realimentação. Deduzidos: as indutâncias e relações dos transformadores, a realimentação
+      (10 dB, ganho unitário), as derivações do indutor por frequência; os capacitores do corte de agudos somados
+      (47n, 94n, 197n para 20, 10, 5 kc); OUT curto-circuita o corte de graves, mantendo a perda da rede plana. A/B
+      contra o ngspice -118 dB; contra o manual (Manley): plano em 0,1 dB, boost de graves 15 dB, corte até 22 dB,
+      boost de agudos 20 dB estreito e 15 largo, corte de agudos 14 a 16 dB. 4x sobreamostrado: 26 % de um núcleo
+      (econômico 7 %). Plugin `pultec-eqp1a`, painel 3U da foto CC0 (uma EQP-1) com os controles da 1A
+- [ ] Os compressores da faixa de canal da mesa: adiado em 09/12 (o agente da mesa está mexendo em dynamics/channel
+      strip agora)
 - [ ] Pultec MEQ-5
 - [ ] Pultec EQH-2
 - [ ] Pultec HLF-3C

@@ -54,7 +54,7 @@ Ccc cc q 22n
 Ccd cd q 15n
 R1k q b 1k
 R1M m b 1meg
-RSWa m b 1e8
+RSWa m q 1e8
 *
 * M to ground: ATTEN HI's 1 k (its wiper through 75 ohms to the high cut's capacitors, back to P), then BOOST LO's
 * rheostat across the low boost's capacitor; 10 k from the output to P

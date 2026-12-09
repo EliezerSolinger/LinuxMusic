@@ -31,6 +31,10 @@ pub enum AnalogKnob {
     DbxGreen,
     /// The 166XL's and 266XL's small black knob with its white line
     DbxXl,
+    /// The Pultec's big black bakelite knob: a fluted skirt round a domed cap, its index on the skirt
+    PultecLarge,
+    /// The Pultec's selectors: a black bakelite bar, tapered to its pointer
+    PultecBar,
 }
 
 impl AnalogKnob {
@@ -46,6 +50,8 @@ impl AnalogKnob {
             AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
             AnalogKnob::DbxRed | AnalogKnob::DbxBlue | AnalogKnob::DbxGreen => (30.0, 30.0),
             AnalogKnob::DbxXl => (20.0, 20.0),
+            AnalogKnob::PultecLarge => (58.0, 58.0),
+            AnalogKnob::PultecBar => (46.0, 46.0),
         }
     }
 }
@@ -265,6 +271,65 @@ fn pointer(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: b
     c.line(polar(center, angle, size * 0.5), polar(tip, angle + 180.0, 2.0), 1.6, Cap::Round, &Paint::Solid(color));
 }
 
+/// A big bakelite knob: ten flutes round its skirt, a domed cap stepped inside, the index a white line on the skirt
+fn fluted(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius, 1.0);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    let lobe = radius * 0.3;
+    for k in 0..10 {
+        let (x, y) = polar(center, angle + k as f32 * 36.0 + 18.0, radius - lobe);
+        c.fill_circle(x, y, lobe, &Paint::Solid(shade(10)));
+    }
+    c.fill_circle(
+        cx,
+        cy,
+        radius - lobe * 0.7,
+        &Paint::Radial {
+            cx: cx - radius * 0.35,
+            cy: cy - radius * 0.45,
+            radius: radius * 1.5,
+            stops: vec![(0.0, shade(58)), (0.5, shade(18)), (1.0, shade(4))],
+        },
+    );
+    let cap = radius * 0.58;
+    c.fill_circle(cx, cy, cap + 1.0, &Paint::Solid(shade(2)));
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.4,
+            cy: cy - cap * 0.5,
+            radius: cap * 1.6,
+            stops: vec![(0.0, shade(76)), (0.4, shade(26)), (1.0, shade(6))],
+        },
+    );
+    c.arc(cx - cap + 1.0, cy - cap + 1.0, 2.0 * cap - 2.0, 100.0, 70.0, 1.2, Cap::Round, Rgba::alpha(255, 255, 255, 60));
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
+    c.line(polar(center, angle, cap + 1.5), polar(center, angle, radius - 1.0), 1.8, Cap::Round, &Paint::Solid(color));
+}
+
+/// A bakelite bar knob: a long block across its hub, tapered at the pointer's end, its ridge lit
+fn bar(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, size * 0.45, 0.9);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    let tip = polar(center, angle, size);
+    let tail = polar(center, angle + 180.0, size * 0.75);
+    let side = |p: (f32, f32), w: f32| (polar(p, angle - 90.0, w), polar(p, angle + 90.0, w));
+    let (tl, tr) = side(tip, size * 0.12);
+    let (al, ar) = side(tail, size * 0.3);
+    let (ml, mr) = side(center, size * 0.32);
+    c.fill_polygon(&[tl, tr, mr, ar, al, ml], &Paint::Solid(shade(12)));
+    let (il, ir) = side(center, size * 0.18);
+    let (jl, jr) = side(tail, size * 0.17);
+    c.fill_polygon(&[il, ir, jr, jl], &Paint::Solid(shade(32)));
+    c.line(polar(center, angle + 180.0, size * 0.6), tip, 1.0, Cap::Round, &Paint::Solid(Rgba::alpha(255, 255, 255, 36)));
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
+    c.line(polar(center, angle, size * 0.55), polar(tip, angle + 180.0, 2.0), 1.4, Cap::Round, &Paint::Solid(color));
+}
+
 /// A small black knurled knob with a coloured cap and a white line on the cap
 fn capped(c: &mut Canvas, center: (f32, f32), radius: f32, cap: Rgba, angle: f32, enabled: bool) {
     let (cx, cy) = center;
@@ -349,6 +414,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxBlue => capped(c, center, 13.0, Rgba::rgb(30, 92, 186), angle as f32, enabled),
         AnalogKnob::DbxGreen => capped(c, center, 13.0, Rgba::rgb(30, 128, 84), angle as f32, enabled),
         AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
+        AnalogKnob::PultecLarge => fluted(c, center, 26.0, angle as f32, enabled),
+        AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright
