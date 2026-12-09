@@ -356,7 +356,7 @@ const CASES: &[Case] = &[
     // The Pultec MEQ-5 with its three sections in (the low peak at 500 cps, the mid dip at 1 kc, the high peak at 3 kc,
     // each pot at half): the resonances, the amplifier
     Case {
-        name: "pultec-meq5",
+        name: "pultec-meq5-sections",
         netlist: "pultec-meq5.cir",
         probe: "out",
         rate: 96000.0,
