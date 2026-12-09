@@ -94,6 +94,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("fairchild670", "Fairchild 670"),
     ("fender6g15", "Fender Reverb (6G15)"),
     ("vx2000", "Behringer Ultravoice VX2000"),
+    ("mdx1400", "Behringer Autocom Pro MDX1400"),
     ("flanger", "Flanger"),
     ("freeboy", "FreeBoy"),
     ("frequencyshifter", "Frequency Shifter"),

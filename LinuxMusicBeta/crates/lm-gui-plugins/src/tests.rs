@@ -877,6 +877,11 @@ fn vx2000(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn mdx1400(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::mdx1400::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }
