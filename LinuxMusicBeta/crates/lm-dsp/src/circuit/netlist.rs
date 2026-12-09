@@ -28,7 +28,7 @@
 //! Values take SPICE's suffixes (f p n u m k meg g t; `M` is milli, as in SPICE). Other dot lines (`.tran`,
 //! `.options`, `.end`, ...) are ignored, so that a whole deck parses.
 
-use super::devices::{Bjt, Jfet, PENTODES, Pentode, TRIODES};
+use super::devices::{Bjt, Jfet, PENTODES, Pentode, REMOTE_TRIODES, Sections, TRIODES};
 use crate::tube::Triode;
 
 /// A node: 0 is ground
@@ -103,6 +103,8 @@ pub enum Element {
         grid: Node,
         cathode: Node,
         tube: Triode,
+        /// A remote-cutoff triode's grid sections (the tube's mu and kg1 then unused)
+        sections: Option<Sections>,
     },
     Pentode {
         name: String,
@@ -406,6 +408,19 @@ impl Netlist {
                             grid: nodes[1],
                             cathode: nodes[2],
                             tube,
+                            sections: None,
+                        });
+                    } else if let Some(&(_, tube, sections)) = REMOTE_TRIODES.iter().find(|(n, ..)| *n == model) {
+                        if nodes.len() != 3 {
+                            return Err(error(format!("{model} takes plate, grid and cathode")));
+                        }
+                        netlist.elements.push(Element::Triode {
+                            name,
+                            plate: nodes[0],
+                            grid: nodes[1],
+                            cathode: nodes[2],
+                            tube,
+                            sections: Some(sections),
                         });
                     } else if let Some(&(_, tube)) = PENTODES.iter().find(|(n, _)| *n == model) {
                         if nodes.len() != 4 {
@@ -599,10 +614,17 @@ impl Netlist {
                     let saturation = saturation * draw(&name, 4, 0.04, 0.1, 0.1);
                     Element::Core { name, a, b, inductance, saturation }
                 }
-                Element::Triode { name, plate, grid, cathode, mut tube } if !exact(&name) => {
-                    tube.kg1 /= draw(&name, 5, 0.08, 0.2, 0.2);
-                    tube.mu *= draw(&name, 6, 0.02, 0.05, 0.05);
-                    Element::Triode { name, plate, grid, cathode, tube }
+                Element::Triode { name, plate, grid, cathode, mut tube, mut sections } if !exact(&name) => {
+                    let (perveance, mu) = (draw(&name, 5, 0.08, 0.2, 0.2), draw(&name, 6, 0.02, 0.05, 0.05));
+                    tube.kg1 /= perveance;
+                    tube.mu *= mu;
+                    if let Some(sections) = sections.as_mut() {
+                        for section in sections {
+                            section.0 *= mu;
+                            section.1 /= perveance;
+                        }
+                    }
+                    Element::Triode { name, plate, grid, cathode, tube, sections }
                 }
                 Element::Pentode { name, plate, screen, grid, cathode, mut tube } if !exact(&name) => {
                     let perveance = draw(&name, 5, 0.08, 0.2, 0.2);

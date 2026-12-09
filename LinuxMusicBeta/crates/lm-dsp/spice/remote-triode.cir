@@ -1,0 +1,11 @@
+* A 6386 remote-cutoff triode biased deep (-10 V through 1 M), its plate on 10 k from 240 V
+VIN in 0 0
+C1 in g 1u
+Rg g bias 1meg
+Vbias bias 0 DC -10
+X1 p g 0 6386
+Rp p b 10k
+Vb b 0 DC 240
+Co p out 1u
+Rl out 0 100k
+*@ output out out
