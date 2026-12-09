@@ -124,6 +124,29 @@ pub const TRIODES: &[(&str, Triode)] = &[
     ),
 ];
 
+/// A remote-cutoff triode's grid sections: (mu, kg1) each
+pub type Sections = [(f64, f64); 3];
+
+/// The remote-cutoff triodes, by the name a netlist uses: the tube's kp, kvb, ex and capacitances, and its sections
+pub const REMOTE_TRIODES: &[(&str, Triode, Sections)] = &[
+    // The 6386 (the Fairchild 670's): three sections fitted to GE's plate characteristics (ET-T1113, each section,
+    // 2 to 20 mA from 0 to -50 V: 6.8 % rms) and its typical point (100 V, -1.92 V: 10.5 mA, gm 3.65 mA/V, rp 4.07 k
+    // against 9.6 mA, 4.0, 4.25 k; gm 81 uS at -16 V against 100); `mu` is the sheet's 17, for reading only
+    (
+        "6386",
+        Triode {
+            mu: 17.0,
+            ex: 2.0,
+            kg1: 2233.9,
+            kp: 114.35,
+            kvb: 9270.3,
+            grid_to_plate: 1.2e-12,
+            grid_to_cathode: 2.0e-12,
+        },
+        [(32.027, 2233.9), (14.912, 11135.9), (4.9598, 306000.8)],
+    ),
+];
+
 /// The pentodes, by the name a netlist uses
 pub const PENTODES: &[(&str, Pentode)] = &[
     // The 6AQ5 is a 6V6 in a miniature bulb: Koren's 6V6, with kg2 fitted to the 6AQ5's screen current (4.5 mA at
@@ -156,19 +179,43 @@ pub(super) fn triode_currents(t: &Triode, vgk: f64, vpk: f64) -> (Current, Curre
     if vpk <= 0.0 {
         return (grid, Current::default());
     }
+    (grid, koren_plate(t, t.mu, t.kg1, vgk, vpk))
+}
+
+/// A remote-cutoff triode's currents: its grid's sections (a variable-pitch grid is triodes of different mu side by
+/// side) each Koren's plate law with its own mu and kg1, the tube's kp, kvb and ex, summed
+#[inline]
+pub(super) fn remote_triode_currents(t: &Triode, sections: &Sections, vgk: f64, vpk: f64) -> (Current, Current) {
+    let grid = grid_current(vgk);
+    if vpk <= 0.0 {
+        return (grid, Current::default());
+    }
+    let mut plate = Current::default();
+    for &(mu, kg1) in sections {
+        let c = koren_plate(t, mu, kg1, vgk, vpk);
+        plate.value += c.value;
+        plate.by_grid += c.by_grid;
+        plate.by_plate += c.by_plate;
+    }
+    (grid, plate)
+}
+
+/// Koren's plate current with @p mu and @p kg1, and its derivatives
+#[inline]
+fn koren_plate(t: &Triode, mu: f64, kg1: f64, vgk: f64, vpk: f64) -> Current {
     let root = (t.kvb + vpk * vpk).sqrt();
-    let x = t.kp * (1.0 / t.mu + vgk / root);
+    let x = t.kp * (1.0 / mu + vgk / root);
     let (soft, sigma) = softplus_logistic(x);
     let e1 = vpk / t.kp * soft;
     if e1 <= 1e-12 {
-        return (grid, Current::default());
+        return Current::default();
     }
     let power = exp((t.ex - 1.0) * ln(e1));
-    let value = 2.0 * power * e1 / t.kg1;
-    let by_e1 = 2.0 * t.ex * power / t.kg1;
+    let value = 2.0 * power * e1 / kg1;
+    let by_e1 = 2.0 * t.ex * power / kg1;
     let e1_by_grid = vpk * sigma / root;
     let e1_by_plate = soft / t.kp - vpk * vpk * vgk * sigma / (root * root * root);
-    (grid, Current { value, by_grid: by_e1 * e1_by_grid, by_plate: by_e1 * e1_by_plate })
+    Current { value, by_grid: by_e1 * e1_by_grid, by_plate: by_e1 * e1_by_plate }
 }
 
 /// ln(1 + e^x) and its derivative, the logistic function, from one exponential
@@ -229,6 +276,21 @@ pub fn spice_library() -> String {
             cgp = t.grid_to_plate,
             cgk = t.grid_to_cathode,
             cpk = TRIODE_PLATE_TO_CATHODE,
+        );
+    }
+    for (name, t, sections) in REMOTE_TRIODES {
+        s += &format!(".subckt {name} P G K\nBg G K I={grid}\n");
+        for (k, (mu, kg1)) in sections.iter().enumerate() {
+            s += &format!(
+                "Bp{k} P K I=(V(P,K)>0) ? 2*pwr(max(V(P,K)/{kp}*ln(1+exp({kp}*(1/{mu}+V(G,K)/sqrt({kvb}+V(P,K)*V(P,K))))),1e-30),{ex})/{kg1} : 0\n",
+                kp = t.kp,
+                kvb = t.kvb,
+                ex = t.ex,
+            );
+        }
+        s += &format!(
+            "Cgp G P {}\nCgk G K {}\nCpk P K {}\n.ends\n",
+            t.grid_to_plate, t.grid_to_cathode, TRIODE_PLATE_TO_CATHODE
         );
     }
     for (name, t) in PENTODES {

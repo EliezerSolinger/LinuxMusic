@@ -18,7 +18,7 @@ pub mod netlist;
 
 pub use netlist::{Element, Netlist, ParseError};
 
-use devices::{Pentode, TRIODE_PLATE_TO_CATHODE, triode_currents};
+use devices::{Pentode, Sections, TRIODE_PLATE_TO_CATHODE, remote_triode_currents, triode_currents};
 use netlist::Node;
 
 use crate::tube::Triode;
@@ -38,6 +38,8 @@ const TOLERANCE: f64 = 1e-3;
 #[derive(Clone, Copy, Debug)]
 enum Kind {
     Triode(Triode),
+    /// A remote-cutoff triode: its sections
+    RemoteTriode(Triode, Sections),
     Pentode(Pentode),
     /// Saturation current, emission times the thermal voltage
     Diode(f64, f64),
@@ -71,7 +73,7 @@ struct Device {
 impl Device {
     fn ports(&self) -> usize {
         match self.kind {
-            Kind::Triode(_) | Kind::Bjt(_) | Kind::Jfet(_) => 2,
+            Kind::Triode(_) | Kind::RemoteTriode(..) | Kind::Bjt(_) | Kind::Jfet(_) => 2,
             Kind::Pentode(_) => 3,
             _ => 1,
         }
@@ -79,7 +81,7 @@ impl Device {
 
     fn outs(&self) -> usize {
         match self.kind {
-            Kind::Triode(_) => 2,
+            Kind::Triode(_) | Kind::RemoteTriode(..) => 2,
             Kind::Pentode(_) | Kind::Bjt(_) | Kind::Jfet(_) => 3,
             _ => 1,
         }
@@ -483,11 +485,11 @@ impl Circuit {
                         0.1,
                     );
                 }
-                Element::Triode { name, plate, grid, cathode, tube } => {
+                Element::Triode { name, plate, grid, cathode, tube, sections } => {
                     device(
                         &mut c,
                         name,
-                        Kind::Triode(*tube),
+                        sections.map_or(Kind::Triode(*tube), |s| Kind::RemoteTriode(*tube, s)),
                         &[(*grid, *cathode), (*plate, *cathode)],
                         &[(*grid, *cathode), (*plate, *cathode)],
                         20.0,
@@ -964,6 +966,12 @@ impl Circuit {
             match device.kind {
                 Kind::Triode(t) => {
                     let (grid, plate) = triode_currents(&t, p[0], p[1]);
+                    i[0] = grid.value;
+                    i[1] = plate.value;
+                    j[..6].copy_from_slice(&[grid.by_grid, 0.0, 0.0, plate.by_grid, plate.by_plate, 0.0]);
+                }
+                Kind::RemoteTriode(t, sections) => {
+                    let (grid, plate) = remote_triode_currents(&t, &sections, p[0], p[1]);
                     i[0] = grid.value;
                     i[1] = plate.value;
                     j[..6].copy_from_slice(&[grid.by_grid, 0.0, 0.0, plate.by_grid, plate.by_plate, 0.0]);

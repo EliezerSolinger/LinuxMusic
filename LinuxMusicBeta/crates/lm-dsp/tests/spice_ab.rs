@@ -248,6 +248,22 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The 6386 remote-cutoff triode, a large swing through its curves (its gain falling as the grid goes negative)
+    Case {
+        name: "remote-triode",
+        netlist: "remote-triode.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 8.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -80.0,
+        options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // The 1176LN's input, gain reduction stage and preamplifier, its FET part on (the control at -1.25 V)
     Case {
         name: "1176-audio",
