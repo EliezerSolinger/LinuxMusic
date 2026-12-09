@@ -64,6 +64,8 @@ fn every_effect_runs_on_a_mono_channel() {
             || d.id == lm_plugins_effects::granular_pitch_shifter::ID
             || d.id == "calf-multichorus"
             || d.id == "calf-ringmodulator"
+            || d.id == "calf-flanger"
+            || d.id == "calf-phaser"
         {
             continue;
         }
@@ -109,6 +111,13 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     let one = render(ring, 2, &[("mod_phase", 0.0)]);
     let mono = render(ring, 1, &[("mod_phase", 0.5)]);
     assert!(worst(&mono[0], &one[0]) < SAME, "calf-ringmodulator: {}", worst(&mono[0], &one[0]));
+    // Calf's flanger and phaser: their sides on a stereo phase at the defaults, at rest on one channel
+    for (id, apart) in [("calf-flanger", 90.0), ("calf-phaser", 180.0)] {
+        let d = lm_plugins_effects::ALL.iter().find(|d| d.id == id).expect(id);
+        let one = render(d, 2, &[("stereo", 0.0)]);
+        let mono = render(d, 1, &[("stereo", apart)]);
+        assert!(worst(&mono[0], &one[0]) < SAME, "{id}: {}", worst(&mono[0], &one[0]));
+    }
     // the bitcrusher's and the granular pitch shifter's sides are not set apart
     let crush = &lm_plugins_effects::bitcrush::DESCRIPTOR;
     let (a, b) = (render(crush, 1, &[("stereoDifference", 40.0)]), render(crush, 1, &[]));

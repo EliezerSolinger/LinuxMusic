@@ -1,0 +1,22 @@
+{
+  "plugin:calf-pulsator": {
+    "defaults": {
+      "mode": "sine",
+      "mono": false,
+      "params": {
+        "amount": 1.0,
+        "bpm": 120.0,
+        "hz": 2.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "ms": 500.0,
+        "offset_l": 0.0,
+        "offset_r": 0.5,
+        "reset": 0.0
+      },
+      "pulsewidth": "period_1",
+      "timing": "hz"
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "plugin:calf-flanger": {
+    "defaults": {
+      "params": {
+        "amount": 0.5,
+        "dry": 1.0,
+        "feedback": 0.8,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lfo": 1.0,
+        "min_delay": 0.5,
+        "mod_depth": 2.0,
+        "mod_rate": 0.1,
+        "reset": 0.0,
+        "stereo": 90.0
+      }
+    },
+    "version": 1
+  }
+}

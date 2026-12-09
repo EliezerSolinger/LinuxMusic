@@ -1,0 +1,15 @@
+Calf Gate: the A/B references, made by Calf's own code.
+
+Renderer: tools/ladspa-ab/render.c (built with: cc -O2 -o render tools/ladspa-ab/render.c)
+Calf: build/plugins/ladspa/veal.so (the compiled Calf LADSPA library; <veal.so> below)
+Inputs: <name>.in.f32, written by the test (LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects
+--test calf_gate write_references_inputs): interleaved stereo f32, 48 kHz, 6000 frames (0.125 s).
+Each line below renders the input of its case to <name>.f32 in this folder. Every port is set explicitly,
+at Calf's metadata defaults, then the case's changes. "Input" is Calf's control port (the meter of the same
+name is an output and is not set).
+
+    render <veal.so> Gate 48000 defaults.in.f32 defaults.f32 "Bypass=0" "Input=1" "Max Gain Reduction=0.06125" "Threshold=0.125" "Ratio=2" "Attack=20" "Release=250" "Makeup Gain=1" "Knee=2.828427125" "Detection=0" "Stereo Link=0"
+    render <veal.so> Gate 48000 peak_maximum_hard.in.f32 peak_maximum_hard.f32 "Bypass=0" "Input=1" "Threshold=0.3" "Ratio=8" "Knee=1" "Attack=1" "Release=30" "Max Gain Reduction=0.25" "Makeup Gain=2" "Detection=1" "Stereo Link=1"
+    render <veal.so> Gate 48000 soft_knee_sweep.in.f32 soft_knee_sweep.f32 "Bypass=0" "Input=1" "Makeup Gain=1" "Detection=0" "Stereo Link=0" "Threshold=0.2" "Ratio=4" "Knee=6" "Attack=5" "Release=100" "Max Gain Reduction=0.5"
+    render <veal.so> Gate 48000 level_in_gating.in.f32 level_in_gating.f32 "Bypass=0" "Max Gain Reduction=0.06125" "Knee=2.828427125" "Stereo Link=0" "Input=0.5" "Threshold=0.3" "Ratio=20" "Attack=0.5" "Release=5" "Makeup Gain=1.5" "Detection=1"
+    render <veal.so> Gate 48000 slow_release_deep.in.f32 slow_release_deep.f32 "Bypass=0" "Input=1" "Makeup Gain=1" "Knee=2.828427125" "Detection=0" "Stereo Link=0" "Threshold=0.2" "Ratio=20" "Attack=50" "Release=60" "Max Gain Reduction=0.001"

@@ -1,0 +1,21 @@
+{
+  "plugin:calf-deesser": {
+    "defaults": {
+      "detection": "rms",
+      "mode": "wide",
+      "params": {
+        "f1_freq": 6000.0,
+        "f1_level": 1.0,
+        "f2_freq": 4500.0,
+        "f2_level": 4.0,
+        "f2_q": 1.0,
+        "laxity": 15.0,
+        "makeup": 1.0,
+        "ratio": 3.0,
+        "sc_listen": 0.0,
+        "threshold": 0.125
+      }
+    },
+    "version": 1
+  }
+}

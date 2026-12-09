@@ -1,0 +1,30 @@
+Reference renders of Calf's Phaser (the LADSPA build, veal.so), for tests/calf_phaser.rs.
+
+Inputs: made by the test itself (calf_phaser.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_phaser write_references_inputs` writes
+<case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo at 48000 Hz,
+4800 frames (0.1 s), 38400 bytes. The six together: 230 KB.
+
+Renderer: tools/ladspa-ab/render.c (its control values are restored after the ports are connected, since Calf's
+connect_port writes each control's default into it). Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with
+cc -O2 -o render tools/ladspa-ab/render.c). Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA hints differ:
+Mod depth, Mod rate, Center Freq, Feedback, Stereo phase and the others). Units as Calf's: Hz, cents, degrees, linear
+gains, a coefficient for Feedback. "Active" is Calf's switch (not ported: always 1 here). "Reset" is 0 in every case:
+the renderer keeps the value it is given, so a held Reset would reset the LFO at every block (the port resets once
+on a rise). "LFO" is the LFO switch (0 or 1). Stages is a whole number 1 to 12.
+
+Defaults of metadata.cpp: "Active=1" "Center Freq=1000" "Mod depth=4000" "Mod rate=0.1" "Feedback=0.5"
+"# Stages=6" "Stereo phase=180" "Reset=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+  render <veal.so> Phaser 48000 defaults.in.f32 defaults.f32 "Active=1" "Reset=0" "Center Freq=1000" "Mod depth=4000" "Mod rate=0.1" "Feedback=0.5" "# Stages=6" "Stereo phase=180" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+  render <veal.so> Phaser 48000 sweep_lfo.in.f32 sweep_lfo.f32 "Active=1" "Reset=0" "Center Freq=400" "Mod depth=1200" "Mod rate=10" "Feedback=0.9" "# Stages=12" "Stereo phase=180" "Amount=1" "Dry Amount=0.5" "Input Gain=1" "Output Gain=1" "LFO=1"
+  render <veal.so> Phaser 48000 notch_stages.in.f32 notch_stages.f32 "Active=1" "Reset=0" "Center Freq=2000" "Mod depth=600" "Mod rate=3" "Feedback=-0.6" "# Stages=4" "Stereo phase=90" "Amount=2" "Dry Amount=1" "Input Gain=1" "Output Gain=0.5" "LFO=1"
+  render <veal.so> Phaser 48000 lfo_off.in.f32 lfo_off.f32 "Active=1" "Reset=0" "Center Freq=2000" "Mod depth=4000" "Mod rate=0.1" "Feedback=0" "# Stages=2" "Stereo phase=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=0"
+  render <veal.so> Phaser 48000 hot_full.in.f32 hot_full.f32 "Active=1" "Reset=0" "Center Freq=300" "Mod depth=2400" "Mod rate=3" "Feedback=0.95" "# Stages=8" "Stereo phase=270" "Amount=4" "Dry Amount=2" "Input Gain=4" "Output Gain=0.25" "LFO=1"
+  render <veal.so> Phaser 48000 fast_min.in.f32 fast_min.f32 "Active=1" "Reset=0" "Center Freq=1000" "Mod depth=50" "Mod rate=20" "Feedback=0.5" "# Stages=1" "Stereo phase=45" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"

@@ -140,6 +140,8 @@ pub struct Vumeter {
     pub clip: f32,
     pub clip_falloff: f32,
     pub count_over: i32,
+    /// `reverse`: the meter takes the smallest level (a gain meter that starts at 1, as the gate's gating meter does)
+    pub reverse: bool,
 }
 
 impl Vumeter {
@@ -147,14 +149,27 @@ impl Vumeter {
     pub fn new(time_20db: f64, sample_rate: f64) -> Vumeter {
         let time = if time_20db <= 0.0 { 0.3 } else { time_20db };
         let falloff = 0.1f64.powf(1.0 / (sample_rate * time)) as f32;
-        Vumeter { level: 0.0, falloff, clip: 0.0, clip_falloff: falloff, count_over: 0 }
+        Vumeter { level: 0.0, falloff, clip: 0.0, clip_falloff: falloff, count_over: 0, reverse: false }
+    }
+
+    /// `set_reverse(rev)`: the meter becomes a reverse one (its level starts at 1) or a normal one; both reset
+    pub fn set_reverse(&mut self, reverse: bool) {
+        self.reverse = reverse;
+        self.level = if reverse { 1.0 } else { 0.0 };
+        self.clip = 0.0;
     }
 
     /// `process`: one sample into the peak and the clip count
     #[inline]
     pub fn process(&mut self, value: f32) {
         let v = value.abs();
-        self.level = if self.level < v { v } else { self.level };
+        self.level = if self.reverse {
+            if v < self.level { v } else { self.level }
+        } else if self.level < v {
+            v
+        } else {
+            self.level
+        };
         if self.level > 1.0 {
             self.count_over += 1;
         } else {
@@ -165,11 +180,30 @@ impl Vumeter {
         }
     }
 
-    /// `fall`: the level and the clip light age by `len` samples
+    /// `fall`: the level and the clip light age by `len` samples (a reverse level climbs back to 1 by the same factor)
     pub fn fall(&mut self, len: usize) {
-        self.level = sanitize_f((f64::from(self.level) * f64::from(self.falloff).powf(len as f64)) as f32);
+        let k = f64::from(self.falloff).powf(len as f64);
+        let level = if self.reverse { f64::from(self.level) / k } else { f64::from(self.level) * k };
+        self.level = sanitize_f(level as f32);
         self.clip = sanitize_f((f64::from(self.clip) * f64::from(self.clip_falloff).powf(len as f64)) as f32);
     }
+}
+
+/// Calf's `hermite_interpolation` (`primitives.h`), in float: the cubic through (x0, p0) and (x1, p1) with the slopes
+/// m0 and m1 (scaled by the width of the interval)
+#[allow(clippy::too_many_arguments)]
+pub fn hermite_interpolation(x: f32, x0: f32, x1: f32, p0: f32, p1: f32, m0: f32, m1: f32) -> f32 {
+    let width = x1 - x0;
+    let t = (x - x0) / width;
+    let m0 = m0 * width;
+    let m1 = m1 * width;
+    let t2 = t * t;
+    let t3 = t2 * t;
+    let ct0 = p0;
+    let ct1 = m0;
+    let ct2 = -3.0 * p0 - 2.0 * m0 + 3.0 * p1 - m1;
+    let ct3 = 2.0 * p0 + m0 - 2.0 * p1 + m1;
+    ct3 * t3 + ct2 * t2 + ct1 * t + ct0
 }
 
 /// `resampleN`: the factor-times oversampler of the distortion. Its up-sampling runs one filter (the first of the
@@ -215,6 +249,13 @@ impl Resampler {
         for f in self.filter.iter_mut().flatten() {
             f.clear_state();
         }
+    }
+
+    /// The oversampler's group of samples (`tmp`, the first `factor` entries), read and written in place between
+    /// `upsample` and `downsample`, as the original's callers do with the pointer `upsample` returns
+    #[inline]
+    pub fn samples(&mut self) -> &mut [f64; 16] {
+        &mut self.tmp
     }
 
     /// `upsample`: the `factor` samples of one input sample, into `tmp` (the first `factor` entries)
@@ -393,6 +434,30 @@ impl Biquad {
     }
 }
 
+/// `set_lowshelf_rbj(freq, q, peak, sr)` (`biquad.h`): the shelf of `peak` at 0 Hz (its square root at `freq`), with
+/// the original's normalisation by b0. The square root of the float `peak` is taken in float, as C++ `sqrt(float)` does
+impl Biquad {
+    pub fn set_lowshelf_rbj(&mut self, freq: f32, q: f32, peak: f32, sr: f32) {
+        let a = f64::from(peak.sqrt());
+        let w0 = f64::from(freq) * 2.0 * PI * (1.0 / f64::from(sr));
+        let alpha = w0.sin() / (2.0 * f64::from(q));
+        let cw0 = w0.cos();
+        let tmp = 2.0 * a.sqrt() * alpha;
+        let a0 = a * ((a + 1.0) - (a - 1.0) * cw0 + tmp);
+        let a1 = 2.0 * a * ((a - 1.0) - (a + 1.0) * cw0);
+        let a2 = a * ((a + 1.0) - (a - 1.0) * cw0 - tmp);
+        let b0 = (a + 1.0) + (a - 1.0) * cw0 + tmp;
+        let b1 = -2.0 * ((a - 1.0) + (a + 1.0) * cw0);
+        let b2 = (a + 1.0) + (a - 1.0) * cw0 - tmp;
+        let ib0 = 1.0 / b0;
+        self.b1 = b1 * ib0;
+        self.b2 = b2 * ib0;
+        self.a0 = a0 * ib0;
+        self.a1 = a1 * ib0;
+        self.a2 = a2 * ib0;
+    }
+}
+
 /// The C `rand()` of the reference platform: the minimal-standard generator (x = 16807 x mod 2^31-1), seed 1. The
 /// original draws from the process's global `rand()`; each instance of a unit here keeps its own sequence, from the
 /// same seed, as a fresh instance of the original draws it.
@@ -561,4 +626,464 @@ impl Transients {
         }
         self.lookpos = (self.lookpos + channels) % total;
     }
+}
+
+/// `periodic_unit` (`primitives.h`): where a periodic unit's rate comes from (its own BPM, ms or Hz, or the host's tempo)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PeriodicUnit {
+    Bpm,
+    Ms,
+    Hz,
+    Sync,
+}
+
+impl PeriodicUnit {
+    /// The choice keys of Calf's `timing` (its order is Calf's: BPM, ms, Hz, Sync)
+    pub fn from_key(key: &str) -> Option<PeriodicUnit> {
+        Some(match key {
+            "bpm" => PeriodicUnit::Bpm,
+            "ms" => PeriodicUnit::Ms,
+            "hz" => PeriodicUnit::Hz,
+            "sync" => PeriodicUnit::Sync,
+            _ => return None,
+        })
+    }
+}
+
+/// `convert_periodic(val, unit, UNIT_HZ)`: the rate in Hz of a value in `unit` (`Sync`: the host's BPM)
+pub fn periodic_to_hz(val: f64, unit: PeriodicUnit) -> f64 {
+    match unit {
+        PeriodicUnit::Bpm => val / 60.0,
+        PeriodicUnit::Ms => 1.0 / (val / 1000.0),
+        PeriodicUnit::Hz => val,
+        PeriodicUnit::Sync => val / 60.0,
+    }
+}
+
+/// Calf's `simple_lfo` (`calf/audio_fx.h`, `audio_fx.cpp`): a wave of a phase that walks from 0 to 1 at `freq`, with an
+/// offset, a pulse width (the wave's period is divided by it) and an amount. The modes: 0 sine, 1 triangle, 2 square,
+/// 3 saw up, 4 saw down. The phase is kept as a float, as the original keeps it.
+#[derive(Clone, Copy, Debug)]
+pub struct SimpleLfo {
+    pub phase: f32,
+    pub freq: f32,
+    pub offset: f32,
+    pub amount: f32,
+    pub pwidth: f32,
+    pub mode: u8,
+    pub srate: u32,
+}
+
+impl SimpleLfo {
+    /// A new LFO at phase 0 (the original's constructor; its parameters come with `set_params`)
+    pub fn new(srate: u32) -> SimpleLfo {
+        SimpleLfo { phase: 0.0, freq: 0.0, offset: 0.0, amount: 1.0, pwidth: 1.0, mode: 0, srate }
+    }
+
+    /// `set_params(f, m, o, sr, a, p)`: the phase is not touched
+    pub fn set_params(&mut self, freq: f32, mode: u8, offset: f32, srate: u32, amount: f32, pwidth: f32) {
+        self.freq = freq;
+        self.mode = mode;
+        self.offset = offset;
+        self.srate = srate;
+        self.amount = amount;
+        self.pwidth = pwidth;
+    }
+
+    /// `get_value_from_phase(ph)`: the wave at a phase, times the amount
+    pub fn value_from_phase(&self, ph: f32) -> f32 {
+        let pw = 0.01f32.max(self.pwidth).min(1.99);
+        let mut phs = 100.0f32.min(ph / pw + self.offset);
+        if phs > 1.0 {
+            phs %= 1.0;
+        }
+        let val: f32 = match self.mode {
+            1 => {
+                // (the original's comparisons are against double literals: the steps are taken in double)
+                let p = f64::from(phs);
+                (if p > 0.75 {
+                    (p - 0.75) * 4.0 - 1.0
+                } else if p > 0.5 {
+                    (p - 0.5) * 4.0 * -1.0
+                } else if p > 0.25 {
+                    1.0 - (p - 0.25) * 4.0
+                } else {
+                    p * 4.0
+                }) as f32
+            }
+            2 => {
+                if phs < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                }
+            }
+            3 => phs * 2.0 - 1.0,
+            4 => 1.0 - phs * 2.0,
+            // sine (the default, as the original's `default:`)
+            _ => (f64::from(phs * 360.0) * std::f64::consts::PI / 180.0).sin() as f32,
+        };
+        val * self.amount
+    }
+
+    /// `get_value()`: the wave at the current phase
+    pub fn value(&self) -> f32 {
+        self.value_from_phase(self.phase)
+    }
+
+    /// `set_phase(ph)`: the phase, folded into 0..1 (its magnitude, as the original takes it)
+    pub fn set_phase(&mut self, ph: f32) {
+        self.phase = ph.abs();
+        if self.phase >= 1.0 {
+            self.phase %= 1.0;
+        }
+    }
+
+    /// `advance(count)`: the phase walks on by `count` samples at `freq`
+    pub fn advance(&mut self, count: u32) {
+        let step = f64::from(count as f32 * self.freq) * (1.0 / f64::from(self.srate));
+        self.set_phase((f64::from(self.phase) + step) as f32);
+    }
+}
+
+/// `dsp::onepole`'s allpass (`onepole.h`: `set_ap_w`, `process_ap`), in float as the original's `onepole<float, float>`.
+/// Only a0 is kept (b1 = a0 and a1 = 1); the memories x1 and y1 belong to the caller, as in the original's
+/// `process_ap(in, x1, y1)`.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Allpass {
+    pub a0: f32,
+}
+
+impl Allpass {
+    /// `set_ap_w(w)`: `w` is the phase step in radians (the frequency times pi/2 over the rate), as the original takes it
+    pub fn set_ap_w(&mut self, w: f32) {
+        let x = w.tan();
+        let q = 1.0 / (1.0 + x);
+        self.a0 = (x - 1.0) * q;
+    }
+
+    /// `process_ap(in, x1, y1)`: one sample through the allpass, its memories updated
+    #[inline]
+    pub fn process_ap(&self, input: f32, x1: &mut f32, y1: &mut f32) -> f32 {
+        let out = (input - *y1) * self.a0 + *x1;
+        *x1 = input;
+        *y1 = out;
+        out
+    }
+}
+
+/// Calf's `gain_smoothing` (`inertia.h`: an `inertia<linear_ramp>` of 64 samples, the length the modulation effects
+/// keep, as their `set_sample_rate` never changes it): a value that moves to each new target over 64 samples, in float.
+#[derive(Clone, Copy, Debug)]
+pub struct GainSmoothing {
+    value: f32,
+    old: f32,
+    count: u32,
+    len: u32,
+    mul: f32,
+    delta: f32,
+}
+
+impl Default for GainSmoothing {
+    fn default() -> Self {
+        GainSmoothing { value: 0.0, old: 0.0, count: 0, len: 64, mul: 1.0f32 / 64.0, delta: 0.0 }
+    }
+}
+
+impl GainSmoothing {
+    /// `set_inertia(source)`: a new target starts a ramp from the value there is now
+    pub fn set_inertia(&mut self, source: f32) {
+        if source != self.old {
+            self.delta = self.mul * (source - self.value);
+            self.count = self.len;
+            self.old = source;
+        }
+    }
+
+    /// `get()`: one step of the ramp, and the value
+    #[inline]
+    pub fn get(&mut self) -> f32 {
+        if self.count == 0 {
+            return self.old;
+        }
+        self.value += self.delta;
+        self.count -= 1;
+        if self.count == 0 {
+            self.value = self.old;
+        }
+        self.value
+    }
+}
+
+/// Calf's `fixed_point<unsigned int, 20>` (`fixed_point.h`) made from a double, as its `from_double`: the
+/// representation, wrapping on the type; a value that is not a number, or out of range, is 0. Phases of the
+/// modulation effects are kept in it (a cycle is 2^32 of them).
+pub fn fixed20(v: f64) -> u32 {
+    let scaled = v * 1_048_576.0;
+    if !(scaled > -9.2e18 && scaled < 9.2e18) {
+        return 0;
+    }
+    (scaled as i64) as u32
+}
+
+/// C++ `std::max(a, b)`: the first argument wins a tie or a NaN
+#[inline]
+pub fn cmax(a: f32, b: f32) -> f32 {
+    if a < b { b } else { a }
+}
+
+/// C++ `std::min(a, b)`: the first argument wins a tie or a NaN
+#[inline]
+pub fn cmin(a: f32, b: f32) -> f32 {
+    if b < a { b } else { a }
+}
+
+/// `dsp::vumeter` with `reverse` set (`vumeter.h`): a trough that starts at 1, takes the smallest magnitude, and rises
+/// back to 1 as it falls (Calf's gain reduction meter). Its clip light is not kept: the units that show this meter
+/// do not show one.
+#[derive(Clone, Copy, Debug)]
+pub struct ReverseVumeter {
+    pub level: f32,
+    pub falloff: f32,
+}
+
+impl ReverseVumeter {
+    /// `set_reverse(true)` then `set_falloff(time_20db, sample_rate)`: the falloff of `Vumeter::new`
+    pub fn new(time_20db: f64, sample_rate: f64) -> ReverseVumeter {
+        let time = if time_20db <= 0.0 { 0.3 } else { time_20db };
+        let falloff = 0.1f64.powf(1.0 / (sample_rate * time)) as f32;
+        ReverseVumeter { level: 1.0, falloff }
+    }
+
+    /// `process`: the level takes the smaller magnitude
+    #[inline]
+    pub fn process(&mut self, value: f32) {
+        self.level = cmin(self.level, value.abs());
+    }
+
+    /// `fall`: the level is divided by falloff^len (it rises back towards 1)
+    pub fn fall(&mut self, len: usize) {
+        self.level = sanitize_f((f64::from(self.level) / f64::from(self.falloff).powf(len as f64)) as f32);
+    }
+}
+
+/// Calf's `gain_reduction_audio_module` (`modules_comp.cpp`, Thor Harald Johansen's compressor core), the stereo path:
+/// the detector (RMS or peak, the two sides averaged or the louder one; the detector is the pair itself, with no side
+/// chain), the attack and release of its envelope, the knee and the ratio of the curve, and the makeup. The Calf
+/// `bypass` and `mute` are not here: the callers pass the pair through when they are on. `set_params` and
+/// `update_curve` are run at the start of each run, as Calf's host does.
+#[derive(Clone, Copy, Debug)]
+pub struct GainReduction {
+    attack: f32,
+    release: f32,
+    threshold: f32,
+    ratio: f32,
+    knee: f32,
+    makeup: f32,
+    /// 0 for RMS, 1 for peak
+    detection: f32,
+    /// 0 for the average of the two sides, 1 for the louder one
+    stereo_link: f32,
+    lin_knee_start: f32,
+    adj_knee_start: f32,
+    thres: f32,
+    knee_start: f32,
+    knee_stop: f32,
+    compressed_knee_stop: f32,
+    lin_slope: f32,
+    srate: u32,
+    /// The output's peak (after the gain and the makeup), and the gain (the compression), as Calf's meters read them
+    pub meter_out: f32,
+    pub meter_comp: f32,
+}
+
+impl GainReduction {
+    /// Calf's constructor, then the start on silence (`activate`): the gain is 1, the output 0
+    pub fn new(srate: u32) -> GainReduction {
+        GainReduction {
+            attack: 0.0,
+            release: 0.0,
+            threshold: 1.0,
+            ratio: 1.0,
+            knee: 1.0,
+            makeup: 1.0,
+            detection: 0.0,
+            stereo_link: 0.0,
+            lin_knee_start: 0.0,
+            adj_knee_start: 0.0,
+            thres: 0.0,
+            knee_start: 0.0,
+            knee_stop: 0.0,
+            compressed_knee_stop: 0.0,
+            lin_slope: 0.0,
+            srate,
+            meter_out: 0.0,
+            meter_comp: 1.0,
+        }
+    }
+
+    /// `set_params(att, rel, thr, rat, kn, mak, det, stl)` (the mute is left out: it is 0 for every unit that uses this)
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_params(&mut self, att: f32, rel: f32, thr: f32, rat: f32, kn: f32, mak: f32, det: f32, stl: f32) {
+        self.attack = att;
+        self.release = rel;
+        self.threshold = thr;
+        self.ratio = rat;
+        self.knee = kn;
+        self.makeup = mak;
+        self.detection = det;
+        self.stereo_link = stl;
+    }
+
+    /// `update_curve`: the knee and the threshold in the log domain
+    pub fn update_curve(&mut self) {
+        let lin_threshold = self.threshold;
+        let lin_knee_sqrt = self.knee.sqrt();
+        self.lin_knee_start = lin_threshold / lin_knee_sqrt;
+        self.adj_knee_start = self.lin_knee_start * self.lin_knee_start;
+        let lin_knee_stop = lin_threshold * lin_knee_sqrt;
+        self.thres = lin_threshold.ln();
+        self.knee_start = self.lin_knee_start.ln();
+        self.knee_stop = lin_knee_stop.ln();
+        self.compressed_knee_stop = (self.knee_stop - self.thres) / self.ratio + self.thres;
+    }
+
+    /// `output_gain`: the gain of a detected level, from the curve
+    fn output_gain(&self, lin_slope: f32, rms: bool) -> f32 {
+        let start = if rms { self.adj_knee_start } else { self.lin_knee_start };
+        if lin_slope > start {
+            let mut slope = lin_slope.ln();
+            if rms {
+                slope *= 0.5;
+            }
+            let mut gain = (slope - self.thres) / self.ratio + self.thres;
+            let delta = 1.0 / self.ratio;
+            if self.knee > 1.0 && slope < self.knee_stop {
+                gain = hermite_interpolation(
+                    slope,
+                    self.knee_start,
+                    self.knee_stop,
+                    self.knee_start,
+                    self.compressed_knee_stop,
+                    1.0,
+                    delta,
+                );
+            }
+            return (gain - slope).exp();
+        }
+        1.0
+    }
+
+    /// `process`: the gain of the pair, applied in place (the detector reads the pair before the gain)
+    #[inline]
+    pub fn process(&mut self, left: &mut f32, right: &mut f32) {
+        let mut gain = 1.0_f32;
+        let rms = self.detection == 0.0;
+        let average = self.stereo_link == 0.0;
+        let sr = self.srate as f32;
+        let attack_coeff = cmin(1.0, 1.0 / (self.attack * sr / 4000.0));
+        let release_coeff = cmin(1.0, 1.0 / (self.release * sr / 4000.0));
+        let mut absample = if average { (left.abs() + right.abs()) * 0.5 } else { cmax(left.abs(), right.abs()) };
+        if rms {
+            absample *= absample;
+        }
+        self.lin_slope = sanitize_f(self.lin_slope);
+        let coeff = if absample > self.lin_slope { attack_coeff } else { release_coeff };
+        self.lin_slope += (absample - self.lin_slope) * coeff;
+        if self.lin_slope > 0.0 {
+            gain = self.output_gain(self.lin_slope, rms);
+        }
+        *left *= gain * self.makeup;
+        *right *= gain * self.makeup;
+        self.meter_out = cmax(left.abs(), right.abs());
+        self.meter_comp = gain;
+    }
+
+    /// The envelope to zero (a new run); the settings stay
+    pub fn clear_envelope(&mut self) {
+        self.lin_slope = 0.0;
+    }
+}
+
+/// `gain_reduction_audio_module::process` with its detector apart from the pair, as the Deesser calls it: the level is
+/// taken from `det_left` and `det_right` (Calf's side chain, the pair itself when the unit has none), and the gain is
+/// applied to `left` and `right`. The same arithmetic as [`GainReduction::process`].
+impl GainReduction {
+    #[inline]
+    pub fn process_detected(&mut self, left: &mut f32, right: &mut f32, det_left: f32, det_right: f32) {
+        let mut gain = 1.0_f32;
+        let rms = self.detection == 0.0;
+        let average = self.stereo_link == 0.0;
+        let sr = self.srate as f32;
+        let attack_coeff = cmin(1.0, 1.0 / (self.attack * sr / 4000.0));
+        let release_coeff = cmin(1.0, 1.0 / (self.release * sr / 4000.0));
+        let mut absample = if average {
+            (det_left.abs() + det_right.abs()) * 0.5
+        } else {
+            cmax(det_left.abs(), det_right.abs())
+        };
+        if rms {
+            absample *= absample;
+        }
+        self.lin_slope = sanitize_f(self.lin_slope);
+        let coeff = if absample > self.lin_slope { attack_coeff } else { release_coeff };
+        self.lin_slope += (absample - self.lin_slope) * coeff;
+        if self.lin_slope > 0.0 {
+            gain = self.output_gain(self.lin_slope, rms);
+        }
+        *left *= gain * self.makeup;
+        *right *= gain * self.makeup;
+        self.meter_out = cmax(left.abs(), right.abs());
+        self.meter_comp = gain;
+    }
+}
+
+/// Calf's `simple_delay<N, float>` (`delay.h`): a ring of `N` samples, written at its position and read at a
+/// fractional delay by linear interpolation between the sample `delay` back and the one before it (`get_interp`).
+#[derive(Debug)]
+pub struct SimpleDelay<const N: usize> {
+    data: Box<[f32; N]>,
+    pos: usize,
+}
+
+impl<const N: usize> Default for SimpleDelay<N> {
+    fn default() -> Self {
+        SimpleDelay { data: Box::new([0.0; N]), pos: 0 }
+    }
+}
+
+impl<const N: usize> SimpleDelay<N> {
+    /// `reset`: the ring to zero, the position to 0
+    pub fn reset(&mut self) {
+        self.data.fill(0.0);
+        self.pos = 0;
+    }
+
+    /// `put`: one sample in, the position moves on
+    #[inline]
+    pub fn put(&mut self, x: f32) {
+        self.data[self.pos] = x;
+        self.pos = wrap_around::<N>(self.pos + 1);
+    }
+
+    /// `get_interp`: the sample `delay` back (`delay` < N) and the one before it, mixed by `udelay` (0..1)
+    #[inline]
+    pub fn get_interp(&self, delay: usize, udelay: f32) -> f32 {
+        let ppos = wrap_around::<N>(self.pos + N - delay);
+        let pppos = wrap_around::<N>(ppos + N - 1);
+        let (a, b) = (self.data[ppos], self.data[pppos]);
+        a + (b - a) * udelay
+    }
+}
+
+/// `wrap_around<N>` (`buffer.h`): a position past the end of a ring of `N`, brought back once
+#[inline]
+pub fn wrap_around<const N: usize>(a: usize) -> usize {
+    if a >= N { a - N } else { a }
+}
+
+/// Calf's `sine_table<int, n, multiplier>` (`primitives.h`): the `n + 1` points of `multiplier * sin(i * 2 pi / n)`,
+/// each truncated to an integer (the last point is there for the interpolation at the top of the table).
+pub fn sine_table(n: usize, multiplier: f64) -> Vec<i32> {
+    (0..=n).map(|i| (multiplier * (((i as i32) * 2) as f64 * PI * (1.0 / n as f64)).sin()) as i32).collect()
 }

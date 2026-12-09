@@ -1,0 +1,21 @@
+Reference renders of Calf's Pulsator (the LADSPA build, veal.so), for tests/calf_pulsator.rs.
+
+Inputs: made by the test itself (calf_pulsator.rs: `sine`, `hot`, `mixed`; the case table CASES, 7200 frames of
+stereo at 48 kHz). `LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_pulsator write_references_inputs`
+writes <case>.in.f32 and commands.txt. The inputs are not committed (they are regenerated from the test).
+
+Renderer: tools/ladspa-ab/render.c (the version that keeps the chosen control values after Calf's connect_port has
+written its defaults). Every port is set explicitly, at Calf's metadata defaults (not the LADSPA wrapper's own
+defaults), then the case's changes. Timing: the renderer's Host BPM is the host tempo of the case (133 for
+mono_sync_saw, 120 otherwise). Choices by index: Mode 0 sine, 1 triangle, 2 square, 3 saw up, 4 saw down; Pulse
+Width 0 8 periods, 1 4 periods, 2 2 periods, 3 1 period, 4 half period; Timing 0 BPM, 1 ms, 2 Hz, 3 Sync.
+
+Each file: 7200 frames of stereo f32 (57600 bytes); the four together 230 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32,
+rendered in the scratchpad where the inputs were written):
+
+/private/tmp/claude-501/wt/ladspa-ab/render <veal.so> Pulsator 48000 defaults.in.f32 defaults.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Mode=0" "Modulation=1" "Offset L=0" "Offset R=0.5" "Mono-in=0" "Reset=0" "Pulse Width=3" "Timing=2" "BPM=120" "ms=500" "Frequency=2" "Host BPM=120"
+/private/tmp/claude-501/wt/ladspa-ab/render <veal.so> Pulsator 48000 tri_hz8.in.f32 tri_hz8.f32 "Bypass=0" "Mono-in=0" "Reset=0" "Pulse Width=3" "Timing=2" "BPM=120" "ms=500" "Host BPM=120" "Input Gain=2" "Output Gain=0.5" "Mode=1" "Modulation=0.7" "Offset L=0.2" "Offset R=0.75" "Frequency=8"
+/private/tmp/claude-501/wt/ladspa-ab/render <veal.so> Pulsator 48000 square_ms_quarter.in.f32 square_ms_quarter.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Offset L=0" "Offset R=0.5" "Mono-in=0" "Reset=0" "BPM=120" "Frequency=2" "Host BPM=120" "Mode=2" "Modulation=0.5" "Pulse Width=1" "Timing=1" "ms=125"
+/private/tmp/claude-501/wt/ladspa-ab/render <veal.so> Pulsator 48000 mono_sync_saw.in.f32 mono_sync_saw.f32 "Bypass=0" "Output Gain=1" "Modulation=1" "Offset L=0" "Offset R=0.5" "Reset=0" "BPM=120" "ms=500" "Frequency=2" "Input Gain=0.5" "Mode=3" "Pulse Width=0" "Mono-in=1" "Timing=3" "Host BPM=133"

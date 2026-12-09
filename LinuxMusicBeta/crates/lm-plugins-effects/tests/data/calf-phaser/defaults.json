@@ -1,0 +1,21 @@
+{
+  "plugin:calf-phaser": {
+    "defaults": {
+      "params": {
+        "amount": 0.5,
+        "base_freq": 1000.0,
+        "dry": 1.0,
+        "feedback": 0.5,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lfo": 1.0,
+        "mod_depth": 4000.0,
+        "mod_rate": 0.1,
+        "reset": 0.0,
+        "stages": 6.0,
+        "stereo": 180.0
+      }
+    },
+    "version": 1
+  }
+}

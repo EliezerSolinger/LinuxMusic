@@ -30,6 +30,8 @@ pub struct Face {
 /// (the face draws their switch and the rack's bypass sits on it); a port that does not carry another parameter of
 /// the GUI adds its line here
 pub const NOT_PORTED: &[(&str, &str)] = &[
+    // (the tempo of Sync is the transport's, not a parameter)
+    ("pulsator", "bpm_host"),
     ("vintagedelay", "bpm_host"),
     ("vintagedelay", "pbeats"),
     ("vintagedelay", "pfrag"),
@@ -38,7 +40,8 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
 ];
 
 /// The boolean parameters of Calf that a port keeps as boolean fields: (unit, parameter)
-pub const FLAG_FIELDS: &[(&str, &str)] = &[("tapesimulator", "magnetical"), ("tapesimulator", "post")];
+pub const FLAG_FIELDS: &[(&str, &str)] =
+    &[("tapesimulator", "magnetical"), ("tapesimulator", "post"), ("pulsator", "mono")];
 
 /// The port's key for a choice of a Calf parameter: the choice's text in lower case, each run of anything but letters
 /// and digits one `_` (`Saw up` is `saw_up`), but for the ones a port named otherwise
@@ -48,11 +51,24 @@ pub const KEY_OVERRIDES: &[(&str, &str, &str, &str)] = &[
     ("vintagedelay", "mix_mode", "R then L", "rl"),
     ("vintagedelay", "medium", "Old Tape", "oldtape"),
     ("reverb", "room_size", "Tunnel-like", "tunnel"),
+    ("pulsator", "pulsewidth", "8 Periods", "periods_8"),
+    ("pulsator", "pulsewidth", "4 Periods", "periods_4"),
+    ("pulsator", "pulsewidth", "2 Periods", "periods_2"),
+    ("pulsator", "pulsewidth", "1 Period", "period_1"),
 ];
 
 pub fn choice_key(unit: &str, param: &str, text: &str) -> &'static str {
     if let Some(o) = KEY_OVERRIDES.iter().find(|o| o.0 == unit && o.1 == param && o.2 == text) {
         return o.3;
+    }
+    // the equalizers' band switches (" " is off) and pass slopes (`12dB/oct` is `12db`)
+    if unit.starts_with("eq") {
+        if text == " " {
+            return "off";
+        }
+        if let Some(n) = text.strip_suffix("dB/oct") {
+            return lm_port::intern(&format!("{n}db"));
+        }
     }
     // the envelope filter's modes: `12dB/oct Lowpass` is `12db_lp`
     if unit == "envelopefilter"

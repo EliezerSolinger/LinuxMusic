@@ -1,0 +1,19 @@
+{
+  "plugin:calf-compressor": {
+    "defaults": {
+      "detection": "rms",
+      "params": {
+        "attack": 20.0,
+        "knee": 2.828427125,
+        "level_in": 1.0,
+        "makeup": 1.0,
+        "mix": 1.0,
+        "ratio": 2.0,
+        "release": 250.0,
+        "threshold": 0.125
+      },
+      "stereo_link": "average"
+    },
+    "version": 1
+  }
+}

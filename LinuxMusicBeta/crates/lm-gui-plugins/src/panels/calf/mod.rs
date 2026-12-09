@@ -42,8 +42,25 @@ pub fn calf_power(plugin: &str) -> Option<(f32, f32)> {
 static FACES: LazyLock<Mutex<HashMap<String, Option<&'static build::Face>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// The unit name Calf's GUI files use for a port's id where the two differ (the id follows the LADSPA label)
+fn calf_unit(id: &str) -> &str {
+    match id {
+        "equalizer5band" => "eq5",
+        "equalizer8band" => "eq8",
+        "equalizer12band" => "eq12",
+        "equalizer30band" => "eq30",
+        "compensationdelay" => "compdelay",
+        "stereotools" => "stereo",
+        "monoinput" => "mono",
+        "xover2band" => "xover2",
+        "xover3band" => "xover3",
+        "xover4band" => "xover4",
+        other => other,
+    }
+}
+
 fn face_of(plugin: &str) -> Option<&'static build::Face> {
-    let id = plugin.strip_prefix("calf-")?;
+    let id = calf_unit(plugin.strip_prefix("calf-")?);
     let mut faces = FACES.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(f) = faces.get(plugin) {
         return *f;

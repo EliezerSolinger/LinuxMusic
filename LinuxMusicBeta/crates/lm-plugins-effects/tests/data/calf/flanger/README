@@ -1,0 +1,39 @@
+Reference renders of Calf's Flanger (the LADSPA build, veal.so), for tests/calf_flanger.rs.
+
+Inputs: made by the test itself (calf_flanger.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_flanger write_references_inputs` writes
+<case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo at 48000 Hz,
+4800 frames (0.1 s), 38400 bytes. The five together: 192 KB.
+
+Renderer: tools/ladspa-ab/render.c (its control values are restored after the ports are connected, since Calf's
+connect_port writes each control's default into it; it runs the veal.so in blocks of 256 frames, as a host does).
+Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with cc -O2 -o render tools/ladspa-ab/render.c).
+Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA hints differ:
+Min delay, Mod depth, Mod rate, Feedback, Stereo phase, Amount, Dry Amount). Units as Calf's: ms, Hz, degrees,
+linear gains, the feedback coefficient. "Active" is Calf's switch (not ported: always 1 here). "Reset" is 0 in every
+case: the renderer never clears the button (the LADSPA run does not call params_reset), so a case with Reset 1 would
+reset the LFOs at every block; the port clears it after the piece, so it is not compared. "LFO" is the LFO switch.
+
+Defaults of metadata.cpp: "Active=1" "Min delay=0.5" "Mod depth=2" "Mod rate=0.1" "Feedback=0.8" "Stereo phase=90"
+"Reset=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+defaults (input: tone, 1000 Hz left, 1500 Hz right; the defaults):
+  render <veal.so> Flanger 48000 defaults.in.f32 defaults.f32 "Active=1" "Min delay=0.5" "Mod depth=2" "Mod rate=0.1" "Feedback=0.8" "Stereo phase=90" "Reset=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+
+fast_sweep (input: sweep 20 Hz to 8 kHz; Min delay 1, Mod depth 4, Mod rate 10 Hz (one cycle in the case), Feedback -0.5, Stereo phase 180):
+  render <veal.so> Flanger 48000 fast_sweep.in.f32 fast_sweep.f32 "Active=1" "Min delay=1" "Mod depth=4" "Mod rate=10" "Feedback=-0.5" "Stereo phase=180" "Reset=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+
+feedback_hot (input: fixed-seed noise at 0.9 full scale; Feedback 0.95, Amount 2, Dry 0.5, Input Gain 2, Output Gain 0.5, Mod rate 1 Hz):
+  render <veal.so> Flanger 48000 feedback_hot.in.f32 feedback_hot.f32 "Active=1" "Min delay=0.5" "Mod depth=2" "Mod rate=1" "Feedback=0.95" "Stereo phase=90" "Reset=0" "Amount=2" "Dry Amount=0.5" "Input Gain=2" "Output Gain=0.5" "LFO=1"
+
+mono_rest (input: fixed-seed noise, 0.3 full scale; Stereo phase 0, Mod rate 0.5, Mod depth 1, Min delay 0.1):
+  render <veal.so> Flanger 48000 mono_rest.in.f32 mono_rest.f32 "Active=1" "Min delay=0.1" "Mod depth=1" "Mod rate=0.5" "Feedback=0.8" "Stereo phase=0" "Reset=0" "Amount=0.5" "Dry Amount=1" "Input Gain=1" "Output Gain=1" "LFO=1"
+
+no_lfo (input: tone; LFO off, Stereo phase 45, Min delay 3, Feedback 0.6, Amount 1.5, Dry 0.25):
+  render <veal.so> Flanger 48000 no_lfo.in.f32 no_lfo.f32 "Active=1" "Min delay=3" "Mod depth=2" "Mod rate=0.1" "Feedback=0.6" "Stereo phase=45" "Reset=0" "Amount=1.5" "Dry Amount=0.25" "Input Gain=1" "Output Gain=1" "LFO=0"

@@ -247,7 +247,7 @@ fn calf_faces_of_the_ports() {
                 if let lm_state::FieldKind::Choice(have) = &f.kind {
                     for k in ks {
                         if !have.contains(&k) {
-                            let unit = params::unit(&d.id[5..]).unwrap();
+                            let unit = params::unit(super::calf_unit(&d.id[5..])).unwrap();
                             let calf = unit.param(field).map(|p| p.choices.clone()).unwrap_or_default();
                             wrong.push(format!(
                                 "{}: field {field} has no key {k:?}: Calf's {calf:?}, the port's {have:?}",

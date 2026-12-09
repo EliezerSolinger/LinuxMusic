@@ -1,0 +1,18 @@
+{
+  "plugin:calf-limiter": {
+    "defaults": {
+      "params": {
+        "asc": 1.0,
+        "asc_coeff": 0.5,
+        "attack": 5.0,
+        "auto_level": 1.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "limit": 1.0,
+        "oversampling": 1.0,
+        "release": 50.0
+      }
+    },
+    "version": 1
+  }
+}
