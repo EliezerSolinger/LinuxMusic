@@ -699,3 +699,14 @@ Tube-driven three-spring tank: chirp and drip, a boing when hit hard, dwell, ton
 Steel plate reverb: dense and bright, decay set in seconds, send filters, pre-delay and width = Reverb de placa de aço: denso e brilhante, decaimento em segundos, filtros de envio, pré-delay e largura
 Harmonic exciter: adds harmonics to a high band and weight to the low end; solo to hear what it adds = Exciter harmônico: soma harmônicos a uma banda aguda e peso ao grave; solo para ouvir o que ele soma
 31-band third-octave graphic equalizer: the bands sum to the curve the faders draw = Equalizador gráfico de 31 bandas em terço de oitava: as bandas somam a curva que os faders desenham
+Calf's vintage delay: tape and plain delays synced to the tempo, ping-pong and stereo modes = Delay vintage do Calf: atrasos de fita e limpos sincronizados ao andamento, modos ping-pong e estéreo
+Calf's transient designer: boosts or softens the attack and the release of each hit = Transient designer do Calf: reforça ou suaviza o ataque e o release de cada batida
+Calf's four-band compressor: each band compressed on its own, then summed = Compressor de quatro bandas do Calf: cada banda comprimida à parte e depois somada
+Calf's rotary speaker: the horn and the drum turning, chorale and tremolo speeds = Caixa rotativa do Calf: corneta e tambor girando, velocidades coral e tremolo
+Calf's envelope filter: a filter swept by the playing, an auto-wah = Filtro de envelope do Calf: um filtro varrido pela execução, um auto-wah
+Calf's ring modulator with two LFOs = Modulador em anel do Calf com dois LFOs
+Calf's saturator: drive, blend between even and odd harmonics, tone filters = Saturador do Calf: drive, equilíbrio entre harmônicos pares e ímpares, filtros de tom
+Calf's stereo reverb: room sizes, decay, pre-delay, damping and cuts = Reverb estéreo do Calf: tamanhos de sala, decaimento, pré-delay, abafamento e cortes
+Calf's multi chorus: up to eight voices, an LFO, overlap and two band-pass filters = Multi chorus do Calf: até oito vozes, um LFO, sobreposição e dois filtros passa-faixa
+Calf's tape simulator: speed wobble, hiss, magnetic transients and saturation = Simulador de fita do Calf: oscilação de velocidade, chiado, transientes magnéticos e saturação
+Calf Studio Gear = Calf Studio Gear
