@@ -301,3 +301,23 @@ impl Dbx160x {
         }
     }
 }
+
+/// The 160X control circuit's OverEasy curve, the dbx OverEasy circuit the later units share (166XL, 266XL): the
+/// compression (dB, at infinity:1) at each dB of the detector's level over the threshold, from @p from_db by @p
+/// step_db. Allocates and solves the circuit: never on the audio thread
+pub fn over_easy_table(from_db: f64, step_db: f64, n: usize) -> Vec<f64> {
+    let mut control = Circuit::from_text(CONTROL_NETLIST, 48000.0).expect("dbx160x-control.cir solves");
+    let a = control.resistor("RV146a").expect("RV146a");
+    let b = control.resistor("RV146b").expect("RV146b");
+    control.set_resistance(a, THRESHOLD_POT / 2.0);
+    control.set_resistance(b, THRESHOLD_POT / 2.0);
+    let mut out = [0.0; 3];
+    (0..n)
+        .map(|i| {
+            let v = (from_db + step_db * i as f64) * MV_PER_DB;
+            control.settle(&[v]).expect("the 160X control's operating point");
+            control.step(&[v], &mut out);
+            -out[0] / COMPRESSION_SLOPE
+        })
+        .collect()
+}
