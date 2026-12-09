@@ -1,6 +1,6 @@
 //! LOMM's rack face: a mastering band compressor of the early nineties, 2U. Black anodized plate, machined aluminium
 //! knobs, and in the middle a window of LED ladders: for each of the three bands (high, mid, low) the level going in
-//! and the level coming out, read from the live frame (dBFS, the louder of the two sides, a slow fall like a peak
+//! and the level after the band's gain (the detector's domain: the output knobs do not move it), read from the live frame (dBFS, the louder of the two sides, a slow fall like a peak
 //! hold). A lit button per band switches it in or out.
 //!
 //! The quick controls only (the plugin has 50 parameters: its whole panel opens from the rack): input and output, the

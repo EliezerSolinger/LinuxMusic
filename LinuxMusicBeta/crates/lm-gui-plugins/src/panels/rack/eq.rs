@@ -120,66 +120,53 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::screw(c, 751.0, 131.0, 1.5, 100.0);
 }
 
-/// One band's response in dB at `freq` (a biquad as the plugin's: RBJ shelves, peaks and passes)
+/// One band's response in dB at `freq`: the analog prototype the plugin's filters are matched to (its
+/// `eq::analog_db`): the cookbook's shelves and peaks as Laplace transfer functions, the peak's bandwidth in octaves
+/// of the digital axis, the passes Butterworth (12, 24 or 48 dB/oct) with the resonance on the highest-Q section
 fn band_db(cx: &SurfaceCx<'_>, b: &Band, freq: f64) -> f64 {
     let rate = cx.rate.max(8000.0);
     let (f0, res) = ((cx.param)(b.freq), (cx.param)(b.res).max(0.003));
     let gain = b.gain.map_or(0.0, |g| (cx.param)(g));
-    let w0 = 2.0 * PI * f0 / rate;
-    let (c, s) = (w0.cos(), w0.sin());
-    let norm = |b0: f64, b1: f64, b2: f64, a0: f64, a1: f64, a2: f64| {
-        let (b0, b1, b2, a1, a2) = (b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0);
-        let w = (PI * freq / rate).sin();
-        let phi = w * w * 4.0;
-        let (bb, aa) = (b0 + b1 + b2, 1.0 + a1 + a2);
-        10.0 * (bb * bb + (b0 * b2 * phi - (b1 * (b0 + b2) + 4.0 * b0 * b2)) * phi).max(1e-12).log10()
-            - 10.0 * (aa * aa + (a2 * phi - (a1 * (1.0 + a2) + 4.0 * a2)) * phi).max(1e-12).log10()
-    };
-    match b.shape {
+    let w0 = 2.0 * PI * f0.min(0.49 * rate) / rate;
+    let a = 10f64.powf(gain / 40.0);
+    // numerator and denominator in s / w0, as [s^2, s, 1]
+    let (num, den): ([f64; 3], [f64; 3]) = match b.shape {
         Shape::Peak => {
-            let a = 10f64.powf(gain / 40.0);
-            let alpha = s * (LN_2 / 2.0 * res * w0 / s).sinh();
-            norm(1.0 + alpha * a, -2.0 * c, 1.0 - alpha * a, 1.0 + alpha / a, -2.0 * c, 1.0 - alpha / a)
-        }
-        Shape::HighShelf => {
-            let a = 10f64.powf(gain / 40.0);
-            let beta = a.sqrt() / res;
-            norm(
-                a * ((a + 1.0) + (a - 1.0) * c + beta * s),
-                -2.0 * a * ((a - 1.0) + (a + 1.0) * c),
-                a * ((a + 1.0) + (a - 1.0) * c - beta * s),
-                (a + 1.0) - (a - 1.0) * c + beta * s,
-                2.0 * ((a - 1.0) - (a + 1.0) * c),
-                (a + 1.0) - (a - 1.0) * c - beta * s,
-            )
+            let qp = 1.0 / (2.0 * (LN_2 / 2.0 * res * w0 / w0.sin()).sinh());
+            ([1.0, a / qp, 1.0], [1.0, 1.0 / (a * qp), 1.0])
         }
         Shape::LowShelf => {
-            let a = 10f64.powf(gain / 40.0);
-            let beta = a.sqrt() / res;
-            norm(
-                a * ((a + 1.0) - (a - 1.0) * c + beta * s),
-                2.0 * a * ((a - 1.0) - (a + 1.0) * c),
-                a * ((a + 1.0) - (a - 1.0) * c - beta * s),
-                (a + 1.0) + (a - 1.0) * c + beta * s,
-                -2.0 * ((a - 1.0) + (a + 1.0) * c),
-                (a + 1.0) + (a - 1.0) * c - beta * s,
-            )
+            let r = a.sqrt() / res;
+            ([a, a * r, a * a], [a, r, 1.0])
+        }
+        Shape::HighShelf => {
+            let r = a.sqrt() / res;
+            ([a * a, a * r, a], [1.0, r, a])
         }
         Shape::HighPass | Shape::LowPass => {
-            let alpha = s / (2.0 * res);
-            let g = if b.shape == Shape::HighPass {
-                norm((1.0 + c) * 0.5, -(1.0 + c), (1.0 + c) * 0.5, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
-            } else {
-                norm((1.0 - c) * 0.5, 1.0 - c, (1.0 - c) * 0.5, 1.0 + alpha, -2.0 * c, 1.0 - alpha)
+            let hp = b.shape == Shape::HighPass;
+            let qs: &[f64] = match (cx.field)(b.slope.unwrap_or("")).as_text() {
+                Some("24db") => &[0.541_196_1, 1.306_563],
+                Some("48db") => &[0.509_795_6, 0.601_344_9, 0.899_976_2, 2.562_915_4],
+                _ => &[0.707_106_8],
             };
-            // a 24 dB/oct pass is two sections, a 48 dB/oct pass four
-            match (cx.field)(b.slope.unwrap_or("")).as_text() {
-                Some("24db") => g * 2.0,
-                Some("48db") => g * 4.0,
-                _ => g,
+            let w = freq / f0;
+            let mut total = 0.0;
+            for (i, q) in qs.iter().enumerate() {
+                let q = if i + 1 == qs.len() { q * res / 0.707_106_8 } else { *q };
+                let (re, im) = (1.0 - w * w, w / q);
+                let top = if hp { w.powi(4) } else { 1.0 };
+                total += 10.0 * (top / (re * re + im * im)).max(1e-30).log10();
             }
+            return total;
         }
-    }
+    };
+    let mag = |p: &[f64; 3]| {
+        let w = freq / f0;
+        let (re, im) = (p[2] - p[0] * w * w, p[1] * w);
+        re * re + im * im
+    };
+    10.0 * (mag(&num) / mag(&den)).max(1e-30).log10()
 }
 
 /// The LCD: a graph of 20 Hz to 20 kHz across and +-18 dB high, the spectra, the summed response and the handles

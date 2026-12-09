@@ -33,7 +33,7 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::text_bold(c, 30.0, 12.0, "KORTEX", 13.0, INK, Align::Left);
     kit::text_bold(c, 226.0, 12.0, "PH-90", 13.0, INK, Align::Right);
     kit::text(c, 30.0, 32.0, "GRANULAR HARMONIZER", 5.0, ACCENT, Align::Left);
-    kit::text(c, 30.0, 40.0, "24 BIT DIGITAL", 3.6, SOFT, Align::Left);
+    kit::text(c, 30.0, 40.0, "16 BIT DIGITAL", 3.6, SOFT, Align::Left);
     kit::window(c, GLASS.0, GLASS.1, GLASS.2, GLASS.3, 2.0, 0x0a0c20);
     // groups of the first row and of the second, each under a broken line
     let group = |c: &mut Canvas, from: f32, to: f32, y: f32, name: &str| {

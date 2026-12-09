@@ -68,9 +68,16 @@ algoritmo melhor (como o `delay.rs` fez). Não edite `lm-dsp`; se o defeito é d
 
 Notas de quem já fez:
 
-- Cada `character::Stage` atrasa o sinal em cerca de 3,5 amostras (a sobreamostragem). Num laço curto ou num atraso
-  de milissegundos, desconte isso do atraso; onde a latência pesa e o sinal fica longe do corte, use a curva direto
-  (`Colour::shape`) sem sobreamostrar.
+- Cada `character::Stage` atrasa o sinal (a sobreamostragem): cerca de 3,5 amostras de atraso de grupo nos graves,
+  8 amostras até o pico de um impulso. Meça no seu caso. Num laço curto ou num atraso de milissegundos, desconte
+  isso do atraso; onde a latência pesa e o sinal fica longe do corte, use a curva direto (`Colour::shape`) sem
+  sobreamostrar; se o seco e o molhado se misturam fora do aparelho, informe em `latency()`.
+- O `Converter` corta em fundo de escala: um aparelho digital corta o sinal que entra acima de 0 dBFS, como o real.
+- Um controle de mistura (seco/molhado) dentro do aparelho precisa do seco passando pelos mesmos filtros do
+  molhado, para os dois ficarem em fase.
+- Arquivos temporários: use uma pasta só sua (`<scratch>/<plugin>/`), nunca nomes soltos na pasta comum. Dois
+  engenheiros com o mesmo nome de arquivo já escreveram um por cima do outro.
+- `rustfmt` num arquivo de teste também reformata `tests/measure/mod.rs` (por causa do `mod measure;`): desfaça.
 - Dentro de um compander, o expansor dobra em dB qualquer perda que houver entre as duas metades: um filtro ali
   precisa de corte mais alto do que a resposta que você quer.
 - `Converter::with_hold` tem relógio fixo na construção; para um relógio que segue um knob, escreva o amostrador no
@@ -132,7 +139,7 @@ aparelhos reais daquele tipo são construídos e por que soam como soam, e traga
 |---|---|---|
 | `bassbooster` (modelo) | `bass_booster.rs` | Caixa valvulada de broadcast: transformador, triodo na saída, chiado e zumbido |
 | `deesser` (feito) | `deesser.rs` | De-esser de estúdio dos anos 80: filtro dinâmico na faixa de cima, amp op limpo |
-| `flanger`, `bitcrush`, `compressor` (feitos) | | Veja os cabeçalhos dos arquivos |
+| `flanger`, `bitcrush`, `compressor`, `amplifier`, `crossovereq`, `dispersion`, `dualfilter`, `dynamicsprocessor`, `eq`, `frequencyshifter`, `granularpitchshifter`, `lomm` (feitos) | | Veja os cabeçalhos dos arquivos |
 | `delay` (modelo) | `delay.rs` | Delay digital de 16 bits: conversores no laço, relógio que desliza |
 | `amplifier` | `amplifier.rs` | Amplificador de linha militar anos 60: transformadores na entrada e na saída, válvula, banda de comunicação larga mas não hi-fi |
 | `bitcrush` | `bitcrush.rs` | Sampler de 12 bits dos anos 80: amostragem com retenção audível, filtros de reconstrução imperfeitos |
