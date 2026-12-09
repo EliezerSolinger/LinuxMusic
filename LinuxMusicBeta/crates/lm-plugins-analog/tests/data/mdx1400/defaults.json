@@ -1,0 +1,36 @@
+{
+  "plugin:mdx1400": {
+    "defaults": {
+      "params": {
+        "attack1": 0.4,
+        "attack2": 0.4,
+        "auto1": 0.0,
+        "auto2": 0.0,
+        "couple": 0.0,
+        "engaged1": 1.0,
+        "engaged2": 1.0,
+        "expSlow1": 0.0,
+        "expSlow2": 0.0,
+        "expThreshold1": -46.0,
+        "expThreshold2": -46.0,
+        "interactive1": 1.0,
+        "interactive2": 1.0,
+        "ioMeter1": 0.0,
+        "ioMeter2": 0.0,
+        "output1": 0.0,
+        "output2": 0.0,
+        "process1": 0.0,
+        "process2": 0.0,
+        "ratio1": 0.33,
+        "ratio2": 0.33,
+        "release1": 0.5,
+        "release2": 0.5,
+        "scFilter1": 0.0,
+        "scFilter2": 0.0,
+        "threshold1": 0.0,
+        "threshold2": 0.0
+      }
+    },
+    "version": 1
+  }
+}
