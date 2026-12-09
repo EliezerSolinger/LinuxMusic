@@ -1,4 +1,6 @@
-//! The A/B of Amp & IR against the legacy plugin itself: `ab/reference/<case>.f32` is what the legacy program's
+//! The A/B of Amp & IR's parts (the amp, the convolver, the IR's normalization, the knobs' gains) against the legacy
+//! plugin itself; the unit's own input and output stages are not the legacy program's and are measured in
+//! `tests/unit.rs`: `ab/reference/<case>.f32` is what the legacy program's
 //! `libampandir.so`, as it was built, wrote for each case of `ab/cases.json` (`ab/build-references.sh`), with the
 //! IR files and models of `ab/data` loaded through its own settings. Here the same input goes through the plugin
 //! built from the same knobs and files, by the contract's bench, in the same blocks.
@@ -13,14 +15,12 @@
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use lm_base::{Cancel, Progress};
-use lm_plugin::testing::{Bench, Timed};
-use lm_plugin::{BuildContext, Loaded, Registry, ResourceView};
-use lm_plugins_ampandir::DESCRIPTOR;
-use lm_render::{EventKind, ProcessSpec, SampleData};
-use lm_state::{PARAMS_KEY, Resource, Value};
+use lm_render::SampleData;
+use lm_plugins_ampandir::amp::Amp;
+use lm_plugins_ampandir::convolver::Convolver;
+use lm_plugins_ampandir::impulse_sides;
 use serde_json::Value as Json;
 
 /// -90 dBFS
@@ -87,10 +87,6 @@ thread_local! {
     static INPUT: RefCell<Vec<[f32; 2]>> = const { RefCell::new(Vec::new()) };
 }
 
-fn input(frame: u64, ch: usize, _rate: u32) -> f32 {
-    INPUT.with(|i| i.borrow().get(frame as usize).map_or(0.0, |f| f[ch.min(1)]))
-}
-
 /// An IR file as the project holds it: decoded, at the project's rate (lm-io's import)
 fn impulse(path: &Path, rate: u32) -> SampleData {
     let mut reader = lm_sys_sndfile::Reader::open(path).unwrap();
@@ -130,7 +126,6 @@ fn run(name: &str) -> f32 {
     let cases: Json = serde_json::from_str(&text).unwrap();
     let c = cases["cases"].as_array().unwrap().iter().find(|c| c["name"] == name).unwrap().clone();
     let frames = c["frames"].as_u64().unwrap() as usize;
-    let block = c["block"].as_u64().unwrap() as usize;
     let rate = c["rate"].as_u64().unwrap() as u32;
     let signal = &c["signal"];
     let mut left = Signal::new(signal, i64::from(rate));
@@ -143,41 +138,67 @@ fn run(name: &str) -> f32 {
         .collect();
     INPUT.with(|i| *i.borrow_mut() = data);
 
+    // The plugin's own parts (the amp, the convolvers, the IR's normalization), in the legacy chain's order and
+    // with its knobs: the box around them (the input stage, the output stage and their noise) is the unit's own
+    // and not the legacy program's, so it is not in this null
     let settings = &c["settings"];
-    let mut params = Value::empty_object();
-    for key in ["input", "output"] {
-        if let Some(v) = settings[key].as_f64() {
-            params = params.with(key, Value::real(v).unwrap());
+    let rate_f = f64::from(rate);
+    let mut gains = [1.0f32; 2];
+    let db = |v: f64| 10f32.powf(v as f32 / 20.0);
+    for (k, key) in ["input", "output"].iter().enumerate() {
+        if let Some(v) = settings[*key].as_f64() {
+            gains[k] = db(v);
         }
     }
-    let mut state = Value::empty_object().with(PARAMS_KEY, params);
-    let mut resources = ResourceView::new();
-    if let Some(file) = settings["ir"].as_str() {
-        let path = ab().join("data").join(file);
-        let r = Resource::of_content("audio", &std::fs::read(&path).unwrap()).unwrap();
-        resources.insert(r.clone(), Loaded::Audio(Arc::new(impulse(&path, rate))));
-        state = state.with("ir", Value::resource(r));
+    let then_at = c["then"]["at"].as_u64().map(|a| a as usize);
+    let mut after = gains;
+    if let Some(map) = c["then"]["settings"].as_object() {
+        for (k, key) in ["input", "output"].iter().enumerate() {
+            if let Some(v) = map.get(*key).and_then(Json::as_f64) {
+                after[k] = db(v);
+            }
+        }
     }
-    if let Some(file) = settings["nam"].as_str() {
+    let mut amp = settings["nam"].as_str().map(|file| {
         let bytes = std::fs::read(ab().join("data").join(file)).unwrap();
-        let r = Resource::of_content("nam", &bytes).unwrap();
-        resources.insert(r.clone(), Loaded::Bytes(Arc::from(bytes.into_boxed_slice())));
-        state = state.with("nam", Value::resource(r));
-    }
-    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
-    let spec = ProcessSpec { sample_rate: rate, max_block: block };
-    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
-    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap_or_else(|e| panic!("{name}: {e}"));
-
-    let mut events = Vec::new();
-    if let Some(at) = c["then"]["at"].as_u64() {
-        let schema = DESCRIPTOR.schema();
-        for (key, value) in c["then"]["settings"].as_object().unwrap() {
-            let index = schema.params.iter().position(|s| s.key == key).unwrap() as u32;
-            events.push(Timed::new(at, EventKind::Param { index, value: value.as_f64().unwrap() as f32 }));
+        Amp::new(&bytes, rate_f).unwrap()
+    });
+    let mut ir = settings["ir"].as_str().map(|file| {
+        let data = impulse(&ab().join("data").join(file), rate);
+        let channels: Vec<&[f32]> = (0..data.channels()).map(|c| data.channel(c)).collect();
+        let [l, r] = impulse_sides(&channels).unwrap();
+        [Convolver::new(&l), Convolver::new(&r)]
+    });
+    let source = INPUT.with(|i| i.borrow().clone());
+    let mut out = vec![vec![0.0f32; frames]; 2];
+    let mut at = 0;
+    while at < frames {
+        let mut end = (at + 32 - at % 32).min(frames);
+        if let Some(t) = then_at.filter(|&t| t > at) {
+            end = end.min(t);
         }
+        let g = if then_at.is_some_and(|t| at >= t) { after } else { gains };
+        let mut left: Vec<f32> = source[at..end].iter().map(|f| f[0]).collect();
+        let mut right: Vec<f32> = source[at..end].iter().map(|f| f[1]).collect();
+        if let Some(amp) = amp.as_mut() {
+            for (l, r) in left.iter_mut().zip(&right) {
+                *l = (*l + *r) * 0.5 * g[0];
+            }
+            amp.process(&mut left);
+            right.copy_from_slice(&left);
+        } else {
+            left.iter_mut().chain(right.iter_mut()).for_each(|x| *x *= g[0]);
+        }
+        if let Some(ir) = ir.as_mut() {
+            ir[0].process(&mut left);
+            ir[1].process(&mut right);
+        }
+        for i in 0..end - at {
+            out[0][at + i] = left[i] * g[1];
+            out[1][at + i] = right[i] * g[1];
+        }
+        at = end;
     }
-    let out = Bench::effect(processor, spec, 2, 0, input).render(frames, block, &events, false);
     let expected = reference(name);
     assert_eq!(expected.len(), frames);
     let scale = expected.iter().fold(1.0f32, |m, f| m.max(f[0].abs()).max(f[1].abs()));

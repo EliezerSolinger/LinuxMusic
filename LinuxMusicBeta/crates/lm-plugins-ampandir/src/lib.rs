@@ -2,6 +2,26 @@
 //! Modeler, mono: the two sides' mid), then convolved with an impulse response (a guitar cabinet, an acoustic body, a
 //! room), then its output gain. Either may be absent.
 //!
+//! The unit (its rack face: "CORVANE GP-2", a guitar preamp of the late seventies) around the model and the
+//! cabinet, which are its sound and are not coloured (docs/rack-sound.md): what is around them is the box.
+//! - the input: a trim (the input knob, smoothed over 5 ms so that moving it does not click), a high-impedance
+//!   input stage (an FET stage behind a 1 Mohm jack, drawn as a [`Colour::Tube`] curve: soft and lopsided, mostly
+//!   second harmonic) from 18 Hz to 20 kHz (the coupling capacitor and the cable's capacitance), clipping 26 dB over
+//!   0 VU, so a hot pick or the knob at +24 dB drives the stage and the model gets that, as a real pedalboard
+//!   input would; and its own hiss, -98 dBFS, added after the trim (so the knob lifts the signal over it, as in the
+//!   hardware) and before the model, which amplifies it as it would any input;
+//! - the amp model, then the IR, as they were;
+//! - the output: the output knob (smoothed the same way), then a line driver of a solid-state kind
+//!   ([`Colour::OpAmp`]) clipping 18 dB over 0 VU (so the box never puts out more than full scale, however hot the
+//!   model or the knob), a 10 Hz output coupling that takes the DC a model may carry, and the box's floor, -92 dBFS;
+//! - with no model and no IR the box is its input stage and its output stage: a plain clean pass at the level of the
+//!   knobs (the input stage and the line driver are unity gain), 0 dB at 0 VU. With only an IR, the cabinet is
+//!   fed by the stage; with only a model, the model by it.
+//! - a model or an IR that gave a non-finite sample would be heard as a burst: the sample is replaced by silence
+//!   before the output stage.
+//! The two stages are oversampled 2x (their harmonics do not fold back) and delay the signal; [`STAGES_LATENCY`]
+//! frames of the reported latency are theirs.
+//!
 //! Its state, version 1 (the legacy keys):
 //! - parameters `input` and `output` (−24–24 dB, 0): the gains;
 //! - fields `ir` (an `audio` resource, or null: the impulse response, decoded at the project's rate; a mono IR serves
@@ -29,7 +49,8 @@ pub use lm_dsp::fft;
 use std::any::Any;
 
 use lm_base::{Error, Result};
-use lm_dsp::math::dbfs_to_amp;
+use lm_dsp::character::{Band, Colour, Hiss, Stage};
+use lm_dsp::math::{dbfs_to_amp, one_pole};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, Ports, StateView, TestHints, Velocity};
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};
@@ -87,7 +108,7 @@ pub fn impulse_sides(channels: &[&[f32]]) -> Result<[Vec<f32>; 2]> {
             energy += f64::from(x * x);
         }
     }
-    if energy <= 0.0 {
+    if !energy.is_finite() || energy <= 0.0 {
         return Err(Error::new("plugin.ampandir.ir_silent"));
     }
     let scale = (1.0 / (energy / 2.0).sqrt()) as f32;
@@ -97,6 +118,36 @@ pub fn impulse_sides(channels: &[&[f32]]) -> Result<[Vec<f32>; 2]> {
         }
     }
     Ok(sides)
+}
+
+/// The input stage's clipping level over 0 VU, dB
+pub const INPUT_HEADROOM_DB: f32 = 26.0;
+/// The output line driver's clipping level over 0 VU, dB
+pub const OUTPUT_HEADROOM_DB: f32 = 18.0;
+/// The hiss of the input stage and the floor of the output, dBFS
+pub const INPUT_HISS_DBFS: f32 = -98.0;
+pub const OUTPUT_FLOOR_DBFS: f32 = -92.0;
+/// The frames the two oversampled stages delay the signal in the bass (each 3.5, measured by the tests)
+pub const STAGES_LATENCY: u32 = 7;
+/// The time of a knob's smoothing, seconds
+pub const SMOOTHING: f32 = 0.005;
+
+/// The part of a pair before the amp: the input coupling and cable, the stage, the hiss
+#[derive(Debug)]
+struct Front {
+    band: Band,
+    /// The coupling after the stage: the DC its lopsided curve makes when it is driven does not reach the model
+    coupling: Band,
+    stage: Stage,
+    hiss: Hiss,
+}
+
+/// The part after the cabinet: the line driver, the output coupling, the floor
+#[derive(Debug)]
+struct Back {
+    stage: Stage,
+    band: Band,
+    hiss: Hiss,
 }
 
 /// One pair's amp and convolvers
@@ -111,26 +162,19 @@ impl Chain {
         self.ir.as_ref().map_or(0, |_| BLOCK as u32) + self.amp.as_ref().map_or(0, Amp::latency)
     }
 
-    /// The legacy `process`, on a piece of a pair
-    fn run(&mut self, left: &mut [f32], right: &mut [f32], input: f32, output: f32) {
+    /// The legacy `process` without its gains, on a piece of a pair
+    fn run(&mut self, left: &mut [f32], right: &mut [f32]) {
         if let Some(amp) = self.amp.as_mut() {
             // The amp is mono: the sides' mid, to both sides
             for (l, r) in left.iter_mut().zip(right.iter()) {
-                *l = (*l + *r) * 0.5 * input;
+                *l = (*l + *r) * 0.5;
             }
             amp.process(left);
             right.copy_from_slice(left);
-        } else {
-            for x in left.iter_mut().chain(right.iter_mut()) {
-                *x *= input;
-            }
         }
         if let Some(ir) = self.ir.as_mut() {
             ir[0].process(left);
             ir[1].process(right);
-        }
-        for x in left.iter_mut().chain(right.iter_mut()) {
-            *x *= output;
         }
     }
 
@@ -147,10 +191,34 @@ impl Chain {
 
 #[derive(Debug)]
 struct Pair {
+    front: Front,
     chain: Chain,
     /// The chain this one took over from, playing out under a crossfade (kept until the processor is dropped: never
     /// freed on the audio thread)
     fading: Chain,
+    back: Back,
+}
+
+/// A knob's gain, smoothed per frame (so the same for any block size)
+#[derive(Clone, Copy, Debug)]
+struct Gain {
+    target: f32,
+    now: f32,
+}
+
+impl Gain {
+    fn new(target: f32) -> Self {
+        Self { target, now: target }
+    }
+
+    #[inline]
+    fn next(&mut self, coefficient: f32) -> f32 {
+        let d = self.target - self.now;
+        // (settled: exactly the target, so a steady knob is a steady gain)
+        self.now =
+            if d.abs() <= 1.0e-6 * self.target.abs().max(1.0e-3) { self.target } else { self.now + d * coefficient };
+        self.now
+    }
 }
 
 /// The processor
@@ -161,43 +229,65 @@ pub struct AmpAndIr {
     /// The resources this was built with: the same ones are taken over as they are, other ones crossfaded
     ir_key: Option<Resource>,
     nam_key: Option<Resource>,
-    /// The gains (amplitude) and their knobs (dB)
+    /// The knobs (dB) and their gains (amplitude)
     knobs: [f32; 2],
-    gains: [f32; 2],
+    gains: [Gain; 2],
+    coefficient: f32,
     /// Frames of the crossfade left, and its length
     fade_left: usize,
     fade_frames: usize,
     piece: [[f32; GRID]; 2],
     old: [[f32; GRID]; 2],
+    frames: [[f32; 2]; GRID],
+    ramps: [[f32; GRID]; 2],
 }
 
 impl AmpAndIr {
     fn set(&mut self, index: usize, value: f32) {
         if let Some(knob) = self.knobs.get_mut(index) {
             *knob = value;
-            self.gains[index] = dbfs_to_amp(value);
+            self.gains[index].target = dbfs_to_amp(value);
         }
     }
 
     fn run_piece(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
         let channels = self.channels;
-        let [input, output] = self.gains;
+        for i in 0..n {
+            for k in 0..2 {
+                self.ramps[k][i] = self.gains[k].next(self.coefficient);
+            }
+        }
         for (p, pair) in self.pairs.iter_mut().enumerate() {
             let (l, r) = (2 * p, (2 * p + 1).min(channels - 1));
             let [left, right] = &mut self.piece;
             let (left, right) = (&mut left[..n], &mut right[..n]);
+            let frames = &mut self.frames[..n];
+            // The input: the trim, the coupling, the stage, its hiss
             left.copy_from_slice(&cx.buffers.in_out(l)[at..at + n]);
             right.copy_from_slice(&cx.buffers.in_out(r)[at..at + n]);
+            // (a non-finite sample in would stay in the filters and the model for good: it is silence)
+            let finite = |x: f32| if x.is_finite() { x } else { 0.0 };
+            for (i, f) in frames.iter_mut().enumerate() {
+                *f = [finite(left[i]) * self.ramps[0][i], finite(right[i]) * self.ramps[0][i]];
+            }
+            pair.front.band.process(frames);
+            pair.front.stage.process(frames, 1.0);
+            pair.front.coupling.process(frames);
+            pair.front.hiss.add(frames, INPUT_HISS_DBFS);
+            for (i, f) in frames.iter().enumerate() {
+                left[i] = f[0];
+                right[i] = f[1];
+            }
             let fading = self.fade_left > 0;
             if fading {
                 self.old[0][..n].copy_from_slice(left);
                 self.old[1][..n].copy_from_slice(right);
             }
-            pair.chain.run(left, right, input, output);
+            pair.chain.run(left, right);
             if fading {
                 let [ol, or] = &mut self.old;
                 let (ol, or) = (&mut ol[..n], &mut or[..n]);
-                pair.fading.run(ol, or, input, output);
+                pair.fading.run(ol, or);
                 let total = self.fade_frames as f32;
                 for i in 0..n {
                     let new = (self.fade_frames - self.fade_left.saturating_sub(i)) as f32 / total;
@@ -205,9 +295,16 @@ impl AmpAndIr {
                     right[i] = right[i] * new + or[i] * (1.0 - new);
                 }
             }
-            cx.buffers.in_out(l)[at..at + n].copy_from_slice(left);
+            // The output: the knob, the line driver, the coupling, the floor
+            for (i, f) in frames.iter_mut().enumerate() {
+                *f = [finite(left[i]) * self.ramps[1][i], finite(right[i]) * self.ramps[1][i]];
+            }
+            pair.back.stage.process(frames, 1.0);
+            pair.back.band.process(frames);
+            pair.back.hiss.add(frames, OUTPUT_FLOOR_DBFS);
+            cx.buffers.in_out(l)[at..at + n].iter_mut().zip(frames.iter()).for_each(|(o, f)| *o = f[0]);
             if r != l {
-                cx.buffers.in_out(r)[at..at + n].copy_from_slice(right);
+                cx.buffers.in_out(r)[at..at + n].iter_mut().zip(frames.iter()).for_each(|(o, f)| *o = f[1]);
             }
         }
         self.fade_left = self.fade_left.saturating_sub(n);
@@ -242,18 +339,31 @@ impl Processor for AmpAndIr {
     fn reset(&mut self) {
         for pair in &mut self.pairs {
             pair.chain.reset();
+            pair.front.band.reset();
+            pair.front.stage.reset();
+            pair.front.coupling.reset();
+            pair.back.stage.reset();
+            pair.back.band.reset();
         }
         self.fade_left = 0;
     }
 
     fn latency(&self) -> u32 {
-        self.pairs.first().map_or(0, |p| p.chain.latency())
+        self.pairs.first().map_or(0, |p| p.chain.latency()) + STAGES_LATENCY
     }
 
     fn adopt(&mut self, old: &mut dyn Processor) -> Adopted {
         let Some(old) = old.as_any_mut().downcast_mut::<Self>() else { return Adopted::No };
         if old.pairs.len() != self.pairs.len() {
             return Adopted::No;
+        }
+        // The box around the chain is the same whatever the chain is: it, and the knobs' smoothing, go on
+        for (new, old) in self.gains.iter_mut().zip(&old.gains) {
+            new.now = old.now;
+        }
+        for (new, old) in self.pairs.iter_mut().zip(old.pairs.iter_mut()) {
+            std::mem::swap(&mut new.front, &mut old.front);
+            std::mem::swap(&mut new.back, &mut old.back);
         }
         if old.ir_key == self.ir_key && old.nam_key == self.nam_key {
             // The same chain: it goes on where it was (and so does a crossfade it was in)
@@ -314,7 +424,20 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
             None => None,
         };
         let ir = sides.as_ref().map(|[l, r]| Box::new([Convolver::new(l), Convolver::new(r)]));
-        pairs.push(Pair { chain: Chain { amp, ir }, fading: Chain::default() });
+        let rate32 = cx.spec.sample_rate as f32;
+        let seed = 0x0a3b_1d9e_u64.wrapping_add(7 * pairs.len() as u64 + 1);
+        let front = Front {
+            band: Band::new(18.0, 20_000.0, rate32),
+            coupling: Band::new(8.0, 1.0e9, rate32),
+            stage: Stage::new(Colour::Tube, INPUT_HEADROOM_DB, rate32),
+            hiss: Hiss::new(seed),
+        };
+        let back = Back {
+            stage: Stage::new(Colour::OpAmp, OUTPUT_HEADROOM_DB, rate32),
+            band: Band::new(10.0, 1.0e9, rate32),
+            hiss: Hiss::new(seed ^ 0x5555_aaaa),
+        };
+        pairs.push(Pair { front, chain: Chain { amp, ir }, fading: Chain::default(), back });
     }
     let fade_frames = ((CROSSFADE_MS / 1000.0) * cx.spec.sample_rate as f32).round().max(1.0) as usize;
     let mut processor = AmpAndIr {
@@ -323,13 +446,19 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         ir_key,
         nam_key,
         knobs,
-        gains: [1.0; 2],
+        gains: [Gain::new(1.0); 2],
+        coefficient: one_pole(SMOOTHING, cx.spec.sample_rate as f32),
         fade_left: 0,
         fade_frames,
         piece: [[0.0; GRID]; 2],
         old: [[0.0; GRID]; 2],
+        frames: [[0.0; 2]; GRID],
+        ramps: [[1.0; GRID]; 2],
     };
     processor.set(INPUT, knobs[INPUT]);
     processor.set(OUTPUT, knobs[OUTPUT]);
+    for gain in &mut processor.gains {
+        gain.now = gain.target;
+    }
     Ok(Box::new(processor))
 }
