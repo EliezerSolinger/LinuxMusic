@@ -62,7 +62,7 @@ pub struct Re201Settings {
     /// BASS and TREBLE, 0 to 1 (0.5 flat)
     pub bass: f64,
     pub treble: f64,
-    /// The input's level into the record amplifier (dB): the INPUT VOLUME
+    /// INSTRUMENT VOLUME (dB): the preamplifier's gain, for the dry signal, the tape and the reverb
     pub input_db: f64,
 }
 
@@ -97,7 +97,7 @@ fn lookup(t: &Grid, bass: f64, treble: f64) -> (f64, f64) {
         for (dj, wj) in [(0, 1.0 - v), (1, v)] {
             let (a, f) = t[i + di][j + dj];
             g += wi * wj * a;
-            lf += wi * wj * crate::math::log(f);
+            lf += wi * wj * crate::math::log(f.max(1.0));
         }
     }
     (g, exp(lf))
@@ -115,7 +115,8 @@ struct FirstOrder {
 impl FirstOrder {
     /// H(s) = k (s + wz) / (s + wp), the bilinear transform warped at @p fc
     fn set(&mut self, wz: f64, wp: f64, k: f64, fc: f64, rate: f64) {
-        let wc = 2.0 * core::f64::consts::PI * fc;
+        // (warped at the corner, kept under Nyquist)
+        let wc = 2.0 * core::f64::consts::PI * fc.clamp(10.0, 0.4 * rate);
         let c = wc / tan(wc / (2.0 * rate));
         let a0 = c + wp;
         self.b = [k * (c + wz) / a0, k * (wz - c) / a0];
@@ -254,6 +255,9 @@ pub struct Re201 {
     tank: Tank,
     settings: Re201Settings,
     last: f64,
+    /// The input's peak since the meters last read it (V), and whether it drove the tape past its knee
+    peak: f64,
+    over: bool,
 }
 
 impl Re201 {
@@ -274,6 +278,8 @@ impl Re201 {
             tank: Tank::new(&TANK, sample_rate),
             settings: Re201Settings::default(),
             last: 0.0,
+            peak: 0.0,
+            over: false,
         };
         u.set(&Re201Settings::default());
         u.delay = u.target;
@@ -294,6 +300,16 @@ impl Re201 {
         self.tone.clear();
         self.last = 0.0;
         self.delay = self.target;
+    }
+
+    /// The VU's and PEAK LEVEL's reading since the last call: the input's peak (dBu, as a sine's rms) and whether the
+    /// record head saturated
+    pub fn take_levels(&mut self) -> (f64, bool) {
+        let level = 20.0 * crate::math::log10((self.peak / core::f64::consts::SQRT_2 / 0.7746).max(1e-9));
+        let over = self.over;
+        self.peak = 0.0;
+        self.over = false;
+        (level, over)
     }
 
     /// Head 1's delay now (s)
@@ -323,6 +339,7 @@ impl Re201 {
         let s = self.settings;
         let volts = f64::from(VOLTS_PER_UNIT);
         let dry = f64::from(*x) * volts;
+        // (the preamplifier's gain on all of it below)
         // The motor: toward REPEAT RATE's speed with its ballistics, its wow and flutter
         let tau = if self.target > self.delay { LENGTHEN } else { SHORTEN };
         self.delay += (self.target - self.delay) * (1.0 - exp(-1.0 / (tau * self.rate)));
@@ -349,12 +366,14 @@ impl Re201 {
         // The record head: the input and INTENSITY's feedback, saturating on the tape
         let input = dry * pow(10.0, s.input_db / 20.0);
         let record = input + 1.25 * s.intensity.clamp(0.0, 1.0) * echo;
+        self.peak = self.peak.max(input.abs());
+        self.over |= record.abs() > 0.8 * TAPE_KNEE;
         let written = TAPE_KNEE * tanh(record / TAPE_KNEE);
         self.write = (self.write + 1) % self.tape.len();
         self.tape[self.write] = written;
         let springs = self.tank.run(if reverb_in { input } else { 0.0 });
         let wet = s.echo * echo + if reverb_in { s.reverb * springs } else { 0.0 };
-        let y = dry + self.tone.run(wet);
+        let y = input + self.tone.run(wet);
         self.last = y;
         *x = (y / volts) as f32;
     }

@@ -185,7 +185,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
         match id {
             // The classic units, each a real piece of gear by its own name (`lm-plugins-analog`, and the Maletomp)
             "la2a" | "urei1176" | "fairchild670" | "dbx160x" | "dbx166xl" | "dbx266xl" | "pultec-eqp1a"
-            | "pultec-meq5" | "dbx231" | "maletomp" => ("classics", "Analog classics"),
+            | "pultec-meq5" | "dbx231" | "re201" | "maletomp" => ("classics", "Analog classics"),
             "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "deesser" => ("dynamics", "Dynamics"),
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),

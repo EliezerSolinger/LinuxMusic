@@ -86,7 +86,11 @@ fn fit(flat: f64, bass: f64, treble: f64) -> ((f64, f64), (f64, f64)) {
             }
         }
     }
-    ((p[0], exp(p[1])), (p[2], exp(p[3])))
+    // (a shelf with no gain has no corner to speak of: it is pinned where its neighbours are, so that interpolating
+    // between them stays sound)
+    let low = if p[0].abs() < 0.1 { (p[0], 150.0) } else { (p[0], exp(p[1]).clamp(20.0, 2000.0)) };
+    let high = if p[2].abs() < 0.1 { (p[2], 3000.0) } else { (p[2], exp(p[3]).clamp(200.0, 20000.0)) };
+    (low, high)
 }
 
 #[test]

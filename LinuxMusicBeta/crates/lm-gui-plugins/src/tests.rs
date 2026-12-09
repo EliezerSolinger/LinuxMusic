@@ -842,6 +842,11 @@ fn dbx231(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn re201(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::re201::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

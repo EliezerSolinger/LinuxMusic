@@ -1190,3 +1190,22 @@ Output level = Nível de saída
 12.5 kHz = 12,5 kHz
 16 kHz = 16 kHz
 20 kHz = 20 kHz
+
+# Roland RE-201 (lm-plugins-analog)
+Treble = Treble
+Treble: = Treble:
+Reverb volume = Reverb Volume
+Reverb volume: = Reverb Volume:
+Repeat rate = Repeat Rate
+Repeat rate: = Repeat Rate:
+Intensity = Intensity
+Intensity: = Intensity:
+Echo volume = Echo Volume
+Echo volume: = Echo Volume:
+Instrument volume = Instrument Volume
+Instrument volume: = Instrument Volume:
+Mode selector = Mode Selector
+Mode: = Mode:
+Mic volume = Mic Volume
+VU = VU
+Peak level = Peak Level

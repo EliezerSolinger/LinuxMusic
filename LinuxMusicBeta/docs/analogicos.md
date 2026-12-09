@@ -168,7 +168,22 @@ próximo.
       abaixo do pico a qualquer ganho de 6 dB ou mais: o Q sai do ganho, Q² = A²x²/((1-x²)²(A⁴-2)) em x = 2^(1/6);
       abaixo de 6 dB, o Q de 6), ±6 ou ±12 dB; EQ BYPASS só das bandas; teto de +21 dBu; LEDs de nível (-10, 0, +10,
       +18 dBu) e CLIP. As bandas a 2x abaixo de 88,2 kHz. Plugin `dbx231`, painel 2U do desenho do manual
-- [ ] Roland RE-201 Space Echo
+- [x] Roland RE-201 Space Echo (09/12), por equações com o circuito de referência do que o esquema mostra:
+  - Referência: o estágio BASS/TREBLE da placa OP-14B (notas de serviço de 1977-78), `spice/re201-tone.cir`; a rede
+    Baxandall como desenhada, o amplificador pela transcondutância do Q8 (a fiação da base do Q9 não se lê com
+    certeza no scan). A/B contra o ngspice -138 dB
+  - Equações: duas prateleiras de 1ª ordem ajustadas juntas por mínimos quadrados ao circuito numa grade 11×11 dos
+    controles (`LM_FIT=1` gera `re201_tone_table.rs`); dentro de 1,5 dB do circuito
+  - A fita: cabeça 1 de 69 a 177 ms (os números da emulação da Universal Audio: não há medição publicada do aparelho),
+    cabeças 2 e 3 o dobro e o triplo (Roland); a balística do motor medida por Downing e Terjesen (2016: 1,89 s e
+    1,07 s); wow em ruído filtrado a 1 Hz (o corte que mediram) e flutter do cabrestante (0,15 % e 0,05 % a 6,5 Hz:
+    estimativas); saturação na cabeça de gravação; banda de 100 Hz a 5 kHz por cabeça (estimativa: o artigo modela
+    um passa-banda sem dar os cantos); INTENSITY até disparar, segurado pela fita; os 12 modos da tabela do esquema
+  - A mola: `analog::spring`, três molas segundo Välimäki, Parker e Abel (2010) (allpasses esticados em laço,
+    um caminho de agudos mais fraco), o captador a meia volta; trânsitos de 31 a 43 ms e decaimento de 2,2 s
+    (estimativas do tanque curto da RE-201)
+  - Plugin `re201` (mono: cada canal do insert a sua), painel no formato 4U da foto de domínio público: o VU e o
+    PEAK LEVEL leem a entrada; os dois MIC VOLUME estão desenhados mas parados (o plugin tem uma entrada só)
 - [ ] EMT 140
 - [ ] Reverb de mola
 - [ ] Electro-Harmonix Memory Man
