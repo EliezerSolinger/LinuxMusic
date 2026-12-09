@@ -42,7 +42,7 @@ próximo.
         terminais 6 ligados (um circuito de sidechain com as duas unidades), plugin `la2a` (o pad do jumper J1: GAIN 50
         dá ganho unitário), painel 3U fiel (frente e fundo)
   - [ ] O ruído (75 dB abaixo de +10 dBm no manual), quando o ruído próprio entrar na base
-- [ ] UREI 1176LN (Rev D, black face)
+- [x] UREI 1176LN (Rev D, black face)
   - [x] Motor: transistores bipolares e FET de junção (Gummel-Poon básico, Shichman-Hodges, como os do ngspice);
         continuação nas amostras em que o Newton falha (um transistor saturando num transformador); linearização
         parcial (`Circuit::linearize_except`: o modo econômico mantém não lineares as peças pedidas)
@@ -56,7 +56,10 @@ próximo.
         0,23 % limitando de 50 Hz a 15 kHz (< 0,5 %); sobrecarga de +20 dBu estável em todas as razões
   - [x] Unidades com tolerâncias (cada uma calibrada pelo seu Q bias), modo econômico (o FET e os diodos não lineares,
         à taxa do host: 4,5 % de um núcleo contra 18 %), par estéreo pelo 1176SA (as linhas de controle ligadas)
-  - [ ] Plugin `urei1176`, painel 2U fiel, traduções
+  - [x] Plugin `urei1176` (Dynamics; sem pad: com os dois botões ao meio-dia o ganho é -0,45 dB), painel 2U fiel
+        (frente e fundo, da foto CC0 do Wikimedia; nomes do original: "1176LN PEAK LIMITER" e UREI), traduções.
+        O INPUT segue as marcas do mostrador (48 dB a 0 dB, o batente desliga); apertar o botão de razão que já está
+        dentro aperta os quatro (o "all buttons")
   - Diferenças conhecidas e o que foi deduzido:
     - O T2 (UA-5002) não tem dados publicados: as espiras deduzidas do circuito e do manual (secundário 1:1, enrolamento
       de emissor 1/10, terciário 0,87 do secundário, acoplamento 0,9999); o terciário pelo R28 é a realimentação.

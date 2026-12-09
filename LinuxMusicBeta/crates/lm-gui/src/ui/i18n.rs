@@ -111,6 +111,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("stereomatrix", "Stereo Matrix"),
     ("testsine", "Test sine"),
     ("tripleoscillator", "TripleOscillator"),
+    ("urei1176", "UREI 1176LN"),
     ("vectorscope", "Vectorscope"),
     ("velocity", "Velocity"),
     ("vibed", "Vibed"),

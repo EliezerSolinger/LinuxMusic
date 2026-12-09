@@ -199,6 +199,7 @@ mod rack_tests {
         for id in plugins_with_panels() {
             let unit = match id {
                 "la2a" => Some((3, RackWidth::Full)),
+                "urei1176" => Some((2, RackWidth::Full)),
                 _ => None,
             };
             assert_eq!(rack_format(id), unit, "{id}");

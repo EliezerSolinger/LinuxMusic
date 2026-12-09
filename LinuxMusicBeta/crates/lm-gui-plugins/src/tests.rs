@@ -802,6 +802,11 @@ fn la2a(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn urei1176(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::urei1176::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

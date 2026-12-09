@@ -35,6 +35,9 @@ const OPEN: f64 = 1e12;
 /// INPUT's bridged "T": its impedance, and its attenuation from its first mark to full clockwise
 const INPUT_POT: f64 = 600.0;
 const INPUT_RANGE_DB: f64 = 48.0;
+/// INPUT's dial: off under this, its first mark (48 dB) here
+const INPUT_OFF: f64 = 2.0;
+const INPUT_FIRST_MARK: f64 = 4.0;
 /// Ohms of the pots
 const OUTPUT_POT: f64 = 250e3;
 const ATTACK_POT: f64 = 25e3;
@@ -71,7 +74,7 @@ pub enum Ratio {
 /// The front panel, and the stereo adapter
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Urei1176Settings {
-    /// INPUT and OUTPUT, 0 to 50 as their dials (INPUT off at 0)
+    /// INPUT and OUTPUT, 0 to 50 as the knobs turn (INPUT: off under 2, 48 dB at 4 to 0 dB at 50)
     pub input: f64,
     pub output: f64,
     /// ATTACK and RELEASE, 1 to 7 as their dials (7 the fastest)
@@ -107,14 +110,14 @@ fn taper(rotation: f64) -> f64 {
     (crate::math::exp(k * rotation.clamp(0.0, 1.0)) - 1.0) / (crate::math::exp(k) - 1.0)
 }
 
-/// INPUT's two arms (bridge, shunt): R1A R1B = 600 squared, its attenuation even in dB along the dial, from 48 dB at
-/// its first mark to none full clockwise, and off at its stop (the pots' tapers are not published; the dial's marks
-/// are)
+/// INPUT's two arms (bridge, shunt): R1A R1B = 600 squared, its attenuation even in dB along the dial as its marks
+/// are, 48 dB at 4 to none full clockwise (50), off at its stop (under 2; the pots' tapers are not published, the
+/// dial's marks are)
 fn input_arms(input: f64) -> (f64, f64) {
-    if input <= 0.0 {
+    if input < INPUT_OFF {
         return (OPEN, POT_END);
     }
-    let decibels = INPUT_RANGE_DB * (1.0 - input.min(50.0) / 50.0);
+    let decibels = INPUT_RANGE_DB * (50.0 - input.clamp(INPUT_FIRST_MARK, 50.0)) / (50.0 - INPUT_FIRST_MARK);
     let excess = crate::math::exp(decibels / 20.0 * core::f64::consts::LN_10) - 1.0;
     ((INPUT_POT * excess).max(POT_END), (INPUT_POT / excess).min(OPEN))
 }
