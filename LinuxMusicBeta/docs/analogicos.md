@@ -146,7 +146,11 @@ próximo.
       (econômico 7 %). Plugin `pultec-eqp1a`, painel 3U da foto CC0 (uma EQP-1) com os controles da 1A
 - [ ] Os compressores da faixa de canal da mesa: adiado em 09/12 (o agente da mesa está mexendo em dynamics/channel
       strip agora)
-- [ ] Pultec MEQ-5
+- [x] Pultec MEQ-5 (09/12): as três seções passivas do esquema da gyraf.dk (LOW PEAK, MID DIP, HIGH PEAK) e o
+      amplificador da EQP-1A, a realimentação de novo para ganho unitário (8 dB). Deduzidos: o par derivação/capacitor
+      de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para
+      as frequências marcadas), as resistências dos indutores. A/B contra o ngspice -118 dB; picos de graves 11 dB,
+      dip 11 a 12 dB, picos de agudos 8 dB (o manual: cerca de 10). Plugin `pultec-meq5`, painel 3U no estilo da EQP-1
 - [ ] Pultec EQH-2
 - [ ] Pultec HLF-3C
 - [ ] dbx 231/1231

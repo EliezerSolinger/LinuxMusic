@@ -25,7 +25,9 @@ pub static ASSETS: &[&Asset] = &[&FRONT, &BACK, &FLIP, &FLIP_LIT];
 static VIEWS: [&Asset; 2] = [&FRONT, &BACK];
 
 /// The places on the artwork (faceplate.py's): parameter, centre, style, step, name, label
-const KNOBS: [(&str, (f32, f32), AnalogKnob, f64, &str, &str); 8] = [
+/// A knob: its parameter, centre, style, step, name, label
+type KnobAt = (&'static str, (f32, f32), AnalogKnob, f64, &'static str, &'static str);
+const KNOBS: [KnobAt; 8] = [
     ("lowBoost", (222.0, 70.0), AnalogKnob::PultecLarge, 0.1, "Low frequency boost", "Boost:"),
     ("lowAtten", (318.0, 70.0), AnalogKnob::PultecLarge, 0.1, "Low frequency atten", "Atten:"),
     ("highBoost", (445.0, 70.0), AnalogKnob::PultecLarge, 0.1, "High frequency boost", "Boost:"),
