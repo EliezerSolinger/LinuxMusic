@@ -29,6 +29,7 @@ pub mod pultec_meq5;
 pub mod re201;
 pub mod la2a;
 pub mod urei1176;
+pub mod vx2000;
 pub mod lb302;
 pub mod lomm;
 pub mod mallets;
@@ -96,6 +97,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (emt140::ID, || &emt140::PANEL),
     (fender6g15::ID, || &fender6g15::PANEL),
     (memoryman::ID, || &memoryman::PANEL),
+    (vx2000::ID, || &vx2000::PANEL),
     (urei1176::ID, || &urei1176::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
@@ -151,6 +153,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     emt140::ASSETS,
     fender6g15::ASSETS,
     memoryman::ASSETS,
+    vx2000::ASSETS,
     urei1176::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,

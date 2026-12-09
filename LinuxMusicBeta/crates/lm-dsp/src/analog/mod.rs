@@ -23,3 +23,4 @@ pub mod memoryman;
 pub mod network;
 pub mod t4;
 pub mod urei1176;
+pub mod vx2000;

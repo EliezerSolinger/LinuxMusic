@@ -1,0 +1,39 @@
+{
+  "plugin:vx2000": {
+    "defaults": {
+      "params": {
+        "absence": 0.0,
+        "breath": 0.0,
+        "compressor": 0.0,
+        "deHz": 6200.0,
+        "deThreshold": -10.0,
+        "deesser": 0.0,
+        "drive": 0.5,
+        "enhancer": 0.0,
+        "eq": 0.0,
+        "eqHz": 330.0,
+        "expDepth": 0.5,
+        "expThreshold": -30.0,
+        "expander": 0.0,
+        "fast": 0.0,
+        "fullBw": 0.0,
+        "gain": 0.0,
+        "gate": 0.0,
+        "hard": 0.0,
+        "invert": 0.0,
+        "line": 1.0,
+        "loCut": 0.0,
+        "loCutHz": 65.0,
+        "master": 0.0,
+        "output": 0.0,
+        "presence": 0.0,
+        "release": 0.5,
+        "threshold": -5.0,
+        "tube": 0.0,
+        "tubeHz": 2200.0,
+        "warmth": 0.0
+      }
+    },
+    "version": 1
+  }
+}

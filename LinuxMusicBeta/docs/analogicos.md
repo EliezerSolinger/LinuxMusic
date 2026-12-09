@@ -250,5 +250,12 @@ próximo.
       próprio clock (as clocks baixas dos atrasos longos com aliasing e imagens, como o pedal), 30 a 550 ms; filtros
       de 4ª ordem a 3,5 kHz (estimativa); LFO no clock, chorus 0,6 Hz e vibrato 6 Hz, até 12 % (estimativas); FEEDBACK
       até disparar; BLEND. Plugin `memoryman`, painel do pedal em meio rack 4U da foto (CC BY-SA)
-- [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
+- [x] Behringer Ultravoice VX2000 (09/12), por equações: nem esquema nem especificações acessíveis (os sites de
+      manuais bloqueiam acesso automático); as faixas dos controles são as marcações do painel (a vista frontal da
+      Behringer), o funcionamento de cada seção estimado e escrito no código: entrada (ganho 10–60 dB mic, ±12 linha;
+      LO CUT 2ª ordem 15–380 Hz; Ø; os 4580 até +21 dBu), expansor RMS (até 1:4, GATE 1:20), emulação de válvula
+      (saturação assimétrica na banda acima do TUNING ou em tudo), compressor óptico (3:1 joelho suave, HARD 10:1,
+      ataque 10 ou 1 ms, release em dois estágios 60 ms–1,5 s, OUTPUT, ENHANCER como prateleira dinâmica), EQ de voz
+      (WARMTH no TUNING, PRESENCE em 3,5 kHz, ABSENCE corte estreito, BREATH prateleira em 10 kHz), de-esser
+      (prateleira dinâmica no CUT FREQ), MASTER; todos os LEDs. Plugin `vx2000`, painel 1U da vista frontal
 - [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12
