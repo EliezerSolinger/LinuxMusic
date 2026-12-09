@@ -2,7 +2,7 @@
 //! `assets-src/dbx160x/faceplate.py`): BYPASS and SLAVE, THRESHOLD with its BELOW and ABOVE LEDs, OVER EASY, COMPRESSION
 //! RATIO, OUTPUT GAIN, DISPLAY with its INPUT and OUTPUT LEDs, and the two LED rows (LEVEL, the input's or the output's as
 //! DISPLAY picks; GAIN REDUCTION). Its back, the button at the right turning the unit around: the two choices the
-//! program adds (the economy mode, the reference unit).
+//! program adds (the reference unit).
 //!
 //! The LEDs read the live frame's first channel (the unit; a stereo channel's two are strapped).
 
@@ -252,10 +252,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         .in_view_n(0),
     );
     controls.push(
-        led(Bind::Switch { param: "economy" }, "economy", 300.0, 36.0, LedColor::Yellow, "", "Economy mode")
-            .in_view_n(1),
-    );
-    controls.push(
         led(Bind::Flag { field: "reference" }, "reference", 300.0, 54.0, LedColor::Yellow, "", "Reference unit")
             .in_view_n(1),
     );
@@ -268,10 +264,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         view_backgrounds: &VIEWS,
         fill: 0x141516,
         controls,
-        labels: vec![
-            back_label(320.0, 35.0, "Economy mode (the control circuit's static curve)"),
-            back_label(320.0, 53.0, "Reference unit (every part at its value)"),
-        ],
+        labels: vec![back_label(320.0, 53.0, "Reference unit (every part at its value)")],
         file_drop: None,
     }
 });

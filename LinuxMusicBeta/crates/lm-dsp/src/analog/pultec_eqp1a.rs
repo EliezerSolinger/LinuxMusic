@@ -1,10 +1,10 @@
 //! The Pultec EQP-1A program equalizer.
 //!
-//! [`EqP1a`], what plays: equations. The passive network's transfer function from its parts' values at the
-//! controls' settings (`network.rs`: its biquads, each prewarped), the amplifier's gain and what is left of the
-//! circuit's response once the network's is divided out (one section), and its headroom as a soft clip: those three
-//! measured from the reference circuit (`pultec_eqp1a_fit.rs`, made by `tests/pultec_eqp1a_fit.rs`). At twice the
-//! rate.
+//! [`EqP1a`], what plays: equations. The passive network's own, from its parts' values at the controls' settings
+//! (`network.rs`: its nodal equations, each reactive part its trapezoidal companion), the amplifier's gain and what
+//! is left of the circuit's response once the network's is divided out (one section), and its headroom as a soft
+//! clip: those three measured from the reference circuit (`pultec_eqp1a_fit.rs`, made by
+//! `tests/pultec_eqp1a_fit.rs`). At four times the rate.
 //!
 //! [`EqP1aCircuit`], the reference: the circuit (`spice/pultec-eqp1a.cir`): the Western Electric passive network, the
 //! interstage transformer, the push-pull 12AX7 and 12AU7 with the output transformer's feedback winding, at four times
@@ -17,9 +17,8 @@ use crate::circuit::{Circuit, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
 use crate::math::{exp, log, pow};
 
-use super::network::{MAX_BIQUADS, Network, Part};
+use super::network::{Network, NetworkFilter, Part};
 use super::pultec_eqp1a_fit as fit;
-use super::sections::Cascade;
 use crate::filters::Biquad;
 use crate::oversampling::{Downsampler, Upsampler};
 
@@ -363,15 +362,15 @@ pub fn network(s: &EqP1aSettings, parts: [f64; 3], n: &mut Network) {
     n.add(B, T2, Part::R(637.0));
     n.add(T2, 0, Part::L(100.0));
     n.add(T2, 0, Part::R(200e3));
+    // (T2's leakage and the grids' Miller capacitance, far above the band, are the measured rest's: roots that far
+    // would only cost the polynomials their precision)
     // The secondary reflected (1:2 grid to grid: impedances a quarter): its windings' resistances and leakages
     // (2 x 513 ohms, 2 x 5 mH damped by 2 x 10 k), the 15 k and 100 pF across the grids, the grids' own input
     // capacitance (Miller's: 1.6 pF + 1.7 pF times the stage's gain of 17, each, in series grid to grid)
     n.add(T2, X1, Part::R(256.5));
-    n.add(X1, X2, Part::L(2.5e-3));
-    n.add(X1, X2, Part::R(5e3));
+    n.add(X1, X2, Part::R(1e-3));
     n.add(X2, Z, Part::R(3750.0));
     n.add(Z, 0, Part::C(400e-12));
-    n.add(X2, 0, Part::C(4.0 * 16e-12));
 }
 
 /// The network's nodes, its input and its output (the grids' voltage, as the primary's)
@@ -380,15 +379,19 @@ pub const NETWORK_SHAPE: (usize, usize, usize) = (17, 1, 16);
 /// A Pultec EQP-1A by its equations (one channel, or a pair alike)
 #[derive(Debug)]
 pub struct EqP1a {
-    rate: f64,
     network: Network,
-    cascades: Vec<Cascade>,
-    up: Vec<Upsampler<1>>,
-    down: Vec<Downsampler<1>>,
+    filters: Vec<NetworkFilter>,
+    base: Biquad,
+    base_state: Vec<[f64; 2]>,
+    up: Vec<Upsampler<2>>,
+    down: Vec<Downsampler<2>>,
     /// The unit's own parts: its sections' capacitors and inductors a little off (factors), drawn from its seed
     parts: [f64; 3],
     settings: Option<EqP1aSettings>,
 }
+
+/// The rate the equations run at, times the host's (the high boost's 16 kHz stays near 16 kHz)
+const FACTOR: f64 = 4.0;
 
 impl EqP1a {
     /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates: never on the
@@ -408,14 +411,15 @@ impl EqP1a {
             }
             None => [1.0; 3],
         };
-        let rate = sample_rate as f32;
+        let rate = FACTOR * sample_rate;
         let (nodes, input, output) = NETWORK_SHAPE;
         let mut u = Self {
-            rate: 2.0 * sample_rate,
             network: Network::new(nodes, input, output),
-            cascades: (0..n).map(|_| Cascade::new(MAX_BIQUADS + 1)).collect(),
-            up: (0..n).map(|_| Upsampler::new(rate)).collect(),
-            down: (0..n).map(|_| Downsampler::new(rate)).collect(),
+            filters: (0..n).map(|_| NetworkFilter::new(rate)).collect(),
+            base: fit::BASE.biquad(rate),
+            base_state: vec![[0.0; 2]; n],
+            up: (0..n).map(|_| Upsampler::new(sample_rate as f32)).collect(),
+            down: (0..n).map(|_| Downsampler::new(sample_rate as f32)).collect(),
             parts,
             settings: None,
         };
@@ -424,18 +428,17 @@ impl EqP1a {
     }
 
     pub fn channels(&self) -> usize {
-        self.cascades.len()
+        self.filters.len()
     }
 
-    /// The response (dB) at @p f with the controls at @p s, as it plays (the unit's own parts in)
+    /// The response (dB) at @p f with the controls at @p s, as it plays (the unit's own parts in; for tests)
     pub fn response_db(&self, s: &EqP1aSettings, f: f64) -> f64 {
         let mut n = self.network.clone();
         network(s, self.parts, &mut n);
-        let (b, count) = n.biquads(self.rate);
-        let g: f64 = b[..count].iter().map(|b| b.magnitude(f, self.rate)).product::<f64>()
-            * fit::AMP_GAIN
-            * fit::BASE.biquad(self.rate).magnitude(f, self.rate);
-        20.0 * crate::math::log10(g)
+        let mut filter = self.filters[0].clone();
+        filter.set(&n);
+        let rate = filter.rate();
+        20.0 * crate::math::log10(filter.magnitude(f) * fit::AMP_GAIN * self.base.magnitude(f, rate))
     }
 
     pub fn set(&mut self, s: &EqP1aSettings) {
@@ -443,34 +446,32 @@ impl EqP1a {
             return;
         }
         network(s, self.parts, &mut self.network);
-        let (mut b, count) = self.network.biquads(self.rate);
-        b[0].b0 *= fit::AMP_GAIN;
-        b[0].b1 *= fit::AMP_GAIN;
-        b[0].b2 *= fit::AMP_GAIN;
-        let base = fit::BASE.biquad(self.rate);
-        for cascade in &mut self.cascades {
-            for i in 0..MAX_BIQUADS {
-                cascade.set(i, if i < count { b[i] } else { Biquad::IDENTITY });
-            }
-            cascade.set(MAX_BIQUADS, base);
+        for filter in &mut self.filters {
+            filter.set(&self.network);
         }
         self.settings = Some(*s);
     }
 
     pub fn reset(&mut self) {
-        self.cascades.iter_mut().for_each(Cascade::reset);
+        self.filters.iter_mut().for_each(NetworkFilter::reset);
+        self.base_state.iter_mut().for_each(|s| *s = [0.0; 2]);
     }
 
     /// One sample of each channel, in place
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
         let volts = f64::from(VOLTS_PER_UNIT);
-        for (c, x) in frame.iter_mut().enumerate().take(self.cascades.len()) {
+        let b = self.base;
+        for (c, x) in frame.iter_mut().enumerate().take(self.filters.len()) {
             let mut buffer = [0.0f32; 8];
             self.up[c].process(&mut buffer, *x);
-            for v in buffer.iter_mut().take(2) {
-                let y = self.cascades[c].process(f64::from(*v) * volts);
-                *v = (clip(y) / volts) as f32;
+            for v in buffer.iter_mut().take(4) {
+                let y = self.filters[c].process(f64::from(*v) * volts) * fit::AMP_GAIN;
+                let st = &mut self.base_state[c];
+                let z = b.b0 * y + st[0];
+                st[0] = b.b1 * y - b.a1 * z + st[1];
+                st[1] = b.b2 * y - b.a2 * z;
+                *v = (clip(z) / volts) as f32;
             }
             *x = self.down[c].process(&mut buffer);
         }

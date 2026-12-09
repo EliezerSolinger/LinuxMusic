@@ -10,9 +10,9 @@ use lm_dsp::math::sin;
 fn cost() {
     let rate = 48000.0;
     let n = 48000;
-    for economy in [false, true] {
+    {
         let mut u = Dbx160x::new(rate, None, 1);
-        u.set(&Dbx160xSettings { economy, ..Default::default() });
+        u.set(&Dbx160xSettings::default());
         let us = (0..3)
             .map(|_| {
                 let t = std::time::Instant::now();
@@ -23,6 +23,10 @@ fn cost() {
                 t.elapsed().as_secs_f64() * 1e6 / n as f64
             })
             .fold(f64::MAX, f64::min);
-        eprintln!("economy {economy}: {us:.3} us per sample, {:.1} % of a core at 48 kHz (GR {:.1} dB)", us * rate / 1e4, u.reduction(0));
+        eprintln!(
+            "equations: {us:.3} us per sample, {:.1} % of a core at 48 kHz (GR {:.1} dB)",
+            us * rate / 1e4,
+            u.reduction(0)
+        );
     }
 }

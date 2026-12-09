@@ -1,14 +1,21 @@
-//! The Pultec MEQ-5 mid-range equalizer as a circuit (`spice/pultec-meq5.cir`): its three passive sections (LOW PEAK,
-//! MID DIP, HIGH PEAK) and the EQP-1A's amplifier. Its controls set the sections' pots and switches.
+//! The Pultec MEQ-5 mid-range equalizer.
 //!
-//! The circuit runs at four times the rate; the economy mode runs it linearized at its operating point (the tubes
-//! too), at twice the rate.
+//! [`Meq5`], what plays: equations. Its passive network's own, from its parts' values at the controls' settings
+//! (`network.rs`: its nodal equations, each reactive part its trapezoidal companion), at four times the rate, its
+//! level normalized to the equalizer at rest. The amplifier is not in it: the MEQ-5's is
+//! a single ended class A stage (12AX7, 6AQ5; Pulse Techniques), whose schematic is not to be had.
+//!
+//! [`Meq5Circuit`], the reference: the passive sections as a circuit (`spice/pultec-meq5.cir`), into the EQP-1A's
+//! amplifier as J. Erland's drawing proposes (not the MEQ-5's own: only its sections' responses are compared), at
+//! four times the rate. Not for the audio thread: for the tests.
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
 
 use crate::circuit::{Circuit, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
 use crate::math::pow;
+
+use super::network::{Network, NetworkFilter, Part};
 use crate::oversampling::{Downsampler, Upsampler};
 
 pub const NETLIST: &str = include_str!("../../spice/pultec-meq5.cir");
@@ -27,7 +34,6 @@ const HIGH_PAIRS: [(usize, usize); 5] = [(1, 0), (1, 1), (1, 2), (0, 2), (0, 3)]
 const MADE: f64 = 0.1;
 const OPEN: f64 = 1e8;
 const END: f64 = 1.0;
-const CROSSFADE: usize = 960;
 
 /// The front panel (the knobs 0 to 10)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,7 +46,6 @@ pub struct Meq5Settings {
     pub high_frequency: usize,
     pub high_peak: f64,
     pub in_circuit: bool,
-    pub economy: bool,
 }
 
 impl Default for Meq5Settings {
@@ -53,7 +58,6 @@ impl Default for Meq5Settings {
             high_frequency: 2,
             high_peak: 0.0,
             in_circuit: true,
-            economy: false,
         }
     }
 }
@@ -189,80 +193,247 @@ impl Channel {
     }
 }
 
-/// A Pultec MEQ-5 (one channel, or a pair alike)
+/// The reference circuit: a Pultec MEQ-5's sections (one channel, or a pair alike)
+#[derive(Debug)]
+pub struct Meq5Circuit {
+    channels: Vec<Channel>,
+}
+
+impl Meq5Circuit {
+    pub fn new(sample_rate: f64, channels: usize) -> Self {
+        let n = Netlist::parse(NETLIST).expect("pultec-meq5.cir parses");
+        let mut u =
+            Self { channels: (0..channels.clamp(1, 2)).map(|_| Channel::new(&n, sample_rate, false)).collect() };
+        u.set(&Meq5Settings::default());
+        u
+    }
+
+    pub fn set(&mut self, s: &Meq5Settings) {
+        self.channels.iter_mut().for_each(|c| c.set(s));
+    }
+
+    pub fn reset(&mut self) {
+        self.channels.iter_mut().for_each(Channel::reset);
+    }
+
+    pub fn process(&mut self, frame: &mut [f32]) {
+        for (x, c) in frame.iter_mut().zip(self.channels.iter_mut()) {
+            *x = c.step(*x);
+        }
+    }
+}
+
+/// The reference circuit's small-signal response (dB) at @p frequencies with the controls at @p s: its impulse
+/// response, linearized, 1 s at 96 kHz (for the tests)
+pub fn measure(s: &Meq5Settings, frequencies: &[f64]) -> Vec<f64> {
+    let netlist = Netlist::parse(NETLIST).expect("pultec-meq5.cir parses");
+    let mut c = Channel::new(&netlist, 48000.0, true);
+    c.set(s);
+    let (rate, n) = (96000.0, 96000);
+    let mut out = [0.0; 3];
+    let h: Vec<f64> = (0..n)
+        .map(|i| {
+            c.circuit.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut out);
+            out[0]
+        })
+        .collect();
+    frequencies
+        .iter()
+        .map(|f| {
+            let w = 2.0 * core::f64::consts::PI * f / rate;
+            let (mut re, mut im) = (0.0, 0.0);
+            for (k, v) in h.iter().enumerate() {
+                re += v * crate::math::cos(w * k as f64);
+                im -= v * crate::math::sin(w * k as f64);
+            }
+            10.0 * crate::math::log10((re * re + im * im).max(1e-30))
+        })
+        .collect()
+}
+
+/// Each frequency's inductor and capacitor (the netlist's)
+const LOW_L: [f64; 4] = [0.12, 0.28, 0.42, 0.52];
+const LOW_C: [f64; 3] = [1e-6, 470e-9, 200e-9];
+const MID_L: [f64; 6] = [0.034, 0.061, 0.108, 0.145, 0.277, 0.42];
+const MID_C: [f64; 11] =
+    [1.508e-6, 1.016e-6, 6.988e-7, 3.565e-7, 2.345e-7, 1.846e-7, 1.038e-7, 8.278e-8, 4.656e-8, 2.98e-8, 1.52e-8];
+const HIGH_L: [f64; 2] = [0.477, 0.625];
+const HIGH_C: [f64; 4] = [16e-9, 8.2e-9, 3.9e-9, 2e-9];
+
+/// An inductor's resistance (the netlist's: 60 ohms times the root of its henries)
+fn dcr(henries: f64) -> f64 {
+    60.0 * henries.sqrt()
+}
+
+/// The passive network at @p s, from the input to the interstage's grids (as the netlist: T1 before it, the
+/// interstage's primary and its secondary reflected after it), its reactive parts scaled by @p parts (the unit's own:
+/// the low's, the mid's, the high's)
+pub fn network(s: &Meq5Settings, parts: [f64; 3], n: &mut Network) {
+    const IN: usize = 1;
+    const T1: usize = 2;
+    const A: usize = 3;
+    const LW: usize = 4;
+    const LX: usize = 5;
+    const LC: usize = 6;
+    const N1: usize = 7;
+    const N2: usize = 8;
+    const MW: usize = 9;
+    const MQ: usize = 10;
+    const MX: usize = 11;
+    const MC: usize = 12;
+    const HW: usize = 13;
+    const HX: usize = 14;
+    const HC: usize = 15;
+    const B: usize = 16;
+    const T2: usize = 17;
+    const X1: usize = 18;
+    const X2: usize = 19;
+    const Z: usize = 20;
+    n.clear();
+    let knob = |x: f64| (x / 10.0).clamp(0.0, 1.0);
+    let r = |ohms: f64| Part::R(ohms.max(END));
+    let on = s.in_circuit;
+    n.add(IN, T1, Part::R(50.0 + 62.0));
+    n.add(T1, 0, Part::L(20.0));
+    n.add(T1, A, Part::R(62.0));
+    n.add(A, 0, Part::R(620.0));
+    // LOW PEAK
+    let share = knob(s.low_peak);
+    n.add(A, LW, r(2.5e3 * (1.0 - share)));
+    n.add(LW, N1, r(2.5e3 * share));
+    if on {
+        let (tap, cap) = LOW_PAIRS[s.low_frequency.min(4)];
+        n.add(LW, LX, Part::L(LOW_L[tap] * parts[0]));
+        n.add(LX, LC, Part::R(dcr(LOW_L[tap])));
+        n.add(LC, N1, Part::C(LOW_C[cap] * parts[0]));
+    }
+    n.add(N1, 0, Part::R(1e3));
+    // MID DIP
+    n.add(N1, N2, Part::R(510.0));
+    let share = negative_log(knob(s.mid_dip));
+    n.add(N2, MW, r(2.5e3 * (1.0 - share)));
+    n.add(MW, 0, r(2.5e3 * share));
+    if on {
+        let mid = s.mid_frequency.min(10);
+        let l = MID_L[MID_TAPS[mid]];
+        n.add(MW, MQ, Part::R(270.0));
+        n.add(MQ, MX, Part::L(l * parts[1]));
+        n.add(MX, MC, Part::R(dcr(l)));
+        n.add(MC, 0, Part::C(MID_C[mid] * parts[1]));
+    }
+    // HIGH PEAK
+    let share = knob(s.high_peak);
+    n.add(N2, HW, r(10e3 * (1.0 - share)));
+    n.add(HW, B, r(10e3 * share));
+    if on {
+        let (tap, cap) = HIGH_PAIRS[s.high_frequency.min(4)];
+        n.add(HW, HX, Part::L(HIGH_L[tap] * parts[2]));
+        n.add(HX, HC, Part::R(dcr(HIGH_L[tap])));
+        n.add(HC, B, Part::C(HIGH_C[cap] * parts[2]));
+    }
+    n.add(B, 0, Part::R(5.1e3));
+    // The interstage, as the EQP-1A's (pultec_eqp1a.rs)
+    n.add(B, T2, Part::R(637.0));
+    n.add(T2, 0, Part::L(100.0));
+    n.add(T2, 0, Part::R(200e3));
+    // (T2's leakage and the grids' Miller capacitance, far above the band, are the measured rest's: roots that far
+    // would only cost the polynomials their precision)
+    n.add(T2, X1, Part::R(256.5));
+    n.add(X1, X2, Part::R(1e-3));
+    n.add(X2, Z, Part::R(3750.0));
+    n.add(Z, 0, Part::C(400e-12));
+}
+
+/// The network's nodes, its input and its output
+pub const NETWORK_SHAPE: (usize, usize, usize) = (21, 1, 19);
+
+/// A Pultec MEQ-5 by its equations (one channel, or a pair alike)
 #[derive(Debug)]
 pub struct Meq5 {
-    circuit: Vec<Channel>,
-    economy: Vec<Channel>,
-    settings: Meq5Settings,
-    crossing: usize,
+    network: Network,
+    /// The network's gain at rest at 1 kHz, divided out
+    rest: f64,
+    filters: Vec<NetworkFilter>,
+    up: Vec<Upsampler<2>>,
+    down: Vec<Downsampler<2>>,
+    parts: [f64; 3],
+    settings: Option<Meq5Settings>,
 }
 
 impl Meq5 {
-    /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates and solves
-    /// operating points: never on the audio thread
+    /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates: never on the
+    /// audio thread
     pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
-        let netlists: Vec<Netlist> = (0..channels.clamp(1, 2) as u64)
-            .map(|i| {
-                let n = Netlist::parse(NETLIST).expect("pultec-meq5.cir parses");
-                match unit {
-                    Some(s) => n.toleranced(s ^ i.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
-                    None => n,
-                }
-            })
-            .collect();
+        let n = channels.clamp(1, 2);
+        let parts = match unit {
+            Some(seed) => {
+                let draw = |k: u64| {
+                    let mut z = seed ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+                };
+                [1.0 + 0.05 * draw(1), 1.0 + 0.05 * draw(2), 1.0 + 0.05 * draw(3)]
+            }
+            None => [1.0; 3],
+        };
+        let (nodes, input, output) = NETWORK_SHAPE;
+        let mut network = Network::new(nodes, input, output);
+        self::network(&Meq5Settings::default(), parts, &mut network);
+        let (re, im) = network.response(1000.0);
+        let rate = 4.0 * sample_rate;
         let mut u = Self {
-            circuit: netlists.iter().map(|n| Channel::new(n, sample_rate, false)).collect(),
-            economy: netlists.iter().map(|n| Channel::new(n, sample_rate, true)).collect(),
-            settings: Meq5Settings { low_peak: -1.0, ..Default::default() },
-            crossing: CROSSFADE,
+            network,
+            rest: (re * re + im * im).sqrt(),
+            filters: (0..n).map(|_| NetworkFilter::new(rate)).collect(),
+            up: (0..n).map(|_| Upsampler::new(sample_rate as f32)).collect(),
+            down: (0..n).map(|_| Downsampler::new(sample_rate as f32)).collect(),
+            parts,
+            settings: None,
         };
         u.set(&Meq5Settings::default());
         u
     }
 
     pub fn channels(&self) -> usize {
-        self.circuit.len()
+        self.filters.len()
+    }
+
+    /// The response (dB) at @p f with the controls at @p s, as it plays (for tests)
+    pub fn response_db(&self, s: &Meq5Settings, f: f64) -> f64 {
+        let mut n = self.network.clone();
+        network(s, self.parts, &mut n);
+        let mut filter = self.filters[0].clone();
+        filter.set(&n);
+        20.0 * crate::math::log10(filter.magnitude(f) / self.rest)
     }
 
     pub fn set(&mut self, s: &Meq5Settings) {
-        if s == &self.settings {
+        if self.settings.as_ref() == Some(s) {
             return;
         }
-        if s.economy != self.settings.economy {
-            self.crossing = 0;
+        network(s, self.parts, &mut self.network);
+        for filter in &mut self.filters {
+            filter.set(&self.network);
         }
-        for c in self.circuit.iter_mut().chain(self.economy.iter_mut()) {
-            c.set(s);
-        }
-        self.settings = *s;
+        self.settings = Some(*s);
     }
 
     pub fn reset(&mut self) {
-        self.circuit.iter_mut().chain(self.economy.iter_mut()).for_each(Channel::reset);
+        self.filters.iter_mut().for_each(NetworkFilter::reset);
     }
 
     /// One sample of each channel, in place
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
-        let n = self.channels().min(frame.len());
-        let (playing, other) = if self.settings.economy {
-            (&mut self.economy, &mut self.circuit)
-        } else {
-            (&mut self.circuit, &mut self.economy)
-        };
-        for (c, x) in frame.iter_mut().enumerate().take(n) {
-            let y = playing[c].step(*x);
-            if self.crossing < CROSSFADE {
-                let fade = self.crossing as f32 / CROSSFADE as f32;
-                let z = other[c].step(*x);
-                *x = y * fade + z * (1.0 - fade);
-            } else {
-                *x = y;
+        let g = 1.0 / self.rest;
+        for (c, x) in frame.iter_mut().enumerate().take(self.filters.len()) {
+            let mut buffer = [0.0f32; 8];
+            self.up[c].process(&mut buffer, *x);
+            for v in buffer.iter_mut().take(4) {
+                *v = (self.filters[c].process(f64::from(*v)) * g) as f32;
             }
-        }
-        if self.crossing < CROSSFADE {
-            self.crossing += 1;
+            *x = self.down[c].process(&mut buffer);
         }
     }
 }

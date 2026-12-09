@@ -10,13 +10,11 @@
 //! root henry (a deduction); between a 600 ohm source and a 600 ohm load, as the unit was used (the 6 dB of the
 //! divider are its insertion loss). Some sources give these filters 12 dB/octave; the "T" sections the schematic's
 //! readers describe, and the inductances quoted, are third order: 18. The network's transfer function exactly
-//! (`analog::network`), at twice the rate.
+//! (`analog::network`: its nodal equations as a filter), at four times the rate.
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak; the input is the source's voltage.
 
-use super::network::{MAX_BIQUADS, Network, Part};
-use super::sections::Cascade;
-use crate::filters::Biquad;
+use super::network::{Network, NetworkFilter, Part};
 use crate::oversampling::{Downsampler, Upsampler};
 
 /// LOW CUT (cps) and HIGH CUT (cps): 0 is OFF
@@ -87,11 +85,10 @@ pub const NETWORK_SHAPE: (usize, usize, usize) = (10, 1, 7);
 /// A Pultec HLF-3C (one channel, or a pair alike)
 #[derive(Debug)]
 pub struct Hlf3c {
-    rate: f64,
     network: Network,
-    cascades: Vec<Cascade>,
-    up: Vec<Upsampler<1>>,
-    down: Vec<Downsampler<1>>,
+    filters: Vec<NetworkFilter>,
+    up: Vec<Upsampler<2>>,
+    down: Vec<Downsampler<2>>,
     parts: [f64; 2],
     settings: Option<Hlf3cSettings>,
 }
@@ -116,9 +113,8 @@ impl Hlf3c {
         let (nodes, input, output) = NETWORK_SHAPE;
         let rate = sample_rate as f32;
         let mut u = Self {
-            rate: 2.0 * sample_rate,
             network: Network::new(nodes, input, output),
-            cascades: (0..n).map(|_| Cascade::new(MAX_BIQUADS)).collect(),
+            filters: (0..n).map(|_| NetworkFilter::new(4.0 * sample_rate)).collect(),
             up: (0..n).map(|_| Upsampler::new(rate)).collect(),
             down: (0..n).map(|_| Downsampler::new(rate)).collect(),
             parts,
@@ -129,7 +125,7 @@ impl Hlf3c {
     }
 
     pub fn channels(&self) -> usize {
-        self.cascades.len()
+        self.filters.len()
     }
 
     /// The network's response (dB) at @p f with @p s, exactly (the continuous network)
@@ -145,30 +141,27 @@ impl Hlf3c {
             return;
         }
         network(s, self.parts, &mut self.network);
-        let (b, count) = self.network.biquads(self.rate);
-        for cascade in &mut self.cascades {
-            // A new position is a new network (the rotary switches break it and make another): the old sections'
-            // state means nothing to the new ones
-            cascade.reset();
-            for i in 0..MAX_BIQUADS {
-                cascade.set(i, if i < count { b[i] } else { Biquad::IDENTITY });
-            }
+        for filter in &mut self.filters {
+            filter.set(&self.network);
+            // A new position is a new network (the rotary switches break it and make another): the old states mean
+            // nothing to the new one
+            filter.reset();
         }
         self.settings = Some(*s);
     }
 
     pub fn reset(&mut self) {
-        self.cascades.iter_mut().for_each(Cascade::reset);
+        self.filters.iter_mut().for_each(NetworkFilter::reset);
     }
 
     /// One sample of each channel, in place
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
-        for (c, x) in frame.iter_mut().enumerate().take(self.cascades.len()) {
+        for (c, x) in frame.iter_mut().enumerate().take(self.filters.len()) {
             let mut buffer = [0.0f32; 8];
             self.up[c].process(&mut buffer, *x);
-            for v in buffer.iter_mut().take(2) {
-                *v = self.cascades[c].process(f64::from(*v)) as f32;
+            for v in buffer.iter_mut().take(4) {
+                *v = self.filters[c].process(f64::from(*v)) as f32;
             }
             *x = self.down[c].process(&mut buffer);
         }

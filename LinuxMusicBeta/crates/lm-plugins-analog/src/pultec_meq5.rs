@@ -1,9 +1,10 @@
-//! Pultec MEQ-5 mid-range equalizer (`lm_dsp::analog::pultec_meq5`): its six controls, IN/OUT, the economy mode.
+//! Pultec MEQ-5 mid-range equalizer (`lm_dsp::analog::pultec_meq5`): its six controls, IN/OUT.
 //!
-//! State, version 1: `lowFrequency` (0–4: 200, 300, 500, 700, 1000 cps; 1), `lowPeak` (0–10; 0), `midFrequency`
+//! State, version 2: `lowFrequency` (0–4: 200, 300, 500, 700, 1000 cps; 1), `lowPeak` (0–10; 0), `midFrequency`
 //! (0–10: 200 cps to 7 kcs; 4), `midDip` (0–10; 0), `highFrequency` (0–4: 1.5, 2, 3, 4, 5 kcs; 2), `highPeak` (0–10;
-//! 0), `in` (switch, on), `economy` (switch, off); fields `unit` (the instance's unit, drawn when it is inserted) and
-//! `reference` (the reference unit instead; off).
+//! 0), `in` (switch, on); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the
+//! reference unit instead; off). Version 1 had `economy` (the circuit linearized): the unit now plays its equations
+//! only (the circuit is lm-dsp's reference), and it goes.
 //!
 //! A mono channel is one MEQ-5; a stereo one a matched pair (the same controls); more channels, pairs and a last unit.
 
@@ -19,7 +20,7 @@ use lm_state::{FieldSpec, MAX_SAFE_INT, NodeSchema, ParamSpec, Scale, Value};
 pub const ID: &str = "pultec-meq5";
 
 /// The parameters: key, min, max, default, scale
-const PARAMS: [(&str, f64, f64, f64, Scale); 8] = [
+const PARAMS: [(&str, f64, f64, f64, Scale); 7] = [
     ("lowFrequency", 0.0, 4.0, 1.0, Scale::Stepped),
     ("lowPeak", 0.0, 10.0, 0.0, Scale::Linear),
     ("midFrequency", 0.0, 10.0, 4.0, Scale::Stepped),
@@ -27,7 +28,6 @@ const PARAMS: [(&str, f64, f64, f64, Scale); 8] = [
     ("highFrequency", 0.0, 4.0, 2.0, Scale::Stepped),
     ("highPeak", 0.0, 10.0, 0.0, Scale::Linear),
     ("in", 0.0, 1.0, 1.0, Scale::Stepped),
-    ("economy", 0.0, 1.0, 0.0, Scale::Stepped),
 ];
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
@@ -47,14 +47,25 @@ fn no_ports(_: &Value) -> Ports {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:pultec-meq5", 1);
+    let mut s = NodeSchema::new("plugin:pultec-meq5", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale) in PARAMS {
         s = s.param(ParamSpec::new(key, min, max, def).scale(scale));
     }
     vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false))]
 }
 
-fn settings(k: &[f32; 8]) -> Meq5Settings {
+/// Version 1 had the economy switch: it goes
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(match state.get("params") {
+        Some(params) => {
+            let params = params.clone().without("economy");
+            state.with("params", params)
+        }
+        None => state,
+    })
+}
+
+fn settings(k: &[f32; 7]) -> Meq5Settings {
     let index = |v: f32| v.round().max(0.0) as usize;
     Meq5Settings {
         low_frequency: index(k[0]),
@@ -64,14 +75,13 @@ fn settings(k: &[f32; 8]) -> Meq5Settings {
         high_frequency: index(k[4]),
         high_peak: f64::from(k[5]),
         in_circuit: k[6] >= 0.5,
-        economy: k[7] >= 0.5,
     }
 }
 
 struct Meq5Processor {
     units: Vec<Meq5>,
     channels: usize,
-    knobs: [f32; 8],
+    knobs: [f32; 7],
     unit: Option<u64>,
 }
 
@@ -165,7 +175,7 @@ impl Processor for Meq5Processor {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let mut knobs = [0.0f32; 8];
+    let mut knobs = [0.0f32; 7];
     for (k, (key, ..)) in knobs.iter_mut().zip(PARAMS) {
         *k = view.param_f32(key)?;
     }

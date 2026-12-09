@@ -112,6 +112,11 @@ próximo.
   - [x] Contra o manual (`lm-dsp/tests/dbx160x.rs`): limiar de -40 a +20 dBu; razões 1:1, 2:1, 4:1, infinito e -1:1
         com 0,25 dB; OverEasy contra o joelho duro; OUTPUT GAIN até +20 dB; +25 dBu de saída; o par ligado. Custo
         4,4 % de um núcleo (o econômico, a curva estática tirada do próprio circuito, 0,2 %)
+  - [x] Por equações (09/12, como os Pultecs): as curvas do controle (OverEasy, joelho duro) medidas do circuito
+        de referência numa tabela (`dbx160x_fit.rs`, gerada por `tests/dbx160x_fit.rs`); o circuito rodado amostra a
+        amostra fica a 0,001 dB da sua curva estática (não tem dinâmica própria no passo do detector). Sem circuito
+        em tempo real e sem modo econômico (estado versão 2); 0,3 % de um núcleo. O 166XL e o 266XL leem a mesma
+        tabela, sem resolver o circuito na primeira construção
   - [x] Plugin `dbx160x` (o mostrador de RATIO nas suas marcas, 1:1 a 10:1, ∞:1 e -1:1; um canal estéreo são duas
         unidades ligadas pelo SLAVE; cada instância é uma unidade com as suas tolerâncias, ou a de referência), painel 1U
         fiel à foto (Commons, CC0): os botões pretos, os knobs de tampa vermelha, azul e verde, os LEDs de limiar, as
@@ -137,14 +142,17 @@ próximo.
       menos de 100 µs; o medidor mostra o maior entre compressor e gate). Plugin `dbx266xl`, painel 1U cinza do
       desenho do manual
 - [x] Pultec EQP-1A, por equações (09/12, a decisão do usuário: "o circuito para referência, por padrão emulado
-      via equações depois de ter o resultado já medido"; "não precisamos dele em tempo real"): o que toca é a função
-      de transferência exata da rede passiva a partir dos valores das peças (`analog/network.rs`: equações nodais em
-      s, determinantes num círculo e DFT inversa, raízes por Laguerre, biquads pré-distorcidos um a um), mais o ganho
-      do amplificador, o resto da resposta do circuito (uma seção, na banda de áudio) e o clip suave, medidos do
-      circuito (`pultec_eqp1a_fit.rs`, gerado por `tests/pultec_eqp1a_fit.rs`). Contra o circuito: 0,5 dB até 8 kHz,
-      0,75 dB até 16 kHz (a capacitância de entrada das grades é estimada), com as seções juntas. 0,7 % de um núcleo
-      (o circuito: 27 %). O circuito segue como referência (`EqP1aCircuit`, A/B no ngspice); o plugin perdeu o modo
-      econômico (estado versão 2).
+      via equações depois de ter o resultado já medido"; "não precisamos dele em tempo real"): o que toca são as
+      equações da própria rede passiva, a partir dos valores das peças (`analog/network.rs`: equações nodais, cada
+      L e C o seu companheiro trapezoidal, resolvidas a cada mudança de controle num sistema de estados do tamanho
+      das peças reativas; a 4x a taxa), mais o ganho do amplificador, o resto da resposta do circuito (uma seção, na
+      banda de áudio) e o clip suave, medidos do circuito (`pultec_eqp1a_fit.rs`, gerado por
+      `tests/pultec_eqp1a_fit.rs`). Contra o circuito: 0,3 dB de 30 Hz a 16 kHz, as seções juntas; o filtro contra a
+      resposta analógica da rede, em 80 ajustes sorteados, 0,25 dB. 1,6 % de um núcleo (o circuito: 26 %). O
+      circuito segue como referência (`EqP1aCircuit`, A/B no ngspice); o plugin perdeu o modo econômico (estado
+      versão 2). (Tentados antes e abandonados: tabelas de biquads ajustados, que erram entre os pontos onde as
+      seções interagem; e a função de transferência por raízes de polinômios, mal condicionada com polos de 1 Hz a
+      1 MHz.)
 - [x] Pultec EQP-1A, o circuito (09/12): o circuito do esquema reverso "Tubetec PE-1a" (gyraf.dk, a parte do filtro corrigida
       pelo original): a rede passiva Western Electric, o interestágio 1:2, o push-pull 12AX7/12AU7, o transformador de
       saída e o enrolamento de realimentação. Deduzidos: as indutâncias e relações dos transformadores, a realimentação
@@ -160,6 +168,10 @@ próximo.
       de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para
       as frequências marcadas), as resistências dos indutores. A/B contra o ngspice -118 dB; picos de graves 11 dB,
       dip 11 a 12 dB, picos de agudos 8 dB (o manual: cerca de 10). Plugin `pultec-meq5`, painel 3U no estilo da EQP-1
+  - Por equações (09/12, como a EQP-1A): a rede das três seções a partir das peças, normalizada no plano. O
+    amplificador não entra: o da MEQ-5 é um classe A simples (12AX7, 6AQ5) sem esquema achado, e o do circuito de
+    referência é o da EQP-1A (a proposta da gyraf): só a forma das seções é comparada, 0,15 dB. Estado versão 2,
+    sem modo econômico
 - [x] Pultec EQH-2 (09/12), por equações: sem esquema publicado. Pelas especificações da Pulse Techniques (1956):
       os graves idênticos aos da EQP-1A, pico de agudos em 3/5/8/10/12 kc de banda fixa até 18 dB, prateleira de
       corte fixa em 10 kc até 16 dB, o amplificador classe A single-ended da MEQ-5 (12AX7, 6AQ5: no máximo 0,15 % a
@@ -173,8 +185,8 @@ próximo.
       agudos), as posições OFF, 50…2000 cps e 15…1,5 kc, OFF. Peças de cada posição do protótipo de 3ª ordem
       (L = R/2ω dá exatamente os 800 e 20 mH citados), resistências dos indutores deduzidas; fonte e carga de 600 Ω,
       os 6 dB do divisor são a perda de inserção do aparelho passivo. Algumas fontes dizem 12 dB/oitava; as seções
-      em T e as indutâncias citadas são de 3ª ordem, 18. Uma posição nova zera os biquads (as chaves rotativas
-      cortam a rede: o estado antigo não serve às seções novas). Plugin `pultec-hlf3c`, painel 2U
+      em T e as indutâncias citadas são de 3ª ordem, 18. Uma posição nova zera os estados (as chaves rotativas
+      cortam a rede: o estado antigo não serve à rede nova); desde 09/12 sobre `NetworkFilter` (as equações nodais). Plugin `pultec-hlf3c`, painel 2U
 - [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
       Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
       controles do manual diz 40 Hz e 18 dB/oitava); 31 picos de Q constante (1/3 de oitava entre os pontos 3 dB

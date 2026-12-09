@@ -1,10 +1,11 @@
 //! dbx 160X compressor/limiter (`lm_dsp::analog::dbx160x`): THRESHOLD, COMPRESSION RATIO, OUTPUT GAIN, the OVER EASY,
-//! BYPASS, SLAVE and DISPLAY buttons; the economy mode.
+//! BYPASS, SLAVE and DISPLAY buttons.
 //!
-//! State, version 1: `threshold` (-40–+20 dBu; -10), `ratio` (0–8, the dial's marks: 1:1, 1.5:1, 2:1, 3:1, 4:1, 6:1,
+//! State, version 2: `threshold` (-40–+20 dBu; -10), `ratio` (0–8, the dial's marks: 1:1, 1.5:1, 2:1, 3:1, 4:1, 6:1,
 //! 10:1, infinity:1, -1:1; 2), `output` (-20–+20 dB; 0), `overEasy` (switch, on), `bypass` (switch, off), `slave` (a
-//! stereo channel's two units strapped; on), `display` (0 INPUT, 1 OUTPUT; 1), `economy` (switch, off); fields `unit`
-//! (the instance's unit, drawn when it is inserted) and `reference` (the reference unit instead; off).
+//! stereo channel's two units strapped; on), `display` (0 INPUT, 1 OUTPUT; 1); fields `unit` (the instance's unit,
+//! drawn when it is inserted) and `reference` (the reference unit instead; off). Version 1 had `economy` (the control
+//! circuit's static curve): the unit now plays its equations only (the circuit is lm-dsp's reference), and it goes.
 //!
 //! A mono channel is one 160X; a stereo one two (strapped by `slave`); more channels, pairs and a last unit.
 //!
@@ -36,7 +37,7 @@ pub const RATIO_MARKS: [(&str, f64); 9] = [
 ];
 
 /// The parameters: key, min, max, default, scale, unit
-const PARAMS: [(&str, f64, f64, f64, Scale, &str); 8] = [
+const PARAMS: [(&str, f64, f64, f64, Scale, &str); 7] = [
     ("threshold", -40.0, 20.0, -10.0, Scale::Linear, "dBu"),
     ("ratio", 0.0, 8.0, 2.0, Scale::Linear, ""),
     ("output", -20.0, 20.0, 0.0, Scale::Linear, "dB"),
@@ -44,7 +45,6 @@ const PARAMS: [(&str, f64, f64, f64, Scale, &str); 8] = [
     ("bypass", 0.0, 1.0, 0.0, Scale::Stepped, ""),
     ("slave", 0.0, 1.0, 1.0, Scale::Stepped, ""),
     ("display", 0.0, 1.0, 1.0, Scale::Stepped, ""),
-    ("economy", 0.0, 1.0, 0.0, Scale::Stepped, ""),
 ];
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
@@ -64,7 +64,7 @@ fn no_ports(_: &Value) -> Ports {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:dbx160x", 1);
+    let mut s = NodeSchema::new("plugin:dbx160x", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale, unit) in PARAMS {
         let mut p = ParamSpec::new(key, min, max, def).scale(scale);
         if !unit.is_empty() {
@@ -83,7 +83,18 @@ pub fn travel(position: f64) -> f64 {
     RATIO_MARKS[i].1 + f * (RATIO_MARKS[i + 1].1 - RATIO_MARKS[i].1)
 }
 
-fn settings(k: &[f32; 8]) -> Dbx160xSettings {
+/// Version 1 had the economy switch: it goes
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(match state.get("params") {
+        Some(params) => {
+            let params = params.clone().without("economy");
+            state.with("params", params)
+        }
+        None => state,
+    })
+}
+
+fn settings(k: &[f32; 7]) -> Dbx160xSettings {
     Dbx160xSettings {
         threshold_dbu: f64::from(k[0]),
         ratio: travel(f64::from(k[1])),
@@ -91,14 +102,13 @@ fn settings(k: &[f32; 8]) -> Dbx160xSettings {
         over_easy: k[3] >= 0.5,
         bypass: k[4] >= 0.5,
         link: k[5] >= 0.5,
-        economy: k[7] >= 0.5,
     }
 }
 
 struct Dbx160xProcessor {
     units: Vec<Dbx160x>,
     channels: usize,
-    knobs: [f32; 8],
+    knobs: [f32; 7],
     /// Whose units these are: the unit's seed (`None`: the reference units)
     unit: Option<u64>,
 }
@@ -212,7 +222,7 @@ impl Processor for Dbx160xProcessor {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let mut knobs = [0.0f32; 8];
+    let mut knobs = [0.0f32; 7];
     for (k, (key, ..)) in knobs.iter_mut().zip(PARAMS) {
         *k = view.param_f32(key)?;
     }
