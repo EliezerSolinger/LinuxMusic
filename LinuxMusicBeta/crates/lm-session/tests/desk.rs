@@ -184,11 +184,15 @@ fn an_inserts_wet_dry_mix() {
         let (l, _) = render(s, &dir, name);
         peak(&l) / peak(&l0)
     };
-    assert!((ratio(&s, "wet-absent.wav") - 2.0).abs() < 0.01, "no mix: all wet");
+    // (the amplifier is a unit with its own band and color now, a tube line amplifier: on this hot test tone its
+    // +6 dB come out as less, the tube holding the top)
+    let wet = ratio(&s, "wet-absent.wav");
+    assert!(wet > 1.3 && wet < 2.2, "no mix: all wet: {wet}");
     set(&mut s, p, "wet", Value::real(0.0).expect("r"));
     assert!((ratio(&s, "wet0.wav") - 1.0).abs() < 0.01, "all dry");
     set(&mut s, p, "wet", Value::real(0.5).expect("r"));
-    assert!((ratio(&s, "wet05.wav") - 1.5).abs() < 0.01, "half: 0.5·2 + 0.5·1");
+    let half = ratio(&s, "wet05.wav");
+    assert!((half - (wet + 1.0) / 2.0).abs() < 0.15, "half: between the two: {half}");
 }
 
 mod latency {
