@@ -102,7 +102,8 @@ próximo.
       e a dispersão oscilam muito acima da banda); T104 com as relações do artigo e 20 H por meia primária.
     - O custo: 18 % de um núcleo por canal sem limitar, até ~80 % limitando forte (o sidechain em classe B e as 6973
       saturando: Newton de 4 passos e continuação em 5 % das amostras); o econômico pela metade. A otimizar.
-- [ ] dbx 160A/160X
+- [ ] dbx 160X (09/12: o 160X, que tem esquema publicado, no lugar do 160A; os chips dbx, o VCA 2150 e o RMS 2252,
+      pelas equações das folhas de dados; o resto, op-amps e a rede de diodos do OverEasy, como circuito)
 - [ ] dbx 166XL/166xs
 - [ ] dbx 266XL/266xs
 - [ ] Os compressores da faixa de canal da mesa sobre os motores novos
@@ -115,3 +116,5 @@ próximo.
 - [ ] EMT 140
 - [ ] Reverb de mola
 - [ ] Electro-Harmonix Memory Man
+- [ ] Behringer Ultravoice (VX2000) — pedido de 09/12
+- [ ] Behringer Autocom (MDX1400 Autocom Pro) — pedido de 09/12
