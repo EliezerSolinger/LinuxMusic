@@ -3,6 +3,7 @@
 use crate::spec::PanelSpec;
 
 pub mod ampandir;
+pub mod amplifikation;
 pub mod bitinvader;
 pub mod compressor;
 pub mod crossovereq;
@@ -60,6 +61,7 @@ type SpecFn = fn() -> &'static PanelSpec;
 pub static ALL: &[(&str, SpecFn)] = &[
     (tripleoscillator::ID, || &tripleoscillator::PANEL),
     (ampandir::ID, || &ampandir::PANEL),
+    (amplifikation::ID, || &amplifikation::PANEL),
     (mallets::ID, || &mallets::PANEL),
     (bitinvader::ID, || &bitinvader::PANEL),
     (kicker::ID, || &kicker::PANEL),
@@ -124,6 +126,7 @@ pub fn spec(plugin: &str) -> Option<&'static PanelSpec> {
 /// Every panel's images (the asset test decodes them all)
 pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     tripleoscillator::ASSETS,
+    amplifikation::ASSETS,
     bitinvader::ASSETS,
     kicker::ASSETS,
     effects::ASSETS,

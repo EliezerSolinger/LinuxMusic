@@ -150,6 +150,7 @@ pub fn internal_descriptors() -> Vec<&'static lm_plugin::Descriptor> {
         &lm_plugins_testsine::DESCRIPTOR,
         &lm_plugins_tripleoscillator::DESCRIPTOR,
         &lm_plugins_ampandir::DESCRIPTOR,
+        &lm_plugins_amplifikation::DESCRIPTOR,
         &lm_plugins_sid::DESCRIPTOR,
         &lm_plugins_freeboy::DESCRIPTOR,
         &lm_plugins_opulenz::DESCRIPTOR,

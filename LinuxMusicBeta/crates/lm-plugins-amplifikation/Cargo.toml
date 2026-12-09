@@ -1,0 +1,23 @@
+[package]
+name = "lm-plugins-amplifikation"
+description = "LinuxMusic: Amplifikation Lite, a guitar amp measured from Kuassa's (clean, rhythm and lead) with its cabinet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+lm-base.workspace = true
+lm-state.workspace = true
+lm-render.workspace = true
+lm-plugin.workspace = true
+lm-plugins-ampandir.workspace = true
+lm-sys-samplerate.workspace = true
+
+[dev-dependencies]
+lm-plugin = { workspace = true, features = ["testing"] }
+serde_json.workspace = true

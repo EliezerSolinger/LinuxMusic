@@ -987,6 +987,30 @@ fn ampandir(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn amplifikation(cx: &mut TestAppContext) {
+    let mut o = open(cx, &[(&lm_plugins_amplifikation::DESCRIPTOR, true)], "amplifikation");
+    exercise(&mut o);
+}
+
+/// The levers pick their keys by thirds, and the IR button shows only on EXT
+#[gpui::test]
+fn the_amplifikation_levers_pick_named_keys(cx: &mut TestAppContext) {
+    let mut o = open(cx, &[(&lm_plugins_amplifikation::DESCRIPTOR, true)], "amplifikation");
+    assert!(o.cx.debug_bounds("ir").is_none(), "the IR button hides while the cabinet is INT");
+    for (id, field, key) in [
+        ("channel-lead", "channel", "lead"),
+        ("channel-rhythm", "channel", "rhythm"),
+        ("cabinet-ext", "cabinet", "ext"),
+    ] {
+        o.click(id, MouseButton::Left);
+        assert_eq!(o.field(field).as_text(), Some(key), "{id}");
+    }
+    assert!(o.cx.debug_bounds("ir").is_some(), "the IR button shows on EXT");
+    o.click("cabinet-off", MouseButton::Left);
+    assert!(o.cx.debug_bounds("ir").is_none(), "and hides again");
+}
+
+#[gpui::test]
 fn slicert(cx: &mut TestAppContext) {
     let mut o = open(cx, &[(&lm_plugins_instruments::slicert::DESCRIPTOR, true)], "slicert");
     exercise(&mut o);

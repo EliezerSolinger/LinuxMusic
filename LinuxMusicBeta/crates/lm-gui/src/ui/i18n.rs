@@ -70,6 +70,7 @@ pub fn tr_str(key: &str) -> &'static str {
 /// keys the descriptors carry (rule 7) are not texts, and the tables translate the English names
 const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("ampandir", "Amp + IR"),
+    ("amplifikation", "Amplifikation Lite"),
     ("amplifier", "Amplifier"),
     ("arpeggiator", "Arpeggiator"),
     ("bassbooster", "Bass Booster"),

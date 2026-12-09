@@ -192,7 +192,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
                 ("dynamics", "Dynamics")
             }
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
-            "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
+            "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
             "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
             | "tapeecho" | "springreverb" | "platereverb" => {
                 ("time", "Delay, reverb and modulation")
@@ -225,6 +225,7 @@ pub fn third_party_category(id: &str) -> (&'static str, &'static str) {
 pub fn plugin_description(id: &str) -> Option<&'static str> {
     const LINES: &[(&str, &str)] = &[
         ("ampandir", "Guitar amp models (NAM) and impulse responses"),
+        ("amplifikation", "Guitar amp: clean, rhythm and lead channels, after Kuassa's Amplifikation Lite"),
         ("amplifier", "Gain, pan and phase in one stage"),
         ("arpeggiator", "Plays the held chord note by note"),
         ("bassbooster", "Adds weight to the low end"),

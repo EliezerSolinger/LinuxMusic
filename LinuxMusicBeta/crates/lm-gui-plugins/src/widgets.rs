@@ -58,6 +58,40 @@ pub enum KnobStyle {
     Analog(crate::analogwidgets::AnalogKnob),
     /// The rack faces' knobs (`rackkit`)
     Rack(crate::rackkit::RackKnob),
+    /// A knob drawn from a plugin's own film strip (the frames stacked vertically)
+    Strip(StripKnob),
+}
+
+/// A film-strip knob: the plugin's own picture of it at each position
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum StripKnob {
+    /// Amplifikation Lite's silver knob: 101 frames of 36 by 36
+    Silver,
+}
+
+impl StripKnob {
+    fn asset(self) -> &'static Asset {
+        match self {
+            StripKnob::Silver => &crate::panels::amplifikation::SILVER_KNOB,
+        }
+    }
+
+    /// The frame's size
+    pub fn size(self) -> (f32, f32) {
+        match self {
+            StripKnob::Silver => (36.0, 36.0),
+        }
+    }
+
+    /// Draws the frame for `angle` (whole degrees, -135 at the minimum, +135 at the maximum): `lround(t * (frames - 1))`
+    pub fn draw(self, c: &mut Canvas, angle: i32) {
+        let img = assets::image(self.asset());
+        let (w, h) = (self.size().0 as u32, self.size().1 as u32);
+        let frames = (img.height() / h).max(1);
+        let t = ((angle as f32 + 135.0) / 270.0).clamp(0.0, 1.0);
+        let frame = (t * (frames - 1) as f32).round() as u32;
+        c.pixmap_part(img, (0, frame * h, w, h), 0.0, 0.0, false);
+    }
 }
 
 /// A `KnobType::Styled` knob: its size (set by the plugin) and the style sheet's properties
@@ -82,7 +116,7 @@ impl KnobStyle {
             KnobStyle::Bright26 => Some(&assets::lmms::KNOB02),
             KnobStyle::Small17 => Some(&assets::lmms::KNOB03),
             KnobStyle::Vintage32 => Some(&assets::lmms::KNOB05),
-            KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) | KnobStyle::Rack(_) => None,
+            KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) | KnobStyle::Rack(_) | KnobStyle::Strip(_) => None,
         }
     }
 
@@ -93,6 +127,7 @@ impl KnobStyle {
             KnobStyle::Gx(g) => g.size(),
             KnobStyle::Analog(a) => a.size(),
             KnobStyle::Rack(r) => r.size(),
+            KnobStyle::Strip(k) => k.size(),
             other => {
                 let img = other.pixmap().map(assets::image);
                 img.map_or((1.0, 1.0), |i| (i.width() as f32, i.height() as f32))
@@ -120,6 +155,10 @@ impl KnobStyle {
             KnobStyle::Rack(r) => {
                 8u8.hash(&mut h);
                 r.hash(&mut h);
+            }
+            KnobStyle::Strip(k) => {
+                9u8.hash(&mut h);
+                k.hash(&mut h);
             }
             KnobStyle::Styled(s) => {
                 5u8.hash(&mut h);
@@ -310,6 +349,7 @@ pub fn draw_knob(c: &mut Canvas, style: &KnobStyle, angle: i32, center_angle: i3
         KnobStyle::Gx(g) => crate::gxwidgets::draw_knob(c, *g, angle, enabled),
         KnobStyle::Analog(a) => crate::analogwidgets::draw_knob(c, *a, angle, enabled),
         KnobStyle::Rack(r) => crate::rackkit::draw_knob(c, *r, angle, enabled),
+        KnobStyle::Strip(k) => k.draw(c, angle),
         KnobStyle::Styled(s) => {
             // the styled knob draws only its line (the plugin's artwork has the knob's body)
             let (cx, cy) = s.center;
@@ -362,7 +402,7 @@ pub fn draw_knob(c: &mut Canvas, style: &KnobStyle, angle: i32, center_angle: i3
                     let l = knob_line(mid, angle, radius - 2.0, 2.0);
                     c.line(l.0, l.1, 2.0, Cap::Square, &pen);
                 }
-                KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) | KnobStyle::Rack(_) => {}
+                KnobStyle::Styled(_) | KnobStyle::Gx(_) | KnobStyle::Analog(_) | KnobStyle::Rack(_) | KnobStyle::Strip(_) => {}
             }
             // the value's arc, from the center value to the value, in the line's color
             c.arc(

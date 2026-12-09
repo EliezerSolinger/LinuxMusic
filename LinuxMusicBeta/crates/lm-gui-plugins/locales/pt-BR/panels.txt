@@ -1251,3 +1251,21 @@ Overload = OverLoad
 Power = Power
 Chorus-Vibrato switch = Chave Chorus-Vibrato
 Footswitch = Pedal
+
+# --- Amplifikation Lite
+Middle = Médio
+Middle: = Médio:
+Presence = Presença
+Presence: = Presença:
+Channel = Canal
+Cabinet = Gabinete
+Impulse response = Resposta ao impulso
+About = Sobre
+Back = Voltar
+Channel: clean, rhythm, lead = Canal: limpo, ritmo, solo
+Cabinet: INT (built-in), OFF, EXT (a loaded impulse response) = Gabinete: INT (embutido), OFF, EXT (uma resposta ao impulso carregada)
+Load the EXT cabinet's impulse response = Carregar a resposta ao impulso do gabinete EXT
+Modeled in LinuxMusic from measurements = Modelado no LinuxMusic a partir de medições
+of Kuassa's Amplifikation Lite. = do Amplifikation Lite da Kuassa.
+Artwork by Kuassa, used with permission. = Arte da Kuassa, usada com permissão.
+Click to go back. = Clique para voltar.

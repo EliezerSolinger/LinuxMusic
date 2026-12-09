@@ -18,9 +18,12 @@ use crate::spec::PanelSpec;
 /// The default parameters of a plugin: `(key, default, min, max)`, as its schema gives them
 pub type Defaults = Vec<(&'static str, f64, f64, f64)>;
 
-/// The panel the plugin's faceplate is drawn from: its rack face, else its own panel when that is a rack unit
+/// The panel the plugin's faceplate is drawn from: its rack face, else its own panel when that is a rack unit, else
+/// its own panel when it has an artwork (a panel of its own look: the picture is its background)
 fn spec_of(plugin: &str) -> Option<&'static PanelSpec> {
-    crate::rack_face(plugin).or_else(|| crate::panels::spec(plugin).filter(|s| crate::rack_format_of(s.size).is_some()))
+    crate::rack_face(plugin).or_else(|| {
+        crate::panels::spec(plugin).filter(|s| crate::rack_format_of(s.size).is_some() || s.background.is_some())
+    })
 }
 
 /// Whether the plugin has a faceplate to draw
@@ -57,8 +60,11 @@ fn draw(spec: &PanelSpec, defaults: &Defaults, scale: f32, svg: &SvgRenderer) ->
             out.pixmap(crate::assets::image(bg), 0.0, 0.0, false);
         }
     }
-    let params = |key: &str| defaults.iter().find(|p| p.0 == key).map_or((0.0, 0.0, 1.0), |p| (p.1, p.2, p.3));
-    crate::rackkit::paint_controls(&mut out, spec, &params, &[]);
+    // (only a rack unit has controls the painter draws as the rack does; a panel of its own look is its artwork)
+    if crate::rack_face(spec.plugin).is_some() || crate::rack_format_of(spec.size).is_some() {
+        let params = |key: &str| defaults.iter().find(|p| p.0 == key).map_or((0.0, 0.0, 1.0), |p| (p.1, p.2, p.3));
+        crate::rackkit::paint_controls(&mut out, spec, &params, &[]);
+    }
     Some(out.into_image())
 }
 

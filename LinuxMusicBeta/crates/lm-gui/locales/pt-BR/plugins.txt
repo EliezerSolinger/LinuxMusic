@@ -632,6 +632,7 @@ Key {0} is not a degree = A tecla {0} não é um grau
 
 # One line about each plugin (the tooltip of the browser)
 Guitar amp models (NAM) and impulse responses = Modelos de amplificador de guitarra (NAM) e respostas ao impulso
+Guitar amp: clean, rhythm and lead channels, after Kuassa's Amplifikation Lite = Amplificador de guitarra: canais limpo, ritmo e solo, a partir do Amplifikation Lite da Kuassa
 Gain, pan and phase in one stage = Ganho, pan e fase num estágio só
 Plays the held chord note by note = Toca o acorde segurado nota por nota
 Adds weight to the low end = Dá peso às frequências graves

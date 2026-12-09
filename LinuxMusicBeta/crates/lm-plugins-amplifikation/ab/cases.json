@@ -1,0 +1,23 @@
+{
+ "length": 16384,
+ "ir_length": 700,
+ "cases": [
+  {"name": "clean-default", "rate": 48000, "block": 4096, "channel": 0, "cabinet": "int", "knobs": {}},
+  {"name": "clean-hot", "rate": 48000, "block": 4096, "channel": 0, "cabinet": "int", "knobs": {"input": 1.0, "gain": 0.8, "bass": 0.3, "treble": 0.7, "presence": 0.8, "volume": 0.6}},
+  {"name": "rhythm-default", "rate": 48000, "block": 4096, "channel": 1, "cabinet": "int", "knobs": {}},
+  {"name": "rhythm-off", "rate": 48000, "block": 4096, "channel": 1, "cabinet": "off", "knobs": {"input": 0.5, "gain": 0.9, "middle": 0.7, "volume": 0.4}},
+  {"name": "lead-default", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "int", "knobs": {}},
+  {"name": "lead-scoop", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "off", "knobs": {"input": 0.6, "gain": 0.95, "bass": 0.9, "middle": 0.1, "treble": 0.8, "presence": 0.2}},
+  {"name": "lead-ext", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "ext", "knobs": {"input": 0.3}},
+  {"name": "rhythm-contract-saw", "rate": 48000, "block": 4096, "channel": 1, "cabinet": "int", "signal": "contract", "knobs": {}},
+  {"name": "lead-contract-saw", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "int", "signal": "contract", "knobs": {}},
+  {"name": "rhythm-max", "rate": 48000, "block": 4096, "channel": 1, "cabinet": "int", "signal": "contract", "knobs": {"input": 1.0, "gain": 1.0, "bass": 1.0, "middle": 1.0, "treble": 1.0, "presence": 1.0, "volume": 1.0}},
+  {"name": "lead-max", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "int", "signal": "contract", "knobs": {"input": 1.0, "gain": 1.0, "bass": 1.0, "middle": 1.0, "treble": 1.0, "presence": 1.0, "volume": 1.0}},
+  {"name": "clean-max", "rate": 48000, "block": 4096, "channel": 0, "cabinet": "int", "signal": "contract", "knobs": {"input": 1.0, "gain": 1.0, "bass": 1.0, "middle": 1.0, "treble": 1.0, "presence": 1.0, "volume": 1.0}},
+  {"name": "clean-chirp", "rate": 48000, "block": 4096, "channel": 0, "cabinet": "off", "signal": "chirp", "knobs": {"input": 1.0, "gain": 1.0}},
+  {"name": "rhythm-chirp", "rate": 48000, "block": 4096, "channel": 1, "cabinet": "off", "signal": "chirp", "knobs": {"input": 0.2, "gain": 1.0}},
+  {"name": "lead-chirp", "rate": 48000, "block": 4096, "channel": 2, "cabinet": "int", "signal": "chirp", "knobs": {"input": 0.2, "gain": 1.0}},
+  {"name": "rhythm-44100", "rate": 44100, "block": 32, "channel": 1, "cabinet": "int", "knobs": {"input": 0.4}},
+  {"name": "lead-96000", "rate": 96000, "block": 32, "channel": 2, "cabinet": "int", "knobs": {"input": 0.3, "gain": 0.7}}
+ ]
+}

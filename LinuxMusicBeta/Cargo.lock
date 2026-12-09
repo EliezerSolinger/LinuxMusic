@@ -3612,6 +3612,7 @@ dependencies = [
  "image",
  "lm-plugin",
  "lm-plugins-ampandir",
+ "lm-plugins-amplifikation",
  "lm-plugins-analog",
  "lm-plugins-effects",
  "lm-plugins-freeboy",
@@ -3741,6 +3742,19 @@ dependencies = [
  "lm-sys-nam",
  "lm-sys-samplerate",
  "lm-sys-sndfile",
+ "serde_json",
+]
+
+[[package]]
+name = "lm-plugins-amplifikation"
+version = "0.1.0"
+dependencies = [
+ "lm-base",
+ "lm-plugin",
+ "lm-plugins-ampandir",
+ "lm-render",
+ "lm-state",
+ "lm-sys-samplerate",
  "serde_json",
 ]
 
@@ -3989,6 +4003,7 @@ dependencies = [
  "lm-plugin",
  "lm-plugin-proxy",
  "lm-plugins-ampandir",
+ "lm-plugins-amplifikation",
  "lm-plugins-analog",
  "lm-plugins-effects",
  "lm-plugins-freeboy",
