@@ -206,6 +206,7 @@ mod rack_tests {
             let unit = match id {
                 "la2a" => Some((3, RackWidth::Full)),
                 "urei1176" => Some((2, RackWidth::Full)),
+                "fairchild670" => Some((8, RackWidth::Full)),
                 // every Guitarix unit is one, of whatever size its legacy window asks
                 _ if id.starts_with("gx-") => {
                     assert!(rack_format(id).is_some(), "{id}");

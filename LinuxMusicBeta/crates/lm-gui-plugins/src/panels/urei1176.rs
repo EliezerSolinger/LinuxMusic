@@ -205,9 +205,9 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             knob("input", INPUT.0 - lw / 2.0, INPUT.1 - lh / 2.0, large.clone(), 1.0, "Input", "Input:", "")
                 .in_view_n(0),
             knob("output", OUTPUT.0 - lw / 2.0, OUTPUT.1 - lh / 2.0, large, 1.0, "Output", "Output:", "").in_view_n(0),
-            knob("attack", ATTACK.0 - sw / 2.0, ATTACK.1 - sh / 2.0, small.clone(), 1.0, "Attack", "Attack:", "")
+            knob("attack", ATTACK.0 - sw / 2.0, ATTACK.1 - sh / 2.0, small.clone(), 0.05, "Attack", "Attack:", "")
                 .in_view_n(0),
-            knob("release", RELEASE.0 - sw / 2.0, RELEASE.1 - sh / 2.0, small, 1.0, "Release", "Release:", "")
+            knob("release", RELEASE.0 - sw / 2.0, RELEASE.1 - sh / 2.0, small, 0.05, "Release", "Release:", "")
                 .in_view_n(0),
             surface(
                 strip("ratio", draw_ratio, ratio_press, ratio_handles, &["ratio"]),

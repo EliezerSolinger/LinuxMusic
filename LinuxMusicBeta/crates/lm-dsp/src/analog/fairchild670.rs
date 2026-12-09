@@ -50,6 +50,11 @@ const KEPT_AUDIO: [&str; 2] = ["XA", "XB"];
 const KEPT_SIDECHAIN: [&str; 8] = ["XV105a", "XV105b", "XV107", "XV108", "D1", "D2", "D3", "D4"];
 /// The meter's envelopes' fall (s): a VU's needle after them
 const METER_FALL: f64 = 0.3;
+/// The plates' supply, and the BAL reading's averaging (per subsample)
+const PLATE_SUPPLY: f64 = 240.0;
+const PLATE_AVERAGE: f64 = 1e-4;
+/// Ohms from the supply to a plate (R107 and half the primary's winding): its drop is the half's current
+const PLATE_FEED: f64 = 32.5;
 
 /// The mode switch
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,6 +149,8 @@ struct Channel {
     down: Downsampler<1>,
     /// The meter's envelopes of the input and the output (peak, falling)
     envelope: [f64; 2],
+    /// The two halves' plates, averaged (the BAL positions' reading)
+    plates: [f64; 2],
 }
 
 impl Channel {
@@ -180,6 +187,7 @@ impl Channel {
             up: Upsampler::new(rate32),
             down: Downsampler::new(rate32),
             envelope: [0.0; 2],
+            plates: [PLATE_SUPPLY; 2],
         }
     }
 
@@ -211,6 +219,7 @@ impl Channel {
         self.control = ZERO_BIAS;
         self.output = 0.0;
         self.envelope = [0.0; 2];
+        self.plates = [PLATE_SUPPLY; 2];
     }
 
     /// The meter's envelopes follow a sample's input and output (volts)
@@ -226,6 +235,9 @@ impl Channel {
     fn step(&mut self, x: f64, audio_out: &mut [f64; 3]) -> f64 {
         self.audio.step(&[x, self.control], audio_out);
         self.output = audio_out[0];
+        for (avg, v) in self.plates.iter_mut().zip([audio_out[1], audio_out[2]]) {
+            *avg += PLATE_AVERAGE * (v - *avg);
+        }
         self.output
     }
 
@@ -385,6 +397,14 @@ impl Fairchild670 {
         }
         let input = crate::math::exp(-self.settings.input_db[c] / 20.0 * core::f64::consts::LN_10);
         (20.0 * crate::math::log10(self.rest_gain * input * x / y.max(1e-12))).max(0.0)
+    }
+
+    /// The two halves' plate currents (mA) of channel @p c, averaged: the METERING switch's BAL positions (the
+    /// BALANCE adjustment makes them equal)
+    pub fn plate_currents(&self, c: usize) -> [f64; 2] {
+        let e = self.playing();
+        let p = e.channels[c.min(e.channels.len() - 1)].plates;
+        p.map(|v| (PLATE_SUPPLY - v) / PLATE_FEED * 1e3)
     }
 
     /// Newton's iterations of channel @p c's last (sub)sample (audio, sidechain), for benchmarks

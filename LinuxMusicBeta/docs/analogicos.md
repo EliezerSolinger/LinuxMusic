@@ -73,7 +73,7 @@ próximo.
     - A troca de razão dá um tranco na linha de controle, como na Rev D (a Rev E pôs 10 M nas chaves contra isso).
     - O par estéreo custa 46 % de um núcleo (o sidechain junto cresce ao quadrado); a otimizar.
 - [ ] Empirical Labs Distressor (EL8-X)
-- [ ] Fairchild 670
+- [x] Fairchild 670
   - [x] Motor: triodo de corte remoto (a 6386 como três seções de Koren em paralelo, ajustadas às curvas da GE: 6,8 %
         rms; a curvatura conferida pelo cascode da folha, 3ª harmônica 0,36 % contra 0,5 %), `M=` (válvulas em
         paralelo), a 6973 ajustada aos dados da RCA; transformadores ideais por giradores (acoplamento perto de 1 fica
@@ -87,7 +87,10 @@ próximo.
         "INPUT VS. OUTPUT CURVES"; release 0,11 / 0,31 / 0,88 / 1,74 s de τ nas posições 1 a 4 (o manual: 0,3 / 0,8 /
         2 / 5 s de recuperação, uns 3 τ), as automáticas mais longas com tom sustentado; LAT-VERT; sobrecarga estável;
         modo econômico (6386, 12AX7, 6973 e a ponte não lineares)
-  - [ ] Plugin `fairchild670`, painel fiel (8U), traduções
+  - [x] Plugin `fairchild670` (Dynamics; padrão: ganho unitário, a curva 3 de fábrica, constante 3), painel 8U fiel
+        (das fotos CC BY 2.0 do Wikimedia: os dois medidores com METERING BAL/ZERO/BAL, INPUT GAIN em 20 degraus,
+        THRESHOLD, TIME CONSTANT, a chave AGC; no fundo o DC THRESHOLD de cada canal, o modo econômico e a unidade de
+        referência), traduções
   - Diferenças conhecidas e o que foi deduzido:
     - Distorção: 3,3 % a +18 dBm sem limitar (o manual: < 1 %); o ponto de operação é o do artigo (ZERO -7,2 V,
       equilíbrio -3,1 V, 705 Ω), que o manual não dá.

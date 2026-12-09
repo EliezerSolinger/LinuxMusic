@@ -19,6 +19,12 @@ pub enum AnalogKnob {
     Urei1176Large,
     /// Its ATTACK and RELEASE: the same, small
     Urei1176Small,
+    /// The Fairchild 670's INPUT GAIN and THRESHOLD: a big black knurled knob, a white dot near its edge
+    FairchildLarge,
+    /// Its TIME CONSTANT: a black pointer knob ("chicken head"), turning with its steps
+    FairchildPointer,
+    /// Its AGC switch: the same, two positions (LEFT-RIGHT at the left, LAT-VERT at the right)
+    FairchildMode,
 }
 
 impl AnalogKnob {
@@ -30,6 +36,8 @@ impl AnalogKnob {
             AnalogKnob::Trim => (24.0, 24.0),
             AnalogKnob::Urei1176Large => (52.0, 52.0),
             AnalogKnob::Urei1176Small => (28.0, 28.0),
+            AnalogKnob::FairchildLarge => (70.0, 70.0),
+            AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
         }
     }
 }
@@ -164,6 +172,91 @@ fn aluminium(c: &mut Canvas, center: (f32, f32), skirt: f32, cap: f32, angle: f3
     );
 }
 
+/// A big black knurled knob (the Fairchild's): its skirt's knurls and a white dot near its edge at `angle`
+fn knurled(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius, 0.9);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    c.fill_circle(
+        cx,
+        cy,
+        radius,
+        &Paint::Radial {
+            cx: cx - radius * 0.35,
+            cy: cy - radius * 0.45,
+            radius: radius * 1.6,
+            stops: vec![(0.0, shade(64)), (0.45, shade(20)), (1.0, shade(5))],
+        },
+    );
+    // The knurls round its rim, turning with it
+    for k in 0..60 {
+        let a = angle + k as f32 * 6.0;
+        let (p, q) = (polar(center, a, radius - 3.0), polar(center, a, radius - 0.4));
+        c.line(p, q, 0.8, Cap::Flat, &Paint::Solid(Rgba::alpha(0, 0, 0, 120)));
+    }
+    c.arc(
+        cx - radius + 0.6,
+        cy - radius + 0.6,
+        2.0 * radius - 1.2,
+        95.0,
+        80.0,
+        1.0,
+        Cap::Round,
+        Rgba::alpha(255, 255, 255, 45),
+    );
+    // The cap, a step inside, domed
+    let cap = radius * 0.72;
+    c.fill_circle(cx, cy, cap + 0.8, &Paint::Solid(shade(3)));
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.4,
+            cy: cy - cap * 0.5,
+            radius: cap * 1.7,
+            stops: vec![(0.0, shade(72)), (0.35, shade(26)), (1.0, shade(8))],
+        },
+    );
+    let dot = polar(center, angle, cap * 0.72);
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
+    c.fill_circle(dot.0, dot.1, 2.4, &Paint::Solid(color));
+}
+
+/// A black pointer knob: a round hub and a tapering bar, its tip at `angle`
+fn pointer(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, size * 0.42, 0.8);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    let tip = polar(center, angle, size * 0.95);
+    let tail = polar(center, angle + 180.0, size * 0.55);
+    let (l, r) = (polar(center, angle - 90.0, size * 0.22), polar(center, angle + 90.0, size * 0.22));
+    let (tl, tr) = (polar(tip, angle - 90.0, size * 0.09), polar(tip, angle + 90.0, size * 0.09));
+    let (al, ar) = (polar(tail, angle - 90.0, size * 0.2), polar(tail, angle + 90.0, size * 0.2));
+    c.fill_polygon(&[tl, tr, r, ar, al, l], &Paint::Solid(shade(14)));
+    c.fill_circle(
+        cx,
+        cy,
+        size * 0.42,
+        &Paint::Radial {
+            cx: cx - size * 0.15,
+            cy: cy - size * 0.2,
+            radius: size * 0.7,
+            stops: vec![(0.0, shade(70)), (0.5, shade(22)), (1.0, shade(6))],
+        },
+    );
+    // The bar's ridge, lit, and its white line to the tip
+    c.line(
+        polar(center, angle, size * 0.1),
+        polar(tip, angle + 180.0, 1.5),
+        1.4,
+        Cap::Round,
+        &Paint::Solid(Rgba::alpha(255, 255, 255, 40)),
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
+    c.line(polar(center, angle, size * 0.5), polar(tip, angle + 180.0, 2.0), 1.6, Cap::Round, &Paint::Solid(color));
+}
+
 /// A square pushbutton of a button strip (the 1176's RATIO and METER): `pushed` sits lower and darker
 pub fn draw_pushbutton(c: &mut Canvas, center: (f32, f32), size: f32, pushed: bool) {
     let (cx, cy) = center;
@@ -214,6 +307,13 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             bakelite(c, center, 18.0, 11.0, (position - 1.0) * 50.0, enabled)
         }
         AnalogKnob::Urei1176Large => aluminium(c, center, 24.0, 13.5, angle as f32, enabled),
+        AnalogKnob::FairchildLarge => knurled(c, center, 32.0, angle as f32, enabled),
+        AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
+        AnalogKnob::FairchildMode => {
+            // Two positions, 40 degrees either side of upright
+            let right = angle > 0;
+            pointer(c, center, 20.0, if right { 40.0 } else { -40.0 }, enabled);
+        }
         AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
         AnalogKnob::Trim => {
             let (cx, cy) = center;

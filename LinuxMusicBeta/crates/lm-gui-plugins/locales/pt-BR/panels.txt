@@ -1074,5 +1074,24 @@ Front panel = Painel frontal
 
 # UREI 1176LN (lm-plugins-analog)
 Stereo pair: 1176SA link = Par estéreo: ligação pelo 1176SA
+
+# Fairchild 670 (lm-plugins-analog)
+Left channel input gain = Ganho de entrada do canal esquerdo
+Right channel input gain = Ganho de entrada do canal direito
+Left-lat threshold = Limiar esquerdo/lateral
+Right-vert threshold = Limiar direito/vertical
+Left-lat time constant = Constante de tempo esquerda/lateral
+Right-vert time constant = Constante de tempo direita/vertical
+Time constant: = Constante de tempo:
+Left-lat metering = Medição esquerda/lateral
+Right-vert metering = Medição direita/vertical
+Metering: = Medição:
+Left-lat meter = Medidor esquerdo/lateral
+Right-vert meter = Medidor direito/vertical
+Left-lat DC threshold = Limiar DC esquerdo/lateral
+Right-vert DC threshold = Limiar DC direito/vertical
+DC threshold: = Limiar DC:
+AGC = AGC
+AGC: = AGC:
 Input: = Entrada:
 Output: = Saída:

@@ -84,6 +84,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("dualfilter", "Dual Filter"),
     ("dynamicsprocessor", "Dynamics Processor"),
     ("eq", "Equalizer"),
+    ("fairchild670", "Fairchild 670"),
     ("flanger", "Flanger"),
     ("freeboy", "FreeBoy"),
     ("frequencyshifter", "Frequency Shifter"),

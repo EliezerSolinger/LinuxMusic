@@ -807,6 +807,11 @@ fn urei1176(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn fairchild670(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }
