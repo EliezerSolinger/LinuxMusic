@@ -161,7 +161,7 @@ pub fn compile_map(
                     Some(range) if !slots.is_empty() => {
                         slots.iter().map(|s| MapTarget::Param { slot: *s, range: *range }).collect()
                     }
-                    // A parameter without a slot now (the rack in digital mode): the session writes the document
+                    // A parameter without a slot now: the session writes the document
                     _ => {
                         slots.clear();
                         vec![MapTarget::Session]

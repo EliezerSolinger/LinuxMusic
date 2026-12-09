@@ -1,4 +1,4 @@
-//! The desk's rack processor (I-3.9, M5; P-17, P-20, P-21): what the session builds for lm-compile's
+//! The desk's rack processor (I-3.9, M5; P-20, P-21): what the session builds for lm-compile's
 //! `Build::Rack`. One processor per segment of stages: the channel's rack runs `lm-dsp`'s `ChannelStrip` (the gain
 //! stage, the filters, the dynamics, the EQ) and the output transformer; the master's runs the drive, the stereo
 //! section with the bus compressor, or the transformer after the fader.
@@ -112,7 +112,7 @@ struct Choices {
     bus_ratio: BusRatio,
     bus_attack: usize,
     bus_release: usize,
-    // The channel-level controls (the legacy strip's input and output) and the desk's mode
+    // The channel-level controls (the legacy strip's input and output)
     mono: bool,
     phase_invert: bool,
     swap: bool,
@@ -121,7 +121,6 @@ struct Choices {
     image_in: bool,
     image_wide: bool,
     image_filter: bool,
-    digital: bool,
     /// The sound of the desk's VCAs (`mixer.vca`, I-23.12): after the VCA compressors too
     vca: bool,
     /// The desk's noise (`mixer.noise`): the cells' hiss, with or without signal
@@ -188,7 +187,6 @@ impl Choices {
             image_in: flag(rack, "channel", "imageIn", false),
             image_wide: flag(rack, "channel", "imageWide", false),
             image_filter: flag(rack, "channel", "imageFilter", false),
-            digital: rack.get("digital").and_then(Value::as_bool) == Some(true),
             vca: rack.get("vcaSound").and_then(Value::as_bool) == Some(true),
             noise: rack.get("deskNoise").and_then(Value::as_bool) == Some(true),
             monitor: rack.get("monitor").map(|m| {
@@ -528,9 +526,9 @@ impl RackProcessor {
                     }
                 }
                 Stage::MasterDrive => {
-                    // The PRE faders, then (analog) the gain stage they drive: the legacy master has no drive pot
+                    // The PRE faders, then the gain stage they drive: the legacy master has no drive pot
                     p.pre.process(frames, pre);
-                    if !c.digital && c.tube_on && c.model != GainModel::Flat {
+                    if c.tube_on && c.model != GainModel::Flat {
                         p.master.process_drive(frames, c.model, c.realistic);
                         // the desk's noise: the master's op-amp at unity gain, or its tube
                         if c.noise
@@ -543,14 +541,14 @@ impl RackProcessor {
                 Stage::MasterBus => {
                     p.stereo.process(frames, &stereo);
                     p.bus.process(frames, &bus);
-                    if (c.vca || c.noise) && c.bus_on && !c.digital {
+                    if (c.vca || c.noise) && c.bus_on {
                         // the bus compressor's gain cell, at the gain it is applying (the reduction and the make-up)
                         let gain = lm_dsp::math::dbfs_to_amp(bus.makeup - p.bus.reduction().abs());
                         p.comp_vca.process(frames, gain, true, c.vca, c.noise);
                     }
                 }
                 Stage::MasterTransformer => {
-                    if c.transformer_on && !c.digital {
+                    if c.transformer_on {
                         p.master.process_transformer(frames);
                     } else {
                         p.master.bypass_transformer();
@@ -592,8 +590,7 @@ impl RackProcessor {
     /// What this segment measures, after a piece of pair 0
     fn measure(&mut self, n: usize) {
         let p = &mut self.pairs[0];
-        let gain_here =
-            self.strip_stages.contains(&0) || (self.stages.contains(&Stage::MasterDrive) && !self.choices.digital);
+        let gain_here = self.strip_stages.contains(&0) || self.stages.contains(&Stage::MasterDrive);
         if gain_here {
             let stage = if self.strip_stages.contains(&0) { p.strip.gain_stage() } else { p.master.gain_stage() };
             self.shown[display::SAT] = stage.take_saturation();

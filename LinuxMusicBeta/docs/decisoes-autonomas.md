@@ -140,7 +140,7 @@ de forma diz pelo que é substituído.
 - **P-15 Gravação MIDI:** grava CC, pitch bend e aftertouch; uma camada por volta do loop, como no áudio; um ajuste de
   latência de entrada por porta MIDI.
 - **P-16:** o ALSA raw MIDI entra como segundo backend de MIDI do ALSA, depois do seq.
-- **P-17 Modo analógico/digital da mesa:** fica (no digital, o rack fica limpo, sem modelagem).
+- **P-17 Modo analógico/digital da mesa:** ~~fica~~ **removido em 09/12**: o programa tem uma mesa só, a analógica (ver "A mesa digital sai", no fim).
 - **P-18 Grupos:** um grupo é um canal para onde outros mandam (roteamento livre), e "vincular faders selecionados"
   dá o grupo relativo.
 - **P-19:** um projeto novo nasce com dois canais de retorno, e cada canal mostra os botões de envio para os retornos
@@ -275,13 +275,12 @@ de forma diz pelo que é substituído.
 ## Do `lm-compile` (19/11)
 
 - **Campos opcionais no esquema, sem padrão** (para não mudar os padrões congelados, U29): `point` do insert (P-20;
-  ausente = `post-eq`, o padrão do `lm-dsp`), `mixer.mode` (P-17; ausente = analógico), `transport.transpose` e
+  ausente = `post-eq`, o padrão do `lm-dsp`), `transport.transpose` e
   `track.transpose` (P-37; ausentes = 0 e "segue").
 - **O rack é um nó por trecho de seções sem insert no meio** (estágios ganho, filtros, dinâmica, EQ+transformador; no
   master: drive, estéreo+bus comp, transformador depois do fader). Todos os trechos são o mesmo processador de rack,
   avisado de quais estágios roda, com os parâmetros num índice só (`rack_params`: os campos reais das seções, na
-  ordem do esquema). A semente é o id do canal (P-21). **No modo digital não há nó de rack** (o canal fica limpo, e
-  os campos do rack ficam guardados sem vaga).
+  ordem do esquema). A semente é o id do canal (P-21).
 - **O volume e o mudo da faixa ficam num nó de ganho só**, antes das saídas: uma vaga serve todas as saídas. O
   monitoramento tem uma **segunda vaga do mesmo volume** (`slots_of` devolve as duas; a `Session` escreve todas).
 - **A PDC da saída de uma faixa vai para antes do nó da saída**, para o monitoramento, que entra no nó da saída
@@ -387,8 +386,7 @@ que o modelo novo obriga. A janela do instrumento segue o design 05, aprovado.
     entra no cartão quando o esquema tiver;
   - **sem o DECAY**: o "dormir no silêncio" virou contrato do processador (P-07);
   - **sem o conector de pinos**: obsoleto (as saídas da faixa, I-3.9);
-  - **o ponto do insert fica no cartão** (P-20: um por insert), e só no modo analógico. O legado tinha uma caixa só
-    por canal. No modo digital não há seções do rack, então o rack é só a cadeia, como no legado;
+  - **o ponto do insert fica no cartão** (P-20: um por insert). O legado tinha uma caixa só por canal;
   - **a engrenagem abre os controles embaixo do cartão**, dentro da doca, e não numa subjanela: a casca do programa
     novo não tem subjanelas MDI. Os controles vêm do editor genérico, montado pelo esquema do plugin;
   - **sem a "fonte de sidechain" no menu** por enquanto: a porta não diz quais plugins têm a porta de sidechain
@@ -555,16 +553,15 @@ mantém o som dentro da faixa dos botões; fora dela, faz o que a conta manda em
 - **A decisão:**
   - **A mesa nova é conservadora com a do legado.** A analógica segue o desenho exato de uma mesa analógica de
     verdade, como no legado: a ordem das seções, os botões, as posições e a aparência.
-  - **A mesa digital continua simples**, como no legado.
-  - **Há um botão visível para alternar entre a mesa analógica e a digital** (`mixer.mode`, P-17), e a página
-    inteira troca de desenho.
+  - ~~A mesa digital continua simples; há um botão para alternar entre a analógica e a digital (`mixer.mode`, P-17).~~
+    Superado em 09/12: a mesa é uma só, a analógica.
   - Só muda o que o modelo novo exige: roteamento livre, várias saídas por faixa, os inserts nos pontos do rack, a
     faixa sem pan, os faders sobre os medidores e a página separada. Cada diferença fica registrada com o motivo.
 ### A mesa nova e a do legado: o que muda e por quê (20/11, agente A)
 
 A página Mixagem do `lm-gui` reproduz `MixerView`, `MixerChannelView` e `MasterSectionView` do legado: as mesmas
-medidas em pixels, as mesmas cores, a ordem das seções (ENTRADA, FILTRO, DYN, EQ), os botões e as posições, os dois
-modos e a chave ANALOG / DIGITAL. Só muda o que segue:
+medidas em pixels, as mesmas cores, a ordem das seções (ENTRADA, FILTRO, DYN, EQ), os botões e as posições (a chave
+ANALOG / DIGITAL saiu em 09/12). Só muda o que segue:
 
 - **Roteamento livre.** O botão de envio e o botão do envio do canal selecionado ficaram como no legado, agora sobre
   os `sends` do modelo: o botão cria ou apaga o envio do canal selecionado para aquele canal. A saída de um canal é
@@ -573,8 +570,7 @@ modos e a chave ANALOG / DIGITAL. Só muda o que segue:
   que têm essa entrada.
 - **Várias saídas por faixa:** ficam na tela de roteamento, não na mesa.
 - **Inserts nos pontos do rack (P-20):** no legado havia um ponto por canal, num seletor nos ajustes do canal. No
-  modelo, cada insert tem o seu ponto, então ele fica na linha de cada efeito do rack. No modo digital o seletor some,
-  porque lá todos os pontos viram a cadeia simples.
+  modelo, cada insert tem o seu ponto, então ele fica na linha de cada efeito do rack.
 - **Os faders sobre os medidores:** o fader do legado já desenhava os medidores atrás da alça, e isso fica igual. A
   Mixagem é uma página própria, e não uma janela.
 - **Transformador e tolerâncias por canal:** o modelo tem `rack.transformer.on` e `rack.tolerance.on` em cada canal, e
@@ -2504,11 +2500,11 @@ da bus". As respostas dele, pergunta a pergunta:
 - **Nada se perde:** tudo o que não existe numa 4000 G (modelos do estágio de ganho, válvulas com memória e lâmpada,
   modelos de compressor, transformador, tolerância, largura, TRIM, a chave para o EQ da série E) fica atrás de um botão
   de **configurar o canal** na própria faixa, que abre o painel desses ajustes.
-- **A mesa digital não muda:** continua escura e simples, com o rack, e a chave ANALOG / DIGITAL continua.
+- ~~A mesa digital não muda~~ (a mesa digital e a chave ANALOG / DIGITAL saíram em 09/12).
 
 ## Mesa 4000 G (07/12): tela
 
-O que a página de Mixagem faz agora no modo ANALÓGICO (a digital e a chave ANALOG / DIGITAL não mudaram). Código:
+O que a página de Mixagem faz agora (a mesa é uma só, desde 09/12). Código:
 `pages/ssl.rs` (peças vetoriais: knob com escala impressa, botões com LED, CUT/SOLO, faders, VU), `pages/mixing/ssl.rs`
 (o canal), `ssl_models.rs` (dinâmica de outro modelo), `ssl_config.rs` (configurar o canal), `ssl_master.rs` (central).
 
@@ -2722,7 +2718,7 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
 - Pedido: "os canais da SSL são mono; faça ser mono por padrão (até no processamento) e só estéreo se marcar nas
   configs dele". Feito com largura 1 no grafo (o motor já convertia larguras), não com soma dentro de um canal
   estéreo. O DSP do rack ainda calcula um par por dentro e só o primeiro lado é usado: não economiza CPU no rack.
-- Decisões minhas: campo novo `stereo` em vez de mudar o padrão de `channels` (que a mesa digital usa); lei de PAN
+- Decisões minhas: campo novo `stereo` em vez de mudar o padrão de `channels`; lei de PAN
   de potência constante, -3 dB no centro (não confirmei a lei da 4000 real); retornos FX, grupos e saídas estéreo
   de instrumento nascem estéreo; projetos antigos ficam estéreo pelo upgrade. O canal mono no centro sai 3 dB
   abaixo do que um canal estéreo com o mesmo sinal nos dois lados.
@@ -2771,3 +2767,19 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
   (item "Bypass", só nos aparelhos de rack), e bypassado ele fica esmaecido.
 - Ainda sem aparelho de rack para testar na tela (o primeiro painel, do LA-2A, é da outra sessão): o caminho do
   aparelho está só compilado e com teste do contrato.
+
+## A mesa digital sai: uma mesa só, a analógica (09/12, o usuário)
+
+- **O pedido:** o usuário mudou o rumo: o programa tem **uma mesa só**, a analógica (a 4000 G). O modo digital (P-17)
+  e a chave ANALOG / DIGITAL saem por inteiro. Não há projetos antigos a manter: sem compatibilidade, sem código morto.
+- **O esquema:** `mixer` v3 → v4 sem o campo `mode` (o upgrade o descarta, seja qual for o valor) e `project` v6 → v7
+  (só o número, por conter o `mixer`). Os padrões congelados foram refeitos.
+- **O compilador e a sessão:** o canal é sempre o da mesa analógica (largura 1 salvo `stereo`; rack em todo canal;
+  VCA e ruído pelas chaves do `mixer`). Sem o segmento "digital" do rack nem o desvio no processador.
+- **A interface:** a página de Mixagem só desenha a 4000 G; saíram a faixa simples, a lista de efeitos por nome, a
+  central digital e as peças de `pages/desk.rs` que só elas usavam. A janela de efeitos mostra sempre o ponto do
+  insert no rack. A configuração "a mesa começa analógica ou digital" não existe mais (nunca chegou a ter tela).
+- **Testes:** `analog_and_digital` (GUI) saiu; os casos "digital" da sessão e do compilador, que usavam o modo como
+  "canal limpo", passaram a usar a mesa analógica (canais marcados `stereo` e sem o ruído dos VCAs onde a conta
+  precisava ser exata; o canal mono no centro sai a -3 dB).
+

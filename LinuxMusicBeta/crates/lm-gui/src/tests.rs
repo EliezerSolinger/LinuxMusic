@@ -715,38 +715,6 @@ fn the_analog_channel_fits_the_page_height(cx: &mut TestAppContext) {
     assert!(u2 < u1 && low < tall, "the desk shrinks in a low window: {u1} -> {u2}");
 }
 
-/// ANALOG / DIGITAL: the switch changes the whole page; the digital strip is plain (no analog section, the effects by
-/// name: the LED bypasses one), and the strip's settings are kept for when the user switches back
-#[gpui::test]
-fn analog_and_digital(cx: &mut TestAppContext) {
-    let (ws, cx) = open(cx);
-    show(&ws, cx, Page::Mixing);
-    // (room for every strip beside the rack, which takes the right of the page)
-    cx.simulate_resize(gpui::size(gpui::px(2600.0), gpui::px(1000.0)));
-    cx.run_until_parked();
-    let ch = channel_with_inserts(&ws, cx);
-    let id = ch.id;
-    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(id, cx));
-    cx.run_until_parked();
-    drag(cx, &format!("rk-{}-eq-hfGain", id.number), 0.0, -40.0);
-    let high = model::at(&channel(&ws, cx, id).rack, &["eq", "hfGain"]).and_then(Value::as_real);
-    assert!(drawn(cx, &format!("led-{}-0", id.number)), "analog: the effects as LEDs");
-    click(cx, "mode-digital");
-    assert!(!model::song(&root(&ws, cx)).analog);
-    assert!(!drawn(cx, &format!("rk-{}-eq-hfGain", id.number)), "digital: no analog strip");
-    assert!(!drawn(cx, &format!("led-{}-0", id.number)), "digital: no LEDs");
-    let insert = ch.inserts[0].id;
-    click(cx, &format!("slot-led-{}", insert.number));
-    assert!(channel(&ws, cx, id).inserts[0].bypass, "the slot's LED bypasses the effect");
-    click(cx, "mode-analog");
-    assert!(model::song(&root(&ws, cx)).analog);
-    assert_eq!(
-        model::at(&channel(&ws, cx, id).rack, &["eq", "hfGain"]).and_then(Value::as_real),
-        high,
-        "the strip's settings stay"
-    );
-}
-
 /// The effects: a double click on an LED opens its controls, on an empty one the browser to add one; in the rack the
 /// LED bypasses, the point cycles through the strip's points, the menu moves and removes
 #[gpui::test]

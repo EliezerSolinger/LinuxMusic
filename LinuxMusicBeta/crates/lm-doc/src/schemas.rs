@@ -136,8 +136,6 @@ pub const MONITOR_MODES: &[&str] = &["auto", "on", "off"];
 /// Where an insert sits in its channel's signal path, against the rack's sections (P-20; `lm-dsp`,
 /// `InsertPoint::key`). An insert without `point` is at `"post-eq"`, the end of the rack
 pub const INSERT_POINTS: &[&str] = &["pre-gain", "post-gain", "post-filter", "post-dynamics", "post-eq", "pre-pan"];
-/// The desk's mode (P-17): in `"digital"` the rack is clean, without the analog modelling
-pub const DESK_MODES: &[&str] = &["analog", "digital"];
 /// The automation modes of a lane (I-21.5); an automation lane without `mode` is in `"read"`
 pub const AUTOMATION_MODES: &[&str] = &["off", "read", "touch", "latch", "write"];
 /// The global automation button: `"lanes"` lets each lane use its own mode; absent = `"lanes"`
@@ -244,7 +242,7 @@ fn ints(key: &'static str, min: i64, max: i64, default: &[i64]) -> FieldSpec {
 pub fn project_schemas() -> Vec<NodeSchema> {
     use types as ty;
     vec![
-        NodeSchema::new(PROJECT, 6)
+        NodeSchema::new(PROJECT, 7)
             .field(object("meta", ty::META))
             .field(object("project", ty::SETTINGS))
             .field(object("transport", ty::TRANSPORT))
@@ -269,7 +267,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .upgrade(3, project_v3)
             .upgrade(4, unchanged)
             // (the gain stage's default model changed below it: rack.tube version 4)
-            .upgrade(5, unchanged),
+            .upgrade(5, unchanged)
+            // (the mixer lost its `mode`: mixer version 4)
+            .upgrade(6, unchanged),
         // A modulator (decisoes-autonomas, 26/11, item 1): lives with the owner of the parameters it moves. Its `params`
         // are automatable and MIDI-mappable like a plugin's (those `modulator_keys(kind)` names have slots). `input` is
         // what a peak follower measures (a track's or a channel's output); an envelope starts with the notes of its
@@ -604,9 +604,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("port", FieldKind::Text).optional())
             .field(FieldSpec::real("amount", 0.0, 4.0, 1.0))
             .field(FieldSpec::bool("pre", false)),
-        NodeSchema::new(ty::MIXER, 3)
-            // Absent: "analog"
-            .field(FieldSpec::new("mode", FieldKind::Choice(DESK_MODES)).optional())
+        NodeSchema::new(ty::MIXER, 4)
             // The sound of the analog desk's VCAs (the faders' and the VCA compressors' gain cells, I-23.12).
             // Absent: off (a project from before it sounds as it did); a new project has it on
             .field(FieldSpec::new("vca", FieldKind::Bool).optional())
@@ -617,7 +615,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(list_of("channels", ty::CHANNEL))
             .upgrade(1, mixer_v1)
             // (the gain stage's default model changed below it: rack.tube version 4)
-            .upgrade(2, unchanged),
+            .upgrade(2, unchanged)
+            // Version 4: no `mode`; the program has one desk, the analog one
+            .upgrade(3, |n| Ok(n.without("mode"))),
         NodeSchema::new(ty::MASTER, 4)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", "Master"))
@@ -709,8 +709,8 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(fx_pre(3))
             .field(fx_pre(4))
             // Version 4 (I-23.13): the analog desk's channels are mono, as the 4000's (summed at their input,
-            // processed as one signal, placed by the pan), unless `stereo` (absent is false); the digital desk
-            // does not read it. The channels of older projects were stereo and stay so
+            // processed as one signal, placed by the pan), unless `stereo` (absent is false).
+            // The channels of older projects were stereo and stay so
             .field(FieldSpec::new("stereo", FieldKind::Bool).optional())
             // The stereo module's own controls (I-23.14, the SL 611S; all optional, absent is off or at rest): the
             // input section's `phaseLeft`, `phaseRight`, `ms`, `monoLeft`, `monoRight`, and the IMAGE section's

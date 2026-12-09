@@ -276,7 +276,7 @@ inteiro do canal selecionado.
 - o master (F-MIX-060..068): PRE L e R com LINK, DRIVE com modelo, estéreo (WIDTH, BASS, FREQ, AIR), BUS COMP com a
   redução de ganho, XFMR; dois VU de ponteiro, correlação e goniômetro; a monitoração (DIM, CUT, MONO, SIDE, LEVEL)
   que nunca é salva nem exportada (fica no estado da interface);
-- modo analógico ou digital (P-17); escala dos medidores escolhível (pico, RMS, VU, K-14; P-22); Ctrl+clique
+- escala dos medidores escolhível (pico, RMS, VU, K-14; P-22); Ctrl+clique
   seleciona vários canais e "Vincular faders" os move juntos, num gesto só (P-18);
 - o menu dos knobs e faders: valor padrão, copiar e colar valor, aprender MIDI, automatizar (F-CTL-006);
 - teclas (F-MIX-013): ←/→ seleciona, ↑/↓ move o fader 1 dB (Shift 3, Alt 0,1), Shift+Insert cria canal.
@@ -535,7 +535,7 @@ carregamento, resultado, a frase inteira).
 Feito (`screens/settings.rs`): seções numa lista à esquerda, com busca por rótulo, dica e título da seção, sem
 acento (F-CFG-001); cada linha diz antes de mudar se vale na hora, se reabre o dispositivo ou se pede reinício, e o que
 pede reinício mostra a faixa "Reiniciar agora" (F-CFG-002), que salva e reabre o programa com o tema novo
-(F-GER-013). Páginas: Geral (F-CFG-010, P-17, P-35, a taxa dos projetos novos F-REC-121); Áudio (F-CFG-011: sistema,
+(F-GER-013). Páginas: Geral (F-CFG-010, P-35, a taxa dos projetos novos F-REC-121); Áudio (F-CFG-011: sistema,
 estado do dispositivo com o carregamento comum, **entrada e saída escolhidas à parte** e a opção explícita **corrigir a
 deriva entre as placas** U7, aviso de Bluetooth, taxa do projeto ou outra com conversão na borda, bloco com a
 latência medida e os avisos, a reabertura 0,4 s depois da última mudança F-REC-120, a **calibração** com progresso e o
@@ -601,8 +601,7 @@ Dificuldade: setas dentro de um `Input` do gpui-component: um `capture_key_down`
 
 ### 9.17 Projeto novo e "sobre" (D)
 Feito (`screens/new_project.rs`, `screens/about.rs`): nome e pasta (e se já existe), **taxa fixa por projeto** com o
-que isso quer dizer (item 8), o modelo com as faixas que traz, a mesa analógica ou digital como as configurações
-dizem, e o aviso de salvar o projeto aberto antes (F-PRJ-001, F-PRJ-002); criar é uma operação. "Sobre": versão e
+que isso quer dizer (item 8), o modelo com as faixas que traz, e o aviso de salvar o projeto aberto antes (F-PRJ-001, F-PRJ-002); criar é uma operação. "Sobre": versão e
 ambiente copiáveis para um relato de erro, autores do fork e do LMMS, traduções, licença e bibliotecas (F-GER-009), e
 o manual que vem com o programa (P-34, F1).
 

@@ -1,4 +1,4 @@
-//! The desk's rack as program nodes (I-3.9, M5; P-17, P-20, P-21).
+//! The desk's rack as program nodes (I-3.9, M5; P-20, P-21).
 //!
 //! The rack of a channel is a chain of **stages**, in the signal order of `lm-dsp`'s `ChannelStrip`: the gain stage
 //! (`tube`: the GAIN pot, the low cut, the op-amp or tube), the filters (`eq.highPass`, `eq.lowPass`, the mono bass),
@@ -10,7 +10,7 @@
 //! the same end), so the inserts can go between the sections without the rack knowing about them. Every segment
 //! is built by the same rack processor, told which stages it runs, and indexes its parameters in **one** space: the
 //! position of the field in [`rack_params`]. The tolerances are drawn from the channel's id (P-21), as the seed of
-//! the build. In the digital desk mode (P-17) there is no rack node at all: the channel is clean.
+//! the build.
 //!
 //! The master's rack follows the legacy's order (F-MIX-060): DRIVE, the master's inserts, STEREO and BUS COMP, the
 //! fader (POST), then XFMR.

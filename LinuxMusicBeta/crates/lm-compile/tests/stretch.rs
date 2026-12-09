@@ -111,7 +111,6 @@ impl Resources for Loaded {
 fn an_item_plays_its_original_until_its_rendering_is_loaded() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, None);
     edit(&mut doc, |e| e.set(t, &[k("channels")], Value::int(1)));
     let o = outputs(&doc, t)[0];

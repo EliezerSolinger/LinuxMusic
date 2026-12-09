@@ -305,7 +305,6 @@ fn solo_rules() {
 fn pdc_aligns_every_path() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let ta = add_track(&mut doc, Some(dc()));
     let tb = add_track(&mut doc, Some(dc()));
     let ca = add_channel(&mut doc);
@@ -318,8 +317,8 @@ fn pdc_aligns_every_path() {
     let mut h = Harness::new(&plugins);
     let c = h.settle(doc.root());
     // ca's path is 1000 late: cb's output into the master waits for it
-    assert_eq!(route(&c, NodeKey::Fader(cb), NodeKey::ChannelIn(master())).unwrap().delay, 1000);
-    assert_eq!(route(&c, NodeKey::Fader(ca), NodeKey::ChannelIn(master())).unwrap().delay, 0);
+    assert_eq!(route(&c, NodeKey::Pan(cb), NodeKey::ChannelIn(master())).unwrap().delay, 1000);
+    assert_eq!(route(&c, NodeKey::Pan(ca), NodeKey::ChannelIn(master())).unwrap().delay, 0);
 
     // A second latency inside cb's chain, and a pre-fader send from cb to ca
     let d2 = insert(&mut doc, cb, delay(300));
@@ -332,8 +331,8 @@ fn pdc_aligns_every_path() {
     assert_eq!(route(&c, NodeKey::Output(oa), NodeKey::ChannelIn(ca)).unwrap().delay, 0);
     assert_eq!(route(&c, NodeKey::TrackGain(ta), NodeKey::Output(oa)).unwrap().delay, 300);
     // At the master: ca arrives at 1300, cb at 300
-    assert_eq!(route(&c, NodeKey::Fader(ca), NodeKey::ChannelIn(master())).unwrap().delay, 0);
-    assert_eq!(route(&c, NodeKey::Fader(cb), NodeKey::ChannelIn(master())).unwrap().delay, 1000);
+    assert_eq!(route(&c, NodeKey::Pan(ca), NodeKey::ChannelIn(master())).unwrap().delay, 0);
+    assert_eq!(route(&c, NodeKey::Pan(cb), NodeKey::ChannelIn(master())).unwrap().delay, 1000);
     let _ = d1;
 
     // And the audio: two notes at the same tick arrive together, 1300 samples late
@@ -347,8 +346,9 @@ fn pdc_aligns_every_path() {
     let out = h.render(48_000 / BLOCK + 2);
     let on = 480 * 25 + 1300;
     let off = on + 480 * 25;
+    // (the desk's channels are mono, placed by the pan: centered, each at -3 dB)
     for (pos, l, _) in out {
-        let want = if (on..off).contains(&pos) { 0.75 } else { 0.0 };
+        let want = if (on..off).contains(&pos) { 0.75 * std::f32::consts::FRAC_1_SQRT_2 } else { 0.0 };
         assert!((l - want).abs() < 1e-6, "at {pos}: {l} (want {want})");
     }
 }
@@ -357,7 +357,6 @@ fn pdc_aligns_every_path() {
 fn monitoring_is_outside_the_pdc() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let voice = add_track(&mut doc, None);
     let other = add_track(&mut doc, Some(dc()));
     let ch = add_channel(&mut doc);
@@ -589,18 +588,7 @@ fn inserts_sit_at_their_points() {
     for p in rack_params(&schemas(&plugins), false).iter().filter(|p| p.section != "channel") {
         assert_eq!(c.table.slots_of(ch, &p.key).len(), 1, "{}", p.key);
     }
-    // No channel-level controls: no input nor polarity node
-    assert!(
-        c.table.node(NodeKey::Rack(ch, Stage::Input)).is_none()
-            && c.table.node(NodeKey::Rack(ch, Stage::Polarity)).is_none()
-    );
-    // Digital: no rack nodes and no rack slots (P-17)
-    digital(&mut doc);
-    let c = core.compile(doc.root(), &lm_compile::NoResources, &Environment::default()).unwrap();
-    assert!(c.table.nodes.keys().all(|k| !matches!(k, NodeKey::Rack(..))));
-    assert!(c.table.slots_of(ch, "rack.tube.drive").is_empty());
-    assert!(route(&c, NodeKey::ChannelIn(ch), NodeKey::Insert(a)).is_some());
-    // The legacy strip's TRIM and MONO before everything, phase and swap before the fader: in the digital desk too
+    // The legacy strip's TRIM and MONO before everything, phase and swap before the fader
     doc.transact(lm_base::Label::new("test"), |e| {
         e.set(ch, &[lm_state::PathStep::key("trim")], Value::real(-6.0)?)?;
         e.set(ch, &[lm_state::PathStep::key("swap")], Value::bool(true))
@@ -610,7 +598,9 @@ fn inserts_sit_at_their_points() {
     let chain = [
         NodeKey::ChannelIn(ch),
         NodeKey::Rack(ch, Stage::Input),
+        NodeKey::Rack(ch, Stage::Gain),
         NodeKey::Insert(a),
+        NodeKey::Rack(ch, Stage::Filter),
         NodeKey::Insert(b),
         NodeKey::Insert(d),
         NodeKey::Rack(ch, Stage::Polarity),
@@ -661,7 +651,6 @@ impl Resources for Loaded {
 fn audio_items_play_their_comp_with_fades() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, None);
     edit(&mut doc, |e| e.set(t, &[k("channels")], Value::int(1)));
     let o = outputs(&doc, t)[0];
@@ -1029,7 +1018,6 @@ fn raw(h: &mut Harness, blocks: usize) -> Vec<f32> {
 fn the_count_in_clicks_on_exact_samples_and_the_song_starts_after_it() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, Some(dc()));
     let item = add_item(&mut doc, t, "midi", 0, 3840);
     edit(&mut doc, |e| {
@@ -1089,7 +1077,6 @@ fn the_count_in_clicks_on_exact_samples_and_the_song_starts_after_it() {
 fn low_latency_monitoring_bypasses_the_inserts_with_latency_on_the_armed_path() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let voice = add_track(&mut doc, None);
     let other = add_track(&mut doc, Some(dc()));
     let vox = add_channel(&mut doc);
@@ -1117,17 +1104,17 @@ fn low_latency_monitoring_bypasses_the_inserts_with_latency_on_the_armed_path() 
     want.sort();
     assert_eq!(bypassed, want);
     // Out of the chain (still built, so turning the preference off does not wait), the others in it
-    assert!(route(&c, NodeKey::ChannelIn(vox), NodeKey::Insert(slow_vox)).is_none());
-    assert!(route(&c, NodeKey::ChannelIn(vox), NodeKey::Insert(none_vox)).is_some());
-    assert!(route(&c, NodeKey::ChannelIn(drums), NodeKey::Insert(slow_drums)).is_some());
+    assert!(route(&c, NodeKey::Rack(vox, Stage::Gain), NodeKey::Insert(slow_vox)).is_none());
+    assert!(route(&c, NodeKey::Rack(vox, Stage::Gain), NodeKey::Insert(none_vox)).is_some());
+    assert!(route(&c, NodeKey::Rack(drums, Stage::Gain), NodeKey::Insert(slow_drums)).is_some());
     assert!(c.table.node(NodeKey::Insert(slow_vox)).is_some());
     // The path has no PDC left from them: the bus and vox paths add no delay at the master
-    assert_eq!(route(&c, NodeKey::Fader(bus), NodeKey::ChannelIn(lm_doc::MASTER)).unwrap().delay, 512);
+    assert_eq!(route(&c, NodeKey::Pan(bus), NodeKey::ChannelIn(lm_doc::MASTER)).unwrap().delay, 512);
     // Disarmed: everything back, nothing to build
     edit(&mut doc, |e| e.set(voice, &[k("armed")], Value::bool(false)));
     let c = h.compile(doc.root());
     assert!(c.low_latency_bypassed.is_empty() && c.builds.is_empty());
-    assert!(route(&c, NodeKey::ChannelIn(vox), NodeKey::Insert(slow_vox)).is_some());
+    assert!(route(&c, NodeKey::Rack(vox, Stage::Gain), NodeKey::Insert(slow_vox)).is_some());
     // The preference off: nothing bypassed even when armed
     h.pump();
     edit(&mut doc, |e| e.set(voice, &[k("armed")], Value::bool(true)));
@@ -1156,7 +1143,6 @@ impl Resources for Long {
 fn a_long_item_streams_from_the_disk() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, None);
     edit(&mut doc, |e| e.set(t, &[k("channels")], Value::int(1)));
     let o = outputs(&doc, t)[0];
@@ -1178,9 +1164,12 @@ fn a_long_item_streams_from_the_disk() {
     });
     let mut h = Harness::new(&plugins);
     h.resources = Arc::new(Long { resource: resource.clone(), frames: frames as u64 });
-    let mut c = h.settle(doc.root());
-    assert_eq!(c.streams.len(), 1);
-    let reg = c.streams.pop().unwrap();
+    // (the rack nodes are built after the first compile: the stream is registered by that one)
+    let mut first = h.compile(doc.root());
+    h.pump();
+    assert_eq!(first.streams.len(), 1);
+    let reg = first.streams.pop().unwrap();
+    h.settle(doc.root());
     assert_eq!(reg.resource, resource);
     let feeder = reg.feeder;
     // The disk, synchronously: everything wanted, now
@@ -1226,7 +1215,6 @@ fn a_long_item_streams_from_the_disk() {
 fn a_bypassed_plugin_is_neither_built_nor_run() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, Some(dc()));
     let item = add_item(&mut doc, t, "midi", 0, 3840);
     edit(&mut doc, |e| e.add_note(item, note(60, 0, 960, 0.5)).map(|_| ()));
@@ -1243,11 +1231,11 @@ fn a_bypassed_plugin_is_neither_built_nor_run() {
     let mut h = Harness::new(&plugins);
     let c = h.compile(doc.root());
     h.pump();
-    assert!(c.builds.is_empty(), "nothing to build");
+    assert!(c.builds.iter().all(|b| !matches!(b.build, lm_compile::Build::Plugin { .. })), "no plugin to build");
     assert!(c.table.node(NodeKey::Instrument(p)).is_none() && c.table.node(NodeKey::Insert(fx)).is_none());
     assert!(c.table.slots_of(p, "level").is_empty());
     // The chain goes past the insert; the track's output stays (silent)
-    assert!(route(&c, NodeKey::ChannelIn(ch), NodeKey::Fader(ch)).is_some());
+    assert!(route(&c, NodeKey::ChannelIn(ch), NodeKey::Rack(ch, Stage::Gain)).is_some());
     assert!(c.table.node(NodeKey::Output(o)).is_some());
     h.play();
     assert!(h.render(20).iter().all(|(_, l, r)| *l == 0.0 && *r == 0.0));

@@ -229,8 +229,8 @@ impl MixingPage {
     }
 
     /// A strip's width on screen
-    pub(super) fn strip_w(&self, analog: bool) -> f32 {
-        if analog { STRIP_W * self.u } else { desk::STRIP_W }
+    pub(super) fn strip_w(&self) -> f32 {
+        STRIP_W * self.u
     }
 
     /// An interactive knob of the module: drag (Shift fine), wheel, double click or middle button for the default,

@@ -35,7 +35,6 @@ fn expressions(events: &[(i64, EventKind)]) -> Vec<(i64, Expression, f32, u32)> 
 fn project(item: Value, notes: Vec<Value>) -> lm_doc::Document {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
-    digital(&mut doc);
     let t = add_track(&mut doc, Some(plugin("probe", Value::empty_object())));
     let it = add_item(&mut doc, t, "midi", 0, 3840);
     edit(&mut doc, |e| {

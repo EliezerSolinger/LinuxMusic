@@ -3,8 +3,7 @@
 //! in decisoes-autonomas.md). One card per insert in chain order: the LED that bypasses it, the gear that opens its
 //! controls (the generic plugin editor, under the card), its name; a vertical drag moves it up or down; the right
 //! button opens its menu (move up, move down, replace with, presets, its point, remove). "Add effect" at the end.
-//! In analog mode every card shows its point among the rack's sections (P-20); the digital desk has no sections, so
-//! the rack is just the chain, as the legacy's digital mode.
+//! Every card shows its point among the rack's sections (P-20).
 //!
 //! Opened on a channel or on one of its inserts (that insert's controls open). Through the port only.
 
@@ -316,7 +315,6 @@ impl EffectWindow {
         index: usize,
         x: &PluginView,
         plugins: &[PluginInfo],
-        analog: bool,
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = x.id;
@@ -449,29 +447,27 @@ impl EffectWindow {
                         })),
                 )
             })
-            // the point among the sections (analog desk, P-20)
-            .when(analog, |d| {
-                d.child(
-                    div()
-                        .id(("ef-point", id.number as usize))
-                        .debug_selector(move || format!("ef-point-{index}"))
-                        .absolute()
-                        .left(px(60.))
-                        .top(px(3.))
-                        .text_size(px(9.5))
-                        .text_color(c(THEME.text3))
-                        .cursor_pointer()
-                        .child(format!("{} ▾", tr(point_label(&point))))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                                w.editor.popup = Some((Popup::Own(EfPopup::Point(id)), ev.position));
-                                cx.stop_propagation();
-                                cx.notify();
-                            }),
-                        ),
-                )
-            })
+            // the point among the sections (P-20)
+            .child(
+                div()
+                    .id(("ef-point", id.number as usize))
+                    .debug_selector(move || format!("ef-point-{index}"))
+                    .absolute()
+                    .left(px(60.))
+                    .top(px(3.))
+                    .text_size(px(9.5))
+                    .text_color(c(THEME.text3))
+                    .cursor_pointer()
+                    .child(format!("{} ▾", tr(point_label(&point))))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
+                            w.editor.popup = Some((Popup::Own(EfPopup::Point(id)), ev.position));
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    ),
+            )
             .when(latency > 0, |d| {
                 d.child(
                     div()
@@ -889,11 +885,9 @@ impl ParamHost<EfPopup> for EffectWindow {
                         w.reopen(EfPopup::Sidechain(ins), cx)
                     }));
                 }
-                if model::song(port.root()).analog {
-                    items.push(MenuItem::new(tr("Point in the rack…"), move |w: &mut Self, _, cx| {
-                        w.reopen(EfPopup::Point(ins), cx)
-                    }));
-                }
+                items.push(MenuItem::new(tr("Point in the rack…"), move |w: &mut Self, _, cx| {
+                    w.reopen(EfPopup::Point(ins), cx)
+                }));
                 items.push(MenuItem::new(tr("Remove this plugin"), move |w: &mut Self, _, cx| {
                     let core = w.scx.core.clone();
                     apply_ops(&core, "Remove an effect", vec![EditOp::Remove { id: Ref::Id(ins) }], cx);
@@ -1000,7 +994,6 @@ impl Render for EffectWindow {
         self.open.retain(|x| ch.inserts.iter().any(|i| i.id == *x));
         self.update_panels(&ch.inserts, window, cx);
         let plugins = self.scx.core.read(cx).port().plugins();
-        let analog = model::song(self.scx.core.read(cx).port().root()).analog;
         let latency: u32 =
             ch.inserts.iter().map(|x| plugins.iter().find(|p| p.id == x.plugin).map_or(0, |p| p.latency)).sum();
         let mut rows: Vec<AnyElement> = Vec::new();
@@ -1068,7 +1061,7 @@ impl Render for EffectWindow {
                 k += 1;
                 continue;
             }
-            rows.push(rack_row(EAR_W, self.card(k, x, &plugins, analog, cx)).into_any_element());
+            rows.push(rack_row(EAR_W, self.card(k, x, &plugins, cx)).into_any_element());
             if self.open.contains(&x.id) {
                 // its controls, pulled out under it, between the same rails
                 let ctl = self.controls(x, &plugins, cx);

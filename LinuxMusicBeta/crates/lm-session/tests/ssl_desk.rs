@@ -1,4 +1,4 @@
-//! The 4000 G desk through the engine (exports): VCA groups, FX sends and the channel EQ, in the analog and digital modes
+//! The 4000 G desk through the engine (exports): VCA groups, FX sends and the channel EQ
 
 mod common;
 
@@ -20,15 +20,14 @@ fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0f32, |p, v| p.max(v.abs()))
 }
 
-/// A digital desk: a sine track into a hard-left channel, into the channel under test `c`
-fn setup(s: &mut Session, dir: &TempDir, mode: &str) -> NodeId {
+/// A sine track into a hard-left channel, into the channel under test `c`
+fn setup(s: &mut Session, dir: &TempDir) -> NodeId {
     s.create(dir.join("desk")).expect("create");
     let mut ch = None;
     let mut track = None;
     let mut src = None;
     s.document_mut()
         .transact(Label::new("test"), |e| {
-            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("mode")], Value::text(mode))?;
             // The channel under test receives a hard-left channel (the pan before it)
             let c = e.insert(ROOT, "mixer.channels", 0, Value::empty_object())?;
             let left = e.insert(ROOT, "mixer.channels", 1, Value::object([("pan", Value::real(-1.0)?)]))?;
@@ -69,11 +68,6 @@ fn render(s: &Session, dir: &TempDir, name: &str) -> (Vec<f32>, Vec<f32>) {
     stereo(&path)
 }
 
-fn set(s: &mut Session, id: NodeId, key: &str, v: Value) {
-    s.document_mut().transact(Label::new("test"), |e| e.set(id, &[PathStep::key(key)], v)).expect("set");
-    settle(s);
-}
-
 fn set_path(s: &mut Session, id: NodeId, path: &[&str], v: Value) {
     let steps: Vec<PathStep> = path.iter().map(|k| PathStep::key(k)).collect();
     s.document_mut().transact(Label::new("test"), |e| e.set(id, &steps, v)).expect("set");
@@ -89,7 +83,9 @@ fn real(v: f64) -> Value {
 fn a_vca_master_scales_its_groups_channels() {
     let dir = TempDir::new("vca");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "digital");
+    let c = setup(&mut s, &dir);
+    // (the hiss of each cell is its own: off, for the plain arithmetic)
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     let (l0, _) = render(&s, &dir, "plain.wav");
     assert!(peak(&l0) > 0.1);
     // The master's group 1 at 0.5, but the channel is in no group yet
@@ -113,7 +109,10 @@ fn a_vca_master_scales_its_groups_channels() {
 fn an_fx_send_reaches_its_return() {
     let dir = TempDir::new("fx");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "digital");
+    let c = setup(&mut s, &dir);
+    // (the hiss of each cell is its own: off, for the plain arithmetic)
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
+    set_path(&mut s, c, &["stereo"], Value::bool(true));
     let mut ret = None;
     s.document_mut()
         .transact(Label::new("test.return"), |e| {
@@ -121,7 +120,7 @@ fn an_fx_send_reaches_its_return() {
                 ROOT,
                 "mixer.channels",
                 0,
-                Value::object([("return", Value::bool(true)), ("fx", Value::int(1))]),
+                Value::object([("return", Value::bool(true)), ("fx", Value::int(1)), ("stereo", Value::bool(true))]),
             )?);
             Ok(())
         })
@@ -147,7 +146,7 @@ fn an_fx_send_reaches_its_return() {
 fn the_channel_eq_acts_through_the_engine() {
     let dir = TempDir::new("eq");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "analog");
+    let c = setup(&mut s, &dir);
     // the fader down, as on a desk: boosted 12 dB at full level the tone would meet the master's op-amp's rail
     // (19 dB over 0 VU)
     set_path(&mut s, c, &["volume"], real(0.25));
@@ -172,7 +171,7 @@ fn the_channel_eq_acts_through_the_engine() {
 fn the_vca_action_groups_channels() {
     let dir = TempDir::new("vca-action");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "digital");
+    let c = setup(&mut s, &dir);
     let params = Value::object([("channels", Value::list([Value::text(c.to_string())])), ("group", Value::int(0))]);
     s.run_action("mixer.vca.group", &params).expect("action");
     let vca = s.document().find(c).and_then(|n| n.get("vca").and_then(Value::as_int));
@@ -183,16 +182,16 @@ fn the_vca_action_groups_channels() {
 
 /// The sound of the VCAs (`mixer.vca`, I-23.12): off, the analog desk renders as it did; on, the gain cells color the
 /// signal very little (the 2150 series' figures: thousandths of a percent near unity gain), the same on every
-/// render, and more with the fader far from unity; the digital desk has none
+/// render, and more with the fader far from unity
 #[test]
-fn the_vca_sound_colors_the_analog_desk_only() {
+fn the_vca_sound_colors_the_signal() {
     let dir = TempDir::new("vca-sound");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "analog");
+    let c = setup(&mut s, &dir);
     // a new project has it on
     assert_eq!(s.document().root().get("mixer").and_then(|m| m.get("vca")).and_then(Value::as_bool), Some(true));
     // what the cells add, relative to the signal, with the channel's fader at `volume`
-    let mut added = |s: &mut Session, volume: f64, name: &str| {
+    let added = |s: &mut Session, volume: f64, name: &str| {
         set_path(s, c, &["volume"], real(volume));
         set_path(s, ROOT, &["mixer", "vca"], Value::bool(false));
         let (off, _) = render(s, &dir, &format!("{name}-off.wav"));
@@ -227,12 +226,6 @@ fn the_vca_sound_colors_the_analog_desk_only() {
     assert!(noise > 1e-8 && noise < 1e-4, "the hiss: {noise}");
     set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(true));
     set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(true));
-    set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
-    let (digital_on, _) = render(&s, &dir, "digital-on.wav");
-    set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
-    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
-    let (digital_off, _) = render(&s, &dir, "digital-off.wav");
-    assert_eq!(digital_on, digital_off, "the digital desk has no VCA and no noise");
 }
 
 /// Two channels in one VCA group follow the same master
@@ -240,7 +233,9 @@ fn the_vca_sound_colors_the_analog_desk_only() {
 fn two_channels_share_a_vca_group() {
     let dir = TempDir::new("vca-two");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "digital");
+    let c = setup(&mut s, &dir);
+    // (the hiss of each cell is its own: off, for the plain arithmetic)
+    set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     let other = s
         .document()
         .root()
@@ -260,14 +255,13 @@ fn two_channels_share_a_vca_group() {
 }
 
 /// The analog desk's channels are mono, as the 4000's (I-23.13): what reaches one is summed, processed as one signal
-/// and placed by the pan at equal power; marked `stereo`, it is the stereo channel it was; the digital desk does
-/// not read the mark
+/// and placed by the pan at equal power; marked `stereo`, it is the stereo channel it was
 #[test]
 fn an_analog_channel_is_mono_unless_marked_stereo() {
     let dir = TempDir::new("mono");
     let mut s = session(&dir);
     // (the hiss of each cell is its own: off, to compare the sides sample by sample)
-    let c = setup(&mut s, &dir, "analog");
+    let c = setup(&mut s, &dir);
     set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     // the source is hard left, and comes out in the middle: the same on both sides
     let (l, r) = render(&s, &dir, "mono.wav");
@@ -285,11 +279,6 @@ fn an_analog_channel_is_mono_unless_marked_stereo() {
     let (l, r) = render(&s, &dir, "stereo.wav");
     assert!(peak(&r) < 1e-6 * peak(&l), "stereo keeps the sides: {}", peak(&r));
     assert!((peak(&l) / centre - 2.0 * 2f32.sqrt()).abs() < 0.03, "whole: {}", peak(&l) / centre);
-    // the digital desk's channels are stereo with or without the mark
-    set_path(&mut s, c, &["stereo"], Value::bool(false));
-    set_path(&mut s, ROOT, &["mixer", "mode"], Value::text("digital"));
-    let (l, r) = render(&s, &dir, "digital.wav");
-    assert!(peak(&l) > 0.01 && peak(&r) < 1e-6 * peak(&l), "digital: {}", peak(&r));
 }
 
 /// The stereo module's own controls (I-23.14, the SL 611S), through the engine: the input section's switches and
@@ -298,7 +287,7 @@ fn an_analog_channel_is_mono_unless_marked_stereo() {
 fn the_stereo_modules_input_and_image_sections() {
     let dir = TempDir::new("stereo-module");
     let mut s = session(&dir);
-    let c = setup(&mut s, &dir, "analog");
+    let c = setup(&mut s, &dir);
     set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     set_path(&mut s, ROOT, &["mixer", "vca"], Value::bool(false));
     set_path(&mut s, c, &["stereo"], Value::bool(true));

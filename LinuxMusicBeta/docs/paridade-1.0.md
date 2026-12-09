@@ -322,7 +322,7 @@ a ação contam como parcial.
 
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
-| F-MIX-001 | Modo analógico ou digital da mesa inteira | feito | aberto: decidido em P-17 (fica; digital limpo) e feito conforme a decisão; o projeto novo abre na mesa analógica (`mixer.mode` ausente); a analógica é uma 4000 G (07/12, "Mesa 4000 G (07/12): tela") | lm-doc/src/schemas.rs,lm-gui/src/pages/mixing.rs |
+| F-MIX-001 | Modo analógico ou digital da mesa inteira | feito | removido em 09/12: o programa tem uma mesa só, a analógica, uma 4000 G (07/12, "Mesa 4000 G (07/12): tela") | lm-doc/src/schemas.rs,lm-gui/src/pages/mixing.rs |
 | F-MIX-003 | Várias faixas num canal | feito |  | lm-doc/src/schemas.rs,lm-gui/src/screens/routing.rs |
 | F-MIX-004 | Criar canal | feito |  | lm-gui/src/pages/mixing.rs,lm-gui/src/actions.rs |
 | F-MIX-005 | Apagar canal | feito |  | lm-gui/src/pages/mixing.rs,lm-doc/src/schemas.rs |

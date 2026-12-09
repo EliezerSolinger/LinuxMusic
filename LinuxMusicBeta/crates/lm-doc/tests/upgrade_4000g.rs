@@ -126,3 +126,14 @@ fn the_channels_of_older_projects_stay_stereo() {
     assert_eq!(ch.get("stereo").and_then(Value::as_bool), Some(true));
     assert_eq!(ch.get("name").and_then(Value::as_text), Some("Bass"));
 }
+
+/// The desk has one mode now: the mixer of an older project loses its `mode`, whatever it was, and stays valid
+#[test]
+fn the_mixer_loses_its_mode() {
+    let reg = project_registry().unwrap();
+    for mode in ["analog", "digital"] {
+        let old = Value::object([("mode", Value::text(mode)), ("channels", Value::list([]))]);
+        let up = reg.upgrade("mixer", 3, old).unwrap();
+        assert!(up.get("mode").is_none(), "{mode}");
+    }
+}

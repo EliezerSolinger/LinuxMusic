@@ -1,4 +1,4 @@
-//! The legacy desk's channel-level controls through the engine (exports, digital desk so the arithmetic is plain):
+//! The legacy desk's channel-level controls through the engine (exports):
 //! TRIM, MONO, phase invert, swap, the master's PRE faders; and the rack's live display
 
 mod common;
@@ -21,7 +21,7 @@ fn peak(x: &[f32]) -> f32 {
     x.iter().fold(0.0f32, |p, v| p.max(v.abs()))
 }
 
-/// A digital desk: a sine track into a hard-left channel, into the channel under test `c`
+/// A sine track into a hard-left channel, into the channel under test `c`
 fn setup(s: &mut Session, dir: &TempDir) -> NodeId {
     s.create(dir.join("desk")).expect("create");
     let mut ch = None;
@@ -29,10 +29,19 @@ fn setup(s: &mut Session, dir: &TempDir) -> NodeId {
     let mut src = None;
     s.document_mut()
         .transact(Label::new("test"), |e| {
-            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("mode")], Value::text("digital"))?;
+            // (stereo channels, without the cells' sound and hiss: the arithmetic is plain)
+            for key in ["vca", "noise"] {
+                e.set(ROOT, &[PathStep::key("mixer"), PathStep::key(key)], Value::bool(false))?;
+            }
             // The channel under test receives a hard-left channel (the pan before it)
-            let c = e.insert(ROOT, "mixer.channels", 0, Value::empty_object())?;
-            let left = e.insert(ROOT, "mixer.channels", 1, Value::object([("pan", Value::real(-1.0)?)]))?;
+            let stereo = Value::object([("stereo", Value::bool(true))]);
+            let c = e.insert(ROOT, "mixer.channels", 0, stereo)?;
+            let left = e.insert(
+                ROOT,
+                "mixer.channels",
+                1,
+                Value::object([("pan", Value::real(-1.0)?), ("stereo", Value::bool(true))]),
+            )?;
             e.set(left, &[PathStep::key("output")], Value::text(c.to_string()))?;
             src = Some(left);
             let inst = Value::object([
@@ -119,11 +128,12 @@ fn trim_mono_phase_swap_and_the_pre_faders() {
     let (l, _) = render(&s, &dir, "phase.wav");
     assert!(l.iter().zip(&l0).all(|(a, b)| (a + b).abs() < 1.0e-6), "phase");
     set(&mut s, c, "phaseInvert", Value::bool(false));
-    // Mono: the hard-left input sums to (L+R)/2 on both sides
+    // Mono: the hard-left input sums to (L+R)/2, placed in the middle at equal power (-3 dB on each side)
     set(&mut s, c, "mono", Value::bool(true));
     let (l, r) = render(&s, &dir, "mono.wav");
+    let centred = peak(&l0) / 2.0 * std::f32::consts::FRAC_1_SQRT_2;
     assert!(
-        (peak(&l) - peak(&l0) / 2.0).abs() < 1.0e-3 && (peak(&r) - peak(&l0) / 2.0).abs() < 1.0e-3,
+        (peak(&l) - centred).abs() < 1.0e-3 && (peak(&r) - centred).abs() < 1.0e-3,
         "mono: {} {} {}",
         peak(&l),
         peak(&r),
@@ -290,13 +300,19 @@ fn the_dry_side_is_delayed_by_the_inserts_latency() {
     let mut track = None;
     s.document_mut()
         .transact(Label::new("test"), |e| {
-            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("mode")], Value::text("digital"))?;
+            // (a stereo channel, without the cells' hiss: the click comes out whole)
+            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("noise")], Value::bool(false))?;
             let late = Value::object([
                 ("plugin", Value::text("late")),
                 ("version", Value::int(1)),
                 ("wet", Value::real(0.5)?),
             ]);
-            let c = e.insert(ROOT, "mixer.channels", 0, Value::object([("inserts", Value::list([late]))]))?;
+            let c = e.insert(
+                ROOT,
+                "mixer.channels",
+                0,
+                Value::object([("inserts", Value::list([late])), ("stereo", Value::bool(true))]),
+            )?;
             let inst = Value::object([("plugin", Value::text("click")), ("version", Value::int(1))]);
             let t = e.insert(ROOT, "tracks", 0, Value::object([("instrument", inst)]))?;
             let it =
@@ -320,11 +336,11 @@ fn the_dry_side_is_delayed_by_the_inserts_latency() {
         .expect("route");
     settle(&mut s);
     let (l, _) = render(&s, &dir, "lat.wav");
-    let hits: Vec<(usize, f32)> =
-        l.iter().enumerate().filter(|(_, v)| v.abs() > 1.0e-6).map(|(i, v)| (i, *v)).collect();
-    // One click of 0.5 + 0.5 at one sample: the dry half waited exactly as long as the wet half
+    let hits: Vec<(usize, f32)> = l.iter().enumerate().filter(|(_, v)| v.abs() > 0.1).map(|(i, v)| (i, *v)).collect();
+    // One click of 0.5 + 0.5 at one sample (the rack's filters leave only a tail far under it): the dry half
+    // waited exactly as long as the wet half
     assert_eq!(hits.len(), 1, "{hits:?}");
-    assert!((hits[0].1 - 1.0).abs() < 1.0e-6, "{hits:?}");
+    assert!((hits[0].1 - 1.0).abs() < 0.05, "{hits:?}");
 }
 
 #[test]

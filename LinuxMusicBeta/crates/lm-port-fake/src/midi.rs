@@ -392,11 +392,6 @@ impl FakePort {
         if node.kind != b'm' || self.doc.find(node).is_none() {
             return None;
         }
-        let analog =
-            self.doc.root().get("mixer").and_then(|m| m.get("mode")).and_then(Value::as_text) != Some("digital");
-        if !analog {
-            return None;
-        }
         let peak = self.telemetry.peak(node);
         let db = if peak > 0.0 { 20.0 * peak.log10() } else { -100.0 };
         let master = node == lm_doc::MASTER;

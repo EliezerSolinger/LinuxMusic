@@ -413,14 +413,6 @@ pub fn insert(doc: &mut Document, channel: NodeId, p: Value) -> NodeId {
     out.expect("insert")
 }
 
-pub fn digital(doc: &mut Document) {
-    edit(doc, |e| {
-        let mixer = e.root().get("mixer").cloned().unwrap_or_default();
-        let _ = mixer;
-        e.set(ROOT, &[k("mixer"), k("mode")], text("digital"))
-    });
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // Builds, as the session will do them
 

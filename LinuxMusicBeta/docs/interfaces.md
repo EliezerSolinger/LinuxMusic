@@ -2374,8 +2374,7 @@ ruído; o das válvulas está descrito abaixo.
 ### I-23.13 Canais mono
 
 Os canais da mesa analógica são **mono**, como os da 4000, a menos que o canal tenha `stereo: true` (campo opcional
-do canal, versão 4; chip "Stereo" na configuração do canal). A mesa digital não lê o campo: lá o canal tem a
-largura de `channels`, como sempre.
+do canal, versão 4; chip "Stereo" na configuração do canal).
 
 - **No processamento:** o canal mono tem largura 1 no grafo inteiro. O que chega nele é somado (média dos lados),
   o rack, os inserts, o VCA e o fader correm sobre um sinal só, e os envios pré-fader saem mono.

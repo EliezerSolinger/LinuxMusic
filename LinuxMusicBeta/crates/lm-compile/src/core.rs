@@ -1234,11 +1234,10 @@ impl CompilerCore {
         self.caches.begin();
         let mut plan = Plan { mpe: env.mpe_ports.clone(), ..Plan::default() };
         let mixer = root.get("mixer").cloned().unwrap_or_default();
-        let analog = text(&mixer, "mode", "analog") != "digital";
-        // The sound of the desk's VCAs (I-23.12): the analog desk's, when the project has it on
-        let vca = analog && flag(&mixer, "vca", false);
+        // The sound of the desk's VCAs (I-23.12), when the project has it on
+        let vca = flag(&mixer, "vca", false);
         // The desk's noise: the hiss of the same cells, with its own switch
-        let noise = analog && flag(&mixer, "noise", false);
+        let noise = flag(&mixer, "noise", false);
         let transport = root.get("transport").cloned().unwrap_or_default();
         let project_transpose = int(&transport, "transpose", 0).clamp(-12, 12) as i32;
 
@@ -1248,7 +1247,7 @@ impl CompilerCore {
                 // The analog desk's channels are mono, as the 4000's, unless marked `stereo` (I-23.13)
                 // (the older `mono` switch, which summed a stereo channel, means the same here)
                 let mono = !flag(c, "stereo", false) || flag(c, "mono", false);
-                let width = if analog && mono { 1 } else { channels(c, 2) };
+                let width = if mono { 1 } else { channels(c, 2) };
                 Some(ChannelView { id: id_of(c)?, value: c, master: false, width })
             })
             .collect();
@@ -1733,7 +1732,6 @@ impl CompilerCore {
                     || on("mono")
                     || ["phaseLeft", "phaseRight", "ms", "monoLeft", "monoRight"].into_iter().any(on));
             let wants_polarity = !c.master && (on("phaseInvert") || on("swap") || on("imageIn"));
-            let wants_pre = c.master && (has("preLeft") || has("preRight"));
             let monitor = if c.master { env.monitor.clone() } else { None };
             let seed = Rng::seed_for(s.seed, id_number(c.id));
             let inserts: Vec<(&Value, InsertPoint)> = items(c.value, "inserts")
@@ -1754,14 +1752,7 @@ impl CompilerCore {
             // The chain before the fader: (node, input width, output width)
             let mut prev = (input, w);
             let add_rack = |this: &Self, plan: &mut Plan, stages: Vec<Stage>, prev: &mut (usize, u16)| {
-                // The digital desk has no rack, but the channel-level controls and the monitoring still run
-                let digital_ok = stages.iter().all(|st| match st {
-                    Stage::Input | Stage::Polarity => true,
-                    Stage::MasterDrive => wants_pre,
-                    Stage::MasterTransformer => monitor.is_some(),
-                    _ => false,
-                });
-                if stages.is_empty() || (!analog && !digital_ok) {
+                if stages.is_empty() {
                     return;
                 }
                 let k = NodeKey::Rack(c.id, stages[0]);
@@ -1776,9 +1767,6 @@ impl CompilerCore {
                     && let Some(m) = &monitor
                 {
                     seg = seg.with("monitor", m.clone());
-                }
-                if !analog {
-                    seg = seg.with("digital", Value::bool(true));
                 }
                 if vca {
                     seg = seg.with("vcaSound", Value::bool(true));

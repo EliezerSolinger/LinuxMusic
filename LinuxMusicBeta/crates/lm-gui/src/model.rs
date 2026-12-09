@@ -437,7 +437,6 @@ pub struct Song {
     pub metronome: bool,
     pub count_in: i64,
     pub transpose: i64,
-    pub analog: bool,
 }
 
 pub fn song(root: &Value) -> Song {
@@ -451,7 +450,6 @@ pub fn song(root: &Value) -> Song {
         metronome: tr(&["metronome", "on"]).as_bool().unwrap_or(false),
         count_in: tr(&["metronome", "countIn"]).as_int().unwrap_or(0),
         transpose: tr(&["transpose"]).as_int().unwrap_or(0),
-        analog: at(root, &["mixer", "mode"]).and_then(Value::as_text) != Some("digital"),
     }
 }
 

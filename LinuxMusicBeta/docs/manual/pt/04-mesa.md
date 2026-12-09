@@ -1,6 +1,6 @@
 # Mesa de mixagem
 
-A página Mixagem tem um canal por faixa, os retornos e o master. A chave ANALÓGICA / DIGITAL troca o tipo da mesa.
+A página Mixagem tem um canal por faixa, os retornos e o master.
 
 - Setas esquerda e direita escolhem o canal; cima e baixo mexem no fader (Shift: 3 dB, Ctrl: 0,1 dB).
 - M e S: mudo e solo. O botão Master do transporte corta a saída inteira.

@@ -219,7 +219,7 @@
         "volume": 1.0
       }
     },
-    "version": 3
+    "version": 4
   },
   "mixer.channel": {
     "defaults": {
@@ -512,7 +512,7 @@
         }
       }
     },
-    "version": 6
+    "version": 7
   },
   "project.settings": {
     "defaults": {

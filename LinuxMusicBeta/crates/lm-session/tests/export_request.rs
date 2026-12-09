@@ -6,10 +6,10 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::*;
-use lm_base::{Cancel, Label, Progress};
+use lm_base::{Cancel, Progress};
 use lm_session::Session;
 use lm_session::export::{ExportRequest, export_request};
-use lm_state::{NodeId, PathStep, ROOT, Value};
+use lm_state::{NodeId, Value};
 
 fn read(path: &Path) -> (Vec<f32>, u32) {
     let mut r = lm_sys_sndfile::Reader::open(path).expect("open");
@@ -19,15 +19,10 @@ fn read(path: &Path) -> (Vec<f32>, u32) {
     (buf, r.info().rate)
 }
 
-/// Two synth tracks on a digital desk, two bars
+/// Two synth tracks, two bars
 fn song(dir: &TempDir) -> (Session, NodeId, NodeId) {
     let mut s = session(dir);
     s.create(dir.join("song")).expect("create");
-    s.document_mut()
-        .transact(Label::new("test"), |e| {
-            e.set(ROOT, &[PathStep::key("mixer"), PathStep::key("mode")], Value::text("digital"))
-        })
-        .expect("digital");
     let a = add_synth_track(&mut s, "Bass");
     add_notes(&mut s, a, &[(36, 0, 3840), (43, 3840, 3840)]);
     let b = add_synth_track(&mut s, "Lead");

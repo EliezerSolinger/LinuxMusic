@@ -1,15 +1,12 @@
-//! The mixing page: the legacy desk (legado/src/gui: MixerView.cpp, MixerChannelView.cpp, MasterSectionView.cpp),
-//! reproduced faithfully in both of its modes (user's decision of 20/11, decisoes-autonomas.md "A mesa de mixagem").
+//! The mixing page: the analog desk, an SSL 4000 G (the legacy's layout in legado/src/gui: MixerView.cpp,
+//! MixerChannelView.cpp, MasterSectionView.cpp; the program has this one desk only, decisoes-autonomas.md, 09/12).
 //!
 //! - The channels in a row, then the ghost channel that adds one; the effect returns at the right, next to the master
-//!   with its master section; on the far right the ANALOG / DIGITAL switch, the selected channel's settings and its
-//!   effects rack.
+//!   with its master section; on the far right the meters' reading, the selected channel's settings and its effects
+//!   rack.
 //! - A strip, from the top: the send button or the receive arrow, the knob of the selected channel's send to it, the
-//!   channel's number; in analog mode the strip of an analog desk (INPUT, FILTER, DYN, EQ), in digital mode the effects
-//!   by name; the sends to the effect returns; the pan; the fader over its meters with the peak above it, and beside it
-//!   M, S, Ø, ⇄ and, in analog mode, the effects as LEDs; the name.
-//! - The digital desk is the plain strip: no analog controls, the effects by name. Switching keeps the strip's
-//!   settings for when the user switches back (the document keeps the rack; the compiler leaves it out in digital).
+//!   channel's number; the strip of the 4000 G (INPUT, FILTER, DYN, EQ); the sends to the effect returns; the pan; the
+//!   fader over its meters with the peak above it, and beside it M, S, Ø, ⇄ and the effects as LEDs; the name.
 //!
 //! What differs from the legacy, and why, is written in decisoes-autonomas.md ("A mesa nova e a do legado").
 //!
@@ -20,11 +17,11 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 use gpui::{
-    AnyElement, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Subscription, WeakEntity,
-    Window, canvas, div, prelude::*, px,
+    AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Subscription, WeakEntity, Window, canvas,
+    div, prelude::*, px,
 };
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::{EditOp, Label, NodeId, PathStep, ROOT, Ref, Value};
 
@@ -33,7 +30,7 @@ mod ssl_config;
 mod ssl_master;
 mod ssl_models;
 
-use super::desk::{self, Light, Role, Slot, col, rgb};
+use super::desk::{self, Slot, col, rgb};
 use crate::actions::{
     AddChannel, FaderDown, FaderDownCoarse, FaderDownFine, FaderUp, FaderUpCoarse, FaderUpFine, MoveChannelLeft,
     MoveChannelRight, RemoveChannel, RenameChannel, SelectLeft, SelectRight,
@@ -160,13 +157,6 @@ pub const MASTER_KNOBS: &[Knob] = &[WIDTH, M_BASS, M_FREQ, AIR, THR, B_RATIO, MA
 const ATTACK_MS: [f64; 6] = [0.1, 0.3, 1.0, 3.0, 10.0, 30.0];
 const RELEASE_S: [f64; 4] = [0.1, 0.3, 0.6, 1.2];
 
-/// The heights of the strip's upper area, as tall in every strip so the faders line up (MixerView::alignStrips): the
-/// tallest of a channel's and the master section's, per mode
-const UPPER_ANALOG: f32 = 413.0;
-const UPPER_DIGITAL: f32 = 368.0;
-const NAME_H: f32 = 15.0;
-const SLOT_H: f32 = 11.0;
-
 // --- what a gesture moves ---------------------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
@@ -196,12 +186,6 @@ enum Menu {
     /// a switch's menu: only the MIDI items (its node and field path)
     Switch(NodeId, &'static [&'static str]),
     Strip(NodeId),
-    Choice {
-        id: NodeId,
-        sec: &'static str,
-        key: &'static str,
-        choices: &'static [&'static str],
-    },
     Effect(NodeId, NodeId),
 }
 
@@ -338,8 +322,6 @@ pub struct MixingPage {
     /// the page's bounds in the window: the menus and the hint are placed in its coordinates
     page: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
     fader_h: f32,
-    /// the rows of send knobs, two returns to a row: the upper areas grow by the extra rows
-    send_rows: usize,
     /// The analog desk's scale this frame (1.0 = the design size that fits a 1080p window), the big fader's height
     /// and the master section's, in pixels
     u: f32,
@@ -354,10 +336,6 @@ pub struct MixingPage {
 
 fn channels(core: &Core) -> Vec<ChannelView> {
     model::channels(core.port().root())
-}
-
-fn is_analog(core: &Core) -> bool {
-    model::song(core.port().root()).analog
 }
 
 impl MixingPage {
@@ -408,7 +386,6 @@ impl MixingPage {
             clips: HashMap::new(),
             page: Default::default(),
             fader_h: 300.0,
-            send_rows: 1,
             u: 1.0,
             master_fader_h: 200.0,
             config: None,
@@ -684,13 +661,13 @@ impl MixingPage {
         let normal =
             chs.iter().filter(|c| order.contains(&c.id) && matches!(c.kind, ChannelKind::Normal | ChannelKind::Group));
         if let Some(n) = normal.map(|c| c.id).position(|c| c == id) {
-            let w = self.strip_w(is_analog(self.core.read(cx)));
+            let w = self.strip_w();
             self.scroll = (n as f32 * w - 2.0 * w).max(0.0);
         }
         cx.notify();
     }
 
-    /// The faders' Link of the digital desk is a VCA group now (I-23.7): the selected channels go to one group, or
+    /// The faders' Link is a VCA group (I-23.7): the selected channels go to one group, or
     /// leave it when they are all in one already
     fn link_selected(&mut self, cx: &mut Context<Self>) {
         let mut set = self.multi.clone();
@@ -1017,36 +994,6 @@ impl MixingPage {
         }
     }
 
-    /// An FX send knob pressed with no send yet: the send is made at 0 first, then the knob moves it
-    fn send_to_return(
-        &mut self,
-        ch: NodeId,
-        ret: NodeId,
-        ev: &MouseDownEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let existing = self.channel(ch, cx).and_then(|c| c.sends.iter().find(|s| s.to == ret).map(|s| s.id));
-        let sid = match existing {
-            Some(s) => s,
-            None if ev.button == MouseButton::Left && ev.click_count == 1 => {
-                let n = self.channel(ch, cx).map_or(0, |c| c.sends.len());
-                let node = Value::object([
-                    ("to", Value::text(ret.to_string())),
-                    ("amount", Value::real(0.0).unwrap_or_default()),
-                ]);
-                let op = EditOp::Insert { temp: 0, parent: Ref::Id(ch), list: "sends".into(), index: n, node };
-                let made = self.core.update(cx, |core, _| core.report(|pt| pt.apply(Label::new("Send"), vec![op])));
-                match made.and_then(|a| a.created.first().map(|(_, id)| *id)) {
-                    Some(id) => id,
-                    None => return,
-                }
-            }
-            None => return,
-        };
-        self.press(Target::Send(sid), 160.0, ch, ev, window, cx);
-    }
-
     /// An effect's controls: in the page's own rack (the channel of the insert is selected, so the rack shows it)
     fn open_effect(&mut self, insert: NodeId, _window: &mut Window, cx: &mut Context<Self>) {
         let owner = channels(self.core.read(cx)).into_iter().find(|c| c.inserts.iter().any(|x| x.id == insert));
@@ -1168,156 +1115,7 @@ impl MixingPage {
         })
     }
 
-    /// A desk knob of `k` on node `id`, interactive
-    fn desk_knob(&self, id: NodeId, channel: NodeId, k: Knob, enabled: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let t = Target::Knob(id, k);
-        let travel = self.travel_of(&t, cx);
-        let sel = format!("rk-{}-{}-{}", id.number, if k.sec.is_empty() { "ch" } else { k.sec }, k.key);
-        let s2 = sel.clone();
-        let (t1, t2, t3) = (t.clone(), t.clone(), t);
-        div()
-            .id(SharedString::from(sel))
-            .debug_selector(move || s2.clone())
-            .role(gpui::Role::Slider)
-            .aria_label(SharedString::from(tr(k.name)))
-            .aria_numeric_value(travel)
-            .aria_min_numeric_value(0.0)
-            .aria_max_numeric_value(1.0)
-            .cursor_ns_resize()
-            .child(desk::desk_knob(k.cap, tr(k.label), travel, enabled))
-            .on_scroll({
-                let t = Target::Knob(id, k);
-                cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_knob(t.clone(), ev, cx))
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0, channel, ev, w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0, channel, ev, w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0, channel, ev, w, cx)),
-            )
-    }
-
-    /// A desk switch choosing among a few options: a click goes to the next one, the right button lists them
-    #[allow(clippy::too_many_arguments)]
-    fn choice_button(
-        &self,
-        ch: NodeId,
-        sec: &'static str,
-        key: &'static str,
-        choices: &'static [&'static str],
-        now: String,
-        light: Light,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let shown = choice_name(key, &now);
-        desk::desk_button(
-            SharedString::from(format!("ch-{}-{sec}-{key}", ch.number)),
-            shown,
-            light != Light::Plain,
-            light,
-            44.0,
-            11.0,
-            7.0,
-        )
-        .debug_selector(move || format!("choice-{}-{sec}-{key}", ch.number))
-        .on_click(cx.listener(move |p, _, _, cx| p.next_choice(ch, sec, key, choices, &now, cx)))
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                cx.stop_propagation();
-                p.menu = Some((Menu::Choice { id: ch, sec, key, choices }, ev.position));
-                cx.notify();
-            }),
-        )
-    }
-
-    /// The effects by name, in digital mode (EffectSlotList): the LED turns one on or off, a double click opens it
-    /// (or adds one in an empty slot), the right button opens its menu
-    fn slot_list(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
-        let id = ch.id;
-        let count = ch.inserts.len();
-        div().w(px(desk::NAME_W)).h(px(desk::SLOTS as f32 * SLOT_H)).flex().flex_col().children((0..desk::SLOTS).map(
-            |k| {
-                let row = div()
-                    .id(SharedString::from(format!("slot-{}-{k}", id.number)))
-                    .debug_selector(move || format!("slot-{}-{k}", id.number))
-                    .h(px(SLOT_H - 1.0))
-                    .mb(px(1.))
-                    .flex()
-                    .items_center()
-                    .bg(gpui::rgba(0xffffff10))
-                    // the slot's own clicks, not the strip's (a double click on the strip renames it)
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
-                if k >= count {
-                    return row.on_click(cx.listener(move |p, ev: &ClickEvent, w, cx| {
-                        if ev.click_count() == 2 {
-                            p.add_effect(id, w, cx);
-                        }
-                    }));
-                }
-                if k == desk::SLOTS - 1 && count > desk::SLOTS {
-                    return row
-                        .justify_center()
-                        .text_size(px(8.))
-                        .text_color(rgb(col::TEXT))
-                        .child(trf("+{0} more", &[&(count - desk::SLOTS + 1)]));
-                }
-                let ins = &ch.inserts[k];
-                let (iid, bypass) = (ins.id, ins.bypass);
-                row.child(
-                    div()
-                        .id(SharedString::from(format!("led-{}", iid.number)))
-                        .debug_selector(move || format!("slot-led-{}", iid.number))
-                        .w(px(9.))
-                        .h_full()
-                        .flex()
-                        .items_center()
-                        .pl(px(2.))
-                        .child(div().w(px(4.)).h(px(4.)).bg(rgb(if bypass {
-                            col::SLOT_LED_OFF
-                        } else {
-                            col::GREEN_LED
-                        })))
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            cx.stop_propagation();
-                            p.toggle(iid, &["bypass"], bypass, cx)
-                        })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .overflow_hidden()
-                        .text_size(px(8.))
-                        .line_height(px(SLOT_H - 1.0))
-                        .text_color(rgb(if bypass { 0x6e7680 } else { col::TEXT }))
-                        .child(effect_name(&ins.plugin)),
-                )
-                .on_click(cx.listener(move |p, ev: &ClickEvent, w, cx| {
-                    p.select(id, false, cx);
-                    if ev.click_count() == 2 {
-                        p.open_effect(iid, w, cx);
-                    }
-                }))
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                        cx.stop_propagation();
-                        p.menu = Some((Menu::Effect(id, iid), ev.position));
-                        cx.notify();
-                    }),
-                )
-            },
-        ))
-    }
-
-    /// The engine's readings of every channel this frame (`CorePort::display`, the rack layout); none in the
-    /// digital desk. The CLIP LED lights when the clip count moves and stays lit a moment
+    /// The engine's readings of every channel this frame (`CorePort::display`, the rack layout). The CLIP LED lights when the clip count moves and stays lit a moment
     fn read_engine(&mut self, chs: &[ChannelView], cx: &Context<Self>) {
         use lm_port::trees::rack_display as d;
         let now = std::time::Instant::now();
@@ -1355,236 +1153,7 @@ impl MixingPage {
         }
     }
 
-    /// The upper area of a channel's strip: send button or receive arrow, send knob, number, the analog section or
-    /// the effect list, the FX sends
-    fn upper(
-        &self,
-        ch: &ChannelView,
-        number: Option<usize>,
-        chs: &[ChannelView],
-        analog: bool,
-        cx: &Context<Self>,
-    ) -> Div {
-        let id = ch.id;
-        let selected = self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).filter(|s| s.id != id);
-        // the selected channel's routes to and from this one (MixerView::updateMixerChannel)
-        let send_from_selected = selected.and_then(|s| s.sends.iter().find(|x| x.to == id));
-        let receives = selected.is_some_and(|s| ch.output == Some(s.id) || ch.sends.iter().any(|x| x.to == s.id));
-        let loops = selected.is_none_or(|s| leads_to(chs, id, s.id));
-        // a send knob per return (P-19), two to a row as the legacy's FX1 and FX2
-        let returns: Vec<&ChannelView> = chs.iter().filter(|c| c.kind == ChannelKind::Return).collect();
-        let is_return = ch.kind == ChannelKind::Return;
-        let from = selected.map_or(id, |s| s.id);
-        let mut d = div().w(px(desk::NAME_W)).h(px(self.upper_h(analog))).flex().flex_col().items_center().gap(px(2.));
-        d = d.child(div().h(px(14.)).child(if receives {
-            desk::receive_arrow().into_any_element()
-        } else if loops {
-            div().into_any_element()
-        } else {
-            desk::send_button(SharedString::from(format!("send-{}", id.number)), send_from_selected.is_some())
-                .debug_selector(move || format!("send-{}", id.number))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_click(cx.listener(move |p, _, _, cx| p.toggle_send(id, cx)))
-                .into_any_element()
-        }));
-        // the knob of the selected channel's send to this one, and the arrow into the strip
-        d = d.child(div().h(px(26.)).children(send_from_selected.map(|s| {
-            let t = Target::Send(s.id);
-            let travel = self.travel_of(&t, cx);
-            let (t1, t2) = (t.clone(), t);
-            div()
-                .id(SharedString::from(format!("sendknob-{}", id.number)))
-                .debug_selector(move || format!("sendknob-{}", id.number))
-                .cursor_ns_resize()
-                .child(desk::plain_knob(travel, 26.0))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0, from, ev, w, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0, from, ev, w, cx)),
-                )
-        })));
-        // the arrow into the strip, and PRE: this send taps before the fader (the model's `pre`), lit when it does
-        d = d.child(
-            div().h(px(8.)).flex().justify_center().items_center().gap(px(2.)).children(
-                send_from_selected
-                    .map(|s| {
-                        let (sid, pre) = (s.id, s.pre);
-                        [
-                            desk::send_arrow().w(px(14.)).into_any_element(),
-                            desk::desk_button(
-                                SharedString::from(format!("sendpre-{}", id.number)),
-                                "PRE",
-                                pre,
-                                Light::Amber,
-                                22.0,
-                                8.0,
-                                6.0,
-                            )
-                            .debug_selector(move || format!("sendpre-{}", id.number))
-                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_click(cx.listener(move |p, _, _, cx| p.toggle(sid, &["pre"], pre, cx)))
-                            .into_any_element(),
-                        ]
-                    })
-                    .into_iter()
-                    .flatten(),
-            ),
-        );
-        // the number (an effect return has none: the channels are numbered without them)
-        d = d.child(div().h(px(13.)).children(number.filter(|_| !is_return).map(desk::lcd)));
-        // the sends to the effect returns (not on the returns themselves)
-        let rows = self.send_rows as f32;
-        d = d.child(
-            div()
-                .w(px(desk::NAME_W))
-                .h(px((desk::KNOB_D + desk::KNOB_LABEL_H) * rows))
-                .flex()
-                .flex_wrap()
-                .justify_center()
-                .when(!is_return, |d| {
-                    d.children(returns.iter().enumerate().map(|(i, r)| {
-                        let rid = r.id;
-                        let travel =
-                            ch.sends.iter().find(|s| s.to == rid).map_or(0.0, |s| view::gain_to_travel(s.amount));
-                        let sel = format!("fx-{}-{}", id.number, i + 1);
-                        let s2 = sel.clone();
-                        div()
-                            .id(SharedString::from(sel))
-                            .debug_selector(move || s2.clone())
-                            .cursor_ns_resize()
-                            .child(desk::desk_knob(col::FX_SEND, format!("FX{}", i + 1), travel, true))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |p, ev: &MouseDownEvent, w, cx| p.send_to_return(id, rid, ev, w, cx)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Right,
-                                cx.listener(move |p, ev: &MouseDownEvent, w, cx| p.send_to_return(id, rid, ev, w, cx)),
-                            )
-                    }))
-                }),
-        );
-        if !analog {
-            d = d.child(self.slot_list(ch, cx));
-        }
-        d
-    }
-
-    /// The fader row: the peak above the fader, and beside it M, S, Ø, ⇄ and (analog) the effect LEDs
-    fn fader_row(&self, ch: &ChannelView, analog: bool, cx: &Context<Self>) -> Div {
-        let id = ch.id;
-        let mode = meter_mode(self.core.read(cx));
-        let levels = meter_sides(self.core.read(cx), id, mode);
-        let peak = self.peaks.get(&id).copied().unwrap_or(-100.0);
-        let role = match ch.kind {
-            ChannelKind::Master => Role::Post,
-            ChannelKind::Return => Role::Return,
-            _ => Role::Channel,
-        };
-        let master = ch.kind == ChannelKind::Master;
-        let fader_w = if master { desk::POST_FADER_W } else { desk::FADER_W };
-        let travel = view::gain_to_travel(ch.volume);
-        let fader_h = self.fader_h;
-        let grab = fader_h - desk::HANDLE_H;
-        let fader = div()
-            .id(SharedString::from(format!("fader-{}", id.number)))
-            .debug_selector(move || format!("fader-{}", id.number))
-            .role(gpui::Role::Slider)
-            .aria_label(SharedString::from(format!("{} {}", tr("Volume"), ch.name)))
-            .aria_numeric_value(view::gain_to_db(ch.volume).max(-60.0))
-            .h(px(fader_h))
-            .cursor_ns_resize()
-            .child(desk::fader(travel, levels, role, fader_w))
-            .on_scroll(cx.listener(move |p, ev: &ScrollEvent, _, cx| p.wheel_fader(id, ev, cx)))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, "volume"), grab, id, ev, w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, "volume"), grab, id, ev, w, cx)),
-            )
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, "volume"), grab, id, ev, w, cx)),
-            );
-        let fader_column = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                desk::peak_indicator(SharedString::from(format!("peak-{}", id.number)), peak, mode)
-                    .debug_selector(move || format!("peak-{}", id.number))
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.peaks.insert(id, -100.0);
-                        cx.notify();
-                    })),
-            )
-            .child(fader)
-            .when(master, |d| d.child(fader_label("POST")));
-        let letter = |key: &'static str, text: &'static str, on: bool, l: Light| {
-            let field: &'static [&'static str] = match key {
-                "mute" => &["mute"],
-                "solo" => &["solo"],
-                "phase" => &["phaseInvert"],
-                _ => &["swap"],
-            };
-            desk::desk_button(SharedString::from(format!("{key}-{}", id.number)), text, on, l, 13.0, 13.0, 9.0)
-                .debug_selector(move || format!("{key}-{}", id.number))
-                .on_mouse_down(MouseButton::Right, self.switch_menu(id, field, cx))
-                .on_click(cx.listener(move |p, _, _, cx| {
-                    let path: &[&str] = match key {
-                        "mute" => &["mute"],
-                        "solo" => &["solo"],
-                        "phase" => &["phaseInvert"],
-                        _ => &["swap"],
-                    };
-                    p.toggle(id, path, on, cx)
-                }))
-        };
-        // an effect the engine silenced (it panicked or made NaN, I-9.3) is red, as the legacy's corrupted audio
-        let slots: Vec<Slot> = {
-            let meters = &self.core.read(cx).port().telemetry().meters;
-            ch.inserts
-                .iter()
-                .map(|i| {
-                    if meters.get(&i.id).is_some_and(|m| m.dead) {
-                        Slot::Corrupted
-                    } else if i.bypass {
-                        Slot::Off
-                    } else {
-                        Slot::On
-                    }
-                })
-                .collect()
-        };
-        let inserts: Vec<NodeId> = ch.inserts.iter().map(|i| i.id).collect();
-        let buttons = div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.))
-            .pt(px(14.))
-            .child(letter("mute", "M", ch.mute, Light::Mute))
-            // the master has no solo, phase or swap in the model
-            .when(!master, |d| {
-                d.child(letter("solo", "S", ch.solo, Light::Solo))
-                    .child(letter("phase", "Ø", ch.phase_invert, Light::Amber))
-                    .child(letter("swap", "⇄", ch.swap, Light::Amber))
-            })
-            .when(analog, |d| d.child(div().h(px(2.))).child(self.effect_leds(ch, slots, inserts, cx)));
-        let mut row = div().flex().flex_row().justify_center().gap(px(2.));
-        if master {
-            row = row.child(self.pre_faders(ch, cx)).child(div().pt(px(14.)).child(desk::db_scale(fader_h)));
-        }
-        row.child(fader_column).child(buttons)
-    }
-
-    /// The effects as LEDs beside the fader, in analog mode (EffectLeds): five slots, the last standing for the
+    /// The effects as LEDs beside the fader (EffectLeds): five slots, the last standing for the
     /// rest; a double click opens the slot's effect (or adds one in an empty slot), the right button its menu
     fn effect_leds(&self, ch: &ChannelView, slots: Vec<Slot>, inserts: Vec<NodeId>, cx: &Context<Self>) -> Div {
         let id = ch.id;
@@ -1632,206 +1201,13 @@ impl MixingPage {
         }))
     }
 
-    /// The master's PRE faders, one per side, which LINK moves together (MixerChannelView, master)
-    fn pre_faders(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
-        let id = ch.id;
-        let (l, r, link) = ch.pre;
-        let fader_h = self.fader_h;
-        let grab = fader_h - desk::HANDLE_H;
-        let one = |key: &'static str, gain: f64| {
-            div()
-                .id(SharedString::from(format!("{key}-{}", id.number)))
-                .debug_selector(move || key.to_string())
-                .h(px(fader_h))
-                .cursor_ns_resize()
-                .child(desk::fader(view::gain_to_travel(gain), [0.0, 0.0], Role::Pre, desk::PRE_FADER_W))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, key), grab, id, ev, w, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Right,
-                    cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, key), grab, id, ev, w, cx)),
-                )
-                .on_mouse_down(
-                    MouseButton::Middle,
-                    cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, key), grab, id, ev, w, cx)),
-                )
-        };
-        div()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.))
-            .child(
-                desk::desk_button("pre-link", tr("LINK"), link, Light::Amber, 30.0, 12.0, 7.0)
-                    .debug_selector(|| "pre-link".into())
-                    .on_click(cx.listener(move |p, _, _, cx| {
-                        p.apply("Link", vec![EditOp::set(id, &["preLink"], Value::bool(!link))], cx)
-                    })),
-            )
-            .child(div().flex().gap(px(2.)).child(one("preLeft", l)).child(one("preRight", r)))
-            .child(fader_label("PRE  L  R"))
-    }
-
-    /// A strip of the desk in the mode it is in: the 4000 G channel in analog
-    fn any_strip(
-        &self,
-        ch: &ChannelView,
-        number: Option<usize>,
-        chs: &[ChannelView],
-        analog: bool,
-        cx: &Context<Self>,
-    ) -> AnyElement {
-        match (analog, ch.kind) {
-            (true, ChannelKind::Master) => self.ssl_master(ch, cx).into_any_element(),
-            (false, _) => self.strip(ch, number, chs, analog, cx).into_any_element(),
-            (true, _) => self.ssl_strip(ch, number, chs, cx).into_any_element(),
+    /// A strip of the desk: the master section, or the 4000 G channel
+    fn strip(&self, ch: &ChannelView, number: Option<usize>, chs: &[ChannelView], cx: &Context<Self>) -> AnyElement {
+        match ch.kind {
+            ChannelKind::Master => self.ssl_master(ch, cx).into_any_element(),
+            _ => self.ssl_strip(ch, number, chs, cx).into_any_element(),
         }
     }
-
-    fn strip(
-        &self,
-        ch: &ChannelView,
-        number: Option<usize>,
-        chs: &[ChannelView],
-        analog: bool,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let id = ch.id;
-        let active = self.selected == Some(id) || self.multi.contains(&id);
-        let master = ch.kind == ChannelKind::Master;
-        let group = ch.output.and_then(|o| chs.iter().find(|c| c.id == o && c.kind == ChannelKind::Group));
-        let renaming = self.renaming.as_ref().filter(|(r, ..)| *r == id).map(|(_, s, _)| s.clone());
-        let pan = div()
-            .w(px(desk::NAME_W))
-            .h(px(if analog { desk::KNOB_D + desk::KNOB_LABEL_H + 4.0 } else { 21.0 }))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(3.))
-            .when(!master, |d| {
-                d.bg(rgb(col::PAN_BACKGROUND)).child(if analog {
-                    div()
-                        .flex()
-                        .justify_center()
-                        .child(self.desk_knob(id, id, PAN, true, cx))
-                        .child(self.desk_knob(id, id, CH_WIDTH, true, cx))
-                        .into_any_element()
-                } else {
-                    let t = Target::Knob(id, PAN);
-                    let travel = self.travel_of(&t, cx);
-                    let (t1, t2, t3) = (t.clone(), t.clone(), t);
-                    div()
-                        .id(SharedString::from(format!("rk-{}-ch-pan", id.number)))
-                        .debug_selector(move || format!("rk-{}-ch-pan", id.number))
-                        .cursor_ns_resize()
-                        .child(desk::plain_knob(travel, 17.0))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |p, ev, w, cx| p.press(t1.clone(), 160.0, id, ev, w, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |p, ev, w, cx| p.press(t2.clone(), 160.0, id, ev, w, cx)),
-                        )
-                        .on_mouse_down(
-                            MouseButton::Middle,
-                            cx.listener(move |p, ev, w, cx| p.press(t3.clone(), 160.0, id, ev, w, cx)),
-                        )
-                        .into_any_element()
-                })
-            });
-        let upper = if master {
-            self.master_section(ch, analog, cx).into_any_element()
-        } else {
-            self.upper(ch, number, chs, analog, cx).into_any_element()
-        };
-        let name: AnyElement = match renaming {
-            Some(state) => div()
-                .w(px(desk::NAME_W))
-                .text_size(px(9.))
-                .child(crate::ui::text_entry(Input::new(&state)))
-                .into_any_element(),
-            None => div()
-                .id(SharedString::from(format!("name-{}", id.number)))
-                .debug_selector(move || format!("name-{}", id.number))
-                .w(px(desk::NAME_W))
-                .h(px(NAME_H))
-                .px(px(2.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .overflow_hidden()
-                .rounded(px(2.))
-                .bg(rgb(col::NAME_BACKGROUND))
-                .border_1()
-                .border_color(rgb(col::STROKE_INNER))
-                .text_size(px(9.))
-                .text_color(rgb(col::TEXT))
-                .child(elide(&ch.name, 9))
-                .into_any_element(),
-        };
-        let collapsed = self.collapsed.contains(&id);
-        div()
-            .id(SharedString::from(format!("strip-{}", id.number)))
-            .debug_selector(move || format!("strip-{}", id.number))
-            .relative()
-            .flex_none()
-            .w(px(if master { desk::MASTER_W } else { desk::STRIP_W }))
-            .h_full()
-            .p(px(4.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.))
-            .bg(desk::strip_bg(ch.color, ch.mute, active))
-            .child(desk::strip_borders())
-            .children(group.map(|g| desk::member_line(g.color.map_or(rgb(col::TEXT), rgb))))
-            .when(ch.kind == ChannelKind::Group, |d| {
-                d.child(
-                    div()
-                        .id(SharedString::from(format!("group-{}", id.number)))
-                        .debug_selector(move || format!("group-{}", id.number))
-                        .absolute()
-                        .left(px(3.))
-                        .top(px(3.))
-                        .child(desk::group_marker(collapsed))
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            if !p.collapsed.remove(&id) {
-                                p.collapsed.insert(id);
-                            }
-                            cx.notify();
-                        })),
-                )
-            })
-            .child(upper)
-            .child(pan)
-            .child(div().flex_1().child(self.fader_row(ch, analog, cx)))
-            .child(name)
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |p, ev: &MouseDownEvent, w, cx| {
-                    w.focus(&p.focus, cx);
-                    if fires("mix.channel.rename", ev.button, ev.click_count, &ev.modifiers) {
-                        return p.start_rename(id, w, cx);
-                    }
-                    p.select(id, holds("mix.channel.multi", &ev.modifiers), cx)
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                    p.select(id, false, cx);
-                    p.menu = Some((Menu::Strip(id), ev.position));
-                    cx.notify();
-                }),
-            )
-    }
-}
-
-fn fader_label(text: &'static str) -> Div {
-    div().h(px(9.)).text_size(px(7.)).line_height(px(9.)).text_color(rgb(col::DIM)).child(tr(text))
 }
 
 /// Whether `from`'s routes lead to `to` (Mixer::isInfiniteLoop): outputs and sends
@@ -1905,12 +1281,6 @@ fn choice_name(key: &str, v: &str) -> String {
 // The master section
 
 impl MixingPage {
-    /// The upper area's height: the legacy's, plus a row for each two returns past the first two (P-19)
-    fn upper_h(&self, analog: bool) -> f32 {
-        let base = if analog { UPPER_ANALOG } else { UPPER_DIGITAL };
-        base + (self.send_rows.saturating_sub(1)) as f32 * (desk::KNOB_D + desk::KNOB_LABEL_H)
-    }
-
     /// The master's loudness (BS.1770-4, EBU R 128) from the engine: M, S and I in LUFS, the true peak and the range;
     /// a click resets the integrated value, the range and the peak hold (the core's `loudness.reset`)
     fn loudness_readout(&self, r: &Reading, w: f32, cx: &Context<Self>) -> impl IntoElement {
@@ -1954,179 +1324,13 @@ impl MixingPage {
                 cx.notify();
             }))
     }
-
-    fn master_section(&self, ch: &ChannelView, analog: bool, cx: &Context<Self>) -> Div {
-        let id = ch.id;
-        let core = self.core.read(cx);
-        let [l, r] = meter_sides(core, id, MeterMode::Vu);
-        let prefs = core.port().preferences();
-        let mon = |k: &str| model::at(prefs, &["monitor", k]).and_then(Value::as_bool).unwrap_or(false);
-        let (dim, cut, mono, side) = (mon("dim"), mon("cut"), mon("mono"), mon("side"));
-        let rack = &ch.rack;
-        let flag = |sec: &str, key: &str| model::at(rack, &[sec, key]).and_then(Value::as_bool).unwrap_or(false);
-        let gain_model = model::at(rack, &["tube", "model"]).and_then(Value::as_text).unwrap_or("4558").to_string();
-        let tube = gain_model.starts_with("12a");
-        let (xfmr, comp_in, realistic) = (flag("transformer", "on"), flag("dynamics", "on"), flag("tube", "realistic"));
-        let w = desk::MASTER_SECTION_W - 8.0;
-        // the meter's fill as dBFS, against a reference of -18 dBFS = 0 VU
-        let vu = |level: f32| if level <= 0.0 { 0.0 } else { desk::vu_position(-60.0 + 60.0 * level + 18.0).min(1.08) };
-        let master_button = |key: &'static str, text: &'static str, on: bool| {
-            desk::desk_button(SharedString::from(format!("master-{key}")), tr(text), on, Light::Amber, 26.0, 13.0, 7.0)
-                .debug_selector(move || format!("master-{key}"))
-        };
-        let knob = |k: Knob| self.desk_knob(id, id, k, true, cx);
-        let title = |t: &'static str| desk::section_title(tr(t), w);
-        let reading = self.readings.get(&id).cloned().unwrap_or_default();
-        let monitor_t = self.travel_of(&Target::Monitor, cx);
-        div()
-            .w(px(desk::MASTER_SECTION_W))
-            .h(px(self.upper_h(analog)))
-            .p(px(4.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(3.))
-            .bg(rgb(col::MASTER_SECTION))
-            .border_l_1()
-            .border_r_1()
-            .border_color(rgb(col::STROKE_INNER))
-            .child(title("METERS"))
-            .child(div().flex().gap(px(4.)).child(desk::vu_meter("L", vu(l))).child(desk::vu_meter("R", vu(r))))
-            .child(desk::goniometer(reading.gonio.clone(), w))
-            .child(desk::correlation(reading.correlation, w))
-            .child(self.loudness_readout(&reading, w, cx))
-            .when(analog, |d| {
-                d.child(title("DRIVE"))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(self.choice_button(
-                                id,
-                                "tube",
-                                "model",
-                                GAIN_MODELS,
-                                gain_model.clone(),
-                                if tube { Light::Tube } else { Light::OpAmp },
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .id("master-sat")
-                                    .child(desk::saturation_leds(reading.sat, reading.clip, tube, realistic))
-                                    .when(tube, |d| {
-                                        d.cursor_pointer().on_click(cx.listener(move |p, _, _, cx| {
-                                            p.toggle(id, &["rack", "tube", "realistic"], realistic, cx)
-                                        }))
-                                    }),
-                            ),
-                    )
-                    .child(master_button("xfmr", "XFMR", xfmr).on_click(
-                        cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "transformer", "on"], xfmr, cx)),
-                    ))
-            })
-            .child(title("STEREO"))
-            .child(div().flex().child(knob(WIDTH)).child(knob(M_BASS)).child(knob(M_FREQ)).child(knob(AIR)))
-            .child(title("BUS COMP"))
-            .child(
-                div()
-                    .w(px(w))
-                    .p(px(3.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .rounded(px(3.))
-                    .bg(rgb(0x2a2e34))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(4.))
-                            .child(master_button("comp-in", "IN", comp_in).on_click(
-                                cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "dynamics", "on"], comp_in, cx)),
-                            ))
-                            .child(desk::gain_reduction_meter(reading.bus_gr, w - 40.0)),
-                    )
-                    .child(div().flex().child(knob(THR)).child(knob(B_RATIO)).child(knob(MAKE)))
-                    .child(div().flex().child(knob(B_ATK)).child(knob(B_REL))),
-            )
-            .child(title("MONITOR"))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .id("monitor-level")
-                            .debug_selector(|| "monitor-level".into())
-                            .cursor_ns_resize()
-                            .child(desk::desk_knob(GREY, tr("LEVEL"), monitor_t, true))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0, id, ev, w, cx)),
-                            )
-                            .on_mouse_down(
-                                MouseButton::Middle,
-                                cx.listener(move |p, ev, w, cx| p.press(Target::Monitor, 160.0, id, ev, w, cx)),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .w(px(56.))
-                            .gap(px(2.))
-                            .child(master_button("dim", "DIM", dim).on_click(
-                                cx.listener(move |p, _, _, cx| p.set_monitor(&["dim"], Value::bool(!dim), cx)),
-                            ))
-                            .child(master_button("cut", "CUT", cut).on_click(
-                                cx.listener(move |p, _, _, cx| p.set_monitor(&["cut"], Value::bool(!cut), cx)),
-                            ))
-                            .child(master_button("mono", "MONO", mono).on_click(cx.listener(move |p, _, _, cx| {
-                                p.set_monitor(&["mono"], Value::bool(!mono), cx);
-                                if !mono {
-                                    p.set_monitor(&["side"], Value::bool(false), cx);
-                                }
-                            })))
-                            .child(master_button("side", "SIDE", side).on_click(cx.listener(move |p, _, _, cx| {
-                                p.set_monitor(&["side"], Value::bool(!side), cx);
-                                if !side {
-                                    p.set_monitor(&["mono"], Value::bool(false), cx);
-                                }
-                            }))),
-                    ),
-            )
-    }
 }
 
 // -----------------------------------------------------------------------------------------------------------------
-// The right column: the mode, the selected channel's settings, its effects rack
+// The right column: the meters' reading, the selected channel's settings, its effects rack
 
 impl MixingPage {
-    fn right_column(&self, chs: &[ChannelView], analog: bool, cx: &Context<Self>) -> Div {
-        let mode_button = |key: &'static str, text: &'static str, on: bool, to: &'static str| {
-            div()
-                .id(key)
-                .debug_selector(move || key.into())
-                .px(px(6.))
-                .py(px(2.))
-                .border_1()
-                .border_color(rgb(col::STROKE_INNER))
-                .bg(rgb(if on { col::GREEN_LED } else { 0x262b30 }))
-                .text_size(px(9.))
-                .font_weight(FontWeight::BOLD)
-                .text_color(rgb(if on { 0x14161a } else { col::TEXT }))
-                .cursor_pointer()
-                .child(tr(text))
-                .on_click(cx.listener(move |p, _, _, cx| {
-                    let op = EditOp::Set {
-                        id: Ref::Id(ROOT),
-                        path: vec![PathStep::key("mixer"), PathStep::key("mode")],
-                        value: Value::text(to),
-                    };
-                    p.apply("Desk mode", vec![op], cx);
-                }))
-        };
+    fn right_column(&self, chs: &[ChannelView], cx: &Context<Self>) -> Div {
         let meter_now = meter_mode(self.core.read(cx));
         let column = div()
             .w(px(crate::screens::effect::RACK_OUTER_W + 14.0))
@@ -2143,8 +1347,6 @@ impl MixingPage {
                     .px(px(6.))
                     .pt(px(4.))
                     .pb(px(2.))
-                    .child(mode_button("mode-analog", "ANALOG", analog, "analog"))
-                    .child(mode_button("mode-digital", "DIGITAL", !analog, "digital"))
                     // the channel meters' reading: a click goes to the next one
                     .child(
                         div()
@@ -2175,7 +1377,6 @@ impl MixingPage {
         };
         let id = ch.id;
         let master = ch.kind == ChannelKind::Master;
-        let mono = ch.mono;
         let flag = |sec: &str, def: bool| model::at(&ch.rack, &[sec, "on"]).and_then(Value::as_bool).unwrap_or(def);
         let (xfmr, tol) = (flag("transformer", false), flag("tolerance", true));
         let linked =
@@ -2192,7 +1393,7 @@ impl MixingPage {
                 .child(div().text_size(px(10.)).text_color(c(THEME.text)).child(tr(text)))
         };
         // the channel's settings: Mono and the pan (MixerView), and the strip's switches the legacy did not show
-        // (the transformer and the tolerances, analog) and the faders' link (P-18)
+        // (the transformer and the tolerances) and the faders' link (P-18)
         let settings = div()
             .px(px(6.))
             .pt(px(2.))
@@ -2203,16 +1404,12 @@ impl MixingPage {
             .gap(px(8.))
             .when(!master, |d| {
                 let travel = self.travel_of(&Target::Knob(id, PAN), cx);
-                // the analog desk's channel is mono or stereo (its module changes with it); the digital desk's
-                // channel is stereo, with a switch that sums it
+                // the channel is mono or stereo (its module changes with it)
                 let stereo = ch.stereo;
-                d.child(if analog {
+                d.child(
                     led_box("settings-stereo", "Stereo", stereo)
-                        .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx)))
-                } else {
-                    led_box("settings-mono", "Mono", mono)
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["mono"], mono, cx)))
-                })
+                        .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx))),
+                )
                 .child(
                     div()
                         .id("settings-pan")
@@ -2228,7 +1425,7 @@ impl MixingPage {
                         ),
                 )
             })
-            .when(analog && !master, |d| {
+            .when(!master, |d| {
                 d.child(
                     led_box("settings-xfmr", "XFMR", xfmr).on_click(
                         cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "transformer", "on"], xfmr, cx)),
@@ -2246,7 +1443,7 @@ impl MixingPage {
         let _ = id;
         column
             .child(settings)
-            .children(self.ssl_config(chs, cx).filter(|_| analog))
+            .children(self.ssl_config(chs, cx))
             .child(div().id("rack").flex_1().min_h(px(0.)).children(self.rack.clone()))
     }
 }
@@ -2417,20 +1614,6 @@ impl MixingPage {
                 if let Some(mt) = map_target(t) {
                     items.extend(self.midi_items(mt, cx));
                 }
-            }
-            Menu::Choice { id, sec, key, choices } => {
-                let (id, sec, key) = (*id, *sec, *key);
-                for v in choices.iter().copied() {
-                    items.push(
-                        menu_item(format!("menu-choice-{v}"), choice_name(key, v))
-                            .on_click(cx.listener(move |p, _, _, cx| {
-                                p.menu = None;
-                                p.set_choice(id, sec, key, v, cx);
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                items.extend(self.midi_items(midi::field(id, &["rack", sec, key]), cx));
             }
             Menu::Switch(id, path) => items.extend(self.midi_items(midi::field(*id, path), cx)),
             Menu::Effect(channel, insert) => {
@@ -2730,7 +1913,6 @@ impl Render for MixingPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let chs = channels(self.core.read(cx));
-        let analog = is_analog(self.core.read(cx));
         if self.selected.is_none_or(|s| !chs.iter().any(|c| c.id == s)) {
             self.selected = chs.iter().find(|c| c.kind == ChannelKind::Master).map(|c| c.id);
         }
@@ -2750,26 +1932,15 @@ impl Render for MixingPage {
             }
         }
         self.read_engine(&chs, cx);
-        // the fader's height: what is left under the upper area, the pan, the peak and the name
+        // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
         let page_h = viewport.height.as_f32() - crate::workspace::CHROME_H - 4.0;
-        let pan_h = if analog { desk::KNOB_D + desk::KNOB_LABEL_H + 4.0 } else { 21.0 };
-        self.send_rows = chs.iter().filter(|c| c.kind == ChannelKind::Return).count().div_ceil(2).max(1);
-        let upper = self.upper_h(analog);
-        let fixed = 8.0 + upper + pan_h + NAME_H + 12.0 + 9.0 + 2.0 * 6.0;
-        let fader_room = page_h - fixed;
-        let min_h = fixed + 116.0;
-        if analog {
-            // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
-            let inner_h = page_h - 4.0;
-            self.u = Self::ssl_scale(inner_h);
-            // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
-            self.fader_h = (inner_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
-            // the master's and the groups' faders are in the faders' row, as long as the channels' ones
-            self.master_fader_h = self.fader_h;
-            self.update_needles(&chs, cx);
-        } else {
-            self.fader_h = fader_room.max(116.0);
-        }
+        let inner_h = page_h - 4.0;
+        self.u = Self::ssl_scale(inner_h);
+        // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
+        self.fader_h = (inner_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
+        // the master's and the groups' faders are in the faders' row, as long as the channels' ones
+        self.master_fader_h = self.fader_h;
+        self.update_needles(&chs, cx);
         let hidden = self.hidden(&chs);
         let mut number = 0;
         let normal: Vec<(Option<usize>, &ChannelView)> = chs
@@ -2783,7 +1954,7 @@ impl Render for MixingPage {
             .collect();
         // the horizontal scroll, kept within the strips; only the strips in view are built
         let area_w = self.area.get().size.width.as_f32();
-        let strip_w = self.strip_w(analog);
+        let strip_w = self.strip_w();
         let total = (normal.len() + 1) as f32 * strip_w;
         if area_w > 0.0 {
             self.scroll = self.scroll.clamp(0.0, (total - area_w).max(0.0));
@@ -2794,37 +1965,29 @@ impl Render for MixingPage {
         let fit = (area_w.max(viewport.width.as_f32()) / strip_w).ceil() as usize + 1;
         let offset = -(self.scroll - first as f32 * strip_w);
         let strips: Vec<AnyElement> =
-            normal.iter().skip(first).take(fit).map(|(n, c)| self.any_strip(c, *n, &chs, analog, cx)).collect();
+            normal.iter().skip(first).take(fit).map(|(n, c)| self.strip(c, *n, &chs, cx)).collect();
         let show_ghost = first + fit > normal.len();
-        let returns: Vec<AnyElement> = chs
-            .iter()
-            .filter(|c| c.kind == ChannelKind::Return)
-            .map(|c| self.any_strip(c, None, &chs, analog, cx))
-            .collect();
-        let master: Vec<AnyElement> = chs
-            .iter()
-            .filter(|c| c.kind == ChannelKind::Master)
-            .map(|c| self.any_strip(c, None, &chs, analog, cx))
-            .collect();
+        let returns: Vec<AnyElement> =
+            chs.iter().filter(|c| c.kind == ChannelKind::Return).map(|c| self.strip(c, None, &chs, cx)).collect();
+        let master: Vec<AnyElement> =
+            chs.iter().filter(|c| c.kind == ChannelKind::Master).map(|c| self.strip(c, None, &chs, cx)).collect();
         let area = self.area.clone();
         let page = self.page.clone();
         let origin = page.get().origin;
         let size = page.get().size;
         let menu = self.menu.as_ref().map(|(m, p)| (self.render_menu(m, &chs, cx), *p));
         let hint = self.hint.clone();
-        let right = self.right_column(&chs, analog, cx);
-        // below the legacy's minimum height (MixerView: the tallest strip) the page scrolls, it never squeezes
-        let content_h = if analog { page_h } else { page_h.max(min_h) };
+        let right = self.right_column(&chs, cx);
         div().id("mixing-page").size_full().overflow_y_scroll().child(
             div()
                 .id("mixing")
                 .w_full()
-                .h(px(content_h))
+                .h(px(page_h))
                 .relative()
                 .flex()
                 .flex_row()
                 .pt(px(4.))
-                .bg(if analog { rgb(0x2a2c2a) } else { desk::page_bg() })
+                .bg(rgb(0x2a2c2a))
                 .child(canvas(move |b, _, _| page.set(b), |_, _, _, _| {}).absolute().size_full())
                 .key_context("Mixing")
                 .track_focus(&self.focus)
@@ -2892,7 +2055,7 @@ impl Render for MixingPage {
                                 .when(show_ghost, |d| {
                                     d.child(
                                         desk::ghost("ghost")
-                                            .when(analog, |g| g.w(px(strip_w)))
+                                            .w(px(strip_w))
                                             .debug_selector(|| "ghost".into())
                                             .on_click(cx.listener(|p, _, _, cx| p.add_channel(cx))),
                                     )

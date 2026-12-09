@@ -1,6 +1,6 @@
 # Mixing desk
 
-The Mixing page has a channel per track, the returns and the master. The ANALOG / DIGITAL switch changes the kind of desk.
+The Mixing page has a channel per track, the returns and the master.
 
 - Left and right arrows pick the channel; up and down move the fader (Shift: 3 dB, Ctrl: 0.1 dB).
 - M and S: mute and solo. The transport's Master button cuts the whole output.
