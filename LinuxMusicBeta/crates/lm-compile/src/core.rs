@@ -1967,6 +1967,10 @@ impl CompilerCore {
                 plan.feed(prev.0, 0, prev.1, vi, 0, w, false);
                 prev = (vi, w);
             }
+            // Where the post-fader sends are taken: the channel's last node, or on a mono channel the one signal
+            // before the pan places it (a desk's sends are taken before the pan: at the centre the pan's two sides
+            // are each 3 dB under the signal)
+            let mut post_tap = None;
             if !pre_pan.is_empty() || mono {
                 for p in pre_pan {
                     add_insert(self, &mut plan, p, &mut prev)?;
@@ -1988,6 +1992,9 @@ impl CompilerCore {
                     prev
                 };
                 plan.feed(from, 0, from_w, pi, 0, pan_w, false);
+                if mono && from != pre_tap.0 {
+                    post_tap = Some(from);
+                }
                 prev = (pi, pan_w);
             }
             if c.master {
@@ -1998,6 +2005,10 @@ impl CompilerCore {
             let own_mute = flag(c.value, "mute", false);
             if own_mute || keyed.contains(&c.id) {
                 plan.nodes[last].muted = true;
+                // (the cut silences the post-fader sends with it, wherever they are taken)
+                if let Some(tap) = post_tap {
+                    plan.nodes[tap].muted = true;
+                }
             }
             if solo_muted.contains(&c.id) {
                 plan.nodes[pre_tap.0].muted = true;
@@ -2011,7 +2022,7 @@ impl CompilerCore {
                 let dest = dest_of(ref_of(c.value, "output"));
                 let to = channel_in(&plan, dest);
                 plan.feed(last, 0, prev.1, to, 0, width_of(dest), false);
-                sends_later.push((pre_tap.0, last, pre_tap.1.min(prev.1).max(1), c.value, c.id));
+                sends_later.push((pre_tap.0, post_tap.unwrap_or(last), pre_tap.1.min(prev.1).max(1), c.value, c.id));
             }
         }
 

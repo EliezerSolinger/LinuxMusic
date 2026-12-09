@@ -273,6 +273,10 @@ fn every_plugin_has_its_schema_and_its_browser_entry() {
     for p in &plugins {
         let schema = port.plugin_schema(&p.id).unwrap_or_else(|| panic!("{} has a schema", p.id));
         assert!(!schema.params.is_empty() || !schema.fields.is_empty());
+        // (a note effect is added from its track's instrument window, not from the browser's pages)
+        if crate::demo::NOTE_EFFECTS.contains(&&*p.id) {
+            continue;
+        }
         assert!(listed.iter().any(|l| **l == *p.id), "{} is on the browser's plugin pages", p.id);
     }
     assert!(port.plugin_schema("nonexistent").is_none());

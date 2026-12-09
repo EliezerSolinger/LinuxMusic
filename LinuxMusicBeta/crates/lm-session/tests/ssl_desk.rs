@@ -112,7 +112,7 @@ fn an_fx_send_reaches_its_return() {
     let c = setup(&mut s, &dir);
     // (the hiss of each cell is its own: off, for the plain arithmetic)
     set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
-    set_path(&mut s, c, &["stereo"], Value::bool(true));
+    // (the channel is mono, as the desk's are: its send is taken before the pan, at the signal's own level)
     let mut ret = None;
     s.document_mut()
         .transact(Label::new("test.return"), |e| {
