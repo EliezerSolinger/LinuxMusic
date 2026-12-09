@@ -1,0 +1,93 @@
+* Fairchild 670 (December 1959 schematic, one channel): the signal amplifier. From the schematic (as redrawn,
+* archive.org JL10881) and Raffensperger's DAFx 2012 model, where the schematic gives no values (the transformers).
+*
+* Input: a 50 ohm source into the INPUT attenuator (a 600 ohm bridged "T", R1A and R1B; 20 steps of 1 dB on the
+* panel), T101's primary terminated in 600 ohms (the manual's input impedance: R101 and R102 with the matrix switch),
+* its secondary stepping up 1:10.4 (5.18 to each grid: the DAFx model's 1:9 gives 5.8 dB of gain, the manual 7 dB),
+* its centre tap the control line (VINGR: the ZERO bias, -7.2 V, plus the sidechain's voltage)
+VIN in 0 0
+Rsrc in i1 50
+R2 i1 tm 620
+R3 tm i2 620
+R1A i1 i2 1
+R1B tm 0 1e12
+R101 i2 0 600
+* T101 as the DAFx model gives it (no published data), but where the manual's response (40 Hz to 15 kHz +-1 dB)
+* says otherwise: the primary's resistance and leakage (10 ohms; 1 mH, not 4: that one peaks 11 dB at 15 kHz), its
+* magnetizing inductance and core loss (35.7 H, 10 k), each half of the secondary with half its resistance and leakage
+* (25 ohms, 0.5 mH), 100 pF across (not 210). The ideal transformer: two gyrators in cascade per winding
+* (G: a turns ratio exactly, which coupled inductors at a k this near 1 only give ill-conditioned). The secondary's
+* leakage lossy at high frequencies (1 k across it, the eddy currents': nothing in the audio band): lossless, it and
+* the 6386s' grid to plate capacitance oscillate far above the band, in ngspice as here
+Rp1 i2 p1i 10
+Lp1 p1i m1 1m
+L1 m1 0 35.7
+Rc1 m1 0 10k
+G1a 0 m1 x1a 0 5.18m
+G2a x1a 0 m1 0 5.18m
+G3a 0 x1a sa ct 1m
+G4a sa ct x1a 0 1m
+Gx1a x1a 0 x1a 0 1e-12
+G1b 0 m1 x1b 0 5.18m
+G2b x1b 0 m1 0 5.18m
+G3b 0 x1b ct sb 1m
+G4b ct sb x1b 0 1m
+Gx1b x1b 0 x1b 0 1e-12
+Rs1a sa la 25
+Ls1a la ga 0.5m
+Rda la ga 1k
+Rs1b sb lb 25
+Ls1b lb gb 0.5m
+Rdb lb gb 1k
+Cw ga gb 100p
+VINGR ct 0 0
+*
+* The push-pull: four 6386 sections in parallel on each side (V101a to V104a, V101b to V104b); their cathodes by R103
+* and R104 (680 ohms, and half of the BALANCE pot R105) to the balance voltage (-3.1 V, the DAFx model's), C101 and
+* C102 (4 uF each, one symbol) between the two sides' cathodes: the signal's bypass, not the control's (the control
+* moves both sides alike: the cathodes follow it, so that the 670 needs its "extremely high control voltage")
+XA pa ga ka 6386 M=4
+XB pb gb kb 6386 M=4
+R103 ka bal 705
+R104 kb bal 705
+Vbal bal 0 DC -3.1
+C101 ka kb 8u
+*
+* T102: each half of its primary from a plate to the 240 V supply through R107 and R108 (30 ohms, the meter's), its
+* secondary 9:1 to the line (600 ohms) and, through the pad R145 to R150, to the sidechain's transformer (its 1 k)
+* T102 (the DAFx model's): each half of the primary with half its resistance and leakage (2.5 ohms, 50 uH), the
+* secondary 2/9 of a half's turns with its own (1 ohm, 400 uH), the magnetizing inductance and core loss on it (35.7 H
+* and 10 k at the primary, referred: 0.44 H and 10 k on the line's side)
+Lp4 pa q4 50u
+Rp4 q4 r4 2.5
+G1c 0 r4 x2a 0 0.2222m
+G2c x2a 0 r4 c1 0.2222m
+G5c c1 0 x2a 0 0.2222m
+G3c 0 x2a s2 0 1m
+G4c s2 0 x2a 0 1m
+Gx2a x2a 0 x2a 0 1e-12
+Lp5 q5 pb 50u
+G1d 0 c2 x2b 0 0.2222m
+G5d r5 0 x2b 0 0.2222m
+G2d x2b 0 c2 r5 0.2222m
+G3d 0 x2b s2 0 1m
+G4d s2 0 x2b 0 1m
+Gx2b x2b 0 x2b 0 1e-12
+Rp5 r5 q5 2.5
+L6 s2 0 0.4407
+Rc2 s2 0 10k
+Rs6 s2 l6 1
+Ls6 l6 out 400u
+R107 c1 b 30
+R108 c2 b 30
+Vb b 0 DC 240
+Rload out 0 600
+R145 out p1 150
+R146 p1 sc 150
+R149 p1 0 680
+Rsc sc 0 1k
+*@ output out out 0
+*@ output sidechain sc 0
+*@ output pa pa 0
+*@ output pb pb 0
+*@ exact Rsrc R1A R1B Rload Rsc
