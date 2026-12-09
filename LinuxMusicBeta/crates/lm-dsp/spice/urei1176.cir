@@ -73,4 +73,5 @@ C4 v1 0 80u
 *@ output wiper w 0
 *@ output preamp p 0
 *@ output gate g s
+*@ output drain d 0
 *@ exact Rsrc R1A R1B R23a R23b Rsidechain

@@ -1,4 +1,15 @@
-//! The UREI 1176LN limiting amplifier (Rev D, black face), its circuits solved at each sample: `spice/urei1176.cir`
+//! The UREI 1176LN limiting amplifier (Rev D, black face).
+//!
+//! [`Urei1176`], what plays: equations. The audio path as the responses of its parts measured from the reference
+//! circuits (the input and its transformer to the FET's drain, the preamplifier, the output amplifier: fitted
+//! sections) with the gain reduction stage's law between them (the drain's level against the control voltage, measured
+//! over the control's range) and the stages' swings; the sidechain as the ratio ladder and control amplifier's response
+//! (fitted, per ratio) into the full wave rectifier and C22's equations: charged through ATTACK's resistance, let go
+//! through RELEASE's toward the "Q" bias, the parts' values the schematic's; the levels it rests at (the rectifiers'
+//! bias, the "Q" bias) measured, the rectifiers' drop and gain calibrated against the circuit in the loop
+//! (`urei1176_fit.rs`, `tests/urei1176_fit.rs`).
+//!
+//! [`Urei1176Circuit`], the reference: its circuits solved at each sample: `spice/urei1176.cir`
 //! (the input, the FET's gain reduction stage with its LN circuit, the preamplifier, the OUTPUT pot),
 //! `spice/urei1176-output.cir` (the 1108-style class A output amplifier into its transformer) and
 //! `spice/urei1176-sidechain.cir` (the ratio ladders, the control amplifier, the full wave rectifier, ATTACK and
@@ -12,11 +23,9 @@
 //! Each unit is calibrated as the factory's procedure does ("Q" bias: R59 turned until the output falls by 1 dB), so
 //! that a unit whose FET is off its type's threshold limits as its type does.
 //!
-//! The economy mode: every part linearized at its operating point but the FET and the rectifiers' diodes (what makes
-//! the 1176 limit), at the rate.
-//!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
 
+use super::urei1176_fit as fit;
 use crate::circuit::devices::Jfet;
 use crate::circuit::{Circuit, Element, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
@@ -52,13 +61,8 @@ const R5: f64 = 27e3;
 /// The 1176SA's tie between the pair's control lines, and the same left off
 const LINKED: f64 = 1.0;
 const UNLINKED: f64 = 1e12;
-/// Samples over which a switch of mode crosses from one engine to the other
-const CROSSFADE: usize = 960;
 /// The second unit of a pair is drawn from the first's seed and this
 const SECOND_UNIT: u64 = 0x0001_1765_a5a5;
-/// The parts the economy mode keeps nonlinear: the FET, and the rectifiers' and the gate's diodes
-const KEPT_AUDIO: [&str; 1] = ["J1"];
-const KEPT_SIDECHAIN: [&str; 3] = ["D2", "D3", "DG"];
 
 /// The RATIO buttons
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,24 +87,13 @@ pub struct Urei1176Settings {
     pub ratio: Ratio,
     /// The gain reduction switched off (the reissue's ATTACK "OFF"): the sidechain's input disconnected
     pub off: bool,
-    /// The economy mode
-    pub economy: bool,
     /// A pair's control lines tied by the 1176SA (a single unit has none)
     pub link: bool,
 }
 
 impl Default for Urei1176Settings {
     fn default() -> Self {
-        Self {
-            input: 24.0,
-            output: 24.0,
-            attack: 4.0,
-            release: 4.0,
-            ratio: Ratio::Four,
-            off: false,
-            economy: false,
-            link: true,
-        }
+        Self { input: 24.0, output: 24.0, attack: 4.0, release: 4.0, ratio: Ratio::Four, off: false, link: true }
     }
 }
 
@@ -223,22 +216,20 @@ struct Engine {
     link: Option<ResistorId>,
     /// Each unit's control line in the sidechain's probes
     controls: Vec<usize>,
-    audio_out: [f64; 3],
+    audio_out: [f64; 4],
     output_out: [f64; 1],
     sidechain_out: Vec<f64>,
     /// Each unit's preamplifier output and control voltage, from the last (sub)sample
     preamp: [f64; 2],
     control: [f64; 2],
     rest: [f64; 2],
-    /// Linearized (the economy mode): at the rate
-    linear: bool,
     up: [Upsampler<1>; 2],
     down: [Downsampler<1>; 2],
 }
 
 impl Engine {
-    fn new(units: &[Unit], sample_rate: f64, linear: bool) -> Self {
-        let rate = if linear { sample_rate } else { sample_rate * OVERSAMPLING as f64 };
+    fn new(units: &[Unit], sample_rate: f64, settings: &Urei1176Settings) -> Self {
+        let rate = sample_rate * OVERSAMPLING as f64;
         let n = units.len();
         let suffix = |i: usize| if i == 0 { "l" } else { "r" };
         let name = |base: &str, i: usize| if n == 1 { base.to_string() } else { format!("{base}_{}", suffix(i)) };
@@ -298,26 +289,16 @@ impl Engine {
             sidechain,
             sidechain_ids,
             controls,
-            audio_out: [0.0; 3],
+            audio_out: [0.0; 4],
             output_out: [0.0],
             preamp: [0.0; 2],
             control: rest,
             rest,
-            linear,
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
         };
-        e.set(&Urei1176Settings::default());
+        e.set(settings);
         e.sidechain.settle(&vec![0.0; n]).expect("the sidechain's operating point");
-        if linear {
-            for a in &mut e.audio {
-                a.linearize_except(&KEPT_AUDIO);
-            }
-            e.output.iter_mut().for_each(Circuit::linearize);
-            let kept: Vec<String> = (0..n).flat_map(|i| KEPT_SIDECHAIN.map(|d| name(d, i))).collect();
-            let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
-            e.sidechain.linearize_except(&kept);
-        }
         e
     }
 
@@ -378,10 +359,6 @@ impl Engine {
     /// One sample of each unit, in place
     fn play(&mut self, frame: &mut [f32]) {
         let n = self.audio.len().min(frame.len());
-        if self.linear {
-            self.step(&mut frame[..n]);
-            return;
-        }
         let mut buffers = [[0.0f32; 8]; 2];
         for u in 0..n {
             self.up[u].process(&mut buffers[u], frame[u]);
@@ -402,20 +379,16 @@ impl Engine {
     }
 }
 
-/// A 1176LN, or a stereo pair of them on a 1176SA
+/// The reference circuits: a 1176LN, or a stereo pair of them on a 1176SA
 #[derive(Debug)]
-pub struct Urei1176 {
+pub struct Urei1176Circuit {
     circuit: Engine,
-    economy: Engine,
-    /// Which engine plays, and how far a switch has crossed (0 to CROSSFADE)
-    economic: bool,
-    crossing: usize,
     /// Each unit's FET (threshold, beta), for the meter
     fets: [(f64, f64); 2],
     settings: Urei1176Settings,
 }
 
-impl Urei1176 {
+impl Urei1176Circuit {
     /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (each part off its value as a built unit's
     /// are; the pair's second unit drawn from it too; `None`: reference units, every part at its value), each
     /// calibrated. Allocates and solves operating points: never on the audio thread
@@ -426,6 +399,16 @@ impl Urei1176 {
     /// [`Self::new`] with each unit's "Q" bias resting its FET's gate @p over volts over its threshold (to find the
     /// factory's)
     pub fn with_q_bias(sample_rate: f64, unit: Option<u64>, channels: usize, over: f64) -> Self {
+        Self::with(sample_rate, unit, channels, over, &Urei1176Settings::default())
+    }
+
+    /// [`Self::new`] at rest with @p settings already (the sidechain's operating point theirs: a ratio switched at
+    /// once moves the rectifiers' bias over seconds, C21's)
+    pub fn with_settings(sample_rate: f64, unit: Option<u64>, channels: usize, settings: &Urei1176Settings) -> Self {
+        Self::with(sample_rate, unit, channels, Q_BIAS_OVER, settings)
+    }
+
+    fn with(sample_rate: f64, unit: Option<u64>, channels: usize, over: f64, settings: &Urei1176Settings) -> Self {
         let channels = channels.clamp(1, 2);
         let seed =
             |i: usize| unit.map(|s| if i == 0 { s } else { s ^ SECOND_UNIT.wrapping_mul(0x9e37_79b9_7f4a_7c15) });
@@ -451,14 +434,11 @@ impl Urei1176 {
             fets[1] = fets[0];
         }
         let mut u = Self {
-            circuit: Engine::new(&units, sample_rate, false),
-            economy: Engine::new(&units, sample_rate, true),
-            economic: false,
-            crossing: CROSSFADE,
+            circuit: Engine::new(&units, sample_rate, settings),
             fets,
             settings: Urei1176Settings { input: -1.0, ..Default::default() },
         };
-        u.set(&Urei1176Settings::default());
+        u.set(settings);
         u
     }
 
@@ -472,28 +452,15 @@ impl Urei1176 {
             return;
         }
         self.circuit.set(settings);
-        self.economy.set(settings);
-        if settings.economy != self.economic {
-            // The engine coming in starts from rest, and the switch crosses over
-            if settings.economy {
-                self.economy.reset();
-            } else {
-                self.circuit.reset();
-            }
-            self.economic = settings.economy;
-            self.crossing = 0;
-        }
         self.settings = *settings;
     }
 
     pub fn reset(&mut self) {
         self.circuit.reset();
-        self.economy.reset();
-        self.crossing = CROSSFADE;
     }
 
     fn playing(&self) -> &Engine {
-        if self.economic { &self.economy } else { &self.circuit }
+        &self.circuit
     }
 
     /// The gain reduction (dB, positive) unit @p u's meter reads: the gain reduction stage's divider, R5 against the
@@ -523,25 +490,496 @@ impl Urei1176 {
     }
 
     /// One sample of each unit, in place (`frame`: one per channel)
-    #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
         let n = self.channels().min(frame.len());
-        let frame = &mut frame[..n];
-        let (playing, other) =
-            if self.economic { (&mut self.economy, &mut self.circuit) } else { (&mut self.circuit, &mut self.economy) };
-        if self.crossing >= CROSSFADE {
-            playing.play(frame);
+        self.circuit.play(&mut frame[..n]);
+    }
+}
+
+/// What the reference circuits measure, for the fit generator and the tests (one reference unit, calibrated)
+#[derive(Clone, Debug)]
+pub struct Reference {
+    /// The FET's threshold and beta, and the control line's resting voltage (the "Q" bias)
+    pub fet: (f64, f64),
+    pub rest: f64,
+    /// Responses (real, imaginary) at the frequencies asked: the input to the FET's drain, to the preamplifier's output
+    /// and to the OUTPUT pot's wiper, at rest; the output amplifier, its input to the line
+    pub drain: Vec<(f64, f64)>,
+    pub preamp: Vec<(f64, f64)>,
+    pub wiper: Vec<(f64, f64)>,
+    pub output: Vec<(f64, f64)>,
+    /// The gain reduction stage's law: (control volts, the preamplifier's output over its output at rest, at 1 kHz)
+    pub law: Vec<(f64, f64)>,
+    /// Per ratio (4:1, 8:1, 12:1, 20:1, all): the preamplifier's output to the rectifiers' two inputs, their bias, and
+    /// the control line's rest (the "Q" bias, less what the diodes leak; the ladder's taps move it)
+    pub sidechain: Vec<RatioReference>,
+}
+
+/// One ratio's sidechain, measured: the two rectifiers' inputs' responses, their bias, the control's rest
+pub type RatioReference = (Vec<(f64, f64)>, Vec<(f64, f64)>, f64, f64);
+
+/// The 1176's reference circuits measured at @p frequencies with the controls at @p s (linearized at their operating
+/// points, 1 s impulses at 96 kHz, the frequencies on the record's bins), the gain reduction stage's law at @p
+/// controls volts over the rest
+pub fn reference(s: &Urei1176Settings, frequencies: &[f64], controls: &[f64]) -> Reference {
+    let rate = 96000.0;
+    let n = 96000usize;
+    let frequencies: Vec<f64> = frequencies.iter().map(|f| f.round().max(1.0)).collect();
+    let dft = |h: &[f64], f: f64| -> (f64, f64) {
+        let w = 2.0 * core::f64::consts::PI * f / rate;
+        let (mut re, mut im) = (0.0, 0.0);
+        for (k, v) in h.iter().enumerate() {
+            re += v * crate::math::cos(w * k as f64);
+            im -= v * crate::math::sin(w * k as f64);
+        }
+        (re, im)
+    };
+    let all = |h: &[f64]| -> Vec<(f64, f64)> { frequencies.iter().map(|f| dft(h, *f)).collect() };
+    let audio = Netlist::parse(AUDIO_NETLIST).unwrap();
+    let sidechain = Netlist::parse(SIDECHAIN_NETLIST).unwrap();
+    let f = fet(&audio);
+    let (position, rest) = q_bias(&sidechain, f.threshold, Q_BIAS_OVER, rate);
+    let unit = || Unit {
+        audio: audio.clone(),
+        output: Netlist::parse(OUTPUT_NETLIST).unwrap(),
+        sidechain: sidechain.clone(),
+        position,
+        rest,
+    };
+    let engine = |s: &Urei1176Settings| Engine::new(&[unit()], rate / OVERSAMPLING as f64, s);
+    // The audio path at rest
+    let mut e = engine(s);
+    let a = &mut e.audio[0];
+    a.settle(&[0.0, rest]).expect("the 1176's operating point");
+    a.linearize();
+    let mut out = [0.0; 4];
+    let (mut d, mut p, mut w) = (Vec::with_capacity(n), Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        a.step(&[if i == 0 { 1.0 } else { 0.0 }, rest], &mut out);
+        w.push(out[0]);
+        p.push(out[1]);
+        d.push(out[3]);
+    }
+    let o = &mut e.output[0];
+    o.linearize();
+    let mut one = [0.0; 1];
+    let line: Vec<f64> = (0..n)
+        .map(|i| {
+            o.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut one);
+            one[0]
+        })
+        .collect();
+    // The law: the preamplifier's level at 1 kHz with the control at each voltage
+    let at_rest = {
+        let c = dft(&p, 1000.0);
+        (c.0 * c.0 + c.1 * c.1).sqrt()
+    };
+    let law = controls
+        .iter()
+        .map(|over| {
+            let v = rest + over;
+            let mut e = engine(s);
+            let a = &mut e.audio[0];
+            a.settle(&[0.0, v]).expect("the 1176's operating point");
+            a.linearize();
+            let mut out = [0.0; 4];
+            let h: Vec<f64> = (0..n)
+                .map(|i| {
+                    a.step(&[if i == 0 { 1.0 } else { 0.0 }, v], &mut out);
+                    out[1]
+                })
+                .collect();
+            let c = dft(&h, 1000.0);
+            (v, (c.0 * c.0 + c.1 * c.1).sqrt() / at_rest)
+        })
+        .collect();
+    // The sidechain, each ratio
+    let ratios = [Ratio::Four, Ratio::Eight, Ratio::Twelve, Ratio::Twenty, Ratio::All];
+    let sidechain = ratios
+        .iter()
+        .map(|r| {
+            let mut e = engine(&Urei1176Settings { ratio: *r, ..*s });
+            let c = &mut e.sidechain;
+            c.settle(&[0.0]).expect("the sidechain's operating point");
+            let (mid, a2, a3, qb) =
+                (c.probe("bias").unwrap(), c.probe("a2").unwrap(), c.probe("a3").unwrap(), c.probe("gr").unwrap());
+            let mut probes = vec![0.0; c.probes()];
+            c.step(&[0.0], &mut probes);
+            let bias = probes[mid];
+            let q_node = probes[qb];
+            c.linearize();
+            let (mut x2, mut x3) = (Vec::with_capacity(n), Vec::with_capacity(n));
+            for i in 0..n {
+                c.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut probes);
+                x2.push(probes[a2] - bias);
+                x3.push(probes[a3] - bias);
+            }
+            (all(&x2), all(&x3), bias, q_node)
+        })
+        .collect();
+    Reference {
+        fet: (f.threshold, f.beta),
+        rest,
+        drain: all(&d),
+        preamp: all(&p),
+        wiper: all(&w),
+        output: all(&line),
+        law,
+        sidechain,
+    }
+}
+
+/// C22, the control line's capacitor; the attack's fixed resistor (R54, across ATTACK's part to the rectifiers); the
+/// release's (R57, across RELEASE's other part)
+const C22: f64 = 0.22e-6;
+/// The rectifiers' diodes (D2, D3: the netlist's D333): saturation current and emission coefficient, and the thermal
+/// voltage
+const DIODE_IS: f64 = 2.52e-9;
+const DIODE_N: f64 = 1.752;
+const THERMAL: f64 = 0.025_85;
+
+/// The current through a diode and @p ohms in series with @p volts across both (forward only: what leaks back is in
+/// the rest)
+#[inline]
+fn diode_current(volts: f64, ohms: f64) -> f64 {
+    if volts <= 0.0 {
+        return 0.0;
+    }
+    let nvt = DIODE_N * THERMAL;
+    // v = n Vt ln(1 + i / Is) + i R: Newton on i from the resistor's guess, kept above 0
+    let mut i = (volts / ohms).min(DIODE_IS * (crate::math::exp((volts / nvt).min(60.0)) - 1.0));
+    for _ in 0..8 {
+        let f = nvt * crate::math::log(1.0 + i / DIODE_IS) + i * ohms - volts;
+        let df = nvt / (DIODE_IS + i) + ohms;
+        let next = (i - f / df).max(0.0);
+        if (next - i).abs() <= 1e-12 + 1e-9 * i {
+            i = next;
+            break;
+        }
+        i = next;
+    }
+    i
+}
+const R54: f64 = 470.0;
+const R57: f64 = 270e3;
+/// The control line's laws' grid: the control voltage from [`LAW_FROM`] by [`LAW_STEP`]
+pub const LAW_FROM: f64 = -2.4;
+pub const LAW_STEP: f64 = 0.02;
+pub const LAW_POINTS: usize = 211;
+
+/// The input's passive network (the netlist's): the source's 50 ohms, INPUT's bridged T (620 and 620, R1A across, R1B
+/// to ground) into T1's primary, its magnetizing inductance and its secondary's load reflected (R4's 270 ohms over the
+/// turns' ratio squared, L2 / L1); its output the primary's voltage
+pub fn input_network(input: f64) -> super::network::Network {
+    use super::network::{Network, Part};
+    let (bridge, shunt) = input_arms(input);
+    let mut n = Network::new(5, 1, 4);
+    n.add(1, 2, Part::R(50.0));
+    n.add(2, 4, Part::R(bridge));
+    n.add(2, 3, Part::R(620.0));
+    n.add(3, 4, Part::R(620.0));
+    n.add(3, 0, Part::R(shunt));
+    n.add(4, 0, Part::L(3.0));
+    n.add(4, 0, Part::R(270.0 * 3.0 / 1.25));
+    n
+}
+
+/// A biquad's state
+#[derive(Clone, Copy, Debug, Default)]
+struct State([f64; 2]);
+
+impl State {
+    #[inline]
+    fn run(&mut self, b: &crate::filters::Biquad, x: f64) -> f64 {
+        let y = b.b0 * x + self.0[0];
+        self.0[0] = b.b1 * x - b.a1 * y + self.0[1];
+        self.0[1] = b.b2 * x - b.a2 * y;
+        y
+    }
+}
+
+/// Runs a chain of sections
+#[inline]
+fn chain(b: &[crate::filters::Biquad], s: &mut [State], mut x: f64) -> f64 {
+    for (b, s) in b.iter().zip(s.iter_mut()) {
+        x = s.run(b, x);
+    }
+    x
+}
+
+/// One unit's equations' state
+#[derive(Clone, Debug)]
+struct Lane {
+    input: super::network::NetworkFilter,
+    drain: [State; 2],
+    preamp: [State; 2],
+    output: [State; 2],
+    a2: [State; 2],
+    a3: [State; 2],
+    /// C22's voltage: the control line
+    control: f64,
+    /// The slow part of the gain reduction (the gate network's and the rectifiers' coupling's seconds: the 1176's two
+    /// speeds), added to the control
+    slow: f64,
+}
+
+impl Lane {
+    fn new(rate: f64, control: f64) -> Self {
+        Self {
+            input: super::network::NetworkFilter::new(rate),
+            drain: [State::default(); 2],
+            preamp: [State::default(); 2],
+            output: [State::default(); 2],
+            a2: [State::default(); 2],
+            a3: [State::default(); 2],
+            control,
+            slow: 0.0,
+        }
+    }
+}
+
+/// A soft clip: x / (1 + |x / v|^n)^(1/n)
+#[inline]
+fn clip(x: f64, v: f64, n: f64) -> f64 {
+    x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
+}
+
+/// A 1176LN by its equations, or a stereo pair of them on a 1176SA
+#[derive(Debug)]
+pub struct Urei1176 {
+    rate: f64,
+    lanes: [Lane; 2],
+    channels: usize,
+    drain: [crate::filters::Biquad; 2],
+    preamp: [crate::filters::Biquad; 2],
+    output: [crate::filters::Biquad; 2],
+    a2: [crate::filters::Biquad; 2],
+    a3: [crate::filters::Biquad; 2],
+    /// The settings' derived: OUTPUT's fraction, the rectifiers' bias and the control's rest (this ratio's), the
+    /// attack's and the release's resistances
+    output_share: f64,
+    bias: f64,
+    rest: f64,
+    attack: f64,
+    release: f64,
+    /// Each unit's FET's offset (its threshold off the type's, as the "Q" bias leaves it: none) and its law's scale
+    parts: [(f64, f64); 2],
+    /// The calibration (the fit's): the sidechain's gain, the diodes' resistance, ATTACK's scale, the slow part's
+    /// depth and time; this ratio's gain
+    calibration: [f64; 5],
+    ratio_gain: f64,
+    up: [Upsampler<1>; 2],
+    down: [Downsampler<1>; 2],
+    settings: Urei1176Settings,
+}
+
+impl Urei1176 {
+    /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (`None`: reference units). Allocates: never
+    /// on the audio thread
+    pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
+        let channels = channels.clamp(1, 2);
+        let draw = |seed: u64, k: u64| {
+            let mut z = seed ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+        };
+        let seed =
+            |i: usize| unit.map(|s| if i == 0 { s } else { s ^ SECOND_UNIT.wrapping_mul(0x9e37_79b9_7f4a_7c15) });
+        // (a unit's FET's law a few percent steeper or flatter, its gains 2 %; the "Q" bias trimmed as the factory's)
+        let parts = |i: usize| match seed(i) {
+            Some(s) => (1.0 + 0.02 * draw(s, 1), 1.0 + 0.05 * draw(s, 2)),
+            None => (1.0, 1.0),
+        };
+        let rate = sample_rate * OVERSAMPLING as f64;
+        let b = |s: &[super::sections::Section]| [s[0].biquad(rate), s[1].biquad(rate)];
+        let rate32 = sample_rate as f32;
+        let mut u = Self {
+            rate,
+            lanes: [Lane::new(rate, fit::REST[0]), Lane::new(rate, fit::REST[0])],
+            channels,
+            drain: b(&fit::DRAIN),
+            preamp: b(&fit::PREAMP),
+            output: b(&fit::OUTPUT),
+            a2: b(&fit::A2[0]),
+            a3: b(&fit::A3[0]),
+            output_share: 1.0,
+            bias: fit::BIAS[0],
+            rest: fit::REST[0],
+            attack: 0.0,
+            release: 0.0,
+            parts: [parts(0), parts(channels - 1)],
+            calibration: [fit::SIDECHAIN_GAIN, fit::DIODE_OHMS, fit::ATTACK_SCALE, fit::SLOW_DEPTH, fit::SLOW_TIME],
+            ratio_gain: 1.0,
+            up: [Upsampler::new(rate32), Upsampler::new(rate32)],
+            down: [Downsampler::new(rate32), Downsampler::new(rate32)],
+            settings: Urei1176Settings { input: -1.0, ..Default::default() },
+        };
+        u.set(&Urei1176Settings::default());
+        for lane in &mut u.lanes {
+            lane.control = u.rest;
+        }
+        u
+    }
+
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// (for the fit generator: the rectifiers' calibration other than the fit's)
+    #[doc(hidden)]
+    pub fn calibrate_ratio(&mut self, gain: f64) {
+        self.ratio_gain = gain;
+    }
+
+    /// (for the fit generator: the calibration other than the fit's)
+    #[doc(hidden)]
+    pub fn calibrate(&mut self, calibration: [f64; 5]) {
+        self.calibration = calibration;
+        let s = self.settings;
+        self.settings.input = -1.0;
+        self.set(&s);
+    }
+
+    /// The controls; pots and buttons move at once (call at block rate with smoothed values)
+    pub fn set(&mut self, s: &Urei1176Settings) {
+        if *s == self.settings {
             return;
         }
-        // A switch of mode: the one going out plays on, and the two cross
-        let fade = self.crossing as f32 / CROSSFADE as f32;
-        self.crossing += 1;
-        let mut out = [0.0f32; 2];
-        out[..n].copy_from_slice(frame);
-        other.play(&mut out[..n]);
-        playing.play(frame);
-        for (x, o) in frame.iter_mut().zip(out) {
-            *x = *x * fade + o * (1.0 - fade);
+        // INPUT: its bridged T into the transformer, as its network's equations
+        if s.input != self.settings.input {
+            let n = input_network(s.input);
+            for lane in &mut self.lanes {
+                lane.input.set(&n);
+            }
+        }
+        // OUTPUT: its pot's fraction (the wiper is the preamplifier's output times it, within 0.01 dB)
+        self.output_share = taper(s.output / 50.0);
+        let r = match s.ratio {
+            Ratio::Four => 0,
+            Ratio::Eight => 1,
+            Ratio::Twelve => 2,
+            Ratio::Twenty => 3,
+            Ratio::All => 4,
+        };
+        self.ratio_gain = fit::RATIO_GAIN[r];
+        self.a2 = [fit::A2[r][0].biquad(self.rate), fit::A2[r][1].biquad(self.rate)];
+        self.a3 = [fit::A3[r][0].biquad(self.rate), fit::A3[r][1].biquad(self.rate)];
+        self.bias = fit::BIAS[r];
+        self.rest = fit::REST[r];
+        // ATTACK: its pot's part from the wiper to C22 (7: none), the rest across R54 to the rectifiers; RELEASE: its
+        // part above the wiper (7: none), the rest across R57
+        let gate_part = ((7.0 - s.attack.clamp(1.0, 7.0)) / 6.0 * ATTACK_POT).max(POT_END);
+        let rectifier_part = (ATTACK_POT - gate_part).max(POT_END);
+        let attack =
+            (gate_part + R54 * rectifier_part / (R54 + rectifier_part)) * self.calibration[2] + self.calibration[1];
+        let top = ((7.0 - s.release.clamp(1.0, 7.0)) / 6.0 * RELEASE_POT).max(POT_END);
+        let bottom = (RELEASE_POT - top).max(POT_END);
+        let release = top + R57 * bottom / (R57 + bottom);
+        self.attack = attack;
+        self.release = release;
+        self.settings = *s;
+    }
+
+    pub fn reset(&mut self) {
+        let rest = self.rest;
+        for lane in &mut self.lanes {
+            let input = lane.input.clone();
+            *lane = Lane { input, ..Lane::new(self.rate, rest) };
+            lane.input.reset();
+        }
+        self.up.iter_mut().for_each(Upsampler::reset);
+        self.down.iter_mut().for_each(Downsampler::reset);
+    }
+
+    /// The gain reduction stage's gain at the control voltage @p v (the law, relative to the FET's rest)
+    #[inline]
+    fn law(&self, v: f64, scale: f64) -> f64 {
+        let x = ((v - LAW_FROM) / LAW_STEP * scale).clamp(0.0, (LAW_POINTS - 1) as f64);
+        let i = (x as usize).min(LAW_POINTS - 2);
+        let f = x - i as f64;
+        fit::LAW[i] + f * (fit::LAW[i + 1] - fit::LAW[i])
+    }
+
+    /// The gain reduction (dB, positive) unit @p u's meter reads: the gain reduction stage's divider, R5 against the
+    /// FET's channel at the control voltage (the meter's FET, Q11, matched to Q1, sits on the control line), against
+    /// the divider at the calibrated rest (the meter's zero), as the circuit's meter
+    pub fn reduction(&self, u: usize) -> f64 {
+        let lane = &self.lanes[u.min(self.channels - 1)];
+        let (threshold, beta) = (fit::FET_THRESHOLD, fit::FET_BETA);
+        let divider = |gate: f64| {
+            let over = gate - threshold;
+            if over <= 0.0 { 1.0 } else { 1.0 / (1.0 + R5 * 2.0 * beta * over) }
+        };
+        (20.0 * crate::math::log10(divider(fit::CALIBRATED_REST) / divider(lane.control + lane.slow))).max(0.0)
+    }
+
+    /// Unit @p u's control voltage and its resting voltage (V), for tests
+    pub fn control(&self, u: usize) -> (f64, f64) {
+        // (C22's: the slow part is the gate's side of the line)
+        (self.lanes[u.min(self.channels - 1)].control, self.rest)
+    }
+
+    /// One sample of each unit, in place (`frame`: one per channel)
+    #[inline]
+    pub fn process(&mut self, frame: &mut [f32]) {
+        let n = self.channels.min(frame.len());
+        let volts = f64::from(VOLTS_PER_UNIT);
+        let mut buffers = [[0.0f32; 8]; 2];
+        for u in 0..n {
+            self.up[u].process(&mut buffers[u], frame[u]);
+        }
+        for k in 0..OVERSAMPLING {
+            let mut preamps = [0.0f64; 2];
+            for u in 0..n {
+                let (scale, gain) = self.parts[u];
+                let gr = self.law(self.lanes[u].control + self.lanes[u].slow, scale);
+                let lane = &mut self.lanes[u];
+                let x = lane.input.process(f64::from(buffers[u][k]) * volts);
+                let d = chain(&self.drain, &mut lane.drain, x) * gr;
+                let p = clip(chain(&self.preamp, &mut lane.preamp, d) * gain, fit::PREAMP_SWING, 4.0);
+                preamps[u] = p;
+                let w = p * self.output_share;
+                let y = clip(chain(&self.output, &mut lane.output, w), fit::OUTPUT_SWING, fit::OUTPUT_ORDER);
+                buffers[u][k] = (y / volts) as f32;
+            }
+            // The sidechains: each rectifier's diode, its input over C22 through ATTACK's resistance, charges C22; C22
+            // lets go toward the control's rest through RELEASE's (implicitly: its time constant may be a sample's)
+            let mut currents = [0.0f64; 2];
+            for u in 0..n {
+                if self.settings.off {
+                    continue;
+                }
+                let lane = &mut self.lanes[u];
+                let p = preamps[u] * self.calibration[0] * self.ratio_gain;
+                let a = chain(&self.a2, &mut lane.a2, p);
+                let b = chain(&self.a3, &mut lane.a3, p);
+                currents[u] = diode_current(self.bias + a - lane.control, self.attack)
+                    + diode_current(self.bias + b - lane.control, self.attack);
+            }
+            let link = n == 2 && self.settings.link;
+            let dt = 1.0 / self.rate;
+            let g = dt / (C22 * self.release);
+            if link {
+                // the two C22s as one, both rectifiers into it
+                let v = 0.5 * (self.lanes[0].control + self.lanes[1].control);
+                let v = (v + dt * (currents[0] + currents[1]) / (2.0 * C22) + g * self.rest) / (1.0 + g);
+                self.lanes[0].control = v;
+                self.lanes[1].control = v;
+            } else {
+                for (u, i) in currents.iter().enumerate().take(n) {
+                    let lane = &mut self.lanes[u];
+                    lane.control = (lane.control + dt * i / C22 + g * self.rest) / (1.0 + g);
+                }
+            }
+            // The slow part follows the control's excursion over its time
+            let k = 1.0 - crate::math::exp(-dt / self.calibration[4].max(1e-3));
+            for lane in self.lanes.iter_mut().take(n) {
+                lane.slow += k * (self.calibration[3] * (lane.control - self.rest) - lane.slow);
+            }
+        }
+        for u in 0..n {
+            frame[u] = self.down[u].process(&mut buffers[u]);
         }
     }
 }

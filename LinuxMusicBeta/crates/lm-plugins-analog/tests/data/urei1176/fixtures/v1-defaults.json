@@ -1,0 +1,14 @@
+{
+  "params": {
+    "attack": 4.0,
+    "economy": 1.0,
+    "input": 30.0,
+    "link": 1.0,
+    "meter": 0.0,
+    "output": 25.0,
+    "ratio": 1.0,
+    "release": 5.0
+  },
+  "reference": false,
+  "unit": 1234
+}

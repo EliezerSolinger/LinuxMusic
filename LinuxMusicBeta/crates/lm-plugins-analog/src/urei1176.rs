@@ -1,12 +1,13 @@
 //! UREI 1176LN Peak Limiter (`lm_dsp::analog::urei1176`): its front panel's INPUT, OUTPUT, ATTACK (with its "OFF",
 //! the GR disable switch on R55), RELEASE, the RATIO buttons and the METER buttons; the 1176SA's link on a stereo
-//! channel, and the economy mode.
+//! channel.
 //!
-//! State, version 1: `input`, `output` (0–50 as the knobs turn, left to right; the dials read the INPUT's attenuation,
+//! State, version 2: `input`, `output` (0–50 as the knobs turn, left to right; the dials read the INPUT's attenuation,
 //! 48 dB at 4 to 0 full clockwise, off under 2, the stop; 25, twelve o'clock), `attack` (0 OFF, 1 to 7, 7
 //! fastest; 4), `release` (1 to 7, 7 fastest; 4), `ratio` (0 4:1, 1 8:1, 2 12:1, 3 20:1, 4 all buttons in; 0), `meter`
-//! (0 GR, 1 +8, 2 +4, 3 OFF; 0), `link` (switch, on), `economy` (switch, off); fields `unit` (the instance's unit,
-//! drawn when it is inserted) and `reference` (the reference unit instead, every part at its value; off).
+//! (0 GR, 1 +8, 2 +4, 3 OFF; 0), `link` (switch, on); fields `unit` (the instance's unit, drawn when it is inserted)
+//! and `reference` (the reference unit instead, every part at its value; off). Version 1 had `economy` (the circuits
+//! linearized): the unit now plays its equations only (the circuits are lm-dsp's reference), and it goes.
 //!
 //! The unit as it is: no pad (a line amplifier with up to 45 dB of gain; at twelve o'clock on both knobs about
 //! [`NOON_GAIN_DB`]). A mono channel is one unit; a stereo one a pair on the 1176SA; more channels, pairs and a last
@@ -30,7 +31,7 @@ pub const ID: &str = "urei1176";
 pub const NOON_GAIN_DB: f64 = -0.45;
 
 /// The parameters: key, min, max, default, scale, unit
-const PARAMS: [(&str, f64, f64, f64, Scale, &str); 8] = [
+const PARAMS: [(&str, f64, f64, f64, Scale, &str); 7] = [
     ("input", 0.0, 50.0, 25.0, Scale::Linear, ""),
     ("output", 0.0, 50.0, 25.0, Scale::Linear, ""),
     ("attack", 0.0, 7.0, 4.0, Scale::Linear, ""),
@@ -38,7 +39,6 @@ const PARAMS: [(&str, f64, f64, f64, Scale, &str); 8] = [
     ("ratio", 0.0, 4.0, 0.0, Scale::Stepped, ""),
     ("meter", 0.0, 3.0, 0.0, Scale::Stepped, ""),
     ("link", 0.0, 1.0, 1.0, Scale::Stepped, ""),
-    ("economy", 0.0, 1.0, 0.0, Scale::Stepped, ""),
 ];
 const INPUT: usize = 0;
 const OUTPUT: usize = 1;
@@ -46,7 +46,6 @@ const ATTACK: usize = 2;
 const RELEASE: usize = 3;
 const RATIO: usize = 4;
 const LINK: usize = 6;
-const ECONOMY: usize = 7;
 /// ATTACK below this is at its "OFF" detent
 const ATTACK_OFF: f32 = 0.5;
 
@@ -66,8 +65,19 @@ fn no_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: Vec::new() }
 }
 
+/// Version 1 had the economy switch: it goes
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(match state.get("params") {
+        Some(params) => {
+            let params = params.clone().without("economy");
+            state.with("params", params)
+        }
+        None => state,
+    })
+}
+
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:urei1176", 1);
+    let mut s = NodeSchema::new("plugin:urei1176", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale, unit) in PARAMS {
         let mut p = ParamSpec::new(key, min, max, def).scale(scale);
         if !unit.is_empty() {
@@ -82,7 +92,7 @@ fn schemas() -> Vec<NodeSchema> {
 struct Urei1176Processor {
     units: Vec<Urei1176>,
     channels: usize,
-    knobs: [f32; 8],
+    knobs: [f32; 7],
     /// The display's sums since its last frame: each of two channels' squares, and the count
     squares: [f64; 2],
     count: usize,
@@ -97,7 +107,7 @@ impl std::fmt::Debug for Urei1176Processor {
 }
 
 /// The settings the knobs make
-fn settings(k: &[f32; 8]) -> Urei1176Settings {
+fn settings(k: &[f32; 7]) -> Urei1176Settings {
     let ratio = match k[RATIO].round() as i64 {
         0 => Ratio::Four,
         1 => Ratio::Eight,
@@ -112,7 +122,6 @@ fn settings(k: &[f32; 8]) -> Urei1176Settings {
         release: f64::from(k[RELEASE]),
         ratio,
         off: k[ATTACK] < ATTACK_OFF,
-        economy: k[ECONOMY] >= 0.5,
         link: k[LINK] >= 0.5,
     }
 }
@@ -223,7 +232,7 @@ impl Processor for Urei1176Processor {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let mut knobs = [0.0f32; 8];
+    let mut knobs = [0.0f32; 7];
     for (k, (key, ..)) in knobs.iter_mut().zip(PARAMS) {
         *k = view.param_f32(key)?;
     }

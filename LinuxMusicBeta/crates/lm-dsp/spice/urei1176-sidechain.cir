@@ -84,4 +84,7 @@ Vneg vneg 0 DC -10
 .model DGATE D(IS=33.57f N=1)
 *@ output gr gr 0
 *@ output bias mid 0
+*@ output a2 a2 0
+*@ output a3 a3 0
+*@ output qb qb 0
 *@ exact RS4 RS8 RS12 RS20 RT4 RT8 RT12 RT20 R55a R55b R56a R56b R59a R59b

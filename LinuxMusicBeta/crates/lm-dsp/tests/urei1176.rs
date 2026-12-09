@@ -1,13 +1,31 @@
 //! The UREI 1176LN against its manuals (UREI's 1176LN manual, its specifications and Figure 3-1; the procedures of
 //! UA's): gain, the factory's "Q" bias, the thresholds and ratios, the release, distortion and response, overload,
-//! the economy mode and the stereo adapter. Levels in dBu (0.7746 V rms) at the input and the output.
+//! the stereo adapter; and the equations against the reference circuit. Levels in dBu (0.7746 V rms) at the input and
+//! the output. The "Q" bias is the circuit's (the equations rest where its calibration leaves it).
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::urei1176::{Q_BIAS_OVER, Ratio, Urei1176, Urei1176Settings};
+use lm_dsp::analog::urei1176::{Q_BIAS_OVER, Ratio, Urei1176, Urei1176Circuit, Urei1176Settings};
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
 use lm_dsp::math::{cos, log10, pow, sin};
 
 const RATE: f64 = 48000.0;
+
+/// What plays (the equations) and the reference circuit, alike to the tests
+trait Unit {
+    fn process(&mut self, frame: &mut [f32]);
+}
+
+impl Unit for Urei1176 {
+    fn process(&mut self, frame: &mut [f32]) {
+        Urei1176::process(self, frame);
+    }
+}
+
+impl Unit for Urei1176Circuit {
+    fn process(&mut self, frame: &mut [f32]) {
+        Urei1176Circuit::process(self, frame);
+    }
+}
 const TAU: f64 = 2.0 * std::f64::consts::PI;
 
 fn amplitude(dbu: f64) -> f64 {
@@ -20,7 +38,7 @@ fn dbu(peak: f64) -> f64 {
 
 /// Runs @p seconds of a sine at @p level dBu and @p hz on channel 0 (silence on the others); the output's level
 /// (dBu, from its fundamental over the last 0.1 s) and its THD (%, harmonics 2 to 7)
-fn tone(u: &mut Urei1176, level: f64, hz: f64, seconds: f64) -> (f64, f64) {
+fn tone(u: &mut impl Unit, level: f64, hz: f64, seconds: f64) -> (f64, f64) {
     let a = amplitude(level);
     let n = (seconds * RATE) as usize;
     let window = (0.1 * RATE) as usize;
@@ -54,7 +72,7 @@ fn tone(u: &mut Urei1176, level: f64, hz: f64, seconds: f64) -> (f64, f64) {
     (dbu(fundamental), 100.0 * harmonics / fundamental)
 }
 
-fn silence(u: &mut Urei1176, seconds: f64) {
+fn silence(u: &mut impl Unit, seconds: f64) {
     for _ in 0..(seconds * RATE) as usize {
         u.process(&mut [0.0f32; 2]);
     }
@@ -75,7 +93,6 @@ const LIMITING: Urei1176Settings = Urei1176Settings {
     release: 4.0,
     ratio: Ratio::Four,
     off: false,
-    economy: false,
     link: true,
 };
 
@@ -93,7 +110,7 @@ fn gain() {
 #[test]
 fn q_bias() {
     let output = |over: f64, input: f64| {
-        let mut u = Urei1176::with_q_bias(RATE, None, 1, over);
+        let mut u = Urei1176Circuit::with_q_bias(RATE, None, 1, over);
         u.set(&Urei1176Settings { input, output: 50.0, off: true, ratio: Ratio::Twenty, ..LIMITING });
         silence(&mut u, 2.0);
         tone(&mut u, 0.0, 1000.0, 0.3).0
@@ -216,28 +233,54 @@ fn overload() {
                 assert!(frame[0].is_finite(), "{ratio:?} {off} at {i}");
                 peak = peak.max(frame[0].abs());
             }
-            eprintln!("{ratio:?} off {off}: peak {:.1} dBu, continuations {:?}", dbu(f64::from(peak)), u.restarts(0));
+            eprintln!("{ratio:?} off {off}: peak {:.1} dBu", dbu(f64::from(peak)));
             // (a class A stage into its transformer: its cutoff side flies to twice the supply)
             assert!(dbu(f64::from(peak)) < 40.0, "{ratio:?} {off} {peak}");
         }
     }
 }
 
-/// The economy mode: the same gain, about the same limiting
+/// The equations against the reference circuit: the output's level quiet and limiting, each ratio, within three
+/// quarters of a decibel to -10 dBu and one over it, and the release's course after a burst within two decibels
 #[test]
-fn economy() {
-    let mut levels = Vec::new();
-    for economy in [false, true] {
-        let mut u = unit(Urei1176Settings { economy, output: 30.0, ..LIMITING });
-        let quiet = tone(&mut u, -45.0, 1000.0, 0.5).0;
-        let loud = tone(&mut u, -10.0, 1000.0, 1.0).0;
-        let gr = u.reduction(0);
-        eprintln!("economy {economy}: {quiet:.2} dBu out at -45, {loud:.2} dBu at -10 (GR {gr:.1})");
-        levels.push((quiet, loud, gr));
+fn the_equations_follow_the_circuit() {
+    for ratio in [Ratio::Four, Ratio::Eight, Ratio::Twelve, Ratio::Twenty] {
+        let s = Urei1176Settings { ratio, output: 30.0, ..LIMITING };
+        let mut c = Urei1176Circuit::with_settings(RATE, None, 1, &s);
+        let mut e = unit(s);
+        for level in [-45.0, -30.0, -20.0, -10.0, 0.0] {
+            let (a, b) = (tone(&mut c, level, 1000.0, 1.0).0, tone(&mut e, level, 1000.0, 1.0).0);
+            eprintln!("{ratio:?} {level} dBu: circuit {a:.2} dBu, equations {b:.2} dBu");
+            // (the rectifiers' equations leave out C27's quick path, C19's and C23's charge and the bias node's C21: the
+            // knee within three quarters of a decibel, driven hard within one)
+            assert!((a - b).abs() < if level >= -10.0 { 1.0 } else { 0.75 }, "{ratio:?} {level}: {a} {b}");
+        }
     }
-    assert!((levels[0].0 - levels[1].0).abs() < 1.0, "{levels:?}");
-    assert!((levels[0].1 - levels[1].1).abs() < 2.0, "{levels:?}");
-    assert!((levels[0].2 - levels[1].2).abs() < 3.0, "{levels:?}");
+    // A burst and the release after it: the output's level every 20 ms
+    let s = Urei1176Settings { output: 30.0, ..LIMITING };
+    let course = |u: &mut dyn FnMut(&mut [f32])| -> Vec<f64> {
+        let a = amplitude(-5.0);
+        let b = amplitude(-35.0);
+        let mut out = Vec::new();
+        let mut peak = 0.0f32;
+        for i in 0..(1.5 * RATE) as usize {
+            let level = if i < (0.5 * RATE) as usize { a } else { b };
+            let mut frame = [(level * sin(TAU * 1000.0 * i as f64 / RATE)) as f32, 0.0];
+            u(&mut frame);
+            peak = peak.max(frame[0].abs());
+            if i % 960 == 959 {
+                out.push(dbu(f64::from(peak)));
+                peak = 0.0;
+            }
+        }
+        out
+    };
+    let mut c = Urei1176Circuit::with_settings(RATE, None, 1, &s);
+    let mut e = unit(s);
+    let (a, b) = (course(&mut |f| c.process(f)), course(&mut |f| e.process(f)));
+    let worst = a.iter().zip(&b).skip(1).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+    eprintln!("a burst and its release: worst {worst:.2} dB\ncircuit {a:.1?}\nequations {b:.1?}");
+    assert!(worst < 2.0, "{worst}");
 }
 
 /// The 1176SA: the louder channel's gain reduction in both

@@ -54,6 +54,18 @@ próximo.
         dá ganho unitário), painel 3U fiel (frente e fundo)
   - [ ] O ruído (75 dB abaixo de +10 dBm no manual), quando o ruído próprio entrar na base
 - [x] UREI 1176LN (Rev D, black face)
+  - [x] Por equações (09/12): a ponte em T do INPUT e a magnetização do T1 como rede passiva (`NetworkFilter`: o corte
+        de graves depende da posição do INPUT); as respostas até o dreno do FET, do pré-amplificador, do amplificador
+        de saída e do sidechain até os retificadores (por razão) ajustadas ao circuito, a do T1 corrigida pela do
+        circuito tocado com tons (o núcleo linearizado não é o que toca); a lei do estágio de redução (o nível contra
+        a tensão de controle, medida em 211 pontos); o pot de OUTPUT pela sua fração; os retificadores pela equação do
+        diodo (o D333 do netlist) com a resistência do ATTACK, C22 integrado entre a carga e o RELEASE até o repouso de
+        cada razão (medido: o bias Q menos o que os diodos vazam); o medidor como o do circuito (o FET do medidor). A
+        parte lenta (as duas velocidades do 1176: a rede do gate, os acoplamentos), a escala do ATTACK (limitada a 2x:
+        o manual dá 20 a 800 µs), o ganho do sidechain e o de cada razão calibrados contra o circuito: assentado, na
+        varredura dos testes e numa rajada com o seu release (`urei1176_fit.rs`, `tests/urei1176_fit.rs` em três
+        etapas). Contra o circuito: assentado a 0,7 dB em todas as razões, release 56 ms a 1,09 s como o circuito, a
+        rajada e o release a 1,0 dB. 1,9 % de um núcleo por canal. Estado versão 2, sem modo econômico
   - [x] Motor: transistores bipolares e FET de junção (Gummel-Poon básico, Shichman-Hodges, como os do ngspice);
         continuação nas amostras em que o Newton falha (um transistor saturando num transformador); linearização
         parcial (`Circuit::linearize_except`: o modo econômico mantém não lineares as peças pedidas)

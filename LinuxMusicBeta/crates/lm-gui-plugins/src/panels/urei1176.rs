@@ -2,8 +2,7 @@
 //! `assets-src/urei1176/faceplate.py`): INPUT and OUTPUT, ATTACK (its OFF detent at the left) and RELEASE, the RATIO
 //! buttons (pushing the one that is in pushes all four in, the "all buttons" trick; with all in, a button leaves only
 //! itself in), the VU meter and its METER buttons (GR, +8, +4, OFF). Its back, the button at the lower right turning
-//! the unit around: the 1176SA's link on a stereo pair, and the two choices the program adds (the economy mode, the
-//! reference unit).
+//! the unit around: the 1176SA's link on a stereo pair, and the choice the program adds (the reference unit).
 //!
 //! The meter shows what its buttons pick, from the live frame (each channel's gain reduction in dB, and its output's
 //! mean square), with a VU's movement; on a stereo pair, the channel that reads more.
@@ -254,8 +253,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             .in_view_n(0),
             // The back
             led(Bind::Switch { param: "link" }, "link", 160.0, 104.0, LedColor::Green, "", "Stereo link").in_view_n(1),
-            led(Bind::Switch { param: "economy" }, "economy", 420.0, 104.0, LedColor::Yellow, "", "Economy mode")
-                .in_view_n(1),
             led(Bind::Flag { field: "reference" }, "reference", 420.0, 122.0, LedColor::Yellow, "", "Reference unit")
                 .in_view_n(1),
             button(Bind::View(1), "rear", 700.0, 121.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0),
@@ -263,7 +260,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         ],
         labels: vec![
             back_label(180.0, 103.0, "Stereo pair: 1176SA link"),
-            back_label(440.0, 103.0, "Economy mode (linearized circuit)"),
             back_label(440.0, 121.0, "Reference unit (every part at its value)"),
         ],
         file_drop: None,

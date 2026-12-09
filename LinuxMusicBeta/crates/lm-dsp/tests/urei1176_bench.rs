@@ -15,9 +15,9 @@ fn cost() {
     let rate = 48000.0;
     let n = 48000;
     for channels in [1, 2] {
-        for economy in [false, true] {
+        {
             let mut u = Urei1176::new(rate, None, channels);
-            u.set(&Urei1176Settings { input: 40.0, output: 30.0, economy, ..Default::default() });
+            u.set(&Urei1176Settings { input: 40.0, output: 30.0, ..Default::default() });
             let us = best(|| {
                 let t = std::time::Instant::now();
                 for i in 0..n {
@@ -28,7 +28,7 @@ fn cost() {
                 t.elapsed().as_secs_f64() * 1e6 / n as f64
             });
             eprintln!(
-                "{channels} channel(s), economy {economy}: {us:.3} us per sample, {:.1} % of a core at 48 kHz (GR {:.1} dB)",
+                "{channels} channel(s), equations: {us:.3} us per sample, {:.1} % of a core at 48 kHz (GR {:.1} dB)",
                 us * rate / 1e4,
                 u.reduction(0)
             );
