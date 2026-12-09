@@ -1,0 +1,13 @@
+{
+  "plugin:emt140": {
+    "defaults": {
+      "params": {
+        "decay": 2.5,
+        "drive": 0.0,
+        "level": 0.0,
+        "mix": 1.0
+      }
+    },
+    "version": 1
+  }
+}

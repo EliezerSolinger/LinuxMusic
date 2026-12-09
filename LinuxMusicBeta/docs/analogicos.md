@@ -209,7 +209,15 @@ próximo.
     (estimativas do tanque curto da RE-201)
   - Plugin `re201` (mono: cada canal do insert a sua), painel no formato 4U da foto de domínio público: o VU e o
     PEAK LEVEL leem a entrada; os dois MIC VOLUME estão desenhados mas parados (o plugin tem uma entrada só)
-- [ ] EMT 140
+- [x] EMT 140 (09/12), pelas equações da própria placa: síntese modal de uma placa de aço de 2 × 1 m × 0,5 mm
+      apoiada nas bordas (os modos de flexão f = (π/2)√(D/ρh)((m/Lx)² + (n/Ly)²), 1,3 por Hz; acima de 600 Hz uma
+      fração 600/f deles, escolhida por hash e mais alta pela raiz da inversa: ~3200 modos, 16 % de um núcleo); o
+      excitador e os dois captadores (o 140 ST) pesando cada modo pelo seu lugar (estimativas); o amortecedor de 1 a
+      5 s a 500 Hz (a faixa da EMT), os agudos mais curtos (T60/√(1+(f/4 kHz)²)) e os graves um pouco (estimativas);
+      faixas do excitador e dos captadores 50 Hz a 12 kHz (estimativas). Medido: T60 1,00, 2,62 e 5,41 s a 1, 2,5 e
+      5 s; correlação dos captadores 0,02. Plugin `emt140` (o motor do amortecedor a 1,5 s/s numa grade de 32
+      amostras; MIX atrás, 1 = só a placa, como o aparelho); painel 2U: o aglomerado e as placas de módulo da foto
+      (CC BY-SA), o medidor NACHHALLZEIT do controle remoto
 - [ ] Reverb de mola
 - [ ] Electro-Harmonix Memory Man
 - [ ] Behringer Ultravoice (VX2000) — pedido de 09/12

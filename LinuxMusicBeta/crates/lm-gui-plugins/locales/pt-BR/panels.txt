@@ -1215,3 +1215,15 @@ Low cut-off frequency = Low Cut-Off Frequency
 High cut-off frequency = High Cut-Off Frequency
 Low cut: = Low Cut:
 High cut: = High Cut:
+
+# EMT 140 (lm-plugins-analog)
+Driver level = Nível do excitador
+Driver level: = Nível do excitador:
+Pickup level = Nível dos captadores
+Pickup level: = Nível dos captadores:
+Reverberation time = Tempo de reverberação
+Reverberation time: = Tempo de reverberação:
+Reverberation time meter = Medidor do tempo de reverberação
+Mix = Mix
+Mix: = Mix:
+Mix (the plate alone: as the unit gives it) = Mix (só a placa: como o aparelho entrega)
