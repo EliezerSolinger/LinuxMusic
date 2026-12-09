@@ -42,6 +42,9 @@ pub enum AnalogKnob {
     FenderBrown,
     /// The Deluxe Memory Man's big dark knobs (a deep navy cap, a white line)
     EhxDark,
+    /// The Distressor's huge knobs: a cream dial numbered 0 to 10 that turns with the knob (read at the top), a black
+    /// ring, a cream cap
+    Distressor,
 }
 
 impl AnalogKnob {
@@ -63,6 +66,7 @@ impl AnalogKnob {
             AnalogKnob::Re201Mode => (66.0, 66.0),
             AnalogKnob::FenderBrown => (34.0, 34.0),
             AnalogKnob::EhxDark => (48.0, 48.0),
+            AnalogKnob::Distressor => (58.0, 58.0),
         }
     }
 }
@@ -316,7 +320,16 @@ fn fluted(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: 
             stops: vec![(0.0, shade(76)), (0.4, shade(26)), (1.0, shade(6))],
         },
     );
-    c.arc(cx - cap + 1.0, cy - cap + 1.0, 2.0 * cap - 2.0, 100.0, 70.0, 1.2, Cap::Round, Rgba::alpha(255, 255, 255, 60));
+    c.arc(
+        cx - cap + 1.0,
+        cy - cap + 1.0,
+        2.0 * cap - 2.0,
+        100.0,
+        70.0,
+        1.2,
+        Cap::Round,
+        Rgba::alpha(255, 255, 255, 60),
+    );
     let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
     c.line(polar(center, angle, cap + 1.5), polar(center, angle, radius - 1.0), 1.8, Cap::Round, &Paint::Solid(color));
 }
@@ -336,7 +349,13 @@ fn bar(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: bool)
     let (il, ir) = side(center, size * 0.18);
     let (jl, jr) = side(tail, size * 0.17);
     c.fill_polygon(&[il, ir, jr, jl], &Paint::Solid(shade(32)));
-    c.line(polar(center, angle + 180.0, size * 0.6), tip, 1.0, Cap::Round, &Paint::Solid(Rgba::alpha(255, 255, 255, 36)));
+    c.line(
+        polar(center, angle + 180.0, size * 0.6),
+        tip,
+        1.0,
+        Cap::Round,
+        &Paint::Solid(Rgba::alpha(255, 255, 255, 36)),
+    );
     let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
     c.line(polar(center, angle, size * 0.55), polar(tip, angle + 180.0, 2.0), 1.4, Cap::Round, &Paint::Solid(color));
 }
@@ -368,6 +387,179 @@ fn capped(c: &mut Canvas, center: (f32, f32), radius: f32, cap: Rgba, angle: f32
     );
     let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf4f2ec) };
     c.line(polar(center, angle, r * 0.15), polar(center, angle, r * 0.92), 1.4, Cap::Round, &Paint::Solid(color));
+}
+
+/// The digits as strokes (a box 1 wide and 1 high, y down): each a list of polylines
+const DIGITS: [&[&[(f32, f32)]]; 10] = [
+    &[&[
+        (0.5, 0.0),
+        (0.8, 0.1),
+        (0.95, 0.35),
+        (0.95, 0.65),
+        (0.8, 0.9),
+        (0.5, 1.0),
+        (0.2, 0.9),
+        (0.05, 0.65),
+        (0.05, 0.35),
+        (0.2, 0.1),
+        (0.5, 0.0),
+    ]],
+    &[&[(0.25, 0.22), (0.55, 0.0), (0.55, 1.0)]],
+    &[&[(0.1, 0.25), (0.25, 0.05), (0.5, 0.0), (0.75, 0.05), (0.9, 0.25), (0.85, 0.45), (0.1, 1.0), (0.92, 1.0)]],
+    &[&[
+        (0.1, 0.12),
+        (0.4, 0.0),
+        (0.75, 0.08),
+        (0.85, 0.28),
+        (0.5, 0.47),
+        (0.85, 0.62),
+        (0.9, 0.85),
+        (0.6, 1.0),
+        (0.3, 1.0),
+        (0.08, 0.88),
+    ]],
+    &[&[(0.72, 1.0), (0.72, 0.0), (0.05, 0.7), (0.95, 0.7)]],
+    &[&[
+        (0.85, 0.0),
+        (0.22, 0.0),
+        (0.15, 0.45),
+        (0.5, 0.38),
+        (0.85, 0.55),
+        (0.9, 0.8),
+        (0.6, 1.0),
+        (0.3, 1.0),
+        (0.08, 0.88),
+    ]],
+    &[&[
+        (0.82, 0.08),
+        (0.5, 0.0),
+        (0.2, 0.2),
+        (0.08, 0.6),
+        (0.2, 0.92),
+        (0.5, 1.0),
+        (0.8, 0.9),
+        (0.92, 0.7),
+        (0.8, 0.5),
+        (0.5, 0.42),
+        (0.2, 0.52),
+        (0.1, 0.65),
+    ]],
+    &[&[(0.08, 0.0), (0.92, 0.0), (0.4, 1.0)]],
+    &[
+        &[
+            (0.5, 0.0),
+            (0.8, 0.08),
+            (0.85, 0.25),
+            (0.75, 0.42),
+            (0.5, 0.48),
+            (0.25, 0.42),
+            (0.15, 0.25),
+            (0.2, 0.08),
+            (0.5, 0.0),
+        ],
+        &[
+            (0.5, 0.48),
+            (0.85, 0.58),
+            (0.95, 0.78),
+            (0.8, 0.95),
+            (0.5, 1.0),
+            (0.2, 0.95),
+            (0.05, 0.78),
+            (0.15, 0.58),
+            (0.5, 0.48),
+        ],
+    ],
+    &[&[
+        (0.18, 0.92),
+        (0.5, 1.0),
+        (0.8, 0.8),
+        (0.92, 0.4),
+        (0.8, 0.08),
+        (0.5, 0.0),
+        (0.2, 0.1),
+        (0.08, 0.3),
+        (0.2, 0.5),
+        (0.5, 0.58),
+        (0.8, 0.48),
+        (0.9, 0.35),
+    ]],
+];
+
+/// A number in strokes, centred at @p at and turned by @p angle (degrees, clockwise: its top facing out), @p h high
+fn number(c: &mut Canvas, at: (f32, f32), angle: f32, h: f32, n: u32, paint: &Paint) {
+    let digits: Vec<u32> = n.to_string().bytes().map(|b| u32::from(b - b'0')).collect();
+    let w = h * 0.55;
+    let gap = w * 1.25;
+    let (sa, ca) = angle.to_radians().sin_cos();
+    for (i, d) in digits.iter().enumerate() {
+        let offset = (i as f32 - (digits.len() - 1) as f32 / 2.0) * gap;
+        for stroke in DIGITS[*d as usize] {
+            let points: Vec<(f32, f32)> = stroke
+                .iter()
+                .map(|(x, y)| {
+                    let (dx, dy) = (offset + (x - 0.5) * w, (y - 0.5) * h);
+                    (at.0 + dx * ca - dy * sa, at.1 + dx * sa + dy * ca)
+                })
+                .collect();
+            for pair in points.windows(2) {
+                c.line(pair[0], pair[1], h * 0.13, Cap::Round, paint);
+            }
+        }
+    }
+}
+
+/// The Distressor's knob: its cream dial turns with it, numbered 0 to 10 every 30 degrees (lower numbers clockwise of
+/// the top), read at the top; a black ring and a cream cap inside
+fn dial(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius, 0.8);
+    let cream = |v: f32| Rgba { r: 0.93 * v, g: 0.90 * v, b: 0.80 * v, a: 1.0 };
+    c.fill_circle(
+        cx,
+        cy,
+        radius,
+        &Paint::Radial {
+            cx: cx - radius * 0.35,
+            cy: cy - radius * 0.45,
+            radius: radius * 1.7,
+            stops: vec![(0.0, cream(1.04)), (0.6, cream(0.92)), (1.0, cream(0.7))],
+        },
+    );
+    // The value at the top: 0 to 10.5 over the knob's travel
+    let value = (angle + 135.0) / 270.0 * 10.5;
+    let ink = Paint::Solid(Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::rgb(24, 22, 20) });
+    let at = |v: f32| (value - v) * 30.0;
+    let mut k = 0;
+    while k <= 42 {
+        let v = k as f32 * 0.25;
+        let a = at(v);
+        let long = if k % 4 == 0 {
+            3.2
+        } else if k % 2 == 0 {
+            2.2
+        } else {
+            1.5
+        };
+        c.line(polar(center, a, radius - 0.6), polar(center, a, radius - 0.6 - long), 0.55, Cap::Flat, &ink);
+        k += 1;
+    }
+    for n in 0..=10u32 {
+        number(c, polar(center, at(n as f32), radius - 7.2), at(n as f32), 3.6, n, &ink);
+    }
+    let ring = radius * 0.6;
+    c.fill_circle(cx, cy, ring, &Paint::Solid(Rgba::rgb(14, 14, 14)));
+    let cap = ring - 2.6;
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.4,
+            cy: cy - cap * 0.5,
+            radius: cap * 1.7,
+            stops: vec![(0.0, cream(1.05)), (0.5, cream(0.93)), (1.0, cream(0.75))],
+        },
+    );
 }
 
 /// A square pushbutton of a button strip (the 1176's RATIO and METER): `pushed` sits lower and darker
@@ -431,6 +623,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),
         AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::EhxDark => capped(c, center, 21.0, Rgba::rgb(36, 40, 56), angle as f32, enabled),
+        AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright

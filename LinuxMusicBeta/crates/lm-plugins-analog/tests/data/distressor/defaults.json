@@ -1,0 +1,22 @@
+{
+  "plugin:distressor": {
+    "defaults": {
+      "params": {
+        "attack": 5.0,
+        "audioHp": 0.0,
+        "bandEmphasis": 0.0,
+        "british": 0.0,
+        "bypass": 0.0,
+        "detectorHp": 0.0,
+        "distortion": 0.0,
+        "imageLink": 0.0,
+        "input": 5.0,
+        "link": 0.0,
+        "output": 5.0,
+        "ratio": 4.0,
+        "release": 5.0
+      }
+    },
+    "version": 1
+  }
+}

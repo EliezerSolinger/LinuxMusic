@@ -7,6 +7,7 @@
 pub mod dbx160x;
 pub mod dbx231;
 pub mod dbx_xl;
+pub mod distressor;
 pub mod emt140;
 pub mod fairchild670;
 pub mod fender6g15;
@@ -24,4 +25,4 @@ pub mod vx2000;
 use lm_plugin::Descriptor;
 
 /// Every analog unit
-pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR, &dbx160x::DESCRIPTOR, &dbx_xl::xl166::DESCRIPTOR, &dbx_xl::xl266::DESCRIPTOR, &pultec_eqp1a::DESCRIPTOR, &pultec_meq5::DESCRIPTOR, &dbx231::DESCRIPTOR, &re201::DESCRIPTOR, &pultec_eqh2::DESCRIPTOR, &pultec_hlf3c::DESCRIPTOR, &emt140::DESCRIPTOR, &fender6g15::DESCRIPTOR, &memoryman::DESCRIPTOR, &vx2000::DESCRIPTOR, &mdx1400::DESCRIPTOR];
+pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR, &dbx160x::DESCRIPTOR, &dbx_xl::xl166::DESCRIPTOR, &dbx_xl::xl266::DESCRIPTOR, &pultec_eqp1a::DESCRIPTOR, &pultec_meq5::DESCRIPTOR, &dbx231::DESCRIPTOR, &re201::DESCRIPTOR, &pultec_eqh2::DESCRIPTOR, &pultec_hlf3c::DESCRIPTOR, &emt140::DESCRIPTOR, &fender6g15::DESCRIPTOR, &memoryman::DESCRIPTOR, &vx2000::DESCRIPTOR, &mdx1400::DESCRIPTOR, &distressor::DESCRIPTOR];

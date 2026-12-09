@@ -21,6 +21,7 @@ pub mod kicker;
 pub mod dbx160x;
 pub mod dbx231;
 pub mod dbx_xl;
+pub mod distressor;
 pub mod fairchild670;
 pub mod fender6g15;
 pub mod pultec_eqp1a;
@@ -102,6 +103,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (memoryman::ID, || &memoryman::PANEL),
     (vx2000::ID, || &vx2000::PANEL),
     (mdx1400::ID, || &mdx1400::PANEL),
+    (distressor::ID, || &distressor::PANEL),
     (urei1176::ID, || &urei1176::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
@@ -160,6 +162,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     memoryman::ASSETS,
     vx2000::ASSETS,
     mdx1400::ASSETS,
+    distressor::ASSETS,
     urei1176::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,

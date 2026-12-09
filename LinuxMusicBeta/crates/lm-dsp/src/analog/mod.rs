@@ -5,6 +5,7 @@ pub mod dbx160x;
 pub mod dbx160x_fit;
 pub mod dbx231;
 pub mod dbx_xl;
+pub mod distressor;
 pub mod emt140;
 pub mod fender6g15;
 pub mod fender6g15_fit;

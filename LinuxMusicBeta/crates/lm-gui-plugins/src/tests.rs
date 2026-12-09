@@ -882,6 +882,11 @@ fn mdx1400(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn distressor(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::distressor::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

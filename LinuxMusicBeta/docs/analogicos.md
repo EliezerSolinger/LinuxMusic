@@ -95,7 +95,17 @@ próximo.
       diz como mede.
     - A troca de razão dá um tranco na linha de controle, como na Rev D (a Rev E pôs 10 M nas chaves contra isso).
     - O par estéreo custa 46 % de um núcleo (o sidechain junto cresce ao quadrado); a otimizar.
-- [ ] Empirical Labs Distressor (EL8-X)
+- [x] Empirical Labs Distressor EL8-X (09/12), por equações do comportamento do manual (empiricallabs.com; não há
+      esquema publicado): INPUT, o gerador de distorção, o VCA, o HP de áudio (Bessel de 3ª ordem, -3 dB em 65 Hz,
+      -12 em 30: medido -3,0 e -13,7), OUTPUT, bypass verdadeiro; o detector com HP e ênfase em 6 kHz, Link (soma: só,
+      vê a metade), ATTACK 50 us–30 ms, RELEASE 50 ms–3,5 s. As oito curvas: 1:1, as parabólicas 2:1 (joelho de
+      15 dB) e 3:1, 4:1, 6:1 (a razão subindo depois do joelho), 10:1 Opto (detector próprio, release em dois estágios
+      e com memória, até uns 20 s), 20:1 e Nuke (parede: +10 dB a mais na entrada, 0,5 e 0,1 dB na saída; o release
+      do Nuke "logarítmico"). Clean, Dist 2 (2ª harmônica crescendo com a compressão: 0,8 % a 10 dB) e Dist 3
+      (saturação simétrica: 0,3 % a 4 dB, 4 % a 17 dB); os LEDs 1% THD e REDLINE pelo erro do gerador. EL8-X: Stereo
+      Image Link (redução comum) e British Mode (curva nova no 1:1, tempos mais rápidos). Estimativas (o manual não
+      dá): os limiares de cada curva, os ganhos dos knobs (INPUT 6 dB por número, OUTPUT 4, unidade no 5), o HP e a
+      ênfase do detector, as leis da distorção. Plugin `distressor`, painel 1U (dials creme que giram com o knob)
 - [x] Fairchild 670
   - [x] Motor: triodo de corte remoto (a 6386 como três seções de Koren em paralelo, ajustadas às curvas da GE: 6,8 %
         rms; a curvatura conferida pelo cascode da folha, 3ª harmônica 0,36 % contra 0,5 %), `M=` (válvulas em

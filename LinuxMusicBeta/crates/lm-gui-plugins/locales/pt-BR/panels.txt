@@ -1323,3 +1323,8 @@ Ratio 2 = Ratio 2
 Side chain = Side chain
 Side chain filter 1 = Filtro do side chain 1
 Side chain filter 2 = Filtro do side chain 2
+
+# Empirical Labs Distressor (lm-plugins-analog)
+Detector = Detector
+Stereo image link = Stereo Image Link
+British mode = British Mode
