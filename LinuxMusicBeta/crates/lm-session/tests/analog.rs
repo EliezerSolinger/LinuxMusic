@@ -7,7 +7,7 @@ use lm_base::Label;
 use lm_state::{PathStep, ROOT, Value};
 
 fn la2a(state: Value) -> Value {
-    Value::object([("plugin", Value::text("la2a")), ("version", Value::int(1)), ("state", state)])
+    Value::object([("plugin", Value::text("la2a")), ("version", Value::int(2)), ("state", state)])
 }
 
 /// The units of the inserts of the first channel
