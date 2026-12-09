@@ -1,8 +1,9 @@
-//! The Pultec MEQ-5 against its manual: flat at rest, the low and high peaks and the mid dip at each of their
-//! frequencies, IN/OUT, the economy mode.
+//! The Pultec MEQ-5's equations against its manual: flat at rest, the low and high peaks and the mid dip at each of
+//! their frequencies, IN/OUT; and against its reference circuit's sections, the shapes (the circuit's response at rest
+//! divided out: its amplifier is the EQP-1A's, not the MEQ-5's).
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::pultec_meq5::{HIGH_FREQUENCIES, LOW_FREQUENCIES, MID_FREQUENCIES, Meq5, Meq5Settings};
+use lm_dsp::analog::pultec_meq5::{HIGH_FREQUENCIES, LOW_FREQUENCIES, MID_FREQUENCIES, Meq5, Meq5Settings, measure};
 use lm_dsp::math::{log10, sin};
 
 const RATE: f64 = 48000.0;
@@ -67,13 +68,37 @@ fn out_is_flat() {
     }
 }
 
+/// The equations against the circuit's sections: alone and together, within 0.5 dB from 30 Hz to 16 kHz
 #[test]
-fn economy_follows() {
-    let s = Meq5Settings { low_peak: 5.0, mid_dip: 5.0, high_peak: 5.0, ..Default::default() };
-    let (mut a, mut b) = (unit(s), unit(Meq5Settings { economy: true, ..s }));
-    for f in [300.0, 1000.0, 3000.0] {
-        let (x, y) = (gain(&mut a, f), gain(&mut b, f));
-        eprintln!("{f}: circuit {x:.2}, economy {y:.2}");
-        assert!((x - y).abs() < 0.5, "{f}: {x} {y}");
+fn equations_follow_the_circuit() {
+    let f: Vec<f64> = (0..30).map(|k| 30.0 * lm_dsp::math::pow(16000.0 / 30.0, k as f64 / 29.0)).collect();
+    let rest = Meq5Settings::default();
+    let flat = measure(&rest, &f);
+    let cases = [
+        Meq5Settings { low_frequency: 0, low_peak: 10.0, ..Default::default() },
+        Meq5Settings { mid_frequency: 6, mid_dip: 7.5, ..Default::default() },
+        Meq5Settings { high_frequency: 4, high_peak: 6.3, ..Default::default() },
+        Meq5Settings {
+            low_frequency: 3,
+            low_peak: 8.0,
+            mid_frequency: 4,
+            mid_dip: 10.0,
+            high_frequency: 2,
+            high_peak: 10.0,
+            ..Default::default()
+        },
+    ];
+    let u = Meq5::new(RATE, None, 1);
+    let mut failures = 0;
+    for s in cases {
+        let circuit = measure(&s, &f);
+        let worst = f
+            .iter()
+            .zip(circuit.iter().zip(&flat))
+            .map(|(x, (c, fl))| ((u.response_db(&s, *x) - u.response_db(&rest, *x)) - (c - fl)).abs())
+            .fold(0.0, f64::max);
+        eprintln!("{s:?}: worst {worst:.2} dB");
+        failures += usize::from(worst >= 0.5);
     }
+    assert_eq!(failures, 0);
 }

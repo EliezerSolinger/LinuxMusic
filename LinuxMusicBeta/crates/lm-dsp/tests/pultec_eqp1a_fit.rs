@@ -4,14 +4,14 @@
 //! the amplifier's soft clip fitted to its THD.
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::network::Network;
+use lm_dsp::analog::network::{Network, NetworkFilter};
 use lm_dsp::analog::pultec_eqp1a::{EqP1aCircuit, EqP1aSettings, NETWORK_SHAPE, measure, network};
 use lm_dsp::analog::sections::{Section, fit};
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
 use lm_dsp::math::{cos, exp, log, log10, pow, sin};
 
-/// The rate the equations run at (twice 48 kHz)
-const RATE: f64 = 96000.0;
+/// The rate the equations run at (four times 48 kHz)
+const RATE: f64 = 192000.0;
 
 fn frequencies() -> Vec<f64> {
     (0..56).map(|k| 20.0 * pow(2000.0, k as f64 / 55.0)).collect()
@@ -40,16 +40,13 @@ fn make() {
     let f = frequencies();
     let flat = EqP1aSettings::default();
     let circuit = measure(&flat, &f);
-    // The network alone, as it plays (its digital biquads)
+    // The network alone, as it plays (its equations at the rate)
     let (nodes, input, output) = NETWORK_SHAPE;
     let mut n = Network::new(nodes, input, output);
     network(&flat, [1.0; 3], &mut n);
-    let (b, count) = n.biquads(RATE);
-    let rest: Vec<f64> = f
-        .iter()
-        .zip(&circuit)
-        .map(|(x, c)| c - 20.0 * log10(b[..count].iter().map(|b| b.magnitude(*x, RATE)).product::<f64>()))
-        .collect();
+    let mut filter = NetworkFilter::new(RATE);
+    filter.set(&n);
+    let rest: Vec<f64> = f.iter().zip(&circuit).map(|(x, c)| c - 20.0 * log10(filter.magnitude(*x))).collect();
     let at_1k = {
         let i = f.iter().position(|x| *x >= 1000.0).unwrap();
         rest[i - 1] + (rest[i] - rest[i - 1]) * (log(1000.0) - log(f[i - 1])) / (log(f[i]) - log(f[i - 1]))

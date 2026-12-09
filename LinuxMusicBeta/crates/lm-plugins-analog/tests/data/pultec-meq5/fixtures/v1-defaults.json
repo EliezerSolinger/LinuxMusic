@@ -1,0 +1,14 @@
+{
+  "params": {
+    "economy": 1.0,
+    "highFrequency": 2.0,
+    "highPeak": 3.0,
+    "in": 1.0,
+    "lowFrequency": 1.0,
+    "lowPeak": 4.0,
+    "midDip": 2.0,
+    "midFrequency": 4.0
+  },
+  "reference": false,
+  "unit": 1234
+}

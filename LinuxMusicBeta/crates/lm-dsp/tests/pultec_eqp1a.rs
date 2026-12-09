@@ -94,7 +94,7 @@ fn out_is_flat() {
 }
 
 /// The equations against the circuit, the sections alone and together (the lows' boost and atten at once, the high
-/// boost and atten), within 0.5 dB from 30 Hz to 8 kHz and 0.75 dB to 16 kHz
+/// boost and atten), within 0.5 dB from 30 Hz to 16 kHz
 #[test]
 fn equations_follow_the_circuit() {
     let f: Vec<f64> = (0..30).map(|k| 30.0 * lm_dsp::math::pow(16000.0 / 30.0, k as f64 / 29.0)).collect();
@@ -126,12 +126,7 @@ fn equations_follow_the_circuit() {
     let mut failures = 0;
     for s in cases {
         let circuit = measure(&s, &f);
-        // (over 8 kHz the grids' input capacitance is an estimate's, Miller's: 0.75 dB)
-        let worst = f
-            .iter()
-            .zip(&circuit)
-            .map(|(x, c)| (u.response_db(&s, *x) - c).abs() / if *x > 8000.0 { 1.5 } else { 1.0 })
-            .fold(0.0, f64::max);
+        let worst = f.iter().zip(&circuit).map(|(x, c)| (u.response_db(&s, *x) - c).abs()).fold(0.0, f64::max);
         eprintln!("{s:?}: worst {worst:.2} dB");
         failures += usize::from(worst >= 0.5);
     }

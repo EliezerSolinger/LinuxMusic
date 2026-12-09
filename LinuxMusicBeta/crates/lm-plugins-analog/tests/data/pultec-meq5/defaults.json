@@ -2,7 +2,6 @@
   "plugin:pultec-meq5": {
     "defaults": {
       "params": {
-        "economy": 0.0,
         "highFrequency": 2.0,
         "highPeak": 0.0,
         "in": 1.0,
@@ -14,6 +13,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

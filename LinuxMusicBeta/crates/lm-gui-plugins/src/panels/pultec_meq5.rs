@@ -1,7 +1,7 @@
 //! Pultec MEQ-5 (lm-plugins-analog `pultec-meq5`): the unit as it is, a 3U rack panel (the artwork:
 //! `assets-src/pultec-meq5/faceplate.py`). LOW PEAK, MID DIP and HIGH PEAK, each its frequency on top and its amount
 //! below; the IN toggle. Its back, the button at the lower right turning
-//! it around: the economy mode and the reference unit.
+//! it around: the reference unit.
 
 use std::sync::LazyLock;
 
@@ -100,10 +100,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         .in_view_n(0),
     );
     controls.push(
-        led(Bind::Switch { param: "economy" }, "economy", 300.0, 90.0, LedColor::Yellow, "", "Economy mode")
-            .in_view_n(1),
-    );
-    controls.push(
         led(Bind::Flag { field: "reference" }, "reference", 300.0, 112.0, LedColor::Yellow, "", "Reference unit")
             .in_view_n(1),
     );
@@ -116,10 +112,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         view_backgrounds: &VIEWS,
         fill: 0x56708b,
         controls,
-        labels: vec![
-            back_label(320.0, 89.0, "Economy mode (linearized circuit)"),
-            back_label(320.0, 111.0, "Reference unit (every part at its value)"),
-        ],
+        labels: vec![back_label(320.0, 111.0, "Reference unit (every part at its value)")],
         file_drop: None,
     }
 });
