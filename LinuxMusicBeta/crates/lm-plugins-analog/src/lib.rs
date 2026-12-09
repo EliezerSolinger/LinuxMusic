@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod dbx160x;
+pub mod dbx231;
 pub mod dbx_xl;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
@@ -15,4 +16,4 @@ pub mod urei1176;
 use lm_plugin::Descriptor;
 
 /// Every analog unit
-pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR, &dbx160x::DESCRIPTOR, &dbx_xl::xl166::DESCRIPTOR, &dbx_xl::xl266::DESCRIPTOR, &pultec_eqp1a::DESCRIPTOR, &pultec_meq5::DESCRIPTOR];
+pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR, &fairchild670::DESCRIPTOR, &dbx160x::DESCRIPTOR, &dbx_xl::xl166::DESCRIPTOR, &dbx_xl::xl266::DESCRIPTOR, &pultec_eqp1a::DESCRIPTOR, &pultec_meq5::DESCRIPTOR, &dbx231::DESCRIPTOR];

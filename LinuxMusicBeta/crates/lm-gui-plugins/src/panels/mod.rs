@@ -17,6 +17,7 @@ mod guitarix_units;
 mod guitarix_looks;
 pub mod kicker;
 pub mod dbx160x;
+pub mod dbx231;
 pub mod dbx_xl;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
@@ -78,6 +79,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (la2a::ID, || &la2a::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
+    (dbx231::ID, || &dbx231::PANEL),
     (dbx_xl::ID_166, || &dbx_xl::PANEL_166),
     (dbx_xl::ID_266, || &dbx_xl::PANEL_266),
     (pultec_eqp1a::ID, || &pultec_eqp1a::PANEL),
@@ -127,6 +129,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     la2a::ASSETS,
     fairchild670::ASSETS,
     dbx160x::ASSETS,
+    dbx231::ASSETS,
     dbx_xl::ASSETS,
     pultec_eqp1a::ASSETS,
     pultec_meq5::ASSETS,

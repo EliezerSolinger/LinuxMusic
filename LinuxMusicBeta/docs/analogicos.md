@@ -153,7 +153,12 @@ próximo.
       dip 11 a 12 dB, picos de agudos 8 dB (o manual: cerca de 10). Plugin `pultec-meq5`, painel 3U no estilo da EQP-1
 - [ ] Pultec EQH-2
 - [ ] Pultec HLF-3C
-- [ ] dbx 231/1231
+- [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
+      Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
+      controles do manual diz 40 Hz e 18 dB/oitava); 31 picos de Q constante (1/3 de oitava entre os pontos 3 dB
+      abaixo do pico a qualquer ganho de 6 dB ou mais: o Q sai do ganho, Q² = A²x²/((1-x²)²(A⁴-2)) em x = 2^(1/6);
+      abaixo de 6 dB, o Q de 6), ±6 ou ±12 dB; EQ BYPASS só das bandas; teto de +21 dBu; LEDs de nível (-10, 0, +10,
+      +18 dBu) e CLIP. As bandas a 2x abaixo de 88,2 kHz. Plugin `dbx231`, painel 2U do desenho do manual
 - [ ] Roland RE-201 Space Echo
 - [ ] EMT 140
 - [ ] Reverb de mola
