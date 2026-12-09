@@ -54,7 +54,8 @@ Vbal bal 0 DC -3.1
 C101 ka kb 8u
 *
 * T102: each half of its primary from a plate to the 240 V supply through R107 and R108 (30 ohms, the meter's), its
-* secondary 9:1 to the line (600 ohms) and, through the pad R145 to R150, to the sidechain's transformer (its 1 k)
+* secondary 9:1 to the line (600 ohms) and to the sidechain (fairchild670-sidechain.cir: its pad and T103 load the
+* output with 979 ohms)
 * T102 (the DAFx model's): each half of the primary with half its resistance and leakage (2.5 ohms, 50 uH), the
 * secondary 2/9 of a half's turns with its own (1 ohm, 400 uH), the magnetizing inductance and core loss on it (35.7 H
 * and 10 k at the primary, referred: 0.44 H and 10 k on the line's side)
@@ -82,12 +83,8 @@ R107 c1 b 30
 R108 c2 b 30
 Vb b 0 DC 240
 Rload out 0 600
-R145 out p1 150
-R146 p1 sc 150
-R149 p1 0 680
-Rsc sc 0 1k
+Rsc out 0 979
 *@ output out out 0
-*@ output sidechain sc 0
 *@ output pa pa 0
 *@ output pb pb 0
 *@ exact Rsrc R1A R1B Rload Rsc

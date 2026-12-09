@@ -166,6 +166,23 @@ pub const PENTODES: &[(&str, Pentode)] = &[
             grid_to_plate: 0.35e-12,
         },
     ),
+    // The 6973 (the Fairchild 670's sidechain output pair), fitted to RCA's data: class A 250 V, 250 V, -15 V: 45 mA
+    // (46), gm 4.80 mA/V (4.8), rp 73.0 k (73); the push-pull tables' rest currents, 30.6 mA at 350 V, 280 V, -22 V (29)
+    // and 24.1 at 400 V, 290 V, -25 V (25); 0.1 mA at -40 V (0.1); kg2 between those points' screen currents
+    (
+        "6973",
+        Pentode {
+            mu: 8.7715,
+            ex: 1.5079,
+            kg1: 3334.0,
+            kg2: 16000.0,
+            kp: 61.215,
+            kvb: 28.07,
+            grid_to_cathode: 9.0e-12,
+            plate_to_cathode: 6.0e-12,
+            grid_to_plate: 0.4e-12,
+        },
+    ),
 ];
 
 /// A triode's plate to cathode capacitance (F): the netlists' tubes share it

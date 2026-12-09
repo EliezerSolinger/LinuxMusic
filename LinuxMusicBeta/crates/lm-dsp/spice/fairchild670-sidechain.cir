@@ -1,0 +1,160 @@
+* Fairchild 670 (one channel): the sidechain. Raffensperger's figure 7 (DAFx 2012) with the schematic's numbers where
+* the figure simplifies (the 6973s' cathode resistors R130 and R131): its input is the channel's output (VIN), its
+* output the control line (the 6386s' grids through T101's centre tap)
+*
+* T103: the 600 and 1360 ohm pad, a 1:17 step-up (8.5 to each half of its centre-tapped secondary, the centre on the
+* DC THRESHOLD's line), 5.7 H and 50 k, the DAFx model's leakages and resistances (10 ohms, 2 mH; 50 ohms, 1 mH;
+* 10 pF)
+VIN v 0 0
+Rpad v t1 600
+Rterm t1 0 1360
+Rp3 t1 t1i 10
+Lp3 t1i m3 2m
+L3m m3 0 5.7
+Rc3 m3 0 50k
+G1e 0 m3 x3a 0 8.5m
+G2e x3a 0 m3 0 8.5m
+G3e 0 x3a ua ctl 1m
+G4e ua ctl x3a 0 1m
+Gx3a x3a 0 x3a 0 1e-12
+G1f 0 m3 x3b 0 8.5m
+G2f x3b 0 m3 0 8.5m
+G3f 0 x3b ctl ub 1m
+G4f ctl ub x3b 0 1m
+Gx3b x3b 0 x3b 0 1e-12
+Rs3a ua la 25
+Ls3a la sa 0.5m
+Rd3a la sa 1k
+Rs3b ub lb 25
+Ls3b lb sb 0.5m
+Rd3b lb sb 1k
+Cw3 sa sb 10p
+*
+* AC THRESHOLD (R115, ganged): on each half a 100 k linear pot from the winding's end to the centre line, its
+* track's centre to ground through 24 k; the wiper to a 12AX7's grid. The pot as five resistors (the wiper above or
+* below the centre tap): R1 end to wiper, R2 end to centre, R3 wiper to centre, R4 centre to the line, R5 wiper to the
+* line
+R1a sa wa 50k
+R2a sa ca 1e12
+R3a wa ca 1
+R4a ca ctl 50k
+R5a wa ctl 1e12
+R24a ca 0 24k
+R1b sb wb 50k
+R2b sb cb 1e12
+R3b wb cb 1
+R4b cb ctl 50k
+R5b wb ctl 1e12
+R24b cb 0 24k
+*
+* V105 (12AX7), a long-tailed pair: plates on 100 k from 240 V, the cathodes together on 1 M from 240 V and 18 k to
+* ground; DC THRESHOLD (R117, 100 k linear) between the centre line and the cathodes, its wiper fed from 240 V
+* through R116 (270 k): it shares that current between the grids' line and the cathodes'
+XV105a pa1 wa kc 12AX7
+XV105b pb1 wb kc 12AX7
+R120 b240 pa1 100k
+R121 b240 pb1 100k
+Rk1 b240 kc 1meg
+Rk2 kc 0 18k
+R116 b240 dc 270k
+R117a dc ctl 50k
+R117b dc kc 50k
+*
+* V106 (12BH7): grids through C103 and C104 (50 nF) with 1 M to ground, plates on 100 k from 440 V, cathodes on
+* 1 k with the feedback from T104's tertiary (R128, R129: 2.7 k)
+C103 pa1 g2a 50n
+C104 pb1 g2b 50n
+R122 g2a 0 1meg
+R123 g2b 0 1meg
+XV106a pa2 g2a ka2 12BH7
+XV106b pb2 g2b kb2 12BH7
+R126 b440 pa2 100k
+R127 b440 pb2 100k
+R124 ka2 0 1k
+R125 kb2 0 1k
+R128 ka2 ta 2.7k
+R129 kb2 tb 2.7k
+*
+* V107, V108 (6973): grids through C107 and C108 (0.1 uF) with 150 k to -14 V, each with 47 k and 20 pF from its
+* plate (C105, C106), screens through R132, R133 (560 ohms) from 154 V, cathodes on R130, R131 (150 ohms)
+C107 pa2 g3a 0.1u
+C108 pb2 g3b 0.1u
+Rg3a g3a bneg 150k
+Rg3b g3b bneg 150k
+R47a g3a f3a 47k
+C105 f3a pa3 20p
+R47b g3b f3b 47k
+C106 f3b pb3 20p
+XV107 pa3 s3a g3a k3a 6973
+XV108 pb3 s3b g3b k3b 6973
+R132 b154 s3a 560
+R133 b154 s3b 560
+R130 k3a 0 150
+R131 k3b 0 150
+*
+* T104 (no data but the DAFx model's ratios: a primary half to the secondary 4:1, to the tertiary 9.5:1): each
+* winding an ideal ratio to the secondary (gyrators), the primary halves' and the secondary's leakages (lossy, as
+* T101's), the magnetizing inductance on the secondary (20 H on a primary half)
+Lp7a pa3 q7a 1m
+Rd7a pa3 q7a 2k
+G1g b440 q7a x7a 0 0.25m
+G2g x7a 0 q7a b440 0.25m
+G3g 0 x7a w7 z7 1m
+G4g w7 z7 x7a 0 1m
+Gx7a x7a 0 x7a 0 1e-12
+Lp7b q7b pb3 1m
+Rd7b q7b pb3 2k
+G1h q7b b440 x7b 0 0.25m
+G2h x7b 0 b440 q7b 0.25m
+G3h 0 x7b w7 z7 1m
+G4h w7 z7 x7b 0 1m
+Gx7b x7b 0 x7b 0 1e-12
+G1i tb ta x7c 0 2.375m
+G2i x7c 0 ta tb 2.375m
+G3i 0 x7c w7 z7 1m
+G4i w7 z7 x7c 0 1m
+Gx7c x7c 0 x7c 0 1e-12
+R134 ta 0 560
+R135 tb 0 560
+L7m w7 z7 1.25
+Ls7 w7 s7 0.2m
+Rs7 w7 s7 1k
+R136 s7 z7 3.9k
+*
+* The bridge (germanium) across the floating secondary into the time constants (S102, as the DAFx model's table 3: CT, RT, RU with CU, RV with
+* CV; C109 across), its positive side on the ZERO bias (R142: -7.2 V), its negative side the control line
+D1 s7 rp DGE
+D2 z7 rp DGE
+D3 rn s7 DGE
+D4 rn z7 DGE
+Vzero rp 0 DC -7.2
+* (the floating secondary's DC, through its insulation)
+Rz7 z7 rp 10meg
+C109 rp rn 0.1u
+CT rp rn 2u
+RSCT2 rp ct2 1e12
+CT2 ct2 rn 2u
+RSCT4 rp ct4 1e12
+CT4 ct4 rn 4u
+R137 rp rn 220k
+RSR68 rp r68 1e12
+R141 r68 rn 68k
+RSR470 rp r470 1e12
+R138 r470 rn 470k
+RSRU rp ru 1e12
+RU ru cu 100k
+CU cu rn 8u
+RSRV rp rv 1e12
+RV rv cv 100k
+CV cv rn 20u
+*
+Vb240 b240 0 DC 240
+Vb440 b440 0 DC 440
+Vb154 b154 0 DC 154
+Vneg bneg 0 DC -14
+.model DGE D(IS=1u N=1.5)
+*@ output control rn 0
+*@ output s7 s7 z7
+*@ output pa3 pa3 0
+*@ output pa1 pa1 0
+*@ exact R1a R2a R3a R4a R5a R1b R2b R3b R4b R5b R117a R117b RSCT2 RSCT4 RSR68 RSR470 RSRU RSRV

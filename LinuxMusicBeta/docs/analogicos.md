@@ -74,6 +74,31 @@ próximo.
     - O par estéreo custa 46 % de um núcleo (o sidechain junto cresce ao quadrado); a otimizar.
 - [ ] Empirical Labs Distressor (EL8-X)
 - [ ] Fairchild 670
+  - [x] Motor: triodo de corte remoto (a 6386 como três seções de Koren em paralelo, ajustadas às curvas da GE: 6,8 %
+        rms; a curvatura conferida pelo cascode da folha, 3ª harmônica 0,36 % contra 0,5 %), `M=` (válvulas em
+        paralelo), a 6973 ajustada aos dados da RCA; transformadores ideais por giradores (acoplamento perto de 1 fica
+        mal condicionado nos dois simuladores); Newton: grade limitada só para a condução, primeira tentativa de 16
+        passos e preditor sem a parábola depois de uma quina
+  - [x] Circuitos (`spice/fairchild670.cir`, `spice/fairchild670-sidechain.cir`) do esquema de 1959 (redesenhado)
+        e do modelo de Raffensperger (DAFx 2012: os transformadores, a chave de tempos, o sidechain da figura 7);
+        A/B contra o ngspice -81 a -111 dB
+  - [x] Contra o manual (`lm-dsp/tests/fairchild670.rs`): ganho unitário no degrau 13 do INPUT (o manual: "aprox.
+        10 dB"); 40 Hz a 15 kHz +-1 dB; as curvas 5 (limite em +10 dBm) e 3 (de fábrica: +6 dBm a +20) da figura
+        "INPUT VS. OUTPUT CURVES"; release 0,11 / 0,31 / 0,88 / 1,74 s de τ nas posições 1 a 4 (o manual: 0,3 / 0,8 /
+        2 / 5 s de recuperação, uns 3 τ), as automáticas mais longas com tom sustentado; LAT-VERT; sobrecarga estável;
+        modo econômico (6386, 12AX7, 6973 e a ponte não lineares)
+  - [ ] Plugin `fairchild670`, painel fiel (8U), traduções
+  - Diferenças conhecidas e o que foi deduzido:
+    - Distorção: 3,3 % a +18 dBm sem limitar (o manual: < 1 %); o ponto de operação é o do artigo (ZERO -7,2 V,
+      equilíbrio -3,1 V, 705 Ω), que o manual não dá.
+    - O DC THRESHOLD: a rede de polarização do artigo dá ao potenciômetro mais curso do que o aparelho tem; as
+      curvas 5, 3 e 4 do manual caem nos primeiros 45 % dele, e o curso foi mapeado nisso (`DC_SPAN`). A curva 4 sai
+      5 a 9 dB abaixo nos níveis altos, e acima de +20 dBm as curvas descem um pouco (sobrecompressão).
+    - Transformadores sem dados: T101 1:10,4 (o artigo: 1:9; o ganho do manual pede mais), dispersão de 1 mH e
+      100 pF (as do artigo dão 11 dB de pico em 15 kHz), a dispersão do secundário com perdas (1 k: sem isso a 6386
+      e a dispersão oscilam muito acima da banda); T104 com as relações do artigo e 20 H por meia primária.
+    - O custo: 18 % de um núcleo por canal sem limitar, até ~80 % limitando forte (o sidechain em classe B e as 6973
+      saturando: Newton de 4 passos e continuação em 5 % das amostras); o econômico pela metade. A otimizar.
 - [ ] dbx 160A/160X
 - [ ] dbx 166XL/166xs
 - [ ] dbx 266XL/266xs

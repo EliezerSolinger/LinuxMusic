@@ -296,6 +296,31 @@ const CASES: &[Case] = &[
         dc: &[-52.0],
         nodeset: "",
     },
+    // Its sidechain, AC THRESHOLD fully clockwise and DC THRESHOLD at the factory's, time constant 1: the 12AX7s'
+    // crossover, the 6973s into T104, the bridge charging the time constants
+    Case {
+        name: "670-sidechain",
+        netlist: "fairchild670-sidechain.cir",
+        probe: "control",
+        rate: 96000.0,
+        amplitude: 3.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[
+            ("R1a sa wa 50k", "R1a sa wa 1"),
+            ("R3a wa ca 1", "R3a wa ca 50k"),
+            ("R1b sb wb 50k", "R1b sb wb 1"),
+            ("R3b wb cb 1", "R3b wb cb 50k"),
+            ("R117a dc ctl 50k", "R117a dc ctl 80k"),
+            ("R117b dc kc 50k", "R117b dc kc 20k"),
+            ("RSR68 rp r68 1e12", "RSR68 rp r68 0.1"),
+        ],
+        dc: &[],
+        nodeset: "",
+    },
     // The 1176LN's input, gain reduction stage and preamplifier, its FET part on (the control at -1.25 V)
     Case {
         name: "1176-audio",

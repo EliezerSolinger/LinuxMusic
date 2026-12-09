@@ -31,6 +31,9 @@ const SHORT: f64 = 1e3;
 const THERMAL_VOLTAGE: f64 = 0.025_864_6;
 /// Newton's method's limits
 const MAX_ITERATIONS: usize = 60;
+/// A sample's first try (from its guess): one that needs more takes the continuation instead, cheaper than the rest
+/// of the iterations it would fail in
+const FIRST_TRY: usize = 16;
 /// Of the ports' last step, relative: the currents follow it to first order, so they are within its square (at the
 /// LA-2A's rate, its output within -123 dB of a solution to 1e-9)
 const TOLERANCE: f64 = 1e-3;
@@ -98,6 +101,18 @@ impl Device {
             step
         } else {
             step.clamp(-self.step, self.step)
+        }
+    }
+
+    /// Port @p k's step, limited: a tube's grid (its first port) as a junction's toward grid current (past 0 V, at
+    /// most `step`), its plate and screen free (their currents smooth: a stage swinging a hundred volts a sample
+    /// would take as many steps at a fixed limit); the other devices' as [`Self::limit`]
+    fn limit_port(&self, k: usize, step: f64, voltage: f64) -> f64 {
+        match self.kind {
+            Kind::Triode(_) | Kind::RemoteTriode(..) | Kind::Pentode(_) => {
+                if k == 0 && step > self.step && voltage + step > 0.0 { (self.step).max(-voltage) } else { step }
+            }
+            _ => self.limit(step, voltage),
         }
     }
 }
@@ -1033,22 +1048,22 @@ impl Circuit {
             let row = &self.port_matrix[port * columns..port * columns + tail];
             self.linear[port] = fast::dot(row, &self.z[..tail]);
         }
-        let converged = self.iterate(dc);
+        let converged = self.iterate(dc, if dc { MAX_ITERATIONS } else { FIRST_TRY });
         if converged {
             self.last_linear[..mv].copy_from_slice(&self.linear[..mv]);
         }
         converged
     }
 
-    /// Newton's method from the ports' values, on the linear part in `self.linear`
-    fn iterate(&mut self, dc: bool) -> bool {
+    /// Newton's method from the ports' values, on the linear part in `self.linear`, in at most @p max steps
+    fn iterate(&mut self, dc: bool, max: usize) -> bool {
         let mv = self.port_nodes.len();
         let tail = self.states + self.inputs + 1;
         if mv == 0 {
             self.iterations = 0;
             return true;
         }
-        for iteration in 0..MAX_ITERATIONS {
+        for iteration in 0..max {
             self.evaluate(dc);
             // The residual, F = linear + K i - p (K by its columns)
             self.residual[..mv].copy_from_slice(&self.linear[..mv]);
@@ -1096,7 +1111,7 @@ impl Circuit {
             for device in &self.devices {
                 for c in 0..device.ports() {
                     let port = device.port + c;
-                    let step = device.limit(self.residual[port], self.ports[port]);
+                    let step = device.limit_port(c, self.residual[port], self.ports[port]);
                     self.residual[port] = step;
                     largest = largest.max(step.abs() / (1.0 + self.ports[port].abs()));
                     self.ports[port] += step;
@@ -1124,7 +1139,7 @@ impl Circuit {
             }
         }
         self.evaluate(dc);
-        self.iterations = MAX_ITERATIONS;
+        self.iterations = max;
         false
     }
 
@@ -1167,11 +1182,15 @@ impl Circuit {
 
     fn solve_nonlinear(&mut self) {
         // The first guess: the ports' last three values, extrapolated by a parabola (a junction's no further into
-        // conduction than a Newton step would go)
+        // conduction than a Newton step would go); after a sample that took Newton's method more than two steps (an
+        // edge: a stage switching on or off, a rectifier starting to conduct), the last values themselves, which the
+        // parabola overshoots there
+        let extrapolate = self.iterations <= 2;
         for device in &self.devices {
             for c in device.port..device.port + device.ports() {
                 let last = self.ports[c];
-                let guess = 3.0 * (last - self.previous_ports[c]) + self.older_ports[c];
+                let guess =
+                    if extrapolate { 3.0 * (last - self.previous_ports[c]) + self.older_ports[c] } else { last };
                 self.ports[c] = if device.junction != 0.0 { last + device.limit(guess - last, last) } else { guess };
                 self.older_ports[c] = self.previous_ports[c];
                 self.previous_ports[c] = last;
@@ -1204,7 +1223,7 @@ impl Circuit {
                 self.linear[p] = self.last_linear[p] + to * (self.target_linear[p] - self.last_linear[p]);
             }
             self.saved_ports[..mv].copy_from_slice(&self.ports[..mv]);
-            if self.iterate(false) {
+            if self.iterate(false, MAX_ITERATIONS) {
                 done = to;
                 step *= 2.0;
             } else {
@@ -1408,7 +1427,7 @@ impl Circuit {
                 let device = self.devices[d];
                 for c in 0..device.ports() {
                     let port = device.port + c;
-                    let step = device.limit(l.rhs[vp + c], self.ports[port]);
+                    let step = device.limit_port(c, l.rhs[vp + c], self.ports[port]);
                     l.rhs[vp + c] = step;
                     largest = largest.max(step.abs() / (1.0 + self.ports[port].abs()));
                     self.ports[port] += step;
