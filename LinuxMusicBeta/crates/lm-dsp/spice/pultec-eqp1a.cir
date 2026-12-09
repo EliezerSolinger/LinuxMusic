@@ -1,0 +1,178 @@
+* Pultec EQP-1A program equalizer (Pulse Techniques), one channel. From the reverse-engineered schematic "Tubetec
+* PE-1a" (J. Erland, gyraf.dk, November 2001, its filter section corrected against the original's): the Western
+* Electric passive network, the interstage transformer, the push-pull 12AX7 and 12AU7 with the output transformer's
+* feedback winding into the first stage's cathodes. The transformers' data on that schematic are DC resistances only:
+* their inductances, ratios and the feedback winding are deductions (below), the feedback set so that the unit is
+* unity gain with the equalizer flat (the manual: 0 dB insertion).
+*
+* The controls: the pots as two resistors at their wipers (RBHa/RBHb: BOOST HI, 10 k audio; RCHa/RCHb: ATTEN HI,
+* 1 k reverse audio; RCL: ATTEN LO, 100 k linear rheostat; RBL: BOOST LO, 10 k linear rheostat; RQ: BANDWIDTH, 2.2 k
+* audio rheostat); the switches as resistors (0.1 ohm made, 100 M open): RS* the frequencies, RSW* IN/OUT.
+*
+* The source: a 600 ohm line into T1 (600:600, 62 ohms a winding), 570 ohms across its secondary
+VIN in 0 0
+Rsrc in i1 50
+Rt1a i1 t1 62
+Lt1 t1 0 20
+Rt1b t1 a 62
+R570 a 0 570
+*
+* BOOST HI's 10 k from the input to M, its wiper into the high boost's series resonance: a capacitor, a tap of L1,
+* BANDWIDTH's rheostat, to the output node B
+RBHa a bw 10k
+RBHb bw m 1
+RSC15 bw c15 0.1
+RSC10 bw c10 1e8
+RSC68 bw c68 1e8
+RSC33 bw c33 1e8
+C15 c15 hc 15n
+C10 c10 hc 10n
+C68 c68 hc 6.8n
+C33 c33 hc 3.3n
+RSL175 hc l175 0.1
+RSL100 hc l100 1e8
+RSL50 hc l50 1e8
+RSL22 hc l22 1e8
+L175 l175 lr 175m
+L100 l100 lr 100m
+L50 l50 lr 50m
+L22 l22 lr 22m
+RL1 lr lq 40
+RQ lq bq 1k
+RSWq bq b 0.1
+*
+* M to the output: ATTEN LO's rheostat across the low cut's capacitor, then 1 k; 1 M across both (M is the schematic's
+* N: the same line)
+RCL m q 1
+RSCa m ca 0.1
+RSCb m cb 1e8
+RSCc m cc 1e8
+RSCd m cd 1e8
+Cca ca q 100n
+Ccb cb q 47n
+Ccc cc q 22n
+Ccd cd q 15n
+R1k q b 1k
+R1M m b 1meg
+RSWa m b 1e8
+*
+* M to ground: ATTEN HI's 1 k (its wiper through 75 ohms to the high cut's capacitors, back to P), then BOOST LO's
+* rheostat across the low boost's capacitor; 10 k from the output to P
+RCHa m hw 1k
+RCHb hw p 1
+R75 hw h1 75
+C47a h1 h2 47n
+RSh10 h1 h3 1e8
+C47b h3 h2 47n
+RSh5 h1 h4 1e8
+C150 h4 h2 150n
+RSWh h2 p 0.1
+RBL p 0 1
+RSBa p ba 0.1
+RSBb p bb 1e8
+RSBc p bc 1e8
+RSBd p bd 1e8
+Cba ba 0 2.2u
+Cbb bb 0 1u
+Cbc bc 0 470n
+Cbd bd 0 330n
+R10k b p 10k
+RSWp p 0 1e8
+*
+* T2, the interstage (10 k : 10 k + 10 k): the primary's 637 ohms and magnetizing inductance (100 H, a deduction, with
+* 200 k of core loss), each half of the secondary 1:1 to it with its 513 ohms and a little leakage (5 mH, damped by
+* 10 k), the centre tap grounded, 15 k and 100 pF across the grids
+Rt2 b t2p 637
+Lt2 t2p 0 100
+Rt2c t2p 0 200k
+* (each half its own two-winding ideal transformer from the primary: one core node under three windings holds
+* only their sum)
+Gt2pa1 0 t2p x2a 0 0.001
+Gt2pa2 x2a 0 t2p 0 0.001
+Gt2a1 0 sa x2a 0 0.001
+Gt2a2 x2a 0 sa 0 0.001
+Gx2a x2a 0 x2a 0 1e-12
+Gt2pb1 0 t2p x2b 0 0.001
+Gt2pb2 x2b 0 t2p 0 0.001
+Gt2b1 sb 0 x2b 0 0.001
+Gt2b2 x2b 0 0 sb 0.001
+Gx2b x2b 0 x2b 0 1e-12
+Rsa sa la 513
+Lsa la ga 5m
+Rda la ga 10k
+Rsb sb lb 513
+Lsb lb gb 5m
+Rdb lb gb 10k
+R15k ga z1 15k
+C100 z1 gb 100p
+*
+* V1, the 12AX7's halves: 20 k plate loads from 235 V, the cathodes by 360 ohms each to the feedback winding's ends,
+* 820 ohms between them, the winding's centre by 1 k to ground
+VB1 b1 0 DC 235
+XV1A p1a ga k1a 12AX7
+XV1B p1b gb k1b 12AX7
+R20a b1 p1a 20k
+R20b b1 p1b 20k
+R360a k1a fa 360
+R360b k1b fb 360
+R820 k1a k1b 820
+Rfa fa fa2 12
+Rfb fb2 fb 12
+Rfc fc 0 1k
+*
+* V2, the 12AU7's halves: 270 nF from V1's plates, 1 M grid leaks (100 pF across) to the bias (235 V by 470 k and
+* 60 k, 12 nF across: 26.6 V), the cathodes by 4.7 k with 47 uF
+C270a p1a g2a 270n
+C270b p1b g2b 270n
+R1Ma g2a gb2 1meg
+C1a g2a gb2 100p
+R1Mb g2b gb2 1meg
+C1b g2b gb2 100p
+R470 b1 gb2 470k
+R60 gb2 0 60k
+C12 gb2 0 12n
+XV2A p2a g2a k2a 12AU7
+XV2B p2b g2b k2b 12AU7
+R47a k2a 0 4.7k
+C47ua k2a 0 47u
+R47b k2b 0 4.7k
+C47ub k2b 0 47u
+*
+* T3, the output transformer: each half of the primary from a plate to 265 V (250 ohms each), 10 k plate to plate
+* into 600 ohms (each half 2.04 times the secondary's turns: deduced), its magnetizing inductance on the line's side
+* (6 H, 100 H plate to plate), the feedback winding's two halves (12 ohms each) 0.076 times the secondary's turns
+* (the deduction that makes the unit unity gain: 10 dB of feedback, open loop 9.9 dB over), the secondary loaded by 1 k and 3.3 nF and the line
+VB2 b2 0 DC 265
+Rpa p2a q2a 250
+Rpb q2b p2b 250
+* (one ideal core per half, each to the secondary: the halves' DC flows in opposite senses, which one core's
+* gyrators cannot carry)
+Gt3a1 b2 q2a xa 0 0.00049
+Gt3a2 xa 0 q2a b2 0.00049
+Gt3ao1 0 o xa 0 0.001
+Gt3ao2 xa 0 o 0 0.001
+Gxxa xa 0 xa 0 1e-12
+Gt3b1 q2b b2 xb 0 0.00049
+Gt3b2 xb 0 b2 q2b 0.00049
+Gt3bo1 0 o xb 0 0.001
+Gt3bo2 xb 0 o 0 0.001
+Gxxb xb 0 xb 0 1e-12
+Gt3f1 fc fa2 xf 0 0.0131
+Gt3f2 xf 0 fa2 fc 0.0131
+Gt3fo1 0 o xf 0 0.001
+Gt3fo2 xf 0 o 0 0.001
+Gxxf xf 0 xf 0 1e-12
+Gt3g1 fb2 fc xg 0 0.0131
+Gt3g2 xg 0 fc fb2 0.0131
+Gt3go1 0 o xg 0 0.001
+Gt3go2 xg 0 o 0 0.001
+Gxxg xg 0 xg 0 1e-12
+Lt3 o 0 6
+Rt3c o 0 20k
+R1ko o z2 1k
+C33o z2 0 3.3n
+Rload o 0 600
+*@ output out o 0
+*@ output net b 0
+*@ output pa p2a 0
+*@ exact RBHa RBHb RCHa RCHb RCL RBL RQ RSC15 RSC10 RSC68 RSC33 RSL175 RSL100 RSL50 RSL22 RSCa RSCb RSCc RSCd RSh10 RSh5 RSBa RSBb RSBc RSBd RSWa RSWh RSWp RSWq

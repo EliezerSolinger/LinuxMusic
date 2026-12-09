@@ -321,6 +321,22 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The Pultec EQP-1A, flat: the passive network, the push-pull amplifier and its feedback winding
+    Case {
+        name: "pultec-eqp1a",
+        netlist: "pultec-eqp1a.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 3.0,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 2400,
+        tolerance_db: -60.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // The dbx 160X's gain control: the detector's output swept through the threshold, the OverEasy curve's diodes
     // and the hard knee's rectifier
     Case {
