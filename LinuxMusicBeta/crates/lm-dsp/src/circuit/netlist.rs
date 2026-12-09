@@ -15,7 +15,8 @@
 //! D1 a k CLIP                   diode, with `.model CLIP D(IS=2.52e-9 N=1.752)`
 //! Q4 c b e BC107                bipolar transistor, `.model BC107 NPN(IS=1e-14 BF=400 BR=4 VAF=100)` (or PNP)
 //! J1 d g s FET                  junction FET, `.model FET NJF(VTO=-1.37 BETA=1.1m LAMBDA=2.3m IS=34f)` (or PJF)
-//! X1 p g k 12AX7                a tube of the library: triodes take plate, grid, cathode; pentodes plate, screen,
+//! X1 p g k 12AX7 [M=4]          a tube of the library (M= so many in parallel): triodes take plate, grid, cathode;
+//!                               pentodes plate, screen,
 //!                               grid, cathode
 //! XT1 a b CORE LM=2.3 PHIS=0.05 a transformer core's saturation: across the winding whose inductance is LM, the
 //!                               magnetizing current's excess phi^3 / (PHIS^2 LM) of the flux (the winding's
@@ -399,6 +400,14 @@ impl Netlist {
                             saturation: parameter("PHIS")?,
                         });
                     } else if let Some(&(_, tube)) = TRIODES.iter().find(|(n, _)| *n == model) {
+                        // (M=: so many in parallel, as SPICE's m)
+                        let m = parameter("M").unwrap_or(1.0);
+                        let tube = Triode {
+                            kg1: tube.kg1 / m,
+                            grid_to_plate: tube.grid_to_plate * m,
+                            grid_to_cathode: tube.grid_to_cathode * m,
+                            ..tube
+                        };
                         if nodes.len() != 3 {
                             return Err(error(format!("{model} takes plate, grid and cathode")));
                         }
@@ -411,6 +420,14 @@ impl Netlist {
                             sections: None,
                         });
                     } else if let Some(&(_, tube, sections)) = REMOTE_TRIODES.iter().find(|(n, ..)| *n == model) {
+                        let m = parameter("M").unwrap_or(1.0);
+                        let tube = Triode {
+                            kg1: tube.kg1 / m,
+                            grid_to_plate: tube.grid_to_plate * m,
+                            grid_to_cathode: tube.grid_to_cathode * m,
+                            ..tube
+                        };
+                        let sections = sections.map(|(mu, kg1)| (mu, kg1 / m));
                         if nodes.len() != 3 {
                             return Err(error(format!("{model} takes plate, grid and cathode")));
                         }

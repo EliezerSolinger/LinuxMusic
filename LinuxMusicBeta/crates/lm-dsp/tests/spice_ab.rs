@@ -264,6 +264,38 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The Fairchild 670's signal amplifier, its 6386s at rest (the control line at the ZERO bias), and with 10 dB of
+    // gain reduction (the control at -52 V), where the remote cutoff bends the most
+    Case {
+        name: "670-audio",
+        netlist: "fairchild670.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.5,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[-7.2],
+        nodeset: "",
+    },
+    Case {
+        name: "670-audio-limiting",
+        netlist: "fairchild670.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 1.5,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[-52.0],
+        nodeset: "",
+    },
     // The 1176LN's input, gain reduction stage and preamplifier, its FET part on (the control at -1.25 V)
     Case {
         name: "1176-audio",
