@@ -1,0 +1,16 @@
+{
+  "params": {
+    "attenSelect": 2.0,
+    "bandwidth": 5.0,
+    "economy": 1.0,
+    "highAtten": 0.0,
+    "highBoost": 3.0,
+    "highFrequency": 4.0,
+    "in": 1.0,
+    "lowAtten": 2.0,
+    "lowBoost": 4.0,
+    "lowFrequency": 2.0
+  },
+  "reference": false,
+  "unit": 1234
+}

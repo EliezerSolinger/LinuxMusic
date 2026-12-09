@@ -136,7 +136,16 @@ próximo.
 - [x] dbx 266XL (09/12: o mesmo motor; o expansor/gate com RATIO 1:1 a 4:1, dependente do programa, abrindo em
       menos de 100 µs; o medidor mostra o maior entre compressor e gate). Plugin `dbx266xl`, painel 1U cinza do
       desenho do manual
-- [x] Pultec EQP-1A (09/12): o circuito do esquema reverso "Tubetec PE-1a" (gyraf.dk, a parte do filtro corrigida
+- [x] Pultec EQP-1A, por equações (09/12, a decisão do usuário: "o circuito para referência, por padrão emulado
+      via equações depois de ter o resultado já medido"; "não precisamos dele em tempo real"): o que toca é a função
+      de transferência exata da rede passiva a partir dos valores das peças (`analog/network.rs`: equações nodais em
+      s, determinantes num círculo e DFT inversa, raízes por Laguerre, biquads pré-distorcidos um a um), mais o ganho
+      do amplificador, o resto da resposta do circuito (uma seção, na banda de áudio) e o clip suave, medidos do
+      circuito (`pultec_eqp1a_fit.rs`, gerado por `tests/pultec_eqp1a_fit.rs`). Contra o circuito: 0,5 dB até 8 kHz,
+      0,75 dB até 16 kHz (a capacitância de entrada das grades é estimada), com as seções juntas. 0,7 % de um núcleo
+      (o circuito: 27 %). O circuito segue como referência (`EqP1aCircuit`, A/B no ngspice); o plugin perdeu o modo
+      econômico (estado versão 2).
+- [x] Pultec EQP-1A, o circuito (09/12): o circuito do esquema reverso "Tubetec PE-1a" (gyraf.dk, a parte do filtro corrigida
       pelo original): a rede passiva Western Electric, o interestágio 1:2, o push-pull 12AX7/12AU7, o transformador de
       saída e o enrolamento de realimentação. Deduzidos: as indutâncias e relações dos transformadores, a realimentação
       (10 dB, ganho unitário), as derivações do indutor por frequência; os capacitores do corte de agudos somados

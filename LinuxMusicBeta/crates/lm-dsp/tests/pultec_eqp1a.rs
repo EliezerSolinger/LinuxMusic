@@ -1,8 +1,9 @@
-//! The Pultec EQP-1A against its manual (the Manley reissue's, the same network): flat with the equalizer at rest,
-//! the low boost and cut, the high boost (sharp and broad), the high cut, IN/OUT, the economy mode.
+//! The Pultec EQP-1A's equations against its manual (the Manley reissue's, the same network): flat with the equalizer
+//! at rest, the low boost and cut, the high boost (sharp and broad), the high cut, IN/OUT; and against its reference
+//! circuit, between the fitted points and with the sections together.
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::pultec_eqp1a::{EqP1a, EqP1aSettings};
+use lm_dsp::analog::pultec_eqp1a::{EqP1a, EqP1aSettings, measure};
 use lm_dsp::math::{log10, sin};
 
 const RATE: f64 = 48000.0;
@@ -92,14 +93,47 @@ fn out_is_flat() {
     }
 }
 
+/// The equations against the circuit, the sections alone and together (the lows' boost and atten at once, the high
+/// boost and atten), within 0.5 dB from 30 Hz to 8 kHz and 0.75 dB to 16 kHz
 #[test]
-fn economy_follows() {
-    let s = EqP1aSettings { low_boost: 6.0, high_boost: 6.0, high_frequency: 3, ..Default::default() };
-    let mut a = unit(s);
-    let mut b = unit(EqP1aSettings { economy: true, ..s });
-    for f in [60.0, 1000.0, 8000.0] {
-        let (x, y) = (gain(&mut a, f), gain(&mut b, f));
-        eprintln!("{f}: circuit {x:.2}, economy {y:.2}");
-        assert!((x - y).abs() < 0.6, "{f}: {x} {y}");
+fn equations_follow_the_circuit() {
+    let f: Vec<f64> = (0..30).map(|k| 30.0 * lm_dsp::math::pow(16000.0 / 30.0, k as f64 / 29.0)).collect();
+    let cases = [
+        EqP1aSettings { low_frequency: 1, low_boost: 6.5, low_atten: 3.5, ..Default::default() },
+        EqP1aSettings { low_frequency: 3, low_boost: 10.0, low_atten: 10.0, ..Default::default() },
+        EqP1aSettings { high_frequency: 3, high_boost: 7.3, bandwidth: 2.6, ..Default::default() },
+        EqP1aSettings {
+            high_frequency: 6,
+            high_boost: 4.0,
+            bandwidth: 8.0,
+            atten_select: 1,
+            high_atten: 5.5,
+            ..Default::default()
+        },
+        EqP1aSettings { high_frequency: 6, high_boost: 4.0, bandwidth: 8.0, ..Default::default() },
+        EqP1aSettings { atten_select: 1, high_atten: 5.5, ..Default::default() },
+        EqP1aSettings {
+            low_frequency: 2,
+            low_boost: 4.0,
+            high_frequency: 1,
+            high_boost: 5.0,
+            atten_select: 2,
+            high_atten: 3.0,
+            ..Default::default()
+        },
+    ];
+    let u = EqP1a::new(RATE, None, 1);
+    let mut failures = 0;
+    for s in cases {
+        let circuit = measure(&s, &f);
+        // (over 8 kHz the grids' input capacitance is an estimate's, Miller's: 0.75 dB)
+        let worst = f
+            .iter()
+            .zip(&circuit)
+            .map(|(x, c)| (u.response_db(&s, *x) - c).abs() / if *x > 8000.0 { 1.5 } else { 1.0 })
+            .fold(0.0, f64::max);
+        eprintln!("{s:?}: worst {worst:.2} dB");
+        failures += usize::from(worst >= 0.5);
     }
+    assert_eq!(failures, 0);
 }

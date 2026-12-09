@@ -1,16 +1,26 @@
-//! The Pultec EQP-1A program equalizer as a circuit (`spice/pultec-eqp1a.cir`): the Western Electric passive network,
-//! the interstage transformer, the push-pull 12AX7 and 12AU7 with the output transformer's feedback winding. Its
-//! controls set the network's pots and switches.
+//! The Pultec EQP-1A program equalizer.
 //!
-//! The circuit runs at four times the rate (the high boost's resonances up to 16 kHz keep their places: at the rate
-//! itself the bilinear transform would move 16 kHz to 12); the economy mode runs it linearized at its operating point
-//! (the tubes too), at twice the rate.
+//! [`EqP1a`], what plays: equations. The passive network's transfer function from its parts' values at the
+//! controls' settings (`network.rs`: its biquads, each prewarped), the amplifier's gain and what is left of the
+//! circuit's response once the network's is divided out (one section), and its headroom as a soft clip: those three
+//! measured from the reference circuit (`pultec_eqp1a_fit.rs`, made by `tests/pultec_eqp1a_fit.rs`). At twice the
+//! rate.
+//!
+//! [`EqP1aCircuit`], the reference: the circuit (`spice/pultec-eqp1a.cir`): the Western Electric passive network, the
+//! interstage transformer, the push-pull 12AX7 and 12AU7 with the output transformer's feedback winding, at four times
+//! the rate (the high boost's resonances up to 16 kHz keep their places). Not for the audio thread: for the fits and
+//! the tests.
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
 
 use crate::circuit::{Circuit, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
-use crate::math::pow;
+use crate::math::{exp, log, pow};
+
+use super::network::{MAX_BIQUADS, Network, Part};
+use super::pultec_eqp1a_fit as fit;
+use super::sections::Cascade;
+use crate::filters::Biquad;
 use crate::oversampling::{Downsampler, Upsampler};
 
 pub const NETLIST: &str = include_str!("../../spice/pultec-eqp1a.cir");
@@ -25,7 +35,6 @@ const MADE: f64 = 0.1;
 const OPEN: f64 = 1e8;
 /// The pots' ends (the wiper's least resistance)
 const END: f64 = 1.0;
-const CROSSFADE: usize = 960;
 
 /// The front panel (the knobs 0 to 10, as engraved)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -44,7 +53,6 @@ pub struct EqP1aSettings {
     pub high_atten: f64,
     /// IN (the equalizer in) or OUT
     pub in_circuit: bool,
-    pub economy: bool,
 }
 
 impl Default for EqP1aSettings {
@@ -59,7 +67,6 @@ impl Default for EqP1aSettings {
             atten_select: 2,
             high_atten: 0.0,
             in_circuit: true,
-            economy: false,
         }
     }
 }
@@ -216,80 +223,256 @@ impl Channel {
     }
 }
 
-/// A Pultec EQP-1A (one channel, or a pair alike)
+/// The reference circuit: a Pultec EQP-1A (one channel, or a pair alike)
+#[derive(Debug)]
+pub struct EqP1aCircuit {
+    channels: Vec<Channel>,
+}
+
+impl EqP1aCircuit {
+    /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates and solves
+    /// operating points
+    pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
+        let channels = (0..channels.clamp(1, 2) as u64)
+            .map(|i| {
+                let n = Netlist::parse(NETLIST).expect("pultec-eqp1a.cir parses");
+                let n = match unit {
+                    Some(s) => n.toleranced(s ^ i.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+                    None => n,
+                };
+                Channel::new(&n, sample_rate, false)
+            })
+            .collect();
+        let mut u = Self { channels };
+        u.set(&EqP1aSettings::default());
+        u
+    }
+
+    pub fn set(&mut self, s: &EqP1aSettings) {
+        self.channels.iter_mut().for_each(|c| c.set(s));
+    }
+
+    pub fn reset(&mut self) {
+        self.channels.iter_mut().for_each(Channel::reset);
+    }
+
+    /// One sample of each channel, in place
+    pub fn process(&mut self, frame: &mut [f32]) {
+        for (x, c) in frame.iter_mut().zip(self.channels.iter_mut()) {
+            *x = c.step(*x);
+        }
+    }
+}
+
+/// The reference circuit's small-signal response (dB, output over input) at @p frequencies with the controls at
+/// @p s: its impulse response, linearized at its operating point, 1 s at 96 kHz (for the fits and the tests)
+pub fn measure(s: &EqP1aSettings, frequencies: &[f64]) -> Vec<f64> {
+    let netlist = Netlist::parse(NETLIST).expect("pultec-eqp1a.cir parses");
+    let mut c = Channel::new(&netlist, 48000.0, true);
+    c.set(s);
+    let rate = 96000.0;
+    let n = 96000;
+    let mut h = Vec::with_capacity(n);
+    let mut out = [0.0; 3];
+    for i in 0..n {
+        c.circuit.step(&[if i == 0 { 1.0 } else { 0.0 }], &mut out);
+        h.push(out[0]);
+    }
+    frequencies
+        .iter()
+        .map(|f| {
+            let w = 2.0 * core::f64::consts::PI * f / rate;
+            let (mut re, mut im) = (0.0, 0.0);
+            for (k, v) in h.iter().enumerate() {
+                re += v * crate::math::cos(w * k as f64);
+                im -= v * crate::math::sin(w * k as f64);
+            }
+            10.0 * crate::math::log10((re * re + im * im).max(1e-30))
+        })
+        .collect()
+}
+
+/// The amplifier's headroom: y = x / (1 + |x / V|^N)^(1/N) at the output (volts)
+fn clip(y: f64) -> f64 {
+    let r = (y / fit::CLIP_VOLTS).abs();
+    y / exp(log(1.0 + pow(r, fit::CLIP_ORDER)) / fit::CLIP_ORDER)
+}
+
+/// The high boost's capacitor and inductor at each HIGH FREQUENCY (the netlist's)
+const HIGH_PARTS: [(f64, f64); 7] =
+    [(15e-9, 0.175), (15e-9, 0.1), (10e-9, 0.1), (10e-9, 0.05), (6.8e-9, 0.05), (6.8e-9, 0.022), (3.3e-9, 0.022)];
+const LOW_CUT: [f64; 4] = [100e-9, 47e-9, 22e-9, 15e-9];
+const LOW_BOOST: [f64; 4] = [2.2e-6, 1e-6, 470e-9, 330e-9];
+const HIGH_CUT: [f64; 3] = [197e-9, 94e-9, 47e-9];
+
+/// The passive network at @p s, from the input to the interstage's primary (the netlist's parts: T1's windings and
+/// magnetizing inductance before it, T2's primary, magnetizing inductance and the grids' load reflected after it),
+/// its reactive parts scaled by @p parts (the unit's own: the lows', the high boost's, the high cut's)
+pub fn network(s: &EqP1aSettings, parts: [f64; 3], n: &mut Network) {
+    const IN: usize = 1;
+    const T1: usize = 2;
+    const A: usize = 3;
+    const BW: usize = 4;
+    const M: usize = 5;
+    const HL: usize = 6;
+    const HR: usize = 7;
+    const Q: usize = 8;
+    const B: usize = 9;
+    const HW: usize = 10;
+    const H1: usize = 11;
+    const P: usize = 12;
+    const T2: usize = 13;
+    const Z: usize = 14;
+    const X1: usize = 15;
+    const X2: usize = 16;
+    n.clear();
+    let knob = |x: f64| (x / 10.0).clamp(0.0, 1.0);
+    let r = |ohms: f64| Part::R(ohms.max(END));
+    n.add(IN, T1, Part::R(50.0 + 62.0));
+    n.add(T1, 0, Part::L(20.0));
+    n.add(T1, A, Part::R(62.0));
+    n.add(A, 0, Part::R(570.0));
+    let share = audio(knob(s.high_boost));
+    n.add(A, BW, r(10e3 * (1.0 - share)));
+    n.add(BW, M, r(10e3 * share));
+    let on = s.in_circuit;
+    if on {
+        let (c, l) = HIGH_PARTS[s.high_frequency.min(6)];
+        n.add(BW, HL, Part::C(c * parts[1]));
+        n.add(HL, HR, Part::L(l * parts[1]));
+        n.add(HR, B, r(40.0 + 2.2e3 * audio(knob(s.bandwidth))));
+    }
+    n.add(M, Q, if on { r(100e3 * knob(s.low_atten)) } else { Part::R(0.1) });
+    if on {
+        n.add(M, Q, Part::C(LOW_CUT[s.low_frequency.min(3)] * parts[0]));
+    }
+    n.add(Q, B, Part::R(1e3));
+    n.add(M, B, Part::R(1e6));
+    let share = reverse_audio(knob(s.high_atten));
+    n.add(M, HW, r(1e3 * (1.0 - share)));
+    n.add(HW, P, r(1e3 * share));
+    if on {
+        n.add(HW, H1, Part::R(75.0));
+        n.add(H1, P, Part::C(HIGH_CUT[s.atten_select.min(2)] * parts[2]));
+        n.add(P, 0, r(10e3 * knob(s.low_boost)));
+        n.add(P, 0, Part::C(LOW_BOOST[s.low_frequency.min(3)] * parts[0]));
+    } else {
+        n.add(P, 0, Part::R(0.1));
+    }
+    n.add(B, P, Part::R(10e3));
+    n.add(B, T2, Part::R(637.0));
+    n.add(T2, 0, Part::L(100.0));
+    n.add(T2, 0, Part::R(200e3));
+    // The secondary reflected (1:2 grid to grid: impedances a quarter): its windings' resistances and leakages
+    // (2 x 513 ohms, 2 x 5 mH damped by 2 x 10 k), the 15 k and 100 pF across the grids, the grids' own input
+    // capacitance (Miller's: 1.6 pF + 1.7 pF times the stage's gain of 17, each, in series grid to grid)
+    n.add(T2, X1, Part::R(256.5));
+    n.add(X1, X2, Part::L(2.5e-3));
+    n.add(X1, X2, Part::R(5e3));
+    n.add(X2, Z, Part::R(3750.0));
+    n.add(Z, 0, Part::C(400e-12));
+    n.add(X2, 0, Part::C(4.0 * 16e-12));
+}
+
+/// The network's nodes, its input and its output (the grids' voltage, as the primary's)
+pub const NETWORK_SHAPE: (usize, usize, usize) = (17, 1, 16);
+
+/// A Pultec EQP-1A by its equations (one channel, or a pair alike)
 #[derive(Debug)]
 pub struct EqP1a {
-    circuit: Vec<Channel>,
-    economy: Vec<Channel>,
-    settings: EqP1aSettings,
-    crossing: usize,
+    rate: f64,
+    network: Network,
+    cascades: Vec<Cascade>,
+    up: Vec<Upsampler<1>>,
+    down: Vec<Downsampler<1>>,
+    /// The unit's own parts: its sections' capacitors and inductors a little off (factors), drawn from its seed
+    parts: [f64; 3],
+    settings: Option<EqP1aSettings>,
 }
 
 impl EqP1a {
-    /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates and solves
-    /// operating points: never on the audio thread
+    /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates: never on the
+    /// audio thread
     pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
-        let netlists: Vec<Netlist> = (0..channels.clamp(1, 2) as u64)
-            .map(|i| {
-                let n = Netlist::parse(NETLIST).expect("pultec-eqp1a.cir parses");
-                match unit {
-                    Some(s) => n.toleranced(s ^ i.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
-                    None => n,
-                }
-            })
-            .collect();
+        let n = channels.clamp(1, 2);
+        let parts = match unit {
+            Some(seed) => {
+                let draw = |k: u64| {
+                    let mut z = seed ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+                    ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
+                };
+                // (the capacitors' and inductors' 5 %)
+                [1.0 + 0.05 * draw(1), 1.0 + 0.05 * draw(2), 1.0 + 0.05 * draw(3)]
+            }
+            None => [1.0; 3],
+        };
+        let rate = sample_rate as f32;
+        let (nodes, input, output) = NETWORK_SHAPE;
         let mut u = Self {
-            circuit: netlists.iter().map(|n| Channel::new(n, sample_rate, false)).collect(),
-            economy: netlists.iter().map(|n| Channel::new(n, sample_rate, true)).collect(),
-            settings: EqP1aSettings { low_boost: -1.0, ..Default::default() },
-            crossing: CROSSFADE,
+            rate: 2.0 * sample_rate,
+            network: Network::new(nodes, input, output),
+            cascades: (0..n).map(|_| Cascade::new(MAX_BIQUADS + 1)).collect(),
+            up: (0..n).map(|_| Upsampler::new(rate)).collect(),
+            down: (0..n).map(|_| Downsampler::new(rate)).collect(),
+            parts,
+            settings: None,
         };
         u.set(&EqP1aSettings::default());
         u
     }
 
     pub fn channels(&self) -> usize {
-        self.circuit.len()
+        self.cascades.len()
+    }
+
+    /// The response (dB) at @p f with the controls at @p s, as it plays (the unit's own parts in)
+    pub fn response_db(&self, s: &EqP1aSettings, f: f64) -> f64 {
+        let mut n = self.network.clone();
+        network(s, self.parts, &mut n);
+        let (b, count) = n.biquads(self.rate);
+        let g: f64 = b[..count].iter().map(|b| b.magnitude(f, self.rate)).product::<f64>()
+            * fit::AMP_GAIN
+            * fit::BASE.biquad(self.rate).magnitude(f, self.rate);
+        20.0 * crate::math::log10(g)
     }
 
     pub fn set(&mut self, s: &EqP1aSettings) {
-        if s == &self.settings {
+        if self.settings.as_ref() == Some(s) {
             return;
         }
-        if s.economy != self.settings.economy {
-            self.crossing = 0;
+        network(s, self.parts, &mut self.network);
+        let (mut b, count) = self.network.biquads(self.rate);
+        b[0].b0 *= fit::AMP_GAIN;
+        b[0].b1 *= fit::AMP_GAIN;
+        b[0].b2 *= fit::AMP_GAIN;
+        let base = fit::BASE.biquad(self.rate);
+        for cascade in &mut self.cascades {
+            for i in 0..MAX_BIQUADS {
+                cascade.set(i, if i < count { b[i] } else { Biquad::IDENTITY });
+            }
+            cascade.set(MAX_BIQUADS, base);
         }
-        for c in self.circuit.iter_mut().chain(self.economy.iter_mut()) {
-            c.set(s);
-        }
-        self.settings = *s;
+        self.settings = Some(*s);
     }
 
     pub fn reset(&mut self) {
-        self.circuit.iter_mut().chain(self.economy.iter_mut()).for_each(Channel::reset);
+        self.cascades.iter_mut().for_each(Cascade::reset);
     }
 
     /// One sample of each channel, in place
     #[inline]
     pub fn process(&mut self, frame: &mut [f32]) {
-        let n = self.channels().min(frame.len());
-        let (playing, other) = if self.settings.economy {
-            (&mut self.economy, &mut self.circuit)
-        } else {
-            (&mut self.circuit, &mut self.economy)
-        };
-        for (c, x) in frame.iter_mut().enumerate().take(n) {
-            let y = playing[c].step(*x);
-            if self.crossing < CROSSFADE {
-                let fade = self.crossing as f32 / CROSSFADE as f32;
-                let z = other[c].step(*x);
-                *x = y * fade + z * (1.0 - fade);
-            } else {
-                *x = y;
+        let volts = f64::from(VOLTS_PER_UNIT);
+        for (c, x) in frame.iter_mut().enumerate().take(self.cascades.len()) {
+            let mut buffer = [0.0f32; 8];
+            self.up[c].process(&mut buffer, *x);
+            for v in buffer.iter_mut().take(2) {
+                let y = self.cascades[c].process(f64::from(*v) * volts);
+                *v = (clip(y) / volts) as f32;
             }
-        }
-        if self.crossing < CROSSFADE {
-            self.crossing += 1;
+            *x = self.down[c].process(&mut buffer);
         }
     }
 }
