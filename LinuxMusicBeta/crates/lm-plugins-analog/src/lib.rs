@@ -5,8 +5,9 @@
 #![forbid(unsafe_code)]
 
 pub mod la2a;
+pub mod urei1176;
 
 use lm_plugin::Descriptor;
 
 /// Every analog unit
-pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR];
+pub static ALL: &[&Descriptor] = &[&la2a::DESCRIPTOR, &urei1176::DESCRIPTOR];

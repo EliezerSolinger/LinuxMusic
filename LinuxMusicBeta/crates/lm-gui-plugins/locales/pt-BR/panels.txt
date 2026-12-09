@@ -1071,3 +1071,8 @@ Economy mode = Modo econômico
 Reference unit = Unidade de referência
 Rear panel = Painel traseiro
 Front panel = Painel frontal
+
+# UREI 1176LN (lm-plugins-analog)
+Stereo pair: 1176SA link = Par estéreo: ligação pelo 1176SA
+Input: = Entrada:
+Output: = Saída:

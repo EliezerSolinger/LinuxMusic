@@ -16,6 +16,7 @@ pub mod guitarix;
 mod guitarix_units;
 pub mod kicker;
 pub mod la2a;
+pub mod urei1176;
 pub mod lb302;
 pub mod lomm;
 pub mod mallets;
@@ -69,6 +70,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (crossovereq::ID, || &crossovereq::PANEL),
     (delay::ID, || &delay::PANEL),
     (la2a::ID, || &la2a::PANEL),
+    (urei1176::ID, || &urei1176::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
     (monstro::ID, || &monstro::PANEL),
@@ -111,6 +113,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     crossovereq::ASSETS,
     delay::ASSETS,
     la2a::ASSETS,
+    urei1176::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,
     monstro::ASSETS,

@@ -15,6 +15,10 @@ pub enum AnalogKnob {
     La2aSelector,
     /// A screwdriver pot on a back panel (the LA-2A's R37): a slotted metal head in its bushing
     Trim,
+    /// The 1176's INPUT and OUTPUT: a black skirt under a knurled aluminium cap, a white line on the skirt
+    Urei1176Large,
+    /// Its ATTACK and RELEASE: the same, small
+    Urei1176Small,
 }
 
 impl AnalogKnob {
@@ -24,6 +28,8 @@ impl AnalogKnob {
             AnalogKnob::La2aLarge => (48.0, 48.0),
             AnalogKnob::La2aSelector => (42.0, 42.0),
             AnalogKnob::Trim => (24.0, 24.0),
+            AnalogKnob::Urei1176Large => (52.0, 52.0),
+            AnalogKnob::Urei1176Small => (28.0, 28.0),
         }
     }
 }
@@ -97,6 +103,105 @@ fn bakelite(c: &mut Canvas, center: (f32, f32), skirt: f32, cap: f32, angle: f32
     c.line(p, q, 2.0, Cap::Round, &Paint::Solid(color));
 }
 
+/// A black skirted knob with a knurled aluminium cap (the 1176's): its white line on the skirt at `angle`
+fn aluminium(c: &mut Canvas, center: (f32, f32), skirt: f32, cap: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, skirt, 0.9);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    c.fill_circle(
+        cx,
+        cy,
+        skirt,
+        &Paint::Radial {
+            cx: cx - skirt * 0.35,
+            cy: cy - skirt * 0.45,
+            radius: skirt * 1.6,
+            stops: vec![(0.0, shade(58)), (0.45, shade(18)), (1.0, shade(5))],
+        },
+    );
+    c.arc(
+        cx - skirt + 0.6,
+        cy - skirt + 0.6,
+        2.0 * skirt - 1.2,
+        95.0,
+        80.0,
+        1.0,
+        Cap::Round,
+        Rgba::alpha(255, 255, 255, 40),
+    );
+    // The line on the skirt
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf2f0ea) };
+    let (p, q) = (polar(center, angle, cap + 1.5), polar(center, angle, skirt - 0.8));
+    c.line(p, q, 1.8, Cap::Round, &Paint::Solid(color));
+    // The cap's knurled rim, turning with the knob, and its brushed top lit from the upper left
+    c.fill_circle(cx, cy, cap + 1.0, &Paint::Solid(shade(12)));
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.45,
+            cy: cy - cap * 0.55,
+            radius: cap * 1.8,
+            stops: vec![(0.0, shade(238)), (0.4, shade(176)), (1.0, shade(96))],
+        },
+    );
+    for k in 0..48 {
+        let a = angle + k as f32 * 7.5;
+        let (p, q) = (polar(center, a, cap - 1.6), polar(center, a, cap));
+        c.line(p, q, 0.5, Cap::Flat, &Paint::Solid(Rgba::alpha(40, 40, 42, 120)));
+    }
+    c.fill_circle(
+        cx,
+        cy,
+        cap - 2.0,
+        &Paint::Radial {
+            cx: cx - cap * 0.3,
+            cy: cy - cap * 0.4,
+            radius: cap * 1.6,
+            stops: vec![(0.0, shade(250)), (0.5, shade(196)), (1.0, shade(132))],
+        },
+    );
+}
+
+/// A square pushbutton of a button strip (the 1176's RATIO and METER): `pushed` sits lower and darker
+pub fn draw_pushbutton(c: &mut Canvas, center: (f32, f32), size: f32, pushed: bool) {
+    let (cx, cy) = center;
+    let half = size / 2.0;
+    let sink = if pushed { 1.0 } else { 0.0 };
+    // Its shadow in the strip, shorter when it is in
+    c.fill_rect(cx - half + 1.0, cy - half + 1.5, size, size, Rgba::alpha(0, 0, 0, if pushed { 60 } else { 140 }));
+    let top = if pushed { (52, 22) } else { (74, 28) };
+    c.fill_rect(cx - half, cy - half + sink, size, size, Rgba::rgb(12, 12, 13));
+    let paint = Paint::Radial {
+        cx: cx - half * 0.5,
+        cy: cy - half * 0.6 + sink,
+        radius: size * 1.2,
+        stops: vec![(0.0, Rgba::rgb(top.0, top.0, top.0 + 2)), (1.0, Rgba::rgb(top.1, top.1, top.1 + 1))],
+    };
+    c.fill_polygon(
+        &[
+            (cx - half + 1.0, cy - half + 1.0 + sink),
+            (cx + half - 1.0, cy - half + 1.0 + sink),
+            (cx + half - 1.0, cy + half - 1.0 + sink),
+            (cx - half + 1.0, cy + half - 1.0 + sink),
+        ],
+        &paint,
+    );
+    if pushed {
+        // In its hole: the strip's edge shades its top
+        c.fill_rect(cx - half + 1.0, cy - half + 1.0 + sink, size - 2.0, 1.6, Rgba::alpha(0, 0, 0, 150));
+    } else {
+        c.line(
+            (cx - half + 1.5, cy - half + 1.2),
+            (cx + half - 1.5, cy - half + 1.2),
+            0.6,
+            Cap::Flat,
+            &Paint::Solid(Rgba::alpha(255, 255, 255, 50)),
+        );
+    }
+}
+
 /// Draws an analog knob at `angle` degrees of the knobs' travel (−135 at the minimum, +135 at the maximum)
 pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
     let (w, h) = knob.size();
@@ -108,6 +213,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             let position = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
             bakelite(c, center, 18.0, 11.0, (position - 1.0) * 50.0, enabled)
         }
+        AnalogKnob::Urei1176Large => aluminium(c, center, 24.0, 13.5, angle as f32, enabled),
+        AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
         AnalogKnob::Trim => {
             let (cx, cy) = center;
             c.fill_circle(cx, cy, 10.5, &Paint::Solid(Rgba::rgb(18, 19, 21)));

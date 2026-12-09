@@ -1,0 +1,19 @@
+{
+  "plugin:urei1176": {
+    "defaults": {
+      "params": {
+        "attack": 4.0,
+        "economy": 0.0,
+        "input": 25.0,
+        "link": 1.0,
+        "meter": 0.0,
+        "output": 25.0,
+        "ratio": 0.0,
+        "release": 4.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
