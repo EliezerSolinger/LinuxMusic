@@ -251,7 +251,6 @@ Remove = Remover
 Working folder = Pasta de trabalho
 Default SoundFont = SoundFont padrão
 For new Sf2 Player instruments = Para os instrumentos Sf2 Player novos
-Plugin folders = Pastas de plugins
 Add = Adicionar
 Folders a project may read = Pastas que um projeto pode ler
 Allow = Permitir

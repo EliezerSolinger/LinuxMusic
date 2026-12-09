@@ -159,6 +159,7 @@ struct Item {
 
 /// The order of the folders: what is not here comes before "Other" and the third-party formats
 const ORDER: &[&str] = &[
+    "classics",
     "dynamics",
     "filter",
     "eq",
@@ -188,6 +189,7 @@ fn order_of(key: &str) -> usize {
 /// The name of a folder when the core does not give one (the fake port's categories, an unknown one)
 fn fallback_label(key: &str) -> &'static str {
     match key {
+        "classics" => "Analog classics",
         "dynamics" => "Dynamics",
         "filter" | "eq" => "Filters and EQ",
         "distortion" => "Distortion",

@@ -28,5 +28,6 @@ Filters and EQ = Filtros e EQ
 Delay, reverb and modulation = Atraso, reverb e modulação
 Pitch and frequency = Altura e frequência
 Guitar rack = Rack de guitarra
+Analog classics = Clássicos analógicos
 Other = Outros
 Third party = De terceiros
