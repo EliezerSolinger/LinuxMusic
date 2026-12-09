@@ -837,30 +837,25 @@ fn strip_menu(cx: &mut TestAppContext) {
         button_at(cx, p, MouseButton::Right, 1);
     };
     menu(cx);
-    // (the menu is a scrolling list of at most 420 px: the channel counts and the outputs are far down it)
-    let down = |cx: &mut VisualTestContext, by: f32| {
-        let at = center(cx, "menu-rename");
-        cx.simulate_event(gpui::ScrollWheelEvent {
-            position: at,
-            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-by))),
-            ..Default::default()
-        });
-        cx.run_until_parked();
+    // (the lists are submenus beside their rows: all of the menu is in reach without scrolling)
+    let sub = |cx: &mut VisualTestContext, key: &str| {
+        let p = center(cx, &format!("menu-sub-{key}"));
+        button_at(cx, p, MouseButton::Left, 1);
     };
-    down(cx, 300.);
+    sub(cx, "channels");
     click(cx, "menu-channels-4");
     assert_eq!(channel(&ws, cx, id).channels, 4, "track channels");
     menu(cx);
+    sub(cx, "color");
     click(cx, "menu-color-2");
     assert!(channel(&ws, cx, id).color.is_some(), "a color");
     menu(cx);
+    sub(cx, "color");
     click(cx, "menu-color-reset");
     assert!(channel(&ws, cx, id).color.is_none(), "reset");
     let group = model::channels(&root(&ws, cx)).iter().find(|c| c.kind == ChannelKind::Group).unwrap().id;
     menu(cx);
-    for _ in 0..5 {
-        down(cx, 300.);
-    }
+    sub(cx, "output");
     click(cx, &format!("menu-output-{}", group.number));
     assert_eq!(channel(&ws, cx, id).output, Some(group), "the output");
     // remove unused: a new channel nothing uses goes away

@@ -19,7 +19,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use gpui::{
     AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, Pixels, Point, Render, ScrollEvent, SharedString, Stateful, Subscription, WeakEntity, Window, canvas,
-    div, prelude::*, px,
+    deferred, div, prelude::*, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use lm_gui_plugins::Gesture;
@@ -305,6 +305,9 @@ pub struct MixingPage {
     /// The effects' rack of the selected channel, at the right of the desk
     rack: Option<Entity<crate::screens::effect::EffectWindow>>,
     menu: Option<(Menu, Point<Pixels>)>,
+    /// the strip menu's submenu that is open (its key), and whether it opens to the left (no room at the right)
+    strip_sub: Option<&'static str>,
+    sub_left: bool,
     clipboard: Option<f64>,
     /// the highest peak since the last click, per channel, in dB (PeakIndicator)
     peaks: HashMap<NodeId, f32>,
@@ -375,6 +378,8 @@ impl MixingPage {
             drag: None,
             rack: None,
             menu: None,
+            strip_sub: None,
+            sub_left: false,
             clipboard: None,
             peaks: HashMap::new(),
             held_mode: MeterMode::Peak,
@@ -1560,6 +1565,66 @@ fn caption_row(text: &'static str) -> AnyElement {
 }
 
 impl MixingPage {
+    /// A row of the strip menu that opens a submenu beside it (as the bar's: while the pointer is on the row, or after
+    /// a click), the way the menus keep a long menu short
+    fn sub_row(
+        &self,
+        key: &'static str,
+        label: impl Into<SharedString>,
+        children: Vec<AnyElement>,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let open = self.strip_sub == Some(key);
+        let left = self.sub_left;
+        div()
+            .id(SharedString::from(format!("menu-sub-{key}")))
+            .debug_selector(move || format!("menu-sub-{key}"))
+            .relative()
+            .px(px(10.))
+            .py(px(3.))
+            .flex()
+            .flex_row()
+            .justify_between()
+            .text_size(px(12.))
+            .cursor_pointer()
+            .when(open, |d| d.bg(c(THEME.bg4)))
+            .hover(|d| d.bg(c(THEME.bg4)))
+            .child(label.into())
+            .child(div().text_color(c(THEME.text3)).child("›"))
+            .on_hover(cx.listener(move |p, hovered: &bool, _, cx| {
+                if *hovered && p.strip_sub != Some(key) {
+                    p.strip_sub = Some(key);
+                    cx.notify();
+                }
+            }))
+            .on_click(cx.listener(move |p, _, _, cx| {
+                p.strip_sub = Some(key);
+                cx.notify();
+            }))
+            .when(open, |d| {
+                d.child(deferred(
+                    div()
+                        .id(SharedString::from(format!("menu-sub-list-{key}")))
+                        .absolute()
+                        .top(px(-4.))
+                        .when(left, |d| d.right(gpui::relative(1.0)))
+                        .when(!left, |d| d.left(gpui::relative(1.0)))
+                        .min_w(px(140.))
+                        .max_h(px(360.))
+                        .overflow_y_scroll()
+                        .py(px(4.))
+                        .rounded(px(6.))
+                        .bg(c(THEME.bg3))
+                        .border_1()
+                        .border_color(c(THEME.line2))
+                        .shadow_lg()
+                        .occlude()
+                        .children(children),
+                ))
+            })
+            .into_any_element()
+    }
+
     fn render_menu(&self, menu: &Menu, chs: &[ChannelView], cx: &Context<Self>) -> Vec<AnyElement> {
         let mut items: Vec<AnyElement> = Vec::new();
         match menu {
@@ -1747,16 +1812,13 @@ impl MixingPage {
         );
         items.push(separator());
         // Color (ColorChooser's mixer palette: 8 hues in 6 shades), reset, a random one of it
-        items.push(caption_row("Color"));
-        items.push(
+        let color = vec![
             menu_item("menu-color-reset", tr("Reset"))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.menu = None;
                     p.apply("Color", vec![EditOp::set(id, &["color"], Value::NULL)], cx);
                 }))
                 .into_any_element(),
-        );
-        items.push(
             menu_item("menu-color-random", tr("Pick random"))
                 .on_click(cx.listener(move |p, _, _, cx| {
                     p.menu = None;
@@ -1764,8 +1826,6 @@ impl MixingPage {
                     p.apply("Color", vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))], cx);
                 }))
                 .into_any_element(),
-        );
-        items.push(
             div()
                 .px(px(10.))
                 .py(px(3.))
@@ -1774,7 +1834,8 @@ impl MixingPage {
                     p.apply("Color", vec![EditOp::set(id, &["color"], Value::text(format!("#{color:06x}")))], cx);
                 }))
                 .into_any_element(),
-        );
+        ];
+        items.push(self.sub_row("color", tr("Color"), color, cx));
         if !master && (self.multi.len() + 1) > 1 {
             items.push(separator());
             items.push(
@@ -1798,15 +1859,14 @@ impl MixingPage {
                     .any(|s| s.port.as_deref() == Some("sidechain") && to.inserts.iter().any(|i| i.id == s.to))
             };
             if has_sidechain(chv) {
-                items.push(separator());
-                items.push(caption_row("Sidechain input from"));
+                let mut sub = Vec::new();
                 for src in
                     chs.iter().filter(|c| c.id != id && c.kind != ChannelKind::Master && !leads_to(chs, id, c.id))
                 {
                     let sid = src.id;
                     let Some(target) = self.sidechain_insert(chv, cx) else { continue };
                     let on = feeds(src, chv);
-                    items.push(
+                    sub.push(
                         menu_item(
                             format!("menu-sc-from-{}", sid.number),
                             format!("{}{}", if on { "✓ " } else { "" }, src.name),
@@ -1818,17 +1878,18 @@ impl MixingPage {
                         .into_any_element(),
                     );
                 }
+                items.push(separator());
+                items.push(self.sub_row("sc-from", tr("Sidechain input from"), sub, cx));
             }
             let targets: Vec<&ChannelView> =
                 chs.iter().filter(|c| c.id != id && has_sidechain(c) && !leads_to(chs, c.id, id)).collect();
             if !targets.is_empty() {
-                items.push(separator());
-                items.push(caption_row("Send as sidechain to"));
+                let mut sub = Vec::new();
                 for to in targets {
                     let tid = to.id;
                     let Some(target) = self.sidechain_insert(to, cx) else { continue };
                     let on = feeds(chv, to);
-                    items.push(
+                    sub.push(
                         menu_item(
                             format!("menu-sc-to-{}", tid.number),
                             format!("{}{}", if on { "✓ " } else { "" }, to.name),
@@ -1840,6 +1901,7 @@ impl MixingPage {
                         .into_any_element(),
                     );
                 }
+                items.push(self.sub_row("sc-to", tr("Send as sidechain to"), sub, cx));
             }
         }
         if master {
@@ -1847,38 +1909,25 @@ impl MixingPage {
         }
         // Track channels: the main pair and the auxiliary pairs
         items.push(separator());
-        items.push(caption_row("Track channels"));
-        items.push(
-            div()
-                .px(px(10.))
-                .py(px(2.))
-                .flex()
-                .gap(px(3.))
-                .children([2i64, 4, 6, 8, 12, 16].into_iter().map(|n| {
-                    let on = chv.channels == n;
-                    div()
-                        .id(SharedString::from(format!("menu-channels-{n}")))
-                        .debug_selector(move || format!("menu-channels-{n}"))
-                        .px(px(4.))
-                        .rounded(px(2.))
-                        .bg(c(if on { THEME.blue } else { THEME.bg4 }))
-                        .text_size(px(10.))
-                        .cursor_pointer()
-                        .child(n.to_string())
-                        .on_click(cx.listener(move |p, _, _, cx| {
-                            p.menu = None;
-                            p.apply("Track channels", vec![EditOp::set(id, &["channels"], Value::int(n))], cx);
-                        }))
-                }))
-                .into_any_element(),
-        );
+        let channels = [2i64, 4, 6, 8, 12, 16]
+            .into_iter()
+            .map(|n| {
+                let on = chv.channels == n;
+                menu_item(format!("menu-channels-{n}"), format!("{}{n}", if on { "✓ " } else { "" }))
+                    .on_click(cx.listener(move |p, _, _, cx| {
+                        p.menu = None;
+                        p.apply("Track channels", vec![EditOp::set(id, &["channels"], Value::int(n))], cx);
+                    }))
+                    .into_any_element()
+            })
+            .collect();
+        items.push(self.sub_row("channels", tr("Track channels"), channels, cx));
         // Output (free routing): every channel that makes no loop, and the master
-        items.push(separator());
-        items.push(caption_row("Output"));
+        let mut outputs = Vec::new();
         for to in chs.iter().filter(|c| c.id != id && !leads_to(chs, c.id, id)) {
             let tid = to.id;
             let on = chv.output == Some(tid);
-            items.push(
+            outputs.push(
                 menu_item(format!("menu-output-{}", tid.number), format!("{}{}", if on { "✓ " } else { "" }, to.name))
                     .on_click(cx.listener(move |p, _, _, cx| {
                         p.menu = None;
@@ -1887,6 +1936,7 @@ impl MixingPage {
                     .into_any_element(),
             );
         }
+        items.push(self.sub_row("output", tr("Output"), outputs, cx));
         if chv.kind == ChannelKind::Group {
             let collapsed = self.collapsed.contains(&id);
             items.push(separator());
@@ -1975,6 +2025,11 @@ impl Render for MixingPage {
         let page = self.page.clone();
         let origin = page.get().origin;
         let size = page.get().size;
+        if self.menu.is_none() {
+            self.strip_sub = None;
+        }
+        self.sub_left = self.menu.as_ref().is_some_and(|(_, p)| p.x - origin.x > size.width - px(500.));
+        let menu_is_strip = matches!(self.menu, Some((Menu::Strip(_), _)));
         let menu = self.menu.as_ref().map(|(m, p)| (self.render_menu(m, &chs, cx), *p));
         let hint = self.hint.clone();
         let right = self.right_column(&chs, cx);
@@ -2074,8 +2129,8 @@ impl Render for MixingPage {
                         .left(x)
                         .top(y)
                         .w(px(240.))
-                        .max_h(px(420.))
-                        .overflow_y_scroll()
+                        // (the strip menu is short, its lists open beside it: no scrolling, which would clip them)
+                        .when(!menu_is_strip, |d| d.max_h(px(420.)).overflow_y_scroll())
                         .occlude()
                         .py(px(4.))
                         .rounded(px(6.))
