@@ -13,6 +13,10 @@
 //! Calf's "Active" switch is not ported: the rack's bypass takes its place. The LFO starts at phase 0 with the
 //! sample rate, as the original's does.
 //!
+//! Departure from Calf (rate): Calf tunes the line lengths and the modulation depth in samples for 48 kHz, so its
+//! reverb is slower and darker at a higher rate. Here each length and depth is the same time at any rate: scaled by
+//! rate/48000 (`Tank::scale`), with the lines held in 8192 samples. At 48 kHz it is exactly Calf's.
+//!
 //! Meters (the live frame): the peak of each side in (after Input Gain) and out (after Output Gain), falling 20 dB a
 //! second, and the clip lights (three samples over 0 dBFS, fading).
 //!
@@ -32,8 +36,9 @@ use crate::effect::{no_ports, put_f32s, Effect, EffectProcessor, Knobs};
 
 pub const ID: &str = "calf-reverb";
 
-/// Calf's allpass lines: `simple_delay<2048, float>`
-const LINE_LEN: usize = 2048;
+/// The allpass lines: Calf's are `simple_delay<2048, float>`; here 8192, so that the lines stretched to 192 kHz (four
+/// times their 48 kHz length, see `Tank::scale`) and their modulation still fit. The delays read are the same either way
+const LINE_LEN: usize = 8192;
 const LINE_MASK: usize = LINE_LEN - 1;
 /// Calf's pre-delay memory: `simple_delay<131072, stereo_sample<float>>`
 const PRE_LEN: usize = 131_072;
@@ -261,6 +266,9 @@ struct Tank {
     ldec: [f32; 6],
     rdec: [f32; 6],
     sr: i32,
+    /// The rate over 48 kHz. Calf tunes its lines in samples for 48 kHz; here every line length and modulation depth is
+    /// that time at the rate, so the reverb keeps its decay and colour at any rate (at 48 kHz it is exactly Calf's)
+    scale: f64,
 }
 
 impl Tank {
@@ -289,6 +297,7 @@ impl Tank {
             ldec: [0.0; 6],
             rdec: [0.0; 6],
             sr: sr as i32,
+            scale: f64::from(sr) / 48_000.0,
         };
         t.setup();
         t
@@ -329,13 +338,18 @@ impl Tank {
     /// `update_times`: the line lengths of the room type (in samples, in 16.16) and their feedbacks
     fn update_times(&mut self) {
         let (l, r) = times(self.typ);
-        self.tl = l.map(|n| n << 16);
-        self.tr = r.map(|n| n << 16);
+        self.tl = l.map(|n| self.fixed(n));
+        self.tr = r.map(|n| self.fixed(n));
         let fdec: f32 = 1000.0 + 2400.0f32 * self.diffusion;
         for i in 0..6 {
-            self.ldec[i] = f64::from(-((self.tl[i] >> 16) as f32) / fdec).exp() as f32;
-            self.rdec[i] = f64::from(-((self.tr[i] >> 16) as f32) / fdec).exp() as f32;
+            self.ldec[i] = f64::from(-(self.tl[i] as f32 * (1.0 / 65536.0)) / fdec).exp() as f32;
+            self.rdec[i] = f64::from(-(self.tr[i] as f32 * (1.0 / 65536.0)) / fdec).exp() as f32;
         }
+    }
+
+    /// A length of `n` samples at 48 kHz, as a 16.16 length at this rate
+    fn fixed(&self, n: i32) -> i32 {
+        (f64::from(n) * 65536.0 * self.scale).round() as i32
     }
 
     /// The LFO's value (Calf's `lerp_by_fract_int`, shifted down by two)
@@ -353,7 +367,8 @@ impl Tank {
         self.phase = self.phase.wrapping_add(self.dphase);
         let (tl, tr, ld, rd, fb) = (self.tl, self.tr, self.ldec, self.rdec, self.fb);
         // the line's length: its base in 16.16, moved by the LFO (a negative factor moves it back)
-        let at = |base: i32, k: i32| (base + k * lfo) as u32;
+        let scale = self.scale;
+        let at = |base: i32, k: i32| (base + (f64::from(k * lfo) * scale).round() as i32) as u32;
 
         let mut l = left + self.old_right;
         l = self.apl[0].process(l, at(tl[0], -45), ld[0]);
