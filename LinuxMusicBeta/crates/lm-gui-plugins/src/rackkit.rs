@@ -382,6 +382,10 @@ pub enum KnobKind {
     Encoder,
     /// A big bakelite dial with a domed cap and a flanged skirt (broadcast gear of the fifties)
     Dial,
+    /// A black molded knob with deep coarse ribs around a flat matte top (the instrument knob of handmade gear)
+    Ribbed,
+    /// A chicken head: a round hub with a long beak in front and a blunt tail behind
+    ChickenHead,
 }
 
 /// A knob of the kit: its kind, its diameter in pixels, its body's color and its mark's
@@ -482,6 +486,52 @@ pub fn draw_knob(c: &mut Canvas, k: RackKnob, angle: i32, enabled: bool) {
             c.fill_circle(cx, cy, cap + 0.6, &Paint::Solid(Rgba::alpha(0, 0, 0, 150)));
             c.fill_circle(cx, cy, cap, &dome(center, cap, body, 0.45));
             c.line(polar(center, angle, cap * 0.15), polar(center, angle, r - 0.6), 1.7, Cap::Flat, &Paint::Solid(mark));
+        }
+        KnobKind::Ribbed => {
+            // the ribs: wide teeth standing out of the body, each lit by where it faces
+            let core = r * 0.84;
+            c.fill_circle(cx, cy, core, &Paint::Solid(shade(body, -0.55)));
+            let ribs = 16;
+            for i in 0..ribs {
+                let a = angle + (i as f32 + 0.5) * 360.0 / ribs as f32;
+                let lit = (((a - 315.0).to_radians().cos() + 1.0) / 2.0).powf(2.2);
+                let tone = mix(shade(body, -0.25), shade(body, 0.55), lit);
+                let width = core * std::f32::consts::TAU / ribs as f32 * 0.58;
+                c.line(polar(center, a, core * 0.86), polar(center, a, r - 0.6), width, Cap::Round, &Paint::Solid(tone));
+            }
+            // the flat top: matte, a soft sheen up left, a thin edge
+            let top = r * 0.72;
+            c.fill_circle(cx, cy, top + 0.8, &Paint::Solid(shade(body, -0.7)));
+            c.fill_circle(cx, cy, top, &dome(center, top, body, 0.22));
+            c.arc(cx - top + 0.8, cy - top + 0.8, 2.0 * top - 1.6, 100.0, 70.0, 0.7, Cap::Round, Rgba::alpha(255, 255, 255, 34));
+            // the pointer: a line molded in the top, running out over a rib
+            c.line(polar(center, angle, top * 0.35), polar(center, angle, r - 0.8), 1.5, Cap::Round, &Paint::Solid(mark));
+        }
+        KnobKind::ChickenHead => {
+            let side = |a: f32, d: f32| polar(center, angle + a, r * d);
+            // the body: the beak's tip, its shoulders, the hub's flanks, the blunt tail
+            let outline = [
+                side(0.0, 1.0),
+                side(9.0, 0.78),
+                side(42.0, 0.5),
+                side(90.0, 0.5),
+                side(140.0, 0.6),
+                side(163.0, 0.78),
+                side(180.0, 0.8),
+                side(197.0, 0.78),
+                side(220.0, 0.6),
+                side(270.0, 0.5),
+                side(318.0, 0.5),
+                side(351.0, 0.78),
+            ];
+            c.fill_polygon(&outline, &Paint::Solid(shade(body, -0.35)));
+            c.fill_circle(cx, cy, r * 0.5, &dome(center, r * 0.5, body, 0.3));
+            // the ridge along its back catches the light, from the tail to the beak
+            c.line(side(180.0, 0.7), side(0.0, 0.9), r * 0.3, Cap::Round, &dome(center, r, body, 0.5));
+            c.line(side(180.0, 0.55), side(0.0, 0.8), r * 0.08, Cap::Round, &Paint::Solid(Rgba::alpha(255, 255, 255, 40)));
+            // the set screw's hole and the white line at the beak
+            c.fill_circle(cx, cy, r * 0.1, &Paint::Solid(shade(body, -0.8)));
+            c.line(side(0.0, 0.55), side(0.0, 0.96), 1.4, Cap::Round, &Paint::Solid(mark));
         }
         KnobKind::Encoder => {
             c.fill_circle(cx, cy, r, &Paint::Solid(shade(body, -0.45)));

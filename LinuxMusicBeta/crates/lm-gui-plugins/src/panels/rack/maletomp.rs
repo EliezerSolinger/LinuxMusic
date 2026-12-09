@@ -29,12 +29,12 @@ pub const POWER: (f32, f32) = (36.0, 100.0);
 const BEZEL: (f32, f32, f32, f32) = (68.0, 4.0, 198.0, 132.0);
 const VU: (f32, f32, f32, f32) = (82.0, 17.0, 170.0, 96.0);
 const LAMP: (f32, f32) = (76.0, 11.0);
-const KNOB: RackKnob = RackKnob::new(KnobKind::Fluted, 38, 0x151515, 0xf0efe8);
+const KNOB: RackKnob = RackKnob::new(KnobKind::Ribbed, 38, 0x17171a, 0xd8d6cc);
 const KNOBS: [(f32, &str, &str, f64); 3] =
     [(334.0, "left", "LEFT", 0.5), (434.0, "comp", "COMP", 0.1), (534.0, "right", "RIGHT", 0.5)];
 const KNOB_Y: f32 = 96.0;
 const SELECTOR: (f32, f32) = (672.0, 72.0);
-const SELECTOR_KNOB: RackKnob = RackKnob::new(KnobKind::Pointer, 44, 0x121212, 0xf0efe8);
+const SELECTOR_KNOB: RackKnob = RackKnob::new(KnobKind::ChickenHead, 50, 0x141416, 0xf0efe8);
 const MODES: [&str; 5] = ["off", "sp", "hd", "sm", "sf"];
 const MODE_LEGENDS: [&str; 5] = ["OFF", "SP", "HD", "SM", "SF"];
 
