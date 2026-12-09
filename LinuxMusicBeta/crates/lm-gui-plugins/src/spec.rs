@@ -199,6 +199,18 @@ pub struct ComboSpec {
     pub items: Vec<ComboItem>,
     /// Drawn as Guitarix's selector (a dark frame, the value in orange) instead of the LMMS combo box
     pub gx: bool,
+    /// Drawn by a face of its own (Calf's LCD combo): its height, its drawing and where its text goes
+    pub skin: Option<ComboSkin>,
+}
+
+/// A combo box's own look: `draw(canvas, w, h, tag)` paints it without the text, `text(w, h, tag)` says where the
+/// text goes (its left, its baseline and its size in pixels); the text is black
+#[derive(Clone, Copy, Debug)]
+pub struct ComboSkin {
+    pub h: f32,
+    pub tag: u32,
+    pub draw: fn(&mut crate::raster::Canvas, f32, f32, u32),
+    pub text: fn(f32, f32, u32) -> (f32, f32, f32),
 }
 
 /// How a graph draws its samples (`Graph::Style`)
@@ -579,7 +591,7 @@ impl Control {
             }
             Kind::Lcd(l) if l.frac > 0 => crate::widgets::lcd_float_size(l.sheet, l.digits, l.frac),
             Kind::Lcd(l) => crate::widgets::lcd_size(l.sheet, l.digits),
-            Kind::Combo(c) => (c.w, crate::widgets::COMBO_HEIGHT),
+            Kind::Combo(c) => (c.w, c.skin.map_or(crate::widgets::COMBO_HEIGHT, |s| s.h)),
             Kind::Graph(g) => (g.w, g.h),
             Kind::Fader(f) => (f.w, f.h),
             Kind::Slider(s) => {
@@ -913,7 +925,7 @@ pub fn combo(field: &'static str, x: f32, y: f32, w: f32, name: &'static str, it
         id: field,
         x,
         y,
-        kind: Kind::Combo(ComboSpec { field, w, items, gx: false }),
+        kind: Kind::Combo(ComboSpec { field, w, items, gx: false, skin: None }),
         name: Text::new(name),
         tip: Text::EMPTY,
         view: None,

@@ -5,6 +5,7 @@ use crate::spec::PanelSpec;
 pub mod ampandir;
 pub mod amplifikation;
 pub mod bitinvader;
+pub mod calf;
 pub mod compressor;
 pub mod crossovereq;
 pub mod delay;

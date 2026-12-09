@@ -3625,6 +3625,8 @@ dependencies = [
  "lm-plugins-tripleoscillator",
  "lm-port",
  "lm-port-fake",
+ "lm-state",
+ "ttf-parser",
 ]
 
 [[package]]

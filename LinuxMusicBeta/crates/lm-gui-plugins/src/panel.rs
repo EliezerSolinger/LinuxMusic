@@ -1419,7 +1419,7 @@ impl<H: PortHost> PluginPanel<H> {
                     let c = &self.spec.controls[ctrl];
                     self.pressed = Some(ctrl);
                     self.float = None;
-                    self.menu = Some(Menu { ctrl, x: c.x, y: c.y + widgets::COMBO_HEIGHT, choices: true });
+                    self.menu = Some(Menu { ctrl, x: c.x, y: c.y + c.size().1, choices: true });
                     cx.notify();
                 }
             },
@@ -2625,10 +2625,13 @@ impl<H: PortHost> PluginPanel<H> {
                 let pressed = self.pressed == Some(ctrl) && self.menu.is_some();
                 let w = cb.w;
                 let gx = cb.gx;
+                let skin = cb.skin;
                 (
                     i.map_or(u64::MAX, |i| i as u64) ^ (pressed as u64) << 32,
                     Box::new(move |cv| {
-                        if gx {
+                        if let Some(s) = skin {
+                            (s.draw)(cv, w, s.h, s.tag);
+                        } else if gx {
                             crate::gxwidgets::draw_selector(cv, w);
                         } else {
                             widgets::draw_combo(cv, w, icon.map(assets::image), pressed);
@@ -2732,7 +2735,10 @@ impl<H: PortHost> PluginPanel<H> {
                 }
                 Kind::Combo(cb) => {
                     let current = self.field(cb.field, cx);
-                    if let (true, Some(item)) = (cb.gx, cb.items.iter().find(|i| current.as_text() == Some(i.key))) {
+                    if let (Some(skin), Some(item)) = (cb.skin, cb.items.iter().find(|i| current.as_text() == Some(i.key))) {
+                        let (tx, ty, size) = (skin.text)(cb.w, skin.h, skin.tag);
+                        out.push(base(c.x + tx, c.y + ty, size, item.text.show(), 0x000000, false));
+                    } else if let (true, Some(item)) = (cb.gx, cb.items.iter().find(|i| current.as_text() == Some(i.key))) {
                         let (tx, ty) = crate::gxwidgets::selector_text_pos(cb.w);
                         out.push(base(c.x + tx, c.y + ty, 10.0, item.text.show(), crate::gxwidgets::ORANGE_HEX, true));
                     } else if let Some(item) = cb.items.iter().find(|i| current.as_text() == Some(i.key)) {

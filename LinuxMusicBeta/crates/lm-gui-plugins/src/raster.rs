@@ -59,12 +59,30 @@ impl Rgba {
 pub enum Paint {
     Solid(Rgba),
     Radial { cx: f32, cy: f32, radius: f32, stops: Vec<(f32, Rgba)> },
+    /// A linear gradient from `(x0, y0)` to `(x1, y1)` (cairo's `cairo_pattern_create_linear`), stops 0..1
+    Linear { x0: f32, y0: f32, x1: f32, y1: f32, stops: Vec<(f32, Rgba)> },
 }
 
 impl Paint {
     fn at(&self, x: f32, y: f32) -> Rgba {
         match self {
             Paint::Solid(c) => *c,
+            Paint::Linear { x0, y0, x1, y1, stops } => {
+                let (dx, dy) = (x1 - x0, y1 - y0);
+                let len2 = dx * dx + dy * dy;
+                let t = if len2 > 0.0 { (((x - x0) * dx + (y - y0) * dy) / len2).clamp(0.0, 1.0) } else { 1.0 };
+                let Some(first) = stops.first() else { return Rgba::alpha(0, 0, 0, 0) };
+                if t <= first.0 {
+                    return first.1;
+                }
+                for w in stops.windows(2) {
+                    let ((a, ca), (b, cb)) = (w[0], w[1]);
+                    if t <= b {
+                        return ca.lerp(cb, if b > a { (t - a) / (b - a) } else { 1.0 });
+                    }
+                }
+                stops.last().map_or(first.1, |s| s.1)
+            }
             Paint::Radial { cx, cy, radius, stops } => {
                 let t = if *radius > 0.0 { ((x - cx).hypot(y - cy) / radius).clamp(0.0, 1.0) } else { 1.0 };
                 let Some(first) = stops.first() else { return Rgba::alpha(0, 0, 0, 0) };
@@ -252,6 +270,34 @@ impl Canvas {
                 }
             }
             if winding != 0 { -distance } else { distance }
+        });
+    }
+
+    /// A rectangle with rounded corners of radius `r` (logical pixels) filled with `paint`: with a translucent paint
+    /// the corners are not painted twice
+    pub fn fill_rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, paint: &Paint) {
+        self.rrect(x, y, w, h, r, None, paint);
+    }
+
+    /// The outline of a rounded rectangle, `width` logical pixels wide, drawn inside it
+    pub fn stroke_rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, paint: &Paint) {
+        self.rrect(x, y, w, h, r, Some(width), paint);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, ring: Option<f32>, paint: &Paint) {
+        let s = self.scale;
+        let (cx, cy) = ((x + w / 2.0) * s, (y + h / 2.0) * s);
+        let (hw, hh) = (w * s / 2.0, h * s / 2.0);
+        let r = (r * s).min(hw).min(hh).max(0.0);
+        let band = ring.map(|v| v * s);
+        self.cover((cx - hw - 1.0, cx + hw + 1.0), (cy - hh - 1.0, cy + hh + 1.0), paint, |px, py| {
+            let (qx, qy) = ((px - cx).abs() - (hw - r), (py - cy).abs() - (hh - r));
+            let outside = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r;
+            match band {
+                Some(b) => outside.max(-outside - b),
+                None => outside,
+            }
         });
     }
 

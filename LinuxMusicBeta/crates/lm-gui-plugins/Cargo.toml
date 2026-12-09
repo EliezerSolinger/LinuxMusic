@@ -20,6 +20,7 @@ image = { workspace = true, features = ["png"] }
 # The tests move every control on the fake core, with the real plugins' schemas
 lm-port-fake.workspace = true
 lm-plugin.workspace = true
+lm-state.workspace = true
 lm-plugins-tripleoscillator.workspace = true
 lm-plugins-instruments.workspace = true
 lm-plugins-sampler.workspace = true
@@ -33,3 +34,5 @@ lm-plugins-effects.workspace = true
 lm-plugins-analog.workspace = true
 lm-plugins-guitarix.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+# The face pictures of the Calf units draw their texts with a system font (tests only)
+ttf-parser = "0.25"

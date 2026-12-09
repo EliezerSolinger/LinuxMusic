@@ -1,0 +1,1777 @@
+P	monosynth	Monosynth	monosynth
+R	o1_wave	Osc1 Wave	1049603	0	15	0	1	1	Sawtooth|Square|Pulse|Sine|Triangle|Varistep|Skewed Saw|Skewed Square|Smooth Brass|Bass|Dark FM|Multiwave|Bell FM|Dark Pad|DCO Saw|DCO Maze
+R	o2_wave	Osc2 Wave	1049603	0	15	1	1	1	Sawtooth|Square|Pulse|Sine|Triangle|Varistep|Skewed Saw|Skewed Square|Smooth Brass|Bass|Dark FM|Multiwave|Bell FM|Dark Pad|DCO Saw|DCO Maze
+R	o1_pw	Osc1 PW	320	-1	1	0	0.100000001	1	
+R	o2_pw	Osc2 PW	320	-1	1	0	0.100000001	1	
+R	o12_detune	O1<>2 Detune	100663568	0	100	10	0	1	
+R	o2_xpose	Osc2 Transpose	117440785	-24	24	12	0	1	
+R	phase_mode	Phase mode	1027	0	5	0	0	1	0° : 0°|0° : 180°|0° : 90°|90° : 90°|90° : 270°|Random
+R	o12_mix	O1<>2 Mix	64	0	1	0.5	0	1	
+R	filter	Filter	1049603	0	7	1	0	1	12dB/oct Lowpass|24dB/oct Lowpass|2x12dB/oct Lowpass|12dB/oct Highpass|Lowpass+Notch|Highpass+Notch|6dB/oct Bandpass|2x6dB/oct Bandpass
+R	cutoff	Cutoff	50331936	10	16000	33	0	1	
+R	res	Resonance	304	0.699999988	8	3	0	1	
+R	filter_sep	Separation	100663568	-2400	2400	0	0	1	
+R	env2cutoff	Env->Cutoff	100663568	-10800	10800	8000	0	1	
+R	env2res	Env->Res	320	0	1	1	0	1	
+R	env2amp	Env->Amp	770	0	1	0	0	1	
+R	adsr_a	EG1 Attack	83886624	1	20000	1	0	1	
+R	adsr_d	EG1 Decay	83886624	10	20000	350	0	1	
+R	adsr_s	EG1 Sustain	64	0	1	0.5	0	1	
+R	adsr_f	EG1 Fade	83886608	-10000	10000	0	21	1	
+R	adsr_r	EG1 Release	83886624	10	20000	100	0	1	
+R	key_follow	Key Follow	64	0	2	0	0	1	
+R	legato	Legato Mode	1027	0	3	0	0	1	Retrig|Legato|Fng Retrig|Fng Legato
+R	portamento	Portamento	83886368	1	2000	1	0	1	
+R	vel2filter	Vel->Filter	320	0	1	0.5	0.100000001	1	
+R	vel2amp	Vel->Amp	320	0	1	0	0.100000001	1	
+R	master	Volume	262448	0	1	0.5	100	1	
+R	pbend_range	PBend Range	100663568	0	2400	200	25	1	
+R	lfo_rate	LFO1 Rate	50331936	0.00999999978	20	5	0	1	
+R	lfo_delay	LFO1 Delay	67109200	0	5	0.5	0	1	
+R	lfo2filter	LFO1->Filter	100663568	-4800	4800	0	0	1	
+R	lfo2pitch	LFO1->Pitch	100663632	0	1200	100	0	1	
+R	lfo2pw	LFO1->PW	320	0	1	0	0.100000001	1	
+R	mwhl2lfo	ModWheel->LFO1	320	0	1	1	0.100000001	1	
+R	scale_detune	Scale Detune	320	0	1	1	0	1	
+R	adsr2_cutoff	EG2->Cutoff	100663568	-10800	10800	0	0	1	
+R	adsr2_res	EG2->Res	320	0	1	0.300000012	0	1	
+R	adsr2_amp	EG2->Amp	770	0	1	1	0	1	
+R	adsr2_a	EG2 Attack	83886624	1	20000	1	0	1	
+R	adsr2_d	EG2 Decay	83886624	10	20000	100	0	1	
+R	adsr2_s	EG2 Sustain	64	0	1	0.5	0	1	
+R	adsr2_f	EG2 Fade	83886608	-10000	10000	0	21	1	
+R	adsr2_r	Release	83886624	10	20000	50	0	1	
+R	o1_stretch	Osc1 Stretch	33554720	1	16	1	0	1	
+R	o1_window	Osc1 Window	320	0	1	0	0	1	
+R	lfo1_trig	LFO1 Trigger Mode	1027	0	1	0	0	1	Retrig|Free
+R	lfo2_trig	LFO2 Trigger Mode	1027	0	1	0	0	1	Retrig|Free
+R	lfo2_rate	LFO1 Rate	50331936	0.00999999978	20	5	0	1	
+R	lfo2_delay	LFO1 Delay	67109152	0.100000001	5	0.5	0	1	
+R	o2_unison	Osc2 Unison	320	0	1	0	0	1	
+R	o2_unisonfrq	Osc2 Unison Detune	50331936	0.00999999978	20	2	0	1	
+R	o1_xpose	Osc1 Transpose	117440785	-24	24	0	0	1	
+R	midi	MIDI Channel	273	0	16	0	0	1	
+P	organ	Organ	organ
+R	l1	16'	528	0	8	8	80	1	
+R	l2	5 1/3'	528	0	8	8	80	1	
+R	l3	8'	528	0	8	8	80	1	
+R	l4	4'	528	0	8	0	80	1	
+R	l5	2 2/3'	528	0	8	0	80	1	
+R	l6	2'	528	0	8	0	80	1	
+R	l7	1 3/5'	528	0	8	0	80	1	
+R	l8	1 1/3'	528	0	8	0	80	1	
+R	l9	1'	528	0	8	8	80	1	
+R	f1	Freq 1	273	1	32	1	32	1	
+R	f2	Freq 2	273	1	32	3	32	1	
+R	f3	Freq 3	273	1	32	2	32	1	
+R	f4	Freq 4	273	1	32	4	32	1	
+R	f5	Freq 5	273	1	32	6	32	1	
+R	f6	Freq 6	273	1	32	8	32	1	
+R	f7	Freq 7	273	1	32	10	32	1	
+R	f8	Freq 8	273	1	32	12	32	1	
+R	f9	Freq 9	273	1	32	16	32	1	
+R	w1	Wave 1	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w2	Wave 2	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w3	Wave 3	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w4	Wave 4	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w5	Wave 5	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w6	Wave 6	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w7	Wave 7	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w8	Wave 8	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	w9	Wave 9	1043	0	35	0	0	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls|P:SynS|P:WideS|P:Sine|P:Bell|P:Space|P:Voice|P:Hiss|P:Chant
+R	detune1	Detune 1	100663568	-100	100	0	401	1	
+R	detune2	Detune 2	100663568	-100	100	0	401	1	
+R	detune3	Detune 3	100663568	-100	100	0	401	1	
+R	detune4	Detune 4	100663568	-100	100	0	401	1	
+R	detune5	Detune 5	100663568	-100	100	0	401	1	
+R	detune6	Detune 6	100663568	-100	100	0	401	1	
+R	detune7	Detune 7	100663568	-100	100	0	401	1	
+R	detune8	Detune 8	100663568	-100	100	0	401	1	
+R	detune9	Detune 9	100663568	-100	100	0	401	1	
+R	phase1	Phase 1	150995216	0	360	0	361	1	
+R	phase2	Phase 2	150995216	0	360	0	361	1	
+R	phase3	Phase 3	150995216	0	360	0	361	1	
+R	phase4	Phase 4	150995216	0	360	0	361	1	
+R	phase5	Phase 5	150995216	0	360	0	361	1	
+R	phase6	Phase 6	150995216	0	360	0	361	1	
+R	phase7	Phase 7	150995216	0	360	0	361	1	
+R	phase8	Phase 8	150995216	0	360	0	361	1	
+R	phase9	Phase 9	150995216	0	360	0	361	1	
+R	pan1	Pan 1	320	-1	1	0	201	1	
+R	pan2	Pan 2	320	-1	1	0	201	1	
+R	pan3	Pan 3	320	-1	1	0	201	1	
+R	pan4	Pan 4	320	-1	1	0	201	1	
+R	pan5	Pan 5	320	-1	1	0	201	1	
+R	pan6	Pan 6	320	-1	1	0	201	1	
+R	pan7	Pan 7	320	-1	1	0	201	1	
+R	pan8	Pan 8	320	-1	1	0	201	1	
+R	pan9	Pan 9	320	-1	1	0	201	1	
+R	routing1	Routing 1	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing2	Routing 2	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing3	Routing 3	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing4	Routing 4	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing5	Routing 5	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing6	Routing 6	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing7	Routing 7	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing8	Routing 8	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	routing9	Routing 9	1043	0	2	0	0	1	Out|Flt 1|Flt 2
+R	foldnote	Foldover	167772417	0	127	108	128	1	
+R	perc_decay	P: Carrier Decay	83886368	10	3000	200	100	1	
+R	perc_level	P: Level	304	0	1	0.25	100	1	
+R	perc_waveform	P: Carrier Wave	1027	0	27	0	1	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls
+R	perc_harmonic	P: Carrier Frq	273	1	32	6	32	1	
+R	perc_vel2amp	P: Vel->Amp	64	0	1	0	0	1	
+R	perc_fm_decay	P: Modulator Decay	83886368	10	3000	200	100	1	
+R	perc_fm_depth	P: FM Depth	64	0	4	0	0	1	
+R	perc_fm_waveform	P: Modulator Wave	1027	0	27	0	1	1	Sin|S0|S00|S000|SSaw|SSqr|SPls|Saw|Sqr|Pls|S(|Sq(|S+|Clvg|Bell|Bell2|W1|W2|W3|W4|W5|W6|W7|W8|W9|DSaw|DSqr|DPls
+R	perc_fm_harmonic	P: Modulator Frq	273	1	32	6	32	1	
+R	perc_vel2fm	P: Vel->FM	64	0	1	0	0	1	
+R	perc_trigger	P: Trigger	1027	0	3	0	0	1	First note|Each note|Each, no retrig|Polyphonic
+R	perc_stereo	P: Stereo Phase	150995216	0	360	90	361	1	
+R	filter_chain	Filter 1 To	1027	0	1	0	0	1	Output|Filter 2
+R	filter1_type	Filter 1 Type	1027	0	1	0	0	1	12dB/oct LP|12dB/oct HP
+R	master	Volume	1311024	0	1	0.100000001	100	1	
+R	f1_cutoff	F1 Cutoff	50331936	20	20000	2000	100	1	
+R	f1_res	F1 Res	288	0.699999988	8	2	0	1	
+R	f1_env1	F1 Env1	100663568	-10800	10800	8000	0	1	
+R	f1_env2	F1 Env2	100663568	-10800	10800	0	0	1	
+R	f1_env3	F1 Env3	100663568	-10800	10800	0	0	1	
+R	f1_keyf	F1 KeyFollow	64	0	2	0	0	1	
+R	f2_cutoff	F2 Cutoff	50331936	20	20000	2000	100	1	
+R	f2_res	F2 Res	288	0.699999988	8	2	0	1	
+R	f2_env1	F2 Env1	100663568	-10800	10800	0	0	1	
+R	f2_env2	F2 Env2	100663568	-10800	10800	8000	0	1	
+R	f2_env3	F2 Env3	100663568	-10800	10800	0	0	1	
+R	f2_keyf	F2 KeyFollow	64	0	2	0	0	1	
+R	adsr_a	EG1 Attack	83886368	1	20000	1	0	1	
+R	adsr_d	EG1 Decay	83886368	10	20000	350	0	1	
+R	adsr_s	EG1 Sustain	64	0	1	0.5	0	1	
+R	adsr_r	EG1 Release	83886368	10	20000	50	0	1	
+R	adsr_v	EG1 VelMod	64	0	1	0	0	1	
+R	eg1_amp_ctl	EG1 To Amp	1025	0	4	0	0	1	
+R	adsr2_a	EG2 Attack	83886368	1	20000	1	0	1	
+R	adsr2_d	EG2 Decay	83886368	10	20000	350	0	1	
+R	adsr2_s	EG2 Sustain	64	0	1	0.5	0	1	
+R	adsr2_r	EG2 Release	83886368	10	20000	50	0	1	
+R	adsr2_v	EG2 VelMod	64	0	1	0	0	1	
+R	eg2_amp_ctl	EG2 To Amp	1025	0	4	0	0	1	
+R	adsr3_a	EG3 Attack	83886368	1	20000	1	0	1	
+R	adsr3_d	EG3 Decay	83886368	10	20000	350	0	1	
+R	adsr3_s	EG3 Sustain	64	0	1	0.5	0	1	
+R	adsr3_r	EG3 Release	83886368	10	20000	50	0	1	
+R	adsr3_v	EG3 VelMod	64	0	1	0	0	1	
+R	eg3_amp_ctl	EG3 To Amp	1025	0	4	0	0	1	
+R	vib_rate	Vib Rate	50331936	0.00999999978	240	6.5999999	0	1	
+R	vib_amt	Vib Mod Amt	320	0	1	1	0	1	
+R	vib_wet	Vib Wet	320	0	1	0.5	0	1	
+R	vib_phase	Vib Stereo	150995216	0	360	180	0	1	
+R	vib_mode	Vib Mode	1027	0	5	5	0	1	None|Direct|Flt 1|Flt 2|Voice|Global
+R	vib_type	Vib Type	1027	0	4	3	0	1	Allpass|Scanner (V1/C1)|Scanner (V2/C2)|Scanner (V3/C3)|Scanner (Full)
+R	transpose	Transpose	117440785	-24	24	-12	49	1	
+R	detune	Detune	100663568	-100	100	0	201	1	
+R	polyphony	Polyphony	273	1	32	16	32	1	
+R	quad_env	Quadratic AmpEnv	770	0	1	1	0	1	
+R	pbend_range	PBend Range	100663568	0	2400	200	25	1	
+R	bass_freq	Bass Freq	50331936	20	20000	120	0	1	
+R	bass_gain	Bass Gain	33620272	0.100000001	10	1	0	1	
+R	treble_freq	Treble Freq	50331936	20	20000	6000	0	1	
+R	treble_gain	Treble Gain	33620272	0.100000001	10	1	0	1	
+R	midi	MIDI Channel	273	0	16	0	0	1	
+P	multichorus	Multi Chorus	multichorus
+R	min_delay	Min Delay	84934944	0.100000001	10	5	0	1	
+R	mod_depth	Mod Depth	84934944	0.100000001	10	6	0	1	
+R	mod_rate	Mod Rate	51380512	0.00999999978	20	0.100000001	0	1	
+R	stereo	Stereo Phase	150995216	0	360	180	91	1	
+R	voices	Voices	529	1	8	4	8	1	
+R	vphase	Inter-Voice Phase	150995216	0	360	64	91	1	
+R	amount	Amount	33620272	0	4	0.5	0	1	
+R	dry	Dry Amount	33620272	0	4	0.5	0	1	
+R	freq	Center Frq 1	51380512	10	20000	100	0	1	
+R	freq2	Center Frq 2	51380512	10	20000	5000	0	1	
+R	q	Q	33554720	0.125	8	0.125	0	1	
+R	overlap	Overlap	320	0	1	0.75	0	1	
+R	on	Active	770	0	1	1	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	lfo	LFO	770	0	1	1	0	1	
+P	phaser	Phaser	phaser
+R	base_freq	Center Freq	51380512	20	20000	1000	0	1	
+R	mod_depth	Mod depth	100663568	0	10800	4000	0	1	
+R	mod_rate	Mod rate	50331936	0.00999999978	20	0.100000001	0	1	
+R	feedback	Feedback	33554752	-0.99000001	0.99000001	0.5	0	1	
+R	stages	# Stages	273	1	12	6	12	1	
+R	stereo	Stereo phase	150995216	0	360	180	9	1	
+R	reset	Reset	1538	0	1	0	2	1	
+R	amount	Amount	33620272	0	4	0.5	0	1	
+R	dry	Dry Amount	33620272	0	4	1	0	1	
+R	on	Active	770	0	1	1	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	lfo	LFO	770	0	1	1	0	1	
+P	flanger	Flanger	flanger
+R	min_delay	Min delay	84934944	0.100000001	10	0.5	0	1	
+R	mod_depth	Mod depth	83886368	0.100000001	10	2	0	1	
+R	mod_rate	Mod rate	50331936	0.00999999978	20	0.100000001	0	1	
+R	feedback	Feedback	33554752	-0.99000001	0.99000001	0.800000012	0	1	
+R	stereo	Stereo phase	150995216	0	360	90	9	1	
+R	reset	Reset	1538	0	1	0	2	1	
+R	amount	Amount	33620272	0	4	0.5	0	1	
+R	dry	Dry Amount	33620272	0	4	1	0	1	
+R	on	Active	770	0	1	1	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	lfo	LFO	770	0	1	1	0	1	
+P	pulsator	Pulsator	pulsator
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mode	Mode	1027	0	4	0	0	1	Sine|Triangle|Square|Saw up|Saw down
+R	amount	Modulation	64	0	1	1	0	1	
+R	offset_l	Offset L	64	0	1	0	0	1	
+R	offset_r	Offset R	64	0	1	0.5	0	1	
+R	mono	Mono-in	770	0	1	0	0	1	
+R	reset	Reset	1538	0	1	0	2	1	
+R	pulsewidth	Pulse Width	1027	0	4	3	0	1	8 Periods|4 Periods|2 Periods|1 Period|Half Period
+R	timing	Timing	1027	0	3	2	0	1	BPM|ms|Hz|Sync
+R	bpm	BPM	134218000	30	300	120	1	1	
+R	ms	ms	83886353	10	2000	500	1	1	
+R	hz	Frequency	50331936	0.00999999978	100	2	0	1	
+R	bpm_host	Host BPM	402653456	1	300	120	1	1	
+P	ringmodulator	Ring Modulator	ringmodulator
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mod_mode	Modulator	1027	0	4	0	0	1	Sine|Triangle|Square|Saw up|Saw down
+R	mod_freq	Mod Freq	50331936	1	20000	1000	0	1	
+R	mod_amount	Mod Amount	64	0	1	0.5	0	1	
+R	mod_phase	Mod Phase	33554752	0	1	0.5	0	1	
+R	mod_detune	Mod Detune	100663568	-200	200	0	401	1	
+R	mod_listen	Listen	770	0	1	0	0	1	
+R	lfo1_mode	LFO 1	1027	0	4	0	0	1	Sine|Triangle|Square|Saw up|Saw down
+R	lfo1_freq	LFO 1 Freq	50331936	0.00999999978	10	0.100000001	0	1	
+R	lfo1_reset	Reset 1	1538	0	1	0	2	1	
+R	lfo1_mod_freq_lo	Mod Freq LO	50331936	1	20000	100	0	1	
+R	lfo1_mod_freq_hi	Mod Freq HI	50331936	1	20000	10000	0	1	
+R	lfo1_mod_freq_active	Mod Freq Active	770	0	1	0	0	1	
+R	lfo1_mod_detune_lo	Mod Detune LO	100663568	-200	200	-100	401	1	
+R	lfo1_mod_detune_hi	Mod Detune HI	100663568	-200	200	100	401	1	
+R	lfo1_mod_detune_active	Mod Detune Active	770	0	1	0	0	1	
+R	lfo1_activity	Activity 1	2623488	0	1	0	0	1	
+R	lfo2_mode	LFO 2	1027	0	4	0	0	1	Sine|Triangle|Square|Saw up|Saw down
+R	lfo2_freq	LFO 2 Freq	50331936	0.00999999978	10	0.200000003	0	1	
+R	lfo2_reset	Reset 2	1538	0	1	0	2	1	
+R	lfo2_lfo1_freq_lo	LFO Freq LO	50331936	0.00999999978	10	0.0500000007	0	1	
+R	lfo2_lfo1_freq_hi	LFO Freq HI	50331936	0.00999999978	10	0.5	0	1	
+R	lfo2_lfo1_freq_active	LFO 1 Freq Active	770	0	1	0	0	1	
+R	lfo2_mod_amount_lo	Mod Amount LO	64	0	1	0.300000012	0	1	
+R	lfo2_mod_amount_hi	Mod Amount HI	64	0	1	0.600000024	0	1	
+R	lfo2_mod_amount_active	Mod Amount Active	770	0	1	0	0	1	
+R	lfo2_activity	Activity 2	2623488	0	1	0	0	1	
+P	rotaryspeaker	Rotary Speaker	rotary_speaker
+R	vib_speed	Speed Mode	1027	0	5	5	1.00999999	1	Off|Chorale|Tremolo|HoldPedal|ModWheel|Manual
+R	spacing	Tap Spacing	320	0	1	0.5	0	1	
+R	shift	Tap Offset	320	0	1	0.5	0	1	
+R	mod_depth	FM Depth	320	0	1	0.600000024	0	1	
+R	treble_speed	Treble Motor	1258291488	10	600	36	0	1	
+R	bass_speed	Bass Motor	1258291488	10	600	30	0	1	
+R	mic_distance	Mic Distance	320	0	1	0.699999988	101	1	
+R	reflection	Reflection	320	0	1	0.300000012	101	1	
+R	am_depth	AM Depth	320	0	1	0.600000024	0	1	
+R	test	Test	320	0	1	0	0	1	
+R	meter_l	Low rotor	2623488	0	1	0	0	1	
+R	meter_h	High rotor	2623488	0	1	0	0	1	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	tapesimulator	Tape Simulator	tapesimulator
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	0.5	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mix	Mix	33554752	0	1	1	0	1	
+R	lowpass	Filter	50331936	1000	20000	12500	0	1	
+R	speed	Speed Simulation	1027	0	1	1	0	1	Slow|Fast
+R	noise	Noise	33554752	0	1	0.100000001	0	1	
+R	mechanical	Mechanical	33554752	0	1	0.200000003	0	1	
+R	magnetical	Magnetical	770	0	1	1	0	1	
+R	post	Post-Filter	770	0	1	0	0	1	
+P	reverb	Reverb	reverb
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	decay_time	Decay time	67109152	0.400000006	15	1.5	0	1	
+R	hf_damp	High Frq Damp	50331936	2000	20000	5000	0	1	
+R	room_size	Room size	1027	0	5	2	0	1	Small|Medium|Large|Tunnel-like|Large/smooth|Experimental
+R	diffusion	Diffusion	320	0	1	0.5	0	1	
+R	amount	Wet Amount	33620272	0	2	0.25	0	1	
+R	dry	Dry Amount	33620272	0	2	1	0	1	
+R	predelay	Pre Delay	83886352	0	500	0	0	1	
+R	bass_cut	Bass Cut	50331936	20	20000	300	0	1	
+R	treble_cut	Treble Cut	50331936	20	20000	5000	0	1	
+R	on	Active	770	0	1	1	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	vintagedelay	Vintage Delay	vintagedelay
+R	on	Active	770	0	1	1	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	subdiv	Subdivide	529	1	16	4	1	1	
+R	time_l	Time L	529	1	16	3	1	1	
+R	time_r	Time R	529	1	16	5	1	1	
+R	feedback	Feedback	320	0	1	0.5	0	1	
+R	amount	Wet	33554736	0	4	0.25	100	1	
+R	mix_mode	Mix mode	1027	0	3	1	0	1	Stereo|Ping-Pong|L then R|R then L
+R	medium	Medium	1027	0	2	1	0	1	Plain|Tape|Old Tape
+R	dry	Dry	33620272	0	4	1	0	1	
+R	width	Stereo Width	320	-1	1	1	0	1	
+R	fragmentation	Fragmentation	1027	0	1	0	0	1	Repeating|Pattern
+R	pbeats	Pattern Beats	33554705	1	8	4	1	1	
+R	pfrag	Pattern Fragmentation	33554705	1	8	4	1	1	
+R	timing	Timing	1027	0	3	0	0	1	BPM|ms|Hz|Sync
+R	bpm	BPM	134218000	30	300	120	1	1	
+R	ms	ms	83886353	10	2000	500	1	1	
+R	hz	Frequency	50331936	0.00999999978	100	2	0	1	
+R	bpm_host	Host BPM	402653456	1	300	120	1	1	
+P	compdelay	Compensation Delay Line	compdelay
+R	distance_mm	Distance (mm)	273	0	10	0	1	1	
+R	distance_cm	Distance (cm)	273	0	100	0	1	1	
+R	distance_m	Distance (m)	273	0	100	0	1	1	
+R	dry	Dry Amount	33620272	0.000244140625	1	0.000244140625	0	1	
+R	wet	Wet Amount	33620272	0.000244140625	1	1	0	1	
+R	temp	Temperature °C	273	-50	50	20	1	1	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	reversedelay	Reverse Delay	reversedelay
+R	bpm	Tempo	134218000	30	300	120	1	1	
+R	bpm_host	Host BPM	402653456	1	300	120	1	1	
+R	subdiv	Subdivide	529	1	16	4	1	1	
+R	time_l	Time L	529	1	16	5	1	1	
+R	time_r	Time R	529	1	16	5	1	1	
+R	feedback	Feedback	320	0	1	0.5	0	1	
+R	amount	Dry/Wet	33620288	-1	1	0	0	1	
+R	width	Stereo Width	320	0	1	0	0	1	
+R	sync	Sync BPM	770	0	1	0	0	1	
+R	sync_led_l	Left	2623489	0	1	0	0	1	
+R	sync_led_r	Right	2623489	0	1	0	0	1	
+R	reset	Reset	1538	0	1	0	2	1	
+R	window	Window	320	0	1	0.5	0	1	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	compressor	Compressor	compressor
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623490	0	1	0	0	1	
+R	clip_out	0dB-Out	2623490	0	1	0	0	1	
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	2	21	1	
+R	attack	Attack	83886368	0.00999999978	2000	20	0	1	
+R	release	Release	83886368	0.00999999978	2000	250	0	1	
+R	makeup	Makeup Gain	16777520	1	64	1	0	1	
+R	knee	Knee	16777520	1	8	2.82842708	0	1	
+R	detection	Detection	1027	0	1	0	0	1	RMS|Peak
+R	stereo_link	Stereo Link	1027	0	1	0	0	1	Average|Maximum
+R	compression	Reduction	20498224	0.03125	1	0	0	1	
+R	mix	Mix	320	0	1	1	0	1	
+P	sidechaincompressor	Sidechain Compressor	sidechaincompressor
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623490	0	1	0	0	1	
+R	clip_out	0dB-Out	2623490	0	1	0	0	1	
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	2	21	1	
+R	attack	Attack	83886368	0.00999999978	2000	20	0	1	
+R	release	Release	83886368	0.00999999978	2000	250	0	1	
+R	makeup	Makeup Gain	16777520	1	64	1	0	1	
+R	knee	Knee	16777520	1	8	2.82842708	0	1	
+R	detection	Detection	1027	0	1	0	0	1	RMS|Peak
+R	stereo_link	Stereo Link	1027	0	1	1	0	1	Average|Maximum
+R	compression	Gain Reduction	20498224	0.03125	1	0	0	1	
+R	sc_mode	S/C Mode	1027	0	9	0	0	1	Wideband (F1:off / F2:off)|Deesser wide (F1:Bell / F2:HP)|Deesser split (F1:off / F2:HP)|Derumbler wide (F1:LP / F2:Bell)|Derumbler split (F1:LP / F2:off)|Weighted #1 (F1:Shelf / F2:Shelf)|Weighted #2 (F1:Shelf / F2:Bell)|Weighted #3 (F1:Bell / F2:Shelf)|Bandpass #1 (F1:BP / F2:off)|Bandpass #2 (F1:HP / F2:LP)
+R	f1_freq	F1 Freq	51380512	10	18000	250	0	1	
+R	f2_freq	F2 Freq	50331936	10	18000	4500	0	1	
+R	f1_level	F1 Level	16777520	0.0625	16	1	0	1	
+R	f2_level	F2 Level	16777520	0.0625	16	1	0	1	
+R	sc_listen	S/C-Listen	770	0	1	0	0	1	
+R	f1_active	F1 Active	2623490	0	1	0	0	1	
+R	f2_active	F2 Active	2623490	0	1	0	0	1	
+R	sc_route	S/C Route	770	0	1	0	0	1	
+R	sc_level	S/C Level	33620272	0.015625	64	1	0	1	
+R	mix	Mix	320	0	1	1	0	1	
+P	multibandcompressor	Multiband Compressor	multibandcompressor
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	freq0	Split 1/2	51380512	10	20000	120	0	1	
+R	freq1	Split 2/3	51380512	10	20000	1000	0	1	
+R	freq2	Split 3/4	51380512	10	20000	6000	0	1	
+R	mode	Filter Mode	1027	0	1	1	0	1	LR4|LR8
+R	threshold0	Threshold 1	234881328	0.000976562966	1	0.25	0	1	
+R	ratio0	Ratio 1	33554784	1	20	2	21	1	
+R	attack0	Attack 1	83886368	0.00999999978	2000	150	0	1	
+R	release0	Release 1	83886368	0.00999999978	2000	300	0	1	
+R	makeup0	Makeup 1	16777520	1	64	1	0	1	
+R	knee0	Knee 1	16777520	1	8	2.82842708	0	1	
+R	detection0	Detection 1	1027	0	1	0	0	1	RMS|Peak
+R	compression0	Gain Reduction 1	20498224	0.0625	1	1	0	1	
+R	output0	Output 1	19416880	0	1	0	0	1	
+R	bypass0	Bypass 1	770	0	1	1	0	1	
+R	solo0	Solo 1	770	0	1	0	0	1	
+R	threshold1	Threshold 2	234881328	0.000976562966	1	0.25	0	1	
+R	ratio1	Ratio 2	33554784	1	20	2	21	1	
+R	attack1	Attack 2	83886368	0.00999999978	2000	150	0	1	
+R	release1	Release 2	83886368	0.00999999978	2000	300	0	1	
+R	makeup1	Makeup 2	16777520	1	64	1	0	1	
+R	knee1	Knee 2	16777520	1	8	2.82842708	0	1	
+R	detection1	Detection 2	1027	0	1	0	0	1	RMS|Peak
+R	compression1	Gain Reduction 2	20498224	0.0625	1	1	0	1	
+R	output1	Output 2	19416880	0	1	0	0	1	
+R	bypass1	Bypass 2	770	0	1	1	0	1	
+R	solo1	Solo 2	770	0	1	0	0	1	
+R	threshold2	Threshold 3	234881328	0.000976562966	1	0.25	0	1	
+R	ratio2	Ratio 3	33554784	1	20	2	21	1	
+R	attack2	Attack 3	83886368	0.00999999978	2000	150	0	1	
+R	release2	Release 3	83886368	0.00999999978	2000	300	0	1	
+R	makeup2	Makeup 3	16777520	1	64	1	0	1	
+R	knee2	Knee 3	16777520	1	8	2.82842708	0	1	
+R	detection2	Detection 3	1027	0	1	0	0	1	RMS|Peak
+R	compression2	Gain Reduction 3	20498224	0.0625	1	1	0	1	
+R	output2	Output 3	19416880	0	1	0	0	1	
+R	bypass2	Bypass 3	770	0	1	1	0	1	
+R	solo2	Solo 3	770	0	1	0	0	1	
+R	threshold3	Threshold 4	234881328	0.000976562966	1	0.25	0	1	
+R	ratio3	Ratio 4	33554784	1	20	2	21	1	
+R	attack3	Attack 4	83886368	0.00999999978	2000	150	0	1	
+R	release3	Release 4	83886368	0.00999999978	2000	300	0	1	
+R	makeup3	Makeup 4	16777520	1	64	1	0	1	
+R	knee3	Knee 4	16777520	1	8	2.82842708	0	1	
+R	detection3	Detection 4	1027	0	1	0	0	1	RMS|Peak
+R	compression3	Gain Reduction 4	20498224	0.0625	1	1	0	1	
+R	output3	Output 4	19416880	0	1	0	0	1	
+R	bypass3	Bypass 4	770	0	1	1	0	1	
+R	solo3	Solo 4	770	0	1	0	0	1	
+R	notebook	Notebook	17	0	3	0	0	1	
+P	monocompressor	Mono Compressor	monocompressor
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623490	0	1	0	0	1	
+R	clip_out	0dB-Out	2623490	0	1	0	0	1	
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	2	21	1	
+R	attack	Attack	83886368	0.00999999978	2000	20	0	1	
+R	release	Release	83886368	0.00999999978	2000	250	0	1	
+R	makeup	Makeup Gain	16777520	1	64	1	0	1	
+R	knee	Knee	16777520	1	8	2.82842708	0	1	
+R	compression	Reduction	20498224	0.03125	1	0	0	1	
+R	mix	Mix	320	0	1	1	0	1	
+P	deesser	Deesser	deesser
+R	bypass	Bypass	770	0	1	0	0	1	
+R	detected	Detected	19416880	0	1	0	0	1	
+R	compression	Gain Reduction	20498224	0.0625	1	0	0	1	
+R	detected_led	Active	2623490	0	1	0	0	1	
+R	clip_out	Out	2623490	0	1	0	0	1	
+R	detection	Detection	1027	0	1	0	0	1	RMS|Peak
+R	mode	Mode	1027	0	1	0	0	1	Wide|Split
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	3	21	1	
+R	laxity	Laxity	33554705	1	100	15	1	1	
+R	makeup	Makeup	16777520	1	64	1	0	1	
+R	f1_freq	Split	51380512	10	18000	6000	0	1	
+R	f2_freq	Peak	50331936	10	18000	4500	0	1	
+R	f1_level	Gain	16777520	0.0625	16	1	0	1	
+R	f2_level	Level	234881328	0.0625	16	4	0	1	
+R	f2_q	Peak Q	33554720	0.100000001	100	1	1	1	
+R	sc_listen	S/C-Listen	770	0	1	0	0	1	
+P	gate	Gate	gate
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623490	0	1	0	0	1	
+R	clip_out	0dB-Out	2623490	0	1	0	0	1	
+R	range	Max Gain Reduction	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	2	21	1	
+R	attack	Attack	83886368	0.00999999978	2000	20	0	1	
+R	release	Release	83886368	0.00999999978	2000	250	0	1	
+R	makeup	Makeup Gain	16777520	1	64	1	0	1	
+R	knee	Knee	16777520	1	8	2.82842708	0	1	
+R	detection	Detection	1027	0	1	0	0	1	RMS|Peak
+R	stereo_link	Stereo Link	1027	0	1	0	0	1	Average|Maximum
+R	gating	Gating	20498224	0.03125	1	0	0	1	
+P	sidechaingate	Sidechain Gate	sidechaingate
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623490	0	1	0	0	1	
+R	clip_out	0dB-Out	2623490	0	1	0	0	1	
+R	range	Max Gain Reduction	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold	Threshold	234881328	0.000976562966	1	0.125	0	1	
+R	ratio	Ratio	33554784	1	20	2	21	1	
+R	attack	Attack	83886368	0.00999999978	2000	20	0	1	
+R	release	Release	83886368	0.00999999978	2000	250	0	1	
+R	makeup	Makeup Gain	16777520	1	64	1	0	1	
+R	knee	Knee	16777520	1	8	2.82842708	0	1	
+R	detection	Detection	1027	0	1	0	0	1	RMS|Peak
+R	stereo_link	Stereo Link	1027	0	1	1	0	1	Average|Maximum
+R	gating	Gating	20498224	0.03125	1	0	0	1	
+R	sc_mode	S/C Mode	1027	0	9	0	0	1	Wideband (F1:off / F2:off)|High gate wide (F1:Bell / F2:HP)|High gate split (F1:off / F2:HP)|Low Gate wide (F1:LP / F2:Bell)|Low gate split (F1:LP / F2:off)|Weighted #1 (F1:Shelf / F2:Shelf)|Weighted #2 (F1:Shelf / F2:Bell)|Weighted #3 (F1:Bell / F2:Shelf)|Bandpass #1 (F1:BP / F2:off)|Bandpass #2 (F1:HP / F2:LP)
+R	f1_freq	F1 Freq	51380512	10	18000	250	0	1	
+R	f2_freq	F2 Freq	50331936	10	18000	4500	0	1	
+R	f1_level	F1 Level	16777520	0.0625	16	1	0	1	
+R	f2_level	F2 Level	16777520	0.0625	16	1	0	1	
+R	sc_listen	S/C-Listen	770	0	1	0	0	1	
+R	f1_active	F1 Active	2623490	0	1	0	0	1	
+R	f2_active	F2 Active	2623490	0	1	0	0	1	
+R	sc_route	S/C Route	770	0	1	0	0	1	
+R	sc_level	S/C Level	33620272	0.015625	64	1	0	1	
+P	multibandgate	Multiband Gate	multibandgate
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	freq0	Split 1/2	51380512	10	20000	120	0	1	
+R	freq1	Split 2/3	51380512	10	20000	1000	0	1	
+R	freq2	Split 3/4	51380512	10	20000	6000	0	1	
+R	mode	Filter Mode	1027	0	1	1	0	1	LR4|LR8
+R	range0	Reduction 1	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold0	Threshold 1	234881328	0.000976562966	1	0.25	0	1	
+R	ratio0	Ratio 1	33554784	1	20	2	21	1	
+R	attack0	Attack 1	83886368	0.00999999978	2000	150	0	1	
+R	release0	Release 1	83886368	0.00999999978	2000	300	0	1	
+R	makeup0	Makeup 1	16777520	1	64	2	0	1	
+R	knee0	Knee 1	16777520	1	8	2.82842708	0	1	
+R	detection0	Detection 1	1027	0	1	0	0	1	RMS|Peak
+R	gating0	Gating 1	20498224	0.0625	1	1	0	1	
+R	output0	Output 1	19416880	0	1	0	0	1	
+R	bypass0	Bypass 1	770	0	1	1	0	1	
+R	solo0	Solo 1	770	0	1	0	0	1	
+R	range1	Reduction 2	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold1	Threshold 2	234881328	0.000976562966	1	0.25	0	1	
+R	ratio1	Ratio 2	33554784	1	20	2	21	1	
+R	attack1	Attack 2	83886368	0.00999999978	2000	150	0	1	
+R	release1	Release 2	83886368	0.00999999978	2000	300	0	1	
+R	makeup1	Makeup 2	16777520	1	64	2	0	1	
+R	knee1	Knee 2	16777520	1	8	2.82842708	0	1	
+R	detection1	Detection 2	1027	0	1	0	0	1	RMS|Peak
+R	gating1	Gating 2	20498224	0.0625	1	1	0	1	
+R	output1	Output 2	19416880	0	1	0	0	1	
+R	bypass1	Bypass 2	770	0	1	1	0	1	
+R	solo1	Solo 2	770	0	1	0	0	1	
+R	range2	Reduction 3	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold2	Threshold 3	234881328	0.000976562966	1	0.25	0	1	
+R	ratio2	Ratio 3	33554784	1	20	2	21	1	
+R	attack2	Attack 3	83886368	0.00999999978	2000	150	0	1	
+R	release2	Release 3	83886368	0.00999999978	2000	300	0	1	
+R	makeup2	Makeup 3	16777520	1	64	2	0	1	
+R	knee2	Knee 3	16777520	1	8	2.82842708	0	1	
+R	detection2	Detection 3	1027	0	1	0	0	1	RMS|Peak
+R	gating2	Gating 3	20498224	0.0625	1	1	0	1	
+R	output2	Output 3	19416880	0	1	0	0	1	
+R	bypass2	Bypass 3	770	0	1	1	0	1	
+R	solo2	Solo 3	770	0	1	0	0	1	
+R	range3	Reduction 4	16777520	1.58490002e-05	1	0.0612500012	0	1	
+R	threshold3	Threshold 4	234881328	0.000976562966	1	0.25	0	1	
+R	ratio3	Ratio 4	33554784	1	20	2	21	1	
+R	attack3	Attack 4	83886368	0.00999999978	2000	150	0	1	
+R	release3	Release 4	83886368	0.00999999978	2000	300	0	1	
+R	makeup3	Makeup 4	16777520	1	64	2	0	1	
+R	knee3	Knee 4	16777520	1	8	2.82842708	0	1	
+R	detection3	Detection 4	1027	0	1	0	0	1	RMS|Peak
+R	gating3	Gating 4	20498224	0.0625	1	1	0	1	
+R	output3	Output 4	19416880	0	1	0	0	1	
+R	bypass3	Bypass 4	770	0	1	1	0	1	
+R	solo3	Solo 4	770	0	1	0	0	1	
+R	notebook	Notebook	33554705	0	3	0	0	1	
+P	limiter	Limiter	limiter
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	limit	Limit	234881328	0.0625	1	1	0	1	
+R	attack	Lookahead	83886352	0.100000001	10	5	0	1	
+R	release	Release	83886368	1	1000	50	0	1	
+R	att	Attenuation	20498224	0.125	1	1	0	1	
+R	asc	ASC	770	0	1	1	0	1	
+R	asc_led	asc active	2623488	0	1	0	0	1	
+R	asc_coeff	ASC Level	34603280	0	1	0.5	0	1	
+R	oversampling	Oversampling	33554705	1	4	1	0	1	
+R	auto_level	Auto-level	770	0	1	1	0	1	
+P	multibandlimiter	Multiband Limiter	multibandlimiter
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	freq0	Split 1/2	51380512	10	20000	100	0	1	
+R	freq1	Split 2/3	51380512	10	20000	750	0	1	
+R	freq2	Split 3/4	51380512	10	20000	5000	0	1	
+R	mode	Filter Mode	1027	0	1	1	0	1	LR4|LR8
+R	limit	Limit	234881328	0.0625	1	1	0	1	
+R	attack	Lookahead	83886352	0.100000001	10	4	0	1	
+R	release	Release	83886368	1	1000	30	0	1	
+R	minrel	Min Release	770	0	1	0	0	1	
+R	att0	Low	20498224	0.125	1	1	0	1	
+R	att1	LMid	20498224	0.125	1	1	0	1	
+R	att2	HMid	20498224	0.125	1	1	0	1	
+R	att3	Hi	20498224	0.125	1	1	0	1	
+R	weight0	Weight 1	34603280	-1	1	0	0	1	
+R	weight1	Weight 2	34603280	-1	1	0	0	1	
+R	weight2	Weight 3	34603280	-1	1	0	0	1	
+R	weight3	Weight 4	34603280	-1	1	0	0	1	
+R	release0	Release 1	34603280	-1	1	0.5	0	1	
+R	release1	Release 2	34603280	-1	1	0.200000003	0	1	
+R	release2	Release 3	34603280	-1	1	-0.200000003	0	1	
+R	release3	Release 4	34603280	-1	1	-0.5	0	1	
+R	solo0	Solo 1	770	0	1	0	0	1	
+R	solo1	Solo 2	770	0	1	0	0	1	
+R	solo2	Solo 3	770	0	1	0	0	1	
+R	solo3	Solo 4	770	0	1	0	0	1	
+R	effrelease0	Effectively Release 1	85983232	0	1000	1	0	1	
+R	effrelease1	Effectively Release 2	85983232	0	1000	1	0	1	
+R	effrelease2	Effectively Release 3	85983232	0	1000	1	0	1	
+R	effrelease3	Effectively Release 4	85983232	0	1000	1	0	1	
+R	asc	ASC	770	0	1	1	0	1	
+R	asc_led	asc active	2623488	0	1	0	0	1	
+R	asc_coeff	ASC Level	34603280	0	1	0.5	0	1	
+R	oversampling	Oversampling	33554705	1	4	1	0	1	
+R	auto_level	Auto-level	770	0	1	1	0	1	
+P	sidechainlimiter	Sidechain Limiter	sidechainlimiter
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	meter_scL	Meter S/C L	19416880	0	1	0	0	1	
+R	meter_scR	Meter S/C R	19416880	0	1	0	0	1	
+R	freq0	Split 1/2	51380512	10	20000	100	0	1	
+R	freq1	Split 2/3	51380512	10	20000	750	0	1	
+R	freq2	Split 3/4	51380512	10	20000	5000	0	1	
+R	mode	Filter Mode	1027	0	1	1	0	1	LR4|LR8
+R	limit	Limit	234881328	0.0625	1	1	0	1	
+R	attack	Lookahead	83886352	0.100000001	10	4	0	1	
+R	release	Release	83886368	1	1000	30	0	1	
+R	minrel	Min Release	770	0	1	0	0	1	
+R	att0	Low	20498224	0.125	1	1	0	1	
+R	att1	LMid	20498224	0.125	1	1	0	1	
+R	att2	HMid	20498224	0.125	1	1	0	1	
+R	att3	Hi	20498224	0.125	1	1	0	1	
+R	att_sc	S/C	20498224	0.125	1	1	0	1	
+R	weight0	Weight 1	34603280	-1	1	0	0	1	
+R	weight1	Weight 2	34603280	-1	1	0	0	1	
+R	weight2	Weight 3	34603280	-1	1	0	0	1	
+R	weight3	Weight 4	34603280	-1	1	0	0	1	
+R	weight_sc	Weight S/C	34603280	-1	1	0	0	1	
+R	release0	Release 1	34603280	-1	1	0.5	0	1	
+R	release1	Release 2	34603280	-1	1	0.200000003	0	1	
+R	release2	Release 3	34603280	-1	1	-0.200000003	0	1	
+R	release3	Release 4	34603280	-1	1	-0.5	0	1	
+R	release_sc	Release S/C	34603280	-1	1	-0.5	0	1	
+R	solo0	Solo 1	770	0	1	0	0	1	
+R	solo1	Solo 2	770	0	1	0	0	1	
+R	solo2	Solo 3	770	0	1	0	0	1	
+R	solo3	Solo 4	770	0	1	0	0	1	
+R	solo_sc	Solo S/C	770	0	1	0	0	1	
+R	effrelease0	Effectively Release 1	85983232	0	1000	1	0	1	
+R	effrelease1	Effectively Release 2	85983232	0	1000	1	0	1	
+R	effrelease2	Effectively Release 3	85983232	0	1000	1	0	1	
+R	effrelease3	Effectively Release 4	85983232	0	1000	1	0	1	
+R	effrelease_sc	Effectively Release S/C	85983232	0	1000	1	0	1	
+R	asc	ASC	770	0	1	1	0	1	
+R	asc_led	asc active	2623488	0	1	0	0	1	
+R	asc_coeff	ASC Level	34603280	0	1	0.5	0	1	
+R	oversampling	Oversampling	33554705	1	4	1	0	1	
+R	level_sc	Level S/C	16777520	0.015625	64	1	0	1	
+R	auto_level	Auto-level	770	0	1	1	0	1	
+P	transientdesigner	Transient Designer	transientdesigner
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mix	Mix	34603328	0	1	1	0	1	
+R	attack_time	Attack Time	83886368	1	500	30	0	1	
+R	attack_boost	Attack Boost	34603328	-1	1	0	0	1	
+R	sustain_threshold	Sustain Threshold	235929904	0.0009765625	1	1	0	1	
+R	release_time	Release Time	83886368	1	5000	300	0	1	
+R	release_boost	Release Boost	34603328	-1	1	0	0	1	
+R	display	Display	83886368	50	5000	2000	0	1	
+R	display_threshold	Threshold	235929904	0.000244140625	1	0.000244140625	0	1	
+R	lookahead	Lookahead	201326865	0	100	0	0	1	
+R	view	View Mode	1027	0	3	0	0	1	Output|Envelope|Attack|Release
+R	hipass	Highpass	51380512	20	20000	100	0	1	
+R	lopass	Lowpass	50331936	20	20000	5000	0	1	
+R	hp_mode	HP-Mode	1027	0	3	0	0	1	Off|12dB|24dB|36dB
+R	lp_mode	LP-Mode	1027	0	3	0	0	1	Off|12dB|24dB|36dB
+R	listen	Listen	770	0	1	0	0	1	
+P	filter	Filter	filter
+R	freq	Frequency	51380512	10	20000	2000	0	1	
+R	res	Resonance	33554736	0.707000017	32	0.707000017	0	1	
+R	mode	Mode	1027	0	12	0	1	0	12dB/oct Lowpass|24dB/oct Lowpass|36dB/oct Lowpass|12dB/oct Highpass|24dB/oct Highpass|36dB/oct Highpass|6dB/oct Bandpass|12dB/oct Bandpass|18dB/oct Bandpass|6dB/oct Bandreject|12dB/oct Bandreject|18dB/oct Bandreject|Allpass
+R	inertia	Inertia	83886368	5	100	20	20	0	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	filterclavier	Filterclavier	filterclavier
+R	transpose	Transpose	117440785	-48	48	0	97	1	
+R	detune	Detune	100663569	-100	100	0	0	1	
+R	maxres	Max. Resonance	33554736	0.707000017	32	32	0	1	
+R	mode	Mode	1049603	0	12	6	1	0	12dB/oct Lowpass|24dB/oct Lowpass|36dB/oct Lowpass|12dB/oct Highpass|24dB/oct Highpass|36dB/oct Highpass|6dB/oct Bandpass|12dB/oct Bandpass|18dB/oct Bandpass|6dB/oct Bandreject|12dB/oct Bandreject|18dB/oct Bandreject|Allpass
+R	inertia	Portamento time	83886368	1	2000	20	20	0	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+P	envelopefilter	Envelope Filter	envelopefilter
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	2	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mix	Mix	320	0	1	0.850000024	0	1	
+R	res	Resonance	33554736	0.707000017	32	2	0	1	
+R	mode	Mode	1027	0	12	7	1	1	12dB/oct Lowpass|24dB/oct Lowpass|36dB/oct Lowpass|12dB/oct Highpass|24dB/oct Highpass|36dB/oct Highpass|6dB/oct Bandpass|12dB/oct Bandpass|18dB/oct Bandpass|6dB/oct Bandreject|12dB/oct Bandreject|18dB/oct Bandreject|Allpass
+R	attack	Attack	83886368	1	500	20	0	1	
+R	release	Release	83886368	10	5000	200	0	1	
+R	upper	Upper	51380512	10	20000	3000	0	1	
+R	lower	Lower	51380512	10	20000	80	0	1	
+R	gain	Activation	16843056	0.015625	64	1	0	1	
+R	sidechain_enable	Sidechain	770	0	1	0	0	1	
+R	response	Response	320	-1	1	0	0	1	
+P	emphasis	Emphasis	emphasis
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mode	Filter Mode	1027	0	1	0	0	1	Reproduction|Production
+R	type	Filter Type	1027	0	8	4	0	1	Columbia|EMI|BSI(78rpm)|RIAA|Compact Disc (CD)|50µs (FM)|75µs (FM)|50µs (FM-KF)|75µs (FM-KF)
+P	vocoder	Vocoder	vocoder
+R	bypass	Bypass	770	0	1	0	0	1	
+R	link	Link	770	0	1	1	0	1	
+R	detectors	Detectors	770	0	1	1	0	1	
+R	carrier_in	Carrier In	16777520	0.015625	64	1	0	1	
+R	carrier_inL	Carrier In L	19416880	0	1	0	0	1	
+R	carrier_inR	Carrier In R	19416880	0	1	0	0	1	
+R	carrier_clip_inL	Carrier Clip In L	2623488	0	1	0	0	1	
+R	carrier_clip_inR	Carrier Clip In R	2623488	0	1	0	0	1	
+R	mod_in	Modulator In	16777520	0.015625	64	1	0	1	
+R	mod_inL	Modulator In L	19416880	0	1	0	0	1	
+R	mod_inR	Modulator In R	19416880	0	1	0	0	1	
+R	mod_clip_inL	Modulator Clip In L	2623488	0	1	0	0	1	
+R	mod_clip_inR	Modulator Clip In R	2623488	0	1	0	0	1	
+R	out	Out	16777520	0.015625	64	1	0	1	
+R	outL	Out L	19416880	0	1	0	0	1	
+R	outR	Out R	19416880	0	1	0	0	1	
+R	clip_outL	Clip Out L	2623488	0	1	0	0	1	
+R	clip_outR	Clip Out R	2623488	0	1	0	0	1	
+R	carrier	Carrier	16777520	0	16	0	0	1	
+R	modulator	Modulator	16777520	0	16	0	0	1	
+R	processed	Processed	16777520	1.58490002e-05	16	1	0	1	
+R	order	Isolation	33554704	2	9	4	0	1	
+R	bands	Bands	33554705	0	4	2	0	1	
+R	hiq	High-Q	770	0	1	0	0	1	
+R	attack	Attack	83886368	0.100000001	500	5	0	1	
+R	release	Release	83886368	0.100000001	5000	50	0	1	
+R	analyzer	Analyzer	1027	0	4	0	0	1	Off|Carrier|Modulator|Processed|Output
+R	volume1	Vol 1	33554736	1.58490002e-05	16	1	0	1	
+R	pan1	Pan 1	33554704	-1	1	0	0	1	
+R	noise1	Noise 1	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod1	Dry 1	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo1	Solo 1	770	0	1	0	0	1	
+R	level1	Level 1	2623488	0	1	0	0	1	
+R	q1	Q 1	33554736	0.25	4	1	0	1	
+R	volume2	Vol 2	33554736	1.58490002e-05	16	1	0	1	
+R	pan2	Pan 2	33554704	-1	1	0	0	1	
+R	noise2	Noise 2	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod2	Dry 2	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo2	Solo 2	770	0	1	0	0	1	
+R	level2	Level 2	2623488	0	1	0	0	1	
+R	q2	Q 2	33554736	0.25	4	1	0	1	
+R	volume3	Vol 3	33554736	1.58490002e-05	16	1	0	1	
+R	pan3	Pan 3	33554704	-1	1	0	0	1	
+R	noise3	Noise 3	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod3	Dry 3	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo3	Solo 3	770	0	1	0	0	1	
+R	level3	Level 3	2623488	0	1	0	0	1	
+R	q3	Q 3	33554736	0.25	4	1	0	1	
+R	volume4	Vol 4	33554736	1.58490002e-05	16	1	0	1	
+R	pan4	Pan 4	33554704	-1	1	0	0	1	
+R	noise4	Noise 4	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod4	Dry 4	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo4	Solo 4	770	0	1	0	0	1	
+R	level4	Level 4	2623488	0	1	0	0	1	
+R	q4	Q 4	33554736	0.25	4	1	0	1	
+R	volume5	Vol 5	33554736	1.58490002e-05	16	1	0	1	
+R	pan5	Pan 5	33554704	-1	1	0	0	1	
+R	noise5	Noise 5	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod5	Dry 5	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo5	Solo 5	770	0	1	0	0	1	
+R	level5	Level 5	2623488	0	1	0	0	1	
+R	q5	Q 5	33554736	0.25	4	1	0	1	
+R	volume6	Vol 6	33554736	1.58490002e-05	16	1	0	1	
+R	pan6	Pan 6	33554704	-1	1	0	0	1	
+R	noise6	Noise 6	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod6	Dry 6	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo6	Solo 6	770	0	1	0	0	1	
+R	level6	Level 6	2623488	0	1	0	0	1	
+R	q6	Q 6	33554736	0.25	4	1	0	1	
+R	volume7	Vol 7	33554736	1.58490002e-05	16	1	0	1	
+R	pan7	Pan 7	33554704	-1	1	0	0	1	
+R	noise7	Noise 7	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod7	Dry 7	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo7	Solo 7	770	0	1	0	0	1	
+R	level7	Level 7	2623488	0	1	0	0	1	
+R	q7	Q 7	33554736	0.25	4	1	0	1	
+R	volume8	Vol 8	33554736	1.58490002e-05	16	1	0	1	
+R	pan8	Pan 8	33554704	-1	1	0	0	1	
+R	noise8	Noise 8	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod8	Dry 8	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo8	Solo 8	770	0	1	0	0	1	
+R	level8	Level 8	2623488	0	1	0	0	1	
+R	q8	Q 8	33554736	0.25	4	1	0	1	
+R	volume9	Vol 9	33554736	1.58490002e-05	16	1	0	1	
+R	pan9	Pan 9	33554704	-1	1	0	0	1	
+R	noise9	Noise 9	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod9	Dry 9	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo9	Solo 9	770	0	1	0	0	1	
+R	level9	Level 9	2623488	0	1	0	0	1	
+R	q9	Q 9	33554736	0.25	4	1	0	1	
+R	volume10	Vol 10	33554736	1.58490002e-05	16	1	0	1	
+R	pan10	Pan 10	33554704	-1	1	0	0	1	
+R	noise10	Noise 10	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod10	Dry 10	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo10	Solo 10	770	0	1	0	0	1	
+R	level10	Level 10	2623488	0	1	0	0	1	
+R	q10	Q 10	33554736	0.25	4	1	0	1	
+R	volume11	Vol 11	33554736	1.58490002e-05	16	1	0	1	
+R	pan11	Pan 11	33554704	-1	1	0	0	1	
+R	noise11	Noise 11	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod11	Dry 11	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo11	Solo 11	770	0	1	0	0	1	
+R	level11	Level 11	2623488	0	1	0	0	1	
+R	q11	Q 11	33554736	0.25	4	1	0	1	
+R	volume12	Vol 12	33554736	1.58490002e-05	16	1	0	1	
+R	pan12	Pan 12	33554704	-1	1	0	0	1	
+R	noise12	Noise 12	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod12	Dry 12	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo12	Solo 12	770	0	1	0	0	1	
+R	level12	Level 12	2623488	0	1	0	0	1	
+R	q12	Q 12	33554736	0.25	4	1	0	1	
+R	volume13	Vol 13	33554736	1.58490002e-05	16	1	0	1	
+R	pan13	Pan 13	33554704	-1	1	0	0	1	
+R	noise13	Noise 13	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod13	Dry 13	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo13	Solo 13	770	0	1	0	0	1	
+R	level13	Level 13	2623488	0	1	0	0	1	
+R	q13	Q 13	33554736	0.25	4	1	0	1	
+R	volume14	Vol 14	33554736	1.58490002e-05	16	1	0	1	
+R	pan14	Pan 14	33554704	-1	1	0	0	1	
+R	noise14	Noise 14	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod14	Dry 14	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo14	Solo 14	770	0	1	0	0	1	
+R	level14	Level 14	2623488	0	1	0	0	1	
+R	q14	Q 14	33554736	0.25	4	1	0	1	
+R	volume15	Vol 15	33554736	1.58490002e-05	16	1	0	1	
+R	pan15	Pan 15	33554704	-1	1	0	0	1	
+R	noise15	Noise 15	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod15	Dry 15	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo15	Solo 15	770	0	1	0	0	1	
+R	level15	Level 15	2623488	0	1	0	0	1	
+R	q15	Q 15	33554736	0.25	4	1	0	1	
+R	volume16	Vol 16	33554736	1.58490002e-05	16	1	0	1	
+R	pan16	Pan 16	33554704	-1	1	0	0	1	
+R	noise16	Noise 16	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod16	Dry 16	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo16	Solo 16	770	0	1	0	0	1	
+R	level16	Level 16	2623488	0	1	0	0	1	
+R	q16	Q 16	33554736	0.25	4	1	0	1	
+R	volume17	Vol 17	33554736	1.58490002e-05	16	1	0	1	
+R	pan17	Pan 17	33554704	-1	1	0	0	1	
+R	noise17	Noise 17	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod17	Dry 17	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo17	Solo 17	770	0	1	0	0	1	
+R	level17	Level 17	2623488	0	1	0	0	1	
+R	q17	Q 17	33554736	0.25	4	1	0	1	
+R	volume18	Vol 18	33554736	1.58490002e-05	16	1	0	1	
+R	pan18	Pan 18	33554704	-1	1	0	0	1	
+R	noise18	Noise 18	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod18	Dry 18	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo18	Solo 18	770	0	1	0	0	1	
+R	level18	Level 18	2623488	0	1	0	0	1	
+R	q18	Q 18	33554736	0.25	4	1	0	1	
+R	volume19	Vol 19	33554736	1.58490002e-05	16	1	0	1	
+R	pan19	Pan 19	33554704	-1	1	0	0	1	
+R	noise19	Noise 19	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod19	Dry 19	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo19	Solo 19	770	0	1	0	0	1	
+R	level19	Level 19	2623488	0	1	0	0	1	
+R	q19	Q 19	33554736	0.25	4	1	0	1	
+R	volume20	Vol 20	33554736	1.58490002e-05	16	1	0	1	
+R	pan20	Pan 20	33554704	-1	1	0	0	1	
+R	noise20	Noise 20	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod20	Dry 20	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo20	Solo 20	770	0	1	0	0	1	
+R	level20	Level 20	2623488	0	1	0	0	1	
+R	q20	Q 20	33554736	0.25	4	1	0	1	
+R	volume21	Vol 21	33554736	1.58490002e-05	16	1	0	1	
+R	pan21	Pan 21	33554704	-1	1	0	0	1	
+R	noise21	Noise 21	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod21	Dry 21	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo21	Solo 21	770	0	1	0	0	1	
+R	level21	Level 21	2623488	0	1	0	0	1	
+R	q21	Q 21	33554736	0.25	4	1	0	1	
+R	volume22	Vol 22	33554736	1.58490002e-05	16	1	0	1	
+R	pan22	Pan 22	33554704	-1	1	0	0	1	
+R	noise22	Noise 22	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod22	Dry 22	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo22	Solo 22	770	0	1	0	0	1	
+R	level22	Level 22	2623488	0	1	0	0	1	
+R	q22	Q 22	33554736	0.25	4	1	0	1	
+R	volume23	Vol 23	33554736	1.58490002e-05	16	1	0	1	
+R	pan23	Pan 23	33554704	-1	1	0	0	1	
+R	noise23	Noise 23	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod23	Dry 23	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo23	Solo 23	770	0	1	0	0	1	
+R	level23	Level 23	2623488	0	1	0	0	1	
+R	q23	Q 23	33554736	0.25	4	1	0	1	
+R	volume24	Vol 24	33554736	1.58490002e-05	16	1	0	1	
+R	pan24	Pan 24	33554704	-1	1	0	0	1	
+R	noise24	Noise 24	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod24	Dry 24	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo24	Solo 24	770	0	1	0	0	1	
+R	level24	Level 24	2623488	0	1	0	0	1	
+R	q24	Q 24	33554736	0.25	4	1	0	1	
+R	volume25	Vol 25	33554736	1.58490002e-05	16	1	0	1	
+R	pan25	Pan 25	33554704	-1	1	0	0	1	
+R	noise25	Noise 25	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod25	Dry 25	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo25	Solo 25	770	0	1	0	0	1	
+R	level25	Level 25	2623488	0	1	0	0	1	
+R	q25	Q 25	33554736	0.25	4	1	0	1	
+R	volume26	Vol 26	33554736	1.58490002e-05	16	1	0	1	
+R	pan26	Pan 26	33554704	-1	1	0	0	1	
+R	noise26	Noise 26	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod26	Dry 26	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo26	Solo 26	770	0	1	0	0	1	
+R	level26	Level 26	2623488	0	1	0	0	1	
+R	q26	Q 26	33554736	0.25	4	1	0	1	
+R	volume27	Vol 27	33554736	1.58490002e-05	16	1	0	1	
+R	pan27	Pan 27	33554704	-1	1	0	0	1	
+R	noise27	Noise 27	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod27	Dry 27	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo27	Solo 27	770	0	1	0	0	1	
+R	level27	Level 27	2623488	0	1	0	0	1	
+R	q27	Q 27	33554736	0.25	4	1	0	1	
+R	volume28	Vol 28	33554736	1.58490002e-05	16	1	0	1	
+R	pan28	Pan 28	33554704	-1	1	0	0	1	
+R	noise28	Noise 28	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod28	Dry 28	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo28	Solo 28	770	0	1	0	0	1	
+R	level28	Level 28	2623488	0	1	0	0	1	
+R	q28	Q 28	33554736	0.25	4	1	0	1	
+R	volume29	Vol 29	33554736	1.58490002e-05	16	1	0	1	
+R	pan29	Pan 29	33554704	-1	1	0	0	1	
+R	noise29	Noise 29	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod29	Dry 29	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo29	Solo 29	770	0	1	0	0	1	
+R	level29	Level 29	2623488	0	1	0	0	1	
+R	q29	Q 29	33554736	0.25	4	1	0	1	
+R	volume30	Vol 30	33554736	1.58490002e-05	16	1	0	1	
+R	pan30	Pan 30	33554704	-1	1	0	0	1	
+R	noise30	Noise 30	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod30	Dry 30	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo30	Solo 30	770	0	1	0	0	1	
+R	level30	Level 30	2623488	0	1	0	0	1	
+R	q30	Q 30	33554736	0.25	4	1	0	1	
+R	volume31	Vol 31	33554736	1.58490002e-05	16	1	0	1	
+R	pan31	Pan 31	33554704	-1	1	0	0	1	
+R	noise31	Noise 31	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod31	Dry 31	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo31	Solo 31	770	0	1	0	0	1	
+R	level31	Level 31	2623488	0	1	0	0	1	
+R	q31	Q 31	33554736	0.25	4	1	0	1	
+R	volume32	Vol 32	33554736	1.58490002e-05	16	1	0	1	
+R	pan32	Pan 32	33554704	-1	1	0	0	1	
+R	noise32	Noise 32	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	mod32	Dry 32	33554736	1.58490002e-05	16	1.58490002e-05	0	1	
+R	solo32	Solo 32	770	0	1	0	0	1	
+R	level32	Level 32	2623488	0	1	0	0	1	
+R	q32	Q 32	33554736	0.25	4	1	0	1	
+R	lower	Lower	50331936	20	20000	20	0	1	
+R	upper	Upper	50331936	20	20000	20000	0	1	
+R	tilt	Tilt	33554704	-1	1	0	0	1	
+P	eq5	Equalizer 5 Band	equalizer5band
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	ls_active	LS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	ls_level	Level L	16777520	0.015625	64	1	0	1	
+R	ls_freq	Freq L	50331936	10	20000	100	0	1	
+R	ls_q	LS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	hs_active	HS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	hs_level	Level H	16777520	0.015625	64	1	0	1	
+R	hs_freq	Freq H	50331936	10	20000	5000	0	1	
+R	hs_q	HS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	p1_active	F1 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p1_level	Level 1	16777520	0.015625	64	1	0	1	
+R	p1_freq	Freq 1	51380512	10	20000	250	0	1	
+R	p1_q	Q 1	33554720	0.100000001	100	1	1	1	
+R	p2_active	F2 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p2_level	Level 2	16777520	0.015625	64	1	0	1	
+R	p2_freq	Freq 2	51380512	10	20000	1000	0	1	
+R	p2_q	Q 2	33554720	0.100000001	100	1	1	1	
+R	p3_active	F3 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p3_level	Level 3	16777520	0.015625	64	1	0	1	
+R	p3_freq	Freq 3	51380512	10	20000	4000	0	1	
+R	p3_q	Q 3	33554720	0.100000001	100	1	1	1	
+R	individuals	Individual Filters	770	0	1	1	0	1	
+R	zoom	Zoom	16777776	0.0625	1	0.25	0	1	
+R	analyzer	Analyzer Active	770	0	1	0	0	1	
+R	analyzer_mode	Analyzer Mode	1027	0	2	1	0	1	Input|Output|Difference
+P	eq8	Equalizer 8 Band	equalizer8band
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	hp_active	HP Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	hp_freq	HP Freq	50331936	10	20000	30	0	1	
+R	hp_mode	HP Mode	1027	0	2	1	0	1	12dB/oct|24dB/oct|36dB/oct
+R	hp_q	HP Q	33554720	0.100000001	10	0.707000017	1	1	
+R	lp_active	LP Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	lp_freq	LP Freq	50331936	10	20000	18000	0	1	
+R	lp_mode	LP Mode	1027	0	2	1	0	1	12dB/oct|24dB/oct|36dB/oct
+R	lp_q	LP Q	33554720	0.100000001	10	0.707000017	1	1	
+R	ls_active	LS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	ls_level	Level L	16777520	0.015625	64	1	0	1	
+R	ls_freq	Freq L	50331936	10	20000	100	0	1	
+R	ls_q	LS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	hs_active	HS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	hs_level	Level H	16777520	0.015625	64	1	0	1	
+R	hs_freq	Freq H	50331936	10	20000	5000	0	1	
+R	hs_q	HS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	p1_active	F1 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p1_level	Level 1	16777520	0.015625	64	1	0	1	
+R	p1_freq	Freq 1	51380512	10	20000	100	0	1	
+R	p1_q	Q 1	33554720	0.100000001	100	1	1	1	
+R	p2_active	F2 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p2_level	Level 2	16777520	0.015625	64	1	0	1	
+R	p2_freq	Freq 2	51380512	10	20000	500	0	1	
+R	p2_q	Q 2	33554720	0.100000001	100	1	1	1	
+R	p3_active	F3 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p3_level	Level 3	16777520	0.015625	64	1	0	1	
+R	p3_freq	Freq 3	51380512	10	20000	2000	0	1	
+R	p3_q	Q 3	33554720	0.100000001	100	1	1	1	
+R	p4_active	F4 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p4_level	Level 4	16777520	0.015625	64	1	0	1	
+R	p4_freq	Freq 4	51380512	10	20000	5000	0	1	
+R	p4_q	Q 4	33554720	0.100000001	100	1	1	1	
+R	individuals	Individual Filters	770	0	1	1	0	1	
+R	zoom	Zoom	16777776	0.0625	1	0.25	0	1	
+R	analyzer	Analyzer Active	770	0	1	0	0	1	
+R	analyzer_mode	Analyzer Mode	1027	0	2	1	0	1	Input|Output|Difference
+P	eq12	Equalizer 12 Band	equalizer12band
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	hp_active	HP Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	hp_freq	HP Freq	50331936	10	20000	30	0	1	
+R	hp_mode	HP Mode	1027	0	2	1	0	1	12dB/oct|24dB/oct|36dB/oct
+R	hp_q	HP Q	33554720	0.100000001	10	0.707000017	1	1	
+R	lp_active	LP Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	lp_freq	LP Freq	50331936	10	20000	18000	0	1	
+R	lp_mode	LP Mode	1027	0	2	1	0	1	12dB/oct|24dB/oct|36dB/oct
+R	lp_q	LP Q	33554720	0.100000001	10	0.707000017	1	1	
+R	ls_active	LS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	ls_level	Level L	16777520	0.015625	64	1	0	1	
+R	ls_freq	Freq L	50331936	10	20000	100	0	1	
+R	ls_q	LS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	hs_active	HS Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	hs_level	Level H	16777520	0.015625	64	1	0	1	
+R	hs_freq	Freq H	50331936	10	20000	5000	0	1	
+R	hs_q	HS Q	33554720	0.100000001	10	0.707000017	1	1	
+R	p1_active	F1 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p1_level	Level 1	16777520	0.015625	64	1	0	1	
+R	p1_freq	Freq 1	51380512	10	20000	60	0	1	
+R	p1_q	Q 1	33554720	0.100000001	100	1	1	1	
+R	p2_active	F2 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p2_level	Level 2	16777520	0.015625	64	1	0	1	
+R	p2_freq	Freq 2	51380512	10	20000	120	0	1	
+R	p2_q	Q 2	33554720	0.100000001	100	1	1	1	
+R	p3_active	F3 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p3_level	Level 3	16777520	0.015625	64	1	0	1	
+R	p3_freq	Freq 3	51380512	10	20000	250	0	1	
+R	p3_q	Q 3	33554720	0.100000001	100	1	1	1	
+R	p4_active	F4 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p4_level	Level 4	16777520	0.015625	64	1	0	1	
+R	p4_freq	Freq 4	51380512	10	20000	500	0	1	
+R	p4_q	Q 4	33554720	0.100000001	100	1	1	1	
+R	p5_active	F5 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p5_level	Level 5	16777520	0.015625	64	1	0	1	
+R	p5_freq	Freq 5	51380512	10	20000	1000	0	1	
+R	p5_q	Q 5	33554720	0.100000001	100	1	1	1	
+R	p6_active	F6 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p6_level	Level 6	16777520	0.015625	64	1	0	1	
+R	p6_freq	Freq 6	51380512	10	20000	2000	0	1	
+R	p6_q	Q 6	33554720	0.100000001	100	1	1	1	
+R	p7_active	F7 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p7_level	Level 7	16777520	0.015625	64	1	0	1	
+R	p7_freq	Freq 7	51380512	10	20000	4000	0	1	
+R	p7_q	Q 7	33554720	0.100000001	100	1	1	1	
+R	p8_active	F8 Active	1027	0	5	0	0	1	 |ON|Left|Right|Mid|Side
+R	p8_level	Level 8	16777520	0.015625	64	1	0	1	
+R	p8_freq	Freq 8	51380512	10	20000	8000	0	1	
+R	p8_q	Q 8	33554720	0.100000001	100	1	1	1	
+R	individuals	Individual Filters	770	0	1	1	0	1	
+R	zoom	Zoom	16777776	0.0625	1	0.25	0	1	
+R	analyzer	Analyzer Active	770	0	1	0	0	1	
+R	analyzer_mode	Analyzer Mode	1027	0	2	1	0	1	Input|Output|Difference
+P	eq30	Equalizer 30 Band	equalizer30band
+R	level_in	In Level	16777520	0.015625	64	1	0	1	
+R	level_in_vuL	Level In L	19416880	0	1	0	0	1	
+R	level_in_vuR	Level In R	19416880	0	1	0	0	1	
+R	level_in_clipL	Level Clip In L	2623488	0	1	0	0	1	
+R	level_in_clipR	Level Clip In R	2623488	0	1	0	0	1	
+R	bypass	Bypass	770	0	1	0	0	1	
+R	filters	Filters Type	1027	0	3	0	0	1	Butterworth|Chebyshev 1|Chebyshev 2|Elliptic
+R	gainscale1	Gain scale 1	16777488	6	30	18	0	1	
+R	gainscale2	Gain scale 2	16777488	6	30	18	0	1	
+R	level_out	Out Level	16777520	0.015625	64	1	0	1	
+R	level_out_vuL	Level Out L	19416880	0	1	0	0	1	
+R	level_out_vuR	Level Out R	19416880	0	1	0	0	1	
+R	level_out_clipL	Level Clip Out L	2623488	0	1	0	0	1	
+R	level_out_clipR	Level Clip Out R	2623488	0	1	0	0	1	
+R	gain10	Gain 10	36176144	-1	1	0	0	1	
+R	gain_scale10	Gain Scale 10	19398672	-32	32	0	0	1	
+R	gain11	Gain 11	34078992	-1	1	0	0	1	
+R	gain_scale11	Gain Scale 11	1076363280	-32	32	0	0	1	
+R	gain12	Gain 12	34078992	-1	1	0	0	1	
+R	gain_scale12	Gain Scale 12	1076363280	-32	32	0	0	1	
+R	gain13	Gain 13	34078992	-1	1	0	0	1	
+R	gain_scale13	Gain Scale 13	1076363280	-32	32	0	0	1	
+R	gain14	Gain 14	34078992	-1	1	0	0	1	
+R	gain_scale14	Gain Scale 14	1076363280	-32	32	0	0	1	
+R	gain15	Gain 15	34078992	-1	1	0	0	1	
+R	gain_scale15	Gain Scale 15	1076363280	-32	32	0	0	1	
+R	gain16	Gain 16	34078992	-1	1	0	0	1	
+R	gain_scale16	Gain Scale 16	1076363280	-32	32	0	0	1	
+R	gain17	Gain 17	34078992	-1	1	0	0	1	
+R	gain_scale17	Gain Scale 17	1076363280	-32	32	0	0	1	
+R	gain18	Gain 18	34078992	-1	1	0	0	1	
+R	gain_scale18	Gain Scale 18	1076363280	-32	32	0	0	1	
+R	gain19	Gain 19	34078992	-1	1	0	0	1	
+R	gain_scale19	Gain Scale 19	1076363280	-32	32	0	0	1	
+R	gain110	Gain 110	34078992	-1	1	0	0	1	
+R	gain_scale110	Gain Scale 110	1076363280	-32	32	0	0	1	
+R	gain111	Gain 111	34078992	-1	1	0	0	1	
+R	gain_scale111	Gain Scale 111	1076363280	-32	32	0	0	1	
+R	gain112	Gain 112	34078992	-1	1	0	0	1	
+R	gain_scale112	Gain Scale 112	1076363280	-32	32	0	0	1	
+R	gain113	Gain 113	34078992	-1	1	0	0	1	
+R	gain_scale113	Gain Scale 113	1076363280	-32	32	0	0	1	
+R	gain114	Gain 114	34078992	-1	1	0	0	1	
+R	gain_scale114	Gain Scale 114	1076363280	-32	32	0	0	1	
+R	gain115	Gain 115	34078992	-1	1	0	0	1	
+R	gain_scale115	Gain Scale 115	1076363280	-32	32	0	0	1	
+R	gain116	Gain 116	34078992	-1	1	0	0	1	
+R	gain_scale116	Gain Scale 116	1076363280	-32	32	0	0	1	
+R	gain117	Gain 117	34078992	-1	1	0	0	1	
+R	gain_scale117	Gain Scale 117	1076363280	-32	32	0	0	1	
+R	gain118	Gain 118	34078992	-1	1	0	0	1	
+R	gain_scale118	Gain Scale 118	1076363280	-32	32	0	0	1	
+R	gain119	Gain 119	34078992	-1	1	0	0	1	
+R	gain_scale119	Gain Scale 119	1076363280	-32	32	0	0	1	
+R	gain120	Gain 120	34078992	-1	1	0	0	1	
+R	gain_scale120	Gain Scale 120	1076363280	-32	32	0	0	1	
+R	gain121	Gain 121	34078992	-1	1	0	0	1	
+R	gain_scale121	Gain Scale 121	1076363280	-32	32	0	0	1	
+R	gain122	Gain 122	34078992	-1	1	0	0	1	
+R	gain_scale122	Gain Scale 122	1076363280	-32	32	0	0	1	
+R	gain123	Gain 123	34078992	-1	1	0	0	1	
+R	gain_scale123	Gain Scale 123	1076363280	-32	32	0	0	1	
+R	gain124	Gain 124	34078992	-1	1	0	0	1	
+R	gain_scale124	Gain Scale 124	1076363280	-32	32	0	0	1	
+R	gain125	Gain 125	34078992	-1	1	0	0	1	
+R	gain_scale125	Gain Scale 125	1076363280	-32	32	0	0	1	
+R	gain126	Gain 126	34078992	-1	1	0	0	1	
+R	gain_scale126	Gain Scale 126	1076363280	-32	32	0	0	1	
+R	gain127	Gain 127	34078992	-1	1	0	0	1	
+R	gain_scale127	Gain Scale 127	1076363280	-32	32	0	0	1	
+R	gain128	Gain 128	34078992	-1	1	0	0	1	
+R	gain_scale128	Gain Scale 128	1076363280	-32	32	0	0	1	
+R	gain129	Gain 129	34078992	-1	1	0	0	1	
+R	gain_scale129	Gain Scale 129	1076363280	-32	32	0	0	1	
+R	gain130	Gain 130	34078992	-1	1	0	0	1	
+R	gain_scale130	Gain Scale 130	1076363280	-32	32	0	0	1	
+R	gain20	Gain 20	36176144	-1	1	0	0	1	
+R	gain_scale20	Gain Scale 20	19398672	-32	32	0	0	1	
+R	gain21	Gain 21	34078992	-1	1	0	0	1	
+R	gain_scale21	Gain Scale 21	1076363280	-32	32	0	0	1	
+R	gain22	Gain 22	34078992	-1	1	0	0	1	
+R	gain_scale22	Gain Scale 22	1076363280	-32	32	0	0	1	
+R	gain23	Gain 23	34078992	-1	1	0	0	1	
+R	gain_scale23	Gain Scale 23	1076363280	-32	32	0	0	1	
+R	gain24	Gain 24	34078992	-1	1	0	0	1	
+R	gain_scale24	Gain Scale 24	1076363280	-32	32	0	0	1	
+R	gain25	Gain 25	34078992	-1	1	0	0	1	
+R	gain_scale25	Gain Scale 25	1076363280	-32	32	0	0	1	
+R	gain26	Gain 26	34078992	-1	1	0	0	1	
+R	gain_scale26	Gain Scale 26	1076363280	-32	32	0	0	1	
+R	gain27	Gain 27	34078992	-1	1	0	0	1	
+R	gain_scale27	Gain Scale 27	1076363280	-32	32	0	0	1	
+R	gain28	Gain 28	34078992	-1	1	0	0	1	
+R	gain_scale28	Gain Scale 28	1076363280	-32	32	0	0	1	
+R	gain29	Gain 29	34078992	-1	1	0	0	1	
+R	gain_scale29	Gain Scale 29	1076363280	-32	32	0	0	1	
+R	gain210	Gain 210	34078992	-1	1	0	0	1	
+R	gain_scale210	Gain Scale 210	1076363280	-32	32	0	0	1	
+R	gain211	Gain 211	34078992	-1	1	0	0	1	
+R	gain_scale211	Gain Scale 211	1076363280	-32	32	0	0	1	
+R	gain212	Gain 212	34078992	-1	1	0	0	1	
+R	gain_scale212	Gain Scale 212	1076363280	-32	32	0	0	1	
+R	gain213	Gain 213	34078992	-1	1	0	0	1	
+R	gain_scale213	Gain Scale 213	1076363280	-32	32	0	0	1	
+R	gain214	Gain 214	34078992	-1	1	0	0	1	
+R	gain_scale214	Gain Scale 214	1076363280	-32	32	0	0	1	
+R	gain215	Gain 215	34078992	-1	1	0	0	1	
+R	gain_scale215	Gain Scale 215	1076363280	-32	32	0	0	1	
+R	gain216	Gain 216	34078992	-1	1	0	0	1	
+R	gain_scale216	Gain Scale 216	1076363280	-32	32	0	0	1	
+R	gain217	Gain 217	34078992	-1	1	0	0	1	
+R	gain_scale217	Gain Scale 217	1076363280	-32	32	0	0	1	
+R	gain218	Gain 218	34078992	-1	1	0	0	1	
+R	gain_scale218	Gain Scale 218	1076363280	-32	32	0	0	1	
+R	gain219	Gain 219	34078992	-1	1	0	0	1	
+R	gain_scale219	Gain Scale 219	1076363280	-32	32	0	0	1	
+R	gain220	Gain 220	34078992	-1	1	0	0	1	
+R	gain_scale220	Gain Scale 220	1076363280	-32	32	0	0	1	
+R	gain221	Gain 221	34078992	-1	1	0	0	1	
+R	gain_scale221	Gain Scale 221	1076363280	-32	32	0	0	1	
+R	gain222	Gain 222	34078992	-1	1	0	0	1	
+R	gain_scale222	Gain Scale 222	1076363280	-32	32	0	0	1	
+R	gain223	Gain 223	34078992	-1	1	0	0	1	
+R	gain_scale223	Gain Scale 223	1076363280	-32	32	0	0	1	
+R	gain224	Gain 224	34078992	-1	1	0	0	1	
+R	gain_scale224	Gain Scale 224	1076363280	-32	32	0	0	1	
+R	gain225	Gain 225	34078992	-1	1	0	0	1	
+R	gain_scale225	Gain Scale 225	1076363280	-32	32	0	0	1	
+R	gain226	Gain 226	34078992	-1	1	0	0	1	
+R	gain_scale226	Gain Scale 226	1076363280	-32	32	0	0	1	
+R	gain227	Gain 227	34078992	-1	1	0	0	1	
+R	gain_scale227	Gain Scale 227	1076363280	-32	32	0	0	1	
+R	gain228	Gain 228	34078992	-1	1	0	0	1	
+R	gain_scale228	Gain Scale 228	1076363280	-32	32	0	0	1	
+R	gain229	Gain 229	34078992	-1	1	0	0	1	
+R	gain_scale229	Gain Scale 229	1076363280	-32	32	0	0	1	
+R	gain230	Gain 230	34078992	-1	1	0	0	1	
+R	gain_scale230	Gain Scale 230	1076363280	-32	32	0	0	1	
+R	l_active	L Active	2623488	0	1	1	0	1	
+R	r_active	R Active	2623488	0	1	1	0	1	
+R	linked	Link Mode	1027	0	2	0	0	1	Individual Stereo|Linked L ⎈ L/R|Linked R ⎈ L/R
+P	saturator	Saturator	saturator
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mix	Mix	320	0	1	1	0	1	
+R	drive	Saturation	33554704	0.100000001	10	5	0	1	
+R	blend	Blend	33554960	-10	10	10	0	1	
+R	lp_pre_freq	Lowpass	50331936	10	20000	20000	0	1	
+R	hp_pre_freq	Highpass	50331936	10	20000	10	0	1	
+R	lp_post_freq	Lowpass	50331936	10	20000	20000	0	1	
+R	hp_post_freq	Highpass	50331936	10	20000	10	0	1	
+R	p_freq	Tone	50331936	80	8000	2000	0	1	
+R	p_level	Amount	16777520	0.0625	16	1	0	1	
+R	p_q	Gradient	33554720	0.100000001	10	1	1	1	
+R	pre	Activate Pre	770	0	1	0	0	1	
+R	post	Activate Post	770	0	1	0	0	1	
+P	crusher	Crusher	crusher
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	bits	Bit Reduction	33554720	1	16	4	0	1	
+R	morph	Morph	33554752	0	1	0.5	0	1	
+R	mode	Mode	1027	0	1	0	0	1	Linear|Logarithmic
+R	dc	DC	16843056	0.25	4	1	0	1	
+R	anti_aliasing	Anti-Aliasing	33554752	0	1	0.5	0	1	
+R	samples	Sample Reduction	33554720	1	250	1	0	1	
+R	lfo	LFO Active	770	0	1	0	0	1	
+R	lforange	LFO Depth	33554720	1	250	20	0	1	
+R	lforate	LFO Rate	50331936	0.00999999978	200	0.300000012	0	1	
+P	psyclipper	Psychoacoustic Clipper	psyclipper
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	clip_level	Clip Level	234881328	0.0625	1	1	0	1	
+R	diff_only	Hear Difference	770	0	1	0	0	1	
+R	adaptive_distortion	Adaptive Distortion	34603280	0	1	0.5	0	1	
+R	iterations	Iterations	33554705	0	20	10	0	1	
+R	auto_level	Auto-level	770	0	1	1	0	1	
+R	protection125	Protection 125Hz	16777745	-10	20	14	0	1	
+R	protection250	Protection 250Hz	16777745	-10	20	16	0	1	
+R	protection500	Protection 500Hz	16777745	-10	20	18	0	1	
+R	protection1000	Protection 1000Hz	16777745	-10	20	20	0	1	
+R	protection2000	Protection 2000Hz	16777745	-10	20	20	0	1	
+R	protection4000	Protection 4000Hz	16777745	-10	20	20	0	1	
+R	protection8000	Protection 8000Hz	16777745	-10	20	15	0	1	
+R	protection16000	Protection 16000Hz	16777745	-10	20	5	0	1	
+R	margin_shift	Protection Margin Reduction	20498224	0.125	1	1	0	1	
+P	exciter	Exciter	exciter
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	level_out	Output	16843056	0.015625	64	1	0	1	
+R	amount	Amount	16843056	0	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB	2623488	0	1	0	0	1	
+R	clip_out	0dB	2623488	0	1	0	0	1	
+R	drive	Harmonics	33554704	0.100000001	10	8.5	0	1	
+R	blend	Blend harmonics	33554960	-10	10	0	0	1	
+R	meter_drive	Harmonics level	19416880	0	1	0	0	1	
+R	freq	Scope	50331936	2000	12000	7500	0	1	
+R	listen	Listen	770	0	1	0	0	1	
+R	ceil_active	Ceiling active	770	0	1	0	0	1	
+R	ceil	Ceiling	50331936	10000	20000	16000	0	1	
+P	bassenhancer	Bass Enhancer	bassenhancer
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	16843056	0.015625	64	1	0	1	
+R	level_out	Output	16843056	0.015625	64	1	0	1	
+R	amount	Amount	16843056	0	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_out	Output	19416880	0	1	0	0	1	
+R	clip_in	0dB	2623488	0	1	0	0	1	
+R	clip_out	0dB	2623488	0	1	0	0	1	
+R	drive	Harmonics	33554704	0.100000001	10	8.5	0	1	
+R	blend	Blend Harmonics	33554960	-10	10	0	0	1	
+R	meter_drive	Harmonics Level	19416880	0	1	0	0	1	
+R	freq	Scope	50331936	10	250	100	0	1	
+R	listen	Listen	770	0	1	0	0	1	
+R	floor_active	Floor active	770	0	1	0	0	1	
+R	floor	Floor	50331936	10	120	20	0	1	
+P	stereo	Stereo Tools	stereo
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	balance_in	Balance In	33554704	-1	1	0	0	1	
+R	balance_out	Balance Out	33554704	-1	1	0	0	1	
+R	softclip	Softclip	770	0	1	0	0	1	
+R	mutel	Mute L	770	0	1	0	0	1	
+R	muter	Mute R	770	0	1	0	0	1	
+R	phasel	Phase L	770	0	1	0	0	1	
+R	phaser	Phase R	770	0	1	0	0	1	
+R	mode	Mode	1027	0	6	0	0	1	LR > LR (Stereo Default)|LR > MS (Stereo to Mid-Side)|MS > LR (Mid-Side to Stereo)|LR > LL (Mono Left Channel)|LR > RR (Mono Right Channel)|LR > L+R (Mono Sum L+R)|LR > RL (Stereo Flip Channels)
+R	slev	S Level	16777520	0.015625	64	1	0	1	
+R	sbal	S Bal	1644167440	-1	1	0	0	1	
+R	mlev	M Level	16777520	0.015625	64	1	0	1	
+R	mpan	M Pan	1644167440	-1	1	0	0	1	
+R	stereo_base	Stereo Base	1644232976	-1	1	0	0	1	
+R	delay	Delay	83886352	-20	20	0	0	1	
+R	meter_phase	Phase Correlation	36194064	0	1	0	0	1	
+R	sc_level	S/C Level	33620256	1	100	1	0	1	
+R	stereo_phase	Stereo Phase	150995216	0	360	0	91	1	
+P	haasenhancer	Haas Stereo Enhancer	haasenhancer
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	s_gain	Side Gain	33620272	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	meter_sideL	Side L	19416880	0	1	0	0	1	
+R	meter_sideR	Side R	19416880	0	1	0	0	1	
+R	m_source	Middle source	1027	0	4	2	1	1	Left|Right|Mid (L+R)|Side (L-R)|Mute
+R	m_phase	Middle phase	770	0	1	0	1	1	
+R	s_delay1	Left Delay	83886352	0	10	2.04999995	0.00999999978	1	
+R	s_balance1	Left Balance	320	-1	1	-1	0.00999999978	1	
+R	s_gain1	Left Gain	16843056	0.015625	64	1	0	1	
+R	s_phase1	Left Phase	770	0	1	0	1	1	
+R	s_delay2	Right Delay	83886352	0	10	2.11999989	0.00999999978	1	
+R	s_balance2	Right Balance	320	-1	1	1	0.00999999978	1	
+R	s_gain2	Right Gain	16843056	0.015625	64	1	0	1	
+R	s_phase2	Right Phase	770	0	1	1	1	1	
+P	multibandenhancer	Multiband Enhancer	multibandenhancer
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	freq0	Split 1/2	51380512	10	20000	100	0	1	
+R	freq1	Split 2/3	51380512	10	20000	750	0	1	
+R	freq2	Split 3/4	51380512	10	20000	5000	0	1	
+R	mode	Filter Mode	1027	0	1	1	0	1	LR4|LR8
+R	base0	Base 1	1644167440	-1	1	0	0	1	
+R	base1	Base 2	1644167440	-1	1	0	0	1	
+R	base2	Base 3	1644167440	-1	1	0	0	1	
+R	base3	Base 4	1644167440	-1	1	0	0	1	
+R	drive0	Harmonics 1	33554704	0	10	0	0	1	
+R	drive1	Harmonics 2	33554704	0	10	0	0	1	
+R	drive2	Harmonics 3	33554704	0	10	0	0	1	
+R	drive3	Harmonics 4	33554704	0	10	0	0	1	
+R	blend0	Blend Harmonics 1	33554960	-10	10	0	0	1	
+R	blend1	Blend Harmonics 2	33554960	-10	10	0	0	1	
+R	blend2	Blend Harmonics 3	33554960	-10	10	0	0	1	
+R	blend3	Blend Harmonics 4	33554960	-10	10	0	0	1	
+R	solo0	Solo 1	770	0	1	0	0	1	
+R	solo1	Solo 2	770	0	1	0	0	1	
+R	solo2	Solo 3	770	0	1	0	0	1	
+R	solo3	Solo 4	770	0	1	0	0	1	
+P	multispread	Multi Spread	multispread
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input Gain	16843056	0.015625	64	1	0	1	
+R	level_out	Output Gain	16843056	0.015625	64	1	0	1	
+R	meter_inL	Meter-InL	19416880	0	1	0	0	1	
+R	meter_inR	Meter-InR	19416880	0	1	0	0	1	
+R	meter_outL	Meter-OutL	19416880	0	1	0	0	1	
+R	meter_outR	Meter-OutR	19416880	0	1	0	0	1	
+R	clip_inL	0dB-InL	2623488	0	1	0	0	1	
+R	clip_inR	0dB-InR	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	mono	Mono	770	0	1	0	0	1	
+R	filters	Filters	33554705	1	16	2	0	1	
+R	amount0	Intensity Sub	16777520	0.015625	64	1	0	1	
+R	amount1	Intensity Low	16777520	0.015625	64	1	0	1	
+R	amount2	Intensity Mid	16777520	0.015625	64	1	0	1	
+R	amount3	Intensity High	16777520	0.015625	64	1	0	1	
+R	intensity	Intensity	33554752	0	1	1	0	1	
+P	mono	Mono Input	mono
+R	bypass	Bypass	770	0	1	0	0	1	
+R	level_in	Input	33620272	0.015625	64	1	0	1	
+R	level_out	Output	33620272	0.015625	64	1	0	1	
+R	meter_in	Input	19416880	0	1	0	0	1	
+R	meter_outL	Output L	19416880	0	1	0	0	1	
+R	meter_outR	Output R	19416880	0	1	0	0	1	
+R	clip_in	0dB-In	2623488	0	1	0	0	1	
+R	clip_outL	0dB-OutL	2623488	0	1	0	0	1	
+R	clip_outR	0dB-OutR	2623488	0	1	0	0	1	
+R	balance_out	Balance	34603280	-1	1	0	0	1	
+R	softclip	Softclip	770	0	1	0	0	1	
+R	mutel	Mute L	770	0	1	0	0	1	
+R	muter	Mute R	770	0	1	0	0	1	
+R	phasel	Phase L	770	0	1	0	0	1	
+R	phaser	Phase R	770	0	1	0	0	1	
+R	delay	Delay	83886352	-20	20	0	0	1	
+R	stereo_base	Stereo Base	33620240	-1	1	0	0	1	
+R	stereo_phase	Stereo Phase	150995216	0	360	0	91	1	
+R	sc_level	S/C Level	33620256	1	100	1	0	1	
+P	xover2	X-Over 2 Band	xover2band
+R	level	Gain	33620272	0.015625	64	1	0	1	
+R	meter_L	Input L	19416880	0	1	0	0	1	
+R	meter_R	Input R	19416880	0	1	0	0	1	
+R	mode	Filter Mode	1027	0	2	1	0	1	LR2|LR4|LR8
+R	freq0	Transition 1	50331936	10	20000	1000	0	1	
+R	level1	Gain 1	16777520	0.015625	64	1	0	1	
+R	active1	Active 1	770	0	1	1	0	1	
+R	phase1	Phase 1	770	0	1	0	0	1	
+R	delay1	Delay 1	33554704	0	20	0	0	1	
+R	meter_L1	Level L 1	19416880	0	1	0	0	1	
+R	meter_R1	Level R 1	19416880	0	1	0	0	1	
+R	level2	Gain 2	16777520	0.015625	64	1	0	1	
+R	active2	Active 2	770	0	1	1	0	1	
+R	phase2	Phase 2	770	0	1	0	0	1	
+R	delay2	Delay 2	33554704	0	20	0	0	1	
+R	meter_L2	Level L 2	19416880	0	1	0	0	1	
+R	meter_R2	Level R 2	19416880	0	1	0	0	1	
+P	xover3	X-Over 3 Band	xover3band
+R	level	Gain	33620272	0.015625	64	1	0	1	
+R	meter_L	Input L	19416880	0	1	0	0	1	
+R	meter_R	Input R	19416880	0	1	0	0	1	
+R	mode	Filter Mode	1027	0	2	1	0	1	LR2|LR4|LR8
+R	freq0	Transition 1	50331936	10	20000	150	0	1	
+R	freq1	Transition 2	50331936	10	20000	3000	0	1	
+R	level1	Gain 1	16777520	0.015625	64	1	0	1	
+R	active1	Active 1	770	0	1	1	0	1	
+R	phase1	Phase 1	770	0	1	0	0	1	
+R	delay1	Delay 1	33554704	0	20	0	0	1	
+R	meter_L1	Level L 1	19416880	0	1	0	0	1	
+R	meter_R1	Level R 1	19416880	0	1	0	0	1	
+R	level2	Gain 2	16777520	0.015625	64	1	0	1	
+R	active2	Active 2	770	0	1	1	0	1	
+R	phase2	Phase 2	770	0	1	0	0	1	
+R	delay2	Delay 2	33554704	0	20	0	0	1	
+R	meter_L2	Level L 2	19416880	0	1	0	0	1	
+R	meter_R2	Level R 2	19416880	0	1	0	0	1	
+R	level3	Gain 3	16777520	0.015625	64	1	0	1	
+R	active3	Active 3	770	0	1	1	0	1	
+R	phase3	Phase 3	770	0	1	0	0	1	
+R	delay3	Delay 3	33554704	0	20	0	0	1	
+R	meter_L3	Level L 3	19416880	0	1	0	0	1	
+R	meter_R3	Level R 3	19416880	0	1	0	0	1	
+P	xover4	X-Over 4 Band	xover4band
+R	level	Gain	33620272	0.015625	64	1	0	1	
+R	meter_L	Input L	19416880	0	1	0	0	1	
+R	meter_R	Input R	19416880	0	1	0	0	1	
+R	mode	Filter Mode	1027	0	2	1	0	1	LR2|LR4|LR8
+R	freq0	Transition 1	50331936	10	20000	50	0	1	
+R	freq1	Transition 2	50331936	10	20000	500	0	1	
+R	freq2	Transition 3	50331936	10	20000	5000	0	1	
+R	level1	Gain 1	16777520	0.015625	64	1	0	1	
+R	active1	Active 1	770	0	1	1	0	1	
+R	phase1	Phase 1	770	0	1	0	0	1	
+R	delay1	Delay 1	33554704	0	20	0	0	1	
+R	meter_L1	Level L 1	19416880	0	1	0	0	1	
+R	meter_R1	Level R 1	19416880	0	1	0	0	1	
+R	level2	Gain 2	16777520	0.015625	64	1	0	1	
+R	active2	Active 2	770	0	1	1	0	1	
+R	phase2	Phase 2	770	0	1	0	0	1	
+R	delay2	Delay 2	33554704	0	20	0	0	1	
+R	meter_L2	Level L 2	19416880	0	1	0	0	1	
+R	meter_R2	Level R 2	19416880	0	1	0	0	1	
+R	level3	Gain 3	16777520	0.015625	64	1	0	1	
+R	active3	Active 3	770	0	1	1	0	1	
+R	phase3	Phase 3	770	0	1	0	0	1	
+R	delay3	Delay 3	33554704	0	20	0	0	1	
+R	meter_L3	Level L 3	19416880	0	1	0	0	1	
+R	meter_R3	Level R 3	19416880	0	1	0	0	1	
+R	level4	Gain 4	16777520	0.015625	64	1	0	1	
+R	active4	Active 4	770	0	1	1	0	1	
+R	phase4	Phase 4	770	0	1	0	0	1	
+R	delay4	Delay 4	33554704	0	20	0	0	1	
+R	meter_L4	Level L 4	19416880	0	1	0	0	1	
+R	meter_R4	Level R 4	19416880	0	1	0	0	1	
+P	analyzer	Analyzer	analyzer
+R	meter_L	Level L	19416880	0	1	0	0	1	
+R	meter_R	Level R	19416880	0	1	0	0	1	
+R	clip_L	Clip L	2623488	0	1	0	0	1	
+R	clip_R	Clip R	2623488	0	1	0	0	1	
+R	analyzer_level	Analyzer Level	33620288	0.5	2	1.25	0	1	
+R	analyzer_mode	Analyzer Mode	1027	0	10	0	0	1	Analyzer Average|Analyzer Left|Analyzer Right|Analyzer Stereo|Stereo Image|Stereo Difference|Spectralizer Average|Spectralizer Left|Spectralizer Right|Spectralizer Colored Stereo|Spectralizer Parallel Stereo
+R	analyzer_scale	Analyzer Scale	1027	0	1	0	2	1	Logarithmic|Linear
+R	analyzer_post	Analyzer Post FFT	1027	0	3	0	0	1	Normalized|Average|Additive|Denoised Peaks
+R	analyzer_view	Analyzer View	1027	0	1	1	2	1	Bars|Lines
+R	analyzer_smoothing	Analyzer Smoothing	1027	0	2	1	0	1	Off|Falling|Transition
+R	analyzer_windowing	Analyzer Windowing	1027	0	11	2	2	1	Rectangular|Hamming|von Hann|Blackman|Blackman-Harris|Blackman-Nuttall|Sine|Lanczos|Gauß|Bartlett|Triangular|Bartlett-Hann
+R	analyzer_accuracy	Analyzer Accuracy	34603281	2	8	7	0	1	
+R	analyzer_speed	Analyzer Speed	34603281	1	15	15	0	1	
+R	analyzer_display	Analyzer Display	770	0	1	1	0	1	
+R	analyzer_hold	Analyzer Hold	770	0	1	0	0	1	
+R	analyzer_freeze	Analyzer Freeze	770	0	1	0	2	1	
+R	gonio_mode	Gonio Mode	1027	0	4	1	0	1	Small Dots|Medium Dots|Big Dots|Fields|Lines (High CPU)
+R	gonio_use_fade	Gonio Fade Active	770	0	1	1	0	1	
+R	gonio_fade	Gonio Fade	34603280	0	1	0.5	0	1	
+R	gonio_accuracy	Gonio Accuracy	34603281	1	5	4	0	1	
+R	gonio_display	Gonio Display	770	0	1	1	0	1	

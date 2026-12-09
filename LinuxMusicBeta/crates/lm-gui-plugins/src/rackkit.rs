@@ -1302,7 +1302,9 @@ pub(crate) fn paint_controls(out: &mut Canvas, spec: &PanelSpec, params: ParamOf
             }
             Kind::Combo(cb) => {
                 let mut c = Canvas::new(w, h, scale);
-                if cb.gx {
+                if let Some(skin) = cb.skin {
+                    (skin.draw)(&mut c, cb.w, skin.h, skin.tag);
+                } else if cb.gx {
                     crate::gxwidgets::draw_selector(&mut c, cb.w);
                 } else {
                     crate::widgets::draw_combo(&mut c, cb.w, None, false);
@@ -1364,6 +1366,12 @@ pub fn check(face: &PanelSpec, plugin: &str, params: &[(&'static str, f64, f64, 
     let movers: Vec<&Control> = face.controls.iter().filter(|c| !c.is_decoration()).collect();
     for (i, a) in movers.iter().enumerate() {
         for b in &movers[i + 1..] {
+            // controls shown one at a time (the pages of a notebook: the same field with other keys, or other views)
+            let by_field = matches!((a.only, b.only), (Some((fa, ka)), Some((fb, kb))) if fa == fb && ka != kb);
+            let by_view = matches!((a.view, b.view), (Some(va), Some(vb)) if va != vb);
+            if by_field || by_view {
+                continue;
+            }
             let ((aw, ah), (bw, bh)) = (a.size(), b.size());
             let (dx, dy) = ((a.x + aw / 2.0 - b.x - bw / 2.0).abs(), (a.y + ah / 2.0 - b.y - bh / 2.0).abs());
             if dx < (aw + bw) / 2.0 * 0.72 && dy < (ah + bh) / 2.0 * 0.72 {

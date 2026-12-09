@@ -89,5 +89,5 @@ pub static FACES: &[(&str, SpecFn)] = &[
 ];
 
 pub fn face(plugin: &str) -> Option<&'static PanelSpec> {
-    FACES.iter().find(|(id, _)| *id == plugin).map(|(_, f)| f())
+    FACES.iter().find(|(id, _)| *id == plugin).map(|(_, f)| f()).or_else(|| super::calf::calf_face(plugin))
 }
