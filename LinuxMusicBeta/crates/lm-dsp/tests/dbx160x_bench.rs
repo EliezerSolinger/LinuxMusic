@@ -11,7 +11,7 @@ fn cost() {
     let rate = 48000.0;
     let n = 48000;
     for economy in [false, true] {
-        let mut u = Dbx160x::new(rate, 1);
+        let mut u = Dbx160x::new(rate, None, 1);
         u.set(&Dbx160xSettings { economy, ..Default::default() });
         let us = (0..3)
             .map(|_| {

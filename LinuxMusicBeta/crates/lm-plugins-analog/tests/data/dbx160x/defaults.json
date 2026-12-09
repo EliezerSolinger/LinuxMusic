@@ -1,0 +1,19 @@
+{
+  "plugin:dbx160x": {
+    "defaults": {
+      "params": {
+        "bypass": 0.0,
+        "display": 1.0,
+        "economy": 0.0,
+        "output": 0.0,
+        "overEasy": 1.0,
+        "ratio": 2.0,
+        "slave": 1.0,
+        "threshold": -10.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

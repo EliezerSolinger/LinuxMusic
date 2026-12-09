@@ -112,7 +112,10 @@ próximo.
   - [x] Contra o manual (`lm-dsp/tests/dbx160x.rs`): limiar de -40 a +20 dBu; razões 1:1, 2:1, 4:1, infinito e -1:1
         com 0,25 dB; OverEasy contra o joelho duro; OUTPUT GAIN até +20 dB; +25 dBu de saída; o par ligado. Custo
         4,4 % de um núcleo (o econômico, a curva estática tirada do próprio circuito, 0,2 %)
-  - [ ] Plugin `dbx160x`, painel fiel, traduções
+  - [x] Plugin `dbx160x` (o mostrador de RATIO nas suas marcas, 1:1 a 10:1, ∞:1 e -1:1; um canal estéreo são duas
+        unidades ligadas pelo SLAVE; cada instância é uma unidade com as suas tolerâncias, ou a de referência), painel 1U
+        fiel à foto (Commons, CC0): os botões pretos, os knobs de tampa vermelha, azul e verde, os LEDs de limiar, as
+        fileiras LEVEL e GAIN REDUCTION; atrás, o modo econômico e a unidade de referência
   - Deduzido: a entrada de 10 k do U105A vem da saída do U104B (a linha some no feixe do desenho; assim as duas curvas
     têm a mesma assíntota, 0,148 V/dB, como têm de ter); a placa de saída (RATIO, OUTPUT GAIN, o driver do VCA, esquema
     340275) não está publicada: a sua lei é a do manual; o ligamento estéreo como a soma das duas entradas nos

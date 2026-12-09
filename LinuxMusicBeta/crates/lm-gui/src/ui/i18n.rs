@@ -82,6 +82,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("delay", "Delay"),
     ("dispersion", "Dispersion"),
     ("dualfilter", "Dual Filter"),
+    ("dbx160x", "dbx 160X"),
     ("dynamicsprocessor", "Dynamics Processor"),
     ("eq", "Equalizer"),
     ("fairchild670", "Fairchild 670"),

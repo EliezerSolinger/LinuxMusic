@@ -11,7 +11,7 @@
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak (-18 dBFS is +4 dBu).
 
-use crate::circuit::{Circuit, ResistorId};
+use crate::circuit::{Circuit, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
 
 pub const CONTROL_NETLIST: &str = include_str!("../../spice/dbx160x-control.cir");
@@ -29,6 +29,10 @@ const THRESHOLD_POT: f64 = 20e3;
 const POT_END: f64 = 1.0;
 /// The compression voltage's slope far above the threshold (V per dB of the detector), both knees' (`tests/dbx160x.rs`)
 pub const COMPRESSION_SLOPE: f64 = 0.148;
+/// The level meter's detector (U203, a second 2252: C130 10 uF, R196 1.65 M)
+pub const METER_TIME: f64 = 10e-6 * 0.0259 / ((12.0 - 0.6) / 1.65e6);
+/// The threshold LEDs' OverEasy region: this many dB either side of the threshold
+const KNEE_HALF_WIDTH: f64 = 5.0;
 /// The output stage: its swing (V peak, the manual's +25 dBu into 600 ohms)
 const OUTPUT_SWING: f64 = 20.0;
 /// The VCA's distortion (the 2150's: 0.008 % at 0 dB, rising with the gain away from it)
@@ -41,7 +45,7 @@ pub struct Dbx160xSettings {
     pub threshold_dbu: f64,
     /// COMPRESSION RATIO's travel, 0 (1:1) to 1 (infinity:1) to 2 (-1:1, "infinity+")
     pub ratio: f64,
-    /// OUTPUT GAIN (dB), 0 to 20
+    /// OUTPUT GAIN (dB), -20 to +20 (the 160X's dial)
     pub output_db: f64,
     /// OverEasy in (the soft knee) or out
     pub over_easy: bool,
@@ -94,6 +98,11 @@ impl Rms {
     #[inline]
     fn step(&mut self, v: f64) -> f64 {
         self.mean_square += self.coefficient * (v * v - self.mean_square);
+        self.step_peek()
+    }
+
+    /// The output without a new sample
+    fn step_peek(&self) -> f64 {
         10.0 * crate::math::log10((self.mean_square / self.reference).max(1e-14)) * MV_PER_DB
     }
 }
@@ -147,6 +156,9 @@ struct Channel {
     out: [f64; 3],
     /// The gain reduction (dB) of the last sample
     reduction: f64,
+    /// The level meter's detectors (input, output) and the detector's level against the threshold (dB)
+    meters: [Rms; 2],
+    over: f64,
 }
 
 /// A 160X, or a strapped pair
@@ -158,20 +170,38 @@ pub struct Dbx160x {
 }
 
 impl Dbx160x {
-    /// @p channels units (1 or 2). Allocates and solves operating points: never on the audio thread
-    pub fn new(sample_rate: f64, channels: usize) -> Self {
-        let make = || {
-            let mut control = Circuit::from_text(CONTROL_NETLIST, sample_rate).expect("dbx160x-control.cir solves");
+    /// @p channels units (1 or 2) whose seed is @p unit (each part of their control circuits off its value as a built
+    /// unit's; `None`: the reference unit). Allocates and solves operating points: never on the audio thread
+    pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
+        let netlist = |i: u64| {
+            let n = Netlist::parse(CONTROL_NETLIST).expect("dbx160x-control.cir parses");
+            match unit {
+                Some(seed) => n.toleranced(seed ^ i.wrapping_mul(0x0160_0160_2252)),
+                None => n,
+            }
+        };
+        let make = |i: u64| {
+            let mut control = Circuit::new(&netlist(i), sample_rate).expect("dbx160x-control.cir solves");
             let threshold = (control.resistor("RV146a").expect("RV146a"), control.resistor("RV146b").expect("RV146b"));
             control.settle(&[0.0]).expect("the 160X control's operating point");
             (control, threshold)
         };
-        let (mut first, ids) = make();
+        let (mut first, ids) = make(0);
         let curve = Curve::new(&mut first, ids);
-        let channels = (0..channels.clamp(1, 2))
-            .map(|_| {
-                let (control, threshold) = make();
-                Channel { rms: Rms::new(sample_rate), control, threshold, out: [0.0; 3], reduction: 0.0 }
+        let channels = (0..channels.clamp(1, 2) as u64)
+            .map(|i| {
+                let (control, threshold) = make(i);
+                let mut meter = Rms::new(sample_rate);
+                meter.coefficient = 1.0 - crate::math::exp(-1.0 / (METER_TIME * sample_rate));
+                Channel {
+                    rms: Rms::new(sample_rate),
+                    control,
+                    threshold,
+                    out: [0.0; 3],
+                    reduction: 0.0,
+                    meters: [meter; 2],
+                    over: -100.0,
+                }
             })
             .collect();
         let mut u =
@@ -203,12 +233,32 @@ impl Dbx160x {
             c.rms.mean_square = 0.0;
             c.control.reset();
             c.reduction = 0.0;
+            c.meters.iter_mut().for_each(|m| m.mean_square = 0.0);
         }
     }
 
     /// The gain reduction channel @p c's meter reads (dB, positive)
     pub fn reduction(&self, c: usize) -> f64 {
         self.channels[c.min(self.channels.len() - 1)].reduction.max(0.0)
+    }
+
+    /// Channel @p c's levels (dBu, rms, the meter's detector): input and output
+    pub fn levels(&self, c: usize) -> [f64; 2] {
+        let ch = &self.channels[c.min(self.channels.len() - 1)];
+        ch.meters.map(|m| DETECTOR_ZERO_DBU + m.step_peek() / MV_PER_DB)
+    }
+
+    /// Channel @p c's threshold LEDs: -1 BELOW, 0 in the OverEasy region (OverEasy in), 1 ABOVE
+    pub fn region(&self, c: usize) -> i32 {
+        let over = self.channels[c.min(self.channels.len() - 1)].over;
+        let half = if self.settings.over_easy { KNEE_HALF_WIDTH } else { 0.0 };
+        if over > half {
+            1
+        } else if over < -half {
+            -1
+        } else {
+            0
+        }
     }
 
     /// One sample of each channel, in place
@@ -224,6 +274,7 @@ impl Dbx160x {
             let channel = &mut self.channels[c];
             let detector = if strapped { 0.5 * (volts[0] + volts[1]) } else { volts[c] };
             let level = channel.rms.step(detector);
+            channel.over = (level - threshold_shift) / MV_PER_DB;
             let compression = if s.economy {
                 self.curve.at(level - threshold_shift, s.over_easy)
             } else {
@@ -244,6 +295,8 @@ impl Dbx160x {
             let r2 = r * r;
             let r8 = r2 * r2 * r2 * r2;
             let y = y / crate::math::exp(crate::math::log(1.0 + r8) / 8.0);
+            channel.meters[0].step(v);
+            channel.meters[1].step(y);
             *x = (y / f64::from(VOLTS_PER_UNIT)) as f32;
         }
     }

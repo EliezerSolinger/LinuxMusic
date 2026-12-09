@@ -812,6 +812,11 @@ fn fairchild670(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn dbx160x(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::dbx160x::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

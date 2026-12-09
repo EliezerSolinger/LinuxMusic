@@ -25,6 +25,10 @@ pub enum AnalogKnob {
     FairchildPointer,
     /// Its AGC switch: the same, two positions (LEFT-RIGHT at the left, LAT-VERT at the right)
     FairchildMode,
+    /// The dbx 160X's knobs: a black knurled skirt under a coloured cap (THRESHOLD red, RATIO blue, OUTPUT green)
+    DbxRed,
+    DbxBlue,
+    DbxGreen,
 }
 
 impl AnalogKnob {
@@ -38,6 +42,7 @@ impl AnalogKnob {
             AnalogKnob::Urei1176Small => (28.0, 28.0),
             AnalogKnob::FairchildLarge => (70.0, 70.0),
             AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
+            AnalogKnob::DbxRed | AnalogKnob::DbxBlue | AnalogKnob::DbxGreen => (30.0, 30.0),
         }
     }
 }
@@ -257,6 +262,35 @@ fn pointer(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: b
     c.line(polar(center, angle, size * 0.5), polar(tip, angle + 180.0, 2.0), 1.6, Cap::Round, &Paint::Solid(color));
 }
 
+/// A small black knurled knob with a coloured cap and a white line on the cap
+fn capped(c: &mut Canvas, center: (f32, f32), radius: f32, cap: Rgba, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius, 0.8);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    c.fill_circle(cx, cy, radius, &Paint::Solid(shade(14)));
+    for k in 0..40 {
+        let a = angle + k as f32 * 9.0;
+        let (p, q) = (polar(center, a, radius - 2.0), polar(center, a, radius - 0.3));
+        c.line(p, q, 0.7, Cap::Flat, &Paint::Solid(Rgba::alpha(90, 90, 92, 160)));
+    }
+    let r = radius * 0.68;
+    let lighter = Rgba { r: (cap.r * 1.45).min(1.0), g: (cap.g * 1.45).min(1.0), b: (cap.b * 1.45).min(1.0), a: 1.0 };
+    let darker = Rgba { r: cap.r * 0.55, g: cap.g * 0.55, b: cap.b * 0.55, a: 1.0 };
+    c.fill_circle(
+        cx,
+        cy,
+        r,
+        &Paint::Radial {
+            cx: cx - r * 0.4,
+            cy: cy - r * 0.5,
+            radius: r * 1.7,
+            stops: vec![(0.0, lighter), (0.45, cap), (1.0, darker)],
+        },
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf4f2ec) };
+    c.line(polar(center, angle, r * 0.15), polar(center, angle, r * 0.92), 1.4, Cap::Round, &Paint::Solid(color));
+}
+
 /// A square pushbutton of a button strip (the 1176's RATIO and METER): `pushed` sits lower and darker
 pub fn draw_pushbutton(c: &mut Canvas, center: (f32, f32), size: f32, pushed: bool) {
     let (cx, cy) = center;
@@ -308,6 +342,9 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         }
         AnalogKnob::Urei1176Large => aluminium(c, center, 24.0, 13.5, angle as f32, enabled),
         AnalogKnob::FairchildLarge => knurled(c, center, 32.0, angle as f32, enabled),
+        AnalogKnob::DbxRed => capped(c, center, 13.0, Rgba::rgb(196, 38, 30), angle as f32, enabled),
+        AnalogKnob::DbxBlue => capped(c, center, 13.0, Rgba::rgb(30, 92, 186), angle as f32, enabled),
+        AnalogKnob::DbxGreen => capped(c, center, 13.0, Rgba::rgb(30, 128, 84), angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright

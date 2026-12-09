@@ -183,7 +183,7 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
         }
     } else {
         match id {
-            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" | "urei1176" | "fairchild670" | "deesser" | "maletomp" => ("dynamics", "Dynamics"),
+            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "la2a" | "urei1176" | "fairchild670" | "dbx160x" | "deesser" | "maletomp" => ("dynamics", "Dynamics"),
             "eq" | "crossovereq" | "dualfilter" | "bassbooster" => ("filter", "Filters and EQ"),
             "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" => ("distortion", "Distortion"),
             "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" => {

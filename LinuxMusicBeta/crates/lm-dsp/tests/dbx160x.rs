@@ -34,7 +34,7 @@ fn tone(u: &mut Dbx160x, level: f64, seconds: f64) -> f64 {
 }
 
 fn unit(s: Dbx160xSettings) -> Dbx160x {
-    let mut u = Dbx160x::new(RATE, 1);
+    let mut u = Dbx160x::new(RATE, None, 1);
     u.set(&s);
     u
 }
@@ -129,7 +129,7 @@ fn time_constant() {
 #[test]
 fn strapped() {
     for link in [true, false] {
-        let mut u = Dbx160x::new(RATE, 2);
+        let mut u = Dbx160x::new(RATE, None, 2);
         u.set(&Dbx160xSettings { ratio: 1.0, link, ..Default::default() });
         let a = amplitude(10.0);
         for i in 0..(0.5 * RATE) as usize {
