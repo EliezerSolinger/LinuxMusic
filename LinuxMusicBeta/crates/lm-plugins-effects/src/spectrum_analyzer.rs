@@ -24,9 +24,28 @@
 //! decay, the reference freeze) the worker does at each FFT, and the bins are reduced to the window's columns (the
 //! highest bin of each column, as the legacy's path points) so that the frame has a fixed size.
 //!
+//! A measuring instrument: it colors nothing. The audio goes through `process` untouched, bit for bit (a test
+//! compares every sample, on one and two channels, in blocks of 1 to 4096 frames); what the unit makes is the frame.
+//!
+//! What the frame shows, audited against the signal (each point has a test, in this file or in `tests/`):
+//! - a sine of amplitude `a` at a frequency is shown at that frequency, at the level of `a` in dBFS: the series carry
+//!   the squared normalized amplitude (the panels draw `10 * log10` of the value, as the legacy does of its power
+//!   spectrum), so that a full scale sine is 0 dB and 0.1 of it is -20 dB. The old frame carried the amplitude itself
+//!   and so drew every level at half its dB, a -20 dBFS tone at -10;
+//! - every window gives the sine its amplitude (the windows are normalized by their mean), the zero padding only
+//!   interpolates between the bins; the DC and Nyquist bins, which have no mirror image, are not doubled any more;
+//! - the average and the peak's decay run on time, not on FFTs: the legacy applies them at each paint, 60 times a
+//!   second, so a weight `w` and a decay `d` here are applied `hop * 60 / rate` times per FFT (`1 - (1 - w)^n` and
+//!   `d^n`). With the old per-FFT rule the same knobs gave a 2.7 ms step at block 256 and 170 ms at block 16384, and a
+//!   peak that took a quarter of a second or fifteen seconds to halve;
+//! - a NaN or an infinity in the audio is read as silence, and huge samples are held at 64 (+36 dBFS): one bad sample no longer
+//!   poisons the average and the peak for good;
+//! - a reference frozen survives a reset (it is the user's capture, not sound), and freezing or releasing it, or
+//!   switching the peak hold, takes effect while the analyzer is paused (the legacy does it at each paint).
+//!
 //! The window's live frame, little-endian `f32`: [`HEADER`] numbers (1, the project's rate, the FFT's size, its bins,
 //! the waterfall's lines in use, 1 when the spectrum has anything to show, 1 when the waterfall has, 1 while a
-//! reference is frozen), then four series of [`SPEC_COLS`] normalized amplitudes (1.0 is a full scale sine): the
+//! reference is frozen), then four series of [`SPEC_COLS`] normalized powers (1.0 is a full scale sine): the
 //! left, the right, the left's peak (or reference) and the right's; then [`WF_ROWS`] lines of [`WF_COLS`] pixels, the
 //! newest first, each a whole number `0xRRGGBB` made as the legacy's `makePixel`. Columns span the frequency range
 //! on the linear or logarithmic axis the knobs ask for.
@@ -271,23 +290,33 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let config = Config { rate, freq_range, block_index, window };
     let mut first = true;
     EffectProcessor::build(cx, || {
-        let shared = Arc::new(Shared {
-            params: std::array::from_fn(|i| AtomicU32::new(knobs.get(i).to_bits())),
-            stop: AtomicBool::new(false),
-            clears: AtomicU32::new(0),
-        });
         if !std::mem::take(&mut first) {
+            let shared = shared_of(&knobs);
             return Ok(Analyze { knobs, shared, ring: None, out: None, rate, idle: 0 });
         }
-        let (producer, consumer) = rtrb::RingBuffer::new(RING_FRAMES);
-        let (input, output) = triple_buffer::triple_buffer(&vec![0.0f32; FRAME_FLOATS].into_boxed_slice());
-        let worker_shared = Arc::clone(&shared);
-        std::thread::Builder::new()
-            .name("lm-spectrum-analyzer".to_owned())
-            .spawn(move || Worker::new(config, worker_shared, consumer, input).run())
-            .map_err(|e| Error::new("plugin.worker.spawn").arg("reason", e.to_string()))?;
-        Ok(Analyze { knobs, shared, ring: Some(producer), out: Some(output), rate, idle: usize::MAX / 2 })
+        spawn(config, knobs)
     })
+}
+
+fn shared_of(knobs: &Knobs<N_PARAMS>) -> Arc<Shared> {
+    Arc::new(Shared {
+        params: std::array::from_fn(|i| AtomicU32::new(knobs.get(i).to_bits())),
+        stop: AtomicBool::new(false),
+        clears: AtomicU32::new(0),
+    })
+}
+
+/// The analyzer with its worker running
+fn spawn(config: Config, knobs: Knobs<N_PARAMS>) -> Result<Analyze> {
+    let shared = shared_of(&knobs);
+    let (producer, consumer) = rtrb::RingBuffer::new(RING_FRAMES);
+    let (input, output) = triple_buffer::triple_buffer(&vec![0.0f32; FRAME_FLOATS].into_boxed_slice());
+    let worker_shared = Arc::clone(&shared);
+    std::thread::Builder::new()
+        .name("lm-spectrum-analyzer".to_owned())
+        .spawn(move || Worker::new(config, worker_shared, consumer, input).run())
+        .map_err(|e| Error::new("plugin.worker.spawn").arg("reason", e.to_string()))?;
+    Ok(Analyze { knobs, shared, ring: Some(producer), out: Some(output), rate: config.rate, idle: usize::MAX / 2 })
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -339,6 +368,8 @@ struct Worker {
     /// The bins of each column of the spectrum, and of the waterfall, for the axis they were made for
     map: AxisMap,
     clears_seen: u32,
+    /// The freeze and peak hold switches as the worker last saw them (a change while paused is applied at once)
+    flags: (bool, bool),
     dirty: bool,
     last_publish: Instant,
 }
@@ -389,6 +420,7 @@ impl Worker {
             wf_remaining: 0,
             block_nonempty: false,
             map: AxisMap::default(),
+            flags: (false, false),
             dirty: true,
             last_publish: Instant::now(),
         };
@@ -414,8 +446,11 @@ impl Worker {
         for v in self.buf.iter_mut().chain(self.norm.iter_mut()).chain(self.display.iter_mut()) {
             v.fill(0.0);
         }
-        for v in &mut self.peak {
-            v.fill(0.0);
+        // A frozen reference is the user's capture, not sound: a reset keeps it
+        if !self.frozen {
+            for v in &mut self.peak {
+                v.fill(0.0);
+            }
         }
         self.time.fill(0.0);
         self.history.fill(0);
@@ -448,6 +483,9 @@ impl Worker {
         self.history = vec![0; sizes.height * WF_COLS];
         self.head = 0;
         self.map = AxisMap::default();
+        // The bins are others: the old reference does not fit
+        self.frozen = false;
+        self.freeze_request = false;
         self.clear();
     }
 
@@ -458,6 +496,16 @@ impl Worker {
             if clears != self.clears_seen {
                 self.clears_seen = clears;
                 self.clear();
+            }
+            let flags = (self.shared.on(P_FREEZE), self.shared.on(P_PEAK_HOLD));
+            if flags != self.flags {
+                self.flags = flags;
+                if self.shared.on(P_PAUSE) {
+                    // No FFT comes while paused: the switch is applied to the spectrum that is held
+                    let stereo = self.shared.on(P_STEREO);
+                    self.update_buffers(stereo);
+                    self.dirty = true;
+                }
             }
             let waiting = self.rx.slots();
             if waiting == 0 {
@@ -480,11 +528,10 @@ impl Worker {
         if self.shared.on(P_PAUSE) {
             return;
         }
-        let (l, r) = if self.shared.on(P_STEREO) {
-            (frame[0], frame[1])
-        } else {
-            (0.5 * (frame[0] + frame[1]), 0.5 * (frame[0] + frame[1]))
-        };
+        // A NaN or an infinity would stay in the average and the peak for good
+        let clean = |x: f32| if x.is_finite() { x.clamp(-64.0, 64.0) } else { 0.0 };
+        let (a, b) = (clean(frame[0]), clean(frame[1]));
+        let (l, r) = if self.shared.on(P_STEREO) { (a, b) } else { (0.5 * (a + b), 0.5 * (a + b)) };
         if self.filled < self.in_size {
             self.buf[0][self.filled] = l;
             self.buf[1][self.filled] = r;
@@ -510,6 +557,10 @@ impl Worker {
             for (n, c) in self.norm[side].iter_mut().zip(&self.spectrum) {
                 *n = (c.re * c.re + c.im * c.im).sqrt() * scale;
             }
+            // The DC and Nyquist bins have no mirror image: a sine there is `a * N`, not `a * N / 2`
+            let last = self.bins - 1;
+            self.norm[side][0] *= 0.5;
+            self.norm[side][last] *= 0.5;
         }
         if !stereo {
             self.norm[1].fill(0.0);
@@ -553,8 +604,12 @@ impl Worker {
         let pause = self.shared.on(P_PAUSE);
         let smooth = self.shared.on(P_SMOOTH);
         let hold = self.shared.on(P_PEAK_HOLD);
-        let weight = self.shared.get(P_WEIGHT);
-        let decay = self.shared.get(P_DECAY);
+        // The legacy's weight and decay are applied at each paint (60 a second): an FFT stands for `n` paints
+        let overlap = self.overlap();
+        let hop = self.in_size / overlap;
+        let paints = hop as f32 * 60.0 / self.config.rate;
+        let weight = 1.0 - powf((1.0 - self.shared.get(P_WEIGHT)).clamp(0.0, 1.0), paints);
+        let decay = powf(self.shared.get(P_DECAY).clamp(0.0, 1.0), paints);
         for side in 0..if stereo { 2 } else { 1 } {
             let spectrum = &self.norm[side];
             for n in 0..self.bins {
@@ -650,7 +705,9 @@ impl Worker {
         {
             let out = &mut frame[HEADER + series * SPEC_COLS..HEADER + (series + 1) * SPEC_COLS];
             for (v, &(a, b)) in out.iter_mut().zip(&self.map.spec) {
-                *v = source[a..=b].iter().fold(0.0f32, |m, x| m.max(*x));
+                // The panels draw 10 * log10 of the value: the power, the amplitude squared
+                let amplitude = source[a..=b].iter().fold(0.0f32, |m, x| m.max(*x));
+                *v = amplitude * amplitude;
                 shown += *v;
             }
         }
@@ -786,15 +843,265 @@ mod tests {
         assert!(w.frozen);
     }
 
+    /// 1 s of 48 kHz sine at `hz`, `amp` high, fed to the worker
+    fn tone_for(worker: &mut Worker, hz: f32, amp: f32, seconds: f32) {
+        sine(worker, hz, amp, (48_000.0 * seconds) as usize);
+    }
+
+    /// The worker with a frequency range, for the tests of the columns
+    fn worker_in(
+        block_index: usize,
+        window: Window,
+        freq_range: usize,
+    ) -> (Worker, rtrb::Producer<[f32; 2]>, triple_buffer::Output<Box<[f32]>>) {
+        let (w, p, o) = worker(block_index, window);
+        let config = Config { freq_range, ..w.config };
+        let Worker { shared, rx, tx, .. } = w;
+        (Worker::new(config, shared, rx, tx), p, o)
+    }
+
+    /// The published frame's first series and the dB of its highest column
+    fn published(w: &mut Worker, o: &mut triple_buffer::Output<Box<[f32]>>) -> (Vec<f32>, usize, f32) {
+        w.publish();
+        let frame = o.read().to_vec();
+        let series = frame[HEADER..HEADER + SPEC_COLS].to_vec();
+        let top = (0..SPEC_COLS).max_by(|a, b| series[*a].total_cmp(&series[*b])).unwrap();
+        let db = 10.0 * log10f(series[top]);
+        (series, top, db)
+    }
+
     #[test]
     fn the_averaging_follows_the_weight() {
+        // Block 512, overlap 2: the first analysis comes after one hop (256 frames), and `n` paints stand for it
         let (mut w, _p, _o) = worker(1, Window::Hanning);
         w.shared.set(P_SMOOTH, 1.0);
         w.shared.set(P_WEIGHT, 0.5);
-        sine(&mut w, 1000.0, 1.0, 1024);
+        sine(&mut w, 1000.0, 1.0, 256);
         let bin = peak_bin(&w);
-        let first = w.display[0][bin];
-        assert!(first > 0.0 && first <= 0.5 * w.norm[0][bin] + 1.0e-6, "half of the first result");
+        let paints = 256.0 * 60.0 / 48_000.0;
+        let step = 1.0 - powf(0.5, paints);
+        let (first, norm) = (w.display[0][bin], w.norm[0][bin]);
+        assert!(norm > 0.1);
+        assert!(
+            (first - step * norm).abs() < 1.0e-6 * norm,
+            "one analysis moves the average by {step}: {first} of {norm}"
+        );
+        // The old test fed 1024 frames and compared the average of the fourth analysis with half the fourth result: the
+        // average had gone on toward it. The average goes to a steady value:
+        tone_for(&mut w, 1000.0, 1.0, 1.0);
+        let (settled, norm) = (w.display[0][bin], w.norm[0][bin]);
+        assert!((settled - norm).abs() < 0.01 * norm, "{settled} of {norm}");
+    }
+
+    #[test]
+    fn the_averaging_and_the_peak_decay_do_not_depend_on_the_block_size() {
+        // A tone for a second, then silence for 3 s: the peak of the tone halves at one pace (0.992 a paint is 0.618
+        // a second), the average of the following 0.5 s falls at one pace, whatever the block
+        for (index, overlap) in [(0, 4.0), (1, 2.0), (3, 2.0), (5, 2.0), (6, 1.0)] {
+            let (mut w, _p, _o) = worker(index, Window::Hanning);
+            w.shared.set(P_PEAK_HOLD, 1.0);
+            w.shared.set(P_OVERLAP, overlap);
+            w.clear();
+            tone_for(&mut w, 1000.0, 1.0, 1.0);
+            let bin = peak_bin(&w);
+            // after the block's memory (16384 frames are 0.34 s) of silence
+            tone_for(&mut w, 0.0, 0.0, 1.0);
+            let a = w.peak[0][bin];
+            tone_for(&mut w, 0.0, 0.0, 1.0);
+            let b = w.peak[0][bin];
+            let per_second = b / a;
+            assert!((per_second - powf(0.992, 60.0)).abs() < 0.03, "block {}: {per_second}", BLOCK_SIZES[index]);
+        }
+    }
+
+    #[test]
+    fn a_tone_is_shown_at_its_frequency_and_its_level() {
+        // Off the bins, for every window and every block: the dB of the frame is the dBFS of the sine
+        for window in [Window::Rectangular, Window::BlackmanHarris, Window::Hamming, Window::Hanning] {
+            for index in 0..BLOCK_SIZES.len() {
+                for (hz, amp) in [(1234.5f32, 0.1f32), (7777.7, 0.5), (60.3, 1.0)] {
+                    // (a tone within six bins of the block, whose width is rate / block, meets its own mirror image
+                    // at DC: that is the physics of the window, not a reading to correct)
+                    if hz < 6.0 * 48_000.0 / BLOCK_SIZES[index] as f32 {
+                        continue;
+                    }
+                    let (mut w, _p, mut o) = worker(index, window);
+                    sine(&mut w, hz, amp, 4 * BLOCK_SIZES[index] + 16_384);
+                    let (_, top, db) = published(&mut w, &mut o);
+                    let want = 20.0 * log10f(amp);
+                    // The FFT is 4 times the block up to block 4096, 2 times at 8192 and the block itself at 16384
+                    // (the legacy's cap): between the bins the reading falls short by up to 0.2 dB, 0.9 dB (the
+                    // rectangular window's) and 3.9 dB, and never reads above the tone
+                    let loss = [0.5, 0.5, 0.5, 0.5, 0.5, 1.0, 4.0][index];
+                    assert!(
+                        db < want + 0.1 && db > want - loss,
+                        "{window:?} {}: {hz} Hz {db} dB, wanted {want}",
+                        BLOCK_SIZES[index]
+                    );
+                    // its column: the axis runs 5 Hz to 24 kHz, logarithmic
+                    let at = (log10f(hz) - log10f(LOWEST_LOG_FREQ)) / (log10f(24_000.0) - log10f(LOWEST_LOG_FREQ));
+                    assert!(
+                        (top as f32 / SPEC_COLS as f32 - at).abs() < 0.02,
+                        "{}: {hz} Hz at column {top}",
+                        BLOCK_SIZES[index]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_tone_is_at_its_frequency_on_every_range_and_the_linear_axis() {
+        for (range, lo, hi) in
+            [(1, 20.0f32, 20_000.0f32), (2, 20.0, 300.0), (3, 200.0, 5_000.0), (4, 4_000.0, 20_000.0)]
+        {
+            let hz = lo + (hi - lo) * 0.3;
+            for log in [true, false] {
+                let (mut w, _p, mut o) = worker_in(5, Window::BlackmanHarris, range);
+                w.shared.set(P_LOG_X, if log { 1.0 } else { 0.0 });
+                sine(&mut w, hz, 0.25, 40_000);
+                let (_, top, db) = published(&mut w, &mut o);
+                let at = (top as f32 + 0.5) / SPEC_COLS as f32;
+                let found = x_to_freq(at, lo, hi, log);
+                assert!((found / hz - 1.0).abs() < 0.02, "range {range} log {log}: {hz} Hz shown at {found} Hz");
+                assert!((db + 12.04).abs() < 0.5, "range {range} log {log}: {db} dB");
+            }
+        }
+    }
+
+    #[test]
+    fn the_dc_and_nyquist_bins_are_not_doubled() {
+        let (mut w, _p, _o) = worker(1, Window::Rectangular);
+        w.shared.set(P_PADDING, 0.0);
+        w.resize();
+        for _ in 0..2048 {
+            w.feed([0.5, 0.5], false);
+        }
+        assert!((w.norm[0][0] - 0.5).abs() < 1.0e-3, "DC {}", w.norm[0][0]);
+        for i in 0..2048 {
+            let x = if i % 2 == 0 { 0.5 } else { -0.5 };
+            w.feed([x, x], false);
+        }
+        let last = w.bins - 1;
+        assert!((w.norm[0][last] - 0.5).abs() < 1.0e-3, "Nyquist {}", w.norm[0][last]);
+    }
+
+    #[test]
+    fn a_bad_sample_does_not_poison_the_average_or_the_peak() {
+        let (mut w, _p, mut o) = worker(1, Window::Hanning);
+        w.shared.set(P_SMOOTH, 1.0);
+        w.shared.set(P_PEAK_HOLD, 1.0);
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 3.0e38] {
+            w.feed([bad, bad], false);
+            w.feed([bad, 0.0], false);
+        }
+        sine(&mut w, 1000.0, 0.1, 3 * 48_000);
+        let (series, _, db) = published(&mut w, &mut o);
+        assert!(series.iter().all(|v| v.is_finite()), "the frame is made of numbers");
+        assert!((db + 20.0).abs() < 0.5, "{db} dB");
+        assert!(w.peak[0].iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn a_reset_keeps_a_frozen_reference_and_clears_the_sound() {
+        let (mut w, _p, _o) = worker(1, Window::Hamming);
+        w.shared.set(P_PEAK_HOLD, 1.0);
+        sine(&mut w, 1000.0, 1.0, 2048);
+        let bin = peak_bin(&w);
+        w.shared.set(P_FREEZE, 1.0);
+        sine(&mut w, 1000.0, 1.0, 1024);
+        assert!(w.frozen);
+        let reference = w.peak[0][bin];
+        w.clear();
+        assert_eq!(w.peak[0][bin], reference, "the reference stays");
+        assert!(w.frozen);
+        assert_eq!(w.display[0][bin], 0.0, "the spectrum is cleared");
+        w.shared.set(P_FREEZE, 0.0);
+        sine(&mut w, 1000.0, 1.0, 1024);
+        assert!(!w.frozen);
+        w.clear();
+        assert_eq!(w.peak[0][bin], 0.0, "a reference that is not frozen is cleared");
+    }
+
+    /// The analyzer with its worker, fed through `process` as the engine does and read through `display`
+    fn live(params: &[(usize, f32)]) -> Analyze {
+        let mut values: [f32; N_PARAMS] = std::array::from_fn(|i| PARAMS[i].3 as f32);
+        for (i, v) in params {
+            values[*i] = *v;
+        }
+        let config = Config { rate: 48_000.0, freq_range: 0, block_index: 1, window: Window::Hanning };
+        spawn(config, Knobs::from_values(values)).unwrap()
+    }
+
+    /// Frames of the sine through `a` in blocks of `block`, reading the display each block, until `done` is satisfied
+    /// by the frame (or two seconds go by); the audio that came out of `process`, and the frame
+    fn run_live(
+        a: &mut Analyze,
+        hz: f32,
+        amp: f32,
+        block: usize,
+        done: impl Fn(&[f32]) -> bool,
+    ) -> (Vec<[f32; 2]>, Vec<f32>) {
+        let started = Instant::now();
+        let mut played = Vec::new();
+        let mut frame = vec![0u8; FRAME_FLOATS * 4];
+        let mut at = 0usize;
+        loop {
+            let mut chunk: Vec<[f32; 2]> = (0..block)
+                .map(|i| {
+                    let x = amp * lm_dsp::math::sinf(2.0 * core::f32::consts::PI * hz * (at + i) as f32 / 48_000.0);
+                    [x, x]
+                })
+                .collect();
+            let original = chunk.clone();
+            a.process(&mut chunk);
+            assert!(chunk == original, "the audio goes through untouched");
+            played.extend_from_slice(&chunk);
+            at += block;
+            a.display(&mut frame);
+            let numbers: Vec<f32> =
+                frame.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+            if done(&numbers) || started.elapsed() > Duration::from_secs(5) {
+                return (played, numbers);
+            }
+            // (real time: the worker reads what was fed)
+            std::thread::sleep(Duration::from_secs_f32(block as f32 / 48_000.0));
+        }
+    }
+
+    #[test]
+    fn the_live_frame_shows_the_signal_whatever_the_blocks_it_comes_in() {
+        for block in [1usize, 7, 64, 480, 4096] {
+            let mut a = live(&[]);
+            let (played, frame) = run_live(&mut a, 1000.0, 0.1, block.max(1), |f| {
+                // a steady tone: its column holds -20 dB
+                let s = &f[HEADER..HEADER + SPEC_COLS];
+                f[5] == 1.0 && 10.0 * log10f(s.iter().fold(0.0f32, |m, x| m.max(*x))) > -20.5
+            });
+            assert!(!played.is_empty());
+            let s = &frame[HEADER..HEADER + SPEC_COLS];
+            let top = (0..SPEC_COLS).max_by(|a, b| s[*a].total_cmp(&s[*b])).unwrap();
+            let db = 10.0 * log10f(s[top]);
+            assert!((db + 20.0).abs() < 0.5, "blocks of {block}: {db} dB");
+            let at = (log10f(1000.0) - log10f(LOWEST_LOG_FREQ)) / (log10f(24_000.0) - log10f(LOWEST_LOG_FREQ));
+            assert!((top as f32 / SPEC_COLS as f32 - at).abs() < 0.02, "blocks of {block}: column {top}");
+            // mono: the right series is empty
+            assert!(frame[HEADER + SPEC_COLS..HEADER + 2 * SPEC_COLS].iter().all(|v| *v == 0.0));
+        }
+    }
+
+    #[test]
+    fn a_reference_frozen_while_paused_is_taken() {
+        let mut a = live(&[]);
+        run_live(&mut a, 1000.0, 0.5, 256, |f| f[5] == 1.0);
+        a.set_param(P_PAUSE, 1.0);
+        a.set_param(P_FREEZE, 1.0);
+        let (_, frame) = run_live(&mut a, 1000.0, 0.5, 256, |f| f[7] == 1.0);
+        assert_eq!(frame[7], 1.0, "the reference is frozen while paused");
+        let reference = &frame[HEADER + 2 * SPEC_COLS..HEADER + 3 * SPEC_COLS];
+        let shown = &frame[HEADER..HEADER + SPEC_COLS];
+        assert!(reference.iter().any(|v| *v > 0.0));
+        assert_eq!(reference, shown, "the reference is the spectrum that was held");
     }
 
     #[test]

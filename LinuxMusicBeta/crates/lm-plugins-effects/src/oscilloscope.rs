@@ -1,22 +1,31 @@
 //! Oscilloscope (F-FX-022: legacy `plugins/Oscilloscope`, Keratin's): the incoming audio is passed through
 //! unchanged and its waveform is published for the window.
 //!
+//! A measuring instrument, so there is no signal path to colour: `process` never writes to the audio (bit for bit,
+//! NaN, infinities and denormals included; a mono channel comes back as the mean of its two equal sides, which is the
+//! sample itself). All the work is in what is published.
+//!
 //! State, version 1: the legacy knobs, same ranges and defaults: `amp` (0–1000 %, 100: the vertical scale, applied
 //! by the window), `length` (1–5000 ms, 500, logarithmic: the window of time shown), `phase` (0–1, 1: where in the
-//! history the window ends, 1 is the newest sound; it wraps, as the legacy), and the switches `stereo` (the two
-//! sides apart, else their average) and `pause` (the history stops moving).
+//! history the window ends: 1 is the newest sound, 0 the oldest the history holds; the window never crosses the
+//! write head, where the newest sound would be spliced to the oldest), and the switches `stereo` (the two sides apart,
+//! else their average) and `pause` (the history stops moving).
 //!
 //! The legacy keeps the last 5 seconds in a ring and the window scans it at every paint. Here the audio side keeps
 //! the ring (allocated when built, for the project's rate) and, besides it, a summary of the minimum and maximum of
 //! each [`BLOCK`] frames, so that a long window costs a few thousand reads and not a few hundred thousand. When the
-//! window is open the audio side reduces the span asked for to [`COLS`] columns of (minimum, maximum), at most
-//! [`REFRESH_HZ`] times a second, and publishes them.
+//! window is open the audio side reduces the span asked for to at most [`COLS`] columns of (minimum, maximum), at most
+//! [`REFRESH_HZ`] times a second, and publishes them. A column's extremes are exact: the summary is used only for
+//! blocks wholly inside the column, the frames at its ends are read one by one. The columns are aligned to the
+//! absolute frame count, so the picture of a steady sound does not shift when the ring wraps. A sample that is not a
+//! number (or is infinite) is shown as zero; the audio keeps it.
 //!
 //! The window's live frame, little-endian `f32`: [`HEADER`] numbers (the columns used, 1 when a column spans more
 //! than one frame (the legacy's high quality drawing) else 0, the span's frames, the frames of a column), then
 //! [`COLS`] columns of four: the minimum and maximum of the left side and of the right (stereo), or of the average
 //! and zeros (mono). Where a column spans one frame, its minimum is that frame and its maximum the next one (the
-//! legacy draws a line from one to the other).
+//! legacy draws a line from one to the other). A column spans `ceil(span / COLS)` frames, so the columns always
+//! reach the end of the span (the legacy's floor left the right part of a 513 to 1023 frame window empty).
 
 use lm_base::Result;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Velocity};
@@ -85,6 +94,8 @@ struct Scope {
     partial_len: usize,
     /// Where the next frame goes
     write: usize,
+    /// The frames written since the start or the last reset (the ring holds the last `ring.len()` of them)
+    count: u64,
     since_refresh: usize,
     /// The frame as last worked out
     cache: Vec<f32>,
@@ -106,6 +117,7 @@ impl Scope {
             partial: EMPTY_PARTIAL,
             partial_len: 0,
             write: 0,
+            count: 0,
             since_refresh: 0,
             cache: vec![0.0; if active { FRAME_FLOATS } else { 0 }],
             fresh: false,
@@ -115,7 +127,8 @@ impl Scope {
     fn push(&mut self, frames: &[[f32; 2]]) {
         let n = self.ring.len();
         for f in frames {
-            let v = [f[0], f[1], 0.5 * (f[0] + f[1])];
+            let (l, r) = (shown(f[0]), shown(f[1]));
+            let v = [l, r, 0.5 * l + 0.5 * r];
             self.ring[self.write] = v;
             for (c, x) in v.iter().enumerate() {
                 self.partial[2 * c] = self.partial[2 * c].min(*x);
@@ -133,27 +146,33 @@ impl Scope {
                 self.partial_len = 0;
             }
         }
+        self.count += frames.len() as u64;
         self.since_refresh += frames.len();
     }
 
-    /// The minimum and maximum of channel `k` over the ring's frames `from..=from + span` (wrapping)
-    fn range(&self, k: usize, from: usize, span: usize) -> (f32, f32) {
-        let n = self.ring.len();
+    fn at(&self, frame: i64) -> [f32; 3] {
+        self.ring[frame.rem_euclid(self.ring.len() as i64) as usize]
+    }
+
+    /// The minimum and maximum of channel `k` over the absolute frames `from..=from + span`, all of them written and
+    /// still in the ring. Whole blocks come from the summary, the frames at the ends one by one
+    fn range(&self, k: usize, from: i64, span: usize) -> (f32, f32) {
+        let n = self.ring.len() as i64;
         let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
-        if span >= 2 * BLOCK {
-            let blocks = n / BLOCK;
-            let filling = self.write / BLOCK;
-            for b in from / BLOCK..=(from + span) / BLOCK {
-                let b = b % blocks;
-                let s = if b == filling && self.partial_len > 0 { &self.partial } else { &self.sums[b] };
+        let last = from + span as i64;
+        let mut a = from;
+        while a <= last {
+            let slot = a.rem_euclid(n) as usize;
+            if slot % BLOCK == 0 && a + BLOCK as i64 - 1 <= last {
+                let s = &self.sums[slot / BLOCK];
                 lo = lo.min(s[2 * k]);
                 hi = hi.max(s[2 * k + 1]);
-            }
-        } else {
-            for i in from..=from + span {
-                let x = self.ring[i % n][k];
+                a += BLOCK as i64;
+            } else {
+                let x = self.ring[slot][k];
                 lo = lo.min(x);
                 hi = hi.max(x);
+                a += 1;
             }
         }
         (lo, hi)
@@ -164,19 +183,24 @@ impl Scope {
         let n = self.ring.len();
         let length_ms = f64::from(self.knobs.get(LENGTH));
         let mut win = ((f64::from(self.rate) * length_ms / 1000.0) as usize).clamp(2, n);
-        let offset = ((f64::from(self.knobs.get(PHASE)) * n as f64) as usize) % n;
-        let mut start = (self.write + n - win + offset) % n;
-        let per_col = (win / COLS).max(1);
-        // Quantized so that the picture does not flicker; rounded up so that it never goes below the newest frame
-        let adjust = per_col - start % per_col;
-        start += adjust;
-        win = win.saturating_sub(adjust);
+        // How far back the window ends: phase 1 is now; the end never goes so far back that the window would reach
+        // past the oldest frame and be spliced to the newest
+        let phase = f64::from(self.knobs.get(PHASE)).clamp(0.0, 1.0);
+        let back = (((1.0 - phase) * n as f64) as usize).min(n - win);
+        // Columns of whole frames that reach the end of the span (a floor would stop short of it)
+        let per_col = win.div_ceil(COLS).max(1);
+        // Quantized to the absolute frame count so that the picture does not flicker, and rounded up so that it never
+        // goes below the oldest frame the window asks for
+        let mut start = self.count as i64 - back as i64 - win as i64;
+        let adjust = (-start).rem_euclid(per_col as i64) as usize;
+        start += adjust as i64;
+        win -= adjust;
         let hq = per_col > 1;
         let stereo = self.knobs.on(STEREO);
         let mut cols = 0;
         let mut offset = 0;
         while offset + per_col < win && cols < COLS {
-            let from = start + offset;
+            let from = start + offset as i64;
             let out = HEADER + cols * 4;
             if hq {
                 if stereo {
@@ -188,8 +212,8 @@ impl Scope {
                     self.cache[out..out + 4].copy_from_slice(&[a, b, 0.0, 0.0]);
                 }
             } else {
-                let now = self.ring[from % n];
-                let next = self.ring[(from + per_col) % n];
+                let now = self.at(from);
+                let next = self.at(from + per_col as i64);
                 if stereo {
                     self.cache[out..out + 4].copy_from_slice(&[now[0], next[0], now[1], next[1]]);
                 } else {
@@ -206,11 +230,17 @@ impl Scope {
     }
 }
 
+/// What the screen sees of a sample: itself, or zero where it is not a number or is infinite
+fn shown(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 impl Effect for Scope {
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
-        // The window's span, offset or channels changed: the next frame is worked out at once
-        if index != AMP && index != PAUSE {
+        // The window's span, offset or channels changed, or the history stopped (so the frame is the newest sound, not
+        // one up to a refresh old): the next frame is worked out at once
+        if index != AMP {
             self.fresh = false;
         }
     }
@@ -226,6 +256,10 @@ impl Effect for Scope {
         self.sums.fill([0.0; 6]);
         self.partial = EMPTY_PARTIAL;
         self.partial_len = 0;
+        // (the blocks are aligned to the write head: it goes back to the start with the empty ring)
+        self.write = 0;
+        self.count = 0;
+        self.since_refresh = 0;
         self.fresh = false;
     }
 
@@ -238,6 +272,7 @@ impl Effect for Scope {
         std::mem::swap(&mut self.partial, &mut old.partial);
         std::mem::swap(&mut self.partial_len, &mut old.partial_len);
         self.write = old.write;
+        self.count = old.count;
         self.fresh = false;
         true
     }
