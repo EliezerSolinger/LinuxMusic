@@ -136,6 +136,9 @@ pub enum PanelEvent {
     OpenBinding(MapTarget),
     /// "Modulate…": the interface's modulator editor on this parameter (`ui::midi::open_modulator`)
     OpenModulator(MapTarget),
+    /// The left button went down on the faceplate where no control is (window coordinates): a rack's unit is
+    /// grabbed there to be moved
+    Grab(gpui::Point<Pixels>),
 }
 
 /// The tempo sync choices of a `TempoSyncKnob`: the field's key and the legacy menu's text
@@ -1318,7 +1321,12 @@ impl<H: PortHost> PluginPanel<H> {
         if self.editing.take().is_some() {
             cx.notify();
         }
-        let Some(ctrl) = hit else { return };
+        let Some(ctrl) = hit else {
+            if ev.button == MouseButton::Left {
+                cx.emit(PanelEvent::Grab(ev.position));
+            }
+            return;
+        };
         if matches!(self.spec.controls[ctrl].kind, Kind::TextEdit(_)) {
             if ev.button == MouseButton::Left {
                 self.editing = Some(ctrl);

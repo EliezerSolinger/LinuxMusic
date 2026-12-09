@@ -20,6 +20,7 @@ pub mod browser;
 pub mod browser_drop;
 pub mod effect;
 pub mod effect_picker;
+pub mod rack_flow;
 pub mod export;
 pub mod files;
 pub mod instrument;

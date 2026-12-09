@@ -2810,3 +2810,10 @@ existentes. O usuário avisou que a mesa tem outros ruídos, que serão acrescen
 - **A barra como aparelho de estúdio:** controle remoto de teclas acesas, uma janela de vidro com dígitos de sete
   segmentos e indicações acesas no lugar dos botões de texto, medidores de LEDs, tudo na paleta da 4000 G; poucas
   palavras, em maiúsculas, e os nomes inteiros nas dicas. Toda ação, atalho e id de teste foi mantido.
+
+## O rack de efeitos em grade (09/12, o usuário)
+
+Três respostas do usuário: (1) o rack é uma grade de 4 colunas (1/4, 1/2, 3/4 e largura cheia); (2) os aparelhos fluem
+na ordem do sinal, da esquerda para a direita e de cima para baixo, sem buracos (o que não cabe começa a linha
+seguinte); (3) cada aparelho mantém o tamanho do seu frontal e os aparelhos novos e pequenos podem ser 1/4. Arrastar
+e soltar reordena a cadeia (I-23.17).

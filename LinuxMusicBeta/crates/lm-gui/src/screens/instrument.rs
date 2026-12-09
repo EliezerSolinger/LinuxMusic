@@ -1428,6 +1428,8 @@ impl InstrumentWindow {
                     lm_gui_plugins::PanelEvent::OpenModulator(target) => {
                         crate::ui::midi::open_modulator(&core, &workspace, target.clone(), window, cx)
                     }
+                    // (a faceplate grab is the rack's)
+                    lm_gui_plugins::PanelEvent::Grab(_) => {}
                 });
             Some((node, plugin, entity.into(), sub))
         });

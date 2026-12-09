@@ -1327,7 +1327,7 @@ pub fn check(face: &PanelSpec, plugin: &str, params: &[(&'static str, f64, f64, 
         wrong.push(format!("the face says it is of {:?}, not of {plugin:?}", face.plugin));
     }
     if crate::rack_format_of(face.size).is_none() {
-        wrong.push(format!("its size {:?} is not a rack unit's: use rack_size(units, RackWidth::Full or Half)", face.size));
+        wrong.push(format!("its size {:?} is not a rack unit's: use rack_size(units, RackWidth::Quarter, Half, ThreeQuarter or Full)", face.size));
     }
     if face.background.is_some() || !face.labels.is_empty() {
         wrong.push("a face has no artwork file and no labels: its backdrop draws everything".to_owned());

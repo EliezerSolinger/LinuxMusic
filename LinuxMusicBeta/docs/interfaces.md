@@ -2481,3 +2481,18 @@ Duas linhas num painel só, na paleta da mesa (`pages/ssl.rs::pal`), sem caixa e
 - **Nome do projeto sem salvar:** `status.project.name` é `untitled` (e `status.project.untitled` é verdadeiro) até a
   primeira gravação; a interface mostra "Sem título". A pasta `untitled-<uuid>` é detalhe interno.
 - Altura da barra: 52 + 30 px (antes 56 + 34).
+
+### I-23.17 O rack de efeitos, uma grade de 4 colunas com arrastar e soltar (09/12)
+
+`screens/rack_flow.rs` (funções puras, testadas) e `screens/effect.rs`.
+
+- **Grade:** 4 colunas (`RackWidth::{Quarter, Half, ThreeQuarter, Full}`, 1 a 4 colunas). A ordem da cadeia é o
+  layout: as linhas se enchem da esquerda para a direita; o aparelho que não cabe no resto da linha abre a próxima, e
+  as colunas que sobram, bem como o espaço sob um aparelho mais baixo que a linha, são painéis em branco com
+  parafusos. Um cartão (efeito sem frontal) ocupa a linha inteira. Um aparelho que encosta numa orelha tem ali a luz de
+  bypass e o botão do painel completo; um aparelho no meio da linha leva os dois num selo no canto do frontal.
+- **Arrastar:** agarra-se pelas orelhas, pelas áreas vazias do frontal (`PanelEvent::Grab`, emitido quando o botão
+  esquerdo desce onde não há controle) ou pelo corpo do cartão, nunca pelos knobs. Depois de 6 px começa o arrasto; uma
+  barra amarela mostra onde cairia (vertical ao lado de um aparelho, horizontal acima ou abaixo de um que ocupa a linha
+  inteira); soltar faz um único `EditOp::Move` ("Move an effect"), um passo de desfazer. Soltar onde já está não faz
+  nada. Os pontos de inserção continuam no menu do efeito (a grade não desenha seções).

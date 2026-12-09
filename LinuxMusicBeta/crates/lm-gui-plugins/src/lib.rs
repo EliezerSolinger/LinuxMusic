@@ -66,31 +66,54 @@ pub enum PanelPlace {
 pub const RACK_W: f32 = 760.0;
 pub const RACK_U: f32 = 70.0;
 
-/// The width of a rack unit: the whole rack's or half of it (two side by side)
+/// The width of a rack unit: the rack is a grid of four columns and a unit takes one, two, three or all four
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RackWidth {
-    Full,
+    Quarter,
     Half,
+    ThreeQuarter,
+    Full,
+}
+
+impl RackWidth {
+    /// All the widths, narrowest first
+    pub const ALL: [RackWidth; 4] = [RackWidth::Quarter, RackWidth::Half, RackWidth::ThreeQuarter, RackWidth::Full];
+
+    /// How many of the rack's four columns the width takes
+    pub const fn columns(self) -> u8 {
+        match self {
+            RackWidth::Quarter => 1,
+            RackWidth::Half => 2,
+            RackWidth::ThreeQuarter => 3,
+            RackWidth::Full => 4,
+        }
+    }
+
+    /// The width in the panel's own pixels
+    pub const fn px(self) -> f32 {
+        RACK_W / 4.0 * self.columns() as f32
+    }
+
+    /// The width that takes `columns` columns (1 to 4)
+    pub const fn of_columns(columns: u8) -> Option<RackWidth> {
+        match columns {
+            1 => Some(RackWidth::Quarter),
+            2 => Some(RackWidth::Half),
+            3 => Some(RackWidth::ThreeQuarter),
+            4 => Some(RackWidth::Full),
+            _ => None,
+        }
+    }
 }
 
 /// The size of the panel of a rack unit `units` high
 pub const fn rack_size(units: u8, width: RackWidth) -> (f32, f32) {
-    let w = match width {
-        RackWidth::Full => RACK_W,
-        RackWidth::Half => RACK_W / 2.0,
-    };
-    (w, units as f32 * RACK_U)
+    (width.px(), units as f32 * RACK_U)
 }
 
 /// The rack format of a panel's size: its height in units and its width; `None` for a panel that is not one
 pub fn rack_format_of(size: (f32, f32)) -> Option<(u8, RackWidth)> {
-    let width = if size.0 == RACK_W {
-        RackWidth::Full
-    } else if size.0 == RACK_W / 2.0 {
-        RackWidth::Half
-    } else {
-        return None;
-    };
+    let width = RackWidth::ALL.into_iter().find(|w| w.px() == size.0)?;
     let units = size.1 / RACK_U;
     (units >= 1.0 && units <= 12.0 && units.fract() == 0.0).then_some((units as u8, width))
 }
@@ -112,16 +135,19 @@ pub fn rack_face(plugin: &str) -> Option<&'static spec::PanelSpec> {
 }
 
 /// The rack face of a plugin node as a view, drawn `zoom` times its size
-pub fn open_face<H: PortHost>(plugin: &str, node: NodeId, host: Entity<H>, zoom: f32, cx: &mut App) -> Option<AnyView> {
+pub fn open_face<H: PortHost>(
+    plugin: &str,
+    node: NodeId,
+    host: Entity<H>,
+    zoom: f32,
+    cx: &mut App,
+) -> Option<Entity<PluginPanel<H>>> {
     let spec = rack_face(plugin)?;
-    Some(
-        cx.new(|cx| {
-            let mut panel = PluginPanel::new(host, node, spec, cx);
-            panel.set_zoom(zoom, cx);
-            panel
-        })
-        .into(),
-    )
+    Some(cx.new(|cx| {
+        let mut panel = PluginPanel::new(host, node, spec, cx);
+        panel.set_zoom(zoom, cx);
+        panel
+    }))
 }
 
 /// The rack format of a plugin's panel
@@ -199,6 +225,11 @@ mod rack_tests {
     fn a_rack_unit_is_known_by_its_size() {
         assert_eq!(rack_format_of(rack_size(3, RackWidth::Full)), Some((3, RackWidth::Full)));
         assert_eq!(rack_format_of(rack_size(1, RackWidth::Half)), Some((1, RackWidth::Half)));
+        assert_eq!(rack_format_of(rack_size(2, RackWidth::Quarter)), Some((2, RackWidth::Quarter)));
+        assert_eq!(rack_format_of(rack_size(1, RackWidth::ThreeQuarter)), Some((1, RackWidth::ThreeQuarter)));
+        assert_eq!(rack_size(1, RackWidth::ThreeQuarter).0, 570.0);
+        assert_eq!(RackWidth::Quarter.px(), 190.0);
+        assert_eq!(rack_format_of((200.0, RACK_U)), None);
         assert_eq!(rack_format_of((RACK_W, 100.0)), None);
         assert_eq!(rack_format_of((800.0, 560.0)), None);
         // the analog units are, and no other panel is taken for one: a unit is neither drawn small nor sent to a

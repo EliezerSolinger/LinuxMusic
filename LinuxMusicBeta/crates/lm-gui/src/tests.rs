@@ -1552,6 +1552,43 @@ fn effect_rack(cx: &mut TestAppContext) {
     assert_eq!(channel(&ws, cx, ch).inserts.len(), n, "removed");
 }
 
+/// Dragging a card (here, with the pointer from its body) drops it before or after the one under the pointer, as one
+/// undo step; a click without a drag moves nothing
+#[gpui::test]
+fn effect_rack_drag_reorders(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let ch = some_channel(&ws, cx);
+    open_screen(&ws, cx, Screen::Effect, Some(ch));
+    for _ in 0..2 {
+        click(cx, "ef-add");
+        let (view, _) = cx.update(|_, app| crate::screens::effect_picker::current(app)).expect("the window to add");
+        view.update(cx, |p, cx| p.choose("limiter", cx));
+        crate::screens::effect_picker::add_selected_in_window(cx);
+    }
+    cx.update(|w, _| w.refresh());
+    cx.run_until_parked();
+    let ids = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> Vec<NodeId> {
+        channel(ws, cx, ch).inserts.iter().map(|x| x.id).collect()
+    };
+    let before = ids(&ws, cx);
+    let (a, b) = (before.len() - 2, before.len() - 1);
+    // a press and release on the card without moving: nothing moves
+    let p = center(cx, &format!("ef-card-{b}"));
+    button_at(cx, p, MouseButton::Left, 1);
+    assert_eq!(ids(&ws, cx), before);
+    // the last card dragged to the top of the one before it goes before it
+    let from = bounds(cx, &format!("ef-card-{b}")).origin + point(px(60.), px(30.));
+    let to = bounds(cx, &format!("ef-card-{a}")).origin + point(px(60.), px(4.));
+    drag_at(cx, from, f32::from(to.x - from.x), f32::from(to.y - from.y), Modifiers::none());
+    cx.run_until_parked();
+    let mut want = before.clone();
+    want.swap(a, b);
+    assert_eq!(ids(&ws, cx), want, "moved before the card above it");
+    // one step undoes it
+    undo(cx);
+    assert_eq!(ids(&ws, cx), before, "one undo step");
+}
+
 /// The browser: a folder opens, a sample previews, ↓ walks and previews, the menu favourites, Enter sends a plugin
 #[gpui::test]
 fn browser_preview_keys_and_send(cx: &mut TestAppContext) {

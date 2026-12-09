@@ -11,8 +11,12 @@ entre as orelhas do móvel. Este documento é o guia de quem desenha um frontal 
 
 ## 1. O que é um frontal
 
-Um `PanelSpec` do tamanho de um aparelho de rack: `rack_size(unidades, RackWidth::Full | Half)`. A largura cheia é
-760 px e cada unidade (1U) tem 70 px de altura; meia largura é 380 px. Coordenadas em pixels lógicos, origem no canto
+Um `PanelSpec` do tamanho de um aparelho de rack: `rack_size(unidades, RackWidth::Quarter | Half | ThreeQuarter | Full)`.
+O rack é uma grade de 4 colunas de 190 px: 1/4 = 190 px, 1/2 = 380 px, 3/4 = 570 px e largura cheia = 760 px; cada
+unidade (1U) tem 70 px de altura. Cada aparelho mantém o tamanho do seu frontal; um aparelho novo e pequeno (um gate,
+um utilitário) pode ser feito em 1/4. O rack enche as linhas da esquerda para a direita na ordem da cadeia, sem
+buracos: um aparelho que não cabe no que sobra da linha começa a próxima (as colunas que sobram viram painéis em
+branco), e a linha tem a altura do aparelho mais alto. Coordenadas em pixels lógicos, origem no canto
 superior esquerdo, y para baixo. As orelhas e os parafusos de fixação são do móvel: o frontal ocupa o retângulo
 inteiro, sem margem para eles.
 

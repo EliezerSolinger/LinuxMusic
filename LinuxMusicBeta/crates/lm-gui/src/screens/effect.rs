@@ -7,16 +7,19 @@
 //!
 //! Opened on a channel or on one of its inserts (that insert's controls open). Through the port only.
 
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, Context, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Render, Subscription, Window, div, prelude::*, px,
+    AnyElement, AnyView, Bounds, Context, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    Pixels, Render, Subscription, Window, canvas, div, prelude::*, px,
 };
 use lm_port::{BrowsePage, EditOp, Feed, Loading, NodeId, Pending, PluginInfo, Ref, Target, Topic, Value};
 
 use super::ScreenCx;
+use super::rack_flow::{self, COLUMNS, Home, Rect, Slot};
 use super::instrument::{
     EditorState, MenuItem, ParamHost, Popup, PresetEntry, apply_ops, cancel_target, controls_of, drag_end, drag_move,
     grouped, plugin_chip, plugin_name, popup_layer, run_action, schema_of,
@@ -164,10 +167,48 @@ fn sidechain_sends(chs: &[ChannelView], ins: NodeId) -> Vec<(NodeId, NodeId)> {
     chs.iter().flat_map(|c| c.sends.iter().filter(|s| s.to == ins).map(|s| (c.id, s.id)).collect::<Vec<_>>()).collect()
 }
 
-/// A card being dragged up or down (the legacy's gesture: past the card's edge it moves one place)
-struct CardDrag {
+/// A unit or card being dragged to another place in the chain: grabbed at `from` (the window's coordinates), it
+/// starts to move after a few pixels (a plain click on it is not a drag), and the slot is where it would drop
+struct UnitDrag {
     id: NodeId,
-    start_y: f32,
+    from: (f32, f32),
+    moved: bool,
+    slot: Option<Slot>,
+}
+
+/// A unit's width in the rack's columns: 4 (the whole row) for a card
+fn columns_of(plugin: &str) -> u8 {
+    unit_of(plugin).map_or(COLUMNS, |u| u.1.columns())
+}
+
+/// A blank panel of the rack: the cells a row leaves empty, and the space under a unit shorter than its row
+fn blank_panel(w: f32, h: f32) -> AnyElement {
+    let screw = || {
+        div()
+            .size(px(6.))
+            .rounded(px(3.))
+            .bg(gpui::rgb(0x6c6e72))
+            .border_1()
+            .border_color(gpui::rgb(0x242527))
+    };
+    div()
+        .w(px(w))
+        .h(px(h))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .p(px(4.))
+        .bg(gpui::linear_gradient(
+            180.0,
+            gpui::linear_color_stop(gpui::rgb(0x1d1e20), 0.0),
+            gpui::linear_color_stop(gpui::rgb(0x161719), 1.0),
+        ))
+        .border_1()
+        .border_color(gpui::rgb(0x0c0d0e))
+        .child(div().flex().justify_between().child(screw()).child(screw()))
+        .child(div().flex().justify_between().child(screw()).child(screw()))
+        .into_any_element()
 }
 
 pub struct EffectWindow {
@@ -176,13 +217,17 @@ pub struct EffectWindow {
     feed: Option<Feed>,
     /// the inserts whose controls are open (the legacy's gear opened a window per effect)
     open: Vec<NodeId>,
-    card_drag: Option<CardDrag>,
+    unit_drag: Option<UnitDrag>,
+    /// Where each unit and card was last drawn (window coordinates), for the drop's place
+    slots: Rc<RefCell<HashMap<NodeId, Bounds<Pixels>>>>,
+    /// Where the rack's grid was last drawn
+    grid: Rc<Cell<Bounds<Pixels>>>,
     presets: Vec<PresetEntry>,
     editor: EditorState<EfPopup>,
     /// The open inserts' own panels (I-22, lm-gui-plugins), by insert, for the plugin they were made for
     panels: HashMap<NodeId, (Arc<str>, AnyView, Subscription)>,
     /// The rack faces of the inserts that have one, always shown
-    faces: HashMap<NodeId, (Arc<str>, AnyView)>,
+    faces: HashMap<NodeId, (Arc<str>, AnyView, Subscription)>,
     /// Inside the mixing page (its rack of effects): no title bar, the page chooses the channel
     embedded: bool,
     _subs: Vec<Subscription>,
@@ -204,7 +249,9 @@ impl EffectWindow {
             channel: None,
             feed: None,
             open,
-            card_drag: None,
+            unit_drag: None,
+            slots: Rc::default(),
+            grid: Rc::default(),
             presets: Vec::new(),
             editor: EditorState::default(),
             panels: HashMap::new(),
@@ -267,6 +314,71 @@ impl EffectWindow {
         apply_ops(&core, "Move an effect", vec![op], cx);
     }
 
+    /// A unit or a card is grabbed at `at`: it follows the pointer from here
+    fn begin_drag(&mut self, id: NodeId, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        self.unit_drag = Some(UnitDrag { id, from: (at.x.as_f32(), at.y.as_f32()), moved: false, slot: None });
+        cx.notify();
+    }
+
+    /// The units' rectangles in the chain's order, as last drawn, with whether each takes the whole row
+    fn drawn_slots(&self, inserts: &[PluginView]) -> Vec<(usize, Rect, bool)> {
+        let slots = self.slots.borrow();
+        inserts
+            .iter()
+            .enumerate()
+            .filter_map(|(k, x)| {
+                let b = slots.get(&x.id)?;
+                let r = Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() };
+                Some((k, r, columns_of(&x.plugin) == COLUMNS))
+            })
+            .collect()
+    }
+
+    /// The pointer moved with a unit grabbed: past a few pixels it is a drag, and the slot follows the pointer
+    fn drag_to(&mut self, at: gpui::Point<Pixels>, cx: &mut Context<Self>) {
+        let Some(d) = &mut self.unit_drag else { return };
+        let p = (at.x.as_f32(), at.y.as_f32());
+        if !d.moved && (p.0 - d.from.0).hypot(p.1 - d.from.1) > 6.0 {
+            d.moved = true;
+        }
+        if !d.moved {
+            return;
+        }
+        let Some(ch) = self.channel_view(cx) else { return };
+        let drawn = self.drawn_slots(&ch.inserts);
+        let rects: Vec<(Rect, bool)> = drawn.iter().map(|(_, r, w)| (*r, *w)).collect();
+        let slot = rack_flow::drop_slot(&rects, p).map(|s| Slot { item: drawn[s.item].0, after: s.after });
+        if let Some(d) = &mut self.unit_drag {
+            d.slot = slot;
+        }
+        cx.notify();
+    }
+
+    /// The button went up: a drag that moved drops the unit where its marker was, in one step
+    fn finish_drag(&mut self, cx: &mut Context<Self>) {
+        let Some(d) = self.unit_drag.take() else { return };
+        cx.notify();
+        let (true, Some(slot)) = (d.moved, d.slot) else { return };
+        let Some(ch) = self.channel_view(cx) else { return };
+        let Some(from) = ch.inserts.iter().position(|x| x.id == d.id) else { return };
+        if let Some(to) = rack_flow::target_index(from, slot) {
+            self.move_to(d.id, to, cx);
+        }
+    }
+
+    /// Records where an element is drawn, for the drop's place
+    fn track(&self, id: NodeId) -> impl IntoElement {
+        let slots = self.slots.clone();
+        canvas(
+            move |b, _, _| {
+                slots.borrow_mut().insert(id, b);
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full()
+    }
+
     fn reopen(&mut self, p: EfPopup, cx: &mut Context<Self>) {
         let at = self.editor.popup.as_ref().map_or(gpui::point(px(40.), px(80.)), |(_, at)| *at);
         self.editor.popup = Some((Popup::Own(p), at));
@@ -303,7 +415,7 @@ impl EffectWindow {
         let open = self.open.contains(&id);
         let latency = info.map_or(0, |i| i.latency);
         let point: Arc<str> = x.point.clone();
-        let dragging = self.card_drag.as_ref().is_some_and(|d| d.id == id);
+        let dragging = self.unit_drag.as_ref().is_some_and(|d| d.id == id && d.moved);
         div()
             .id(("ef-card", id.number as usize))
             .debug_selector(move || format!("ef-card-{index}"))
@@ -315,13 +427,11 @@ impl EffectWindow {
             .border_color(c(if failed { THEME.red } else { THEME.line2 }))
             .bg(c(THEME.bg3))
             .when(dragging, |d| d.opacity(0.3))
-            .cursor_ns_resize()
+            .cursor_grab()
+            .child(self.track(id))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |w, ev: &MouseDownEvent, _, cx| {
-                    w.card_drag = Some(CardDrag { id, start_y: ev.position.y.as_f32() });
-                    cx.notify();
-                }),
+                cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(id, ev.position, cx)),
             )
             .on_mouse_down(
                 MouseButton::Right,
@@ -604,7 +714,7 @@ impl EffectWindow {
 
     /// A rack unit: its panel as its faceplate, always shown. A click with the right button on it opens the
     /// effect's menu; bypassed, it is dimmed
-    fn rack_unit(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> AnyElement {
+    fn rack_unit(&self, index: usize, x: &PluginView, pill: bool, cx: &Context<Self>) -> AnyElement {
         let id = x.id;
         let is_face = unit_of(&x.plugin).is_some_and(|u| u.2);
         let (w, h) = if is_face {
@@ -614,7 +724,7 @@ impl EffectWindow {
         };
         let (w, h) = (w * RACK_ZOOM, h * RACK_ZOOM);
         let face = if is_face {
-            self.faces.get(&id).filter(|(p, _)| *p == x.plugin).map(|(_, view)| view.clone())
+            self.faces.get(&id).filter(|(p, ..)| *p == x.plugin).map(|(_, view, _)| view.clone())
         } else {
             self.panels.get(&id).filter(|(p, ..)| *p == x.plugin).map(|(_, view, _)| view.clone())
         };
@@ -627,7 +737,27 @@ impl EffectWindow {
             .bg(gpui::rgb(0x18191b))
             .relative()
             .when(x.bypass, |d| d.opacity(0.55))
+            .when(self.unit_drag.as_ref().is_some_and(|d| d.id == id && d.moved), |d| d.opacity(0.35))
             .children(face)
+            .child(self.track(id))
+            // a unit between others has no ear of its own: its light and button sit on its corner
+            .when(pill, |d| {
+                d.child(
+                    div()
+                        .absolute()
+                        .left(px(3.))
+                        .top(px(3.))
+                        .flex()
+                        .items_center()
+                        .gap(px(3.))
+                        .px(px(3.))
+                        .py(px(2.))
+                        .rounded(px(4.))
+                        .bg(gpui::rgba(0x000000a0))
+                        .child(self.ear_light(index, x, cx))
+                        .children(self.ear_button(index, x, cx)),
+                )
+            })
             // the faceplate's POWER switch is the effect's bypass
             .children(lm_gui_plugins::rack_power(&x.plugin).map(|(px_, py_)| {
                 let bypass = x.bypass;
@@ -690,12 +820,18 @@ impl EffectWindow {
             .filter(|x| unit_of(&x.plugin).is_some_and(|u| u.2))
             .map(|x| (x.id, x.plugin.clone()))
             .collect();
-        self.faces.retain(|id, (p, _)| faces.iter().any(|(w, wp)| w == id && wp == p));
+        self.faces.retain(|id, (p, ..)| faces.iter().any(|(w, wp)| w == id && wp == p));
         for (id, plugin) in faces {
             if !self.faces.contains_key(&id)
-                && let Some(view) = lm_gui_plugins::open_face(&plugin, id, self.scx.core.clone(), RACK_ZOOM, cx)
+                && let Some(entity) = lm_gui_plugins::open_face(&plugin, id, self.scx.core.clone(), RACK_ZOOM, cx)
             {
-                self.faces.insert(id, (plugin, view));
+                // (a face has no menu of its own to open: only the faceplate's grab matters)
+                let sub = cx.subscribe_in(&entity, window, move |w, _, e: &lm_gui_plugins::PanelEvent, _, cx| {
+                    if let lm_gui_plugins::PanelEvent::Grab(at) = e {
+                        w.begin_drag(id, *at, cx);
+                    }
+                });
+                self.faces.insert(id, (plugin, entity.into(), sub));
                 self.widen_dock(RACK_OUTER_W + 16.0, cx);
             }
         }
@@ -723,7 +859,8 @@ impl EffectWindow {
             let workspace = self.scx.workspace.clone();
             let core = self.scx.core.clone();
             let sub =
-                cx.subscribe_in(&entity, window, move |_, _, e: &lm_gui_plugins::PanelEvent, window, cx| match e {
+                cx.subscribe_in(&entity, window, move |w, _, e: &lm_gui_plugins::PanelEvent, window, cx| match e {
+                    lm_gui_plugins::PanelEvent::Grab(at) => w.begin_drag(id, *at, cx),
                     lm_gui_plugins::PanelEvent::OpenBinding(target) => {
                         crate::ui::midi::open_binding(&workspace, target.clone(), window, cx)
                     }
@@ -931,82 +1068,111 @@ impl Render for EffectWindow {
         let latency: u32 =
             ch.inserts.iter().map(|x| plugins.iter().find(|p| p.id == x.plugin).map_or(0, |p| p.latency)).sum();
         let mut rows: Vec<AnyElement> = Vec::new();
-        // The rack: every effect between the ears. A rack unit is its own faceplate, always there (two of half
-        // width share a row); any other effect is its card, with its controls under it when open
+        // The rack: a grid of four columns, the chain's order its layout (`rack_flow`): the units fill a row from
+        // the left, and one that does not fit in what is left of the row starts the next. A rack unit is its own
+        // faceplate, always there; any other effect is its card on a row of its own, with its controls under it
+        // when open
         let has_units = ch.inserts.iter().any(|x| unit_of(&x.plugin).is_some());
-        let mut k = 0;
-        while k < ch.inserts.len() {
-            let x = &ch.inserts[k];
-            if let Some((units, width, _)) = unit_of(&x.plugin) {
-                let h = f32::from(units) * UNIT_U;
-                let mut faces = vec![self.rack_unit(k, x, cx)];
-                let mut in_row = vec![(k, x)];
-                // a second unit of half width, of the same height, beside it
-                let pair = ch.inserts.get(k + 1).filter(|n| {
-                    width == lm_gui_plugins::RackWidth::Half
-                        && unit_of(&n.plugin).is_some_and(|u| (u.0, u.1) == (units, lm_gui_plugins::RackWidth::Half))
-                });
-                if let Some(n) = pair {
-                    faces.push(self.rack_unit(k + 1, n, cx));
-                    in_row.push((k + 1, n));
-                    k += 1;
-                } else if width == lm_gui_plugins::RackWidth::Half {
-                    // a blank plate fills the other half
-                    faces.push(
-                        div()
-                            .w(px(UNIT_W / 2.0))
-                            .h(px(h))
-                            .bg(gpui::rgb(0x18191b))
-                            .border_1()
-                            .border_color(gpui::rgb(0x0c0d0e))
-                            .into_any_element(),
-                    );
+        let cols: Vec<u8> = ch.inserts.iter().map(|x| columns_of(&x.plugin)).collect();
+        let cell_w = UNIT_W / f32::from(COLUMNS);
+        for row in rack_flow::flow(&cols) {
+            let first = row[0].index;
+            if unit_of(&ch.inserts[first].plugin).is_none() {
+                let x = &ch.inserts[first];
+                rows.push(rack_row(EAR_W, self.card(first, x, &plugins, cx)).into_any_element());
+                if self.open.contains(&x.id) {
+                    // its controls, pulled out under it, between the same rails
+                    let ctl = self.controls(x, &plugins, cx);
+                    let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
+                    rows.push(rack_row(EAR_W, drawer).into_any_element());
                 }
-                // The ears hold what a face has no place for: its bypass light and the button of its whole
-                // panel. A unit alone has the light at the left and the button at the right; two in a row have
-                // each its own ear
-                let (left, right) = match in_row.as_slice() {
-                    [(i, a), (j, b)] => {
-                        let mut l = vec![self.ear_light(*i, a, cx)];
-                        l.extend(self.ear_button(*i, a, cx));
-                        let mut r = vec![self.ear_light(*j, b, cx)];
-                        r.extend(self.ear_button(*j, b, cx));
-                        (l, r)
-                    }
-                    [(i, a)] => (vec![self.ear_light(*i, a, cx)], self.ear_button(*i, a, cx).into_iter().collect()),
-                    _ => (Vec::new(), Vec::new()),
-                };
-                rows.push(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .child(rack_ear_with(EAR_W, left))
-                        .child(div().w(px(UNIT_W)).h(px(h)).flex().children(faces))
-                        .child(rack_ear_with(EAR_W, right))
-                        .into_any_element(),
-                );
-                for (_, u) in in_row {
-                    if self.open.contains(&u.id) {
-                        let ctl = self.controls(u, &plugins, cx);
-                        let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
-                        rows.push(rack_row(EAR_W, drawer).into_any_element());
-                    }
-                }
-                k += 1;
                 continue;
             }
-            rows.push(rack_row(EAR_W, self.card(k, x, &plugins, cx)).into_any_element());
-            if self.open.contains(&x.id) {
-                // its controls, pulled out under it, between the same rails
-                let ctl = self.controls(x, &plugins, cx);
-                let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
-                rows.push(rack_row(EAR_W, drawer).into_any_element());
+            // a row is as high as its tallest unit; the shorter ones sit at the top, a blank panel under them
+            let height_of = |k: usize| unit_of(&ch.inserts[k].plugin).map_or(1, |u| u.0);
+            let h = row.iter().map(|p| f32::from(height_of(p.index)) * UNIT_U).fold(0.0, f32::max);
+            let mut cells: Vec<AnyElement> = Vec::new();
+            let (mut left, mut right) = (Vec::new(), Vec::new());
+            for p in &row {
+                let x = &ch.inserts[p.index];
+                let uh = f32::from(height_of(p.index)) * UNIT_U;
+                let home = p.home();
+                match home {
+                    Home::Left => {
+                        left.push(self.ear_light(p.index, x, cx));
+                        left.extend(self.ear_button(p.index, x, cx));
+                    }
+                    Home::Right => {
+                        right.push(self.ear_light(p.index, x, cx));
+                        right.extend(self.ear_button(p.index, x, cx));
+                    }
+                    Home::Both => {
+                        left.push(self.ear_light(p.index, x, cx));
+                        right.extend(self.ear_button(p.index, x, cx));
+                    }
+                    Home::Inside => {}
+                }
+                let mut cell = div()
+                    .w(px(f32::from(p.cols) * cell_w))
+                    .h(px(h))
+                    .flex_none()
+                    .flex()
+                    .flex_col()
+                    .child(self.rack_unit(p.index, x, home == Home::Inside, cx));
+                if uh < h {
+                    cell = cell.child(blank_panel(f32::from(p.cols) * cell_w, h - uh));
+                }
+                cells.push(cell.into_any_element());
             }
-            k += 1;
+            let end = row.last().map_or(0, |p| p.col + p.cols);
+            if end < COLUMNS {
+                cells.push(blank_panel(f32::from(COLUMNS - end) * cell_w, h));
+            }
+            // an ear grabs the unit at its side
+            let (first_id, last_id) = (ch.inserts[first].id, ch.inserts[row[row.len() - 1].index].id);
+            rows.push(
+                div()
+                    .flex()
+                    .flex_none()
+                    .child(
+                        rack_ear_with(EAR_W, left).cursor_grab().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(first_id, ev.position, cx)),
+                        ),
+                    )
+                    .child(div().w(px(UNIT_W)).h(px(h)).flex().children(cells))
+                    .child(
+                        rack_ear_with(EAR_W, right).cursor_grab().on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(last_id, ev.position, cx)),
+                        ),
+                    )
+                    .into_any_element(),
+            );
+            for p in &row {
+                let u = &ch.inserts[p.index];
+                if self.open.contains(&u.id) {
+                    let ctl = self.controls(u, &plugins, cx);
+                    let drawer = div().flex().flex_col().gap(px(6.)).p(px(6.)).bg(c(THEME.bg1)).children(ctl);
+                    rows.push(rack_row(EAR_W, drawer).into_any_element());
+                }
+            }
         }
         if ch.inserts.is_empty() {
             rows.push(caption(tr("No effects")).into_any_element());
         }
+        // while a unit is dragged: a lit bar where it would drop (relative to the grid, which holds it)
+        let marker = self.unit_drag.as_ref().filter(|d| d.moved).and_then(|d| {
+            let slot = d.slot?;
+            let from = ch.inserts.iter().position(|x| x.id == d.id)?;
+            rack_flow::target_index(from, slot)?;
+            let b = *self.slots.borrow().get(&ch.inserts[slot.item].id)?;
+            let r = Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() };
+            let (bar, vertical) = rack_flow::marker(r, cols[slot.item] == COLUMNS, slot.after, 4.0);
+            let o = self.grid.get().origin;
+            Some((bar.x - o.x.as_f32(), bar.y - o.y.as_f32(), bar.w, bar.h, vertical))
+        });
+        let grid = self.grid.clone();
         div()
             .id("effect-window")
             .debug_selector(|| "effect-window".into())
@@ -1016,17 +1182,13 @@ impl Render for EffectWindow {
             .bg(c(THEME.bg1))
             .text_color(c(THEME.text))
             .on_mouse_move(cx.listener(|w, ev: &MouseMoveEvent, _, cx| {
-                // a card dragged past its edge moves one place, as the legacy's
-                if let Some(d) = &w.card_drag {
-                    let dy = ev.position.y.as_f32() - d.start_y;
-                    if dy.abs() > CARD_H {
-                        let id = d.id;
-                        let at = w.channel_view(cx).and_then(|c| c.inserts.iter().position(|x| x.id == id));
-                        if let Some(at) = at {
-                            let to = if dy < 0.0 { at.saturating_sub(1) } else { at + 1 };
-                            w.move_to(id, to, cx);
-                        }
-                        w.card_drag = Some(CardDrag { id, start_y: ev.position.y.as_f32() });
+                // a unit grabbed and moved: the marker follows the pointer (a button released outside ends it)
+                if w.unit_drag.is_some() {
+                    if ev.pressed_button == Some(MouseButton::Left) {
+                        w.drag_to(ev.position, cx);
+                    } else {
+                        w.unit_drag = None;
+                        cx.notify();
                     }
                     return;
                 }
@@ -1035,7 +1197,7 @@ impl Render for EffectWindow {
             .on_mouse_up(
                 MouseButton::Left,
                 cx.listener(|w, _: &MouseUpEvent, _, cx| {
-                    w.card_drag = None;
+                    w.finish_drag(cx);
                     drag_end(w, cx)
                 }),
             )
@@ -1106,7 +1268,22 @@ impl Render for EffectWindow {
                                     .flex()
                                     .flex_col()
                                     .bg(gpui::rgb(0x121314))
+                                    .relative()
+                                    .child(
+                                        canvas(move |b, _, _| grid.set(b), |_, _, _, _| {}).absolute().size_full(),
+                                    )
                                     .children(rows)
+                                    .children(marker.map(|(x, y, w, h, _)| {
+                                        div()
+                                            .absolute()
+                                            .left(px(x))
+                                            .top(px(y))
+                                            .w(px(w))
+                                            .h(px(h))
+                                            .rounded(px(2.))
+                                            .bg(c(THEME.yellow))
+                                            .shadow_sm()
+                                    }))
                                     .child(
                                         rack_row(EAR_W, div().h(px(UNIT_U)).bg(gpui::rgb(0x08080a)))
                                             .flex_1(),
