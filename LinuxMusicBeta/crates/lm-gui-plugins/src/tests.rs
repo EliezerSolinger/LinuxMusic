@@ -857,6 +857,11 @@ fn pultec_hlf3c(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn emt140(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::emt140::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn oscilloscope(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_effects::oscilloscope::DESCRIPTOR);
 }

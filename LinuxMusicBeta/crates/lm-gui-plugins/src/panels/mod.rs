@@ -8,6 +8,7 @@ pub mod compressor;
 pub mod crossovereq;
 pub mod delay;
 pub mod effects;
+pub mod emt140;
 pub mod eq;
 pub mod freeboy;
 pub mod frequencyshifter;
@@ -90,6 +91,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (pultec_eqh2::ID, || &pultec_eqh2::PANEL),
     (pultec_hlf3c::ID, || &pultec_hlf3c::PANEL),
     (re201::ID, || &re201::PANEL),
+    (emt140::ID, || &emt140::PANEL),
     (urei1176::ID, || &urei1176::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
@@ -142,6 +144,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     pultec_eqh2::ASSETS,
     pultec_hlf3c::ASSETS,
     re201::ASSETS,
+    emt140::ASSETS,
     urei1176::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,

@@ -5,6 +5,7 @@ pub mod dbx160x;
 pub mod dbx160x_fit;
 pub mod dbx231;
 pub mod dbx_xl;
+pub mod emt140;
 pub mod fairchild670;
 pub mod pultec_eqp1a;
 pub mod pultec_eqp1a_fit;
