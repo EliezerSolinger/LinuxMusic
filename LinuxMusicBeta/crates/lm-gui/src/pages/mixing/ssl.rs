@@ -571,10 +571,14 @@ impl MixingPage {
         s.ends(COL[0], 10.0, "16", "350");
         s.put(COL[0] + 1.5, 38.5, self.s_switch(ch, "hpfin", "HPF", HPF_IN, pal::LED_AMBER, 24.0, 10.0, cx));
         s.put(COL[1] + 1.5, 41.0, self.s_switch(ch, "split", "SPLIT", SPLIT, pal::LED_AMBER, 24.0, 10.0, cx));
-        self.s_put(&mut s, ch, MONO_BASS, cap, "MONO BASS", 0, 51.0, false, cx);
-        s.ends(COL[0], 51.0, "0", "100");
-        self.s_put(&mut s, ch, MONO_FREQ, cap, "Hz", 1, 55.0, false, cx);
-        s.ends(COL[1], 55.0, "20", "500");
+        // (the mono bass sums the two sides under its frequency: only a stereo module has it; a mono channel has
+        // one side, and a blank panel there)
+        if ch.stereo {
+            self.s_put(&mut s, ch, MONO_BASS, cap, "MONO BASS", 0, 51.0, false, cx);
+            s.ends(COL[0], 51.0, "0", "100");
+            self.s_put(&mut s, ch, MONO_FREQ, cap, "Hz", 1, 55.0, false, cx);
+            s.ends(COL[1], 55.0, "20", "500");
+        }
         div().flex().flex_col().items_center().child(ssl::section("FILTERS", INNER_W, u)).child(s.build(FILTERS_H))
     }
 
