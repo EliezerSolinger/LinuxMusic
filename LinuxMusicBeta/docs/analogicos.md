@@ -104,6 +104,19 @@ próximo.
       saturando: Newton de 4 passos e continuação em 5 % das amostras); o econômico pela metade. A otimizar.
 - [ ] dbx 160X (09/12: o 160X, que tem esquema publicado, no lugar do 160A; os chips dbx, o VCA 2150 e o RMS 2252,
       pelas equações das folhas de dados; o resto, op-amps e a rede de diodos do OverEasy, como circuito)
+  - [x] Controle como circuito (`spice/dbx160x-control.cir`, do esquema do manual de serviço 5.2): o amplificador de
+        limiar U104B, a curva OverEasy U104A com os diodos D107–D109, o retificador D110 e U105B, o retificador de
+        precisão do joelho duro U105A; op-amps 4558 por macromodelo. A/B contra o ngspice -82 a -106 dB
+  - [x] Os chips pelas folhas (`analog/dbx160x.rs`): o 2252 como média quadrática exponencial com τ = CT 0,0259 / IT
+        (C150 10 µF, R195 1,69 M: 38,4 ms), o 2150 com o seu ganho exponencial (6,1 mV/dB) e a sua 2ª harmônica
+  - [x] Contra o manual (`lm-dsp/tests/dbx160x.rs`): limiar de -40 a +20 dBu; razões 1:1, 2:1, 4:1, infinito e -1:1
+        com 0,25 dB; OverEasy contra o joelho duro; OUTPUT GAIN até +20 dB; +25 dBu de saída; o par ligado. Custo
+        4,4 % de um núcleo (o econômico, a curva estática tirada do próprio circuito, 0,2 %)
+  - [ ] Plugin `dbx160x`, painel fiel, traduções
+  - Deduzido: a entrada de 10 k do U105A vem da saída do U104B (a linha some no feixe do desenho; assim as duas curvas
+    têm a mesma assíntota, 0,148 V/dB, como têm de ter); a placa de saída (RATIO, OUTPUT GAIN, o driver do VCA, esquema
+    340275) não está publicada: a sua lei é a do manual; o ligamento estéreo como a soma das duas entradas nos
+    detectores.
 - [ ] dbx 166XL/166xs
 - [ ] dbx 266XL/266xs
 - [ ] Os compressores da faixa de canal da mesa sobre os motores novos

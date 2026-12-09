@@ -1,0 +1,88 @@
+* dbx 160X: the gain control, from the 160X service manual's schematic (5.2): the threshold amplifier U104B, the
+* OverEasy curve U104A with its diode string, the rectifier D110 into U105B, and the hard knee's precision rectifier
+* U105A. Its input (VIN) is the RMS detector U202's output (the 2252's: its equations, analog/dbx160x.rs); its output
+* the compression voltage at S103A (OverEasy in or out). The front panel's RATIO and OUTPUT GAIN and the VCA's driver
+* are on the output board (schematic 340275, not published): their law is the manual's (analog/dbx160x.rs).
+*
+* The 4558s: each a transconductance of 1 S into 100 k (100 dB) with its dominant pole (3 MHz of gain-bandwidth), a
+* 50 ohm output, and its output clamped about 1.5 V inside the +-12 V rails
+VIN rms 0 0
+Vp vp 0 DC 12
+Vn vn 0 DC -12
+Vcp cp 0 DC 10.0
+Vcn cn 0 DC -10.0
+.model DCL D(IS=1e-14 N=1)
+.model D1040 D(IS=2.52n N=1.752)
+*
+* U104B: non-inverting on the RMS output (1 + 23.2 k / 806); into its inverting input THRESHOLD (VR146, 20 k linear
+* across the rails, through R144 49.9 k), the offset trim VR140 (through R141 300 k; at its middle) and R142 (2.7 M
+* from -12 V)
+RV146a vp thr 10k
+RV146b thr vn 10k
+R144 thr n4b 49.9k
+R141 vp n4b 600k
+R141b vn n4b 600k
+R142 vn n4b 2.7meg
+R143 n4b o4b 23.2k
+R145 n4b 0 806
+G4b 0 i4b rms n4b 1
+R4b i4b 0 100k
+C4b i4b 0 0.53n
+D4bp i4b cp DCL
+D4bn cn i4b DCL
+G4bo 0 o4b i4b 0 0.02
+R4bo o4b 0 50
+*
+* U104A: R147 11.5 k and R148 604 from U104B into its non-inverting input; R151 10 k feedback, R150 30.1 k to the
+* diode string D107-D109 (anodes at ground) that R149 154 k pulls from -12 V: the OverEasy curve
+R147 o4b p4a 11.5k
+R148 p4a 0 604
+R151 n4a o4a 10k
+R150 n4a dd 30.1k
+R149 vn dd 154k
+D107 d1 dd D1040
+D108 d2 d1 D1040
+D109 0 d2 D1040
+* (the nodes between diodes, for the solver: their leakage)
+Rl1 d1 0 1g
+Rl2 d2 0 1g
+G4a 0 i4a p4a n4a 1
+R4a i4a 0 100k
+C4a i4a 0 0.53n
+D4ap i4a cp DCL
+D4an cn i4a DCL
+G4ao 0 o4a i4a 0 0.02
+R4ao o4a 0 50
+*
+* D110 into U105B (R152 10 k, R153 133 k, inverting): the OverEasy compression voltage
+D110 o4a k110 D1040
+Rl3 k110 0 1g
+R152 k110 n5b 10k
+R153 n5b o5b 133k
+G5b 0 i5b 0 n5b 1
+R5b i5b 0 100k
+C5b i5b 0 0.53n
+D5bp i5b cp DCL
+D5bn cn i5b DCL
+G5bo 0 o5b i5b 0 0.02
+R5bo o5b 0 50
+*
+* U105A: the hard knee's precision rectifier (10 k in, D133 back, D114 and R168 8.06 k out), from U104B's output (a
+* deduction: the schematic's line from its 10 k input runs off the drawing's bus; from there its slope, 0.147 V/dB,
+* is the OverEasy path's far above the knee, 0.129)
+R10k o4b n5a 10k
+D133 o5a n5a D1040
+D114 hx o5a D1040
+R168 n5a hx 8.06k
+Rhx hx 0 1meg
+G5a 0 i5a 0 n5a 1
+R5a i5a 0 100k
+C5a i5a 0 0.53n
+D5ap i5a cp DCL
+D5an cn i5a DCL
+G5ao 0 o5a i5a 0 0.02
+R5ao o5a 0 50
+*@ output easy o5b 0
+*@ output hard hx 0
+*@ output threshold o4b 0
+*@ exact RV146a RV146b
