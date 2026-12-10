@@ -134,6 +134,7 @@ impl Clone for Voice {
 }
 
 impl Synth for Sfxr {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = 22;
 

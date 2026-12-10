@@ -85,6 +85,7 @@ fn the_real_program_makes_music_saves_and_reopens(cx: &mut TestAppContext) {
     // a TripleOscillator track, at the end of the arrangement
     let comp = ws.read_with(cx, |ws, _| ws.composition.clone());
     click(cx, "add-instrument-track");
+    crate::screens::effect_picker::pick_in_window(cx, "tripleoscillator");
     let tracks = model::tracks(&root(&ws, cx));
     let t = tracks.last().expect("a track").clone();
     assert_eq!(t.instrument.as_ref().map(|i| i.1.to_string()), Some("tripleoscillator".into()), "{tracks:?}");

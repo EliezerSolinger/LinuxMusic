@@ -1,7 +1,6 @@
 //! Owner: agent C. The instrument window (approved design 05): a docked panel with the track's name and colour, the
-//! instrument and "Swap", the presets on top (previous, next, the list, save), text tabs (Instrument, Envelopes and
-//! filter, Note effects, Effects (n), MIDI, Tuning) and a fixed footer (volume, pitch, bend range, where the
-//! outputs go, the test keyboard).
+//! instrument and "Swap", the presets on top (previous, next, the list, save), text tabs (Instrument, Note effects, Effects (n), MIDI,
+//! Tuning) and a fixed footer (volume, pitch, bend range, where the outputs go, the test keyboard).
 //!
 //! The first half of the file is THE GENERIC PLUGIN EDITOR, shared with the effect window: the controls come from
 //! the plugin's schema through the port (`CorePort::plugin_schema`): a knob for a real parameter (linear or log), a
@@ -28,6 +27,7 @@ use gpui::{
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
+use lm_port::envelopes::{self, ShapingView};
 use lm_port::{
     BrowsePage, EditOp, Feed, FieldKind, Label, Loading, NodeId, NodeSchema, Pending, PluginInfo, Ref, Scale, Target,
     Topic, Value,
@@ -1178,7 +1178,6 @@ fn is_function_key(k: &str) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
     Instrument,
-    Envelopes,
     NoteEffects,
     Effects,
     Midi,
@@ -1186,11 +1185,10 @@ pub enum Tab {
 }
 
 impl Tab {
-    pub const ALL: [Tab; 6] = [Tab::Instrument, Tab::Envelopes, Tab::NoteEffects, Tab::Effects, Tab::Midi, Tab::Tuning];
+    pub const ALL: [Tab; 5] = [Tab::Instrument, Tab::NoteEffects, Tab::Effects, Tab::Midi, Tab::Tuning];
     fn title(self) -> &'static str {
         match self {
             Tab::Instrument => "Instrument",
-            Tab::Envelopes => "Envelopes and filter",
             Tab::NoteEffects => "Note effects",
             Tab::Effects => "Effects",
             Tab::Midi => "MIDI",
@@ -1202,7 +1200,6 @@ impl Tab {
 #[derive(Clone, Debug, PartialEq)]
 pub enum IwPopup {
     Tracks,
-    Swap,
     Presets,
     /// where a track output goes, by its index
     Output(usize),
@@ -1239,6 +1236,9 @@ pub struct InstrumentWindow {
     /// The envelope graph's scale: 0 dynamic (the time axis fits the envelope), 1 absolute (a fixed axis), 2 relative
     /// (the height is the full range whatever the amount)
     env_scale: u8,
+    /// The instrument whose "kept from the imported project" section was shown: it stays while the user brings the
+    /// amounts back to zero, not vanishing under the pointer
+    kept_shaping: Option<NodeId>,
     held: Option<u8>,
     /// a note was started by the mouse and the button is still down: the release is read wherever the pointer is
     pointer_down: bool,
@@ -1289,27 +1289,6 @@ impl ParamHost<IwPopup> for InstrumentWindow {
                         .checked(id == track)
                 })
                 .collect(),
-            IwPopup::Swap => {
-                let cur = tracks.iter().find(|t| t.id == track).and_then(|t| t.instrument.clone()).map(|(_, p)| p);
-                let plugins = port.plugins();
-                let mut list: Vec<&PluginInfo> = plugins.iter().filter(|p| p.instrument).collect();
-                list.sort_by_key(|p| (p.third_party, p.category.clone(), p.id.clone()));
-                let mut items = Vec::new();
-                let mut last: Option<Arc<str>> = None;
-                for p in list {
-                    if last.as_ref() != Some(&p.category) {
-                        items.push(MenuItem::heading(tr_first(&[&format!("category.{}", p.category)], &p.category)));
-                        last = Some(p.category.clone());
-                    }
-                    let id = p.id.clone();
-                    let checked = cur.as_deref() == Some(&*id);
-                    items.push(
-                        MenuItem::new(plugin_name(&plugins, &p.id), move |w: &mut Self, _, cx| w.swap(&id, cx))
-                            .checked(checked),
-                    );
-                }
-                items
-            }
             IwPopup::Presets => {
                 let Some((node, _)) = tracks.iter().find(|t| t.id == track).and_then(|t| t.instrument.clone()) else {
                     return Vec::new();
@@ -1384,6 +1363,7 @@ impl InstrumentWindow {
             target: 0,
             keyboard: false,
             env_scale: 0,
+            kept_shaping: None,
             held: None,
             pointer_down: false,
             live: Live::default(),
@@ -1527,15 +1507,6 @@ impl InstrumentWindow {
         self.set_track(Some(next), cx);
     }
 
-    /// Swaps the instrument without removing the track (design 05): a new node, whose id the document gives; the
-    /// outputs follow its ports (I-3.9)
-    fn swap(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        let Some(track) = self.track else { return };
-        let node = Value::object([("plugin", Value::text(plugin)), ("state", Value::empty_object())]);
-        let core = self.scx.core.clone();
-        apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx);
-    }
-
     /// The presets of a plugin, from the browser service's Presets page (Waiting keeps the last list)
     fn refresh_presets(&mut self, plugin: &str, cx: &mut Context<Self>) {
         let r = self.scx.core.update(cx, |core, _| core.port_mut().browse(BrowsePage::Presets, None, false));
@@ -1644,12 +1615,12 @@ impl InstrumentWindow {
                 line()
                     .child(plugin_chip(info, &plugin))
                     .child(div().text_size(px(12.)).text_color(c(THEME.text2)).child(plugin_name(plugins, &plugin)))
-                    .child(button("iw-swap", tr("Swap ▾"), false, 0).debug_selector(|| "iw-swap".into()).on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|w, ev: &MouseDownEvent, _, cx| {
-                            w.editor.popup = Some((Popup::Own(IwPopup::Swap), ev.position));
-                            cx.stop_propagation();
-                            cx.notify();
+                    // the instrument explorer, aimed at this track (the Sampler's formats and kits are in it)
+                    .child(button("iw-swap", tr("Swap…"), false, 0).debug_selector(|| "iw-swap".into()).on_click(
+                        cx.listener(|w, _, _, cx| {
+                            if let Some(track) = w.track {
+                                super::effect_picker::open_swap(w.scx.core.clone(), track, cx);
+                            }
                         }),
                     ))
                     .child(div().flex_1())
@@ -1952,6 +1923,11 @@ impl InstrumentWindow {
             }
             _ => out.extend(grouped(self, own, &plugin_name(plugins, &plugin), cx)),
         }
+        // the generic envelopes and filter, for the instruments that have none of their own
+        match self.shaping_view(node, &plugin, ctls) {
+            ShapingView::Hidden => {}
+            v => out.push(self.shaping_section(ctls, v == ShapingView::Kept, cx)),
+        }
         // the outputs (I-3.9): one per port of the instrument, each to a desk channel
         let channels = model::channels(port.root());
         let rows: Vec<AnyElement> = t
@@ -2088,18 +2064,57 @@ impl InstrumentWindow {
             .into_any_element()
     }
 
-    fn envelopes_tab(&self, ctls: &[Ctl], cx: &Context<Self>) -> Vec<AnyElement> {
-        let t = ["vol", "cut", "res"][self.target];
-        let find = |k: &str| ctls.iter().find(|x| x.key() == k).cloned();
-        if find("volAttack").is_none() {
-            return vec![notice(tr("Not available for this instrument"))];
+    /// What the "Envelope and filter" section does for this instrument (lm_port::envelopes): shown for the ones with
+    /// no envelopes of their own, kept (with a note) where an imported project set it on one that has
+    fn shaping_view(&self, node: NodeId, plugin: &str, ctls: &[Ctl]) -> ShapingView {
+        let find = |k: &str| ctls.iter().find(|x| x.key() == k);
+        let has_params = find("volAttack").is_some();
+        let format = find("format").map(|x| x.choice.clone());
+        let in_use = self.kept_shaping == Some(node)
+            || ["vol", "cut", "res"].iter().any(|t| {
+                ["Amount", "LfoAmount"].iter().any(|n| find(&format!("{t}{n}")).is_some_and(|x| x.value != 0.0))
+            })
+            || find("filterOn").is_some_and(|x| x.value >= 0.5);
+        envelopes::shaping_view(plugin, format.as_deref(), has_params, in_use)
+    }
+
+    /// The "Envelope and filter" section of the Instrument tab: the volume, cutoff and resonance envelopes with
+    /// their LFOs, and the filter (the same controls and graphs the generic tab had, which is gone)
+    fn shaping_section(&self, ctls: &[Ctl], kept: bool, cx: &Context<Self>) -> AnyElement {
+        let mut body = self.envelopes_body(ctls, cx);
+        if kept {
+            body.insert(0, notice(tr("Kept from the imported project: this instrument has its own envelopes")));
         }
+        div()
+            .id("iw-shaping")
+            .debug_selector(|| "iw-shaping".into())
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(c(THEME.text2))
+                    .child(tr("Envelope and filter")),
+            )
+            .children(body)
+            .into_any_element()
+    }
+
+    fn envelopes_body(&self, ctls: &[Ctl], cx: &Context<Self>) -> Vec<AnyElement> {
+        let find = |k: &str| ctls.iter().find(|x| x.key() == k).cloned();
+        // (the Sampler has the volume envelope only)
+        let present: Vec<usize> =
+            ["vol", "cut", "res"].iter().enumerate().filter(|(_, t)| find(&format!("{t}Attack")).is_some()).map(|(k, _)| k).collect();
+        let target = if present.contains(&self.target) { self.target } else { 0 };
+        let t = ["vol", "cut", "res"][target];
         let mut out = vec![
             div()
                 .flex()
                 .gap(px(4.))
-                .children(["Volume", "Cutoff", "Resonance"].into_iter().enumerate().map(|(k, l)| {
-                    button(SharedString::from(format!("iw-target-{k}")), tr(l), self.target == k, THEME.green)
+                .children(["Volume", "Cutoff", "Resonance"].into_iter().enumerate().filter(|(k, _)| present.contains(k)).map(|(k, l)| {
+                    button(SharedString::from(format!("iw-target-{k}")), tr(l), target == k, THEME.green)
                         .h(px(22.))
                         .px(px(10.))
                         .debug_selector(move || format!("iw-target-{k}"))
@@ -2812,8 +2827,9 @@ impl InstrumentWindow {
             super::browser::Dragged::Plugin(id) => {
                 let is_instrument = self.scx.core.read(cx).port().plugins().iter().any(|p| p.id == *id && p.instrument);
                 if is_instrument {
-                    let id = id.clone();
-                    self.swap(&id, cx);
+                    if let Some(track) = self.track {
+                        super::effect_picker::swap_instrument(&self.scx.core.clone(), track, id, None, cx);
+                    }
                 }
             }
             super::browser::Dragged::Entry(e) => {
@@ -3055,10 +3071,18 @@ impl Render for InstrumentWindow {
             }
             None => Vec::new(),
         };
+        if let Some((node, plugin)) = t.instrument.clone() {
+            // the "kept" section stays open while its amounts are brought back to zero; a change of format that
+            // gives the instrument no envelopes of its own (or another instrument) forgets it
+            match self.shaping_view(node, &plugin, &ctls) {
+                ShapingView::Kept => self.kept_shaping = Some(node),
+                ShapingView::Shown if self.kept_shaping == Some(node) => self.kept_shaping = None,
+                _ => {}
+            }
+        }
         self.update_panel(t.instrument.clone(), window, cx);
         let body: Vec<AnyElement> = match self.tab {
             Tab::Instrument => self.instrument_tab(&t, &ctls, &plugins, cx),
-            Tab::Envelopes => self.envelopes_tab(&ctls, cx),
             Tab::NoteEffects => self.note_effects_tab(&plugins, cx),
             Tab::Effects => self.effects_tab(&t, &plugins, cx),
             Tab::Midi => self.midi_tab(cx),

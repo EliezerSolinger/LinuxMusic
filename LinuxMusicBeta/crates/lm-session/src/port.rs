@@ -404,37 +404,117 @@ impl LocalPort {
     }
 
     /// The plugins of the Instruments or Effects page by category (F-BRW-009/010): the category folders, each with
-    /// its plugins
+    /// its plugins. Each entry's `info` carries its two-level place (`category`, `category_name`, `sub`, `sub_name`
+    /// and their orders), its `origin` and its description, which is what the explorers show. The Instruments page also
+    /// lists the Sampler's kinds of source (`variant`: its formats and its drum kits, with the `state` that starts the
+    /// Sampler on them), and the Effects page the note effects (their category is `midi-…`), which the effect explorer
+    /// leaves out and the MIDI effects explorer shows
     fn plugin_categories(&self, page: BrowsePage) -> Vec<(BrowseEntry, Vec<BrowseEntry>)> {
+        use crate::browser::{origin_name, origin_of, place_of};
         let instrument = page == BrowsePage::Instruments;
-        let want = if instrument { lm_plugin::PluginKind::Instrument } else { lm_plugin::PluginKind::Effect };
-        let mut cats: BTreeMap<&'static str, (&'static str, Vec<BrowseEntry>)> = BTreeMap::new();
-        for d in self.session.registry().entries().filter(|d| d.kind == want) {
-            let (key, label) = if d.third_party {
-                crate::browser::third_party_category(d.id)
+        let mut cats: BTreeMap<(u16, &'static str), (&'static str, Vec<BrowseEntry>)> = BTreeMap::new();
+        let mut put = |order: u16, key: &'static str, label: &'static str, entry: BrowseEntry| {
+            cats.entry((order, key)).or_insert((label, Vec::new())).1.push(entry);
+        };
+        let place_info = |info: Value, place: &crate::browser::Place, origin: Option<&str>| {
+            let info = info
+                .with("category", Value::text(place.category))
+                .with("category_name", Value::text(place.category_name))
+                .with("sub", Value::text(place.sub))
+                .with("sub_name", Value::text(place.sub_name))
+                .with("category_order", Value::int(i64::from(place.category_order)))
+                .with("sub_order", Value::int(i64::from(place.sub_order)));
+            match origin {
+                Some(o) => info.with("origin", Value::text(o)).with("origin_name", Value::text(origin_name(o))),
+                None => info,
+            }
+        };
+        for d in self.session.registry().entries() {
+            let wanted = if instrument { d.kind == lm_plugin::PluginKind::Instrument } else { d.kind != lm_plugin::PluginKind::Instrument };
+            if !wanted {
+                continue;
+            }
+            let place = if d.third_party {
+                let (c, cn, s, sn) = crate::browser::third_party_category(d.id);
+                let sub_order = ["third_party_clap", "third_party_vst3", "third_party_lv2", "third_party_ladspa"]
+                    .iter()
+                    .position(|k| *k == s)
+                    .unwrap_or(4) as u16;
+                crate::browser::Place {
+                    category: c,
+                    category_name: cn,
+                    sub: s,
+                    sub_name: sn,
+                    category_order: 100,
+                    sub_order,
+                }
             } else {
-                crate::browser::plugin_category(d.id, instrument)
+                place_of(d.id)
             };
-            cats.entry(key).or_insert((label, Vec::new())).1.push(BrowseEntry {
-                id: entry_id(page, d.id),
-                parent: Some(entry_id(page, &format!("category:{key}"))),
-                name: Arc::from(d.name),
-                kind: EntryKind::Plugin,
-                factory: false,
-                hidden: false,
-                favorite: false,
-                info: plugin_info(
-                    Value::object([
-                        ("plugin", Value::text(d.id)),
-                        ("category", Value::text(key)),
-                        ("third_party", Value::bool(d.third_party)),
-                    ]),
-                    d.id,
-                ),
-            });
+            if place.category == "hidden" {
+                continue;
+            }
+            // the browser's folders: a third-party plugin's is its format's, the program's own is its category
+            let (key, label) =
+                if d.third_party { (place.sub, place.sub_name) } else { (place.category, place.category_name) };
+            put(
+                if d.third_party { 100 + place.sub_order } else { place.category_order },
+                key,
+                label,
+                BrowseEntry {
+                    id: entry_id(page, d.id),
+                    parent: Some(entry_id(page, &format!("category:{key}"))),
+                    name: Arc::from(d.name),
+                    kind: EntryKind::Plugin,
+                    factory: false,
+                    hidden: false,
+                    favorite: false,
+                    info: plugin_info(
+                        place_info(
+                            Value::object([
+                                ("plugin", Value::text(d.id)),
+                                ("third_party", Value::bool(d.third_party)),
+                            ]),
+                            &place,
+                            if d.third_party { None } else { origin_of(d.id) },
+                        ),
+                        d.id,
+                    ),
+                },
+            );
+        }
+        if instrument {
+            for v in crate::browser::sampler_variants() {
+                let p = v.place;
+                put(
+                    p.category_order,
+                    p.category,
+                    p.category_name,
+                    BrowseEntry {
+                        id: entry_id(page, &v.id),
+                        parent: Some(entry_id(page, &format!("category:{}", p.category))),
+                        name: Arc::from(v.name.as_str()),
+                        kind: EntryKind::Plugin,
+                        factory: false,
+                        hidden: false,
+                        favorite: false,
+                        info: place_info(
+                            Value::object([
+                                ("plugin", Value::text(lm_plugins_sampler::ID)),
+                                ("third_party", Value::bool(false)),
+                                ("variant", Value::text(v.id.as_str())),
+                                ("state", v.state.clone()),
+                                ("description", Value::text(v.description)),
+                            ]),
+                            &p,
+                            None,
+                        ),
+                    },
+                );
+            }
         }
         cats.into_iter()
-            .map(|(key, (label, kids))| {
+            .map(|((_, key), (label, kids))| {
                 let folder = BrowseEntry {
                     id: entry_id(page, &format!("category:{key}")),
                     parent: None,

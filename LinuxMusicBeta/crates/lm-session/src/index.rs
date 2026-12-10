@@ -548,10 +548,11 @@ impl Index {
         if !q.fav {
             for p in &cx.plugins {
                 let group = if p.instrument { "instrument" } else { "effect" };
-                let (cat, _) = if p.third_party {
-                    crate::browser::third_party_category(&p.id)
+                // (the folder's key: a third-party plugin's is its format's, the program's own is its category)
+                let cat = if p.third_party {
+                    crate::browser::third_party_category(&p.id).2
                 } else {
-                    plugin_category(&p.id, p.instrument)
+                    plugin_category(&p.id, p.instrument).0
                 };
                 let tags = vec![cat.to_owned()];
                 if !q.wants_group(group) || !q.wants_tags(&tags) {

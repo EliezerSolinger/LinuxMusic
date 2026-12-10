@@ -388,6 +388,7 @@ impl FreeBoySynth {
 }
 
 impl Synth for FreeBoySynth {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = PARAMS;
 

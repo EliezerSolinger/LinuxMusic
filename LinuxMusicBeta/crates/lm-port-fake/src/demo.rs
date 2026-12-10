@@ -169,6 +169,11 @@ pub fn registry_with(real: Vec<NodeSchema>) -> Result<SchemaRegistry> {
         if *id == "tripleoscillator" || *id == "sampler" {
             s = add_instrument_functions(s);
         }
+        if *id == "sampler" {
+            // the real Sampler's formats (lm-plugins-sampler): the SoundFont, SFZ, GIG and PAT bring their own
+            // envelopes, the audio file, the kit and the pads do not
+            s = s.field(FieldSpec::choice("format", &["none", "sf2", "sfz", "pat", "audio", "kit", "gig", "pads"], "audio"));
+        }
         s = match *id {
             "arpeggiator" => s
                 .field(FieldSpec::choice("chord", &["octave", "major", "minor"], "octave"))

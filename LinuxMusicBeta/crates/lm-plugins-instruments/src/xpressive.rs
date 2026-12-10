@@ -247,6 +247,7 @@ pub struct Voice {
 }
 
 impl Synth for Xpressive {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = PARAMS.len();
 

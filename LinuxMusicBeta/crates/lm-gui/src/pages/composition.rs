@@ -947,8 +947,6 @@ impl CompositionPage {
         self.track_hits.borrow().iter().find(|(.., t)| *t == track).map(|(y, h, _)| (*y, *h))
     }
 
-    /// A new track at the end: an instrument track with the TripleOscillator, as the legacy's default, or an
-    /// audio track; its main output goes to the master (I-3.9)
     /// A new empty folder track at the end (F-ARR-010); tracks go into it from their menu or by dragging
     fn add_folder(&mut self, cx: &mut Context<Self>) {
         let n = self.tracks(cx).len();
@@ -961,18 +959,17 @@ impl CompositionPage {
         );
     }
 
+    /// A new audio track at the end (its main output goes to the master, I-3.9); an instrument track opens the
+    /// instrument explorer, which makes it with the instrument chosen
     fn add_track(&mut self, instrument: bool, cx: &mut Context<Self>) {
+        if instrument {
+            crate::screens::effect_picker::open_new_track(self.core.clone(), cx);
+            return;
+        }
         let n = self.tracks(cx).len();
-        let node = if instrument {
-            Value::object([
-                ("name", Value::text("TripleOscillator")),
-                ("instrument", Value::object([("plugin", Value::text("tripleoscillator"))])),
-            ])
-        } else {
-            Value::object([("name", Value::text(trf("Audio {0}", &[&(n + 1)])))])
-        };
+        let node = Value::object([("name", Value::text(trf("Audio {0}", &[&(n + 1)])))]);
         self.apply(
-            if instrument { "Add instrument track" } else { "Add audio track" },
+            "Add audio track",
             vec![EditOp::Insert { temp: 0, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index: n, node }],
             cx,
         );

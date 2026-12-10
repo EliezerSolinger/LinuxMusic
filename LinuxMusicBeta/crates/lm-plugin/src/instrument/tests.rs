@@ -318,3 +318,58 @@ fn version_two_drops_the_chords_and_the_arpeggio() {
     let schema = schemas().remove(0);
     assert_eq!((schema.version, schema.oldest_version()), (2, 1));
 }
+
+/// The probe again, but a synth with envelopes of its own (`OWN_ENVELOPES`)
+#[derive(Clone, Debug)]
+struct OwnProbe;
+
+impl Synth for OwnProbe {
+    type Voice = ();
+    const PARAMS: usize = 0;
+    const OWN_ENVELOPES: bool = true;
+    fn voice(&self) {}
+    fn set_param(&mut self, _: usize, _: f32) {}
+    fn start(&self, _: &mut (), _: &NoteStart, _: &mut Rng) {}
+    fn render(&self, _: &mut (), _: f32, left: &mut [f32], right: &mut [f32]) {
+        left.fill(0.5);
+        right.fill(0.5);
+    }
+}
+
+/// The note's first channel for `frames` frames, from a probe with these parameters
+fn shaped<S: Synth>(synth: S, params: &[(&str, f64)], frames: usize) -> Vec<f32> {
+    let registry = Registry::new(&[&PROBE]).expect("registry");
+    let mut p = Value::empty_object();
+    for (k, v) in params {
+        p = p.with(k, Value::real(*v).expect("real"));
+    }
+    let complete = registry.complete("probe", &Value::empty_object().with("params", p)).expect("complete");
+    let specs = schemas().remove(0).params;
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
+    let inst = Instrument::new(synth, &StateView::new(&complete), &specs, &spec, &ResourceView::new(), 4).expect("ok");
+    let mut b = Bench::instrument(Box::new(inst), spec, 2, 1);
+    b.render(frames, 256, &[note_on(0, 1, 60, 1.0)], true).swap_remove(0)
+}
+
+/// A volume envelope that falls to nothing in a few milliseconds
+const FALLING: [(&str, f64); 4] = [("volAmount", 1.0), ("volHold", 0.0), ("volDecay", 0.02), ("volSustain", 0.0)];
+
+#[test]
+fn the_envelope_shapes_the_voice_of_a_synth_without_envelopes() {
+    let plain = shaped(Probe, &[], 4800);
+    let falling = shaped(Probe, &FALLING, 4800);
+    assert!(plain[4000] > 0.01, "sustains: {}", plain[4000]);
+    assert!(falling[4000].abs() < 1.0e-3, "the envelope took it to nothing: {}", falling[4000]);
+}
+
+#[test]
+fn a_synth_with_envelopes_of_its_own_is_not_shaped_unless_the_project_set_it() {
+    // the shaping at its defaults is not run: the same sound as a synth without it
+    let own = shaped(OwnProbe, &[], 4800);
+    assert!(own[4000] > 0.2, "no envelope of the shaping on it: {}", own[4000]);
+    // a project that set it keeps its sound (the migration): the envelope still applies
+    let kept = shaped(OwnProbe, &FALLING, 4800);
+    assert!(kept[4000].abs() < 1.0e-3, "kept from the imported project: {}", kept[4000]);
+    let filtered = shaped(OwnProbe, &[("filterOn", 1.0), ("cutoff", 100.0)], 4800);
+    assert!(filtered[100] < own[100], "the filter in use is kept too");
+}

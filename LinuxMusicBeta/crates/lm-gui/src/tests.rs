@@ -1471,7 +1471,6 @@ fn instrument_knob_drag_and_middle_click(cx: &mut TestAppContext) {
     open_screen(&ws, cx, Screen::Instrument, Some(track));
     // the TripleOscillator's own controls are its legacy panel (lm-gui-plugins); the instrument functions' tabs are
     // the generic editor's
-    click(cx, "iw-tab-Envelopes");
     let before = param(&ws, cx, node, "volAttack").unwrap_or(0.0);
     drag(cx, &format!("ctl-{node}-volAttack"), 0.0, -50.0);
     let after = param(&ws, cx, node, "volAttack").unwrap();
@@ -1484,21 +1483,89 @@ fn instrument_knob_drag_and_middle_click(cx: &mut TestAppContext) {
     assert_eq!(param(&ws, cx, node, "volAttack"), Some(0.0), "the middle click: the default");
 }
 
+/// The "Envelope and filter" section is part of the Instrument tab (the generic tab is gone), for the instruments
+/// that have no envelopes of their own: the TripleOscillator's controls shape its voice
+#[gpui::test]
+fn instrument_envelope_section_for_an_instrument_without_envelopes(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let (track, node) = triple(&ws, cx);
+    open_screen(&ws, cx, Screen::Instrument, Some(track));
+    assert!(cx.debug_bounds("iw-tab-Envelopes").is_none(), "no tab of its own");
+    assert!(cx.debug_bounds("iw-shaping").is_some(), "the section of the Instrument tab");
+    assert!(cx.debug_bounds("iw-env-graph").is_some());
+    assert!(cx.debug_bounds(lm_port::intern(&format!("ctl-{node}-volAttack"))).is_some());
+}
+
+/// The Sampler's formats: a SoundFont brings its own envelopes (no section), an audio file does not; a project that
+/// set the volume envelope over a SoundFont keeps it, shown with its note, and it stays while the amount goes to 0
+#[gpui::test]
+fn instrument_envelope_section_follows_the_samplers_format(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    let (track, _) = triple(&ws, cx);
+    let core = core(&ws, cx);
+    // (the Swap's edit: a new node, the sampler's, in the track's instrument)
+    let sampler = Value::object([("plugin", Value::text("sampler")), ("state", Value::empty_object())]);
+    core.update(cx, |c, _| {
+        let _ = c.port_mut().apply(lm_port::Label::new("Swap"), vec![lm_port::EditOp::set(track, &["instrument"], sampler)]);
+    });
+    settle(cx);
+    let node = model::tracks(&root(&ws, cx)).into_iter().find(|t| t.id == track).unwrap().instrument.unwrap().0;
+    let set = |cx: &mut VisualTestContext, path: &[&str], v: Value| {
+        core.update(cx, |c, _| {
+            let _ = c.port_mut().apply(lm_port::Label::new("Set"), vec![lm_port::EditOp::set(node, path, v)]);
+        });
+        settle(cx);
+    };
+    open_screen(&ws, cx, Screen::Instrument, Some(track));
+    assert_eq!(state(&ws, cx, node).get("format").and_then(Value::as_text).unwrap_or("audio"), "audio");
+    assert!(cx.debug_bounds("iw-shaping").is_some(), "audio: no envelopes of its own");
+    set(cx, &["state", "format"], Value::text("sf2"));
+    assert!(cx.debug_bounds("iw-shaping").is_none(), "SoundFont: its own envelopes");
+    set(cx, &["state", "format"], Value::text("kit"));
+    assert!(cx.debug_bounds("iw-shaping").is_some(), "kit: none");
+    set(cx, &["state", "format"], Value::text("sf2"));
+    set(cx, &["state", "params", "volAmount"], Value::real(1.0).unwrap());
+    assert!(cx.debug_bounds("iw-shaping").is_some(), "kept from the imported project");
+    set(cx, &["state", "params", "volAmount"], Value::real(0.0).unwrap());
+    assert!(cx.debug_bounds("iw-shaping").is_some(), "still open while it is brought back to zero");
+    set(cx, &["state", "format"], Value::text("audio"));
+    set(cx, &["state", "format"], Value::text("sf2"));
+    assert!(cx.debug_bounds("iw-shaping").is_none(), "forgotten once the format had no envelopes of its own");
+}
+
 /// A choice by its key (U30) from its list; the envelopes' target buttons; the transposition switch on the track
 #[gpui::test]
 fn instrument_choice_and_tabs(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     let (track, node) = triple(&ws, cx);
     open_screen(&ws, cx, Screen::Instrument, Some(track));
-    click(cx, "iw-tab-Envelopes");
+    // (the section is under the plugin's panel: the body scrolls to it)
+    let at = center(cx, "instrument-window");
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    cx.run_until_parked();
     click(cx, "iw-target-1");
     click(cx, &format!("ctl-{node}-filterType"));
     click(cx, "popup-item-1");
     assert_eq!(state(&ws, cx, node).get("filterType").and_then(Value::as_text), Some("high-pass"));
-    // the note effects: the chords and the arpeggio are plugins of the track's chain now
+    // the note effects: the chords and the arpeggio are plugins of the track's chain now (the body back to its top)
+    cx.simulate_event(gpui::ScrollEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(2000.))),
+        modifiers: Modifiers::none(),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    cx.run_until_parked();
     click(cx, "iw-tab-NoteEffects");
     assert!(cx.debug_bounds(lm_port::intern(&format!("ctl-{node}-arpOn"))).is_none());
-    click(cx, "iw-ne-add-arpeggiator");
+    click(cx, "iw-ne-add");
+    crate::screens::effect_picker::pick_in_window(cx, "arpeggiator");
     let effects = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| {
         model::list(&root(ws, cx), "tracks")
             .find(|t| model::id_of(t) == Some(track))
@@ -1513,7 +1580,8 @@ fn instrument_choice_and_tabs(cx: &mut TestAppContext) {
         cx.debug_bounds(lm_port::intern(&format!("ctl-{id}-time"))).is_some(),
         "its controls are the generic editor's"
     );
-    click(cx, "iw-ne-add-chords");
+    click(cx, "iw-ne-add");
+    crate::screens::effect_picker::pick_in_window(cx, "chords");
     assert_eq!(effects(&ws, cx).len(), 2);
     click(cx, &format!("iw-ne-down-{}", id.number));
     assert_eq!(model::id_of(&effects(&ws, cx)[1]), Some(id), "moved down");
@@ -1542,32 +1610,9 @@ fn instrument_swap_and_presets(cx: &mut TestAppContext) {
     let core = core(&ws, cx);
     assert!(core.read_with(cx, |c, _| c.port().can_undo()), "the preset loaded as an edit");
     click(cx, "iw-save");
-    // Swap: the list by category; pick the sampler
+    // Swap: the instrument explorer; pick the sampler's SoundFont player
     click(cx, "iw-swap");
-    let k = (0..20)
-        .find(|k| {
-            let s: &'static str = lm_port::intern(&format!("popup-item-{k}"));
-            cx.debug_bounds(s).is_some()
-                && core.read_with(cx, |c, _| {
-                    let mut list: Vec<_> = c.port().plugins().into_iter().filter(|p| p.instrument).collect();
-                    list.sort_by_key(|p| (p.third_party, p.category.clone(), p.id.clone()));
-                    let mut i = 0;
-                    let mut last = None;
-                    for p in list {
-                        if last.as_ref() != Some(&p.category) {
-                            i += 1;
-                            last = Some(p.category.clone());
-                        }
-                        if &*p.id == "sampler" {
-                            return i == *k;
-                        }
-                        i += 1;
-                    }
-                    false
-                })
-        })
-        .expect("the sampler in the list");
-    click(cx, &format!("popup-item-{k}"));
+    crate::screens::effect_picker::pick_in_window(cx, "sampler");
     let now = model::tracks(&root(&ws, cx)).into_iter().find(|t| t.id == track).unwrap().instrument.unwrap();
     assert_eq!(&*now.1, "sampler");
     assert_ne!(now.0, node, "a new node, the document's id");
@@ -2374,7 +2419,6 @@ fn instrument_midi_learn(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     let (track, node) = triple(&ws, cx);
     open_screen(&ws, cx, Screen::Instrument, Some(track));
-    click(cx, "iw-tab-Envelopes");
     let p = center(cx, &format!("ctl-{node}-volAttack"));
     button_at(cx, p, MouseButton::Right, 1);
     let n = popup_items(cx);
@@ -2431,6 +2475,8 @@ fn adding_tracks_and_a_clip(cx: &mut TestAppContext) {
     cx.run_until_parked();
     click(cx, "add-audio-track");
     click(cx, "add-instrument-track");
+    // (the instrument explorer: the track is made with the one chosen)
+    crate::screens::effect_picker::pick_in_window(cx, "tripleoscillator");
     let tracks = model::tracks(&root(&ws, cx));
     assert_eq!(tracks.len(), n + 2);
     assert!(tracks[n].instrument.is_none(), "an audio track");

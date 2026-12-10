@@ -318,6 +318,7 @@ impl Clone for Voice {
 }
 
 impl Synth for Monstro {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = PARAMS;
     const RELEASE_FADE: bool = false;

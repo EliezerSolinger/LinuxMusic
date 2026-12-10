@@ -25,6 +25,7 @@
 #![forbid(unsafe_code)]
 
 pub mod browse;
+pub mod envelopes;
 pub mod tempo;
 pub mod trees;
 

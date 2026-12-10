@@ -171,60 +171,152 @@ pub fn with_opener(info: Value, ty: &str) -> Value {
 
 // ---- plugin categories (F-BRW-009/010, F-FX-036) ----
 
-/// A plugin's category (a key) and the name the browser shows for it
-pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static str) {
-    if instrument {
-        match id {
-            "tripleoscillator" | "monstro" | "watsyn" | "bitinvader" | "vibed" | "xpressive" | "lb302" | "organic"
-            | "mallets" => ("synth", "Synths"),
-            "sid" | "freeboy" | "nes" | "opulenz" | "sfxr" => ("chip", "Chip and retro"),
-            "sampler" | "slicert" | "kicker" => ("sampler", "Samplers and drums"),
-            _ => ("other", "Other"),
-        }
-    } else {
-        match id {
-            // The classic units, each a real piece of gear by its own name (`lm-plugins-analog`, and the Maletomp)
-            "la2a" | "urei1176" | "fairchild670" | "dbx160x" | "dbx166xl" | "dbx266xl" | "pultec-eqp1a"
-            | "pultec-meq5" | "dbx231" | "re201" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" | "fender6g15" | "memoryman" | "vx2000" | "mdx1400" | "distressor" | "maletomp" => {
-                ("classics", "Analog classics")
-            }
-            "compressor" | "dynamicsprocessor" | "curvedynamics" | "scdynamics" | "polish" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => {
-                ("dynamics", "Dynamics")
-            }
-            "eq" | "crossovereq" | "filterlab" | "hermesfilter" | "isolator" | "restoration" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
-            "waveshaper" | "slewdistortion" | "vinyllofi" | "harmonicgen" | "wavefolder" | "valvewarmth" | "bassdrive" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
-            "delay" | "multitapecho" | "scatterdelay" | "vibratodoppler" | "roomreverbs" | "doubler" | "delaylab" | "echofamily" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
-            | "tapeecho" | "springreverb" | "platereverb" => {
-                ("time", "Delay, reverb and modulation")
-            }
-            "stereomatrix" | "stereoenhancer" | "binauralpan" => ("stereo", "Stereo"),
-            "granularpitchshifter" | "frequencyshifter" | "suboctave" => ("pitch", "Pitch and frequency"),
-            _ if id.starts_with("calf-") => ("calf", "Calf Studio Gear"),
-            _ if id.starts_with("gx-") => ("guitar", "Guitar rack"),
-            _ => ("other", "Other"),
-        }
-    }
+pub use crate::categories::{Place, origin_name, origin_of, place_of};
+
+/// A plugin's category and subcategory, each a key and the English name the explorers show (see `categories.rs`):
+/// `(category key, category name, subcategory key, subcategory name)`. A plugin the tables do not know is in "Other"
+/// (`every_registered_plugin_has_a_place` keeps the program's own out of it)
+pub fn plugin_category(id: &str, _instrument: bool) -> (&'static str, &'static str, &'static str, &'static str) {
+    let p = place_of(id);
+    (p.category, p.category_name, p.sub, p.sub_name)
 }
 
 /// The category of a third-party plugin without a known format
-pub const THIRD_PARTY_CATEGORY: (&str, &str) = ("third_party", "Third party");
+pub const THIRD_PARTY_CATEGORY: (&str, &str, &str, &str) = ("third_party", "Third party", "third_party", "Third party");
 
-/// The category of a third-party plugin by its id's format prefix (`clap-…`, `vst3-…`, `lv2-…`, `ladspa-…`): one
-/// folder per format, the plugin lists' sub-groups (F-BRW-009)
-pub fn third_party_category(id: &str) -> (&'static str, &'static str) {
-    match id.split('-').next() {
+/// The category of a third-party plugin by its id's format prefix (`clap-…`, `vst3-…`, `lv2-…`, `ladspa-…`): the
+/// top level "Third party", one subcategory per format (F-BRW-009)
+pub fn third_party_category(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    let (key, name) = match id.split('-').next() {
         Some("clap") => ("third_party_clap", "CLAP"),
         Some("vst3") => ("third_party_vst3", "VST3"),
         Some("lv2") => ("third_party_lv2", "LV2"),
         Some("ladspa") => ("third_party_ladspa", "LADSPA"),
-        _ => THIRD_PARTY_CATEGORY,
-    }
+        _ => return THIRD_PARTY_CATEGORY,
+    };
+    ("third_party", "Third party", key, name)
 }
 
 /// One line about a plugin of the program (an English key, translated by the screen), shown as the tooltip of its row
 /// in the plugin lists; none for a plugin without one
 pub fn plugin_description(id: &str) -> Option<&'static str> {
     const LINES: &[(&str, &str)] = &[
+        // the classic units and the Guitarix rack
+        ("mdx1400", "Compressor, expander, gate and de-esser in one box (Behringer Autocom Pro MDX1400)"),
+        ("vx2000", "Vocal channel: mic pre, expander, tube, compressor, EQ and de-esser (Behringer Ultravoice VX2000)"),
+        ("gx-compressor", "A simple compressor from the Guitarix rack"),
+        ("dbx160x", "VCA compressor and limiter with the OverEasy knee (dbx 160X)"),
+        ("dbx166xl", "Two-channel compressor, limiter and gate (dbx 166XL)"),
+        ("dbx266xl", "Two-channel compressor and gate with Over Easy (dbx 266XL)"),
+        ("distressor", "Digitally controlled compressor with distortion modes (Empirical Labs Distressor)"),
+        ("fairchild670", "Stereo vari-mu tube limiter (Fairchild 670)"),
+        ("gx-susta", "Sustainer: a compressor-like stage that lengthens held notes"),
+        ("la2a", "Opto leveling amplifier: slow, smooth compression (Teletronix LA-2A)"),
+        ("urei1176", "FET limiting amplifier: fast, aggressive compression (UREI 1176LN)"),
+        ("gx-abgate", "Noise gate that closes under a threshold"),
+        ("gx-expander", "Expander: lowers the signal under a threshold"),
+        ("gx-mbc", "Multiband compressor, each band compressed on its own"),
+        ("gx-mbcs", "Stereo multiband compressor, each band compressed on its own"),
+        ("gx-tonemodul", "Three-band tone control: bass, mid and treble"),
+        ("gx-baxandall", "Baxandall bass and treble tone control"),
+        ("gx-eq", "Four-band peak equalizer"),
+        ("pultec-eqh2", "Passive two-band program EQ (Pultec EQH-2)"),
+        ("pultec-eqp1a", "Passive tube program EQ: boost and cut at the same frequency (Pultec EQP-1A)"),
+        ("pultec-meq5", "Passive tube midrange EQ: low peak, mid dip, high peak (Pultec MEQ-5)"),
+        ("gx-eqs", "Ten-band scaleable parametric equalizer"),
+        ("dbx231", "31-band graphic equalizer (dbx 231)"),
+        ("gx-graphiceq", "Graphic equalizer from the Guitarix rack"),
+        ("gx-biquad", "A generic biquad filter"),
+        ("gx-low-highpass", "A low-pass and a high-pass filter as a pair"),
+        ("gx-moog", "Moog ladder filter"),
+        ("pultec-hlf3c", "Passive high-pass and low-pass filter set (Pultec HLF-3C)"),
+        ("gx-crybaby", "Dunlop Cry Baby wah pedal"),
+        ("gx-gcb-95", "Dunlop GCB-95 wah pedal"),
+        ("gx-rolandwah", "Roland Double Beat: a fuzz with a wah"),
+        ("gx-wah", "Auto or pedal wah"),
+        ("gx-bassenhancer", "Bass enhancer: harmonics of the lows to make them heard"),
+        ("gx-coverd", "Crowther Hot Cake style overdrive"),
+        ("gx-bossds1", "Boss DS-1 distortion"),
+        ("gx-eldist", "Electra distortion"),
+        ("gx-hornet", "Hornet fuzz, with fuzz and level"),
+        ("gx-gx-distortion", "Multiband distortion"),
+        ("gx-mbd", "Multiband distortion"),
+        ("gx-mxrdis", "MXR Distortion+ pedal"),
+        ("gx-overdrive", "A plain overdrive pedal"),
+        ("gx-aclipper", "ProCo Rat style distortion"),
+        ("gx-ruin", "Ruiner: Devi Ever Dark Boost style fuzz with an intensity control"),
+        ("gx-thick-distortion", "A thick, heavy distortion"),
+        ("gx-ts9sim", "Ibanez Tube Screamer overdrive"),
+        ("gx-astrofuzz", "Astrotone fuzz"),
+        ("gx-axface", "Axis Face, a Fuzz Face variant"),
+        ("gx-bfuzz", "Bass fuzz pedal"),
+        ("gx-bmp", "Big Muff Pi fuzz"),
+        ("gx-buzz", "Buzz Box fuzz"),
+        ("gx-cstbt1", "Colorsound Tone Blender fuzz"),
+        ("gx-ffreak", "Fat Furry Freak fuzz"),
+        ("gx-foxeylady", "Foxx Tone Machine style fuzz"),
+        ("gx-fuzzdrive", "A fuzz with an overdrive feel"),
+        ("gx-fuzzface", "Fuzz Face"),
+        ("gx-fuzzfacefm", "Fuzz Face with the Fuller mod"),
+        ("gx-fuzzfacerm", "Fuzz Face with the Mayer mod"),
+        ("gx-fumaster", "Fuzz Master"),
+        ("gx-muff", "A Big Muff variant"),
+        ("gx-mbclip", "Multiband clipper: each band clipped on its own"),
+        ("gx-distortion2", "A simple waveshaper distortion"),
+        ("gx-bitdowner", "Bit and sample-rate reducer"),
+        ("gx-ampstack", "Amp: pre-amp, tone stack and power stage"),
+        ("gx-ampmodul", "Postamp: the amp's output stage"),
+        ("gx-poweramp", "Power amp stage"),
+        ("gx-amp-tonestack", "Amp tone stack in Fender, Marshall or Vox style"),
+        ("gx-pre", "Preamp response impulse: the sound of an amp's front end"),
+        ("gx-cab", "Guitar cabinet simulation"),
+        ("gx-ir", "Loads an impulse response"),
+        ("gx-bboom", "Bass boom: a booster for the lows"),
+        ("gx-buffb", "Buffer booster: a clean buffer with a boost"),
+        ("gx-hfb", "High-frequency brightener"),
+        ("gx-hogsfoot", "Hog's Foot bass booster"),
+        ("gx-lpbboost", "Vox/Dallas LPB-1 clean booster"),
+        ("gx-rangem", "Rangemaster treble booster"),
+        ("gx-scream", "Screaming Bird treble booster"),
+        ("gx-mole", "Electro-Harmonix Mole booster"),
+        ("gx-trbuff", "Transistor buffer"),
+        ("gx-highbooster", "Treble boost"),
+        ("gx-chorus", "Stereo chorus"),
+        ("gx-chorus-mono", "Mono chorus"),
+        ("gx-mbchor", "Multiband chorus: each band has its own chorus"),
+        ("gx-flanger", "Stereo flanger"),
+        ("gx-flanger-mono-gx", "Mono flanger, Guitarix variant"),
+        ("gx-flanger-mono", "Mono flanger"),
+        ("gx-phaser", "Stereo phaser"),
+        ("gx-phaser-mono", "Mono phaser"),
+        ("gx-univibe", "Uni-Vibe style phase vibrato"),
+        ("gx-univibe-mono", "Uni-Vibe style phase vibrato, mono"),
+        ("gx-tremolo", "Tremolo: the level swept by a wave"),
+        ("gx-ringmodulatorst", "Stereo ring modulator"),
+        ("gx-ring-modulator", "Mono ring modulator"),
+        ("gx-echo", "Echo with feedback"),
+        ("memoryman", "Analog bucket-brigade delay with chorus and vibrato (Electro-Harmonix Deluxe Memory Man)"),
+        ("re201", "Tape space echo with spring reverb (Roland RE-201)"),
+        ("gx-delay", "A simple delay"),
+        ("gx-dide", "Digital delay"),
+        ("gx-didest", "Digital stereo delay"),
+        ("gx-duckdelay", "Delay that ducks while the input plays"),
+        ("gx-duckdelayst", "Stereo delay that ducks while the input plays"),
+        ("gx-feedback", "A short feedback loop mixed with the dry signal: a comb filter"),
+        ("gx-mbdel", "Multiband delay: each band has its own delay"),
+        ("gx-mbe", "Multiband echo: an echo for each of three bands"),
+        ("gx-stereodelay", "Stereo delay"),
+        ("gx-stereoecho", "Stereo echo"),
+        ("gx-reversedelay", "Reverse delay: repeats that play backwards"),
+        ("gx-freeverb", "Freeverb reverb"),
+        ("gx-stereoverb", "Stereo reverb"),
+        ("gx-zita-rev1", "Zita Rev1 reverb"),
+        ("emt140", "Plate reverb (EMT 140)"),
+        ("fender6g15", "Spring reverb and tremolo of the Fender 6G15 unit"),
+        ("gx-dattorros-progenitor", "Dattorro plate reverb"),
+        ("gx-panoram-enhancer", "Panorama and width enhancer"),
+        ("gx-smbpitchshift", "Pitch shifter (SMB algorithm), good for a small detune"),
+        ("gx-gain", "Plain gain stage"),
         ("ampandir", "Guitar amp models (NAM) and impulse responses"),
         ("amplifikation", "Guitar amp: clean, rhythm and lead channels, after Kuassa's Amplifikation Lite"),
         ("amplifier", "Gain, pan and phase in one stage"),
@@ -352,6 +444,60 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("xpressive", "A synth you write as formulas"),
     ];
     LINES.iter().find(|l| l.0 == id).map(|l| l.1)
+}
+
+// ---- the Sampler's kinds of source, entries of the instrument explorer ----
+
+/// A way to start the Sampler that the instrument explorer lists as an instrument of its own: a source format
+/// (SoundFont, SFZ, GIG, patch, audio, pads) or a drum kit. Choosing one makes the Sampler with `state` (its `format`
+/// and, for a kit, its `kit`); a format has no file yet, the instrument window's field takes it
+#[derive(Clone, Debug)]
+pub struct Variant {
+    /// A key of its own (`sampler/sf2`, `sampler/kit/tr808`)
+    pub id: String,
+    /// The English name shown (a kit's own name is not translated)
+    pub name: String,
+    /// The one-line description (an English key)
+    pub description: &'static str,
+    pub place: Place,
+    pub state: Value,
+}
+
+/// The Sampler's variants, in the order the explorer shows them: the formats, then the AVL kits and the DrumMachines'
+pub fn sampler_variants() -> Vec<Variant> {
+    use crate::categories::{INSTRUMENTS, place_in};
+    use lm_plugins_sampler::kits::{AVL_KITS, DM_KITS};
+    let players = place_in(INSTRUMENTS, "sampler", "samplers").expect("the samplers' subcategory");
+    let kits = place_in(INSTRUMENTS, "sampler", "drum-kits").expect("the drum kits' subcategory");
+    let format = |key: &str, name: &str, description: &'static str| Variant {
+        id: format!("sampler/{key}"),
+        name: name.to_owned(),
+        description,
+        place: players,
+        state: Value::object([("format", Value::text(key))]),
+    };
+    let mut out = vec![
+        format("sf2", "SoundFont Player", "Plays SoundFont banks (.sf2, .sf3): the file is chosen in the instrument window"),
+        format("sfz", "SFZ Player", "Plays SFZ instruments: the file is chosen in the instrument window"),
+        format("gig", "GIG Player", "Plays GigaSampler banks (.gig): the file is chosen in the instrument window"),
+        format("pat", "Patch Player (.pat)", "Plays Gravis Ultrasound patches (.pat): the file is chosen in the instrument window"),
+        format("audio", "Audio Sampler", "Plays one audio file across the keys, with loop, envelope and pitch"),
+        format("pads", "Sample Pads", "Sixteen pads, each one an audio file, played from the keys and the step editor"),
+    ];
+    let kit = |key: &str, name: &str, description: &'static str| Variant {
+        id: format!("sampler/kit/{key}"),
+        name: name.to_owned(),
+        description,
+        place: kits,
+        state: Value::object([("format", Value::text("kit")), ("kit", Value::text(key))]),
+    };
+    for k in AVL_KITS.iter() {
+        out.push(kit(k.key, k.name, "An AVL Drums kit from its SoundFont: kick, snare, hi-hat, toms and cymbals"));
+    }
+    for k in DM_KITS.iter() {
+        out.push(kit(k.key, k.name, "A drum machine kit: one recorded sound per key, from the General MIDI drum notes"));
+    }
+    out
 }
 
 // ---- the factory content (F-BRW-002, F-BRW-012) ----
@@ -483,8 +629,9 @@ mod tests {
 
     #[test]
     fn third_party_plugins_group_by_format_and_the_program_ones_have_a_line() {
-        assert_eq!(third_party_category("clap-abc").1, "CLAP");
-        assert_eq!(third_party_category("lv2-0123").0, "third_party_lv2");
+        assert_eq!(third_party_category("clap-abc").3, "CLAP");
+        assert_eq!(third_party_category("clap-abc").0, "third_party");
+        assert_eq!(third_party_category("lv2-0123").2, "third_party_lv2");
         assert_eq!(third_party_category("weird"), THIRD_PARTY_CATEGORY);
         assert!(plugin_description("sampler").is_some());
         assert!(plugin_description("clap-abc").is_none());
@@ -510,6 +657,14 @@ mod tests {
         assert_eq!(plugin_category("sid", true).0, "chip");
         assert_eq!(plugin_category("compressor", false).0, "dynamics");
         assert_eq!(plugin_category("nothing", false).0, "other");
+        // two levels, with the user's decisions: the pedals under the guitar, the classics in a folder of their own
+        assert_eq!(plugin_category("gx-ts9sim", false), ("guitar", "Guitar and bass", "pedals", "Pedals"));
+        assert_eq!(plugin_category("la2a", false).0, "classics");
+        assert_eq!(third_party_category("clap-x"), ("third_party", "Third party", "third_party_clap", "CLAP"));
+        assert_eq!(origin_of("gx-ts9sim"), Some("guitarix"));
+        assert_eq!(origin_of("wavefolder"), Some("ladspa"));
+        assert_eq!(origin_of("polish"), None);
+        assert_eq!(origin_of("re201"), Some("classic"));
     }
 
     fn file(name: &str, kind: EntryKind) -> BrowseEntry {

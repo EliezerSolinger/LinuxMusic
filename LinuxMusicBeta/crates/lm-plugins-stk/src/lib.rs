@@ -160,6 +160,7 @@ pub struct Mallets<M> {
 }
 
 impl<M: Model> Synth for Mallets<M> {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Note<M>;
     const PARAMS: usize = PARAMS;
     const VELOCITY_IS_LEVEL: bool = false;

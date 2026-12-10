@@ -470,8 +470,9 @@ impl Browser {
                 let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id)) else { return };
                 if p.instrument {
                     if let Some((track, _)) = self.active_track(cx) {
-                        let node =
-                            Value::object([("plugin", Value::text(p.id.clone())), ("state", Value::empty_object())]);
+                        // (a way to start the Sampler, a format or a kit, carries the state it starts with)
+                        let state = e.info.get("state").cloned().unwrap_or_else(Value::empty_object);
+                        let node = Value::object([("plugin", Value::text(p.id.clone())), ("state", state)]);
                         apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx);
                     }
                 }
@@ -565,13 +566,14 @@ impl Browser {
     }
 
     /// A new instrument track with `plugin`, made active; `None` when the core did not make it at once
-    fn new_track(&mut self, name: &str, plugin: &str, cx: &mut Context<Self>) -> Option<lm_port::NodeId> {
+    fn new_track(&mut self, name: &str, plugin: &str, state: Option<Value>, cx: &mut Context<Self>) -> Option<lm_port::NodeId> {
         let core = self.scx.core.clone();
         let index = model::tracks(core.read(cx).port().root()).len();
-        let node = Value::object([
-            ("name", Value::text(name)),
-            ("instrument", Value::object([("plugin", Value::text(plugin))])),
-        ]);
+        let mut instrument = Value::object([("plugin", Value::text(plugin))]);
+        if let Some(state) = state {
+            instrument = instrument.with("state", state);
+        }
+        let node = Value::object([("name", Value::text(name)), ("instrument", instrument)]);
         let op = EditOp::Insert { temp: 1, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index, node };
         if !apply_ops(&core, "Add instrument track", vec![op], cx) {
             return None;
@@ -589,13 +591,13 @@ impl Browser {
         match e.kind {
             EntryKind::Plugin => {
                 if let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id && x.instrument)) {
-                    self.new_track(&shown_name(e), &p.id, cx);
+                    self.new_track(&shown_name(e), &p.id, e.info.get("state").cloned(), cx);
                 }
             }
             EntryKind::Preset => {
                 if let Some(plugin) = plugin
                     && plugins.iter().any(|x| x.id == plugin && x.instrument)
-                    && self.new_track(&e.name, &plugin, cx).is_some()
+                    && self.new_track(&e.name, &plugin, None, cx).is_some()
                 {
                     self.send(e, cx);
                 }
@@ -603,7 +605,7 @@ impl Browser {
             EntryKind::Other => {
                 if let Some(o) = opener(e)
                     && plugins.iter().any(|x| x.id == o.plugin && x.instrument)
-                    && let Some(track) = self.new_track(&e.name, &o.plugin, cx)
+                    && let Some(track) = self.new_track(&e.name, &o.plugin, None, cx)
                 {
                     self.load_bank(track, Some((track, o.plugin.clone())), &o, cx);
                 }
@@ -628,7 +630,7 @@ impl Browser {
             field: field.to_owned(),
             path: path.to_owned(),
         };
-        if let Some(track) = self.new_track(&e.name, plugin, cx) {
+        if let Some(track) = self.new_track(&e.name, plugin, None, cx) {
             self.load_bank(track, Some((track, o.plugin.clone())), &o, cx);
         }
     }

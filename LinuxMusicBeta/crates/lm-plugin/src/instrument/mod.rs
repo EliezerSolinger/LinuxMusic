@@ -133,6 +133,11 @@ pub trait Synth: Clone + Send + 'static {
     /// Whether the instrument fades a released voice out over [`Synth::release_ms`] (legacy `applyRelease`).
     /// `false` for a synth whose voice fades itself (its own envelopes): the voice is only kept that long
     const RELEASE_FADE: bool = true;
+    /// Whether the synth has envelopes of its own (an ADSR, a chip's gate, a physical model's decay). Then the
+    /// generic sound shaping (the envelopes and filter of [`shaping`]) is not applied unless the project set it
+    /// (it is in use: an imported project keeps its sound), so a note never goes through two envelopes. Must agree
+    /// with `lm_port::envelopes::own_envelopes` (a test in lm-session checks it)
+    const OWN_ENVELOPES: bool = false;
     /// The song's tempo, BPM: before the first piece and whenever it changes (a synth with tempo-synced knobs, legacy
     /// `TempoSyncKnob`, works out their values from it). Most synths ignore it
     fn set_tempo(&mut self, bpm: f64) {
@@ -557,6 +562,12 @@ impl<S: Synth> Instrument<S> {
         let desired = (self.synth.release_ms() * rate / 1000.0).ceil() as i32;
         let (fade_left, fade_len) = (self.fade_left, self.fade_len.max(1));
         let Self { synth, pool, shaping, settings, scratch, fading, run, .. } = self;
+        // A synth with envelopes of its own is shaped only when the shaping is in use (see `Synth::OWN_ENVELOPES`)
+        let shaped = !S::OWN_ENVELOPES
+            || settings.filter_enabled
+            || shaping.volume.is_used()
+            || shaping.cutoff.is_used()
+            || shaping.resonance.is_used();
         for (v, gain) in pool.voices_mut() {
             if v.finished {
                 continue;
@@ -574,7 +585,8 @@ impl<S: Synth> Instrument<S> {
                 v.released = true;
                 v.release_pending = false;
                 v.release_begin = v.frame;
-                let frames = shaping.release_frames(desired, false).max(desired).max(1);
+                let frames =
+                    if shaped { shaping.release_frames(desired, false).max(desired).max(1) } else { desired.max(1) };
                 v.release_end = v.release_begin.saturating_add(frames);
                 releasing = true;
             }
@@ -632,7 +644,9 @@ impl<S: Synth> Instrument<S> {
                 }
             }
             let release_begin = if v.released { v.release_begin } else { i32::MAX };
-            shaping.process(buf, &mut v.filter, NotePosition { frame: v.frame, release_begin }, settings);
+            if shaped {
+                shaping.process(buf, &mut v.filter, NotePosition { frame: v.frame, release_begin }, settings);
+            }
             let velocity = if S::VELOCITY_IS_LEVEL { v.velocity } else { 1.0 };
             let mut level = 0.0f32;
             let panned = pan_ramp.value != 0.0 || pan_ramp.target != 0.0;

@@ -123,6 +123,7 @@ impl Kicker {
 }
 
 impl Synth for Kicker {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = 13;
 

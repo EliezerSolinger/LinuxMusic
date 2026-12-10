@@ -113,6 +113,7 @@ pub struct Vibed {
 }
 
 impl Synth for Vibed {
+    const OWN_ENVELOPES: bool = true;
     type Voice = VibedVoice;
     const PARAMS: usize = PARAMS;
 

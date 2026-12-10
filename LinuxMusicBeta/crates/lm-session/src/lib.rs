@@ -5,6 +5,7 @@ pub mod actions;
 pub mod activity;
 pub mod arrange;
 pub mod browser;
+mod categories;
 pub mod clips;
 mod crashnote;
 pub mod crashreport;

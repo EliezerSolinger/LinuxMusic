@@ -415,6 +415,7 @@ impl Voice {
 }
 
 impl Synth for SidSynth {
+    const OWN_ENVELOPES: bool = true;
     type Voice = Voice;
     const PARAMS: usize = PARAMS;
 

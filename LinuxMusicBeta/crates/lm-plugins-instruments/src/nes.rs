@@ -144,6 +144,7 @@ pub struct Nes {
 }
 
 impl Synth for Nes {
+    const OWN_ENVELOPES: bool = true;
     type Voice = NesVoice;
     const PARAMS: usize = PARAMS.len();
 
