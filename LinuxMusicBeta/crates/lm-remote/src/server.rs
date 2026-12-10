@@ -1044,7 +1044,12 @@ impl Server {
             "midi_learn" => {
                 Self::need(role, Role::Control)?;
                 gui_only(mode)?;
-                let p = port.midi_learn(c::map_target_from(get(msg, "target")?)?, c::scope_from(get(msg, "scope")?)?);
+                let button = c::button_from(msg.get("button"));
+                let p = port.midi_learn_button(
+                    c::map_target_from(get(msg, "target")?)?,
+                    c::scope_from(get(msg, "scope")?)?,
+                    button,
+                );
                 self.pending(port, conn, rid()?, p, |id| Ok(Value::int(id as i64)))
             }
             "cancel_learn" => {

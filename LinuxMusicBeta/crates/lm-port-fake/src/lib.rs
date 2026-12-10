@@ -1382,7 +1382,16 @@ impl CorePort for FakePort {
     }
 
     fn midi_learn(&mut self, target: lm_port::MapTarget, scope: lm_port::MapScope) -> Pending<lm_port::LearnId> {
-        Pending::Ready(self.midi_learn_impl(target, scope))
+        Pending::Ready(self.midi_learn_impl(target, scope, None))
+    }
+
+    fn midi_learn_button(
+        &mut self,
+        target: lm_port::MapTarget,
+        scope: lm_port::MapScope,
+        button: Option<lm_port::Button>,
+    ) -> Pending<lm_port::LearnId> {
+        Pending::Ready(self.midi_learn_impl(target, scope, button))
     }
 
     fn cancel_learn(&mut self, id: lm_port::LearnId) {

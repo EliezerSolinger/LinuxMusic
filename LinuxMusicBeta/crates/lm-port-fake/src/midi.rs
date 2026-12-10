@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use lm_doc::Edit;
 use lm_port::{
-    ActionId, DocSource, Error, HostTime, Label, LearnId, MapScope, MapTarget, Mapping, MidiActivity, MidiMessage,
-    MidiUiAction, NodeId, NodeRef, PathStep, ROOT, Result, Severity, Value,
+    ActionId, Button as MapButton, DocSource, Error, HostTime, Label, LearnId, MapScope, MapTarget, Mapping,
+    MidiActivity, MidiMessage, MidiUiAction, NodeId, NodeRef, PathStep, ROOT, Result, Severity, Value,
 };
 
 use crate::FakePort;
@@ -18,7 +18,7 @@ const ACTIVITY: usize = 256;
 
 #[derive(Debug, Default)]
 pub struct Midi {
-    learning: Option<(LearnId, MapTarget, MapScope)>,
+    learning: Option<(LearnId, MapTarget, MapScope, Option<MapButton>)>,
     next: LearnId,
     ui: Vec<MidiUiAction>,
     activity: VecDeque<(u64, MidiActivity)>,
@@ -36,7 +36,12 @@ fn matches(source: &DocSource, port: &str, channel: u8, message: MidiMessage) ->
 }
 
 impl FakePort {
-    pub(crate) fn midi_learn_impl(&mut self, target: MapTarget, scope: MapScope) -> Result<LearnId> {
+    pub(crate) fn midi_learn_impl(
+        &mut self,
+        target: MapTarget,
+        scope: MapScope,
+        button: Option<MapButton>,
+    ) -> Result<LearnId> {
         if let Some(NodeRef::Id(id)) = target.node()
             && self.doc.find(*id).is_none()
         {
@@ -44,7 +49,7 @@ impl FakePort {
         }
         self.midi.next += 1;
         let id = self.midi.next;
-        self.midi.learning = Some((id, target, scope));
+        self.midi.learning = Some((id, target, scope, button));
         Ok(id)
     }
 
@@ -117,8 +122,8 @@ impl FakePort {
     /// the source of a new mapping; a mapping to an action sends it to the interface
     pub fn midi_in(&mut self, port: &str, channel: u8, message: MidiMessage, value: u16) {
         let mut mapped = false;
-        if let Some((_, target, scope)) = self.midi.learning.take() {
-            let mapping = Mapping {
+        if let Some((_, target, scope, button)) = self.midi.learning.take() {
+            let mut mapping = Mapping {
                 id: None,
                 source: DocSource { port: Arc::from(port), channel: Some(channel), message },
                 touch: None,
@@ -128,6 +133,9 @@ impl FakePort {
                 consume: true,
                 feedback_to: None,
             };
+            if let Some(button) = button {
+                mapping.transform.button = button;
+            }
             match self.add_mapping(mapping, scope) {
                 Ok(()) => {
                     self.push_notice(

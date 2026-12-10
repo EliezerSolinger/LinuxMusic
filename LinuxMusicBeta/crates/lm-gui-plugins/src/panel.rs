@@ -27,7 +27,7 @@ use gpui::{
     img, point, prelude::*, px, rgb, size,
 };
 use lm_port::{
-    CorePort, EditOp, Label, MapScope, MapTarget, Mapping, NodeId, NodeRef, NodeSchema, PathStep, PeakBlock,
+    Button, CorePort, EditOp, Label, MapScope, MapTarget, Mapping, NodeId, NodeRef, NodeSchema, PathStep, PeakBlock,
     Pending, Ref, Value,
 };
 
@@ -621,7 +621,18 @@ impl<H: PortHost> PluginPanel<H> {
     }
 
     /// One edit as one undo step, labelled with the control's name
+    /// Back to the default: exactly the schema's value, not rounded to the control's step (a default need not lie on
+    /// the step's grid, e.g. -0.707 with a step of 0.01)
+    fn reset(&mut self, ctrl: usize, t: Target, cx: &mut Context<Self>) {
+        self.set_with(ctrl, self.default_of(t), false, cx);
+    }
+
     fn set(&mut self, ctrl: usize, value: Value, cx: &mut Context<Self>) {
+        self.set_with(ctrl, value, true, cx);
+    }
+
+    /// [`Self::set`], with the value fitted to the control's step or (`fit` false) only kept within its range
+    fn set_with(&mut self, ctrl: usize, value: Value, fit: bool, cx: &mut Context<Self>) {
         if matches!(self.spec.controls[ctrl].target(), Target::Param(_)) {
             self.unsync(ctrl, cx);
             self.wake(ctrl, cx);
@@ -633,7 +644,7 @@ impl<H: PortHost> PluginPanel<H> {
             Target::Param(k) => {
                 let Some(v) = value.as_real() else { return };
                 let r = self.range(ctrl);
-                let v = r.fit(v);
+                let v = if fit { r.fit(v) } else { crate::widgets::fit_between(v, r.min, r.max) };
                 (self.param_op(k, v), Some((k, v)))
             }
             Target::Field(k) => {
@@ -1334,6 +1345,8 @@ impl<H: PortHost> PluginPanel<H> {
             return;
         };
         if matches!(self.spec.controls[ctrl].kind, Kind::TextEdit(_)) {
+            // a text edit has no menu and no MIDI target: what is typed is a value a controller cannot enter, and the
+            // number of a knob or fader is mapped through that control itself
             if ev.button == MouseButton::Left {
                 self.editing = Some(ctrl);
                 window.focus(&self.focus, cx);
@@ -1372,13 +1385,18 @@ impl<H: PortHost> PluginPanel<H> {
             _ => false,
         };
         if press && ev.button != MouseButton::Left {
-            // a push button has no model: no reset, no menu
+            // a push button has no model: no reset, no menu, except the MIDI menu of a momentary or action button
+            if ev.button == MouseButton::Right && self.is_midi_push(ctrl) {
+                self.float = None;
+                self.menu = Some(Menu { ctrl, x, y, choices: false });
+                cx.notify();
+            }
             return;
         }
         match ev.button {
             MouseButton::Middle => {
                 let t = c.target();
-                self.set(ctrl, self.default_of(t), cx);
+                self.reset(ctrl, t, cx);
             }
             MouseButton::Right => {
                 self.float = None;
@@ -2120,6 +2138,14 @@ impl<H: PortHost> PluginPanel<H> {
 
     /// The menu's entries for a control, with whether each is enabled
     pub fn menu_items(&self, ctrl: usize, cx: &App) -> Vec<(MenuItem, bool)> {
+        if self.is_midi_push(ctrl) {
+            // a push button has no value to reset, copy or modulate: its menu is its MIDI mapping
+            return vec![
+                (MenuItem::MidiLearn, true),
+                (MenuItem::MidiForget, self.mappings(ctrl, cx) > 0),
+                (MenuItem::MidiBinding, true),
+            ];
+        }
         let c = &self.spec.controls[ctrl];
         let param = matches!(c.target(), Target::Param(_));
         let mut items = vec![(MenuItem::Reset, true)];
@@ -2194,7 +2220,7 @@ impl<H: PortHost> PluginPanel<H> {
         let c = &self.spec.controls[ctrl];
         let t = c.target();
         match item {
-            MenuItem::Reset => self.set(ctrl, self.default_of(t), cx),
+            MenuItem::Reset => self.reset(ctrl, t, cx),
             MenuItem::Copy => {
                 let v = self.param(t.key(), cx);
                 if let Ok(mut c) = CLIPBOARD.lock() {
@@ -2209,8 +2235,11 @@ impl<H: PortHost> PluginPanel<H> {
             MenuItem::MidiLearn => {
                 // the next controller moved becomes the source (I-21.2); the session shows the learning and its end
                 let target = self.map_target(ctrl);
+                // a momentary button's mapping holds its parameter while the key or the press is down
+                let button = matches!(push_bind(&self.spec.controls[ctrl].kind), Some(Bind::Momentary { .. }))
+                    .then_some(Button::Momentary);
                 self.host.update(cx, |h, _| {
-                    h.report(|pt| pt.midi_learn(target, MapScope::Project));
+                    h.report(|pt| pt.midi_learn_button(target, MapScope::Project, button));
                 });
             }
             MenuItem::MidiForget => {
@@ -2289,9 +2318,25 @@ impl<H: PortHost> PluginPanel<H> {
         }
     }
 
+    /// Whether a control is a push button that MIDI can drive: a momentary one (its parameter, held while the key or
+    /// the controller's press is down) or an action (run on the press). Press, view and open buttons are not mappable:
+    /// a press is a closure with no name a mapping could hold, a view is panel-local state the session does not see,
+    /// and an open button asks for a file with the system's dialog.
+    fn is_midi_push(&self, ctrl: usize) -> bool {
+        matches!(
+            push_bind(&self.spec.controls[ctrl].kind),
+            Some(Bind::Momentary { .. } | Bind::Action { .. })
+        )
+    }
+
     /// The control as a MIDI mapping's target (I-21.2): its parameter, or its field by path
     pub fn map_target(&self, ctrl: usize) -> MapTarget {
         let node = NodeRef::Id(self.node);
+        if let Some(Bind::Action { action }) = push_bind(&self.spec.controls[ctrl].kind) {
+            // the action of the button, on this plugin's node, as the click runs it (`click_button`)
+            let params = Value::object([("node", Value::text(self.node.to_string()))]);
+            return MapTarget::Action { id: action.into(), params, value_into: None };
+        }
         match self.spec.controls[ctrl].target() {
             Target::Param(k) => MapTarget::Param { node, key: k.to_owned() },
             Target::Field(k) => MapTarget::Field { node, path: vec![PathStep::key("state"), PathStep::key(k)] },
@@ -2814,6 +2859,15 @@ impl<H: PortHost> PluginPanel<H> {
 /// The last part of a path, as text
 fn m_shift(ev: &MouseDownEvent) -> bool {
     ev.modifiers.shift
+}
+
+/// The bind of a button or toggle (the push controls and the switches)
+fn push_bind(kind: &Kind) -> Option<Bind> {
+    match kind {
+        Kind::Button(b) => Some(b.bind),
+        Kind::Toggle(t) => Some(t.bind),
+        _ => None,
+    }
 }
 
 fn file_name(path: &std::path::Path) -> String {

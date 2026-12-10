@@ -1243,7 +1243,20 @@ impl CorePort for RemotePort {
     }
 
     fn midi_learn(&mut self, target: lm_port::MapTarget, scope: lm_port::MapScope) -> Pending<lm_port::LearnId> {
-        let msg = Self::message("midi_learn", [("target", c::map_target_to(&target)), ("scope", c::scope_to(scope))]);
+        self.midi_learn_button(target, scope, None)
+    }
+
+    fn midi_learn_button(
+        &mut self,
+        target: lm_port::MapTarget,
+        scope: lm_port::MapScope,
+        button: Option<lm_port::Button>,
+    ) -> Pending<lm_port::LearnId> {
+        let mut fields = vec![("target", c::map_target_to(&target)), ("scope", c::scope_to(scope))];
+        if let Some(b) = button {
+            fields.push(("button", c::button_to(b)));
+        }
+        let msg = Self::message("midi_learn", fields);
         self.request(Kind::Learned, msg)
     }
 

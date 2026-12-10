@@ -47,6 +47,8 @@ struct Learning {
     id: LearnId,
     target: MapTarget,
     scope: MapScope,
+    /// The button mode the caller asked for; `None` takes the one the learned source suggests
+    button: Option<lm_midimap::Button>,
     detector: Detector,
 }
 
@@ -756,9 +758,14 @@ impl Session {
 
     /// Starts learning a source for `target` (I-21.2). A new request replaces the one running
     pub fn midi_learn(&mut self, target: MapTarget, scope: MapScope) -> LearnId {
+        self.midi_learn_with(target, scope, None)
+    }
+
+    /// `midi_learn` with the button mode of the mapping (a momentary button holds while its press is down)
+    pub fn midi_learn_with(&mut self, target: MapTarget, scope: MapScope, button: Option<lm_midimap::Button>) -> LearnId {
         self.midi.learn_serial += 1;
         let id = self.midi.learn_serial;
-        self.midi.learning = Some(Learning { id, target, scope, detector: Detector::default() });
+        self.midi.learning = Some(Learning { id, target, scope, button, detector: Detector::default() });
         id
     }
 
@@ -786,8 +793,10 @@ impl Session {
             return;
         }
         let mut transform = Transform { mode: learned.mode, ..Transform::default() };
-        if learned.switch || learned.message.is_note() {
-            transform.button = lm_midimap::Button::Toggle;
+        match l.button {
+            Some(button) => transform.button = button,
+            None if learned.switch || learned.message.is_note() => transform.button = lm_midimap::Button::Toggle,
+            None => {}
         }
         let mapping = Mapping {
             id: None,

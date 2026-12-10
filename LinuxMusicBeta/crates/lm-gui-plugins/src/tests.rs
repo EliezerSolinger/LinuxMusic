@@ -281,6 +281,7 @@ fn exercise(o: &mut Opened<'_>) {
         if let Some(Bind::Action { .. }) = bind {
             // runs an action in the core (the analysis of a sample): no field of its own to check here
             o.click(id, MouseButton::Left);
+            learn_and_forget(o, i, id);
             continue;
         }
         // the control is a mapping target and the schema has its key (I-21: every control is mappable)
@@ -293,8 +294,6 @@ fn exercise(o: &mut Opened<'_>) {
         }
         if let Kind::Graph(_) | Kind::Surface(_) = &c.kind {
             // a graph is drawn, not set to a value: no menu in the legacy, nothing a controller could move
-        } else if let Some(Bind::Momentary { .. }) = bind {
-            // a momentary push button has no menu (the panel gives push binds none): its MIDI learn is not offered here
         } else if let Kind::TextEdit(_) = &c.kind {
             // a text has no menu and no number to map
         } else {
@@ -551,6 +550,7 @@ fn exercise(o: &mut Opened<'_>) {
 /// menu forgets it
 fn learn_and_forget(o: &mut Opened<'_>, i: usize, id: &'static str) {
     o.click(id, MouseButton::Right);
+    assert!(o.cx.debug_bounds("menu-midi-learn").is_some(), "{id}: a right click opens the menu with MIDI learn");
     o.click("menu-midi-learn", MouseButton::Left);
     let target = o.panel.read_with(o.cx, |p, _| p.map_target(i));
     o.host.update(o.cx, |h, _| h.port.midi_in("", 0, lm_port::MidiMessage::Cc { number: (i % 120) as u8 }, 64));

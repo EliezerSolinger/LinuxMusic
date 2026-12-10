@@ -806,6 +806,16 @@ pub fn scope_to(s: lm_port::MapScope) -> Value {
     })
 }
 
+/// A learn's button mode. Optional on the wire: a request without it, or with a name this side does not know, learns
+/// with the mode the source suggests (as the versions before it did)
+pub fn button_to(b: lm_port::Button) -> Value {
+    Value::text(b.name())
+}
+
+pub fn button_from(v: Option<&Value>) -> Option<lm_port::Button> {
+    v.and_then(Value::as_text).and_then(lm_port::Button::from_name)
+}
+
 pub fn scope_from(v: &Value) -> Result<lm_port::MapScope> {
     match v.as_text() {
         Some("project") => Ok(lm_port::MapScope::Project),

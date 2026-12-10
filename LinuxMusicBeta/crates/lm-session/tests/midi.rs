@@ -158,6 +158,40 @@ fn learning_detects_fourteen_bits_and_makes_the_mapping() {
     assert_eq!(s.document().root().get("midiMap").map_or(0, Value::len), 1);
 }
 
+/// A momentary button learned from a key: the mapping holds its parameter while the key is down and lets go on the
+/// release (the learn asks for the mode; without it a key learns as a toggle)
+#[test]
+fn a_momentary_button_learned_from_a_note_holds_its_parameter() {
+    let dir = TempDir::new("midi-momentary");
+    let (mut s, t, port) = ready(&dir);
+    let synth = s
+        .document()
+        .find(t)
+        .and_then(|v| v.get("instrument").and_then(|i| i.get("id")).and_then(Value::as_text).map(str::to_owned))
+        .and_then(|x| NodeId::parse(&x).ok())
+        .expect("the instrument");
+    let target = MapTarget::Param { node: NodeRef::Id(synth), key: "vol1".into() };
+    let id = s.midi_learn_with(target.clone(), MapScope::Project, Some(lm_midimap::Button::Momentary));
+    assert_eq!(s.learning(), Some(id));
+    s.midi_input(port, HostTime::now(), &[0x90, 60, 100]);
+    wait_until(&mut s, "learned from the key", |s| s.learning().is_none());
+    let map = s.document().root().get("midiMap").cloned().expect("a project mapping");
+    let m = Mapping::from_value(map.at(0).expect("one")).expect("readable");
+    assert_eq!(m.source.message, Message::Note { key: 60 });
+    assert_eq!(m.transform.button, lm_midimap::Button::Momentary, "the mode asked for, not the toggle of a key");
+    let vol = |s: &Session| {
+        s.document()
+            .find(synth)
+            .and_then(|p| p.at_path(&[PathStep::key("state"), PathStep::key("params"), PathStep::key("vol1")]).cloned())
+            .and_then(|v| v.as_real())
+            .unwrap_or(-1.0)
+    };
+    send(&mut s, port, [0x90, 60, 100]);
+    wait_until(&mut s, "held while the key is down", |s| (vol(s) - 200.0).abs() < 0.01);
+    send(&mut s, port, [0x80, 60, 0]);
+    wait_until(&mut s, "let go on the release", |s| vol(s).abs() < 0.01);
+}
+
 #[test]
 fn feedback_follows_every_change_without_echo() {
     let dir = TempDir::new("midi-feedback");

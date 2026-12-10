@@ -1163,6 +1163,15 @@ impl CorePort for LocalPort {
         Pending::Ready(Ok(self.session.midi_learn(target, scope)))
     }
 
+    fn midi_learn_button(
+        &mut self,
+        target: lm_port::MapTarget,
+        scope: lm_port::MapScope,
+        button: Option<lm_port::Button>,
+    ) -> Pending<lm_port::LearnId> {
+        Pending::Ready(Ok(self.session.midi_learn_with(target, scope, button)))
+    }
+
     fn cancel_learn(&mut self, id: lm_port::LearnId) {
         self.session.cancel_learn(id);
     }

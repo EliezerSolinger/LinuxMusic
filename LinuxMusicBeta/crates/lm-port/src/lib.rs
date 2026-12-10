@@ -42,7 +42,7 @@ pub use lm_state::{FieldKind, FieldSpec, NodeId, NodeSchema, ParamSpec, PathStep
 pub use lm_time::TempoMap;
 pub use tempo::{TempoCache, tempo_map, tempo_map_or_default};
 pub use browse::{BrowseEntry, BrowsePage, EntryId, EntryKind, PluginInfo, Preview};
-pub use lm_midimap::{DocSource, MapScope, MapTarget, Mapping, Message as MidiMessage, NodeRef, SelRole};
+pub use lm_midimap::{Button, DocSource, MapScope, MapTarget, Mapping, Message as MidiMessage, NodeRef, SelRole};
 
 /// A MIDI learn under way (I-21.2): its number, to cancel it
 pub type LearnId = u64;
@@ -481,6 +481,13 @@ pub trait CorePort {
     fn midi_learn(&mut self, target: MapTarget, scope: MapScope) -> Pending<LearnId> {
         let _ = (target, scope);
         Pending::Ready(Err(Error::new("port.midi.unsupported")))
+    }
+    /// `midi_learn` with the button mode the mapping takes: a momentary button holds its target while the key or the
+    /// controller's press is down. `None` keeps the mode the learned source suggests (a toggle for keys and switches).
+    /// A port that does not carry the mode learns as `midi_learn` does
+    fn midi_learn_button(&mut self, target: MapTarget, scope: MapScope, button: Option<Button>) -> Pending<LearnId> {
+        let _ = button;
+        self.midi_learn(target, scope)
     }
     fn cancel_learn(&mut self, id: LearnId) {
         let _ = id;

@@ -248,7 +248,10 @@ fn build(u: &'static Unit) -> PanelSpec {
                 let style = looks::knob(look, it.k);
                 let (cx, cy) = looks::knob_center(it);
                 let (kw, kh) = style.size();
-                let mut c = knob(it.key, cx - kw / 2.0, cy - kh / 2.0, KnobStyle::Rack(style), it.step, it.name, hint, "");
+                // (on a log knob Guitarix's step is a ratio between neighbouring values, e.g. 1.03, not an increment
+                // to round to: such a knob is continuous here, so its default and every value it shows stay exact)
+                let step = if it.a != 0 { 0.0 } else { it.step };
+                let mut c = knob(it.key, cx - kw / 2.0, cy - kh / 2.0, KnobStyle::Rack(style), step, it.name, hint, "");
                 if it.a != 0 {
                     c = c.log();
                 }
@@ -326,7 +329,10 @@ fn build(u: &'static Unit) -> PanelSpec {
                     markers: None,
                     tag: it.a,
                 };
-                controls.push(restrict(surface(spec, it.key, it.x, it.y, it.name), it));
+                // (its own id: the readout often sits beside the knob of the same key, and two controls with one id
+                // would be one target to the tests and the hit tests)
+                let rid: &'static str = Box::leak(format!("{}-readout", it.key).into_boxed_str());
+                controls.push(restrict(surface(spec, rid, it.x, it.y, it.name), it));
             }
         }
     }
