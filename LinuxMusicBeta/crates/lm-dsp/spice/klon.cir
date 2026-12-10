@@ -1,0 +1,86 @@
+* Klon Centaur (one channel), from the "Kloned Centaur" schematic and bill of materials (PCB Guitar Mania, v1.1): the
+* input buffer (IC1_A), the dual-gang GAIN pot (A: the clean path's wiper; B: the gain stage's input and its gain
+* resistor), the gain stage (IC1_B), the clipper (R11 and the germanium pair, 1N34A), the summing stage (IC2_A), the tone
+* stage (IC2_B, TREBLE) and the VOLUME. The TL072s as a gain of 1e5 with a 3 MHz gain-bandwidth behind a low output
+* resistance. Ground is the pedal's own (the pedal runs on +-9 V and 18 V: the signal sits about ground).
+* The pots: GAIN 100k linear, both gangs (RAU RAL: A; RB1 RB3: B), at its middle here; TONE 10k linear (RTA RTB); VOL 10k audio.
+VIN in 0 0
+R1 in 0 2.2meg
+R2 in a 1k
+C1 a 0 220p
+C2 a b 100n
+R3 b 0 1meg
+* IC1_A: the input buffer, output x
+Gu1 0 p1 b x 1m
+Rp1 p1 0 100meg
+Cp1 p1 0 53p
+Gb1 0 x p1 x 10
+* the clean path: x to M, and the A gang's wiper g
+R4 x m 5.1k
+C3 x m 68n
+R5 m 0 1.5k
+C4 m n3 390n
+R6 n3 0 1k
+RAU m g 50k
+RAL g 0 50k
+R16 g s 27k
+R17 g n10 12k
+C13 n10 s 27n
+R15 g n11 22k
+C12 n11 v 2.2n
+R12 v s 47k
+* the fixed clean path: C5 into y, then R13 with C11, R14 into the summing node s
+C5 x y 100n
+R13 y k 1.5k
+C11 k 0 1u
+R14 k s 15k
+* the gain stage: y through R7 and C6 to z, the B gang shunting z
+R7 y z 10k
+C6 y z 68n
+RB1 z 0 50k
+* IC1_B: non-inverting, + at z, - at f
+Gu2 0 p2 z f 1m
+Rp2 p2 0 100meg
+Cp2 p2 0 53p
+Gb2 0 o2 p2 o2 10
+R10 f o2 422k
+C8 f o2 390p
+R9 f q 15k
+C7 f q 82n
+R8 q r 2k
+RB3 r 0 50k
+* the clipper: C9, R11 into w, the germanium pair to ground; C10 into v
+C9 o2 c9 1u
+R11 c9 w 1k
+D1 w 0 D34
+D2 0 w D34
+C10 w v 1u
+* IC2_A: the summing stage, inverting, + at ground, - at s
+Gu3 0 p3 0 s 1m
+Rp3 p3 0 100meg
+Cp3 p3 0 53p
+Gb3 0 o3 p3 o3 10
+R18 s o3 390k
+C14 s o3 1n
+* the tone stage: IC2_B inverting (- at t), R19 in, R21 feedback, the TREBLE network R20, the pot, R22, C15
+R19 o3 t 100k
+Gu4 0 p4 0 t 1m
+Rp4 p4 0 100meg
+Cp4 p4 0 53p
+Gb4 0 o4 p4 o4 10
+R21 t o4 100k
+R20 o3 ra 1.8k
+RTA ra wp 5k
+RTB wp rb 5k
+R22 rb o4 4.7k
+C15 wp t 3.9n
+* the output: C16, R23, the VOLUME
+C16 o4 c16 1u
+R23 c16 vt 470
+RVOLH vt out 5k
+RVOLL out 0 5k
+.model D34 D(IS=200n N=1.3)
+*@ output out out 0
+*@ output clip w 0
+*@ output stage o2 0
+*@ output sum o3 0

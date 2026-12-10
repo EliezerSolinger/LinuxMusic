@@ -19,6 +19,7 @@ pub mod pultec_meq5;
 pub mod re201;
 pub mod sections;
 pub mod spring;
+pub mod klon;
 pub mod la2a;
 pub mod la2a_fit;
 pub mod mdx1400;

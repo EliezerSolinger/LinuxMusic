@@ -1,0 +1,13 @@
+{
+  "plugin:klon": {
+    "defaults": {
+      "params": {
+        "engaged": 1.0,
+        "gain": 0.5,
+        "level": 0.5,
+        "treble": 0.5
+      }
+    },
+    "version": 1
+  }
+}

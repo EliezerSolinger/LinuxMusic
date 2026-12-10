@@ -70,6 +70,15 @@ próximo.
       até 0,37 dB e a distorção em 15 % (a 150 Hz, 1 e 4 kHz, de 10 mV a 0,6 V, cinco ajustes). 1,6 a 2,8 % de um núcleo
       por canal. Plugin `ts808` (params `drive`, `tone`, `level` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado),
       mono por canal; sem ruído (o manual não dá número). O registro em `ALL` e o navegador vêm com a face
+- [x] Klon Centaur (10/12), o segundo dos pedais. O circuito (`spice/klon.cir`, do esquema e da lista de peças do "Kloned
+      Centaur" da PCB Guitar Mania: buffer de entrada, o pot de GAIN de duas seções, o caminho limpo fixo e o do pot, o
+      estágio de ganho, o par de diodos de germânio 1N34A com R11, o somador, o tone/TREBLE e o volume; TL072 como
+      transcondutância de ganho 1e5 e GBW 3 MHz) é a referência. Por equações, a 2x: as redes passivas (`NetworkFilter`,
+      uma por fonte do somador, por superposição), o estágio de ganho como uma função de terceira ordem (o ganho finito
+      do amplificador), o grampo resolvido a cada amostra (Newton), o somador, o tone (exato) e o volume como rede; o
+      swing do amplificador em 7,5 V (o supply de 18 V; a referência não tem trilhos, então acima disso o swing decide).
+      Contra o circuito: nível até 0,27 dB e distorção em 15 %. Plugin `klon` (params `gain`, `treble`, `level` e o pedal
+      `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
