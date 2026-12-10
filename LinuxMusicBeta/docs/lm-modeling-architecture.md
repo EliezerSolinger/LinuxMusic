@@ -912,6 +912,8 @@ Against what:
 
 ### 6.5 ML crate: burn vs candle (recommendation)
 
+**Decision (2026-12-10 spike):** the gradient stage uses our own reverse-mode tape in `lm-modeling-lab::fit::tape` (with Nelder–Mead before it). On the same differentiable string fit, burn 0.22 (ndarray) matched it in accuracy and was about 5x faster, but cost 168 crates, +640 MB of build output and over 2 minutes of cold build; the tape adds no dependency. Revisit burn only if the models outgrow the tape (convolutions, large nets, GPU). The text below is the original analysis.
+
 | | burn (tracel-ai) | candle (Hugging Face) |
 |---|---|---|
 | autodiff | built in `Autodiff<B>` backend, tape-based, any backend | built in (`Var`, backward); op coverage smaller, designed for inference first |

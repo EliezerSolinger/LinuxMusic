@@ -13,15 +13,20 @@
 //! between the mic axis and that vector.
 #![allow(clippy::excessive_precision)]
 
+pub mod electronics;
 pub mod engine;
+pub mod filters;
+pub mod models;
 pub mod model;
 pub mod pattern;
 pub mod proximity;
 pub mod rate;
 
+pub use electronics::ElectronicsChain;
 pub use engine::{Arrival, MicEngine};
+pub use filters::{BandSplitter, ResponseEq};
 pub use model::{
-    DataQuality, Electronics, MicKind, MicModel, MicSetting, Nonlinearity, PolarTable, Powering, ResponsePoint,
+    DataQuality, Electronics, MicKind, MicModel, MicSetting, Nonlinearity, PolarTable, Powering, ProxCurve, ResponsePoint,
 };
 pub use pattern::{BandPattern, FirstOrder, fit_first_order_a};
 pub use proximity::{ProximityFilter, SPEED_OF_SOUND_M_S};

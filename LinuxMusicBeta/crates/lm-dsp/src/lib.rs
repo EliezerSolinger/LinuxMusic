@@ -81,6 +81,7 @@ pub mod strip_units_fit;
 pub mod envelope;
 pub mod eq;
 pub mod fft;
+pub mod fractional_delay;
 pub mod filter_effects;
 pub mod filters;
 pub mod frequency_shifter;

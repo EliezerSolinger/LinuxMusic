@@ -1,0 +1,18 @@
+{
+  "plugin:modeling-test": {
+    "defaults": {
+      "articulationCc": 32,
+      "keyswitchBase": 24,
+      "model": "test-sine",
+      "params": {
+        "distance": 0.3,
+        "level": 0.0,
+        "noise": 0.5,
+        "pickup": 0.5,
+        "strings": 0.25,
+        "tone": 1.0
+      }
+    },
+    "version": 1
+  }
+}

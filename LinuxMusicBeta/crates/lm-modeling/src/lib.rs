@@ -15,22 +15,35 @@
 //!
 //! The crate depends on `lm-dsp` and `lm-microfones` only; it knows nothing of `lm-plugin`, `lm-state` or the GUI.
 
+pub mod body;
 pub mod chain;
+pub mod components;
+pub mod control;
+pub mod couple;
 pub mod element;
+pub mod excite;
+pub mod golden;
+pub mod model_preset;
 pub mod numeric;
+pub mod pickup;
 pub mod preset;
 pub mod rate;
+pub mod resonate;
 pub mod stage;
+#[doc(hidden)]
+pub mod testmodel;
 
 #[doc(hidden)]
 pub use chain::test_stages as testing;
 pub use chain::{Chain, ChainOps, ChainOut, ChainParams};
+pub use control::{Articulation, ArticulationMap, ArticulationSelector, ArticulationSet, NoteTable, Pedals};
 pub use element::{Element, ElementBank, GestureHint, NoteId, Placement, ReleaseAction, RouteCtx, Router};
+pub use model_preset::{ControlSpec, DataQuality, ModelOverrides, ModelParams, ModelPreset, Pick, Tuned};
 pub use preset::{Layer, MAX_DEPTH, Overrides, PresetError, Resolve, Resolved};
 pub use rate::{MAX_BLOCK, MAX_MICS, MAX_ZONES, SampleRate};
 pub use stage::{
     Acoustic, Body, ContinuousControl, Coupling, Exciter, Feedback, NoAcoustic, NoBody, NoPickup, Pickup, PickupInput,
-    Resonator, ResonatorOut, Stage, SumCoupling,
+    Resonator, ResonatorOut, Stage, SumCoupling, TapReading, MAX_TAPS,
 };
 
 /// The instrument family of a model.
@@ -78,6 +91,23 @@ impl Default for Controls {
     }
 }
 
+/// What a note-on gives the model to make its exciter's gesture from (see [`Model::gesture`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GestureInput {
+    /// Velocity, `0..=1`.
+    pub velocity: f32,
+    /// Where the router put the note.
+    pub placement: Placement,
+    /// The articulation of the note.
+    pub articulation: Articulation,
+    /// The plucking finger alternated (a humaniser the model may use to shift the contact a little).
+    pub alternate_finger: bool,
+    /// The continuous controls the note starts with (pressure, timbre, bend).
+    pub control: stage::ContinuousControl,
+    /// Una corda pedal, `0..=1`.
+    pub una_corda: f32,
+}
+
 /// A model: a type that names its chain and carries its constants. The preset (`ModelPreset`, section 3.2) is
 /// added with the preset step; a model's `build` resolves it.
 pub trait Model: Send + 'static {
@@ -91,6 +121,24 @@ pub trait Model: Send + 'static {
     const ELEMENTS: usize;
     /// Names and channel counts of the desk outputs.
     const OUTPUTS: &'static [OutputSpec];
+    /// The router that decides which element a key sounds on.
+    type Router: Router;
+    /// The articulations of the model: keyswitch offsets, CC ranges, what exists.
+    const ARTICULATIONS: &'static ArticulationMap;
+    /// Whether the dampers follow the pedals (CC64, CC66, CC67): pianos and keyboards.
+    const PEDALS: bool = false;
+    /// How many mic signals the chain's acoustic stage makes (0: an electric chain whose pickup signal feeds the
+    /// first output's channels). The mics fill the output channels in order.
+    const MICS: usize = 0;
     /// Build the chain (allocates; off the audio thread).
     fn build(rate: SampleRate, controls: &Controls) -> Self::Chain;
+    /// A new router (allocates; off the audio thread).
+    fn router(controls: &Controls) -> Self::Router;
+    /// The exciter gesture of a note-on.
+    fn gesture(input: &GestureInput) -> <Self::Chain as ChainOps>::Gesture;
+    /// A general control moved while the chain plays: re-tune it without allocating. The default keeps the chain
+    /// as it is (a model with no live controls).
+    fn retune(chain: &mut Self::Chain, rate: SampleRate, controls: &Controls) {
+        let _ = (chain, rate, controls);
+    }
 }

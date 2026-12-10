@@ -17,3 +17,4 @@ lm-microfones = { path = "../lm-microfones" }
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
+lm-modeling-lab = { path = "../lm-modeling-lab" }

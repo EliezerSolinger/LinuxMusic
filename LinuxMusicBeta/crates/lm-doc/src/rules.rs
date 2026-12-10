@@ -25,17 +25,26 @@ pub struct Port {
     /// A MIDI input: the notes of the tracks that play into the plugin's channel reach it (an effect that follows the
     /// notes, such as Calf's Filterclavier). It is not an audio port: no send can feed it
     pub midi: bool,
+    /// The group this port belongs to (the microphones of a piano, "Piano - Pair"): the host makes the desk channels
+    /// of the ports that share a group together, with a group master. `None` for an ungrouped port (every port
+    /// before this field existed)
+    pub group: Option<Arc<str>>,
 }
 
 impl Port {
     /// An audio port of `channels` channels
     pub fn new(key: &str, channels: u32) -> Self {
-        Self { key: Arc::from(key), channels, midi: false }
+        Self { key: Arc::from(key), channels, midi: false, group: None }
+    }
+
+    /// An audio port of `channels` channels in the group `group`
+    pub fn grouped(key: &str, channels: u32, group: &str) -> Self {
+        Self { key: Arc::from(key), channels, midi: false, group: Some(Arc::from(group)) }
     }
 
     /// A MIDI input port: no audio channels
     pub fn midi(key: &str) -> Self {
-        Self { key: Arc::from(key), channels: 0, midi: true }
+        Self { key: Arc::from(key), channels: 0, midi: true, group: None }
     }
 }
 

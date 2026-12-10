@@ -9,7 +9,7 @@ use crate::element::ElementBank;
 use crate::numeric::is_finite_or_zero;
 use crate::rate::{MAX_BLOCK, MAX_MICS, MAX_ZONES, SampleRate};
 use crate::stage::{
-    Acoustic, Body, ContinuousControl, Coupling, Exciter, Feedback, Pickup, PickupInput, Resonator, Stage,
+    Acoustic, Body, ContinuousControl, Coupling, Exciter, Feedback, Pickup, PickupInput, Resonator, Stage, TapReading,
 };
 
 /// The parameter blocks of every stage of a chain, produced by preset resolution. Plain data.
@@ -107,7 +107,7 @@ where
     /// Build (allocates); the `prepare` of the contract. `rate` is the host's native rate.
     pub fn new(p: &ChainParams<E, R, C, B, P, A>, rate: SampleRate) -> Self {
         let n = p.elements;
-        Self {
+        let mut s = Self {
             bank: ElementBank::new(n, &p.exciter, &p.resonator, rate),
             coupling: C::new(&p.coupling, rate),
             body: B::new(&p.body, rate),
@@ -120,6 +120,16 @@ where
             bridge: [0.0; MAX_BLOCK],
             zones: [[0.0; MAX_ZONES]; MAX_BLOCK],
             mics: [[0.0; MAX_MICS]; MAX_BLOCK],
+        };
+        s.publish_taps();
+        s
+    }
+
+    /// Hand the pickup's tap positions to every resonator (they change only with the pickup).
+    fn publish_taps(&mut self) {
+        let taps = self.pickup.tap_positions();
+        for el in self.bank.iter_mut() {
+            el.resonator.set_taps(taps);
         }
     }
 
@@ -130,6 +140,7 @@ where
         self.body.retune(&p.body, rate);
         self.pickup.retune(&p.pickup, rate);
         self.acoustic.retune(&p.acoustic, rate);
+        self.publish_taps();
     }
 
     /// Access to the element bank (tests, the plugin's special cases).
@@ -143,13 +154,20 @@ where
         for i in 0..n {
             for (k, el) in self.bank.iter_mut().enumerate() {
                 // coupled feedback arrives on the next sample
-                el.resonator.drive(self.feedback[k]);
+                el.resonator.drive(self.feedback[k] + self.pickup.pull_force(k));
                 let f = el.exciter.force(&Feedback { contact_velocity: self.contact[k] });
                 let out = el.resonator.tick(f);
                 self.forces[k] = is_finite_or_zero(out.bridge_force);
                 self.contact[k] = is_finite_or_zero(out.contact_velocity);
                 self.motion[k].motion = is_finite_or_zero(out.motion);
                 self.motion[k].velocity = self.contact[k];
+                self.motion[k].bridge_force = self.forces[k];
+                let mut tr = TapReading::default();
+                el.resonator.read_taps(&mut tr);
+                self.motion[k].tap_count = tr.count;
+                self.motion[k].taps = tr.displacement;
+                self.motion[k].tap_velocity = tr.velocity;
+                self.motion[k].motion_h = tr.motion_h;
             }
             self.bridge[i] = self.coupling.tick(&self.forces, &mut self.feedback);
             if !pickup.is_empty() {

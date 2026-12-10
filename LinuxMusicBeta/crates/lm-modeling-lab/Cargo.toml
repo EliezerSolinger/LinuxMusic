@@ -15,3 +15,4 @@ libm.workspace = true
 lm-dsp.workspace = true
 lm-microfones = { path = "../lm-microfones" }
 lm-modeling = { path = "../lm-modeling" }
+hound = "3"

@@ -27,6 +27,8 @@ pub enum Powering {
     None,
     /// Passive ribbon: needs no power and phantom on it deserves a warning.
     Ribbon,
+    /// Own power supply (a tube mic with its supply unit, a battery mic): ignores the channel's phantom.
+    External,
 }
 
 impl Powering {
@@ -47,17 +49,18 @@ pub enum DataQuality {
     FittedFromClass,
 }
 
-/// The kind of nonlinearity of the electronics.
+/// The kind of the internal preamp's nonlinearity (the impedance converter of a condenser; `None` for a passive
+/// dynamic or ribbon, which have no active stage).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Nonlinearity {
     /// Linear.
     None,
-    /// Tube stage.
+    /// Tube stage: asymmetric, even-dominant, soft.
     Tube,
-    /// FET stage.
+    /// FET impedance converter: soft knee, mixed harmonics.
     Fet,
-    /// Output transformer.
-    Transformer,
+    /// Transformerless discrete/IC stage: clean until a late, sharper knee.
+    Transformerless,
 }
 
 /// One point of a magnitude table.
@@ -69,25 +72,39 @@ pub struct ResponsePoint {
     pub db: f32,
 }
 
-/// The electronics block (sensitivity, level limits, nonlinearity). The processing comes in a later step.
+/// The electronics block (sensitivity, level limits, nonlinearity), processed by
+/// [`crate::electronics::ElectronicsChain`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Electronics {
-    /// Sensitivity in mV/Pa (a gain trim).
+    /// Sensitivity in mV/Pa (informational; the engine's output level is the acoustic pressure).
     pub sensitivity_mv_per_pa: f32,
-    /// Maximum SPL at 0.5 % THD, dB.
+    /// Maximum SPL at 0.5 % THD, dB (1 kHz). The preamp curve is fitted to hit exactly this point; `0` or
+    /// `Nonlinearity::None` without the other stages makes the chain linear.
     pub max_spl_db: f32,
-    /// Self noise, dB-A (optional in the engine, default off).
+    /// Self noise, dB-A (white, optional in the engine, default off).
     pub self_noise_dba: f32,
-    /// Kind of nonlinearity.
+    /// Kind of the preamp nonlinearity.
     pub nonlinearity: Nonlinearity,
-    /// Drive of the nonlinearity, `0..=1`.
+    /// Knee softness of the preamp curve, `0..=1` (1 = softest, earliest, gentlest).
     pub drive: f32,
-    /// Share of even harmonics, `0..=1`.
+    /// Asymmetry of the operating point (share of even harmonics), `0..=1`.
     pub even_odd_mix: f32,
-    /// LF roll-off corner in Hz (0 for none).
+    /// LF roll-off corner in Hz (0 for none). Informational: the roll-off is part of the fitted on-axis response.
     pub lf_rolloff_hz: f32,
     /// LF roll-off order.
     pub lf_rolloff_order: u8,
+    /// SPL (dB) of the LF content at which the capsule's excursion reaches its soft limit (0 = no limit).
+    pub excursion_spl_db: f32,
+    /// Corner of the LF band that the excursion limit acts on, Hz.
+    pub excursion_hz: f32,
+    /// SPL (dB) at which the output transformer's core reaches its knee at `transformer_sat_hz` (0 = no
+    /// transformer).
+    pub transformer_sat_spl_db: f32,
+    /// Frequency at which `transformer_sat_spl_db` is stated, Hz.
+    pub transformer_sat_hz: f32,
+    /// Transfer curve from an ngspice reference, replacing the class curve: `y(u)` sampled uniformly on
+    /// `[-LUT_RANGE, LUT_RANGE]` in units where `u = 1` is `max_spl_db` (see `electronics.rs`).
+    pub transfer_lut: Option<&'static [f32]>,
 }
 
 /// A measured polar table: signed gains per band at a 10 degree grid, 0..=180 (axisymmetric).
@@ -122,6 +139,15 @@ impl PolarTable {
     }
 }
 
+/// A measured near-distance on-axis curve relative to the far field (5 m), dB, 1 kHz referenced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProxCurve {
+    /// Source distance in metres.
+    pub r_m: f32,
+    /// The curve.
+    pub points: &'static [ResponsePoint],
+}
+
 /// One setting of a mic (a pattern switch position, a bass-cut position).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MicSetting {
@@ -135,6 +161,11 @@ pub struct MicSetting {
     pub polar: Option<&'static PolarTable>,
     /// On-axis free-field response (Hz, dB), ascending frequency; empty for flat.
     pub on_axis: &'static [ResponsePoint],
+    /// Diffuse-field response (Hz, dB, same 1 kHz reference as `on_axis`); empty = derived from `on_axis` and
+    /// the polar table's sphere average.
+    pub diffuse: &'static [ResponsePoint],
+    /// Measured proximity behaviour: on-axis response at near distances relative to 5 m (validation data).
+    pub prox_data: &'static [ProxCurve],
     /// Multiplier of the near-field term: 1 for a pure gradient, about 0.1-0.3 for variable-D. **[guess]**
     pub prox_k: f32,
     /// Maximum proximity boost in dB.
@@ -152,6 +183,8 @@ impl MicSetting {
             pattern: BandPattern::constant(a),
             polar: None,
             on_axis: &[],
+            diffuse: &[],
+            prox_data: &[],
             prox_k: 1.0,
             prox_lf_limit_db: 20.0,
             capsule_radius_mm: 12.5,
@@ -220,6 +253,11 @@ pub const ELECTRONICS_CLEAN: Electronics = Electronics {
     even_odd_mix: 0.0,
     lf_rolloff_hz: 0.0,
     lf_rolloff_order: 0,
+    excursion_spl_db: 0.0,
+    excursion_hz: 0.0,
+    transformer_sat_spl_db: 0.0,
+    transformer_sat_hz: 0.0,
+    transfer_lut: None,
 };
 
 /// An ideal cardioid, a reference model for tests and for instruments before a real mic is chosen.
@@ -271,6 +309,7 @@ mod tests {
         assert!(Powering::Phantom48.needs_phantom());
         assert!(!Powering::None.needs_phantom());
         assert!(!Powering::Ribbon.needs_phantom());
+        assert!(!Powering::External.needs_phantom());
         assert!(!IDEAL_CARDIOID.powering.needs_phantom());
     }
 

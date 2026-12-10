@@ -2829,6 +2829,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "hound"
+version = "3.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "62adaabb884c94955b19907d60019f4e145d091c75345379e70d1ee696f7854f"
+
+[[package]]
 name = "html5ever"
 version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3693,12 +3699,14 @@ dependencies = [
  "libm",
  "lm-dsp",
  "lm-microfones",
+ "lm-modeling-lab",
 ]
 
 [[package]]
 name = "lm-modeling-lab"
 version = "0.1.0"
 dependencies = [
+ "hound",
  "libm",
  "lm-dsp",
  "lm-microfones",
@@ -3852,6 +3860,19 @@ dependencies = [
  "lm-state",
  "lm-sys-samplerate",
  "lm-sys-sndfile",
+]
+
+[[package]]
+name = "lm-plugins-modeling"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "libm",
+ "lm-base",
+ "lm-modeling",
+ "lm-plugin",
+ "lm-render",
+ "lm-state",
 ]
 
 [[package]]
@@ -4039,6 +4060,7 @@ dependencies = [
  "lm-plugins-freeboy",
  "lm-plugins-guitarix",
  "lm-plugins-instruments",
+ "lm-plugins-modeling",
  "lm-plugins-noteeffects",
  "lm-plugins-opulenz",
  "lm-plugins-sampler",

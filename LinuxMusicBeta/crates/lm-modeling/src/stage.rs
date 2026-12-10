@@ -35,6 +35,31 @@ pub struct ResonatorOut {
     pub motion: f32,
 }
 
+/// Most points along a string a pickup can ask a resonator to read (4 per coil, up to 4 coils).
+pub const MAX_TAPS: usize = 16;
+
+/// What a resonator reads at the points a pickup asked for (see [`Resonator::set_taps`]).
+///
+/// Kept apart from [`ResonatorOut`] so that resonators written before the pickup stage still compile: a resonator
+/// that cannot read taps leaves the default (`count == 0`) and the pickup falls back to `motion`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TapReading {
+    /// How many entries of `displacement`/`velocity` are valid (0: the resonator has no taps).
+    pub count: u8,
+    /// Vertical (towards the pole) displacement in metres at each requested position.
+    pub displacement: [f32; MAX_TAPS],
+    /// Vertical velocity in m/s at each requested position (optional: 0 when the resonator does not give it).
+    pub velocity: [f32; MAX_TAPS],
+    /// Horizontal (across the pole) displacement in metres at the first tap, for polarisation (0 if single-polarisation).
+    pub motion_h: f32,
+}
+
+impl Default for TapReading {
+    fn default() -> Self {
+        Self { count: 0, displacement: [0.0; MAX_TAPS], velocity: [0.0; MAX_TAPS], motion_h: 0.0 }
+    }
+}
+
 /// What a pickup reads from one element.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PickupInput {
@@ -44,6 +69,16 @@ pub struct PickupInput {
     pub motion: f32,
     /// Velocity of the motion.
     pub velocity: f32,
+    /// Force on the bridge (piezo under-saddle).
+    pub bridge_force: f32,
+    /// Horizontal motion (polarisation), metres; 0 when the resonator is single-polarisation.
+    pub motion_h: f32,
+    /// How many `taps` are valid; 0 means the resonator gave none and `motion` stands for all of them.
+    pub tap_count: u8,
+    /// Displacement in metres at the positions the pickup published ([`Pickup::tap_positions`]).
+    pub taps: [f32; MAX_TAPS],
+    /// Velocity at the same positions (optional).
+    pub tap_velocity: [f32; MAX_TAPS],
 }
 
 /// The common part of every stage.
@@ -82,6 +117,16 @@ pub trait Resonator: Stage {
     fn tick(&mut self, force_in: f32) -> ResonatorOut;
     /// Sympathetic input: force arriving from the coupling.
     fn drive(&mut self, force: f32);
+    /// The pickup's tap positions, metres from the bridge along the string (at most `MAX_TAPS`); called when the
+    /// pickup is built or changed, never per sample. The default ignores them (no taps).
+    fn set_taps(&mut self, positions_m: &[f32]) {
+        let _ = positions_m;
+    }
+    /// Read the displacements at the positions given to [`Resonator::set_taps`], after `tick`. The default leaves
+    /// `out.count == 0`. Must not allocate.
+    fn read_taps(&self, out: &mut TapReading) {
+        out.count = 0;
+    }
 }
 
 /// Coupling/bridge: sums the elements' bridge forces and feeds a coupled portion back to every element.
@@ -104,6 +149,16 @@ pub trait Body: Stage {
 pub trait Pickup: Stage {
     /// One sample.
     fn tick(&mut self, string_motion: &[PickupInput]) -> f32;
+    /// The positions along the string (metres from the bridge) this pickup reads; the chain hands them to every
+    /// resonator. Changes only when the pickup selection changes.
+    fn tap_positions(&self) -> &[f32] {
+        &[]
+    }
+    /// Magnetic pull on a string (newtons, towards the pole), to be fed to `Resonator::drive`; 0 when off.
+    fn pull_force(&self, element: usize) -> f32 {
+        let _ = element;
+        0.0
+    }
 }
 
 /// Acoustic stage (last, acoustic instruments only): radiation zones to up to 4 mics via `lm-microfones`.

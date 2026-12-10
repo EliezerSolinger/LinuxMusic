@@ -26,6 +26,7 @@ pub use lm_doc::{Port, Ports};
 pub use registry::{CHUNK_KEY, EntryInfo, External, ExternalBuild, Registry, check_ports};
 pub use resources::{Loaded, ResourceView};
 pub use state::StateView;
+pub mod element_instrument;
 pub mod instrument;
 pub mod note_effect;
 #[cfg(any(test, feature = "testing"))]

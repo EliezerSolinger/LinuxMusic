@@ -1,0 +1,127 @@
+#![allow(dead_code)]
+#[path = "/Users/castrot1/Desktop/LinuxMusic/LinuxMusicBeta/crates/lm-modeling-lab/src/fit/string_model.rs"]
+mod string_model;
+#[path = "/Users/castrot1/Desktop/LinuxMusic/LinuxMusicBeta/crates/lm-modeling-lab/src/fit/nelder_mead.rs"]
+mod nelder_mead;
+use burn::tensor::{Device, Tensor, TensorData};
+use std::time::Instant;
+use string_model::*;
+
+fn t2(v: Vec<f64>, r: usize, c: usize, d: &Device) -> Tensor<2> {
+    Tensor::from_data(TensorData::new(v.into_iter().map(|x| x as f32).collect::<Vec<f32>>(), [r, c]), d)
+}
+
+struct Problem {
+    dev: Device,
+    win: Vec<Tensor<2>>,
+    cs: Vec<(Tensor<2>, Tensor<2>)>,
+    n_col: Tensor<2>,
+    n2_col: Tensor<2>,
+    time: Tensor<2>,
+    n_pi_row: Tensor<2>,
+    inv_n2_row: Tensor<2>,
+    target: Vec<Tensor<2>>,
+}
+
+impl Problem {
+    fn new(dev: Device) -> Self {
+        let pi = std::f64::consts::PI;
+        let col = |f: &dyn Fn(f64) -> f64| t2((1..=N_PART).map(|n| f(n as f64)).collect(), N_PART, 1, &dev);
+        let row = |f: &dyn Fn(f64) -> f64| t2((1..=N_PART).map(|n| f(n as f64)).collect(), 1, N_PART, &dev);
+        let win = WINDOWS.iter().map(|&w| t2(hann_window(w), 1, w, &dev)).collect();
+        let cs = WINDOWS
+            .iter()
+            .map(|&w| {
+                let (c, s) = dft_matrices(w);
+                let k = w / 2 + 1;
+                (t2(c, w, k, &dev), t2(s, w, k, &dev))
+            })
+            .collect();
+        let mut p = Problem {
+            n_col: col(&|n| n),
+            n2_col: col(&|n| n * n),
+            time: t2((0..LEN).map(|i| i as f64 / SR).collect(), 1, LEN, &dev),
+            n_pi_row: row(&|n| n * pi),
+            inv_n2_row: row(&|n| 1.0 / (n * n)),
+            win,
+            cs,
+            target: vec![],
+            dev,
+        };
+        let x = t2(render(&truth()), 1, LEN, &p.dev);
+        p.target = p.log_spectra(x);
+        p
+    }
+    fn log_spectra(&self, x: Tensor<2>) -> Vec<Tensor<2>> {
+        WINDOWS
+            .iter()
+            .enumerate()
+            .map(|(i, &w)| {
+                let hop = w / 4;
+                let nf = (LEN - w) / hop + 1;
+                let fr: Vec<Tensor<2>> = (0..nf).map(|f| x.clone().slice([0..1, f * hop..f * hop + w])).collect();
+                let fr = Tensor::cat(fr, 0) * self.win[i].clone();
+                let re = fr.clone().matmul(self.cs[i].0.clone());
+                let im = fr.matmul(self.cs[i].1.clone());
+                (re.clone() * re + im.clone() * im + EPS as f32).log()
+            })
+            .collect()
+    }
+    fn loss(&self, th: Tensor<1>) -> Tensor<1> {
+        let pi = std::f32::consts::PI;
+        let sc = |i: usize| th.clone().slice([i..i + 1]).reshape([1, 1]);
+        let (f0, b, r_lo, r_hi, p) = (sc(0).exp(), sc(1).exp(), sc(2).exp(), sc(3).exp(), sc(4));
+        let fn_ = (self.n2_col.clone() * b + 1.0).sqrt() * self.n_col.clone() * f0;
+        let fk = fn_.clone() * 1e-3;
+        let rate = fk.clone() * fk * r_hi + r_lo;
+        let amp = (self.n_pi_row.clone() * p).sin() * self.inv_n2_row.clone();
+        let osc = (fn_ * (2.0 * pi)).matmul(self.time.clone()).sin();
+        let env = (rate * -1.0).matmul(self.time.clone()).exp();
+        let x = amp.matmul(osc * env);
+        let ls = self.log_spectra(x);
+        let mut tot: Option<Tensor<1>> = None;
+        for (l, t) in ls.into_iter().zip(&self.target) {
+            let d = l - t.clone();
+            let m = (d.clone() * d).mean();
+            tot = Some(match tot { Some(a) => a + m, None => m });
+        }
+        tot.unwrap() / WINDOWS.len() as f32
+    }
+    fn th(&self, v: &[f64]) -> Tensor<1> {
+        Tensor::from_data(TensorData::new(v.iter().map(|x| *x as f32).collect::<Vec<f32>>(), [v.len()]), &self.dev)
+    }
+    fn loss_f(&self, v: &[f64]) -> f64 {
+        self.loss(self.th(v)).into_scalar::<f32>() as f64
+    }
+    fn loss_grad(&self, v: &[f64]) -> (f64, Vec<f64>) {
+        let th = self.th(v).autodiff().require_grad();
+        let l = self.loss(th.clone());
+        let lv = l.clone().into_scalar::<f32>() as f64;
+        let g = l.backward();
+        let gv = th.grad(&g).unwrap().into_data().to_vec::<f32>().unwrap();
+        (lv, gv.into_iter().map(|x| x as f64).collect())
+    }
+}
+
+fn main() {
+    let dev = Device::default();
+    let t0 = Instant::now();
+    let p = Problem::new(dev);
+    println!("setup {:?}", t0.elapsed());
+    let start = rough_start();
+    let t1 = Instant::now();
+    let nm = nelder_mead::nelder_mead(|th| p.loss_f(th), &start.to_theta(), &[0.01, 0.5, 0.5, 0.5, 0.05], 1e-4, 400);
+    println!("nm {:?} evals {} f {:.4} {:?}", t1.elapsed(), nm.evals, nm.f, StringParams::from_theta(&nm.x));
+    let t2_ = Instant::now();
+    let mut th = nm.x.clone();
+    let mut adam = Adam::new(&ADAM_LR);
+    let iters: usize = std::env::args().nth(1).and_then(|s| s.parse().ok()).unwrap_or(300);
+    for i in 0..iters {
+        let (l, g) = p.loss_grad(&th);
+        if i % 50 == 0 { println!("iter {i} loss {l:.5}"); }
+        adam.step(&mut th, &g);
+    }
+    let r = StringParams::from_theta(&th);
+    let tr = truth();
+    println!("adam {:?}; final loss {:.6}; {:?}; max rel {:.2e} t60 {:.2e}", t2_.elapsed(), p.loss_f(&th), r, r.max_rel_error(&tr), r.max_t60_error(&tr, 20));
+}

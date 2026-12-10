@@ -1,4 +1,9 @@
-//! Physical and perceptual metrics (6.4). First working metrics: pitch error in cents and T60 from a decay.
+//! Physical and perceptual metrics (6.4): pitch error in cents, T60 from a decay, [`bark`] band spectral distance,
+//! [`mfcc`] distance with DTW, [`loudness`] (ITU-R BS.1770 / EBU R128).
+
+pub mod bark;
+pub mod loudness;
+pub mod mfcc;
 
 use core::f64::consts::LN_10;
 
