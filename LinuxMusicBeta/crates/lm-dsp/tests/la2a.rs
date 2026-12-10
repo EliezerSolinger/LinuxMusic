@@ -364,3 +364,24 @@ fn its_own_noise_is_the_manual_s() {
     assert!((a + 65.0).abs() < 1.0, "{a}");
     assert!((rms(Some(1)) - a).abs() > 0.0);
 }
+
+/// The output stage's overload: with the input rising, the equations' fundamental follows the circuit's (within 0.6 dB)
+/// and so does the distortion it makes (within a third, or a point), at 50 Hz and 1 kHz: 0.2 % at 3.9 V out, 8 % just
+/// into the clip and 30 to 40 % well over it
+#[test]
+fn the_output_stage_overloads_as_the_circuit_s() {
+    for hz in [50.0, 1000.0] {
+        for peak in [0.5, 1.0, 2.0, 4.0, 8.0] {
+            let settings = La2aSettings { limit: false, ..Default::default() };
+            let mut c = La2aCircuit::new(RATE, T4Params::REFERENCE, None, 1);
+            c.set(&settings);
+            let mut e = La2a::new(RATE, T4Params::REFERENCE, None, 1);
+            e.set(&settings);
+            let (fc, tc) = measure(&mut c, hz, peak);
+            let (fe, te) = measure(&mut e, hz, peak);
+            eprintln!("{hz} Hz {peak} V in: circuit {fc:.2} V THD {tc:.2} %, equations {fe:.2} V THD {te:.2} %");
+            assert!((db(fe / fc)).abs() < 0.6, "{hz} {peak}: {fc} {fe}");
+            assert!((te - tc).abs() < (0.34 * tc).max(1.0), "{hz} {peak}: {tc} {te}");
+        }
+    }
+}

@@ -136,32 +136,47 @@ fn q_bias() {
 
 /// The thresholds (UREI's table: "input level at minimum limiting threshold ±2 dB", -30, -26, -25, -24 dB for 4:1,
 /// 8:1, 12:1, 20:1; its Figure 3-1 puts them about 3 dB higher) and the ratios above them
+/// A ratio's onset (dBu in: where the gain is 1 dB down), its slope between 10 and 20 dB over it and the output's rise
+/// there (dB: what the slope is made of), by one upward sweep (the attack is fast), for the unit @p u
+fn onset_and_slope(u: &mut impl Unit) -> (f64, f64, f64) {
+    let quiet = tone(u, -45.0, 1000.0, 0.5).0 + 45.0;
+    let sweep: Vec<(f64, f64)> = (0..=50)
+        .map(|step| {
+            let level = -40.0 + step as f64;
+            (level, tone(u, level, 1000.0, 0.3).0)
+        })
+        .collect();
+    let loss = |&(level, out): &(f64, f64)| quiet - (out - level);
+    let k = sweep.iter().position(|p| loss(p) >= 1.0).expect("limits");
+    let (l0, g0) = (sweep[k - 1].0, loss(&sweep[k - 1]));
+    let onset = l0 + (1.0 - g0) / (loss(&sweep[k]) - g0);
+    let at = |level: f64| sweep[((level + 40.0).round() as usize).min(50)].1;
+    let rise = at(onset + 20.0) - at(onset + 10.0);
+    (onset, 10.0 / rise, rise)
+}
+
 #[test]
 fn thresholds_and_ratios() {
     let mut onsets = Vec::new();
+    // (the slopes' ranges: the manual's nominal ratios, and the circuit's own measured ones, which the equations follow)
     for (ratio, slope_range) in [
-        (Ratio::Four, (2.5, 5.0)),
+        (Ratio::Four, (2.5, 5.5)),
         (Ratio::Eight, (4.0, 12.0)),
         (Ratio::Twelve, (6.0, 20.0)),
-        (Ratio::Twenty, (10.0, 40.0)),
+        (Ratio::Twenty, (10.0, 50.0)),
     ] {
-        let mut u = unit(Urei1176Settings { ratio, output: 30.0, ..LIMITING });
-        let quiet = tone(&mut u, -45.0, 1000.0, 0.5).0 + 45.0;
-        // One sweep upward (the attack is fast): each level's gain loss against the quiet gain
-        let sweep: Vec<(f64, f64)> = (0..=50)
-            .map(|step| {
-                let level = -40.0 + step as f64;
-                (level, tone(&mut u, level, 1000.0, 0.3).0)
-            })
-            .collect();
-        let loss = |&(level, out): &(f64, f64)| quiet - (out - level);
-        let k = sweep.iter().position(|p| loss(p) >= 1.0).expect("limits");
-        let (l0, g0) = (sweep[k - 1].0, loss(&sweep[k - 1]));
-        let onset = l0 + (1.0 - g0) / (loss(&sweep[k]) - g0);
-        let at = |level: f64| sweep[((level + 40.0).round() as usize).min(50)].1;
-        let slope = 10.0 / (at(onset + 20.0) - at(onset + 10.0));
-        eprintln!("{ratio:?}: onset {onset:.1} dBu, ratio {slope:.1}:1 from 10 to 20 dB over it");
+        let s = Urei1176Settings { ratio, output: 30.0, ..LIMITING };
+        let mut u = unit(s);
+        let (onset, slope, rise) = onset_and_slope(&mut u);
+        let mut c = Urei1176Circuit::with_settings(RATE, None, 1, &s);
+        let (circuit_onset, circuit_slope, circuit_rise) = onset_and_slope(&mut c);
+        eprintln!(
+            "{ratio:?}: onset {onset:.1} dBu, ratio {slope:.1}:1 from 10 to 20 dB over it (the circuit's: {circuit_onset:.1} dBu, {circuit_slope:.1}:1; the rise {rise:.2} and {circuit_rise:.2} dB)"
+        );
         assert!(slope >= slope_range.0 && slope <= slope_range.1, "{ratio:?} {slope}");
+        assert!((onset - circuit_onset).abs() < 1.5, "{ratio:?} {onset} {circuit_onset}");
+        // (the slope is 10 dB over a rise of a dB or two: a half dB of the equations' error moves it by a third)
+        assert!((rise - circuit_rise).abs() < 0.5, "{ratio:?} {rise} {circuit_rise}");
         onsets.push(onset);
     }
     assert!(onsets.windows(2).all(|w| w[0] < w[1]), "{onsets:?}");
@@ -313,5 +328,24 @@ fn units() {
         tone(&mut u, -10.0, 1000.0, 1.0);
         eprintln!("unit {seed}: gain {quiet:.1} dB, GR at -10 {:.1}", u.reduction(0));
         assert!(u.reduction(0) > 6.0);
+    }
+}
+
+/// The FET's drain curve: with gain reduction off, the equations' output level and distortion follow the circuit's
+/// where the signal across the FET is large (INPUT 40, OUTPUT low: the output stage out of it; 1 kHz): the level within
+/// 0.5 dB up to -5 dBu in, the distortion within a factor of 2 (the circuit's: 0.2 % at -15, 1.2 % at -10, 2.6 % at
+/// -5 dBu)
+#[test]
+fn the_drain_s_distortion_is_the_circuit_s() {
+    let s = Urei1176Settings { off: true, input: 40.0, output: 8.0, ..LIMITING };
+    for level in [-20.0, -15.0, -10.0, -5.0] {
+        let mut c = Urei1176Circuit::with_settings(RATE, None, 1, &s);
+        let mut e = Urei1176::new(RATE, None, 1);
+        e.set(&s);
+        let (lc, tc) = tone(&mut c, level, 1000.0, 0.5);
+        let (le, te) = tone(&mut e, level, 1000.0, 0.5);
+        eprintln!("{level} dBu in: circuit {lc:.2} dBu THD {tc:.3} %, equations {le:.2} dBu THD {te:.3} %");
+        assert!((lc - le).abs() < 0.5, "{level}: {lc} {le}");
+        assert!(te < 2.0 * tc + 0.02 && te > 0.5 * tc - 0.02, "{level}: {tc} {te}");
     }
 }

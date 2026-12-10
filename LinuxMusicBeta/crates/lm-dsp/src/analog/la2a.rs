@@ -446,6 +446,12 @@ struct Unit {
 pub const NOISE_DBU: f64 = -65.0;
 const NOISE_TO_INPUT: f64 = 1.02;
 
+/// The output stage's swing (volts: its clip's, at which a sine's fundamental reaches 4/pi of it: 16.3 V) and the
+/// sharpness of its knee: the circuit's output tube and transformer overload at about +23 dBu (fitted to its
+/// fundamental and its distortion against its input, 50 Hz and 1 kHz, `tests/la2a.rs`)
+const OUTPUT_SWING: f64 = 12.9;
+const OUTPUT_ORDER: f64 = 10.0;
+
 /// The panel's capacitance (Cel)
 const PANEL_FARADS: f64 = 1.5e-9;
 
@@ -635,6 +641,9 @@ impl La2a {
             }
             // The output stage's second harmonic, and the output transformer that blocks its offset
             let y = v - SECOND_HARMONIC * v * v;
+            let y = y * crate::math::exp(
+                -crate::math::log(1.0 + crate::math::pow((y / OUTPUT_SWING).abs(), OUTPUT_ORDER)) / OUTPUT_ORDER,
+            );
             let (last_in, last_out) = unit.blocker;
             let out = y - last_in + self.blocker_coefficient * last_out;
             unit.blocker = (y, out);
