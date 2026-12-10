@@ -738,6 +738,20 @@ impl Lane {
     }
 }
 
+/// The FET's drain curve: the drain's signal for its linear one @p v (held at its value at the span's ends)
+#[inline]
+fn drain_curve(v: f64) -> f64 {
+    let x = v.clamp(-DRAIN_SPAN, DRAIN_SPAN);
+    if x.abs() <= DRAIN_KNEE {
+        return v;
+    }
+    let mut p = 0.0;
+    for (a, b) in fit::DRAIN_CURVE.iter().zip(drain_basis(x)) {
+        p += a * b;
+    }
+    x / (1.0 + p).max(0.2)
+}
+
 /// A soft clip: x / (1 + |x / v|^n)^(1/n)
 #[inline]
 fn clip(x: f64, v: f64, n: f64) -> f64 {
@@ -765,8 +779,8 @@ pub struct Urei1176 {
     /// Each unit's FET's offset (its threshold off the type's, as the "Q" bias leaves it: none) and its law's scale
     parts: [(f64, f64); 2],
     /// The calibration (the fit's): the sidechain's gain, the diodes' resistance, ATTACK's scale, the slow part's
-    /// depth and time; this ratio's gain
-    calibration: [f64; 5],
+    /// depth and time, the output stage's swing and order; this ratio's gain
+    calibration: [f64; 7],
     ratio_gain: f64,
     up: [Upsampler<1>; 2],
     down: [Downsampler<1>; 2],
@@ -817,7 +831,15 @@ impl Urei1176 {
             attack: 0.0,
             release: 0.0,
             parts: [parts(0), parts(channels - 1)],
-            calibration: [fit::SIDECHAIN_GAIN, fit::DIODE_OHMS, fit::ATTACK_SCALE, fit::SLOW_DEPTH, fit::SLOW_TIME],
+            calibration: [
+                fit::SIDECHAIN_GAIN,
+                fit::DIODE_OHMS,
+                fit::ATTACK_SCALE,
+                fit::SLOW_DEPTH,
+                fit::SLOW_TIME,
+                fit::OUTPUT_SWING,
+                fit::OUTPUT_ORDER,
+            ],
             ratio_gain: 1.0,
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
@@ -847,7 +869,7 @@ impl Urei1176 {
 
     /// (for the fit generator: the calibration other than the fit's)
     #[doc(hidden)]
-    pub fn calibrate(&mut self, calibration: [f64; 5]) {
+    pub fn calibrate(&mut self, calibration: [f64; 7]) {
         self.calibration = calibration;
         let s = self.settings;
         self.settings.input = -1.0;
@@ -950,11 +972,11 @@ impl Urei1176 {
                 let gr = self.law(self.lanes[u].control + self.lanes[u].slow, scale);
                 let lane = &mut self.lanes[u];
                 let x = lane.input.process(f64::from(buffers[u][k]) * volts);
-                let d = chain(&self.drain, &mut lane.drain, x) * gr;
+                let d = drain_curve(chain(&self.drain, &mut lane.drain, x) * gr);
                 let p = clip(chain(&self.preamp, &mut lane.preamp, d) * gain, fit::PREAMP_SWING, 4.0);
                 preamps[u] = p;
                 let w = p * self.output_share;
-                let y = clip(chain(&self.output, &mut lane.output, w), fit::OUTPUT_SWING, fit::OUTPUT_ORDER);
+                let y = clip(chain(&self.output, &mut lane.output, w), self.calibration[5], self.calibration[6]);
                 let y = y + self.noise[u].sample() * self.noise_sigma;
                 buffers[u][k] = (y / volts) as f32;
             }
@@ -997,4 +1019,60 @@ impl Urei1176 {
             frame[u] = self.down[u].process(&mut buffers[u]);
         }
     }
+}
+
+/// The drain curve's span (volts: the drain's linear signal's peak), its knee (volts: below it the FET's channel is
+/// linear, the drain's signal its linear one) and its terms' number
+pub const DRAIN_SPAN: f64 = 1.2;
+pub const DRAIN_KNEE: f64 = 0.03;
+pub const DRAIN_TERMS: usize = 6;
+
+/// The drain curve's basis at the linear signal @p x (volts): the signal's size past the knee, to the first, second and
+/// third power, and the same with its sign (the channel is not symmetric); the drain's signal is x / (1 + sum of the
+/// terms times these)
+#[inline]
+pub fn drain_basis(x: f64) -> [f64; DRAIN_TERMS] {
+    let w = (x.abs() - DRAIN_KNEE).max(0.0);
+    let (w2, w3) = (w * w, w * w * w);
+    let sign = x.signum();
+    [w, w2, w3, sign * w, sign * w2, sign * w3]
+}
+
+/// One drain run of the audio path at the control's rest: the drain's signal (volts, less its rest value) sample by
+/// sample for a 200 Hz tone of @p amplitude volts at the netlist's input, the first tenth of a second dropped
+fn drain_run(s: &Urei1176Settings, amplitude: f64) -> Vec<f64> {
+    let rate = 96000.0;
+    let audio = Netlist::parse(AUDIO_NETLIST).unwrap();
+    let sidechain = Netlist::parse(SIDECHAIN_NETLIST).unwrap();
+    let f = fet(&audio);
+    let (position, rest) = q_bias(&sidechain, f.threshold, Q_BIAS_OVER, rate);
+    let unit =
+        Unit { audio: audio.clone(), output: Netlist::parse(OUTPUT_NETLIST).unwrap(), sidechain, position, rest };
+    let mut e = Engine::new(&[unit], rate / OVERSAMPLING as f64, s);
+    let a = &mut e.audio[0];
+    a.settle(&[0.0, rest]).expect("the 1176's operating point");
+    let mut out = [0.0; 4];
+    a.step(&[0.0, rest], &mut out);
+    let d0 = out[3];
+    (0..(0.3 * rate) as usize)
+        .filter_map(|i| {
+            let w = 2.0 * core::f64::consts::PI * 200.0 * i as f64 / rate;
+            a.step(&[amplitude * crate::math::sin(w), rest], &mut out);
+            (i as f64 >= 0.1 * rate).then_some(out[3] - d0)
+        })
+        .collect()
+}
+
+/// The small-signal gain from the netlist's input to the drain (its peak per volt, from a tone of a millivolt)
+pub fn drain_gain(s: &Urei1176Settings) -> f64 {
+    drain_run(s, 0.001).iter().map(|d| d.abs()).fold(0.0, f64::max) / 0.001
+}
+
+/// The drain's signal against its linear one (volts), sample by sample, for a 200 Hz tone of @p amplitude volts at the
+/// netlist's input at the control's rest: the linear one is a millivolt's tone's, the same phases, scaled (so that the
+/// circuit's own dynamics, the transformer's phase, are not taken for the FET's curve)
+pub fn drain_pairs(s: &Urei1176Settings, amplitude: f64) -> Vec<(f64, f64)> {
+    let small = drain_run(s, 0.001);
+    let big = drain_run(s, amplitude);
+    small.iter().zip(&big).map(|(x, d)| (x * amplitude / 0.001, *d)).collect()
 }

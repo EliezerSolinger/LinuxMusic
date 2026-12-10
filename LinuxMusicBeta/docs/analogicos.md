@@ -38,8 +38,16 @@ próximo.
       abaixo de +4 dBm); 160X -89 dBu (ruído equivalente de entrada, 20 Hz a 20 kHz); 166XL e 266XL -93 dBu (22 kHz).
       Sem ruído (sem especificação): os Pultec (a válvula do amplificador do EQP-1A e do MEQ-5 não tem número), os
       ecos e reverbs (o ruído deles é parte do som: o RE-201 e a fita, por exemplo)
-- [ ] Base comum restante: a histerese dos transformadores, o ruído térmico dos resistores e das válvulas onde o
-      manual não dá número; medir o custo em tempo real com a máquina livre
+- [x] Sobrecarga e distorção em nível alto (10/12): medidas contra os circuitos (que têm os núcleos dos transformadores
+      saturáveis, o canal do FET e o estágio de saída) e levadas às equações. A histerese dos núcleos não aparece nas
+      medidas: o 1176 distorce pelo FET (o sinal no dreno: sem compressão abaixo de ~30 mV, depois x/(1+p) com p da
+      parte acima do joelho, medido com a fase do T1 tirada: `urei1176_fit.rs` `DRAIN_CURVE`; THD 0,17 / 1,2 / 2,6 %
+      a -15 / -10 / -5 dBu contra 0,20 / 1,3 / 2,5 %; o limite da saída calibrado junto, 29 V ordem 4,6) e o LA-2A
+      pelo estágio de saída (limite de 12,9 V, ordem 10: 8,4 % de THD a 2 V de entrada contra 7,1 %, 30 % contra 26 %
+      bem acima; antes as equações não limitavam nada e chegavam a 61 V). Teste de cada um contra o circuito
+- [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
+      dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist); medir o
+      custo em tempo real com a máquina livre
 - [x] Teletronix LA-2A
   - [x] Por equações (09/12): o atenuador (a fonte do transformador, R5, R6, R7, a célula, o pot de GAIN e o ramo do
         sidechain) pela sua álgebra resistiva a cada amostra, com a célula do momento; a ênfase (R37 com C12 no pot

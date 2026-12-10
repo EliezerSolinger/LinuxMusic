@@ -3,12 +3,14 @@
 //! amplifier, the sidechain to the rectifiers for each ratio) fitted as sections, the gain reduction stage's law over
 //! the control's range, the rectifiers' bias and the control's rest for each ratio, the output's swing; then the
 //! rectifiers' drop, resistance and gain calibrated in the loop against the circuit's reduction.
-#![allow(clippy::print_stderr)]
+#![allow(clippy::print_stderr, clippy::needless_range_loop)]
 
 use lm_dsp::analog::sections::{Section, fit_many};
 use lm_dsp::analog::urei1176::{
-    LAW_FROM, LAW_POINTS, LAW_STEP, Ratio, Urei1176, Urei1176Circuit, Urei1176Settings, input_network, reference,
+    DRAIN_KNEE, DRAIN_SPAN, DRAIN_TERMS, LAW_FROM, LAW_POINTS, LAW_STEP, Ratio, Urei1176, Urei1176Circuit,
+    Urei1176Settings, drain_basis, drain_gain, drain_pairs, input_network, reference,
 };
+use lm_dsp::analog::urei1176_fit as current;
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
 use lm_dsp::math::{cos, exp, log, log10, pow, sin};
 
@@ -29,7 +31,7 @@ fn fit2(f: &[f64], target: &[f64]) -> (Vec<Section>, f64) {
 }
 
 /// The output's peak (dBu) and the reduction after @p seconds of a 1 kHz tone at @p dbu
-fn settle(circuit: bool, s: &Urei1176Settings, dbu: f64, seconds: f64, cal: Option<[f64; 5]>) -> (f64, f64) {
+fn settle(circuit: bool, s: &Urei1176Settings, dbu: f64, seconds: f64, cal: Option<[f64; 7]>) -> (f64, f64) {
     let a = 0.7746 * std::f64::consts::SQRT_2 * pow(10.0, dbu / 20.0) / f64::from(VOLTS_PER_UNIT);
     let n = (seconds * 48000.0) as usize;
     let mut peak = 0.0f64;
@@ -185,6 +187,78 @@ fn make() {
         swing.2,
         (swing.0 / levels.len() as f64).sqrt()
     );
+    // The FET's drain curve: the drain's signal against the linear one (the small signal's gain times the input), by
+    // tones of rising amplitude: the gain's polynomial in the linear signal (relative weights: small signals count)
+    let drain_curve = {
+        let probe = Urei1176Settings { off: true, input: 40.0, ..s };
+        let gain = drain_gain(&probe);
+        // The curve's points: each bin of the linear signal from the smallest tone that reaches it (the means of a
+        // tone's samples: the polynomial then follows the curve, not the scatter of a tone's dynamics)
+        let width = 0.01;
+        let bins = (2.0 * DRAIN_SPAN / width) as usize + 1;
+        let mut points: Vec<Option<(f64, f64)>> = vec![None; bins];
+        for share in [0.02, 0.05, 0.1, 0.2, 0.35, 0.5, 0.7, 1.0] {
+            let reach = DRAIN_SPAN * share * 1.02;
+            let (mut sum, mut count) = (vec![0.0; bins], vec![0usize; bins]);
+            for (x, d) in drain_pairs(&probe, reach / gain) {
+                let j = ((x + DRAIN_SPAN) / width + 0.5).floor();
+                if j >= 0.0 && (j as usize) < bins && x.abs() <= reach * 0.995 {
+                    sum[j as usize] += d;
+                    count[j as usize] += 1;
+                }
+            }
+            for j in 0..bins {
+                if points[j].is_none() && count[j] > 2 {
+                    points[j] = Some((j as f64 * width - DRAIN_SPAN, sum[j] / count[j] as f64));
+                }
+            }
+        }
+        // Least squares of the gain loss on the basis
+        let mut normal = vec![vec![0.0; DRAIN_TERMS + 1]; DRAIN_TERMS];
+        for (x, d) in points.iter().flatten().filter(|(x, d)| x.abs() > DRAIN_KNEE && d.abs() > 1e-6) {
+            // (the target: the signal's gain loss, p = x / d - 1; relative to the signal's size)
+            let weight = 1.0 / (x * x);
+            let row = drain_basis(*x);
+            for i in 0..DRAIN_TERMS {
+                for j in 0..DRAIN_TERMS {
+                    normal[i][j] += weight * row[i] * row[j];
+                }
+                normal[i][DRAIN_TERMS] += weight * row[i] * (x / d - 1.0);
+            }
+        }
+        for c in 0..DRAIN_TERMS {
+            let p = (c..DRAIN_TERMS).max_by(|a, b| normal[*a][c].abs().total_cmp(&normal[*b][c].abs())).unwrap();
+            normal.swap(c, p);
+            let pivot = normal[c][c];
+            for j in c..=DRAIN_TERMS {
+                normal[c][j] /= pivot;
+            }
+            for i in 0..DRAIN_TERMS {
+                if i != c {
+                    let f = normal[i][c];
+                    for j in c..=DRAIN_TERMS {
+                        let v = normal[c][j];
+                        normal[i][j] -= f * v;
+                    }
+                }
+            }
+        }
+        let a: Vec<f64> = (0..DRAIN_TERMS).map(|i| normal[i][DRAIN_TERMS]).collect();
+        let at = |x: f64| {
+            if x.abs() <= DRAIN_KNEE {
+                return x;
+            }
+            let p: f64 = drain_basis(x).iter().zip(&a).map(|(b, a)| a * b).sum();
+            x / (1.0 + p).max(0.2)
+        };
+        let worst = points.iter().flatten().map(|(x, d)| (at(*x) - d).abs()).fold(0.0, f64::max);
+        eprintln!(
+            "the drain's curve: gain {gain:.4}; at the linear +-0.1, 0.3, 0.5, 0.8, 1.2: {:?}; worst miss {worst:.4} V",
+            [0.1, 0.3, 0.5, 0.8, 1.2]
+                .map(|v: f64| ((at(v) * 1000.0).round() / 1000.0, (at(-v) * 1000.0).round() / 1000.0))
+        );
+        a
+    };
     // The law
     let law: Vec<f64> = r.law.iter().map(|(_, g)| *g).collect();
     let write = |s: &Section| {
@@ -194,7 +268,7 @@ fn make() {
         )
     };
     let pair = |v: &[Section]| format!("[{}, {}]", write(&v[0]), write(&v[1]));
-    let write_file = |cal: [f64; 5]| {
+    let write_file = |cal: [f64; 7]| {
         let mut text = String::new();
         text += "//! The 1176's equations' measured parts, from its reference circuits (made by `tests/urei1176_fit.rs` with\n";
         text += "//! `LM_FIT=1`: do not edit).\n\nuse super::sections::Section;\n\n";
@@ -234,6 +308,10 @@ fn make() {
             "/// The FET's threshold and beta (the netlist's), the control's rest the \"Q\" bias leaves (for the meter)\npub const FET_THRESHOLD: f64 = {:.6};\npub const FET_BETA: f64 = {:.6e};\npub const CALIBRATED_REST: f64 = {:.6};\n",
             r.fet.0, r.fet.1, r.rest
         );
+        text += &format!(
+            "/// The FET's drain curve: the drain's signal is its linear one over 1 plus these times `drain_basis`\npub static DRAIN_CURVE: [f64; {DRAIN_TERMS}] = [{}];\n",
+            drain_curve.iter().map(|x| format!("{x:.6}")).collect::<Vec<_>>().join(", ")
+        );
         text += "/// Each ratio's gain on the sidechain (4, 8, 12, 20, all), calibrated settled against the circuit\npub static RATIO_GAIN: [f64; 5] = [1.0; 5];\n";
         text += &format!(
             "/// Calibrated in the loop against the circuit: the sidechain's gain, the diodes' resistance, ATTACK's scale, the\n/// slow part's depth and time\npub const SIDECHAIN_GAIN: f64 = {:.5};\npub const DIODE_OHMS: f64 = {:.2};\npub const ATTACK_SCALE: f64 = {:.4};\npub const SLOW_DEPTH: f64 = {:.4};\npub const SLOW_TIME: f64 = {:.4};\n",
@@ -241,12 +319,12 @@ fn make() {
         );
         std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/src/analog/urei1176_fit.rs"), text).unwrap();
     };
-    write_file([0.47, 200.0, 1.0, 0.0, 0.5]);
+    write_file([0.47, 200.0, 1.0, 0.0, 0.5, swing.1, swing.2]);
     eprintln!("written (the loop's calibration next: run again with LM_FIT=2)");
 }
 
 /// The output's level every 20 ms through a burst (0.5 s at -5 dBu) and the release after it (-35 dBu)
-fn course(circuit: bool, s: &Urei1176Settings, cal: Option<[f64; 5]>) -> Vec<f64> {
+fn course(circuit: bool, s: &Urei1176Settings, cal: Option<[f64; 7]>) -> Vec<f64> {
     let (a, b) = (
         0.7746 * std::f64::consts::SQRT_2 * pow(10.0, -5.0 / 20.0) / f64::from(VOLTS_PER_UNIT),
         0.7746 * std::f64::consts::SQRT_2 * pow(10.0, -35.0 / 20.0) / f64::from(VOLTS_PER_UNIT),
@@ -280,7 +358,7 @@ fn course(circuit: bool, s: &Urei1176Settings, cal: Option<[f64; 5]>) -> Vec<f64
 }
 
 /// The output's level (dBu) along the tests' upward sweep (0.3 s a step, -40 to +10 dBu), at @p ratio
-fn sweep(circuit: bool, ratio: Ratio, cal: Option<[f64; 5]>) -> Vec<f64> {
+fn sweep(circuit: bool, ratio: Ratio, cal: Option<[f64; 7]>) -> Vec<f64> {
     let s = Urei1176Settings { input: 50.0, output: 30.0, ratio, ..Urei1176Settings::default() };
     let mut out = Vec::new();
     let mut run = |process: &mut dyn FnMut(&mut [f32])| {
@@ -325,7 +403,7 @@ fn calibrate() {
     }
     let points: Vec<(Ratio, f64)> = [Ratio::Four, Ratio::Eight, Ratio::Twenty]
         .iter()
-        .flat_map(|r| [-30.0, -20.0, -10.0, 0.0].map(|d| (*r, d)))
+        .flat_map(|r| [-34.0, -30.0, -26.0, -20.0, -15.0, -10.0, 0.0].map(|d| (*r, d)))
         .collect();
     // (as the tests: INPUT full, OUTPUT at 30)
     let s = Urei1176Settings { input: 50.0, output: 30.0, ..Urei1176Settings::default() };
@@ -336,12 +414,18 @@ fn calibrate() {
             .collect();
         h.into_iter().map(|h| h.join().unwrap()).collect()
     });
+    // GAIN REDUCTION off, a tone up the output stage's swing: the drain's curve and the output's clip together
+    let off = Urei1176Settings { off: true, ..s };
+    let off_levels = [-30.0, -24.0, -18.0, -14.0, -10.0, -6.0];
+    let off_targets: Vec<f64> = off_levels.iter().map(|d| settle(true, &off, *d, 0.3, None).0).collect();
     let reference_course = course(true, &s, None);
     let reference_sweeps: Vec<Vec<f64>> = [Ratio::Four, Ratio::Twenty].iter().map(|r| sweep(true, *r, None)).collect();
     eprintln!("circuit: {targets:.2?}");
     // (ATTACK's scale held within a factor of two of the schematic's: the manual's 20 to 800 us are its)
-    let decode = |v: &[f64; 5]| [exp(v[0]), exp(v[1]), exp(v[2]).clamp(0.5, 2.0), v[3], exp(v[4])];
-    let error = |v: &[f64; 5]| -> f64 {
+    let decode = |v: &[f64; 7]| {
+        [exp(v[0]), exp(v[1]), exp(v[2]).clamp(0.5, 2.0), v[3], exp(v[4]), exp(v[5]), v[6].clamp(1.0, 8.0)]
+    };
+    let error = |v: &[f64; 7]| -> f64 {
         let cal = decode(v);
         let settled: f64 = std::thread::scope(|scope| {
             let h: Vec<_> = points
@@ -368,11 +452,20 @@ fn calibrate() {
                 got.iter().zip(reference).map(|(a, b)| (a - b) * (a - b)).sum::<f64>() / got.len() as f64
             })
             .sum();
-        settled / points.len() as f64 + moving + swept
+        let high: f64 = off_levels
+            .iter()
+            .zip(&off_targets)
+            .map(|(d, t)| {
+                let e = settle(false, &off, *d, 0.3, Some(cal)).0 - t;
+                e * e
+            })
+            .sum::<f64>()
+            / off_levels.len() as f64;
+        settled / points.len() as f64 + moving + swept + 2.0 * high
     };
-    let start = [log(0.47), log(200.0), 0.0, 0.0, log(0.5)];
-    let steps = [0.3, 1.0, 0.5, 0.2, 0.7];
-    let mut simplex: Vec<([f64; 5], f64)> = (0..6)
+    let start = [log(0.47), log(200.0), 0.0, 0.0, log(0.5), log(current::OUTPUT_SWING), current::OUTPUT_ORDER];
+    let steps = [0.3, 1.0, 0.5, 0.2, 0.7, 0.3, 0.7];
+    let mut simplex: Vec<([f64; 7], f64)> = (0..8)
         .map(|i| {
             let mut v = start;
             if i > 0 {
@@ -382,33 +475,33 @@ fn calibrate() {
             (v, e)
         })
         .collect();
-    for _ in 0..120 {
+    for _ in 0..160 {
         simplex.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let mut c = [0.0; 5];
-        for (v, _) in &simplex[..5] {
-            for k in 0..5 {
-                c[k] += v[k] / 5.0;
+        let mut c = [0.0; 7];
+        for (v, _) in &simplex[..7] {
+            for k in 0..7 {
+                c[k] += v[k] / 7.0;
             }
         }
-        let w = simplex[5].0;
-        let at = |t: f64| -> [f64; 5] { core::array::from_fn(|k| c[k] + t * (w[k] - c[k])) };
+        let w = simplex[7].0;
+        let at = |t: f64| -> [f64; 7] { core::array::from_fn(|k| c[k] + t * (w[k] - c[k])) };
         let r = at(-1.0);
         let fr = error(&r);
         if fr < simplex[0].1 {
             let e = at(-2.0);
             let fe = error(&e);
-            simplex[5] = if fe < fr { (e, fe) } else { (r, fr) };
-        } else if fr < simplex[4].1 {
-            simplex[5] = (r, fr);
+            simplex[7] = if fe < fr { (e, fe) } else { (r, fr) };
+        } else if fr < simplex[6].1 {
+            simplex[7] = (r, fr);
         } else {
             let k = at(0.5);
             let fk = error(&k);
-            if fk < simplex[5].1 {
-                simplex[5] = (k, fk);
+            if fk < simplex[7].1 {
+                simplex[7] = (k, fk);
             } else {
                 let b = simplex[0].0;
                 for (v, f) in simplex.iter_mut().skip(1) {
-                    for j in 0..5 {
+                    for j in 0..7 {
                         v[j] = b[j] + 0.5 * (v[j] - b[j]);
                     }
                     *f = error(v);
@@ -437,6 +530,10 @@ fn calibrate() {
             format!("pub const SLOW_DEPTH: f64 = {:.4};", cal[3])
         } else if line.starts_with("pub const SLOW_TIME") {
             format!("pub const SLOW_TIME: f64 = {:.4};", cal[4])
+        } else if line.starts_with("pub const OUTPUT_SWING") {
+            format!("pub const OUTPUT_SWING: f64 = {:.3};", cal[5])
+        } else if line.starts_with("pub const OUTPUT_ORDER") {
+            format!("pub const OUTPUT_ORDER: f64 = {:.3};", cal[6])
         } else {
             line.to_string()
         };
@@ -456,7 +553,7 @@ fn ratios() {
         return;
     }
     let ratios = [Ratio::Four, Ratio::Eight, Ratio::Twelve, Ratio::Twenty, Ratio::All];
-    let levels = [-30.0, -20.0, -10.0, 0.0];
+    let levels = [-30.0, -24.0, -20.0, -16.0, -12.0, -8.0, -4.0, 0.0];
     let base = Urei1176Settings { input: 50.0, output: 30.0, ..Urei1176Settings::default() };
     let gains: Vec<f64> = std::thread::scope(|scope| {
         let h: Vec<_> = ratios
