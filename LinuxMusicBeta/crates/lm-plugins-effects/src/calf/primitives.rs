@@ -1953,3 +1953,19 @@ impl OverlapWindow {
         }
     }
 }
+
+/// `set_bp_rbj(fc, q, esr, gain)` (`biquad.h`, `biquad_coeffs`) for the two-pole sections of [`Biquad`]: the band-pass of
+/// Robert Bristow-Johnson's, in double, as the original computes it (the gain at `esr / 2`)
+impl Biquad {
+    pub fn set_bp_rbj(&mut self, fc: f64, q: f64, esr: f64, gain: f64) {
+        let omega = 2.0 * PI * fc / esr;
+        let (sn, cs) = (omega.sin(), omega.cos());
+        let alpha = sn / (2.0 * q);
+        let inv = 1.0 / (1.0 + alpha);
+        self.a0 = gain * inv * alpha;
+        self.a1 = 0.0;
+        self.a2 = -gain * inv * alpha;
+        self.b1 = -2.0 * cs * inv;
+        self.b2 = (1.0 - alpha) * inv;
+    }
+}

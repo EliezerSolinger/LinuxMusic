@@ -49,3 +49,4 @@ pub mod stereo_tools;
 pub mod tape_simulator;
 pub mod transient_designer;
 pub mod vintage_delay;
+pub mod vocoder;

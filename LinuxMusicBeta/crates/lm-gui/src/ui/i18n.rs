@@ -117,6 +117,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("calf-tapesimulator", "Calf Tape Simulator"),
     ("calf-transientdesigner", "Calf Transient Designer"),
     ("calf-vintagedelay", "Calf Vintage Delay"),
+    ("calf-vocoder", "Calf Vocoder"),
     ("chords", "Chords"),
     ("chorus", "Chorus"),
     ("compressor", "Compressor"),

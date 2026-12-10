@@ -97,6 +97,7 @@ pub static ALL: &[&Descriptor] = &[
     &calf::tape_simulator::DESCRIPTOR,
     &calf::transient_designer::DESCRIPTOR,
     &calf::vintage_delay::DESCRIPTOR,
+    &calf::vocoder::DESCRIPTOR,
     &deesser::DESCRIPTOR,
     &delay::DESCRIPTOR,
     &dispersion::DESCRIPTOR,

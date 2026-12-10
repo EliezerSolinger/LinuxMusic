@@ -257,6 +257,7 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("calf-reverb", "Calf's stereo reverb: room sizes, decay, pre-delay, damping and cuts"),
         ("calf-multichorus", "Calf's multi chorus: up to eight voices, an LFO, overlap and two band-pass filters"),
         ("calf-tapesimulator", "Calf's tape simulator: speed wobble, hiss, magnetic transients and saturation"),
+        ("calf-vocoder", "Calf's vocoder: the key input shapes the channel's own signal in up to 32 bands, with noise, pan and solo per band"),
         ("calf-monoinput", "Calf's mono input: turns a mono signal into a stereo one with balance, delay, stereo base and phase"),
         ("calf-analyzer", "Calf's analyzer: spectrum in eleven modes, levels and a goniometer; the audio passes untouched"),
         ("calf-sidechaincompressor", "Calf's sidechain compressor: keyed by its own signal or another channel, with ten filter modes for the key"),

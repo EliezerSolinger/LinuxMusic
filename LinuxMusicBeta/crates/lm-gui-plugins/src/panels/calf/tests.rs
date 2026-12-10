@@ -425,6 +425,8 @@ fn calf_graph_screens_and_their_hooks() {
         "multispread/phase-graph:amount3",
         "sidechaincompressor/line-graph:sc_listen",
         "sidechaingate/line-graph:sc_listen",
+        // (the vocoder's band filters: not drawn yet)
+        "vocoder/line-graph:bypass",
     ];
     assert_eq!(without, expect, "the screens without a hook");
 }

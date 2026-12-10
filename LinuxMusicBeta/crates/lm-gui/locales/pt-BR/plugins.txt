@@ -741,3 +741,4 @@ Calf's analyzer: spectrum in eleven modes, levels and a goniometer; the audio pa
 Calf's sidechain compressor: keyed by its own signal or another channel, with ten filter modes for the key = Compressor com sidechain do Calf: disparado pelo próprio sinal ou por outro canal, com dez modos de filtro na chave
 Calf's sidechain gate: opened by its own signal or another channel, with filters on the key = Gate com sidechain do Calf: aberto pelo próprio sinal ou por outro canal, com filtros na chave
 Calf's sidechain limiter: a multiband limiter with a fifth band from another channel = Limitador com sidechain do Calf: um limitador multibanda com uma quinta banda vinda de outro canal
+Calf's vocoder: the key input shapes the channel's own signal in up to 32 bands, with noise, pan and solo per band = Vocoder do Calf: a entrada de chave molda o próprio sinal do canal em até 32 bandas, com ruído, pan e solo por banda
