@@ -7,11 +7,16 @@
 //!   the knobs ([`scale`]), the windows of the displays ([`window`]), lines, vents, badges;
 //! - its **knobs** ([`knob`]): ordinary knobs of the panels (they turn, take the wheel, MIDI and automation) in one of
 //!   the kit's styles ([`RackKnob`]);
-//! - its **switches** ([`switch`]): a lever, a rocker, a lit push button or a slide switch on a stepped 0-1
+//! - its **switches** ([`switch`]): a lever, a rocker, a lit push button, a slide switch, a bat toggle, a colored square
+//!   button or a rotary selector on a stepped 0-1
 //!   parameter;
 //! - its **displays**, surfaces drawn from the parameters or from the plugin's live frame ([`readout`], [`live`]):
 //!   needles ([`vu`]), LED bars ([`led_bar`]), seven-segment numbers ([`seg7`]), LCD and fluorescent text
-//!   ([`lcd_text`]), single LEDs and lamps ([`led`], [`jewel`]).
+//!   ([`lcd_text`]), single LEDs and lamps ([`led`], [`jewel`], [`neon`], [`panel_lamp`]), round needle meters
+//!   ([`needle_meter`]), nixie tubes ([`nixie`]) and dot-matrix text ([`dot_matrix`]).
+//!
+//! The wider repertoire (knob, fader, switch and plate styles of other eras) is drawn in [`crate::rackkit_extra`];
+//! [`crate::rackkit_catalogue`] draws all of it on pages to be looked at.
 //!
 //! Light comes from the upper left. Coordinates are the panel's logical pixels; a control is placed by its centre.
 //! [`preview`] draws a whole face into one picture without a window (the faces' tests save them as PNG).
@@ -21,6 +26,11 @@ use lm_port::Value;
 use crate::raster::{Canvas, Cap, Paint, Rgba};
 use crate::spec::{Control, Kind, PanelSpec, SurfDrawFn, SurfaceCx, SurfaceHandle, SurfaceSpec, knob as panel_knob, surface};
 use crate::widgets::KnobStyle;
+
+// the wider repertoire's indicators, displays and plate helpers (drawn in `rackkit_extra`)
+pub use crate::rackkit_extra::{
+    dot_matrix, needle_meter, neon, nixie, panel_lamp, peak_pair, stripe, tolex, tolex_strip, wood_cheeks,
+};
 
 // ---- small tools ---------------------------------------------------------------------------------------------
 
@@ -41,7 +51,7 @@ pub fn noise(n: u32) -> f32 {
     (x & 0xffff) as f32 / 65535.0
 }
 
-fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
+pub(crate) fn mix(a: Rgba, b: Rgba, t: f32) -> Rgba {
     let t = t.clamp(0.0, 1.0);
     Rgba { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t, a: a.a + (b.a - a.a) * t }
 }
@@ -51,7 +61,7 @@ pub fn shade(color: Rgba, amount: f32) -> Rgba {
     if amount >= 0.0 { mix(color, Rgba::rgb(255, 255, 255), amount) } else { mix(color, Rgba::rgb(0, 0, 0), -amount) }
 }
 
-fn with_alpha(color: Rgba, a: f32) -> Rgba {
+pub(crate) fn with_alpha(color: Rgba, a: f32) -> Rgba {
     Rgba { a, ..color }
 }
 
@@ -100,7 +110,15 @@ pub enum Finish {
     Hammertone,
     /// Wrinkle paint: a fine rough texture
     Wrinkle,
+    /// Pebbled vinyl covering, the plate's color its tone (silver-grey for amplifier-like gear)
+    Tolex,
+    /// The plate's color between two walnut end cheeks (the side panels of seventies synthesizers); the cheeks are
+    /// [`crate::rackkit::WOOD_CHEEK`] px wide, so keep the controls clear of them
+    WoodCheeks,
 }
+
+/// The width of the wooden end cheeks of [`Finish::WoodCheeks`], and the walnut they are of
+pub const WOOD_CHEEK: f32 = 16.0;
 
 /// A faceplate: its metal's color and finish
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -157,6 +175,8 @@ pub fn plate(c: &mut Canvas, w: f32, h: f32, p: Plate) {
                 c.fill_circle(x, y, 0.55 + noise(k + 5) * 0.5, &Paint::Solid(tone));
             }
         }
+        Finish::Tolex => crate::rackkit_extra::tolex(c, 0.0, 0.0, w, h, p.color),
+        Finish::WoodCheeks => crate::rackkit_extra::wood_cheeks(c, w, h, WOOD_CHEEK, 0x74482a),
     }
     // The edges: light on the top and the left, shadow on the bottom and the right
     c.fill_rect(0.0, 0.0, w, 1.0, Rgba::alpha(255, 255, 255, 70));
@@ -290,6 +310,17 @@ fn glyph(ch: char) -> (&'static [Stroke], f32) {
     }
 }
 
+/// A character's strokes and width in the stroke font (for the dot-matrix display's dots)
+pub(crate) fn glyph_of(ch: char) -> (&'static [Stroke], f32) {
+    glyph(ch)
+}
+
+/// [`text`] in a pen of the caller's width and color
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn text_with_pen(c: &mut Canvas, x: f32, y: f32, s: &str, size: f32, color: Rgba, align: Align, pen: f32) {
+    text_in(c, x, y, s, size, color, align, pen);
+}
+
 /// Where a text sits against its `x`
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align {
@@ -386,6 +417,24 @@ pub enum KnobKind {
     Ribbed,
     /// A chicken head: a round hub with a long beak in front and a blunt tail behind
     ChickenHead,
+    /// A sixties bakelite knob: a skirt printed with 0 to 10, a domed cap, a brass or aluminium insert (the mark)
+    Bakelite,
+    /// A seventies British console's big knob: a deep knurled grey skirt under a flat colored cap, a white line
+    ConsoleCap,
+    /// A seventies Japanese hi-fi knob: spun silver aluminium, a diamond-knurled cylinder, a black line
+    Knurled,
+    /// An eighties soft-touch knob: matte rubberised body, a stippled grain, a light dot
+    SoftTouch,
+    /// An eighties-nineties digital rack's knob: a grey plastic cap with a thin line on a pressed-ring collar
+    RackCap,
+    /// A fifties-sixties tube gear's black knob on a skirt that draws out into a white pointer
+    TubeSkirt,
+    /// A big transparent smoked jog wheel with finger dimples and a lit mark (nineties digital gear)
+    Jog,
+    /// A small trimmer knob: a metal collet under a colored domed cap with a screwdriver slot (seventies studio gear)
+    Collet,
+    /// A rotary switch's handle with its detents (`RackKnob::steps`) printed around it in the mark's color
+    Stepped,
 }
 
 /// A knob of the kit: its kind, its diameter in pixels, its body's color and its mark's
@@ -395,11 +444,18 @@ pub struct RackKnob {
     pub d: u8,
     pub body: u32,
     pub mark: u32,
+    /// The detents of a [`KnobKind::Stepped`] knob (the others ignore it)
+    pub steps: u8,
 }
 
 impl RackKnob {
     pub const fn new(kind: KnobKind, d: u8, body: u32, mark: u32) -> RackKnob {
-        RackKnob { kind, d, body, mark }
+        RackKnob { kind, d, body, mark, steps: 0 }
+    }
+
+    /// The same knob with `n` detents printed round it (a [`KnobKind::Stepped`] one)
+    pub const fn steps(self, n: u8) -> RackKnob {
+        RackKnob { steps: n, ..self }
     }
 
     /// The knob's box (it is centered in it, with room for its shadow)
@@ -409,7 +465,7 @@ impl RackKnob {
     }
 }
 
-fn dome(center: (f32, f32), r: f32, color: Rgba, gloss: f32) -> Paint {
+pub(crate) fn dome(center: (f32, f32), r: f32, color: Rgba, gloss: f32) -> Paint {
     Paint::Radial {
         cx: center.0 - r * 0.38,
         cy: center.1 - r * 0.48,
@@ -554,6 +610,7 @@ pub fn draw_knob(c: &mut Canvas, k: RackKnob, angle: i32, enabled: bool) {
             c.arc(cx - cap * 0.75, cy - cap * 0.8, cap * 1.2, 100.0, 60.0, 1.4, Cap::Round, Rgba::alpha(255, 255, 255, 64));
             c.line(polar(center, angle, cap * 0.25), polar(center, angle, r - 0.8), 2.0, Cap::Round, &Paint::Solid(mark));
         }
+        _ => crate::rackkit_extra::knob(c, k, center, r, angle, body, mark),
     }
 }
 
@@ -734,7 +791,7 @@ impl Glass {
         }
     }
 
-    fn glows(self) -> bool {
+    pub(crate) fn glows(self) -> bool {
         !matches!(self, Glass::LcdGreen | Glass::LcdBlue)
     }
 }
@@ -852,6 +909,12 @@ pub enum SwitchKind {
     Slide,
     /// A round push button with an LED above it
     LedButton,
+    /// A sixties toggle with a flat bat handle tilted up or down, its tip capped in the color
+    BatToggle,
+    /// An eighties push button with a colored square cap, lit and pressed when on
+    SquareButton,
+    /// A rotary selector: a black pointer knob between two engraved positions, `0` and `1`
+    Selector,
 }
 
 impl SwitchKind {
@@ -863,6 +926,9 @@ impl SwitchKind {
             SwitchKind::LitButton => (26.0, 18.0),
             SwitchKind::Slide => (26.0, 14.0),
             SwitchKind::LedButton => (20.0, 30.0),
+            SwitchKind::BatToggle => (22.0, 38.0),
+            SwitchKind::SquareButton => (22.0, 22.0),
+            SwitchKind::Selector => (40.0, 40.0),
         }
     }
 
@@ -873,6 +939,9 @@ impl SwitchKind {
             SwitchKind::LitButton => 2,
             SwitchKind::Slide => 3,
             SwitchKind::LedButton => 4,
+            SwitchKind::BatToggle => 5,
+            SwitchKind::SquareButton => 6,
+            SwitchKind::Selector => 7,
         }
     }
 
@@ -882,6 +951,9 @@ impl SwitchKind {
             2 => SwitchKind::LitButton,
             3 => SwitchKind::Slide,
             4 => SwitchKind::LedButton,
+            5 => SwitchKind::BatToggle,
+            6 => SwitchKind::SquareButton,
+            7 => SwitchKind::Selector,
             _ => SwitchKind::Lever,
         }
     }
@@ -941,6 +1013,9 @@ pub fn draw_switch(c: &mut Canvas, kind: SwitchKind, color: u32, on: bool) {
             let cap = Rgba::rgb(64, 66, 70);
             c.fill_circle(cx, cy + if on { 0.6 } else { 0.0 }, 6.4, &dome((cx, cy), 6.4, cap, if on { 0.1 } else { 0.35 }));
         }
+        SwitchKind::BatToggle => crate::rackkit_extra::bat_toggle(c, w, h, tint, on),
+        SwitchKind::SquareButton => crate::rackkit_extra::square_button(c, w, h, tint, on),
+        SwitchKind::Selector => crate::rackkit_extra::selector(c, w, h, tint, on),
     }
 }
 
@@ -956,7 +1031,7 @@ fn switch_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
 /// nothing more); a lever goes to the half that is clicked
 fn switch_drag(cx: &SurfaceCx<'_>, _: usize, _: f32, y: f32) -> Vec<(&'static str, f64)> {
     let on = match SwitchKind::of(cx.tag >> 24) {
-        SwitchKind::Lever => y < cx.h / 2.0,
+        SwitchKind::Lever | SwitchKind::BatToggle => y < cx.h / 2.0,
         _ => (cx.base)(cx.primary) < 0.5,
     };
     vec![(cx.primary, if on { 1.0 } else { 0.0 })]
@@ -1002,6 +1077,15 @@ pub enum SliderCap {
     Bar,
     /// A narrow tall cap with ridges (a mixer's fader)
     Ridged,
+    /// A long-throw console fader of the seventies British desks: a tall dark ribbed cap with a colored insert (the
+    /// slider's `color` is the insert's)
+    Console,
+    /// An eighties console's flat brushed aluminium cap with a black line (the `color` is the metal's tone)
+    FlatAlu,
+    /// A nineties console's tall grey cap, tapered, with grooves and a white line (the `color` is its grey)
+    Tall,
+    /// A small black miniature cap of a graphic equalizer (the `color` is its body's)
+    Mini,
 }
 
 impl SliderCap {
@@ -1009,6 +1093,92 @@ impl SliderCap {
         match self {
             SliderCap::Bar => 0,
             SliderCap::Ridged => 1,
+            SliderCap::Console => 2,
+            SliderCap::FlatAlu => 3,
+            SliderCap::Tall => 4,
+            SliderCap::Mini => 5,
+        }
+    }
+
+    fn of(code: u32) -> SliderCap {
+        match code {
+            1 => SliderCap::Ridged,
+            2 => SliderCap::Console,
+            3 => SliderCap::FlatAlu,
+            4 => SliderCap::Tall,
+            5 => SliderCap::Mini,
+            _ => SliderCap::Bar,
+        }
+    }
+
+    /// How far in from the box's ends the cap's centre travels (px): half the cap's height
+    pub fn pad(self) -> f32 {
+        match self {
+            SliderCap::Bar | SliderCap::Ridged => SLIDER_PAD,
+            SliderCap::Console => 13.0,
+            SliderCap::FlatAlu => 9.0,
+            SliderCap::Tall => 15.0,
+            SliderCap::Mini => 6.0,
+        }
+    }
+}
+
+/// How a slider's slot is made (the slot is drawn by the slider; the box has to be wide enough for what it adds)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SliderSlot {
+    /// A thin black groove (the kit's first look)
+    Plain,
+    /// A black slot with a printed scale down both sides (a console's: the box 30 px wide or more)
+    Scaled,
+    /// A slot sunk in a recessed plate with a lit lip (a rack unit's: the box 20 px wide or more)
+    Recessed,
+    /// A slot with an LED strip lit from the travel's start to the cap (digital desks of the nineties; the glow is the
+    /// color's, a warm white for a dark one)
+    Lit,
+}
+
+impl SliderSlot {
+    fn code(self) -> u32 {
+        match self {
+            SliderSlot::Plain => 0,
+            SliderSlot::Scaled => 1,
+            SliderSlot::Recessed => 2,
+            SliderSlot::Lit => 3,
+        }
+    }
+
+    fn of(code: u32) -> SliderSlot {
+        match code {
+            1 => SliderSlot::Scaled,
+            2 => SliderSlot::Recessed,
+            3 => SliderSlot::Lit,
+            _ => SliderSlot::Plain,
+        }
+    }
+}
+
+/// The caps of a horizontal slider
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HSliderCap {
+    /// A broad black block with ribs and a white line (a crossfader)
+    Crossfader,
+    /// A small round-shouldered cap with a notch (a pan slider)
+    Pan,
+}
+
+impl HSliderCap {
+    fn code(self) -> u32 {
+        match self {
+            HSliderCap::Crossfader => 0,
+            HSliderCap::Pan => 1,
+        }
+    }
+
+    /// How far in from the box's ends the cap's centre travels (px): half the cap's width
+    pub fn pad(self) -> f32 {
+        match self {
+            HSliderCap::Crossfader => 9.0,
+            HSliderCap::Pan => 6.0,
         }
     }
 }
@@ -1020,12 +1190,26 @@ const SLIDER_PAD: f32 = 8.0;
 /// bottom, 1 at the top), of `color`. The cap's centre travels from `SLIDER_PAD` px under the top to as far over the
 /// bottom, so the box is the cap's whole reach
 pub fn draw_slider(c: &mut Canvas, w: f32, h: f32, unit: f32, cap: SliderCap, color: u32) {
+    draw_slider_styled(c, w, h, unit, cap, SliderSlot::Plain, color);
+}
+
+/// [`draw_slider`] with the slot of `slot`; the cap's centre travels from `cap.pad()` px under the top to as far over
+/// the bottom
+pub fn draw_slider_styled(c: &mut Canvas, w: f32, h: f32, unit: f32, cap: SliderCap, slot: SliderSlot, color: u32) {
+    if !matches!(cap, SliderCap::Bar | SliderCap::Ridged) || slot != SliderSlot::Plain {
+        crate::rackkit_extra::slider(c, w, h, unit, cap, slot, color);
+        return;
+    }
     let cx = w / 2.0;
     // the slot: a dark groove with a lighter lip, the length the cap's centre travels
     round_rect(c, cx - 2.2, SLIDER_PAD - 3.0, 4.4, h - 2.0 * SLIDER_PAD + 6.0, 2.0, Rgba::rgb(6, 6, 7));
     round_rect(c, cx - 1.0, SLIDER_PAD - 2.0, 2.0, h - 2.0 * SLIDER_PAD + 4.0, 1.0, Rgba::rgb(0, 0, 0));
-    let y = slider_y(h, unit);
-    let body = Rgba::hex(color);
+    let y = slider_y(h, unit, SLIDER_PAD);
+    draw_slider_cap(c, w, cx, y, cap, Rgba::hex(color));
+}
+
+/// The first two caps, centred at `(cx, y)` in a box `w` wide
+pub(crate) fn draw_slider_cap(c: &mut Canvas, w: f32, cx: f32, y: f32, cap: SliderCap, body: Rgba) {
     match cap {
         SliderCap::Bar => {
             let (cw, ch) = ((w - 1.0).min(15.0), 14.0);
@@ -1044,12 +1228,13 @@ pub fn draw_slider(c: &mut Canvas, w: f32, h: f32, unit: f32, cap: SliderCap, co
             }
             c.fill_rect(cx - 0.5, y - ch / 2.0, 1.0, ch, Rgba::rgb(236, 236, 230));
         }
+        _ => {}
     }
 }
 
 /// The cap's centre in a slider box of height `h` at `unit`
-fn slider_y(h: f32, unit: f32) -> f32 {
-    SLIDER_PAD + (1.0 - unit.clamp(0.0, 1.0)) * (h - 2.0 * SLIDER_PAD)
+fn slider_y(h: f32, unit: f32, pad: f32) -> f32 {
+    pad + (1.0 - unit.clamp(0.0, 1.0)) * (h - 2.0 * pad)
 }
 
 /// The slider position (0 to 1) of a point `y` px down a box of height `h`: where a press or a drag has the cap
@@ -1057,29 +1242,43 @@ pub fn slider_unit_at(h: f32, y: f32) -> f64 {
     f64::from(1.0 - (y - SLIDER_PAD) / (h - 2.0 * SLIDER_PAD)).clamp(0.0, 1.0)
 }
 
+/// A slider surface's tag: its cap (bits 24 to 27), its slot (28 to 30) and its color
+fn slider_tag(cap: SliderCap, slot: SliderSlot, color: u32) -> u32 {
+    (cap.code() << 24) | (slot.code() << 28) | (color & 0xff_ffff)
+}
+
 fn slider_draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    let cap = if (cx.tag >> 24) == 1 { SliderCap::Ridged } else { SliderCap::Bar };
-    draw_slider(c, cx.w, cx.h, cx.unit(cx.primary) as f32, cap, cx.tag & 0xff_ffff);
+    let (cap, slot) = (SliderCap::of((cx.tag >> 24) & 0xf), SliderSlot::of((cx.tag >> 28) & 0x7));
+    draw_slider_styled(c, cx.w, cx.h, cx.unit(cx.primary) as f32, cap, slot, cx.tag & 0xff_ffff);
 }
 
 fn slider_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
-    vec![SurfaceHandle { x: cx.w / 2.0, y: slider_y(cx.h, cx.unit(cx.primary) as f32) }]
+    let pad = SliderCap::of((cx.tag >> 24) & 0xf).pad();
+    vec![SurfaceHandle { x: cx.w / 2.0, y: slider_y(cx.h, cx.unit(cx.primary) as f32, pad) }]
 }
 
 /// The parameter's value for a drag to `y`, from the range of the parameter, with a click to nothing where the slider
 /// is within a pixel of the middle of the range (the detent of a graphic equalizer's flat position)
 pub fn slider_value_at(cx: &SurfaceCx<'_>, key: &'static str, y: f32) -> f64 {
+    slider_value_padded(cx, key, y, SLIDER_PAD)
+}
+
+/// [`slider_value_at`] for a cap whose centre travels `pad` px in from the box's ends (`SliderCap::pad`)
+pub fn slider_value_padded(cx: &SurfaceCx<'_>, key: &'static str, y: f32, pad: f32) -> f64 {
     let (lo, hi) = (cx.range)(key);
-    let mut v = lo + slider_unit_at(cx.h, y) * (hi - lo);
+    let unit = f64::from(1.0 - (y - pad) / (cx.h - 2.0 * pad)).clamp(0.0, 1.0);
+    detent(lo + unit * (hi - lo), lo, hi, cx.h - 2.0 * pad)
+}
+
+/// `v` with the click of a symmetric range's middle: within a pixel and a half of it, the middle itself
+fn detent(v: f64, lo: f64, hi: f64, travel: f32) -> f64 {
     let mid = 0.5 * (lo + hi);
-    if lo < 0.0 && hi > 0.0 && (v - mid).abs() < (hi - lo) / (cx.h - 2.0 * SLIDER_PAD) as f64 * 1.5 {
-        v = mid;
-    }
-    v
+    if lo < 0.0 && hi > 0.0 && (v - mid).abs() < (hi - lo) / f64::from(travel) * 1.5 { mid } else { v }
 }
 
 fn slider_drag(cx: &SurfaceCx<'_>, _: usize, _: f32, y: f32) -> Vec<(&'static str, f64)> {
-    vec![(cx.primary, slider_value_at(cx, cx.primary, y))]
+    let pad = SliderCap::of((cx.tag >> 24) & 0xf).pad();
+    vec![(cx.primary, slider_value_padded(cx, cx.primary, y, pad))]
 }
 
 /// A vertical slider on the parameter `param`: a slot `h` px long and `w` wide with a cap (of `color`) that is dragged
@@ -1087,7 +1286,71 @@ fn slider_drag(cx: &SurfaceCx<'_>, _: usize, _: f32, y: f32) -> Vec<(&'static st
 /// corner at `(x, y)`. A slider of a symmetric range has a detent in the middle. `w` of 16 and `h` of 120 for a
 /// graphic equalizer's fader; its scale is drawn by the face's backdrop
 pub fn slider(param: &'static str, x: f32, y: f32, w: f32, h: f32, cap: SliderCap, color: u32, name: &'static str) -> Control {
-    slider_surface(param, std::slice::from_ref(Box::leak(Box::new(param))), x, y, w, h, (cap.code() << 24) | (color & 0xff_ffff), slider_draw, slider_drag, name)
+    slider_styled(param, x, y, w, h, cap, SliderSlot::Plain, color, name)
+}
+
+/// [`slider`] with the slot of `slot` (`SliderSlot`) and any of the caps; each cap's `color` is the part its doc says
+#[allow(clippy::too_many_arguments)]
+pub fn slider_styled(
+    param: &'static str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    cap: SliderCap,
+    slot: SliderSlot,
+    color: u32,
+    name: &'static str,
+) -> Control {
+    let reads = std::slice::from_ref(Box::leak(Box::new(param)));
+    slider_surface(param, reads, x, y, w, h, slider_tag(cap, slot, color), slider_draw, slider_drag, name)
+}
+
+fn hslider_draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+    let cap = if (cx.tag >> 24) & 0xf == 1 { HSliderCap::Pan } else { HSliderCap::Crossfader };
+    let slot = SliderSlot::of((cx.tag >> 28) & 0x7);
+    crate::rackkit_extra::hslider(c, cx.w, cx.h, cx.unit(cx.primary) as f32, cap, slot, cx.tag & 0xff_ffff);
+}
+
+fn hslider_pad(cx: &SurfaceCx<'_>) -> f32 {
+    if (cx.tag >> 24) & 0xf == 1 { HSliderCap::Pan.pad() } else { HSliderCap::Crossfader.pad() }
+}
+
+fn hslider_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
+    let pad = hslider_pad(cx);
+    vec![SurfaceHandle { x: crate::rackkit_extra::hslider_x(cx.w, cx.unit(cx.primary) as f32, pad), y: cx.h / 2.0 }]
+}
+
+fn hslider_drag(cx: &SurfaceCx<'_>, _: usize, x: f32, _: f32) -> Vec<(&'static str, f64)> {
+    let pad = hslider_pad(cx);
+    let (lo, hi) = (cx.range)(cx.primary);
+    let unit = f64::from((x - pad) / (cx.w - 2.0 * pad)).clamp(0.0, 1.0);
+    vec![(cx.primary, detent(lo + unit * (hi - lo), lo, hi, cx.w - 2.0 * pad))]
+}
+
+/// A horizontal slider (a crossfader, a pan) on the parameter `param`: a slot `w` px long and `h` across, its cap of
+/// `color` dragged left to right (a press puts the cap there), with the wheel, MIDI and automation as any control; a
+/// symmetric range clicks in the middle. Its box's top-left corner at `(x, y)`; `w` of 100 and `h` of 22 for a
+/// crossfader, 20 and 18 for a pan slider
+#[allow(clippy::too_many_arguments)]
+pub fn hslider(
+    param: &'static str,
+    x: f32,
+    y: f32,
+    w: f32,
+    h: f32,
+    cap: HSliderCap,
+    slot: SliderSlot,
+    color: u32,
+    name: &'static str,
+) -> Control {
+    let reads = std::slice::from_ref(Box::leak(Box::new(param)));
+    let tag = (cap.code() << 24) | (slot.code() << 28) | (color & 0xff_ffff);
+    let mut control = slider_surface(param, reads, x, y, w, h, tag, hslider_draw, hslider_drag, name);
+    if let Kind::Surface(s) = &mut control.kind {
+        s.handles = Some(hslider_handles);
+    }
+    control
 }
 
 /// A slider of the face's own, with its own `draw` (which calls [`draw_slider`]) and `drag` (which can say which

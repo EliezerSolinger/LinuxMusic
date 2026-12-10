@@ -75,7 +75,7 @@ janelas, molduras, parafusos decorativos, logotipo: tudo desenhado no fundo.
 
 Placa e serigrafia (no `draw_face`):
 
-- `kit::plate(c, w, h, Plate { color, finish })` com `Finish::{Brushed, Anodized, Enamel, Hammertone, Wrinkle}`;
+- `kit::plate(c, w, h, Plate { color, finish })` com `Finish::{Brushed, Anodized, Enamel, Hammertone, Wrinkle, Tolex, WoodCheeks}`;
 - `kit::text` / `kit::text_bold(c, x, y_do_topo, "TEXTO", altura, cor, Align::{Left, Center, Right})`;
   `kit::text_width(s, altura)`; só maiúsculas, dígitos e `- + = / < > % # & . , : ' ( ) °`;
 - `kit::scale(c, centro, raio, marcas, comprimento, cor)` e `kit::scale_labels(c, centro, raio, &["0", "5", "10"],
@@ -87,11 +87,11 @@ Placa e serigrafia (no `draw_face`):
 Controles (em `controls`, posicionados pelo **centro**):
 
 - `kit::knob("param", x, y, RackKnob::new(KnobKind::…, diâmetro, cor_do_corpo, cor_da_marca), passo_da_roda,
-  "Nome", "unidade")`; tipos: `Pointer`, `Fluted`, `Skirted`, `Capped`, `Encoder`, `Dial`. Para um parâmetro de
+  "Nome", "unidade")`; tipos: `Pointer`, `Fluted`, `Skirted`, `Capped`, `Encoder`, `Dial`, `Ribbed`, `ChickenHead` e os do repertório ampliado abaixo. Para um parâmetro de
   escala logarítmica acrescente `.log()`; para um seletor de campo de escolha, `.choices(&[chaves])`. O passo da
   roda é na unidade do parâmetro: cerca de 1/100 da faixa (1.0 para graus, Hz ou ms largos; 0.01 a 0.05 para
   parâmetros de 0 a 1; 0.5 para dB);
-- `kit::switch("param", x, y, SwitchKind::{Lever, Rocker, LitButton, Slide, LedButton}, cor, "Nome")` para
+- `kit::switch("param", x, y, SwitchKind::{Lever, Rocker, LitButton, Slide, LedButton, BatToggle, SquareButton, Selector}, cor, "Nome")` para
   parâmetro de dois estados (0/1, `Scale::Stepped`).
 
 - `kit::slider("param", x, y, w, h, SliderCap::{Bar, Ridged}, cor, "Nome")`: um **fader vertical** de verdade (arrasta,
@@ -120,6 +120,75 @@ Notas de quem já fez:
   longa aparece vazia no `-work.png`, e isso é esperado.
 - `kit::vu` tem a escala de um VU: 0 VU fica a 71 % do curso; converta o seu nível para essa posição.
 - Todos os 24 efeitos da tabela abaixo já têm frontal.
+
+### Repertório ampliado (época e tipo de aparelho)
+
+Tudo abaixo é desenhado por código em `rackkit_extra.rs` e usado exatamente como o resto do pacote. Ver o conjunto:
+`CARGO_TARGET_DIR=/private/tmp/claude-501/wt/target-ssl LM_RACK_FACES=<pasta> cargo test -p lm-gui-plugins --lib
+catalogue` grava `catalogue-{knobs,faders,switches,plates}-{0.7x,2x}.png` e `catalogue-{0.7x,2x}.png` (as quatro
+páginas juntas; `rackkit_catalogue.rs`). Escolha pela época do aparelho (regra 1); não misture eras.
+
+**Knobs** (`KnobKind`, sempre por `kit::knob` com `RackKnob::new(tipo, diâmetro, cor_do_corpo, cor_da_marca)`):
+
+| Tipo | Evoca | Corpo / marca | Diâmetro |
+|---|---|---|---|
+| `Bakelite` | anos 60: baquelite, saia impressa 0 a 10 (fixa), calota que gira, miolo de latão ou alumínio | baquelite / miolo e ponteiro | 34 a 48 (números a partir de 34) |
+| `ConsoleCap` | anos 70, mesa britânica: saia cinza serrilhada e capa colorida plana com linha branca | cor da capa / linha | 34 a 48 |
+| `Knurled` | anos 70, hi-fi japonês: alumínio prata torneado, cilindro serrilhado, topo escovado, linha preta | alumínio / linha | 28 a 44 |
+| `SoftTouch` | anos 80: borracha fosca (soft-touch), sem brilho, ponto claro | borracha / ponto | 26 a 44 |
+| `RackCap` | anos 80/90, rack digital: capa plástica cinza com linha fina sobre colar com anel pressionado (encoder sem fim) | capa / linha | 24 a 36 |
+| `TubeSkirt` | anos 50/60, aparelho a válvula: knob preto sobre saia que vira ponteiro branco pintado | preto / branco do ponteiro | 34 a 48 |
+| `Jog` | anos 90, digital: roda grande translúcida fumê com covinhas e marca acesa | fumê / luz da marca | 44 a 60 |
+| `Collet` | anos 70, estúdio: colar de metal sob capa colorida com fenda de chave | cor da capa / marca do colar | 18 a 30 |
+| `Stepped` | chave rotativa: alça com ressalto e as posições impressas em volta (`RackKnob::new(...).steps(n)`, 2 a 16; as marcas ficam nos 5 px em volta) | alça / cor das marcas impressas | 26 a 40 |
+
+Para um `Stepped` use um parâmetro em passos (`Scale::Stepped`) ou `.choices(...)` com `n` posições, e `steps(n)` igual.
+
+**Faders** (`kit::slider_styled("param", x, y, w, h, SliderCap::…, SliderSlot::…, cor, "Nome")`; `kit::slider` segue
+igual: ranhura simples):
+
+| Capa (`SliderCap`) | Evoca | `cor` é | Alcance da capa |
+|---|---|---|---|
+| `Bar`, `Ridged` | (já existiam) equalizador gráfico / mixer | a capa | 8 px de cada ponta |
+| `Console` | anos 70, mesa britânica de curso longo: capa escura com frisos e inserto colorido | o inserto | 13 px |
+| `FlatAlu` | anos 80: capa plana de alumínio escovado com linha preta | o alumínio | 9 px |
+| `Tall` | anos 90: capa alta cinza, afilada, com sulcos e linha branca | o cinza | 15 px |
+| `Mini` | equalizador gráfico: capa preta miniatura com linha branca | o corpo | 6 px |
+
+| Ranhura (`SliderSlot`) | Evoca | Largura mínima da caixa |
+|---|---|---|
+| `Plain` | ranhura preta fina (padrão) | capa |
+| `Scaled` | ranhura preta com escala impressa nos dois lados (mesa) | 30 |
+| `Recessed` | ranhura numa placa rebaixada com borda iluminada (rack) | 20 |
+| `Lit` | faixa de LED acesa do início do curso até a capa (digital anos 90; a cor da luz é a `cor`, branco quente se escura) | capa |
+
+Horizontais: `kit::hslider("param", x, y, w, h, HSliderCap::{Crossfader, Pan}, SliderSlot::…, cor, "Nome")`, mesmo
+comportamento (arrasta, roda, MIDI, automação, engate no meio em faixa simétrica); `w` 100 a 130 e `h` 22 para um
+crossfader, 100 e 22 para um pan. A caixa é todo o alcance (a capa anda de metade da sua largura da ponta).
+Escala de uma capa: `cap.pad()`; para um fader próprio com `slider_surface` use `slider_value_padded(cx, key, y,
+cap.pad())` e `draw_slider_styled`.
+
+**Chaves** (`kit::switch`, parâmetro 0/1): `SwitchKind::BatToggle` (anos 60, alavanca chata de chrome com ponta
+colorida; clicar em cima liga), `SwitchKind::SquareButton` (anos 80, botão com capa quadrada colorida que acende e
+afunda), `SwitchKind::Selector` (seletor rotativo preto entre duas posições gravadas, `0` e `1`; para mais posições use
+um knob `Stepped`).
+
+**Lâmpadas e mostradores** (funções de desenho, no fundo ou num `readout`/`live`):
+
+| Função | Evoca |
+|---|---|
+| `kit::neon(c, x, y, r, nível)` | lâmpada piloto neon laranja com eletrodos, em moldura cromada (rede elétrica, anos 50 a 70) |
+| `kit::panel_lamp(c, x, y, r, cor, nível)` | lâmpada de painel vermelha/verde com porca serrilhada e gaxeta (anos 70 a 80), lente com degraus |
+| `kit::needle_meter(c, x, y, r, deflexão, papel, legenda, lâmpada)` | medidor de ponteiro redondo pequeno (r de 14 em diante; os números 0/5/10 a partir de 22) |
+| `kit::peak_pair(c, x, y, r, sinal, pico)` | par de LEDs sinal (verde) e pico (vermelho) |
+| `kit::nixie(c, x, y, altura, "1250.7")` | tubos nixie (digitais dos anos 60/70): dígito de fio laranja, malha e pilha apagada |
+| `kit::dot_matrix(c, x, y, "TEXTO", ponto, Glass)` | LCD de matriz de pontos 5x7 (anos 90), sobre um `kit::glass`; cada caractere ocupa 6 pontos de largura e 7 de altura |
+
+**Placas**: `Finish::Tolex` (vinil granulado, a cor da placa é o tom; prata-acinzentado para aparelho tipo amplificador)
+e `Finish::WoodCheeks` (cor da placa entre duas laterais de nogueira de `kit::WOOD_CHEEK` = 16 px, anos 70 de
+sintetizador: deixe os controles longe delas); helpers `kit::tolex`, `kit::tolex_strip` (faixa com vivo e costura),
+`kit::wood_cheeks(c, w, h, largura, cor)` (outra madeira) e `kit::stripe(c, x, y, w, h, cor, filetes)` (faixa de
+serigrafia com filetes finos em cima e embaixo).
 
 Mostradores (superfícies; canto superior esquerdo em x, y; a função recebe `cx.w`, `cx.h`):
 

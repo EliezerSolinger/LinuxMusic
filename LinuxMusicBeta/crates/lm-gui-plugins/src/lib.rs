@@ -18,6 +18,8 @@
 
 pub mod analogwidgets;
 pub mod rackkit;
+pub mod rackkit_catalogue;
+pub mod rackkit_extra;
 pub mod assets;
 pub mod graphs;
 pub mod gxwidgets;
