@@ -138,6 +138,8 @@ impl Network {
 #[derive(Clone, Debug)]
 pub struct NetworkFilter {
     rate: f64,
+    /// The trapezoid's 2 / T, or with a prewarp the w / tan(w T / 2) that makes the network's response exact at w
+    warp: f64,
     states: usize,
     /// Each reactive part's nodes, conductance, and kind (true: an inductor)
     parts: [(usize, usize, f64, bool); MAX_STATES],
@@ -156,6 +158,7 @@ impl NetworkFilter {
     pub fn new(rate: f64) -> Self {
         Self {
             rate,
+            warp: 2.0 * rate,
             states: 0,
             parts: [(0, 0, 0.0, false); MAX_STATES],
             p: [0.0; MAX_STATES],
@@ -171,10 +174,25 @@ impl NetworkFilter {
         self.rate
     }
 
+    /// The bilinear transform warped so that the network's response is exact at @p hz (a resonance, a dominant pole):
+    /// the trapezoid's 2 / T becomes w / tan(w T / 2). Without it (the default) every frequency is warped alike, and a
+    /// sharp peak near the rate's half falls a little low. Call it before [`set`](Self::set); the states carry on
+    #[must_use]
+    pub fn with_prewarp(mut self, hz: f64) -> Self {
+        self.set_prewarp(hz);
+        self
+    }
+
+    /// [`with_prewarp`](Self::with_prewarp) in place (0 or less: the plain trapezoid again); the next `set` uses it
+    pub fn set_prewarp(&mut self, hz: f64) {
+        let t = 1.0 / self.rate;
+        let w = 2.0 * core::f64::consts::PI * hz.min(0.45 * self.rate);
+        self.warp = if hz > 0.0 { w / crate::math::tan(0.5 * w * t) } else { 2.0 * self.rate };
+    }
+
     /// The network's equations solved for its parts' present values. Its states stay where the network keeps its
     /// shape (a knob turned), and start again where it does not (a switch)
     pub fn set(&mut self, net: &Network) {
-        let t = 1.0 / self.rate;
         let (slot, m) = net.slots();
         let mut g = [[0.0f64; MAX_NODES]; MAX_NODES];
         // the right sides: [minus the input's column, then each state's injection]
@@ -184,8 +202,8 @@ impl NetworkFilter {
         for b in &net.branches[..net.count] {
             let (y, reactive) = match b.part {
                 Part::R(ohms) => (1.0 / ohms, None),
-                Part::C(farads) => (2.0 * farads / t, Some(false)),
-                Part::L(henries) => (t / (2.0 * henries), Some(true)),
+                Part::C(farads) => (farads * self.warp, Some(false)),
+                Part::L(henries) => (1.0 / (self.warp * henries), Some(true)),
             };
             for (p, q) in [(b.a, b.b), (b.b, b.a)] {
                 if p == 0 || p == net.input {

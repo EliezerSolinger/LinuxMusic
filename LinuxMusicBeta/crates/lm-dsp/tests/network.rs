@@ -2,7 +2,7 @@
 //! Pultecs' controls: their filters (at 192 kHz) within 0.3 dB of it from 20 Hz to 16 kHz
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::network::{Network, NetworkFilter};
+use lm_dsp::analog::network::{Network, NetworkFilter, Part};
 use lm_dsp::analog::pultec_eqp1a::{EqP1aSettings, NETWORK_SHAPE as EQP, network as eqp};
 use lm_dsp::analog::pultec_meq5::{Meq5Settings, NETWORK_SHAPE as MEQ, network as meq};
 use lm_dsp::math::{log10, pow};
@@ -67,4 +67,29 @@ fn digital_follows_analog() {
         most = most.max(w);
     }
     eprintln!("worst over 80 settings: {most:.3} dB");
+}
+
+/// A prewarp makes the network's response exact at the frequency asked (a sharp resonance near the rate's half, which
+/// the plain trapezoid moves down), and leaves the default as it was
+#[test]
+fn a_prewarp_makes_a_resonance_exact() {
+    // A series L into a C with a load across it: a resonance at 12 kHz
+    let l = 1e-3;
+    let f0 = 12000.0;
+    let w0 = 2.0 * std::f64::consts::PI * f0;
+    let c = 1.0 / (l * w0 * w0);
+    let mut net = Network::new(3, 1, 2);
+    net.add(1, 2, Part::L(l));
+    net.add(2, 0, Part::C(c));
+    net.add(2, 0, Part::R(1000.0));
+    let (re, im) = net.response(f0);
+    let analog = (re * re + im * im).sqrt();
+    let mut plain = NetworkFilter::new(48000.0);
+    plain.set(&net);
+    let mut warped = NetworkFilter::new(48000.0).with_prewarp(f0);
+    warped.set(&net);
+    let (at_plain, at_warped) = (plain.magnitude(f0), warped.magnitude(f0));
+    eprintln!("at {f0} Hz: analog {analog:.3}, plain {at_plain:.3}, prewarped {at_warped:.3}");
+    assert!((at_warped / analog - 1.0).abs() < 0.01, "{at_warped} {analog}");
+    assert!((at_plain / analog - 1.0).abs() > 0.05, "the plain one is off: {at_plain} {analog}");
 }
