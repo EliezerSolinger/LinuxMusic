@@ -1,0 +1,26 @@
+Reference renders of Calf's Analyzer (the LADSPA build, veal.so), for tests/calf_analyzer.rs.
+
+Inputs: made by the test itself (calf_analyzer.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_analyzer write_references_inputs` writes
+<case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo at 48000 Hz,
+4800 frames (0.1 s), 38400 bytes. The original passes its audio untouched: each reference is byte-identical to its input
+(checked with cmp when they were made), and the port's audio is asserted bit for bit against the input and the
+reference.
+
+Its analysis is not in these files: the renderer gives the audio only. It is proved in the unit's own tests
+(src/calf/analyzer.rs).
+
+Renderer: tools/ladspa-ab/render.c (its control values are restored after the ports are connected, since Calf's
+connect_port writes each control's default into it). Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with
+cc -O2 -o render tools/ladspa-ab/render.c). Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA descriptor's own
+defaults differ for some ports, and are not used). Choices are the index of Calf's choice.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so Analyzer 48000 defaults.in.f32 defaults.f32 "Analyzer Level=1.25" "Analyzer Mode=0" "Analyzer Scale=0" "Analyzer Post FFT=0" "Analyzer View=1" "Analyzer Smoothing=1" "Analyzer Windowing=2" "Analyzer Accuracy=7" "Analyzer Speed=15" "Analyzer Display=1" "Analyzer Hold=0" "Analyzer Freeze=0" "Gonio Mode=1" "Gonio Fade Active=1" "Gonio Fade=0.5" "Gonio Accuracy=4" "Gonio Display=1"
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so Analyzer 48000 spectralizer_hold.in.f32 spectralizer_hold.f32 "Analyzer Level=1.25" "Analyzer Mode=9" "Analyzer Scale=0" "Analyzer Post FFT=0" "Analyzer View=1" "Analyzer Smoothing=2" "Analyzer Windowing=2" "Analyzer Accuracy=8" "Analyzer Speed=4" "Analyzer Display=1" "Analyzer Hold=1" "Analyzer Freeze=0" "Gonio Mode=1" "Gonio Fade Active=1" "Gonio Fade=0.5" "Gonio Accuracy=4" "Gonio Display=1"
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so Analyzer 48000 difference_freeze.in.f32 difference_freeze.f32 "Analyzer Level=1.9" "Analyzer Mode=5" "Analyzer Scale=0" "Analyzer Post FFT=0" "Analyzer View=2" "Analyzer Smoothing=1" "Analyzer Windowing=2" "Analyzer Accuracy=7" "Analyzer Speed=15" "Analyzer Display=1" "Analyzer Hold=0" "Analyzer Freeze=1" "Gonio Mode=3" "Gonio Fade Active=1" "Gonio Fade=0.2" "Gonio Accuracy=4" "Gonio Display=1"

@@ -38,3 +38,21 @@ The sidechain switch is not ported (the key is inert; the renderer is given Side
 
 The test's Rust side takes the same values in Calf's own units (linear gains, ms, Hz, fractions); the choice field is
 mode (the names above).
+
+
+Keyed cases (the key routed to the sidechain input; "Sidechain=1" is the original's switch). The LADSPA build does not
+expose Calf's key inputs, so these use the renderer's `--keyed` mode (tools/ladspa-ab/render.c): the input file has
+four channels per frame (L R keyL keyR: written by `write_inputs` in the test) and the key is put into the module's own
+input pointers 2 and 3. 7200 frames each.
+
+key_hits (signal: noise; key: the hits):
+  render veal.so EnvelopeFilter 48000 in/key_hits.in.f32 out/key_hits.f32 --keyed <common, with>
+  "Sidechain=1" "Mix=1" "Resonance=4" "Attack=2" "Release=60" "Mode=1"
+
+key_hot (signal: the hits; key: the hot sine over the hits):
+  render veal.so EnvelopeFilter 48000 in/key_hot.in.f32 out/key_hot.f32 --keyed <common, with>
+  "Sidechain=1" "Activation=0.25" "Resonance=2.5" "Response=-0.4" "Upper=5000" "Mode=7"
+
+key_ignored (signal: the hits; key: the sweep; the switch off: the key is routed and not heard):
+  render veal.so EnvelopeFilter 48000 in/key_ignored.in.f32 out/key_ignored.f32 --keyed <common, with>
+  "Sidechain=0" "Mix=0.7" "Mode=5"

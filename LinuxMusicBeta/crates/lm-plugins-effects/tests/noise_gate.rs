@@ -495,3 +495,56 @@ fn the_live_frame_has_the_traffic_lights() {
     assert_eq!(at(1100.0).0, 1.0);
     assert_eq!(at(1900.0).0, 2.0);
 }
+
+thread_local! {
+    static KEYS: RefCell<Vec<Vec<f32>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn key_input(frame: u64, ch: usize, _rate: u32) -> f32 {
+    KEYS.with(|s| s.borrow().get(ch).and_then(|c| c.get(frame as usize)).copied().unwrap_or(0.0))
+}
+
+/// The gate's output (left) for the program `signal` (both sides) with `key` routed to its key input (both sides),
+/// or with nothing routed
+fn play_keyed(signal: &[f32], key: Option<&[f32]>) -> Vec<f32> {
+    SIGNALS.with(|s| *s.borrow_mut() = vec![signal.to_vec(), signal.to_vec()]);
+    KEYS.with(|s| *s.borrow_mut() = key.map(|k| vec![k.to_vec(), k.to_vec()]).unwrap_or_default());
+    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
+    let state = Value::empty_object().with(PARAMS_KEY, Value::empty_object());
+    let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
+    let mut bench = Bench::effect_keyed(processor, spec, 2, 0, input, key.map(|_| key_input as _));
+    bench.render(signal.len(), 256, &[], false).remove(0)
+}
+
+/// With a key routed to its sidechain input the gate opens on the key and not on the program: a quiet program under
+/// the threshold passes while a loud key plays, and a loud program is shut while the key is silent; with nothing
+/// routed the program is its own key, as before
+#[test]
+fn it_opens_on_the_key_not_the_program() {
+    let n = 96_000;
+    // the program: a 1 kHz tone 30 dB under 0 VU (under the threshold), all the time
+    let quiet = burst(1000.0, lv(-30.0), 0, n, n, 0.0);
+    // the key: a loud 1 kHz burst in the second half of the second second
+    let key = burst(1000.0, lv(-5.0), 48_000, 72_000, n, 0.0);
+    let window = |x: &[f32], from: usize, to: usize| db(tone(&x[..to], 1000.0, from) / lv(-30.0));
+    let keyed = play_keyed(&quiet, Some(&key));
+    let before = window(&keyed, 24_000, 48_000);
+    let during = window(&keyed, 60_000, 72_000);
+    assert!((before + 40.0).abs() < 1.0, "the key silent: the program is taken down by RANGE: {before} dB");
+    assert!(during.abs() < 1.0, "the key loud: the program passes at unity: {during} dB");
+    // nothing routed: the program (under the threshold) is its own key and stays shut
+    let alone = play_keyed(&quiet, None);
+    assert!((window(&alone, 60_000, 72_000) + 40.0).abs() < 1.0, "unrouted: shut");
+    // a loud program with a silent key: shut. Unrouted: open on itself
+    let loud = burst(1000.0, lv(0.0), 0, n, n, 0.0);
+    let silent = vec![0.0f32; n];
+    let shut = play_keyed(&loud, Some(&silent));
+    let open = play_keyed(&loud, None);
+    let level = |x: &[f32]| db(tone(&x[..n], 1000.0, 48_000) / lv(0.0));
+    assert!(level(&shut) < -35.0, "a silent key shuts a loud program: {} dB", level(&shut));
+    assert!(level(&open).abs() < 0.5, "its own key opens it: {} dB", level(&open));
+}

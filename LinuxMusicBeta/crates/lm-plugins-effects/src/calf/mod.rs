@@ -5,6 +5,7 @@
 //! (`lm-gui-plugins/src/panels/rack/calf_<unit>.rs`). The port is a derived work of the LGPL code, distributed under
 //! the program's GPL-2.0-or-later as the LGPL allows.
 
+pub mod analyzer;
 pub mod bass_enhancer;
 pub mod compensation_delay;
 pub mod compressor;
@@ -24,6 +25,7 @@ pub mod gate;
 pub mod haas_enhancer;
 pub mod limiter;
 pub mod mono_compressor;
+pub mod mono_input;
 pub mod multi_chorus;
 pub mod primitives;
 pub mod psy_clipper;
@@ -39,6 +41,10 @@ pub mod reverse_delay;
 pub mod ring_modulator;
 pub mod rotary_speaker;
 pub mod saturator;
+pub mod sidechain_compressor;
+pub mod sidechain_filters;
+pub mod sidechain_gate;
+pub mod sidechain_limiter;
 pub mod stereo_tools;
 pub mod tape_simulator;
 pub mod transient_designer;

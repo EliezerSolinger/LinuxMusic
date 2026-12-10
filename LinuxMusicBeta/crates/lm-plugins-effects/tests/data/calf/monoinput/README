@@ -1,0 +1,28 @@
+Reference renders of Calf's Mono Input (the LADSPA build, veal.so), for tests/calf_mono_input.rs.
+
+Inputs: made by the test itself (calf_mono_input.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_mono_input write_references_inputs` writes
+<case>.in.f32 (4800 frames, mono, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo (Out L, Out R) at
+48000 Hz, 4800 frames (0.1 s), 38400 bytes. The four together: 154 KB.
+
+Renderer: tools/ladspa-ab/render.c (its control values are restored after the ports are connected, since Calf's
+connect_port writes each control's default into it). Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with
+cc -O2 -o render tools/ladspa-ab/render.c). Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA descriptor's own
+defaults differ for some ports, and are not used).
+
+Delay: Calf reads its interleaved delay line back srate*ms/1000 samples, half the frames its milliseconds say. The port
+reads the frames the milliseconds say (fixed on 09/12). So each delay case gives the renderer TWICE the port's delay:
+the port's 5 ms is the renderer's Delay=10, the port's -6.685 ms is Delay=-13.37, the port's 10 ms is Delay=20. Calf at
+2d ms is what the fixed port does at d ms. Delay=0 cases are unchanged. The switches (Softclip, Mute L/R, Phase L/R) are
+0 or 1; Balance is a coefficient; Stereo Phase in degrees; S/C Level as Calf's (a log range, 1 to 100).
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MonoInput 48000 defaults.in.f32 defaults.f32 "Input=1" "Output=1" "Balance=0" "Softclip=0" "Mute L=0" "Mute R=0" "Phase L=0" "Phase R=0" "Delay=0" "Stereo Base=0" "Stereo Phase=0" "S/C Level=1"
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MonoInput 48000 balance_delay_base_phase.in.f32 balance_delay_base_phase.f32 "Input=1" "Output=1" "Balance=0.3" "Softclip=0" "Mute L=0" "Mute R=0" "Phase L=0" "Phase R=1" "Delay=10" "Stereo Base=-0.7" "Stereo Phase=73" "S/C Level=1"
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MonoInput 48000 softclip_hot.in.f32 softclip_hot.f32 "Input=4" "Output=0.5" "Balance=-0.4" "Softclip=1" "Mute L=0" "Mute R=0" "Phase L=1" "Phase R=0" "Delay=-13.37" "Stereo Base=0" "Stereo Phase=0" "S/C Level=10"
+  render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MonoInput 48000 sweep_mute_delay.in.f32 sweep_mute_delay.f32 "Input=1" "Output=2" "Balance=0" "Softclip=0" "Mute L=1" "Mute R=0" "Phase L=0" "Phase R=0" "Delay=20" "Stereo Base=1" "Stereo Phase=180" "S/C Level=1"

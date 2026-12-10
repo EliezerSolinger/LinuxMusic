@@ -7,8 +7,10 @@
 //! is built as such gates were (docs/rack-sound.md):
 //! - an op-amp input stage, clipping 20 dB over 0 VU (`Colour::OpAmp`, at twice the rate); a non-finite input
 //!   sample is a silent one;
-//! - the key, taken after it: the signal itself (the unit has no key input of its own: this program's effects have
-//!   no side-chain input, and the key is always the program), through KEY HP (20 Hz to 2 kHz) and KEY LP (500 Hz to
+//! - the key, taken after it: the signal itself, or, when a send is routed to the unit's KEY input (the effect's
+//!   `sidechain` port, a stereo one), that signal through a stage of its own (the same op-amp input, so the key is
+//!   as late as the signal is and a non-finite sample is a silent one); the gate then opens on the key and not on
+//!   the program, which it only gates. The key goes through KEY HP (20 Hz to 2 kHz) and KEY LP (500 Hz to
 //!   20 kHz), a Butterworth of two poles each (12 dB/octave), so that a hat can open the gate with a kick's rumble
 //!   under it (the high-pass at 200 Hz and the low-pass up) or the bleed of the cymbals cannot (the low-pass down);
 //!   KEY LISTEN gives the filtered key at the output, to set them by ear (5 ms crossfade);
@@ -60,7 +62,9 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Ve
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use lm_plugin::instrument::GRID;
+
+use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s, sidechain_ports};
 
 pub const ID: &str = "noisegate";
 const KEYS: [&str; 11] =
@@ -71,7 +75,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     name: "plugin.noisegate.name",
     kind: PluginKind::Effect,
     schemas,
-    ports: no_ports,
+    ports: sidechain_ports,
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: 12 }),
     build,
@@ -154,6 +158,12 @@ struct Gate {
     knobs: Knobs<11>,
     rate: f32,
     input: Stage,
+    /// The input stage of the external key
+    key_in: Stage,
+    /// Whether the last piece had an external key
+    keyed: bool,
+    /// The external key of a piece, through its stage
+    key_buf: Vec<[f32; 2]>,
     output: Stage,
     hp: [Section; 2],
     lp: [Section; 2],
@@ -187,6 +197,9 @@ impl Gate {
             knobs,
             rate,
             input: Stage::new(Colour::OpAmp, 20.0, rate),
+            key_in: Stage::new(Colour::OpAmp, 20.0, rate),
+            keyed: false,
+            key_buf: vec![[0.0; 2]; GRID],
             output: Stage::new(Colour::OpAmp, 22.0, rate),
             hp: [Section::default(); 2],
             lp: [Section::default(); 2],
@@ -229,7 +242,33 @@ impl Effect for Gate {
         self.knobs.set(index, value);
     }
 
+    const SIDECHAIN: bool = true;
+
     fn process(&mut self, frames: &mut [[f32; 2]]) {
+        self.process_keyed(frames, None);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [[f32; 2]], key_in: Option<&[[f32; 2]]>) {
+        // (whole pieces only: the key's stage works in the buffer of a grid piece)
+        if frames.len() > GRID {
+            for (i, chunk) in frames.chunks_mut(GRID).enumerate() {
+                let at = i * GRID;
+                self.process_keyed(chunk, key_in.map(|k| &k[at..at + chunk.len()]));
+            }
+            return;
+        }
+        let external = key_in.is_some();
+        if let Some(k) = key_in {
+            if !self.keyed {
+                self.key_in.reset();
+            }
+            let buf = &mut self.key_buf[..k.len()];
+            for (b, x) in buf.iter_mut().zip(k) {
+                *b = [if x[0].is_finite() { x[0] } else { 0.0 }, if x[1].is_finite() { x[1] } else { 0.0 }];
+            }
+            self.key_in.process(buf, 1.0);
+        }
+        self.keyed = external;
         let k = self.knobs;
         let rate = self.rate;
         let open_at = NOMINAL * db(k.get(0).clamp(-60.0, 6.0));
@@ -277,12 +316,13 @@ impl Effect for Gate {
         }
         self.input.process(frames, 1.0);
         let n = self.ring.len();
-        for frame in frames.iter_mut() {
-            // the key: filtered, then the peak detector of each side, linked
+        for (i, frame) in frames.iter_mut().enumerate() {
+            // the key: the routed one or the signal, filtered, then the peak detector of each side, linked
+            let heard_key = if external { self.key_buf[i] } else { *frame };
             let mut key = [0.0f32; 2];
             let mut level = 0.0f32;
             for ch in 0..2 {
-                key[ch] = self.lp[ch].run(self.hp[ch].run(frame[ch]));
+                key[ch] = self.lp[ch].run(self.hp[ch].run(heard_key[ch]));
                 let env = &mut self.envelope[ch];
                 let x = key[ch].abs();
                 *env += (x - *env) * if x > *env { up } else { down };
@@ -355,6 +395,7 @@ impl Effect for Gate {
 
     fn reset(&mut self) {
         self.input.reset();
+        self.key_in.reset();
         self.output.reset();
         for s in self.hp.iter_mut().chain(self.lp.iter_mut()) {
             s.z = [0.0; 2];
@@ -369,6 +410,8 @@ impl Effect for Gate {
 
     fn adopt(&mut self, old: &mut Self) -> bool {
         std::mem::swap(&mut self.input, &mut old.input);
+        std::mem::swap(&mut self.key_in, &mut old.key_in);
+        self.keyed = old.keyed;
         std::mem::swap(&mut self.output, &mut old.output);
         std::mem::swap(&mut self.hiss, &mut old.hiss);
         self.hp = old.hp;

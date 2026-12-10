@@ -1569,6 +1569,12 @@ impl ProgramBuilder {
             }
         }
 
+        // Which nodes have a route into their sidechain
+        let mut sidechain_fed = vec![false; n];
+        for f in pfeeds.iter().filter(|f| f.feed.sidechain) {
+            sidechain_fed[f.to as usize] = true;
+        }
+
         // Memory: one block and one event list per node
         for (i, p) in pnodes.iter_mut().enumerate() {
             let d = &p.desc;
@@ -1576,6 +1582,7 @@ impl ProgramBuilder {
                 inputs: usize::from(d.inputs),
                 outputs: usize::from(d.outputs),
                 sidechain: usize::from(d.sidechain),
+                sidechain_fed: sidechain_fed[i],
                 in_place: d.in_place,
                 stride: max_block,
             };

@@ -2976,7 +2976,7 @@ impl Renderer {
                         s.events.push(0, EventKind::NoteOff { note: NoteId(1), channel: 0, key: *key, velocity: 0.0 });
                     }
                     let events = s.events.finish();
-                    let layout = BufferLayout { inputs: 0, outputs: 2, sidechain: 0, in_place: false, stride: max };
+                    let layout = BufferLayout { inputs: 0, outputs: 2, sidechain: 0, sidechain_fed: false, in_place: false, stride: max };
                     let rng = &mut s.rng;
                     let outbox = &mut s.outbox;
                     let buffer = &mut s.buffer;

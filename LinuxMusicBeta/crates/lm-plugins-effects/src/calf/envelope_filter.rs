@@ -22,12 +22,11 @@
 //! band-pass and band-reject, and the all-pass. Q (RES) is the RBJ resonance, spread over the sections as the original
 //! spreads it.
 //!
-//! NOT PORTED: the SIDECHAIN input. The original takes the detector's level from a sidechain input (two more inputs)
-//! when `sidechain_enable` is on. An effect in this program works in place on its channel's stereo pair and has no
-//! sidechain input yet: the key `sidechain_enable` is kept (Calf's own parameter list has it) but is inert, the
-//! detector always listens to the signal, and the face hides it. The key input is not available until the engine
-//! gives effects a sidechain. The bypass switch is the rack's (not ported). The frequency-response graph is the
-//! window's, not the processor's.
+//! The SIDECHAIN input: the effect has a stereo key input (`sidechain`, the mixer's sidechain menus send to it).
+//! With `sidechain_enable` on and a send routed to it, the detector listens to the key's peak (times ACTIVATION, the
+//! key is not scaled by the input gain, as in the original); with it off, or with nothing routed, to the signal.
+//! (Calf's own host would feed silence to an unconnected key; here nothing routed means the signal.) The bypass
+//! switch is the rack's (not ported). The frequency-response graph is the window's, not the processor's.
 //!
 //! State, in Calf's own units and ranges (metadata.cpp): `level_in`, `level_out`, `gain` (linear gains, 1/64 to 64),
 //! `mix` (0 to 1), `res` (linear Q, 0.707 to 32), `attack`, `release` (ms), `upper`, `lower` (Hz), `response` (-1 to 1);
@@ -42,7 +41,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s, sidechain_ports};
 
 pub const ID: &str = "calf-envelopefilter";
 const KEYS: [&str; 11] = [
@@ -67,6 +66,7 @@ const RELEASE: usize = 5;
 const UPPER: usize = 6;
 const LOWER: usize = 7;
 const GAIN: usize = 8;
+const SIDECHAIN_ENABLE: usize = 9;
 const RESPONSE: usize = 10;
 
 /// Calf's filter types, in its order (`biquad_filter_module::mode_*`, metadata.cpp's `filter_choices`)
@@ -85,7 +85,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     name: "plugin.calf-envelopefilter.name",
     kind: PluginKind::Effect,
     schemas,
-    ports: no_ports,
+    ports: sidechain_ports,
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: FRAME_BYTES }),
     build,
@@ -495,10 +495,19 @@ impl Effect for EnvelopeFilter {
         self.params_changed();
     }
 
+    const SIDECHAIN: bool = true;
+
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        for frame in frames.iter_mut() {
-            // the detector: the peak of the two sides, times the activation gain
-            let level = cmax(frame[0].abs(), frame[1].abs()) * self.knobs.get(GAIN);
+        self.process_keyed(frames, None);
+    }
+
+    fn process_keyed(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
+        // the detector listens to the key when the switch is on and a key is routed
+        let key = key.filter(|_| self.knobs.on(SIDECHAIN_ENABLE));
+        for (i, frame) in frames.iter_mut().enumerate() {
+            // the detector: the peak of the two sides (of the key), times the activation gain
+            let heard = key.map_or(*frame, |k| k[i]);
+            let level = cmax(heard[0].abs(), heard[1].abs()) * self.knobs.get(GAIN);
             let coef = if level > self.envelope { self.attack } else { self.release };
             self.envelope = cmin(1.0, coef * (self.envelope - level) + level);
             if self.envelope != self.envelope_old {

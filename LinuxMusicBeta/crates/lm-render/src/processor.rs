@@ -97,6 +97,8 @@ pub struct Buffers<'b> {
     inputs: usize,
     outputs: usize,
     sidechain: usize,
+    /// Whether a route feeds the sidechain (the node has the channels either way; see [`Buffers::sidechain_fed`])
+    sidechain_fed: bool,
     in_place: bool,
 }
 
@@ -107,6 +109,7 @@ impl fmt::Debug for Buffers<'_> {
             .field("inputs", &self.inputs)
             .field("outputs", &self.outputs)
             .field("sidechain", &self.sidechain)
+            .field("sidechain_fed", &self.sidechain_fed)
             .field("in_place", &self.in_place)
             .finish()
     }
@@ -125,6 +128,7 @@ impl<'b> Buffers<'b> {
             inputs: if layout.in_place { 0 } else { layout.inputs },
             outputs: layout.outputs,
             sidechain: layout.sidechain,
+            sidechain_fed: layout.sidechain_fed,
             in_place: layout.in_place,
         }
     }
@@ -138,6 +142,8 @@ impl<'b> Buffers<'b> {
             inputs: shape.inputs,
             outputs: shape.outputs,
             sidechain: shape.sidechain,
+            // (a host that lays out sidechain channels in a block is giving the key; see `with_sidechain_unfed`)
+            sidechain_fed: shape.sidechain > 0,
             in_place: shape.in_place,
             stride,
         };
@@ -162,6 +168,19 @@ impl<'b> Buffers<'b> {
 
     pub fn sidechains(&self) -> usize {
         self.sidechain
+    }
+
+    /// Whether anything is routed to the sidechain. A node that declares sidechain channels has them (silent) whether
+    /// or not a send feeds them; an effect that has a "sidechain off" way of working (its own signal as the key)
+    /// asks this
+    pub fn sidechain_fed(&self) -> bool {
+        self.sidechain > 0 && self.sidechain_fed
+    }
+
+    /// The same block, told that nothing is routed to its sidechain (a test host that has channels but no key)
+    pub fn with_sidechain_unfed(mut self) -> Self {
+        self.sidechain_fed = false;
+        self
     }
 
     pub fn is_in_place(&self) -> bool {
@@ -316,6 +335,8 @@ pub(crate) struct BufferLayout {
     pub(crate) inputs: usize,
     pub(crate) outputs: usize,
     pub(crate) sidechain: usize,
+    /// Whether a feed of the program goes to the sidechain channels
+    pub(crate) sidechain_fed: bool,
     pub(crate) in_place: bool,
     pub(crate) stride: usize,
 }
@@ -494,7 +515,7 @@ mod tests {
 
     #[test]
     fn split_and_pairs() {
-        let layout = BufferLayout { inputs: 2, outputs: 2, sidechain: 1, in_place: false, stride: 4 };
+        let layout = BufferLayout { inputs: 2, outputs: 2, sidechain: 1, sidechain_fed: true, in_place: false, stride: 4 };
         let mut data = vec![0.0f32; layout.len()];
         data[layout.input_offset(1)] = 1.0;
         data[layout.sidechain_offset(0)] = 7.0;

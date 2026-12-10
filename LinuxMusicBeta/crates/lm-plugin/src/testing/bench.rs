@@ -43,6 +43,8 @@ pub struct Bench {
     tick_from: u64,
     playing: bool,
     input: Option<InputFn>,
+    /// What an effect with a key input hears there (channel 0 and 1 of the sidechain); `None`: nothing is routed
+    key: Option<InputFn>,
     /// The keys of the notes played, mapped (an instrument that sounds on some keys only: a drum kit)
     key_map: Option<fn(u8) -> u8>,
 }
@@ -96,6 +98,22 @@ impl Bench {
         Self::new(processor, spec, shape, seed, Some(input))
     }
 
+    /// [`Bench::effect`] on an effect with a stereo key input (the `sidechain` port): `key` is what is routed to it
+    /// (`None`: the port is there and nothing feeds it)
+    pub fn effect_keyed(
+        processor: Box<dyn Processor>,
+        spec: ProcessSpec,
+        channels: usize,
+        seed: u64,
+        input: InputFn,
+        key: Option<InputFn>,
+    ) -> Self {
+        let shape = BlockShape { inputs: channels, outputs: channels, sidechain: 2, in_place: true };
+        let mut bench = Self::new(processor, spec, shape, seed, Some(input));
+        bench.key = key;
+        bench
+    }
+
     fn new(
         processor: Box<dyn Processor>,
         spec: ProcessSpec,
@@ -119,6 +137,7 @@ impl Bench {
             tick_from: 0,
             playing: true,
             input,
+            key: None,
             key_map: None,
         }
     }
@@ -191,6 +210,14 @@ impl Bench {
                     }
                 }
             }
+            if let Some(key) = self.key {
+                for ch in 0..self.shape.sidechain {
+                    let o = self.shape.sidechain_offset(ch, stride);
+                    for k in 0..n {
+                        self.data[o + k] = key(start + k as u64, ch, self.spec.sample_rate);
+                    }
+                }
+            }
             let position = start as i64;
             let ticks_per_sample = self.bpm * f64::from(self.ppq) / (60.0 * f64::from(self.spec.sample_rate));
             let transport = TransportInfo {
@@ -205,8 +232,9 @@ impl Bench {
                 frame: start,
             };
             {
-                let Self { processor, data, events, rng, outbox, shape, .. } = self;
+                let Self { processor, data, events, rng, outbox, shape, key, .. } = self;
                 let buffers = Buffers::from_block(data, stride, n, *shape);
+                let buffers = if key.is_none() { buffers.with_sidechain_unfed() } else { buffers };
                 let mut cx = ProcessContext {
                     frames: n,
                     buffers,

@@ -1,0 +1,27 @@
+{
+  "plugin:calf-sidechaincompressor": {
+    "defaults": {
+      "detection": "rms",
+      "params": {
+        "attack": 20.0,
+        "f1_freq": 250.0,
+        "f1_level": 1.0,
+        "f2_freq": 4500.0,
+        "f2_level": 1.0,
+        "knee": 2.828427125,
+        "level_in": 1.0,
+        "makeup": 1.0,
+        "mix": 1.0,
+        "ratio": 2.0,
+        "release": 250.0,
+        "sc_level": 1.0,
+        "sc_listen": 0.0,
+        "sc_route": 0.0,
+        "threshold": 0.125
+      },
+      "sc_mode": "wideband_f1_off_f2_off",
+      "stereo_link": "maximum"
+    },
+    "version": 1
+  }
+}

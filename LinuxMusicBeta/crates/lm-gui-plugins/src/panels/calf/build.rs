@@ -36,7 +36,6 @@ pub const NOT_PORTED: &[(&str, &str)] = &[
     ("vintagedelay", "pbeats"),
     ("vintagedelay", "pfrag"),
     ("vintagedelay", "fragmentation"),
-    ("envelopefilter", "sidechain_enable"),
 ];
 
 /// The boolean parameters of Calf that a port keeps as boolean fields: (unit, parameter)

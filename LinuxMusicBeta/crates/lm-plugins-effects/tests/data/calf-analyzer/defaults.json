@@ -1,0 +1,26 @@
+{
+  "plugin:calf-analyzer": {
+    "defaults": {
+      "analyzer_mode": "analyzer_average",
+      "analyzer_post": "normalized",
+      "analyzer_scale": "logarithmic",
+      "analyzer_smoothing": "falling",
+      "analyzer_view": "lines",
+      "analyzer_windowing": "von_hann",
+      "gonio_mode": "medium_dots",
+      "params": {
+        "analyzer_accuracy": 7.0,
+        "analyzer_display": 1.0,
+        "analyzer_freeze": 0.0,
+        "analyzer_hold": 0.0,
+        "analyzer_level": 1.25,
+        "analyzer_speed": 15.0,
+        "gonio_accuracy": 4.0,
+        "gonio_display": 1.0,
+        "gonio_fade": 0.5,
+        "gonio_use_fade": 1.0
+      }
+    },
+    "version": 1
+  }
+}

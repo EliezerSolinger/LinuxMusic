@@ -1,10 +1,15 @@
 /* A reference renderer for A/B tests of ports: runs one LADSPA plugin offline over a file of float samples.
  *
- *   render <library.so> <label> <rate> <in.f32> <out.f32> [--list] [port=value ...]
+ *   render <library.so> <label> <rate> <in.f32> <out.f32> [--list] [--keyed] [port=value ...]
  *
  * in.f32: interleaved little-endian f32 frames, as many channels as the plugin has audio inputs (a 2-in plugin reads
  * L R L R...). out.f32: the same for its audio outputs. Control inputs take their LADSPA default unless given as
  * `index=value` or `name=value` (the port's name as the plugin declares it). `--list` prints the ports and exits.
+ * `--keyed`: for a Calf module that has a sidechain (key) input the LADSPA wrapper does not expose (Calf's
+ * `in_count` 4 with `ins_optional` 2: the compressors, gate, limiter, envelope filter): in.f32 then has 4 channels per
+ * frame (L R keyL keyR), and the key is put into the module's own input pointers 2 and 3 (found through the
+ * instance: the pointer array whose first two entries are the ports just connected). Without it, those inputs stay
+ * unconnected (null), as in any LADSPA host, and the module must not be set to read them.
  * Runs in blocks of 256 frames. The LADSPA ABI is declared here by hand (it is tiny and frozen since 2000), as
  * lm-sys-ladspa does; no header is needed.
  *
@@ -83,7 +88,7 @@ static float default_of(const LADSPA_PortRangeHint *h, float rate) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 6) { fprintf(stderr, "usage: render <lib.so> <label> <rate> <in.f32> <out.f32> [--list] [port=value...]\n"); return 2; }
+    if (argc < 6) { fprintf(stderr, "usage: render <lib.so> <label> <rate> <in.f32> <out.f32> [--list] [--keyed] [port=value...]\n"); return 2; }
     void *lib = dlopen(argv[1], RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "dlopen: %s\n", dlerror()); return 1; }
     const LADSPA_Descriptor *(*get)(unsigned long) = (const LADSPA_Descriptor *(*)(unsigned long))dlsym(lib, "ladspa_descriptor");
@@ -94,10 +99,11 @@ int main(int argc, char **argv) {
     float rate = (float)atof(argv[3]);
     unsigned long n = d->PortCount;
     float *ctl = calloc(n, sizeof(float));
-    int list = 0;
+    int list = 0, keyed = 0;
     for (unsigned long p = 0; p < n; p++) ctl[p] = default_of(&d->PortRangeHints[p], rate);
     for (int a = 6; a < argc; a++) {
         if (!strcmp(argv[a], "--list")) { list = 1; continue; }
+        if (!strcmp(argv[a], "--keyed")) { keyed = 1; continue; }
         char *eq = strrchr(argv[a], '=');
         if (!eq) { fprintf(stderr, "bad argument %s\n", argv[a]); return 2; }
         *eq = 0;
@@ -122,13 +128,14 @@ int main(int argc, char **argv) {
         int pd = d->PortDescriptors[p];
         if (pd & P_AUDIO) { if (pd & P_INPUT) ins++; else outs++; }
     }
+    int cols = ins + (keyed ? 2 : 0);
     FILE *fi = fopen(argv[4], "rb");
     if (!fi) { perror(argv[4]); return 1; }
     fseek(fi, 0, SEEK_END);
-    long frames = ftell(fi) / (long)(sizeof(float) * (ins ? ins : 1));
+    long frames = ftell(fi) / (long)(sizeof(float) * (cols ? cols : 1));
     fseek(fi, 0, SEEK_SET);
-    float *in = calloc((size_t)frames * (ins ? ins : 1), sizeof(float));
-    if (fread(in, sizeof(float), (size_t)frames * (ins ? ins : 1), fi) == 0 && frames) { fprintf(stderr, "read failed\n"); return 1; }
+    float *in = calloc((size_t)frames * (cols ? cols : 1), sizeof(float));
+    if (fread(in, sizeof(float), (size_t)frames * (cols ? cols : 1), fi) == 0 && frames) { fprintf(stderr, "read failed\n"); return 1; }
     fclose(fi);
     enum { B = 256 };
     float bufs[64][B];
@@ -146,6 +153,19 @@ int main(int argc, char **argv) {
         } else d->connect_port(hd, p, &ctl[p]);
     }
     (void)in_port; (void)out_port;
+    if (keyed) {
+        if (ins != 2) { fprintf(stderr, "--keyed wants a plugin with two audio inputs\n"); return 2; }
+        /* the module's input pointer array: in the instance (a few words in), the array whose first two entries are
+           the buffers connected above */
+        float **arr = NULL;
+        for (int w = 5; w < 12 && !arr; w++) { /* (after the vptr, module, metadata, ladspa pointers and the bool) */
+            float **cand = ((float ***)hd)[w];
+            if ((unsigned long)cand > 4096 && ((unsigned long)cand & 7) == 0 && cand[0] == bufs[0] && cand[1] == bufs[1]) arr = cand;
+        }
+        if (!arr) { fprintf(stderr, "cannot find the module's input pointers\n"); return 1; }
+        arr[2] = bufs[2];
+        arr[3] = bufs[3];
+    }
     /* Some plugins (Calf) write each control's default into its location when it is connected: put the chosen
        values back after connecting */
     {
@@ -155,7 +175,7 @@ int main(int argc, char **argv) {
     }
     for (long f = 0; f < frames; f += B) {
         long m = frames - f < B ? frames - f : B;
-        for (int c = 0; c < ins; c++) for (long i = 0; i < m; i++) bufs[c][i] = in[(f + i) * ins + c];
+        for (int c = 0; c < cols; c++) for (long i = 0; i < m; i++) bufs[c][i] = in[(f + i) * cols + c];
         d->run(hd, (unsigned long)m);
         for (int c = 0; c < outs; c++) for (long i = 0; i < m; i++) out[(f + i) * outs + c] = bufs[32 + c][i];
     }

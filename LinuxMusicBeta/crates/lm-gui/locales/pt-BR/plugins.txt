@@ -736,3 +736,8 @@ Calf's filter: 6 to 36 dB/oct low-pass, high-pass, band-pass, band-reject or all
 Calf's emphasis: RIAA, CD, tape and FM pre-emphasis and de-emphasis curves = Ênfase do Calf: curvas de pré-ênfase e de-ênfase RIAA, CD, fita e FM
 Calf's compensation delay: delays by the time sound takes to cross a distance at a temperature = Atraso de compensação do Calf: atrasa pelo tempo que o som leva para cruzar uma distância a uma temperatura
 Calf's reverse delay: repeats that play backwards, synced to the tempo = Atraso reverso do Calf: repetições tocadas ao contrário, sincronizadas ao andamento
+Calf's mono input: turns a mono signal into a stereo one with balance, delay, stereo base and phase = Entrada mono do Calf: transforma um sinal mono em estéreo com equilíbrio, atraso, base e fase estéreo
+Calf's analyzer: spectrum in eleven modes, levels and a goniometer; the audio passes untouched = Analisador do Calf: espectro em onze modos, níveis e goniômetro; o áudio passa intacto
+Calf's sidechain compressor: keyed by its own signal or another channel, with ten filter modes for the key = Compressor com sidechain do Calf: disparado pelo próprio sinal ou por outro canal, com dez modos de filtro na chave
+Calf's sidechain gate: opened by its own signal or another channel, with filters on the key = Gate com sidechain do Calf: aberto pelo próprio sinal ou por outro canal, com filtros na chave
+Calf's sidechain limiter: a multiband limiter with a fifth band from another channel = Limitador com sidechain do Calf: um limitador multibanda com uma quinta banda vinda de outro canal

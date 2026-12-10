@@ -10,6 +10,13 @@
 //! so the audio — are the same for any block size that is a multiple of the grid (V3). An effect that ramps a knob
 //! does so over the piece in which the knob changed.
 //!
+//! An effect can have a **key** (sidechain) input: it declares [`Effect::SIDECHAIN`] and the descriptor's ports
+//! [`sidechain_ports`] (one stereo port, `"sidechain"`, the key the GUI's sidechain menus send to). Each piece then
+//! reaches [`Effect::process_keyed`] with the key's frames, the same frames, at the same place, as the signal's:
+//! `Some` when a send is routed to the port (even a silent one), `None` when nothing is, and the effect then works
+//! from its own signal, as Calf's "sidechain off" does. Every pair of channels gets the same stereo key (a mono
+//! channel's key is read the same way, both sides).
+//!
 //! A rebuilt effect adopts its predecessor's sound ([`Effect::adopt`]): delay lines, filter memories, envelopes go
 //! on where they were, with the new settings.
 
@@ -51,6 +58,10 @@ pub trait Effect: Send + 'static {
     /// algorithm that must always run whole grid pieces, such as one whose period is the grid)
     const CUT_AT_EVENTS: bool = true;
 
+    /// Whether the effect has a key (sidechain) input: it must then declare [`sidechain_ports`] as its descriptor's
+    /// ports (the compiler and the GUI see the port there), and it gets the key in [`Effect::process_keyed`]
+    const SIDECHAIN: bool = false;
+
     /// The parameters that only set the two sides apart, each with the value at which it does nothing: on a mono
     /// channel they stay there, whatever the state and the events say
     const MONO_REST: &'static [(usize, f32)] = &[];
@@ -64,6 +75,13 @@ pub trait Effect: Send + 'static {
 
     /// Processes a piece of up to [`GRID`] frames in place. Never allocates, locks or blocks
     fn process(&mut self, frames: &mut [[f32; 2]]);
+
+    /// [`Effect::process`] with the key's frames (as many as `frames`, the same stretch of time): `Some` when
+    /// something is routed to the sidechain port, `None` when not (then the effect uses its own signal as the key).
+    /// Only an effect with [`Effect::SIDECHAIN`] is called with `Some`; the default ignores the key. Never allocates
+    fn process_keyed(&mut self, frames: &mut [[f32; 2]], _key: Option<&[[f32; 2]]>) {
+        self.process(frames);
+    }
 
     /// Forgets the sound (delay lines, filter memories, envelopes): the panic command
     fn reset(&mut self);
@@ -108,6 +126,8 @@ pub struct EffectProcessor<E: Effect> {
     /// The latency the host knows (read at the build, or asked for again since)
     latency: u32,
     piece: [[f32; 2]; GRID],
+    /// The key's frames of the piece
+    key: [[f32; 2]; GRID],
 }
 
 impl<E: Effect> std::fmt::Debug for EffectProcessor<E> {
@@ -134,7 +154,7 @@ impl<E: Effect> EffectProcessor<E> {
             }
         }
         let latency = pairs[0].latency();
-        Ok(Box::new(Self { pairs, channels, latency, piece: [[0.0; 2]; GRID] }))
+        Ok(Box::new(Self { pairs, channels, latency, piece: [[0.0; 2]; GRID], key: [[0.0; 2]; GRID] }))
     }
 
     /// The algorithm of the first pair (tests)
@@ -153,6 +173,18 @@ impl<E: Effect> EffectProcessor<E> {
             playing: tp.playing,
             sample_rate: tp.sample_rate,
         };
+        // The key of the piece, when the effect has one and a send is routed to it (a mono key feeds both sides)
+        let keyed = E::SIDECHAIN && cx.buffers.sidechain_fed();
+        if keyed {
+            let key = &mut self.key[..n];
+            let side = cx.buffers.sidechains();
+            for s in 0..2 {
+                let from = cx.buffers.sidechain(s.min(side - 1)).map_or(&[][..], |c| &c[at..at + n]);
+                for (frame, x) in key.iter_mut().zip(from) {
+                    frame[s] = *x;
+                }
+            }
+        }
         for (p, fx) in self.pairs.iter_mut().enumerate() {
             fx.transport(&transport);
             let (l, r) = (2 * p, (2 * p + 1).min(channels - 1));
@@ -169,7 +201,7 @@ impl<E: Effect> EffectProcessor<E> {
                     frame[1] = *x;
                 }
             }
-            fx.process(piece);
+            fx.process_keyed(piece, keyed.then(|| &self.key[..n]));
             if r == l {
                 // a mono channel: one signal out, the mean of the sides
                 let left = &mut cx.buffers.in_out(l)[at..at + n];
@@ -290,6 +322,12 @@ pub fn reals(state: &Value, key: &str) -> Result<Vec<f64>> {
 /// An effect's ports: none (it works in place on its channel's channels)
 pub fn no_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: Vec::new() }
+}
+
+/// The ports of an effect with a key input ([`Effect::SIDECHAIN`]): it works in place on its channel's channels, and
+/// has one stereo sidechain input, `"sidechain"` (the key the mixer's sidechain menus send to)
+pub fn sidechain_ports(_: &Value) -> Ports {
+    Ports { outputs: Vec::new(), sidechains: vec![lm_plugin::Port::new("sidechain", 2)] }
 }
 
 /// An effect's parameters, in the order of its schema's `params`: their values now, and the values the last piece
