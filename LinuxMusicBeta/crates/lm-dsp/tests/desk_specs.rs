@@ -265,3 +265,13 @@ fn the_gate_closes_by_its_range() {
         assert!(open.abs() < 0.5, "{range}: {open}");
     }
 }
+
+/// The input's PAD: 20 dB off in front of the gain stage, on a tone at any frequency, gliding in (no click)
+#[test]
+fn the_pad_takes_20_db_off() {
+    for hz in [100.0, 1000.0, 8000.0] {
+        let off = gain_at(&flat(), hz);
+        let on = gain_at(&StripSettings { pad: true, ..flat() }, hz);
+        assert!((off - on - 20.0).abs() < 0.2, "{hz} Hz: {off:.2} against {on:.2}");
+    }
+}

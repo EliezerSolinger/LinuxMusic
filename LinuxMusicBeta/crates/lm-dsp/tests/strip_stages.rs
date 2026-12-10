@@ -37,6 +37,7 @@ fn settings(b: usize, drive: GainModel) -> StripSettings {
     StripSettings {
         gain: UNITY_POSITION + 0.3 * phase,
         drive,
+        pad: b % 11 < 3,
         realistic: b.is_multiple_of(2),
         high_pass: 20.0 + 200.0 * phase,
         high_pass_in: b % 10 < 7,

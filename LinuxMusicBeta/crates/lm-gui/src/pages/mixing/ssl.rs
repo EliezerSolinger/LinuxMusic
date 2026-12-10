@@ -447,10 +447,21 @@ impl MixingPage {
         }
         s.put(
             COL[1] + 1.5,
-            6.0,
-            self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 11.0, cx),
+            2.5,
+            self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 8.5, cx),
         );
-        s.put(COL[1] - 1.5, 20.0, stage);
+        // the input's PAD (-20 dB before the stage) and its +48 V (the lamp of the phantom power), under the phase button
+        s.put(
+            COL[1] - 0.5,
+            12.0,
+            self.s_switch(ch, "pad", "PAD", &["rack", "tube", "pad"], pal::LED_AMBER, 12.5, 8.5, cx),
+        );
+        s.put(
+            COL[1] + 13.5,
+            12.0,
+            self.s_switch(ch, "phantom", "+48V", &["rack", "tube", "phantom"], pal::LED_RED, 12.5, 8.5, cx),
+        );
+        s.put(COL[1] - 1.5, 22.5, stage);
         s.build(INPUT_H)
     }
 

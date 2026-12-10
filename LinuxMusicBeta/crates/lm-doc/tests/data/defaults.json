@@ -213,13 +213,15 @@
             "drive": 0.25,
             "model": "5534",
             "on": true,
+            "pad": false,
+            "phantom": false,
             "realistic": false
           }
         },
         "volume": 1.0
       }
     },
-    "version": 4
+    "version": 5
   },
   "mixer.channel": {
     "defaults": {
@@ -284,6 +286,8 @@
           "drive": 0.25,
           "model": "5534",
           "on": true,
+          "pad": false,
+          "phantom": false,
           "realistic": false
         }
       },
@@ -291,7 +295,7 @@
       "solo": false,
       "volume": 1.0
     },
-    "version": 5
+    "version": 6
   },
   "mixer.device_output": {
     "defaults": {
@@ -339,12 +343,14 @@
           "drive": 0.25,
           "model": "5534",
           "on": true,
+          "pad": false,
+          "phantom": false,
           "realistic": false
         }
       },
       "volume": 1.0
     },
-    "version": 4
+    "version": 5
   },
   "modulator": {
     "defaults": {
@@ -468,6 +474,8 @@
               "drive": 0.25,
               "model": "5534",
               "on": true,
+              "pad": false,
+              "phantom": false,
               "realistic": false
             }
           },
@@ -512,7 +520,7 @@
         }
       }
     },
-    "version": 7
+    "version": 8
   },
   "project.settings": {
     "defaults": {
@@ -577,10 +585,12 @@
         "drive": 0.25,
         "model": "5534",
         "on": true,
+        "pad": false,
+        "phantom": false,
         "realistic": false
       }
     },
-    "version": 3
+    "version": 4
   },
   "rack.bus_compressor": {
     "defaults": {
@@ -668,10 +678,12 @@
         "drive": 0.25,
         "model": "5534",
         "on": true,
+        "pad": false,
+        "phantom": false,
         "realistic": false
       }
     },
-    "version": 3
+    "version": 4
   },
   "rack.stereo": {
     "defaults": {
@@ -699,9 +711,11 @@
       "drive": 0.25,
       "model": "5534",
       "on": true,
+      "pad": false,
+      "phantom": false,
       "realistic": false
     },
-    "version": 4
+    "version": 5
   },
   "region": {
     "defaults": {

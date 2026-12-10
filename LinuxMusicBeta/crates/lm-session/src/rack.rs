@@ -88,6 +88,7 @@ struct Choices {
     tube_on: bool,
     model: GainModel,
     realistic: bool,
+    pad: bool,
     hpf_in: bool,
     pre_eq: bool,
     split: bool,
@@ -151,6 +152,7 @@ impl Choices {
             tube_on: flag(rack, "tube", "on", true),
             model,
             realistic: flag(rack, "tube", "realistic", false),
+            pad: flag(rack, "tube", "pad", false),
             pre_eq: flag(rack, "dynamics", "preEq", false),
             split: flag(rack, "filters", "split", false),
             eq_series: Series::from_key(text(rack, "eq", "series").unwrap_or("g")).unwrap_or_default(),
@@ -347,6 +349,7 @@ impl RackProcessor {
             s.gain = self.value("tube", "drive");
             s.drive = c.model;
             s.realistic = c.realistic;
+            s.pad = c.pad;
         } else {
             s.gain = UNITY_POSITION;
             s.drive = GainModel::Flat;

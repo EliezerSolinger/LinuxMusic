@@ -12,6 +12,9 @@ const BUTTERWORTH_Q: f64 = core::f64::consts::FRAC_1_SQRT_2;
 /// s, how long the filters may ring after the input
 const FILTER_TAIL: f32 = 0.05;
 
+/// The input's PAD, linear: -20 dB
+pub const PAD_GAIN: f32 = 0.1;
+
 /// The GAIN pot, as on a desk's microphone preamp: muted at the far left, 0 dB at a quarter of its travel, +60 dB at
 /// the far right
 pub const MAX_GAIN: f32 = 60.0;
@@ -104,6 +107,8 @@ pub struct StripSettings {
     /// The GAIN pot's position, 0 to 1 (see [`pot_gain`])
     pub gain: f32,
     pub drive: GainModel,
+    /// The input's PAD: 20 dB off in front of the gain stage (the 4000's mic input has one)
+    pub pad: bool,
     /// For a tube: its circuit solved at each sample
     pub realistic: bool,
     /// Hz, [`HIGH_PASS_RANGE`]; 18 dB/oct
@@ -137,6 +142,7 @@ impl Default for StripSettings {
         Self {
             gain: UNITY_POSITION,
             drive: GainModel::OpAmp4558,
+            pad: false,
             realistic: false,
             high_pass: HIGH_PASS_RANGE.0,
             high_pass_in: false,
@@ -350,7 +356,9 @@ impl ChannelStrip {
     fn gain_section(&mut self, frames: &mut [[f32; 2]], settings: &StripSettings, tolerance: &ChannelTolerance) {
         let count = frames.len();
         // The GAIN pot, ramped so that turning it does not click
-        let gain = pot_gain(settings.gain) * if tolerance.gain != 0.0 { dbfs_to_amp(tolerance.gain) } else { 1.0 };
+        let gain = pot_gain(settings.gain)
+            * if tolerance.gain != 0.0 { dbfs_to_amp(tolerance.gain) } else { 1.0 }
+            * if settings.pad { PAD_GAIN } else { 1.0 };
         if gain != 1.0 || self.gain != 1.0 {
             for (f, frame) in frames.iter_mut().enumerate() {
                 let g = self.gain + (gain - self.gain) * Self::progress(f, count);
