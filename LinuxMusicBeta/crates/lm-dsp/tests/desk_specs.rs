@@ -237,14 +237,14 @@ fn the_gate_closes_by_its_range() {
             fast: false,
             expander: false,
         });
-        let quiet = 10f32.powf((-50.0 + DBU_TO_DBFS) / 20.0);
+        let quiet = pow(10.0, f64::from(-50.0 + DBU_TO_DBFS) / 20.0) as f32;
         let mut gain = 1.0f32;
         for i in 0..(RATE as usize) * 4 {
             let x = quiet * sin(2.0 * std::f64::consts::PI * 1000.0 * i as f64 / f64::from(RATE)) as f32;
             gain = g.gain(x, x);
         }
         let closed = 20.0 * log10(f64::from(gain));
-        let loud = 10f32.powf((10.0 + DBU_TO_DBFS) / 20.0);
+        let loud = pow(10.0, f64::from(10.0 + DBU_TO_DBFS) / 20.0) as f32;
         for i in 0..(RATE as usize) {
             let x = loud * sin(2.0 * std::f64::consts::PI * 1000.0 * i as f64 / f64::from(RATE)) as f32;
             gain = g.gain(x, x);
