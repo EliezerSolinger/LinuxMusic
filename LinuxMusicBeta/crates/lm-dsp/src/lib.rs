@@ -76,6 +76,8 @@ pub mod drum_machines;
 pub mod drumsynth;
 pub mod dynamics;
 pub mod dynamics_processor;
+pub mod strip_units;
+pub mod strip_units_fit;
 pub mod envelope;
 pub mod eq;
 pub mod fft;

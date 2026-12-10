@@ -233,8 +233,23 @@ próximo.
       contra o ngspice -118 dB; contra o manual (Manley): plano em 0,1 dB, boost de graves 15 dB, corte até 22 dB,
       boost de agudos 20 dB estreito e 15 largo, corte de agudos 14 a 16 dB. 4x sobreamostrado: 26 % de um núcleo
       (econômico 7 %). Plugin `pultec-eqp1a`, painel 3U da foto CC0 (uma EQP-1) com os controles da 1A
-- [ ] Os compressores da faixa de canal da mesa: adiado em 09/12 (o agente da mesa está mexendo em dynamics/channel
-      strip agora)
+- [x] Os compressores da faixa de canal da mesa (10/12, decisão do usuário: trocar): os modelos dbx 160, 1176, LA-2A e
+      Fairchild 670 do `ChannelCompressor` são os motores reais por equações (`lm-dsp/src/strip_units.rs`), no lugar dos
+      comportamentais; os outros cinco (SSL, API 2500, Gates, Altec, RCA) ficam como estavam. Os controles da faixa
+      (COMP, RATIO, velocidade, release) são levados aos do aparelho: 160X: THRESHOLD +12 a -38 dBu, RATIO 1:1 a infinito;
+      1176: o botão do RATIO, INPUT pela atenuação que põe o limiar de 4:1 no da faixa (o motor tem o seu em -27,5 dBu, e
+      OUTPUT para ganho unitário), ATTACK pela velocidade, RELEASE pela posição; LA-2A: PEAK REDUCTION pelo COMP, LIMIT na
+      metade de cima do RATIO, GAIN 50 com o pad do jumper de 22,18 dB na frente (como o plugin); 670: INPUT GAIN pelo COMP,
+      DC THRESHOLD pelo RATIO (o limitador no alto), TIME CONSTANT pela posição do release, soma e diferença limitadas
+      (LAT-VERT: o 670 estéreo de verdade limita cada canal; este mantém a imagem). Onde o INPUT do aparelho acaba (o 1176
+      depois de COMP 0,94; o 670 depois de uns 0,45) soma-se ganho digital na frente (o 670 até 8 dB: além o circuito dele
+      também sai das curvas). O ganho de compensação vem de tabelas medidas nos motores (o ganho de uma senoide a +4 dBu
+      RMS em regime, `strip_units_fit.rs`, feita por `tests/strip_units_fit.rs`, `LM_FIT=1`), de modo que o nível nominal
+      sai onde entrou; os motores veem os níveis do aparelho (+4 dBu RMS é -18 dBFS de pico neles, de RMS na faixa: 3 dB).
+      Teste: `tests/strip_units.rs` (nível nominal em todos os ajustes, sinal alto comprimido e medidor, mais COMP comprime
+      mais, troca de modelo). O A/B com o programa antigo desses quatro foi para `INTENTIONAL` (soam diferente de
+      propósito). O 670 foi recalibrado também para o drive mais quente (INPUT em 0 dB até +22 dBu: segue o circuito até o
+      ponto onde ele próprio quebra).
 - [x] Pultec MEQ-5 (09/12): as três seções passivas do esquema da gyraf.dk (LOW PEAK, MID DIP, HIGH PEAK) e o
       amplificador da EQP-1A, a realimentação de novo para ganho unitário (8 dB). Deduzidos: o par derivação/capacitor
       de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para

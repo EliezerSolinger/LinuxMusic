@@ -2716,14 +2716,11 @@ pub const LINE_PER_AMP: f64 = -1586.054;
 pub const REST_GAIN: f64 = 4.439963;
 /// Calibrated in the loop against the circuit: the sidechain's gain, the bridge's source resistance, the drive's
 /// swing and order (the 6973s' and T104's, loaded by the bridge)
-pub const SIDECHAIN_GAIN: f64 = 0.99992;
-pub const BRIDGE_OHMS: f64 = 192.45;
-pub const DRIVE_SWING: f64 = 71.348;
-pub const BRIDGE_AMPS: f64 = 0.03708;
-pub const GRID_VOLTS: f64 = 8.7363;
-pub const DRIVE_ORDER: f64 = 4.655;
+pub const SIDECHAIN_GAIN: f64 = 1.01462;
+pub const BRIDGE_OHMS: f64 = 0.00;
+pub const DRIVE_SWING: f64 = 102.885;
+pub const BRIDGE_AMPS: f64 = 0.01656;
+pub const GRID_VOLTS: f64 = 200.0000;
+pub const DRIVE_ORDER: f64 = 2.493;
 /// DC THRESHOLD's gain on the sidechain every twentieth of its travel, calibrated settled against the circuit
-pub static DC_GAIN: [f64; 21] = [
-    1.00102, 1.00126, 0.99990, 0.99987, 1.00061, 1.00144, 1.00219, 1.00306, 1.00359, 1.00437, 1.00546, 1.00671,
-    1.00893, 1.01278, 1.01805, 1.02545, 1.03426, 1.05224, 1.08416, 1.14909, 1.25612,
-];
+pub static DC_GAIN: [f64; 21] = [0.98692, 0.98663, 0.98545, 0.98514, 0.98506, 0.98508, 0.98639, 0.98574, 0.98584, 0.98688, 0.98673, 0.98619, 0.98825, 0.98987, 0.99078, 0.99681, 1.00352, 1.01842, 1.04293, 1.09848, 1.18857];

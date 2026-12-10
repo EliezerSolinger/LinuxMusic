@@ -27,6 +27,36 @@ const NULL: f32 = 3.162_277_7e-5;
 /// Cases where the port differs from the legacy program on purpose, with the largest difference allowed and why
 const INTENTIONAL: &[(&str, f32, &str)] = &[
     (
+        "comp-dbx160",
+        0.7,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
+        "comp-1176",
+        1.2,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
+        "comp-1176-all",
+        1.4,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
+        "comp-la2a",
+        1.0,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
+        "comp-la2a-limit",
+        2.0,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
+        "comp-fairchild",
+        4.0,
+        "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
+    ),
+    (
         "strip-12ax7-light",
         0.004,
         "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",

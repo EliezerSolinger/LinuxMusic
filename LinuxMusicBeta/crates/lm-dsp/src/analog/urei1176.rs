@@ -97,6 +97,22 @@ impl Default for Urei1176Settings {
     }
 }
 
+/// The gain at both knobs full (dB; `tests/urei1176.rs`: 45.3 dB)
+pub const MAX_GAIN_DB: f64 = 45.3;
+
+/// The INPUT knob that attenuates @p db (0 to 48)
+pub fn input_for_attenuation(db: f64) -> f64 {
+    50.0 - db.clamp(0.0, INPUT_RANGE_DB) * (50.0 - INPUT_FIRST_MARK) / INPUT_RANGE_DB
+}
+
+/// The OUTPUT knob that makes the gain unity with INPUT attenuating @p attenuation_db (as far as the pot reaches: its
+/// full travel gives [`MAX_GAIN_DB`] less the attenuation)
+pub fn output_for_unity(attenuation_db: f64) -> f64 {
+    let share = crate::math::exp((attenuation_db - MAX_GAIN_DB) / 20.0 * core::f64::consts::LN_10).clamp(0.0, 1.0);
+    let k = 2.0 * crate::math::log(9.0);
+    50.0 * crate::math::log(1.0 + share * (crate::math::exp(k) - 1.0)) / k
+}
+
 /// A log taper pot's fraction at a rotation (0 to 1): 10 % at half way
 fn taper(rotation: f64) -> f64 {
     let k = 2.0 * crate::math::log(9.0);

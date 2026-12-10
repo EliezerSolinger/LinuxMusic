@@ -4,6 +4,7 @@
 use crate::filters::{Biquad, RampedBiquad};
 use crate::math::{amp_to_dbfs, dbfs_to_amp, f32c, log1pf, log10f, logf, one_pole, powf, tanhf};
 use crate::oversampling::{Downsampler, Upsampler};
+use crate::strip_units::{self, Real, StripUnits};
 use crate::tolerance::{OutputTransformer, TransformerCore};
 
 /// Levels in dBu, as on the desk, and in dBFS: 0 VU, the desk's nominal +4 dBu, is -18 dBFS RMS, the usual
@@ -409,6 +410,9 @@ pub struct ChannelCompressor {
     sample_rate: f32,
     /// None until the first begin()
     model: Option<CompressorModel>,
+    /// The real unit that plays the model (the 160X, 1176, LA-2A and 670), by its equations, and the units
+    real: Option<Real>,
+    units: StripUnits,
 
     // What begin() works out
     engine: Engine,
@@ -545,6 +549,8 @@ impl ChannelCompressor {
             settings: CompressorSettings::default(),
             sample_rate,
             model: None,
+            real: None,
+            units: StripUnits::new(sample_rate),
             engine: Engine::FeedForward,
             threshold: 0.0,
             slope: 0.0,
@@ -625,6 +631,19 @@ impl ChannelCompressor {
         let rate = self.sample_rate;
         let model = settings.model;
         let speed = settings.speed.index();
+
+        // The four that are the real units: the unit plays, the strip only sets its controls and the make-up
+        if let Some(real) = strip_units::real_of(model) {
+            if self.model != Some(model) {
+                self.model = Some(model);
+                self.real = Some(real);
+                self.reset();
+            }
+            self.units.set(real, &settings);
+            self.makeup = strip_units::makeup_db(real, &settings);
+            return;
+        }
+        self.real = None;
 
         if self.model != Some(model) {
             self.model = Some(model);
@@ -857,6 +876,15 @@ impl ChannelCompressor {
     /// Compresses a frame in place
     #[inline]
     pub fn process(&mut self, left: &mut f32, right: &mut f32) {
+        if let Some(real) = self.real {
+            let mut frame = [*left, *right];
+            self.units.process(real, &mut frame);
+            let gain = dbfs_to_amp(self.makeup);
+            *left = frame[0] * gain;
+            *right = frame[1] * gain;
+            self.reduction = self.units.reduction(real);
+            return;
+        }
         let gain = match self.engine {
             Engine::FeedForward => self.feed_forward(*left, *right),
             Engine::LogFeedback => self.log_feedback(*left, *right),
@@ -1077,6 +1105,7 @@ impl ChannelCompressor {
         for d in &mut self.downsamplers {
             d.reset();
         }
+        self.units.reset();
         self.thrust_filter.reset();
         self.thrust_filter2.reset();
         self.high_pass.reset();

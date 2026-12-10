@@ -60,6 +60,15 @@ impl Default for Dbx160xSettings {
     }
 }
 
+/// The gain reduction (dB) that a steady sine of @p dbu (RMS) settles at, the reference unit's curves: for the desk's
+/// make-up gain
+pub fn steady_reduction_db(s: &Dbx160xSettings, dbu: f64) -> f64 {
+    let level = (dbu - DETECTOR_ZERO_DBU) * MV_PER_DB;
+    let threshold_shift = (s.threshold_dbu - DETECTOR_ZERO_DBU) * MV_PER_DB;
+    let compression = curve(if s.over_easy { &fit::EASY } else { &fit::HARD }, level - threshold_shift);
+    s.ratio.clamp(0.0, 2.0) * (-compression) / COMPRESSION_SLOPE
+}
+
 /// The ratio a travel gives (input dB per output dB above the threshold): 1 / (1 - k)
 pub fn ratio_of(k: f64) -> f64 {
     1.0 / (1.0 - k)

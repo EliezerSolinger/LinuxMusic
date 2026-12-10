@@ -146,6 +146,9 @@ fn cases() -> Vec<(Fairchild670Settings, Vec<f64>, f64, f64)> {
         let s = Fairchild670Settings { dc_threshold: [dc; 2], time_constant: [time; 2], ..Default::default() };
         v.push((s, vec![-10.0, 0.0, 5.0, 10.0, 15.0, 20.0], 0.4, 110.0));
     }
+    // the strip's hottest drive: INPUT at 0 dB, the 12 dB over the factory's, up to +22 dBu
+    let s = Fairchild670Settings { input_db: [0.0; 2], dc_threshold: [0.34; 2], time_constant: [3; 2], ..Default::default() };
+    v.push((s, vec![-6.0, 0.0, 4.0, 10.0, 16.0, 19.0, 22.0], 0.5, 1000.0));
     // the plugins' test material (its edges: narrow peaks for the bridge), at the factory's
     v.push((Fairchild670Settings::default(), vec![7.0, 13.0, 16.0], 0.5, -110.0));
     v
