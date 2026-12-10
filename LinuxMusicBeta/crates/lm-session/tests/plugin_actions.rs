@@ -100,11 +100,7 @@ fn slicert_track(s: &mut Session) -> lm_state::NodeId {
     let mut track = None;
     s.document_mut()
         .transact(Label::new("test.track"), |e| {
-            let instrument = Value::object([
-                ("plugin", Value::text("slicert")),
-                ("version", Value::int(1)),
-                ("state", Value::empty_object()),
-            ]);
+            let instrument = Value::object([("plugin", Value::text("slicert")), ("state", Value::empty_object())]);
             track = Some(e.insert(
                 ROOT,
                 "tracks",

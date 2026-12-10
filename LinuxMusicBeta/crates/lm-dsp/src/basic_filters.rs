@@ -1,7 +1,7 @@
 //! The legacy program's general filters (legacy `BasicFilters.h`): the filter of every instrument's sound shaping and
 //! of the DualFilter, with its 22 types, and the Linkwitz-Riley crossover and the one-pole the plugins use.
 
-use crate::math::{cosf, expf, f32c::PI, sinf, tan};
+use crate::math::{expf, f32c::PI, tan, tanf};
 use crate::oscillator::lerp;
 
 /// The values below which a one-pole or a formant filter stops computing (the legacy `F_EPSILON`)
@@ -114,6 +114,27 @@ impl OnePole {
 /// A stereo biquad in single precision, the legacy `BiQuad` (the same as [`crate::rbj::StereoBiquad`])
 pub use crate::rbj::StereoBiquad;
 
+/// The ladders' stage limit, the legacy's (each stage clamped at 10)
+const LADDER_LIMIT: f32 = 10.0;
+/// The ladders' output is clipped at 18 dB over full scale, 10^(18/20) (the DualFilter's op-amp headroom): the legacy's
+/// curve y - y³/6 turns over beyond |y| = √2 and gives -156 at the stage clamp (the sweep's runaway), and its own A/B
+/// settings reach +56.8 (dualfilter-exact-moog). Below this the output is the legacy's (the q 3 peaks of 4 to 7 too)
+const LADDER_OUT_LIMIT: f32 = 7.943_282;
+
+/// The ladder's output curve, clipped at full scale plus the headroom
+#[inline]
+fn ladder_out(y: f32) -> f32 {
+    (y - y * y * y * (1.0 / 6.0)).clamp(-LADDER_OUT_LIMIT, LADDER_OUT_LIMIT)
+}
+
+/// Below this magnitude a state value is flushed to zero (no denormals in the filter's memory)
+const FLUSH: f32 = 1.0e-30;
+
+#[inline]
+fn flush(x: f32) -> f32 {
+    if x.abs() < FLUSH { 0.0 } else { x }
+}
+
 /// The filter types. Their keys are saved with projects and never change (U30).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FilterType {
@@ -212,7 +233,13 @@ const FORMANTS: [[f32; 2]; 6] =
 /// The state of one stage of a [`BasicFilter`]
 #[derive(Clone, Debug)]
 struct Stage {
-    biquad: StereoBiquad,
+    // The two-pole types' zero-delay state-variable cell (trapezoidal integrators, Zavalishin's TPT form): the
+    // integrators' gain g, the damping k (1 / Q), and a1 = 1 / (1 + g (g + k)), a2 = g a1, a3 = g a2
+    tg: f32,
+    tk: f32,
+    ta1: f32,
+    ta2: f32,
+    ta3: f32,
     // The Moog's and the tripole's coefficients
     r: f32,
     p: f32,
@@ -227,10 +254,6 @@ struct Stage {
     vfb: [f32; 4],
     vfc: [f32; 4],
     vfq: f32,
-    // The state variable filters'
-    svf1: f32,
-    svf2: f32,
-    svq: f32,
     // History
     y1: [f32; 2],
     y2: [f32; 2],
@@ -252,17 +275,20 @@ struct Stage {
     vfbp: [[f32; 2]; 6],
     vfhp: [[f32; 2]; 6],
     vflast: [[f32; 2]; 6],
-    delay1: [f32; 2],
-    delay2: [f32; 2],
-    delay3: [f32; 2],
-    delay4: [f32; 2],
+    /// The cell's two integrator states, per channel
+    ic1: [f32; 2],
+    ic2: [f32; 2],
     kind: FilterType,
 }
 
 impl Stage {
     fn new() -> Self {
         Self {
-            biquad: StereoBiquad::default(),
+            tg: 0.0,
+            tk: 0.0,
+            ta1: 0.0,
+            ta2: 0.0,
+            ta3: 0.0,
             r: 0.0,
             p: 0.0,
             k: 0.0,
@@ -274,9 +300,6 @@ impl Stage {
             vfb: [0.0; 4],
             vfc: [0.0; 4],
             vfq: 0.0,
-            svf1: 0.0,
-            svf2: 0.0,
-            svq: 0.0,
             y1: [0.0; 2],
             y2: [0.0; 2],
             y3: [0.0; 2],
@@ -297,22 +320,66 @@ impl Stage {
             vfbp: [[0.0; 2]; 6],
             vfhp: [[0.0; 2]; 6],
             vflast: [[0.0; 2]; 6],
-            delay1: [0.0; 2],
-            delay2: [0.0; 2],
-            delay3: [0.0; 2],
-            delay4: [0.0; 2],
+            ic1: [0.0; 2],
+            ic2: [0.0; 2],
             kind: FilterType::LowPass,
         }
     }
 
+    /// Forgets the history, keeping the coefficients and the type
     fn clear_history(&mut self) {
-        self.biquad.clear();
-        let kind = self.kind;
-        let biquad = self.biquad;
-        let (r, p, k, rca, rcb, rcc, rcq) = (self.r, self.p, self.k, self.rca, self.rcb, self.rcc, self.rcq);
-        let (vfa, vfb, vfc, vfq, svf1, svf2, svq) =
-            (self.vfa, self.vfb, self.vfc, self.vfq, self.svf1, self.svf2, self.svq);
-        *self = Self { kind, biquad, r, p, k, rca, rcb, rcc, rcq, vfa, vfb, vfc, vfq, svf1, svf2, svq, ..Self::new() };
+        let keep = self.clone();
+        *self = Self {
+            kind: keep.kind,
+            tg: keep.tg,
+            tk: keep.tk,
+            ta1: keep.ta1,
+            ta2: keep.ta2,
+            ta3: keep.ta3,
+            r: keep.r,
+            p: keep.p,
+            k: keep.k,
+            rca: keep.rca,
+            rcb: keep.rcb,
+            rcc: keep.rcc,
+            rcq: keep.rcq,
+            vfa: keep.vfa,
+            vfb: keep.vfb,
+            vfc: keep.vfc,
+            vfq: keep.vfq,
+            ..Self::new()
+        };
+    }
+
+    /// The cell's output for @p input on channel @p ch, as the type says: low-pass, high-pass, band-pass (peak gain
+    /// Q, or 1 for the constant zero-peak-gain one), notch, or all-pass (the notch and the all-pass are sums of the
+    /// cell's own outputs)
+    #[inline]
+    fn tpt(&mut self, input: f32, ch: usize) -> f32 {
+        let v3 = input - self.ic2[ch];
+        let v1 = self.ta1 * self.ic1[ch] + self.ta2 * v3;
+        let v2 = self.ic2[ch] + self.ta2 * self.ic1[ch] + self.ta3 * v3;
+        self.ic1[ch] = flush(2.0 * v1 - self.ic1[ch]);
+        self.ic2[ch] = flush(2.0 * v2 - self.ic2[ch]);
+        match self.kind {
+            FilterType::LowPass | FilterType::LowpassSv => v2,
+            FilterType::HiPass | FilterType::HighpassSv => input - self.tk * v1 - v2,
+            FilterType::BandPassCsg | FilterType::BandpassSv => v1,
+            FilterType::BandPassCzpg => v1 * self.tk,
+            FilterType::Notch | FilterType::NotchSv => input - self.tk * v1,
+            // AllPass
+            _ => input - 2.0 * self.tk * v1,
+        }
+    }
+
+    /// The cell's coefficients for the tangent of the prewarped cutoff angle @p g and the damping @p k
+    fn set_tpt(&mut self, g: f32, k: f32) {
+        let a1 = 1.0 / (1.0 + g * (g + k));
+        self.tg = g;
+        self.tk = k;
+        self.ta1 = a1;
+        self.ta2 = g * a1;
+        self.ta3 = g * self.ta2;
     }
 
     /// One sample through this stage; `Some` when the type's output is final (the legacy returned before the second
@@ -324,15 +391,15 @@ impl Stage {
             FilterType::Moog => {
                 let x = input - self.r * self.y4[ch];
                 // Four cascaded one-pole filters (bilinear transform)
-                self.y1[ch] = clamp((x + self.oldx[ch]) * self.p - self.k * self.y1[ch], 10.0);
-                self.y2[ch] = clamp((self.y1[ch] + self.oldy1[ch]) * self.p - self.k * self.y2[ch], 10.0);
-                self.y3[ch] = clamp((self.y2[ch] + self.oldy2[ch]) * self.p - self.k * self.y3[ch], 10.0);
-                self.y4[ch] = clamp((self.y3[ch] + self.oldy3[ch]) * self.p - self.k * self.y4[ch], 10.0);
+                self.y1[ch] = clamp((x + self.oldx[ch]) * self.p - self.k * self.y1[ch], LADDER_LIMIT);
+                self.y2[ch] = clamp((self.y1[ch] + self.oldy1[ch]) * self.p - self.k * self.y2[ch], LADDER_LIMIT);
+                self.y3[ch] = clamp((self.y2[ch] + self.oldy2[ch]) * self.p - self.k * self.y3[ch], LADDER_LIMIT);
+                self.y4[ch] = clamp((self.y3[ch] + self.oldy3[ch]) * self.p - self.k * self.y4[ch], LADDER_LIMIT);
                 self.oldx[ch] = x;
                 self.oldy1[ch] = self.y1[ch];
                 self.oldy2[ch] = self.y2[ch];
                 self.oldy3[ch] = self.y3[ch];
-                *out = self.y4[ch] - self.y4[ch] * self.y4[ch] * self.y4[ch] * (1.0 / 6.0);
+                *out = ladder_out(self.y4[ch]);
                 None
             }
             FilterType::Tripole => {
@@ -342,51 +409,35 @@ impl Stage {
                 for _ in 0..4 {
                     ip += 0.25;
                     let x = lerp(self.last[ch], input, ip) - self.r * self.y3[ch];
-                    self.y1[ch] = clamp((x + self.oldx[ch]) * self.p - self.k * self.y1[ch], 10.0);
-                    self.y2[ch] = clamp((self.y1[ch] + self.oldy1[ch]) * self.p - self.k * self.y2[ch], 10.0);
-                    self.y3[ch] = clamp((self.y2[ch] + self.oldy2[ch]) * self.p - self.k * self.y3[ch], 10.0);
+                    self.y1[ch] = clamp((x + self.oldx[ch]) * self.p - self.k * self.y1[ch], LADDER_LIMIT);
+                    self.y2[ch] = clamp((self.y1[ch] + self.oldy1[ch]) * self.p - self.k * self.y2[ch], LADDER_LIMIT);
+                    self.y3[ch] = clamp((self.y2[ch] + self.oldy2[ch]) * self.p - self.k * self.y3[ch], LADDER_LIMIT);
                     self.oldx[ch] = x;
                     self.oldy1[ch] = self.y1[ch];
                     self.oldy2[ch] = self.y2[ch];
-                    result += self.y3[ch] - self.y3[ch] * self.y3[ch] * self.y3[ch] * (1.0 / 6.0);
+                    result += ladder_out(self.y3[ch]);
                 }
                 result *= 0.25;
                 self.last[ch] = input;
                 Some(result)
             }
-            // Hal Chamberlin's state variable filters, 2 times oversampled (after Nekobee)
-            FilterType::LowpassSv | FilterType::BandpassSv => {
-                for _ in 0..2 {
-                    self.delay2[ch] += self.svf1 * self.delay1[ch];
-                    let highpass = input - self.delay2[ch] - self.svq * self.delay1[ch];
-                    self.delay1[ch] += self.svf1 * highpass;
-                    self.delay4[ch] += self.svf2 * self.delay3[ch];
-                    let highpass = self.delay2[ch] - self.delay4[ch] - self.svq * self.delay3[ch];
-                    self.delay3[ch] += self.svf2 * highpass;
-                }
-                Some(if self.kind == FilterType::LowpassSv { self.delay4[ch] } else { self.delay3[ch] })
+            // The two-pole types: the zero-delay state-variable cell, which stays stable as its cutoff moves
+            FilterType::LowPass
+            | FilterType::HiPass
+            | FilterType::BandPassCsg
+            | FilterType::BandPassCzpg
+            | FilterType::Notch
+            | FilterType::AllPass
+            | FilterType::LowpassSv
+            | FilterType::BandpassSv
+            | FilterType::HighpassSv
+            | FilterType::NotchSv => {
+                // Not final: a double type's second stage runs on this output (the legacy biquad returned the same way)
+                *out = self.tpt(input, ch);
+                None
             }
-            FilterType::HighpassSv => {
-                let mut hp = 0.0;
-                for _ in 0..2 {
-                    self.delay2[ch] += self.svf1 * self.delay1[ch];
-                    hp = input - self.delay2[ch] - self.svq * self.delay1[ch];
-                    self.delay1[ch] += self.svf1 * hp;
-                }
-                Some(hp)
-            }
-            FilterType::NotchSv => {
-                let mut hp1 = 0.0;
-                for _ in 0..2 {
-                    self.delay2[ch] += self.svf1 * self.delay1[ch];
-                    hp1 = input - self.delay2[ch] - self.svq * self.delay1[ch];
-                    self.delay1[ch] += self.svf1 * hp1;
-                    self.delay4[ch] += self.svf2 * self.delay3[ch];
-                    let hp2 = self.delay2[ch] - self.delay4[ch] - self.svq * self.delay3[ch];
-                    self.delay3[ch] += self.svf2 * hp2;
-                }
-                Some(self.delay4[ch] + hp1)
-            }
+            // A stage is never a double type (set_filter_type makes it the single one): a pass-through if it were
+            FilterType::DoubleLowPass | FilterType::DoubleMoog => Some(input),
             // A 4 times oversampled simulation of an active RC network (S. Fendt, 1998-2009, GPL v2 or later): it can
             // be driven to self-oscillation; the limits stay
             FilterType::LowpassRc12 => {
@@ -488,10 +539,6 @@ impl Stage {
                     }
                 }
                 Some(if self.kind == FilterType::FastFormant { result * 2.0 } else { result * 0.5 })
-            }
-            _ => {
-                *out = self.biquad.process(input, ch);
-                None
             }
         }
     }
@@ -603,52 +650,43 @@ impl BasicFilter {
                     self.second.k = s.k;
                 }
             }
+            // The stages are always the single types (set_filter_type): nothing to set for the doubles themselves
+            FilterType::DoubleLowPass | FilterType::DoubleMoog => {}
             FilterType::Tripole => {
                 let f = freq.clamp(20.0, 20000.0) * self.sample_ratio * 0.25;
                 s.p = (3.6 - 3.2 * f) * f;
                 s.k = 2.0 * s.p - 1.0;
                 s.r = q * 0.1 * expf((1.0 - s.p) * 1.386_249);
             }
-            FilterType::LowpassSv | FilterType::BandpassSv | FilterType::HighpassSv | FilterType::NotchSv => {
-                let f = sinf(MIN_FREQ.max(freq) * self.sample_ratio * PI);
-                s.svf1 = f.min(0.825);
-                s.svf2 = (f * 2.0).min(0.825);
-                s.svq = 0.0001f32.max(2.0 - q * 0.1995);
-            }
-            kind => {
-                freq = freq.clamp(MIN_FREQ, 20000.0);
-                let omega = 2.0 * PI * freq * self.sample_ratio;
-                let tsin = sinf(omega) * 0.5;
-                let tcos = cosf(omega);
-                let alpha = tsin / q;
-                let a0 = 1.0 / (1.0 + alpha);
-                let a1 = -2.0 * tcos * a0;
-                let a2 = (1.0 - alpha) * a0;
-                match kind {
-                    FilterType::LowPass => {
-                        let b1 = (1.0 - tcos) * a0;
-                        let b0 = b1 * 0.5;
-                        s.biquad.set_coefficients(a1, a2, b0, b1, b0);
-                    }
-                    FilterType::HiPass => {
-                        let b1 = (-1.0 - tcos) * a0;
-                        let b0 = b1 * -0.5;
-                        s.biquad.set_coefficients(a1, a2, b0, b1, b0);
-                    }
-                    FilterType::BandPassCsg => {
-                        let b0 = tsin * a0;
-                        s.biquad.set_coefficients(a1, a2, b0, 0.0, -b0);
-                    }
-                    FilterType::BandPassCzpg => {
-                        let b0 = alpha * a0;
-                        s.biquad.set_coefficients(a1, a2, b0, 0.0, -b0);
-                    }
-                    FilterType::Notch => s.biquad.set_coefficients(a1, a2, a0, a1, a0),
-                    FilterType::AllPass => s.biquad.set_coefficients(a1, a2, a2, a1, 1.0),
-                    _ => {}
-                }
+            // The two-pole types: the cutoff's tangent (prewarped, so the cell's cutoff is the one asked for) and the
+            // damping, 1 / Q for the RBJ-style types; the state-variable types keep their own knob law
+            FilterType::LowPass
+            | FilterType::HiPass
+            | FilterType::BandPassCsg
+            | FilterType::BandPassCzpg
+            | FilterType::Notch
+            | FilterType::AllPass
+            | FilterType::LowpassSv
+            | FilterType::BandpassSv
+            | FilterType::HighpassSv
+            | FilterType::NotchSv => {
+                let top = 20000.0f32.min(0.49 * self.sample_rate);
+                let fc = freq.clamp(MIN_FREQ, top);
+                let g = tanf(PI * fc / self.sample_rate);
+                let sv = matches!(
+                    s.kind,
+                    FilterType::LowpassSv | FilterType::BandpassSv | FilterType::HighpassSv | FilterType::NotchSv
+                );
+                let k = if sv { (2.0 - q * 0.1995).max(0.0001) } else { 1.0 / q };
+                s.set_tpt(g, k);
                 if self.double {
-                    self.second.biquad.copy_coefficients(&s.biquad);
+                    let (tg, tk, ta1, ta2, ta3) = (s.tg, s.tk, s.ta1, s.ta2, s.ta3);
+                    let second = &mut self.second;
+                    second.tg = tg;
+                    second.tk = tk;
+                    second.ta1 = ta1;
+                    second.ta2 = ta2;
+                    second.ta3 = ta3;
                 }
             }
         }
@@ -675,6 +713,141 @@ mod tests {
             assert!(peak > 0.0, "{kind:?}");
         }
     }
+
+    /// The RBJ cookbook biquad the two-pole types were before (direct form I, as the legacy one), for comparison
+    struct Rbj {
+        b: [f32; 3],
+        a: [f32; 2],
+        x: [f32; 2],
+        y: [f32; 2],
+    }
+
+    impl Rbj {
+        fn new(kind: FilterType, fc: f32, q: f32, sr: f32) -> Self {
+            let omega = 2.0 * core::f64::consts::PI * f64::from(fc) / f64::from(sr);
+            let (tsin, tcos) = (omega.sin() * 0.5, omega.cos());
+            let alpha = tsin / f64::from(q);
+            let a0 = 1.0 / (1.0 + alpha);
+            let a = [-2.0 * tcos * a0, (1.0 - alpha) * a0];
+            let b = match kind {
+                FilterType::LowPass => {
+                    let b1 = (1.0 - tcos) * a0;
+                    [b1 * 0.5, b1, b1 * 0.5]
+                }
+                FilterType::HiPass => {
+                    let b1 = (-1.0 - tcos) * a0;
+                    [b1 * -0.5, b1, b1 * -0.5]
+                }
+                FilterType::BandPassCsg => [tsin * a0, 0.0, -tsin * a0],
+                FilterType::Notch => [a0, a[0], a0],
+                _ => panic!("not compared"),
+            };
+            Self { b: b.map(|v| v as f32), a: a.map(|v| v as f32), x: [0.0; 2], y: [0.0; 2] }
+        }
+
+        fn run(&mut self, x: f32) -> f32 {
+            let [b0, b1, b2] = self.b;
+            let [a1, a2] = self.a;
+            let y = b0 * x + b1 * self.x[0] + b2 * self.x[1] - a1 * self.y[0] - a2 * self.y[1];
+            self.x = [x, self.x[0]];
+            self.y = [y, self.y[0]];
+            y
+        }
+    }
+
+    /// The steady-state gain (dB) of @p run at @p freq for a sine, after its transient
+    fn gain_db(mut run: impl FnMut(f32) -> f32, freq: f32, sr: f32) -> f32 {
+        let n = (sr * 0.6) as usize;
+        let mut peak = 0.0f32;
+        for i in 0..n {
+            let x = (2.0 * core::f32::consts::PI * freq * i as f32 / sr).sin();
+            let y = run(x);
+            if i >= n - (sr * 0.1) as usize {
+                peak = peak.max(y.abs());
+            }
+        }
+        20.0 * peak.max(1e-12).log10()
+    }
+
+    #[test]
+    fn two_pole_types_match_the_rbj_response_at_constant_settings() {
+        let sr = 48000.0f32;
+        let mut worst = [0.0f32; 4];
+        let freqs = [20.0f32, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 4000.0, 8000.0, 12000.0, 16000.0, 20000.0];
+        let kinds = [FilterType::LowPass, FilterType::HiPass, FilterType::BandPassCsg, FilterType::Notch];
+        for (ki, kind) in kinds.into_iter().enumerate() {
+            for fc in [300.0f32, 3000.0] {
+                for q in [0.5f32, core::f32::consts::FRAC_1_SQRT_2, 2.0, 5.0] {
+                    for &f in &freqs {
+                        let mut tpt = BasicFilter::new(sr);
+                        tpt.set_filter_type(kind);
+                        tpt.calc_filter_coeffs(fc, q);
+                        let mut rbj = Rbj::new(kind, fc, q, sr);
+                        let a = gain_db(|x| tpt.update(x, 0), f, sr);
+                        let b = gain_db(|x| rbj.run(x), f, sr);
+                        let d = (a - b).abs();
+                        // The comparison where the signal is audible and the RBJ has not run into Nyquist
+                        if f <= 0.4 * sr && b > -60.0 {
+                            worst[ki] = worst[ki].max(d);
+                        }
+                    }
+                }
+            }
+        }
+        // The anchor: at the cutoff of a Q of 0.7071 the low-pass is 3 dB down, as the RBJ one is
+        let mut lp = BasicFilter::new(sr);
+        lp.set_filter_type(FilterType::LowPass);
+        lp.calc_filter_coeffs(1000.0, core::f32::consts::FRAC_1_SQRT_2);
+        let at_cutoff = gain_db(|x| lp.update(x, 0), 1000.0, sr);
+        assert!((at_cutoff + 3.0103).abs() < 0.05, "{at_cutoff}");
+        // A double low-pass is two of them in series: 6 dB down at the same cutoff
+        let mut dbl = BasicFilter::new(sr);
+        dbl.set_filter_type(FilterType::DoubleLowPass);
+        dbl.calc_filter_coeffs(1000.0, core::f32::consts::FRAC_1_SQRT_2);
+        let at_cutoff = gain_db(|x| dbl.update(x, 0), 1000.0, sr);
+        assert!((at_cutoff + 6.02).abs() < 0.1, "{at_cutoff}");
+        eprintln!("TPT vs RBJ worst gain difference (dB) per type: {worst:?}");
+        assert!(worst.iter().all(|&d| d <= 0.5), "{worst:?}");
+    }
+
+    #[test]
+    fn two_pole_types_stay_bounded_when_the_cutoff_swings_every_16_samples() {
+        // Ten seconds of noise, the cutoff alternating between 20 Hz and 20 kHz every 16 samples, at the top of the
+        // resonance range: no type may blow up (the sound shaping's filter moves its cutoff every 16 frames)
+        let sr = 48000.0f32;
+        for kind in FilterType::ALL {
+            let mut f = BasicFilter::new(sr);
+            f.set_filter_type(kind);
+            let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+            let mut peak = 0.0f32;
+            for block in 0..(10.0 * sr as f64 / 16.0) as usize {
+                let cutoff = if block % 2 == 0 { 20.0 } else { 20000.0 };
+                f.calc_filter_coeffs(cutoff, 10.0);
+                for _ in 0..16 {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    let x = (seed >> 40) as f32 / (1u64 << 24) as f32 - 0.5;
+                    for ch in 0..2 {
+                        let y = f.update(x, ch);
+                        assert!(y.is_finite(), "{kind:?}");
+                        peak = peak.max(y.abs());
+                    }
+                }
+            }
+            // The state-variable types keep their own knob law, which reaches a Q of 200 at the top: a linear filter
+            // of that Q peaks at its gain (200) times the half-scale input, so their bound is that (a blow-up is
+            // not linear and grows without end: this one is bounded by 100 whatever the time)
+            let limit = match kind {
+                FilterType::LowpassSv | FilterType::BandpassSv | FilterType::HighpassSv | FilterType::NotchSv => 100.0,
+                // Two linear Q-10 stages in series: their peak gain is Q² = 100 at half-scale input
+                FilterType::DoubleLowPass => 50.0,
+                _ => 10.0,
+            };
+            assert!(peak < limit, "{kind:?} peaked at {peak}");
+        }
+    }
+
 
     #[test]
     fn keys_round_trip() {

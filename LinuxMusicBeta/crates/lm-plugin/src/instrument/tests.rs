@@ -373,3 +373,40 @@ fn a_synth_with_envelopes_of_its_own_is_not_shaped_unless_the_project_set_it() {
     let filtered = shaped(OwnProbe, &[("filterOn", 1.0), ("cutoff", 100.0)], 4800);
     assert!(filtered[100] < own[100], "the filter in use is kept too");
 }
+
+// ---- a parameter turned during a note glides ----
+
+fn pitch_turn(block: usize, at: u64) -> Vec<f32> {
+    let mut b = bench(&[], &[]);
+    let ev = [note_on(0, 1, 69, 1.0), Timed::new(at, EventKind::Param { index: p::PITCH as u32, value: 100.0 })];
+    b.render(3000, block, &ev, true).swap_remove(0)
+}
+
+#[test]
+fn a_continuous_parameter_glides_to_its_new_value_in_twenty_milliseconds() {
+    // (the probe plays its frequency as a level: a semitone up, 0 to 100 cents, would be a step of 0.0026 at once)
+    let x = pitch_turn(256, 1000);
+    assert!(close(x[999], hz(69.0)), "before the turn");
+    let worst = x[990..2500].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    assert!(worst < 0.0003, "no step: {worst}");
+    assert!(x[1000..1900].windows(2).all(|w| w[1] >= w[0]), "it rises all the way");
+    // 20 ms = 960 frames, from the first 16-frame boundary after the event
+    assert!(x[1500] > hz(69.0) && x[1500] < hz(70.0), "under way");
+    assert!(close(x[2200], hz(70.0)), "arrived: {} {}", x[2200], hz(70.0));
+}
+
+#[test]
+fn the_glide_is_the_same_for_any_block_size() {
+    let reference = pitch_turn(32, 1001);
+    for block in [64, 256, 1024] {
+        assert_eq!(reference, pitch_turn(block, 1001), "blocks of {block}");
+    }
+}
+
+#[test]
+fn a_parameter_set_before_any_audio_applies_at_once() {
+    let mut b = bench(&[], &[]);
+    let ev = [Timed::new(0, EventKind::Param { index: p::PITCH as u32, value: 100.0 }), note_on(0, 1, 69, 1.0)];
+    let x = left(&ev, 1000, &mut b);
+    assert!(close(x[500], hz(70.0)), "{}", x[500]);
+}

@@ -78,6 +78,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "compressor",
                     "curvedynamics",
                     "dynamicsprocessor",
+                    "dynstrip",
                     "gx-compressor",
                     "gx-susta",
                     "scdynamics",
@@ -86,7 +87,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "limiters-and-clippers",
                 name: "Limiters and clippers",
-                ids: &["calf-limiter", "calf-psyclipper", "calf-sidechainlimiter", "peaklimiter"],
+                ids: &["calf-limiter", "calf-psyclipper", "calf-sidechainlimiter", "maximizer", "peaklimiter"],
             },
             Sub {
                 key: "gates-and-expanders",
@@ -96,7 +97,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "de-essers-and-transients",
                 name: "De-essers and transients",
-                ids: &["calf-deesser", "calf-transientdesigner", "deesser"],
+                ids: &["calf-deesser", "calf-transientdesigner", "deesser", "detaildyn"],
             },
             Sub {
                 key: "multiband",
@@ -129,6 +130,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "gx-eq",
                     "gx-eqs",
                     "gx-tonemodul",
+                    "parameqfamily",
                 ],
             },
             Sub {
@@ -141,6 +143,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "calf-xover4band",
                     "crossovereq",
                     "graphiceq",
+                    "graphiceqfamily",
                     "gx-graphiceq",
                     "isolator",
                 ],
@@ -153,10 +156,13 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "calf-filter",
                     "dispersion",
                     "dualfilter",
+                    "filterbank",
+                    "gong",
                     "gx-biquad",
                     "gx-feedback",
                     "gx-low-highpass",
                     "gx-moog",
+                    "resonator",
                 ],
             },
             Sub {
@@ -206,9 +212,17 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "amps-and-preamps",
                 name: "Amps and preamps",
-                ids: &["ampandir", "amplifikation", "gx-amp-tonestack", "gx-ampmodul", "gx-ampstack", "gx-poweramp"],
+                ids: &[
+                    "ampandir",
+                    "amplifikation",
+                    "capsamp",
+                    "gx-amp-tonestack",
+                    "gx-ampmodul",
+                    "gx-ampstack",
+                    "gx-poweramp",
+                ],
             },
-            Sub { key: "cabinets-and-impulse-responses", name: "Cabinets and IR", ids: &["gx-cab", "gx-ir", "gx-pre"] },
+            Sub { key: "cabinets-and-impulse-responses", name: "Cabinets and IR", ids: &["capscab", "gx-cab", "gx-ir", "gx-pre"] },
             Sub {
                 key: "pedals",
                 name: "Pedals",
@@ -241,6 +255,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "gx-thick-distortion",
                     "gx-ts9sim",
                     "gx-wah",
+                    "ts808",
                 ],
             },
             Sub {
@@ -268,32 +283,43 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "chorus-and-ensemble",
                 name: "Chorus and ensemble",
-                ids: &["calf-multichorus", "chorus", "doubler", "gx-chorus", "gx-chorus-mono", "gx-mbchor"],
+                ids: &["calf-multichorus", "chorus", "chorusfamily", "doubler", "gx-chorus", "gx-chorus-mono", "gx-mbchor"],
             },
             Sub {
                 key: "flanger",
                 name: "Flanger",
-                ids: &["calf-flanger", "flanger", "gx-flanger", "gx-flanger-mono", "gx-flanger-mono-gx"],
+                ids: &["calf-flanger", "flanger", "flangerfamily", "gx-flanger", "gx-flanger-mono", "gx-flanger-mono-gx"],
             },
             Sub {
                 key: "phaser-and-vibe",
                 name: "Phaser and vibe",
-                ids: &["calf-phaser", "gx-phaser", "gx-phaser-mono", "gx-univibe", "gx-univibe-mono", "phaser"],
+                ids: &["calf-phaser", "gx-phaser", "gx-phaser-mono", "gx-univibe", "gx-univibe-mono", "phaselab", "phaser"],
             },
             Sub {
                 key: "tremolo-vibrato-and-rotary",
                 name: "Tremolo, vibrato and rotary",
-                ids: &["calf-pulsator", "calf-rotaryspeaker", "gx-tremolo", "tremolo", "vibratodoppler"],
+                ids: &[
+                    "calf-pulsator",
+                    "calf-rotaryspeaker",
+                    "gx-tremolo",
+                    "rotarycab",
+                    "tremolo",
+                    "tremolopan",
+                    "vibratodoppler",
+                ],
             },
             Sub {
                 key: "ring-shift-and-vocoder",
                 name: "Ring, shift and vocoder",
                 ids: &[
+                    "bodeshifter",
                     "calf-ringmodulator",
                     "calf-vocoder",
                     "frequencyshifter",
                     "gx-ring-modulator",
                     "gx-ringmodulatorst",
+                    "modulatorfamily",
+                    "vocoder16",
                 ],
             },
         ],
@@ -341,7 +367,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "plate-and-spring",
                 name: "Plate and spring",
-                ids: &["gx-dattorros-progenitor", "platereverb", "springreverb"],
+                ids: &["gx-dattorros-progenitor", "platefamily", "platereverb", "springreverb"],
             },
         ],
     },
@@ -352,7 +378,14 @@ pub(crate) const EFFECTS: &[Cat] = &[
             Sub {
                 key: "width-and-enhancers",
                 name: "Width and enhancers",
-                ids: &["binauralpan", "calf-haasenhancer", "calf-multispread", "gx-panoram-enhancer", "stereoenhancer"],
+                ids: &[
+                    "binauralpan",
+                    "calf-haasenhancer",
+                    "calf-multispread",
+                    "gx-panoram-enhancer",
+                    "stereoenhancer",
+                    "stereoimage",
+                ],
             },
             Sub {
                 key: "mid-side-and-routing",
@@ -367,7 +400,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
         subs: &[Sub {
             key: "pitch-shifting-and-octave",
             name: "Pitch shifting and octave",
-            ids: &["granularpitchshifter", "gx-smbpitchshift", "suboctave"],
+            ids: &["granularpitchshifter", "gx-smbpitchshift", "pitchfamily", "suboctave"],
         }],
     },
     Cat {
@@ -393,12 +426,18 @@ pub(crate) const INSTRUMENTS: &[Cat] = &[
         key: "synth",
         name: "Synths",
         subs: &[
-            Sub { key: "subtractive", name: "Subtractive", ids: &["lb302", "monstro", "tripleoscillator"] },
+            Sub {
+                key: "subtractive",
+                name: "Subtractive",
+                ids: &["cmtanalogue", "lb302", "monstro", "tripleoscillator"],
+            },
             Sub {
                 key: "wavetable-additive-and-formula",
                 name: "Wavetable, additive and formula",
-                ids: &["bitinvader", "organic", "watsyn", "xpressive"],
+                ids: &["bitinvader", "cmtphasemod", "organic", "watsyn", "xpressive"],
             },
+            Sub { key: "organs-and-keys", name: "Organs and keys", ids: &["cmtorgan"] },
+            Sub { key: "chaos", name: "Chaos", ids: &["chaososc"] },
         ],
     },
     Cat {
@@ -406,7 +445,7 @@ pub(crate) const INSTRUMENTS: &[Cat] = &[
         name: "Samplers and drums",
         subs: &[
             Sub { key: "samplers", name: "Samplers and players", ids: &["sampler", "slicert"] },
-            Sub { key: "drum-synths", name: "Drum synths", ids: &["kicker"] },
+            Sub { key: "drum-synths", name: "Drum synths", ids: &["kicker", "syndrum"] },
             Sub { key: "drum-kits", name: "Drum kits", ids: &[] },
         ],
     },
@@ -444,7 +483,7 @@ pub(crate) const NOTE_EFFECTS: &[Cat] = &[
 ];
 
 /// Test fixtures: never shown
-pub(crate) const HIDDEN: &[&str] = &["testsine"];
+pub(crate) const HIDDEN: &[&str] = &["testsine", "modeling-test"];
 
 /// The place of a plugin that is not in the tables
 pub const OTHER: Place = Place {
@@ -525,14 +564,42 @@ pub fn origin_of(id: &str) -> Option<&'static str> {
         "vibratodoppler",
         "binauralpan",
         "suboctave",
+        "parameqfamily",
+        "graphiceqfamily",
+        "filterbank",
+        "maximizer",
+        "dynstrip",
+        "chorusfamily",
+        "flangerfamily",
+        "phaselab",
+        "platefamily",
+        "pitchfamily",
+        "bodeshifter",
+        "stereoimage",
+        "tremolopan",
+        "modulatorfamily",
+        "vocoder16",
+        "rotarycab",
+        "resonator",
+        "detaildyn",
+        "capsamp",
+        "capscab",
+        "gong",
+        "cmtorgan",
+        "cmtanalogue",
+        "cmtphasemod",
+        "syndrum",
+        "chaososc",
     ];
+    /// The classic units that sit in a family of their own (the pedals), not in the Analog classics folder
+    const CLASSIC_PEDALS: &[&str] = &["ts808"];
     if id.starts_with("calf-") {
         Some("calf")
     } else if id.starts_with("gx-") {
         Some("guitarix")
     } else if LADSPA.contains(&id) {
         Some("ladspa")
-    } else if place_of(id).category == "classics" {
+    } else if place_of(id).category == "classics" || CLASSIC_PEDALS.contains(&id) {
         Some("classic")
     } else {
         None

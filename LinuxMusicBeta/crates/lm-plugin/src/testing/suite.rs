@@ -615,6 +615,74 @@ pub fn block_sizes(d: &'static Descriptor) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// A parameter turned during a held note does not click
+
+/// The largest step between samples (over every channel) of `out[from..to]`
+fn glide_step(out: &[Vec<f32>], from: usize, to: usize) -> f32 {
+    let mut worst = 0.0f32;
+    for c in out {
+        for w in c[from..to].windows(2) {
+            worst = worst.max((w[1] - w[0]).abs());
+        }
+    }
+    worst
+}
+
+/// The worst ratio, over the continuous parameters, of the largest step after a parameter is turned from one end of
+/// its range to the other during a held note to the tone's own largest step just before (a note of one key, held).
+/// Returns (ratio, the key of the parameter). Only for an instrument; the parameters whose turn changes the tone
+/// itself (a pitch, a level) are in the ratio all the same: a glide of 20 ms moves them without a step
+pub fn param_glide_ratios(d: &'static Descriptor) -> Vec<(String, f32)> {
+    if d.kind != PluginKind::Instrument {
+        return Vec::new();
+    }
+    let p = Plugin::new(d);
+    let rate = 48_000;
+    let mut ratios = Vec::new();
+    let schema = p.schema.clone();
+    for (i, spec) in schema.params.iter().enumerate() {
+        if !spec.automatable || spec.scale == Scale::Stepped {
+            continue;
+        }
+        let mut bench = p.bench(&p.playing(), rate);
+        // 0.3 s of the held note, then the turn, 0.3 s more
+        let hold = 14_400u64;
+        let mut events = vec![note_on(0, 1, 60, 0.8)];
+        let from = spec.def;
+        let to = if (spec.max - from).abs() >= (from - spec.min).abs() { spec.max } else { spec.min };
+        if (to - from).abs() <= f64::EPSILON {
+            continue;
+        }
+        events.push(Timed::new(hold, EventKind::Param { index: i as u32, value: to as f32 }));
+        let out = bench.render(2 * hold as usize, 256, &events, false);
+        let h = hold as usize;
+        let own = glide_step(&out, h - 4800, h);
+        if own.max(glide_step(&out, 2 * h - 4800, 2 * h)) < 1.0e-4 {
+            continue;
+        }
+        // (the turn itself, up to the glide's end and its tail, against the larger of the old and the settled new tone)
+        let turn = glide_step(&out, h - 1, h + 2400);
+        let settled = glide_step(&out, 2 * h - 4800, 2 * h);
+        ratios.push((spec.key.to_string(), turn / own.max(settled)));
+    }
+    ratios
+}
+
+/// A continuous parameter turned during a held note gives no step in the output larger than [`GLIDE_BOUND`] times
+/// the tone's own
+pub fn param_glide(d: &'static Descriptor) {
+    for (key, ratio) in param_glide_ratios(d) {
+        if std::env::var_os("LM_GLIDE_REPORT").is_some() {
+            eprintln!("GLIDE {} {key} {ratio:.2}", d.id);
+        }
+        assert!(ratio <= GLIDE_BOUND, "{}: turning {key} during a held note steps the output {ratio:.2} times the tone's own", d.id);
+    }
+}
+
+/// How many times the tone's own largest sample step a parameter turn may make
+pub const GLIDE_BOUND: f32 = 3.0;
+
+// ---------------------------------------------------------------------------------------------------------------
 // U28: velocity
 
 /// The response to velocity agrees with the declaration

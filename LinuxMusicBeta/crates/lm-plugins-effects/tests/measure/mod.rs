@@ -74,7 +74,8 @@ pub fn render_with(
     for (key, value) in params {
         p = p.with(key, Value::real(*value).unwrap());
     }
-    let state = Value::empty_object().with(PARAMS_KEY, p);
+    // (a unit with no parameters, only fields, takes no `params` object)
+    let state = if params.is_empty() { Value::empty_object() } else { Value::empty_object().with(PARAMS_KEY, p) };
     let complete = registry.complete(d.id, &state).unwrap();
     let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
     let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };

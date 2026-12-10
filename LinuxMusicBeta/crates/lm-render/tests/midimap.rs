@@ -505,3 +505,38 @@ fn a_host_slot_is_shared_and_a_processor_follows_it() {
     assert!(other.all().is_empty(), "a node that does not follow gets nothing");
     assert_eq!(control.params().read(SLOT), 100.0);
 }
+
+/// A value beyond the declared range never reaches the processor: automation and a mapped CC whose own range is wider
+/// than the schema's arrive clamped; a stepped parameter arrives rounded
+#[test]
+fn values_beyond_the_declared_range_arrive_limited() {
+    for stepped in [false, true] {
+        let (mut control, mut dummy) = make(0);
+        let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+        let m = master(&mut b);
+        b.node(NodeDesc::insert(n(1), 2));
+        b.feed(Feed::new(n(1), m, 2));
+        b.port(PortRoute { port: PortIndex(0), channel: None, node: n(1), fixed_velocity: None });
+        let curve = Curve::new(vec![CurvePoint { sample: 0, value: 500.25, shape: 0.0 }]).unwrap();
+        b.param(SLOT, n(1), 0, ParamInfo { rate: Rate::Block, discrete: stepped, initial: 0.0 }, Some(curve));
+        b.automation_mode(SLOT, AutomationMode::Read);
+        b.param_limits(n(1), 0, 0.0, 100.0, stepped);
+        let seen: Seen = Record::new(1 << 16);
+        let mut i = Install::new(b.build().expect("program"));
+        i.add(n(1), core(Probe { seen: seen.clone() }));
+        let wide = ParamRange { min: 0.0, max: 1000.0, scale: RangeScale::Linear };
+        i.set_map(MidiMap::new(vec![cc_entry(1, 7, MapTarget::Param { slot: SLOT, range: wide })], 4, spec()));
+        install(&mut control, i);
+        control.commands().send(Command::Play).expect("play");
+        for _ in 0..4 {
+            block(&mut dummy, 256);
+        }
+        assert_eq!(last_param(&seen).map(|e| e.2), Some(100.0), "automation, stepped {stepped}");
+        send(&mut control, host_at(&dummy, 0), [0xB0, 7, 127]);
+        for _ in 0..8 {
+            block(&mut dummy, 256);
+        }
+        assert_eq!(last_param(&seen).map(|e| e.2), Some(100.0), "mapped CC, stepped {stepped}");
+        assert!(seen.all().iter().all(|e| e.2 <= 100.0 && e.2.is_finite()), "{:?}", seen.all());
+    }
+}

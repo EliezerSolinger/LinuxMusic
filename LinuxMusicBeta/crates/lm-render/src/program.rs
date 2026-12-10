@@ -749,8 +749,9 @@ pub(crate) struct PModulator {
     pub(crate) trigger: u32,
     pub(crate) envelope: Envelope,
     pub(crate) peak: PeakTracker,
-    /// A gate change of the pass: its offset and state (the last change wins; the first offset counts)
-    pub(crate) gate: Option<(u32, bool)>,
+    /// A gate change not yet applied: the engine frame it falls on and its state (the first change counts until it
+    /// is applied on the grid)
+    pub(crate) gate: Option<(u64, bool)>,
     /// `b` on each step of the pass's grid
     pub(crate) values: Box<[f32]>,
 }
@@ -867,7 +868,7 @@ pub struct ProgramBuilder {
     nodes: Vec<NodeDesc>,
     feeds: Vec<Feed>,
     params: Vec<(ParamSlot, NodeIndex, u32, ParamInfo, Option<Curve>)>,
-    param_limits: Vec<(NodeIndex, u32, f32, f32)>,
+    param_limits: Vec<(NodeIndex, u32, f32, f32, bool)>,
     audio: Vec<(NodeIndex, Vec<AudioItem>)>,
     inputs: Vec<(NodeIndex, Vec<u16>)>,
     midi: Vec<(NodeIndex, Vec<Arc<MidiItem>>)>,
@@ -986,10 +987,10 @@ impl ProgramBuilder {
 
     /// The declared range of parameter `index` of the processor in `node`: every value that reaches the processor
     /// (document, automation, modulation, MIDI, a hand) is limited to it, so no processor repeats the check. A
-    /// reversed pair is read as (lo, hi); one that is not finite is ignored. Without it the parameter is not limited
-    pub fn param_limits(&mut self, node: NodeIndex, index: u32, min: f32, max: f32) -> &mut Self {
+    /// reversed pair is read as (lo, hi); a `stepped` parameter is also rounded to a whole value; one that is not finite is ignored. Without it the parameter is not limited
+    pub fn param_limits(&mut self, node: NodeIndex, index: u32, min: f32, max: f32, stepped: bool) -> &mut Self {
         if min.is_finite() && max.is_finite() {
-            self.param_limits.push((node, index, min.min(max), min.max(max)));
+            self.param_limits.push((node, index, min.min(max), min.max(max), stepped));
         }
         self
     }
@@ -1558,14 +1559,14 @@ impl ProgramBuilder {
         }
 
         // The declared ranges, by node
-        let mut node_limits: Vec<Vec<(f32, f32)>> = vec![Vec::new(); n];
-        for &(node, index, lo, hi) in &self.param_limits {
+        let mut node_limits: Vec<Vec<(f32, f32, bool)>> = vec![Vec::new(); n];
+        for &(node, index, lo, hi, stepped) in &self.param_limits {
             let limits = &mut node_limits[find(node)? as usize];
             if index < MAX_LIMITED_PARAMS {
                 if limits.len() <= index as usize {
-                    limits.resize(index as usize + 1, (f32::NEG_INFINITY, f32::INFINITY));
+                    limits.resize(index as usize + 1, (f32::NEG_INFINITY, f32::INFINITY, false));
                 }
-                limits[index as usize] = (lo, hi);
+                limits[index as usize] = (lo, hi, stepped);
             }
         }
 

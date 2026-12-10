@@ -252,7 +252,8 @@ impl<E: Effect> EffectProcessor<E> {
             for (side, ch) in [(0, l), (1, r)] {
                 let from = if in_place { &cx.buffers.in_out(ch)[at..at + n] } else { &cx.buffers.input(ch)[at..at + n] };
                 for (frame, x) in piece.iter_mut().zip(from) {
-                    frame[side] = *x;
+                    // A sample that is not a number (or is infinite) is silence: it never reaches the effect's memories
+                    frame[side] = if x.is_finite() { *x } else { 0.0 };
                 }
             }
             if E::EXTRA_OUTPUTS > 0 {

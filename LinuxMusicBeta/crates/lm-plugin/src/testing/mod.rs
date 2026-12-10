@@ -134,6 +134,11 @@ macro_rules! contract_tests {
                 t::block_sizes(super::LM_PLUGIN_UNDER_TEST);
             }
             #[test]
+            fn param_glide() {
+                t::use_setup(super::LM_PLUGIN_SETUP);
+                t::param_glide(super::LM_PLUGIN_UNDER_TEST);
+            }
+            #[test]
             fn velocity() {
                 t::use_setup(super::LM_PLUGIN_SETUP);
                 t::velocity(super::LM_PLUGIN_UNDER_TEST);

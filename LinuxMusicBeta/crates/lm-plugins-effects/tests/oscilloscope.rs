@@ -272,7 +272,9 @@ fn the_audio_passes_bit_for_bit_on_one_two_and_three_channels() {
 }
 
 #[test]
-fn a_sample_that_is_not_a_number_passes_and_is_shown_as_zero() {
+/// The host takes a sample that is not a number as silence before any effect sees it (`EffectProcessor`), so it
+/// comes out as zero and the screen shows zero
+fn a_sample_that_is_not_a_number_comes_out_and_is_shown_as_zero() {
     let mut l = noise(4000, 5);
     let mut r = noise(4000, 6);
     l[3990] = f32::NAN;
@@ -280,7 +282,7 @@ fn a_sample_that_is_not_a_number_passes_and_is_shown_as_zero() {
     r[3992] = f32::NEG_INFINITY;
     r[3993] = f32::NAN;
     let (mut rig, out) = run(2, &[("length", 1.0), ("stereo", 1.0)], &l, &r, 64);
-    assert!(out[0][3990].is_nan() && out[0][3991] == f32::INFINITY && out[1][3992] == f32::NEG_INFINITY && out[1][3993].is_nan());
+    assert!(out[0][3990] == 0.0 && out[0][3991] == 0.0 && out[1][3992] == 0.0 && out[1][3993] == 0.0);
     let look = rig.look();
     assert!(look.v.iter().all(|v| v.is_finite()), "the screen gets numbers only");
     // 1 ms is 48 frames: every column is one frame to the next, the spoiled ones as zero

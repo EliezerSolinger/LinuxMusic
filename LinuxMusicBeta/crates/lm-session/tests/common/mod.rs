@@ -67,6 +67,19 @@ pub fn settle(s: &mut Session) {
     );
 }
 
+/// The session's settle does not wait for the generic operations (an export, an import, a packing): wait for them too
+pub fn wait_ops(s: &mut Session) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        settle(s);
+        if s.activity().is_empty() || std::time::Instant::now() > deadline {
+            settle(s);
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 /// A track with a TripleOscillator, as the last track
 pub fn add_synth_track(s: &mut Session, name: &str) -> NodeId {
     let n = s.document().root().get("tracks").map_or(0, Value::len);

@@ -148,6 +148,7 @@ pub fn internal_plugins() -> Result<Arc<Registry>> {
 pub fn internal_descriptors() -> Vec<&'static lm_plugin::Descriptor> {
     let mut all: Vec<&'static lm_plugin::Descriptor> = vec![
         &lm_plugins_testsine::DESCRIPTOR,
+        &lm_plugins_modeling::DESCRIPTOR,
         &lm_plugins_tripleoscillator::DESCRIPTOR,
         &lm_plugins_ampandir::DESCRIPTOR,
         &lm_plugins_amplifikation::DESCRIPTOR,

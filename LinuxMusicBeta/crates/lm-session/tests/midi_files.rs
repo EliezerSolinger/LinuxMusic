@@ -7,19 +7,6 @@ use common::*;
 use lm_smf::{Event, Smf, Timed, Track};
 use lm_state::Value;
 
-/// The session's settle does not wait for the generic operations: wait for them too
-fn wait_ops(s: &mut lm_session::Session) {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        settle(s);
-        if s.activity().is_empty() || std::time::Instant::now() > deadline {
-            settle(s);
-            return;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-}
-
 fn notes_of(root: &Value, track: usize) -> Vec<(i64, i64, i64)> {
     let t = root.get("tracks").unwrap().at(track).unwrap();
     let mut out = Vec::new();

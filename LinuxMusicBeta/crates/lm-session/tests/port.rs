@@ -15,14 +15,7 @@ use lm_state::{NodeId, PathStep, ROOT, Value};
 fn synth() -> Value {
     Value::object([
         ("name", Value::text("Port")),
-        (
-            "instrument",
-            Value::object([
-                ("plugin", Value::text("tripleoscillator")),
-                ("version", Value::int(1)),
-                ("state", Value::empty_object()),
-            ]),
-        ),
+        ("instrument", Value::object([("plugin", Value::text("tripleoscillator")), ("state", Value::empty_object())])),
     ])
 }
 

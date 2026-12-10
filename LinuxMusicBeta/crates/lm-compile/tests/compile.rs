@@ -403,11 +403,15 @@ fn live_midi_reaches_an_armed_instrument() {
     let env = Environment { midi_ports: vec![PortIndex(0)], ..Environment::default() };
     let mut core = CompilerCore::new(config(&plugins));
     let c = core.compile(doc.root(), &lm_compile::NoResources, &env).unwrap();
-    assert_eq!(c.ports.len(), 1);
-    assert!(matches!(c.ports[0], (PortIndex(0), NodeKey::Instrument(_))));
+    // Each track also has its interface port (the instrument window's keys, always routed, P2): the live input is
+    // the ports that are not the interface's
+    let live: Vec<_> = c.ports.iter().filter(|(p, _)| !p.is_gui()).collect();
+    assert_eq!(live.len(), 1);
+    assert!(matches!(live[0], (PortIndex(0), NodeKey::Instrument(_))));
+    assert_eq!(c.ports.len(), 2);
     edit(&mut doc, |e| e.set(t, &[k("armed")], Value::bool(false)));
     let c = core.compile(doc.root(), &lm_compile::NoResources, &env).unwrap();
-    assert!(c.ports.is_empty());
+    assert!(c.ports.iter().all(|(p, _)| p.is_gui()), "disarmed: only the interface's port is left");
 }
 
 #[test]

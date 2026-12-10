@@ -36,7 +36,7 @@ use std::any::Any;
 
 use lm_base::Result;
 use lm_dsp::math::dbfs_to_amp;
-use lm_plugin::instrument::GRID;
+use lm_plugin::instrument::{GRID, Glide};
 use lm_plugin::{BuildContext, Descriptor, PluginKind, Port, Ports, StateView, TestHints, TuningProbe, Velocity};
 use lm_render::{Adopted, EventKind, Expression, NoteId, ProcessContext, Processor};
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
@@ -277,6 +277,8 @@ pub struct OpulenZ {
     chip: Opl,
     voices: Voices,
     knobs: [f32; PARAMS],
+    /// The volume glides to a new value during audio; the patch knobs are written to the chip at once
+    glide: Glide,
     waveforms: [usize; 2],
     patch_dirty: bool,
     buf: [i16; GRID],
@@ -488,7 +490,13 @@ impl OpulenZ {
                 }
             }
             EventKind::Param { index, value } => {
-                if let Some(k) = self.knobs.get_mut(index as usize)
+                let now = if (index as usize) < PARAMS && value.is_finite() {
+                    self.glide.set(index as usize, value)
+                } else {
+                    None
+                };
+                if let Some(value) = now
+                    && let Some(k) = self.knobs.get_mut(index as usize)
                     && *k != value
                 {
                     *k = value;
@@ -534,7 +542,10 @@ impl Processor for OpulenZ {
             if self.patch_dirty {
                 self.update_patch();
             }
-            let grid = GRID - ((origin + at as u64) % GRID as u64) as usize;
+            let abs = origin + at as u64;
+            let Self { glide, knobs, .. } = self;
+            glide.tick(abs, |i, v| knobs[i] = v);
+            let grid = self.glide.piece_len(abs);
             let mut end = (at + grid).min(frames);
             if e < events.len() {
                 end = end.min(events[e].offset as usize).max(at + 1);
@@ -563,6 +574,7 @@ impl Processor for OpulenZ {
                 r[at + i] = x;
             }
             self.fade_left = self.fade_left.saturating_sub(n as u32);
+            self.glide.start();
             at = end;
         }
         for ev in &events[e..] {
@@ -572,6 +584,8 @@ impl Processor for OpulenZ {
     }
 
     fn reset(&mut self) {
+        let Self { glide, knobs, .. } = self;
+        glide.settle(|i, v| knobs[i] = v);
         self.restart();
     }
 
@@ -580,6 +594,8 @@ impl Processor for OpulenZ {
         // The chip and its voices go on, with the new knobs and waveforms
         std::mem::swap(&mut self.chip, &mut old.chip);
         self.voices = old.voices;
+        let Self { glide, knobs, .. } = self;
+        glide.adopt(&old.glide, |i, v| knobs[i] = v);
         if self.knobs[..VOLUME] != old.knobs[..VOLUME] || self.waveforms != old.waveforms || old.patch_dirty {
             // The old patch plays on while the new one fades in (no click: a waveform jumps)
             self.ghost.clone_from(&self.chip);
@@ -608,6 +624,7 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let mut synth = OpulenZ {
         chip: Opl::new(CLOCK, rate),
         voices: Voices::new(),
+        glide: Glide::new(&knobs, (0..PARAMS).map(|i| i != VOLUME).collect(), cx.spec.sample_rate as f32),
         knobs,
         waveforms,
         patch_dirty: false,

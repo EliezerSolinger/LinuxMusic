@@ -45,8 +45,9 @@ impl Notices {
         if std::fs::metadata(file).is_ok_and(|m| m.len() > LOG_MAX) {
             let _ = std::fs::rename(file, file.with_extension("log.1"));
         }
+        // One line per notice: the compact form (the pretty one ends in a newline)
         let args: Vec<String> =
-            args.iter().map(|(k, v)| format!("{k}={}", lm_state::to_json(v).unwrap_or_default())).collect();
+            args.iter().map(|(k, v)| format!("{k}={}", lm_state::to_json_compact(v).unwrap_or_default())).collect();
         let line = format!(
             "{} {severity:?} {key} {} {}\n",
             crate::lock::now_seconds(),

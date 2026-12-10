@@ -6,7 +6,7 @@ mod common;
 use std::sync::{Arc, Mutex};
 
 use common::*;
-use lm_render::modulation::{ModKind, ModTarget, ModulatorSpec, P_SPEED, P_VALUE};
+use lm_render::modulation::{ModKind, ModTarget, ModulatorSpec, P_PEAK_ATTACK, P_SPEED, P_VALUE};
 use lm_render::{
     Command, EventKind, Install, NodeDesc, ParamInfo, ParamRange, ParamSlot, ProcessContext, Processor, ProgramBuilder,
     ProgramGen, Rate,
@@ -103,11 +103,13 @@ fn a_peak_follower_is_the_same_for_any_block_size() {
             b.feed(lm_render::Feed::new(n(2), m, 1).mix(lm_render::ChannelMix::UpMix { to: 2 }));
             b.param(ParamSlot(1), n(1), 0, ParamInfo { rate: Rate::Block, discrete: false, initial: 5.0 }, None);
             let mut spec = ModulatorSpec::new(ModKind::Peak, 3);
+            // A slow attack (the default 0 reaches the signal in one grid step) and an amount that does not clamp
+            spec.initial[P_PEAK_ATTACK] = 0.9;
             spec.input = Some(n(2));
             spec.targets.push(ModTarget {
                 slot: ParamSlot(1),
                 range: ParamRange::linear(0.0, 10.0),
-                amount: 1.0,
+                amount: 0.4,
                 min: 0.0,
                 max: 1.0,
             });

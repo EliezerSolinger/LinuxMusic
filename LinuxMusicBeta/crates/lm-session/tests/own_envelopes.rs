@@ -5,7 +5,7 @@
 use lm_plugin::instrument::Synth;
 use lm_plugins_freeboy::FreeBoySynth;
 use lm_plugins_instruments::{
-    bit_invader::BitInvader, kicker::Kicker, monstro::Monstro, nes::Nes, organic::Organic, sfxr::Sfxr,
+    bit_invader::BitInvader, chaos_osc::ChaosOsc, kicker::Kicker, monstro::Monstro, nes::Nes, organic::Organic, sfxr::Sfxr,
     slicert::SlicerT, vibed::Vibed, watsyn::Watsyn, xpressive::Xpressive,
 };
 use lm_plugins_sid::SidSynth;
@@ -28,6 +28,7 @@ fn the_engine_and_the_window_agree_on_who_has_envelopes_of_their_own() {
     agree::<FreeBoySynth>("freeboy");
     agree::<Nes>("nes");
     agree::<Kicker>("kicker");
+    agree::<ChaosOsc>("chaososc");
     agree::<Vibed>("vibed");
     agree::<Sfxr>("sfxr");
     agree::<Xpressive>("xpressive");

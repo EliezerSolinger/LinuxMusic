@@ -562,7 +562,12 @@ impl Renderer {
         while let Some(install) = self.installs.receive() {
             self.apply(install);
         }
+        let before = (self.transport.playing, self.transport.recording, self.transport.position);
         self.take_commands(host_time, frames);
+        // A command that moved the playhead or changed the transport is published at once (a stopped engine's
+        // frames are otherwise published once a sixtieth of a second)
+        let commanded = before != (self.transport.playing, self.transport.recording, self.transport.position);
+        let state0 = (before.0, before.1);
         for (peak, ch) in self.input_peaks.iter_mut().zip(inputs.iter()) {
             let n = frames.min(ch.len());
             *peak = ch[..n].iter().fold(*peak, |a, x| if x.is_finite() { a.max(x.abs()) } else { a });
@@ -640,7 +645,9 @@ impl Renderer {
         let budget = frames.max(1) as f64 * 1e9 / f64::from(self.spec.sample_rate);
         self.load = self.load.max((elapsed / budget) as f32);
         self.since_publish += frames as u64;
-        if self.since_publish * 60 >= u64::from(self.spec.sample_rate) {
+        // So is a block in which the transport started or stopped (a recording's start, a pre-roll's end)
+        let changed = state0 != (self.transport.playing, self.transport.recording);
+        if commanded || changed || self.since_publish * 60 >= u64::from(self.spec.sample_rate) {
             self.publish(host_time);
         }
         self.flush_dropped();
@@ -1470,9 +1477,11 @@ impl Renderer {
     fn push_event(&mut self, node: u32, offset: u32, kind: EventKind) {
         if let EventKind::NoteOn { .. } | EventKind::NoteOff { .. } = kind {
             let on = matches!(kind, EventKind::NoteOn { .. });
+            // The engine frame of the event: the pass's offset in the block, then the event's in the pass
+            let at = self.frame + u64::from(self.pass_off + offset);
             for m in self.program.modulators.iter_mut() {
                 if m.kind == ModKind::Envelope && m.trigger == node && m.gate.is_none() {
-                    m.gate = Some((offset, on));
+                    m.gate = Some((at, on));
                 }
             }
         }
@@ -1974,20 +1983,33 @@ impl Renderer {
         let playing = self.transport.playing;
         let rate = self.spec.sample_rate;
         let ppq = self.program.tempo.ppq().get();
-        let first = (frame0.div_ceil(AUTOMATION_GRID) * AUTOMATION_GRID - frame0) as usize;
+        // The steps are the grid points (absolute engine frames that are multiples of the grid), so what they read
+        // does not depend on where the host cuts the stream. A pass that starts between two points begins with a
+        // lead step on the point before it (`rel` < 0): an envelope holds the value its last pass ended on, the
+        // other modulators are evaluated there, which gives the same value as that pass's last step
+        let back = (frame0 % AUTOMATION_GRID) as i64;
+        let lead = back != 0;
+        let first = if lead { grid - back as usize } else { 0 };
         let g1 = if first == 0 { grid } else { first };
         self.mod_first_grid = g1;
-        let start_of = |k: usize| if k == 0 { 0 } else { g1 + (k - 1) * grid };
+        // The offset of step `k` from the pass's start (negative for the lead step)
+        let rel_of = |k: usize| -> i64 {
+            if lead {
+                if k == 0 { -back } else { (first + (k - 1) * grid) as i64 }
+            } else {
+                (k * grid) as i64
+            }
+        };
         let mut steps = 0;
-        while start_of(steps) < n {
+        while rel_of(steps) < n as i64 {
             steps += 1;
         }
         for m in 0..self.program.modulators.len() {
             let steps = steps.min(self.program.modulators[m].values.len());
             for k in 0..steps {
-                let off = start_of(k);
-                let len = (start_of(k + 1).min(n) - off) as u32;
-                let timeline = if playing { pos0 + off as i64 } else { frame0 as i64 + off as i64 };
+                let rel = rel_of(k);
+                let frame = frame0 as i64 + rel;
+                let timeline = if playing { pos0 + rel } else { frame };
                 // The parameters at this step: an automated one follows its curve (unless a hand holds it)
                 let mut p = self.program.modulators[m].params;
                 for (i, v) in p.iter_mut().enumerate() {
@@ -2000,9 +2022,9 @@ impl Renderer {
                         let s = b.slot as usize;
                         if !self.slot_state[s].hand(self.params.touched_at(s), frame0) {
                             *v = if b.discrete {
-                                curve.step_at(pos0 + off as i64)
+                                curve.step_at(pos0 + rel)
                             } else {
-                                curve.value_at(pos0 + off as i64)
+                                curve.value_at(pos0 + rel)
                             };
                         }
                     }
@@ -2017,24 +2039,30 @@ impl Renderer {
                     ModKind::Random => crate::modulation::random_value(&p, rate, timeline, md.seed),
                     ModKind::Macro => p[crate::modulation::P_VALUE].clamp(0.0, 1.0),
                     ModKind::Envelope => {
-                        if let Some((at, on)) = md.gate
-                            && at as usize <= off
-                        {
-                            md.envelope.gate(on);
-                            md.gate = None;
+                        if lead && k == 0 {
+                            // Held: the level the last pass ended on (`values[0]`), already advanced past
+                            md.values[0]
+                        } else {
+                            // A gate applies on the first grid point at or after its frame (it may fall in an
+                            // earlier pass, carried over)
+                            if let Some((at, on)) = md.gate
+                                && (at as i64) <= frame
+                            {
+                                md.envelope.gate(on);
+                                md.gate = None;
+                            }
+                            let v = md.envelope.level;
+                            md.envelope.advance(&p, rate, AUTOMATION_GRID as u32);
+                            v
                         }
-                        let v = md.envelope.level;
-                        md.envelope.advance(&p, rate, len);
-                        v
                     }
                     ModKind::Peak => {
-                        let cell = (frame0 + off as u64) / AUTOMATION_GRID;
+                        let cell = frame as u64 / AUTOMATION_GRID;
                         md.peak.value_at(cell, &p, rate)
                     }
                 };
                 md.values[k] = if b.is_finite() { b } else { 0.0 };
             }
-            md_gate_reset(&mut self.program.modulators[m]);
             // The targets
             for t in 0..self.program.modulators[m].targets.len() {
                 let (slot, range, amount, lo, hi) = {
@@ -2068,8 +2096,9 @@ impl Renderer {
                 }
                 let mut force = std::mem::take(&mut self.slot_state[slot].resume) || self.jump;
                 for k in 0..steps {
-                    let off = start_of(k);
-                    let at = if playing { pos0 + off as i64 } else { pos0 };
+                    let rel = rel_of(k);
+                    let off = rel.max(0) as usize;
+                    let at = if playing { pos0 + rel } else { pos0 };
                     let base = match self.program.bindings[bi as usize].curve.as_ref() {
                         Some(c) if discrete => c.step_at(at),
                         Some(c) => c.value_at(at),
@@ -2095,6 +2124,11 @@ impl Renderer {
                         }
                     }
                 }
+            }
+            // The next pass's lead step holds this pass's last value
+            if steps > 0 {
+                let md = &mut self.program.modulators[m];
+                md.values[0] = md.values[steps - 1];
             }
         }
     }
@@ -3155,15 +3189,6 @@ impl Renderer {
         self.out.frame.publish();
         self.since_publish = 0;
         self.load = 0.0;
-    }
-}
-
-/// A gate change that fell after the last step of the pass (it cannot, but never carry one over a pass)
-fn md_gate_reset(m: &mut crate::program::PModulator) {
-    if let Some((_, on)) = m.gate.take()
-        && m.kind == ModKind::Envelope
-    {
-        m.envelope.gate(on);
     }
 }
 

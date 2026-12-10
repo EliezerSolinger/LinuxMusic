@@ -26,7 +26,8 @@ fn a_preset_is_saved_and_loaded_back_in_one_undo_step() {
     let file = dir.0.join("Presets").join("tripleoscillator").join("Mine.json");
     assert!(file.is_file(), "the preset is a file of the user's presets folder");
     // Change the state, then load the preset: the state is the saved one
-    let changed = before.with("params", Value::object([("master", Value::real(0.25).unwrap())]));
+    let changed =
+        before.with_path(&[PathStep::key("params"), PathStep::key("vol1")], Value::real(25.0).unwrap()).unwrap();
     s.document_mut()
         .transact(lm_base::Label::new("test.state"), |e| {
             e.set(track, &[PathStep::key("instrument"), PathStep::key("state")], changed.clone())
@@ -97,7 +98,7 @@ fn the_zip_holds_the_project_file() {
     s.run_action("project.new", &params(vec![("folder", text(folder.to_str().unwrap()))])).unwrap();
     settle(&mut s);
     s.run_action("project.export_zip", &Value::NULL).unwrap();
-    settle(&mut s);
+    wait_ops(&mut s);
     let zip = std::fs::read(dir.join("song.zip")).expect("the archive is beside the project");
     assert_eq!(&zip[..4], b"PK\x03\x04");
     let name = b"song/projeto.json";
@@ -169,8 +170,8 @@ fn the_factory_templates_are_valid_projects() {
     for (name, tracks) in [("Band recording", 8), ("Beat", 1), ("Songwriting", 2)] {
         let tree = s.factory_template_tree(name).unwrap_or_else(|e| panic!("{name}: {}", e.key()));
         assert_eq!(tree.get("tracks").map_or(0, Value::len), tracks, "{name}");
-        // the two returns of a new desk stay
-        assert_eq!(tree.get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len), 2, "{name}");
+        // the four effect returns of a new desk stay
+        assert_eq!(tree.get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len), 4, "{name}");
     }
     let beat = s.factory_template_tree("Beat").unwrap();
     let item = beat.get("tracks").unwrap().at(0).unwrap().get("items").unwrap().at(0).unwrap().clone();

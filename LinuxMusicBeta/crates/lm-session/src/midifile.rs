@@ -362,7 +362,6 @@ pub fn apply_plan(plan: &Value, at: i64, e: &mut lm_doc::Edit<'_>) -> Result<Vec
             let g = |k: &str| t.get(k).and_then(Value::as_int).unwrap_or(0).clamp(0, 16383);
             Value::object([
                 ("plugin", Value::text(lm_plugins_sampler::ID)),
-                ("version", int(1)),
                 (
                     "state",
                     Value::object([
@@ -375,7 +374,6 @@ pub fn apply_plan(plan: &Value, at: i64, e: &mut lm_doc::Edit<'_>) -> Result<Vec
         } else {
             Value::object([
                 ("plugin", Value::text(IMPORT_INSTRUMENT)),
-                ("version", int(1)),
                 ("state", Value::empty_object()),
             ])
         };
@@ -473,7 +471,7 @@ pub fn write_smf_of(root: &Value, only: Option<NodeId>, only_item: Option<NodeId
         }
         // A Sampler's preset: bank and program (bank 128, the drums, plays on channel 10)
         let preset = sampler_preset(t.get("instrument"));
-        let drums = preset.is_some_and(|(bank, _)| bank >= 128);
+        let drums = preset.is_some_and(|(bank, _)| bank == 128);
         let ch = if drums {
             9
         } else {

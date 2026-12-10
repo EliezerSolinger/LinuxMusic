@@ -365,8 +365,8 @@ fn reverse_writes_a_new_resource_and_mirrors_the_item() {
     let before = render(&s, &dir, "before.wav");
     let p = ids_param(&[it]);
     s.run_action("clip.reverse", &p).expect("reverse");
-    settle(&mut s);
-    let lane_v = s.document().find(lane).expect("lane");
+    wait_ops(&mut s);
+    let lane_v =s.document().find(lane).expect("lane");
     let new = lane_v.get("source").and_then(Value::as_resource).expect("source").key().to_owned();
     assert_ne!(new, key, "a new resource");
     assert_eq!(lane_v.get("sourceOffset").and_then(Value::as_int), Some(0));
@@ -374,8 +374,8 @@ fn reverse_writes_a_new_resource_and_mirrors_the_item() {
     assert_eq!(field(&s, it, "fadeOut"), 100);
     // Same energy, other order: reversing twice plays what the first one played
     s.run_action("clip.reverse", &p).expect("reverse");
-    settle(&mut s);
-    let twice = render(&s, &dir, "twice.wav");
+    wait_ops(&mut s);
+    let twice =render(&s, &dir, "twice.wav");
     assert_eq!(before.len(), twice.len());
     let worst = before.iter().zip(&twice).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
     assert!(worst < 1e-5, "reversed twice is the original, off by {worst}");

@@ -50,7 +50,7 @@ use lm_render::{
     Adopted, Event, EventKind, NoteId, Policy, ProcessContext, ProcessSpec, Processor, Rng, SampleData, Voice,
     VoiceNote, VoicePool,
 };
-use lm_state::ParamSpec;
+use lm_state::{ParamSpec, Scale};
 
 pub use schema::{
     SYNC_KEYS, VOICE_MODES, add_instrument_functions, drop_chords_and_arpeggio, instrument_fields, instrument_params,
@@ -66,6 +66,133 @@ pub use stream::{Stream, StreamInstrument, add_note_functions, note_fields, note
 
 /// The pieces of a block fall on this grid of the engine's frame count (the same as lm-render's automation grid)
 pub const GRID: usize = 32;
+
+/// The sub-chunk grid of a parameter glide, in frames of the absolute time line (a divisor of [`GRID`])
+pub const GLIDE_GRID: usize = 16;
+/// How long a continuous synth parameter takes to reach a new value (a change during a held note must not click)
+pub const GLIDE_MS: f32 = 20.0;
+
+/// The glide of the continuous parameters (the synth's and the instrument functions'): each moves linearly from where it is to its target over
+/// [`GLIDE_MS`], one step per [`GLIDE_GRID`] frames of absolute time (so the audio is the same for any block size).
+/// Everything is sized at build: nothing allocates on the audio thread
+#[derive(Debug)]
+pub struct Glide {
+    current: Box<[f32]>,
+    target: Box<[f32]>,
+    step: Box<[f32]>,
+    /// Steps left, per parameter (0: at its target)
+    left: Box<[u32]>,
+    /// Stepped parameters (whole numbers) apply at once
+    stepped: Box<[bool]>,
+    /// How many parameters are moving
+    active: usize,
+    ticks: u32,
+    /// Whether audio has played: before it, a parameter applies at once (state load, build)
+    started: bool,
+}
+
+impl Glide {
+    pub fn new(values: &[f32], stepped: Box<[bool]>, rate: f32) -> Self {
+        let n = stepped.len();
+        debug_assert_eq!(n, values.len());
+        let ticks = ((GLIDE_MS / 1000.0) * rate / GLIDE_GRID as f32).round().max(1.0) as u32;
+        Self {
+            current: values[..n].into(),
+            target: values[..n].into(),
+            step: vec![0.0; n].into_boxed_slice(),
+            left: vec![0; n].into_boxed_slice(),
+            stepped,
+            active: 0,
+            ticks,
+            started: false,
+        }
+    }
+
+    /// `v` is the parameter `i`'s new target: the value to put in at once, if any (a stepped parameter, a value
+    /// before any audio, or no change), else the glide to it begins
+    pub fn set(&mut self, i: usize, v: f32) -> Option<f32> {
+        let was = self.left[i] > 0;
+        let now = self.started && !self.stepped[i] && v != self.current[i];
+        self.target[i] = v;
+        if now {
+            self.step[i] = (v - self.current[i]) / self.ticks as f32;
+            self.left[i] = self.ticks;
+            if !was {
+                self.active += 1;
+            }
+            return None;
+        }
+        if was {
+            self.left[i] = 0;
+            self.active -= 1;
+        }
+        self.current[i] = v;
+        Some(v)
+    }
+
+    /// The length of a piece from the absolute frame `abs`, at most to the next boundary of the grid in use (the
+    /// finer one while a parameter glides)
+    pub fn piece_len(&self, abs: u64) -> usize {
+        let cut = if self.active > 0 { GLIDE_GRID } else { GRID };
+        cut - (abs % cut as u64) as usize
+    }
+
+    /// At the absolute frame `abs`, on a [`GLIDE_GRID`] boundary, every glide under way takes a step: `put` gets
+    /// each parameter's new value
+    pub fn tick(&mut self, abs: u64, mut put: impl FnMut(usize, f32)) {
+        if self.active == 0 || abs % GLIDE_GRID as u64 != 0 {
+            return;
+        }
+        for i in 0..self.left.len() {
+            if self.left[i] == 0 {
+                continue;
+            }
+            self.left[i] -= 1;
+            if self.left[i] == 0 {
+                self.current[i] = self.target[i];
+                self.active -= 1;
+            } else {
+                self.current[i] += self.step[i];
+            }
+            put(i, self.current[i]);
+        }
+    }
+
+    /// Every glide ends now
+    pub fn settle(&mut self, mut put: impl FnMut(usize, f32)) {
+        if self.active == 0 {
+            return;
+        }
+        for i in 0..self.left.len() {
+            if self.left[i] > 0 {
+                self.left[i] = 0;
+                self.current[i] = self.target[i];
+                put(i, self.current[i]);
+            }
+        }
+        self.active = 0;
+    }
+
+    /// Takes over the glides under way of `old` (the same parameters), and whether audio has played
+    pub fn adopt(&mut self, old: &Glide, mut put: impl FnMut(usize, f32)) {
+        self.started = old.started;
+        for i in 0..self.left.len() {
+            if old.left[i] > 0 {
+                self.current[i] = old.current[i];
+                self.step[i] = old.step[i];
+                self.left[i] = old.left[i];
+                self.target[i] = old.target[i];
+                self.active += 1;
+                put(i, old.current[i]);
+            }
+        }
+    }
+
+    /// Audio has played: a parameter now glides
+    pub fn start(&mut self) {
+        self.started = true;
+    }
+}
 /// Base notes held at once (more are ignored, as the held stack of U27)
 pub const MAX_BASES: usize = 128;
 /// Sounding notes followed at once (chords, arpeggio steps)
@@ -384,6 +511,19 @@ struct Scratch {
     frames: Box<[[f32; 2]]>,
 }
 
+/// Puts a value into the synth or the instrument functions at once
+fn apply<S: Synth>(synth: &mut S, kit: &mut Kit, dirty: &mut bool, i: usize, v: f32) {
+    if i < S::PARAMS {
+        synth.set_param(i, v);
+        return;
+    }
+    let k = i - S::PARAMS;
+    kit.params[k] = v;
+    if (p::SHAPING..p::GLIDE).contains(&k) {
+        *dirty = true;
+    }
+}
+
 /// A per-note instrument: the plugin's [`Synth`] with the instrument functions around it
 pub struct Instrument<S: Synth> {
     synth: S,
@@ -397,6 +537,7 @@ pub struct Instrument<S: Synth> {
     shaping: SoundShaping,
     settings: SoundShapingSettings,
     dirty: bool,
+    glide: Glide,
     bpm: f64,
     /// The tempo the synths were last told ([`Synth::set_tempo`]); 0 before the first piece
     synth_bpm: f64,
@@ -438,6 +579,7 @@ impl<S: Synth> Instrument<S> {
         for spec in params {
             values.push(state.param_f32(spec.key)?);
         }
+        let stepped: Box<[bool]> = params.iter().map(|p| p.scale == Scale::Stepped).collect();
         let ranges: Box<[(f32, f32)]> = params.iter().map(|p| (p.min as f32, p.max as f32)).collect();
         let mut lfo_waves: [Option<Arc<SampleData>>; 3] = [None, None, None];
         for (t, key) in LFO_WAVE_FIELDS.iter().enumerate() {
@@ -456,6 +598,7 @@ impl<S: Synth> Instrument<S> {
         for (i, v) in values.iter().take(S::PARAMS).enumerate() {
             synth.set_param(i, *v);
         }
+        let glide = Glide::new(&values, stepped, rate);
         let fade = ((STEAL_FADE_MS / 1000.0) * rate) as u32;
         let pool =
             VoicePool::new(Policy::Poly, voices.max(1), fade, || KitVoice::new(synth.voice(), synth.voice(), rate));
@@ -474,6 +617,7 @@ impl<S: Synth> Instrument<S> {
             shaping,
             settings,
             dirty: true,
+            glide,
             bpm: 0.0,
             synth_bpm: 0.0,
             pool,
@@ -511,15 +655,14 @@ impl<S: Synth> Instrument<S> {
         }
         let v = value.clamp(lo, hi);
         self.values[i] = v;
-        if i < S::PARAMS {
-            self.synth.set_param(i, v);
-            return;
+        if let Some(v) = self.glide.set(i, v) {
+            self.apply_param(i, v);
         }
-        let k = i - S::PARAMS;
-        self.kit.params[k] = v;
-        if (p::SHAPING..p::GLIDE).contains(&k) {
-            self.dirty = true;
-        }
+    }
+
+    /// Puts a value into the synth or the instrument functions at once
+    fn apply_param(&mut self, i: usize, v: f32) {
+        apply(&mut self.synth, &mut self.kit, &mut self.dirty, i, v);
     }
 
     fn sound_off(&mut self) {
@@ -763,7 +906,11 @@ impl<S: Synth> Processor for Instrument<S> {
             if e < events.len() {
                 end = end.min(events[e].offset as usize);
             }
-            let grid = GRID - ((grid_origin + at as u64) % GRID as u64) as usize;
+            // (while a parameter glides, pieces are cut on the finer grid, and every boundary moves it a step)
+            let abs = grid_origin + at as u64;
+            let Self { glide, synth, kit, dirty, .. } = self;
+            glide.tick(abs, |i, v| apply(synth, kit, dirty, i, v));
+            let grid = self.glide.piece_len(abs);
             end = end.min(at + grid);
             let n = end.saturating_sub(at).max(1).min(frames - at);
             self.lfos(n, at, transport);
@@ -779,6 +926,7 @@ impl<S: Synth> Processor for Instrument<S> {
                 self.piece(at, n, left, right, rng);
             }
             at += n;
+            self.glide.start();
         }
         for ev in &events[e..] {
             self.event(ev.kind);
@@ -793,6 +941,8 @@ impl<S: Synth> Processor for Instrument<S> {
         for env in [&mut self.shaping.volume, &mut self.shaping.cutoff, &mut self.shaping.resonance] {
             env.reset_lfo(None, GRID);
         }
+        let Self { glide, synth, kit, dirty, .. } = self;
+        glide.settle(|i, v| apply(synth, kit, dirty, i, v));
         self.dirty = true;
         self.previous_piece = 0;
     }
@@ -818,6 +968,9 @@ impl<S: Synth> Processor for Instrument<S> {
             let v = old.values[i];
             self.set_param(i as u32, v);
         }
+        // A glide under way goes on from where it is
+        let Self { glide, synth, kit, dirty, .. } = self;
+        glide.adopt(&old.glide, |i, v| apply(synth, kit, dirty, i, v));
         self.synth.adopt(&mut old.synth);
         if old.fingerprint != self.fingerprint {
             // The old synth plays copies of the voices while the new one fades in

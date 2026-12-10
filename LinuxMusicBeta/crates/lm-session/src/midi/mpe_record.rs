@@ -139,7 +139,7 @@ mod tests {
     fn a_note_collects_the_curves_of_its_channel() {
         let mut t = tracker();
         // The bend comes before the note-on: it is the first point
-        assert!(t.message([0xE2, 0x00, 0x60], 0));
+        assert!(t.message([0xE2, 0x00, 0x50], 0));
         t.note_on(2, 60, 10);
         assert!(t.message([0xD2, 100, 0], 30));
         assert!(t.message([0xB2, 74, 127], 40));
@@ -148,7 +148,10 @@ mod tests {
         assert_eq!(c.bend.len(), 1);
         assert_eq!(c.bend[0].0, 0);
         assert!((c.bend[0].1 - 12.0).abs() < 1e-3, "a quarter of the range up: {}", c.bend[0].1);
-        assert_eq!(c.pressure, vec![(20, 100.0 / 127.0)]);
+        // The values come as f32 (the expression's), so they are compared to that precision
+        assert_eq!(c.pressure.len(), 1);
+        assert_eq!(c.pressure[0].0, 20);
+        assert!((c.pressure[0].1 - 100.0 / 127.0).abs() < 1e-6, "{:?}", c.pressure);
         assert_eq!(c.timbre, vec![(30, 0.0)]);
         assert_eq!(t.note_off(2, 60), Curves::default());
     }

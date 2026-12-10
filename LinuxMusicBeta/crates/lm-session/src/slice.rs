@@ -84,18 +84,10 @@ pub fn run_slice(s: &mut Session, o: &SliceOptions) -> Result<Value> {
     let mut voice = None;
     let beats = (o.record_seconds * 2.0).ceil() as i64; // 120 BPM: two beats a second
     s.document_mut().transact(Label::new("slice.setup"), |e| {
-        let insert = Value::object([
-            ("plugin", Value::text(o.effect)),
-            ("version", Value::int(1)),
-            ("state", Value::empty_object()),
-        ]);
+        let insert = Value::object([("plugin", Value::text(o.effect)), ("state", Value::empty_object())]);
         let ch = Value::object([("name", Value::text("FX")), ("inserts", Value::list([insert]))]);
         let c = e.insert(ROOT, "mixer.channels", 0, ch)?;
-        let instrument = Value::object([
-            ("plugin", Value::text("tripleoscillator")),
-            ("version", Value::int(1)),
-            ("state", Value::empty_object()),
-        ]);
+        let instrument = Value::object([("plugin", Value::text("tripleoscillator")), ("state", Value::empty_object())]);
         let t =
             e.insert(ROOT, "tracks", 0, Value::object([("name", Value::text("Synth")), ("instrument", instrument)]))?;
         let item = Value::object([

@@ -105,6 +105,7 @@ fn setup() -> (TempDir, Session, PortIndex, Vec<NodeId>, Vec<NodeId>) {
         .and_then(|m| m.get("channels"))
         .map(|l| l.items().filter_map(|c| NodeId::parse(c.get("id")?.as_text()?).ok()).collect())
         .unwrap_or_default();
+    let mut note_effects = Vec::new();
     for d in registry.descriptors() {
         let state = registry.defaults(d.id).unwrap_or_else(|_| Value::empty_object());
         let p = Value::object([
@@ -113,6 +114,11 @@ fn setup() -> (TempDir, Session, PortIndex, Vec<NodeId>, Vec<NodeId>) {
             ("state", state),
         ]);
         let kind = registry.kind(d.id);
+        // A note effect is on a track's chain, and it plays only through the track's instrument: added after them
+        if kind == Some(PluginKind::NoteEffect) {
+            note_effects.push(p);
+            continue;
+        }
         s.document_mut()
             .transact(Label::new("test.plugin"), |e| {
                 if kind == Some(PluginKind::Instrument) {
@@ -129,6 +135,17 @@ fn setup() -> (TempDir, Session, PortIndex, Vec<NodeId>, Vec<NodeId>) {
             })
             .expect("plugin");
         // One plugin at a time, as a user adds them: every build and install done before the next
+        settle(&mut s);
+    }
+    for p in note_effects {
+        let track = tracks[0];
+        s.document_mut()
+            .transact(Label::new("test.note_effect"), |e| {
+                let n = e.find(track).and_then(|t| t.get("noteEffects").map(Value::len)).unwrap_or(0);
+                e.insert(track, "noteEffects", n, p)?;
+                Ok(())
+            })
+            .expect("note effect");
         settle(&mut s);
     }
     settle(&mut s);
