@@ -114,6 +114,25 @@ próximo.
       leva o notch de cerca de 330 Hz a 1,3 kHz); o estágio de saída (transistor PNP em emissor comum) é um misturador
       de ganho unitário e fase direta (o ganho de make-up dele não é publicado); R1/C1 na entrada seguem o artigo. O
       registro em `ALL` e o navegador vêm com a face
+- [x] Boss DD-3 Digital Delay (10/12), um dos pedais. As partes analógicas por equações a partir do circuito
+      (`spice/dd3.cir`: o acoplamento e o buffer de entrada, o filtro passa-baixa de entrada (anti-alias) e o de saída
+      (reconstrução), cada um de dois estágios Sallen-Key de ganho 1, de quarta ordem perto de 7 e 6,4 kHz; os TL como
+      transcondutância de ganho 1e5 e GBW de 3 MHz) é a referência, A/B contra o ngspice a -93 e -101 dB; por equações, a 4x
+      (para as bandas altas dos filtros): as funções de transferência exatas dos estágios (bilinear com o corner
+      compensado), o somador do feedback com o swing de 3,5 V, o compander em volta do conversor (compressor 2:1 e o
+      expansor inverso, retificadores de ataque 3 ms e release 10 ms, as constantes nominais do NE570) e o conversor de 12
+      bits (quantizador ideal, fundo de escala de 2 V) com o clock que o D.TIME muda (a memória é fixa por faixa: 12,5-50,
+      50-200 e 200-800 ms, 1024, 4096 e 16384 palavras; girar o botão dobra o tom). Contra o circuito: o nível dos
+      filtros até 0,27 dB (30 Hz a 12 kHz); o tempo do eco dentro de 1 ms em 100 a 780 ms; o nível do caminho com o
+      compander em -0,17 dB, plano de 3 mV a 1 V; sinal/ruído+distorção de 35, 51 e 53 dB a 1 mV, 10 mV e 100 mV. A
+      referência é só dos filtros: o esquema completo do DD-3 não está publicado onde o método alcançou, então os valores
+      dos filtros são de projeto da topologia (peças E24, Butterworth), as constantes do compander são as nominais e o
+      conversor é ideal (sem dither nem não linearidade diferencial: nada foi medido do pedal). F.BACK: o ganho de volta
+      máximo é 0,8 (suposição: o overshoot de rajadas do compander soma uns 0,8 dB por passe, e acima disso o máximo
+      cresce; com 0,8 as repetições se seguram). A seco sempre inteiro (E.LEVEL soma o atraso). Plugin `dd3` (params
+      `e_level` 0 a 1, `f_back` 0 a 1, `d_time` 50 a 800 ms, e o pedal `engaged`; 0,5, 0,3, 300 e ligado), mono por canal.
+      Fica de fora: a faixa de 12,5 a 50 ms existe no modelo mas o plugin oferece 50 a 800 ms; o modo Hold; o ruído do
+      pedal. O registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A

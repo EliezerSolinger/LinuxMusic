@@ -1,0 +1,55 @@
+* Boss DD-3 Digital Delay, the analog parts only: the input coupling and buffer, the input (anti-alias) low-pass filter
+* (two unity-gain Sallen-Key stages, fourth order, near 7 kHz) and, after the converter, the output (reconstruction)
+* low-pass filter (two more, near 6.4 kHz). The converter, memory and the compander are not circuit elements here: they
+* are the equations' own (`analog/dd3.rs`), with the pedal's measured-style behavior; here the filters are cascaded
+* directly (the converter taken as a wire) so that the response of the pair can be A/B'd.
+* NOTE: the pedal's full schematic is not published in a form this brief could reach; the topology (buffer, SK filters
+* before and after the converter, companding around it) is the DD-2/DD-3 family's, the values are design values (E24 parts
+* giving the Butterworth-like fourth order at those corners), not read from the board.
+* The op-amps: a follower as G gm 1m into 100Meg with a 53 pF pole + follower Gb 0 o p o 10.
+VIN in 0 0
+Cin in b 1u
+Rb b 0 100k
+* the input buffer
+Gu0 0 p0 b x0 1m
+Rp0 p0 0 100meg
+Cp0 p0 0 53p
+Gb0 0 x0 p0 x0 10
+* input filter, stage 1: R 10k, C1 (feedback) 2.4n, C2 (to ground) 2.2n
+R1a x0 a1 10k
+R1b a1 b1 10k
+C1f a1 o1 2.4n
+C1g b1 0 2.2n
+Gu1 0 p1 b1 o1 1m
+Rp1 p1 0 100meg
+Cp1 p1 0 53p
+Gb1 0 o1 p1 o1 10
+* stage 2: C1 5.6n, C2 0.91n
+R2a o1 a2 10k
+R2b a2 b2 10k
+C2f a2 ain 5.6n
+C2g b2 0 910p
+Gu2 0 p2 b2 ain 1m
+Rp2 p2 0 100meg
+Cp2 p2 0 53p
+Gb2 0 ain p2 ain 10
+* output filter, stage 3: R 12k, C1 2.2n, C2 2.0n
+R3a ain a3 12k
+R3b a3 b3 12k
+C3f a3 o3 2.2n
+C3g b3 0 2n
+Gu3 0 p3 b3 o3 1m
+Rp3 p3 0 100meg
+Cp3 p3 0 53p
+Gb3 0 o3 p3 o3 10
+* stage 4: C1 5.1n, C2 0.82n
+R4a o3 a4 12k
+R4b a4 b4 12k
+C4f a4 dout 5.1n
+C4g b4 0 820p
+Gu4 0 p4 b4 dout 1m
+Rp4 p4 0 100meg
+Cp4 p4 0 53p
+Gb4 0 dout p4 dout 10
+*@ output dout dout 0
+*@ output ain ain 0

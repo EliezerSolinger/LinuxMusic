@@ -1,0 +1,13 @@
+{
+  "plugin:dd3": {
+    "defaults": {
+      "params": {
+        "d_time": 300.0,
+        "e_level": 0.5,
+        "engaged": 1.0,
+        "f_back": 0.3
+      }
+    },
+    "version": 1
+  }
+}
