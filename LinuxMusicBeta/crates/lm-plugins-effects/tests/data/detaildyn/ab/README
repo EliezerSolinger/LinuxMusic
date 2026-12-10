@@ -1,0 +1,13 @@
+Reference outputs of the originals for tests/detail_dyn.rs, mode by mode. Each <case>.f32 is the original's output, mono little-endian f32 at 48000 Hz: the de-esser cases 4800 frames (0.1 s), the transient and bands cases 12000 frames (0.25 s; the mangler holds its tracks back for its first 0.1 s). The bands cases are the transient mangler's outputs on the three bands (<case>.low/mid/high.f32); the test sums them.
+The inputs are made by the test itself (burst, hot, hits, sweep, the case table CASES; the bands by bands_of); they are not committed. LM_DETAIL_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test detail_dyn write_references_inputs writes them with commands.txt.
+Renderer: tools/ladspa-ab/render.c, binary /private/tmp/claude-501/wt/ladspa-ab/render. Libraries: build/plugins/ladspa/tap_deesser.so (TAP DeEsser, Tom Szilagyi) and build/plugins/ladspa/transient_1206.so (swh Transient mangler, Steve Harris). Every port is given explicitly, the defaults of the port included.
+
+Command lines (run in the directory of the inputs, with the library paths build/plugins/ladspa/<file>):
+render <tap_deesser.so> tap_deesser 48000 de_defaults.in.f32 de_defaults.f32 "Threshold Level [dB]=-20" "Frequency [Hz]=5500" "Sidechain Filter=0" "Monitor=0"
+render <tap_deesser.so> tap_deesser 48000 de_listen_sc.in.f32 de_listen_sc.f32 "Threshold Level [dB]=-30" "Frequency [Hz]=3000" "Sidechain Filter=1" "Monitor=1"
+render <tap_deesser.so> tap_deesser 48000 de_hot.in.f32 de_hot.f32 "Threshold Level [dB]=-10" "Frequency [Hz]=12000" "Sidechain Filter=0" "Monitor=0"
+render <transient_1206.so> transient 48000 tr_defaults.in.f32 tr_defaults.f32 "Attack speed=0.3" "Sustain time=0"
+render <transient_1206.so> transient 48000 tr_hits.in.f32 tr_hits.f32 "Attack speed=1" "Sustain time=-0.7"
+render <transient_1206.so> transient 48000 bd_spread.low.in.f32 bd_spread.low.f32 "Attack speed=0.5" "Sustain time=-0.5"
+render <transient_1206.so> transient 48000 bd_spread.mid.in.f32 bd_spread.mid.f32 "Attack speed=1" "Sustain time=0"
+render <transient_1206.so> transient 48000 bd_spread.high.in.f32 bd_spread.high.f32 "Attack speed=-0.5" "Sustain time=0.5"

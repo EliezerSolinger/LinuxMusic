@@ -1170,6 +1170,39 @@ pub fn switch(param: &'static str, x: f32, y: f32, kind: SwitchKind, color: u32,
     )
 }
 
+fn hotspot_draw(_: &mut Canvas, _: &SurfaceCx<'_>) {}
+
+/// An invisible two-position switch over a `w` x `h` area centred at `(x, y)` on the stepped 0-1 parameter `param`:
+/// a press flips it. What it flips is drawn by the face under it (a pedal's footswitch bound to a parameter)
+pub fn hotspot_switch(param: &'static str, x: f32, y: f32, w: f32, h: f32, name: &'static str) -> Control {
+    surface(
+        SurfaceSpec {
+            w,
+            h,
+            primary: param,
+            reads: std::slice::from_ref(Box::leak(Box::new(param))),
+            field_reads: &[],
+            draw: hotspot_draw,
+            texts: None,
+            handles: Some(switch_handles),
+            drag: Some(switch_drag),
+            grab: f32::INFINITY,
+            set_on_press: true,
+            live: false,
+            wheel: false,
+            wheel_edit: None,
+            wheel_at: None,
+            peaks: None,
+            markers: None,
+            tag: SwitchKind::Rocker.code() << 24,
+        },
+        param,
+        x - w / 2.0,
+        y - h / 2.0,
+        name,
+    )
+}
+
 // ---- sliders ---------------------------------------------------------------------------------------------------
 
 /// The caps of a vertical slider

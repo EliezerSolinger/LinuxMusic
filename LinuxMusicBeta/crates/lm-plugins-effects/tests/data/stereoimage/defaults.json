@@ -1,0 +1,22 @@
+{
+  "plugin:stereoimage": {
+    "defaults": {
+      "mode": "pan",
+      "params": {
+        "bassKeep": 1.0,
+        "bassSplit": 120.0,
+        "decodeWidth": 1.0,
+        "midGain": 0.0,
+        "pan": 0.0,
+        "panMono": 0.0,
+        "panTime": 10.0,
+        "panWidth": 0.5,
+        "sideGain": 0.0,
+        "spatialWidth": 48.0,
+        "vocal": -70.0
+      },
+      "solo": "off"
+    },
+    "version": 1
+  }
+}

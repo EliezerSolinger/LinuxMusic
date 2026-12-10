@@ -47,9 +47,13 @@ fn playing() -> Value {
     Value::empty_object().with("sample", Value::resource(Resource::new("audio", KEY).unwrap())).with("slices", slices())
 }
 
-/// The suite's keys land on the base note and the three slices
+/// The suite's keys land on the base note and the three slices; its level keys 60 and 69 land on the base note
+/// (the whole sample), long enough for the probes' windows (velocity 0.25–0.75 s, the rate probe 0.3–1.3 s)
 fn on_the_slices(key: u8) -> u8 {
-    69 + key % 4
+    match key {
+        60 | 69 => 69,
+        k => 70 + k % 3,
+    }
 }
 
 const SETUP: Setup = Setup { resources: Some(test_resource), playing: Some(playing), key_map: Some(on_the_slices) };

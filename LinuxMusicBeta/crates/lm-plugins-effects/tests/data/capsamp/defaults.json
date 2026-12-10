@@ -1,0 +1,33 @@
+{
+  "plugin:capsamp": {
+    "defaults": {
+      "model": "ampIV",
+      "params": {
+        "bass": 0.0,
+        "drive": 1.0,
+        "gain": 1.0,
+        "hi": 0.0,
+        "mid": 0.0,
+        "preTemperature": 0.25375,
+        "temperature": 0.5025,
+        "tone": 0.0,
+        "treble": 0.0,
+        "tsBass": 0.5,
+        "tsMid": 0.5,
+        "tsTreble": 0.5,
+        "vBass": 0.0,
+        "vDrive": 0.750025,
+        "vGain": 1.0,
+        "vtsBass": 0.5,
+        "vtsDrive": 0.250075,
+        "vtsGain": 2.25,
+        "vtsMid": 1.0,
+        "vtsTreble": 0.75,
+        "vtsWatts": 0.750025,
+        "watts": 77.5
+      },
+      "stack": "bassman59"
+    },
+    "version": 1
+  }
+}

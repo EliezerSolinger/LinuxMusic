@@ -14,9 +14,20 @@
 //! their C and C++ to Rust and proven against the compiled originals (`tests/room_reverbs.rs`, the references of
 //! `tests/data/roomreverbs/`). The arithmetic is the original's, in the original's order, with the single precision of the
 //! C as `f32` and its `double` promotions as `f64`; where the compiler fuses a multiply and an add (the references are
-//! built with clang on arm64), the port fuses the same products (`mul_add`). Where the original runs its setters once per
-//! host block, the port runs them at each block of 256 frames (the session's block size, the renderer's) and when a
-//! setting changed: the same values for a constant setting, a change lands where the event falls.
+//! built with clang on arm64), the port fuses the same products (`mul_add`). The original runs its setters once per host
+//! block; the port cuts the block into pieces at each event (the framework's grid), and a piece goes from the settings at
+//! its start to those at its end, frame by frame (the knobs' ramps). The levels (dry, early, tail, the TAP's dry and wet),
+//! the dampers, the T60, the blend, the decay and the TAP's feedbacks glide linearly; a constant setting is the original's
+//! value exactly. The original's taps keep the decay of the block before (it sets the room, then the time), so the port
+//! keeps that: the taps' decay is the time at the start of each 256-frame block (7 s for the first).
+//!
+//! Departures: (1) the early section's line is 44 000 samples at the rates the original was built for and longer at higher
+//! rates (the longest tap, the room at 300 m, reaches past 44 000 samples at 192 kHz; the original reads outside its line
+//! there, the port reads the sample the tap names). (2) The room size is clamped to its range, 1 to 300 m (a longer room
+//! would reach past the lines). (3) A change of room is a crossfade: a second GVerb engine starts at the new room, fed the same input, and the two outputs
+//! fade over 100 ms; the old engine keeps its tail during the fade, and a further change during a fade starts the incoming
+//! engine again. Both engines are allocated at the build. A delay length is never slewed (that would be a Doppler sweep).
+//! (4) The feedback lines and the filters are flushed below the flush floor (GVerb's flush_to_zero, as the diffusers are).
 //!
 //! Measured (48 kHz, the test's cases): GVerb matches its reference to -108 to -113 dB and JVRev to -136 to -147 dB.
 //! TAP is -70 to -93 dB: its reference is built with `-ffast-math`, which reassociates the float sums of its filters
@@ -282,9 +293,6 @@ fn flush(f: f32) -> f32 {
     if (f.to_bits() & 0x7f80_0000) < 0x0800_0000 { 0.0 } else { f }
 }
 
-/// The host block of the settings: the session's (256 frames), at which the original's run works them out
-const BLOCK: usize = 256;
-
 /// caps' denormal guard, the offset that is added and taken back (see the header)
 const NOISE_FLOOR: f32 = 5e-14;
 
@@ -309,6 +317,18 @@ impl Fixed {
         self.buf[(self.idx + size - n) % size]
     }
 
+    /// The sample `n` writes ago, `n` fractional: between the two samples either side of it (exact when it is whole)
+    #[inline]
+    fn read_at(&self, n: f32) -> f32 {
+        let whole = n as usize;
+        let frac = n - whole as f32;
+        if frac == 0.0 {
+            self.read(whole)
+        } else {
+            (1.0 - frac) * self.read(whole) + frac * self.read(whole + 1)
+        }
+    }
+
     #[inline]
     fn write(&mut self, x: f32) {
         self.buf[self.idx] = x;
@@ -320,17 +340,16 @@ impl Fixed {
     }
 }
 
-/// `ty_damper`: a one-pole low-pass whose damping is the share of the old value
+/// `ty_damper`: a one-pole low-pass whose damping is the share of the old value (the piece's damping, per sample)
 #[derive(Clone, Copy, Debug, Default)]
 struct Damper {
-    damping: f32,
     delay: f32,
 }
 
 impl Damper {
     #[inline]
-    fn run(&mut self, x: f32) -> f32 {
-        let y = f64::from(x).mul_add(1.0 - f64::from(self.damping), f64::from(self.delay * self.damping)) as f32;
+    fn run(&mut self, x: f32, damping: f32) -> f32 {
+        let y = flush(f64::from(x).mul_add(1.0 - f64::from(damping), f64::from(self.delay * damping)) as f32);
         self.delay = y;
         y
     }
@@ -377,55 +396,123 @@ fn fdn_matrix(a: [f32; 4]) -> [f32; 4] {
 }
 
 const FDN: usize = 4;
-/// The tapped early section's delay line (`fixeddelay_make(44000)`)
+/// The tapped early section's delay line (`fixeddelay_make(44000)`), at least this long
 const TAP_LINE: usize = 44_000;
+
+/// The length of the early section's line at a rate: the longest tap (the room at its largest, 300 m) reaches back
+/// its own length, so the line is longer than that (at the rates the original's line was enough for, it is 44 000)
+fn tap_line_len(rate: u32) -> usize {
+    let largest = (rate as f32 * 300.0) * 0.00294;
+    TAP_LINE.max(6 + round_even(0.410 * largest) as usize)
+}
+
+/// The settings of GVerb at one frame: the levels, the dampers, and the lengths and gains the room and the time set
+/// (`gverb_set_roomsize`, `gverb_set_revtime`, ...). A piece's settings go from the ones at its start to the ones at its
+/// end, frame by frame; the lengths are fractional in between (the lines are read between their samples)
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct GvPoint {
+    dry: f32,
+    early: f32,
+    tail: f32,
+    damping: f32,
+    input_damping: f32,
+    len: [f32; FDN],
+    gain: [f32; FDN],
+    tap_len: [f32; FDN],
+    tap_gain: [f32; FDN],
+}
+
+/// The host block of the original's settings (the session's 256 frames)
+const BLOCK: usize = 256;
+
+/// `gverb_set_revtime`'s decay per sample, for a time in seconds
+fn decay_alpha(rate: u32, revtime: f32) -> f32 {
+    let ga = 10f32.powf(-60.0f32 / 20.0f32);
+    let n = f64::from(rate as f32 * revtime);
+    ga.powf((1.0f64 / n) as f32)
+}
+
+impl GvPoint {
+    /// The settings at one end of a piece: `v` gives each key's value there. The taps take the decay `tap_alpha`: the
+    /// original sets the room before the time, so its taps keep the decay of the block before (see `Gverb::process`)
+    fn at(rate: u32, v: impl Fn(usize) -> f32, tap_alpha: f32) -> Self {
+        // the room's range (the schema's): a longer room would reach past the lines
+        let room = clamp64(v(GV_ROOM), 1.0, 300.0);
+        let roomsize = if room <= 1.0 || room.is_nan() { 1.0 } else { room };
+        let largest = (rate as f32 * roomsize) * 0.00294;
+        let fdn_len = [
+            round_even(1.000_000 * largest),
+            round_even(0.816_490 * largest),
+            round_even(0.707_100 * largest),
+            round_even(0.632_450 * largest),
+        ];
+        let tap_len = [
+            5.0 + round_even(0.410 * largest),
+            5.0 + round_even(0.300 * largest),
+            5.0 + round_even(0.155 * largest),
+            5.0 + round_even(0.000 * largest),
+        ];
+        let alpha = decay_alpha(rate, v(GV_REVTIME));
+        Self {
+            dry: db_co(v(GV_DRY)),
+            early: db_co(v(GV_EARLY)),
+            tail: db_co(v(GV_TAIL)),
+            damping: v(GV_DAMPING),
+            input_damping: (1.0 - f64::from(v(GV_BANDWIDTH))) as f32,
+            len: fdn_len,
+            gain: std::array::from_fn(|i| -alpha.powf(fdn_len[i])),
+            tap_len,
+            tap_gain: std::array::from_fn(|i| tap_alpha.powf(tap_len[i])),
+        }
+    }
+
+    /// The settings `t` of the way from `a` to `b` (linear, as the knobs ramp)
+    #[inline]
+    fn mix(a: &Self, b: &Self, t: f32) -> Self {
+        let l = |x: f32, y: f32| x + (y - x) * t;
+        Self {
+            dry: l(a.dry, b.dry),
+            early: l(a.early, b.early),
+            tail: l(a.tail, b.tail),
+            damping: l(a.damping, b.damping),
+            input_damping: l(a.input_damping, b.input_damping),
+            len: std::array::from_fn(|i| l(a.len[i], b.len[i])),
+            gain: std::array::from_fn(|i| l(a.gain[i], b.gain[i])),
+            tap_len: std::array::from_fn(|i| l(a.tap_len[i], b.tap_len[i])),
+            tap_gain: std::array::from_fn(|i| l(a.tap_gain[i], b.tap_gain[i])),
+        }
+    }
+}
 
 struct Gverb {
     rate: u32,
-    /// The decay factor per sample (double, as the original keeps it)
-    alpha: f64,
-    roomsize: f32,
-    largestdelay: f32,
-    inputbandwidth: f32,
-    taillevel: f32,
-    earlylevel: f32,
-    fdndamping: f32,
-    dryc: f32,
-    inputdamper: Damper,
-    fdndels: Vec<Fixed>,
-    fdnlens: [usize; FDN],
-    fdngains: [f32; FDN],
-    fdndamps: [Damper; FDN],
+    /// the room this engine is at (its delay lengths follow it; the knob's room is the crossfade's business)
+    room: f32,
+    /// the frames processed so far, and the decay the taps keep for the block in progress (see `process`)
+    frames_done: usize,
+    tap_alpha: f32,
     ldifs: Vec<Diffuser>,
     rdifs: Vec<Diffuser>,
+    inputdamper: Damper,
+    fdndels: Vec<Fixed>,
+    fdndamps: [Damper; FDN],
     tapdelay: Fixed,
-    taps: [usize; FDN],
-    tapgains: [f32; FDN],
     d: [f32; FDN],
     u: [f32; FDN],
 }
 
 impl Gverb {
-    /// `gverb_new(rate, 300, 50, 7, 0.5, 15, 0.5, 0.5, 0.5)`, the constructor of the instantiate; the settings it sets
-    /// are the ones the first piece sets again (the same sequence, so they are not kept)
-    fn new(rate: u32) -> Self {
+    /// `gverb_new(rate, 300, 50, 7, 0.5, 15, 0.5, 0.5, 0.5)`: the diffusers' and the lines' sizes (fixed for the unit's
+    /// life, from the constructor's room of 50 m); the settings come with the first piece
+    fn new(rate: u32, room: f32) -> Self {
         let rate_f = rate as f32;
         let maxroomsize = 300.0f32;
         let roomsize0 = 50.0f32;
-        let revtime0 = 7.0f32;
         let spread = 15.0f32;
         let maxdelay = ((rate_f * maxroomsize) as f64 / 340.0) as f32;
         let largest0 = ((rate_f * roomsize0) as f64 / 340.0) as f32;
-        let ga = 10f32.powf(-60.0f32 / 20.0f32);
-        let n = (rate_f * revtime0) as i32;
-        let alpha = f64::from(ga).powf(1.0 / f64::from(n));
-        let gb = [
-            (1.0f64 * f64::from(largest0)) as f32,
-            (0.816_490f64 * f64::from(largest0)) as f32,
-            (0.707_100f64 * f64::from(largest0)) as f32,
-            (0.632_450f64 * f64::from(largest0)) as f32,
-        ];
-        let fdnlen3 = round_even(gb[3]) as i32;
+        let gb3 = (0.632_450f64 * f64::from(largest0)) as f32;
+        let fdnlen3 = round_even(gb3) as i32;
         let diffscale = fdnlen3 as f32 / 1341.0f32;
         // the diffusers' sizes (the constructor's, fixed for the unit's life)
         let spread1 = spread;
@@ -461,114 +548,45 @@ impl Gverb {
             Diffuser::new(((diffscale * r[3] as f32) as i32) as usize, 0.625),
         ];
         let line = (maxdelay as i32 + 1000) as usize;
-        let mut gverb = Self {
+        Self {
             rate,
-            alpha,
-            roomsize: roomsize0,
-            largestdelay: largest0,
-            inputbandwidth: 0.5,
-            taillevel: 0.5,
-            earlylevel: 0.5,
-            fdndamping: 0.5,
-            dryc: 0.0,
-            inputdamper: Damper { damping: 0.5, delay: 0.0 },
-            fdndels: (0..FDN).map(|_| Fixed::new(line)).collect(),
-            fdnlens: [0; FDN],
-            fdngains: [0.0; FDN],
-            fdndamps: [Damper { damping: 0.5, delay: 0.0 }; FDN],
+            room,
+            frames_done: 0,
+            tap_alpha: decay_alpha(rate, 7.0),
             ldifs,
             rdifs,
-            tapdelay: Fixed::new(TAP_LINE),
-            taps: [0; FDN],
-            tapgains: [0.0; FDN],
+            inputdamper: Damper::default(),
+            fdndels: (0..FDN).map(|_| Fixed::new(line)).collect(),
+            fdndamps: [Damper::default(); FDN],
+            tapdelay: Fixed::new(tap_line_len(rate)),
             d: [0.0; FDN],
             u: [0.0; FDN],
-        };
-        gverb.set_roomsize(roomsize0);
-        gverb
-    }
-
-    fn set_roomsize(&mut self, a: f32) {
-        self.roomsize = if a <= 1.0 || a.is_nan() { 1.0 } else { a };
-        self.largestdelay = (self.rate as f32 * self.roomsize) * 0.00294;
-        let ld = self.largestdelay;
-        self.fdnlens = [
-            round_even(1.000_000 * ld) as usize,
-            round_even(0.816_490 * ld) as usize,
-            round_even(0.707_100 * ld) as usize,
-            round_even(0.632_450 * ld) as usize,
-        ];
-        let alpha = self.alpha as f32;
-        for i in 0..FDN {
-            self.fdngains[i] = -alpha.powf(self.fdnlens[i] as f32);
         }
-        self.taps = [
-            5 + round_even(0.410 * ld) as usize,
-            5 + round_even(0.300 * ld) as usize,
-            5 + round_even(0.155 * ld) as usize,
-            5 + round_even(0.000 * ld) as usize,
-        ];
-        for i in 0..FDN {
-            self.tapgains[i] = alpha.powf(self.taps[i] as f32);
-        }
-    }
-
-    fn set_revtime(&mut self, a: f32) {
-        let ga = 10f32.powf(-60.0f32 / 20.0f32);
-        let n = f64::from(self.rate as f32 * a);
-        self.alpha = f64::from(ga.powf((1.0f64 / n) as f32));
-        let alpha = self.alpha as f32;
-        for i in 0..FDN {
-            self.fdngains[i] = -alpha.powf(self.fdnlens[i] as f32);
-        }
-    }
-
-    fn set_damping(&mut self, a: f32) {
-        self.fdndamping = a;
-        for dmp in &mut self.fdndamps {
-            dmp.damping = a;
-        }
-    }
-
-    fn set_inputbandwidth(&mut self, a: f32) {
-        self.inputbandwidth = a;
-        self.inputdamper.damping = (1.0 - f64::from(a)) as f32;
-    }
-
-    /// One block's setters, in the original's order, then the piece
-    fn refresh(&mut self, k: &Params) {
-        self.dryc = db_co(k.get(GV_DRY));
-        self.set_roomsize(k.get(GV_ROOM));
-        self.set_revtime(k.get(GV_REVTIME));
-        self.set_damping(k.get(GV_DAMPING));
-        self.set_inputbandwidth(k.get(GV_BANDWIDTH));
-        self.earlylevel = db_co(k.get(GV_EARLY));
-        self.taillevel = db_co(k.get(GV_TAIL));
     }
 
     /// `gverb_do`: one sample of mono input, the two sides out
     #[inline]
-    fn tank(&mut self, x: f32) -> (f32, f32) {
+    fn tank(&mut self, x: f32, p: &GvPoint) -> (f32, f32) {
         let x = if x.is_nan() || x.abs() > 100_000.0 { 0.0 } else { x };
-        let z = self.inputdamper.run(x);
+        let z = self.inputdamper.run(x, p.input_damping);
         let z = self.ldifs[0].run(z);
         for i in 0..FDN {
-            self.u[i] = self.tapgains[i] * self.tapdelay.read(self.taps[i]);
+            self.u[i] = p.tap_gain[i] * self.tapdelay.read_at(p.tap_len[i]);
         }
-        self.tapdelay.write(z);
+        self.tapdelay.write(flush(z));
         for i in 0..FDN {
-            self.d[i] = self.fdndamps[i].run(self.fdngains[i] * self.fdndels[i].read(self.fdnlens[i]));
+            self.d[i] = self.fdndamps[i].run(p.gain[i] * self.fdndels[i].read_at(p.len[i]), p.damping);
         }
         let mut sum = 0.0f32;
         let mut sign = 1.0f32;
         for i in 0..FDN {
-            sum += sign * (self.taillevel * self.d[i] + self.earlylevel * self.u[i]);
+            sum += sign * (p.tail * self.d[i] + p.early * self.u[i]);
             sign = -sign;
         }
-        sum = x.mul_add(self.earlylevel, sum);
+        sum = x.mul_add(p.early, sum);
         let f = fdn_matrix(self.d);
         for i in 0..FDN {
-            self.fdndels[i].write(self.u[i] + f[i]);
+            self.fdndels[i].write(flush(self.u[i] + f[i]));
         }
         let mut lsum = sum;
         let mut rsum = sum;
@@ -581,17 +599,36 @@ impl Gverb {
         (lsum, rsum)
     }
 
-    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params, due: bool) {
-        if due {
-            self.refresh(k);
+    /// A new room: the engine starts again at it, its lines empty (the crossfade feeds it from here)
+    fn start(&mut self, room: f32) {
+        self.room = room;
+        self.frames_done = 0;
+        self.reset();
+    }
+
+    /// The settings at the two ends of a piece of `len` frames, for this engine's room. The original sets the room, then
+    /// the time, once a 256-frame block: its taps keep the decay of the block before, which is the time at the block's
+    /// start (the constructor's 7 s for the first block)
+    fn piece(&mut self, k: &Params, len: usize) -> (GvPoint, GvPoint) {
+        if self.frames_done % BLOCK == 0 {
+            self.tap_alpha = if self.frames_done == 0 {
+                decay_alpha(self.rate, 7.0)
+            } else {
+                decay_alpha(self.rate, k.ramp(GV_REVTIME).from)
+            };
         }
-        let dryc = self.dryc;
-        for frame in frames.iter_mut() {
-            let x = 0.5 * (frame[0] + frame[1]);
-            let (l, r) = self.tank(x);
-            frame[0] = x.mul_add(dryc, l);
-            frame[1] = x.mul_add(dryc, r);
-        }
+        self.frames_done += len;
+        let (room, tap_alpha) = (self.room, self.tap_alpha);
+        let a = GvPoint::at(self.rate, |i| if i == GV_ROOM { room } else { k.ramp(i).from }, tap_alpha);
+        let b = GvPoint::at(self.rate, |i| if i == GV_ROOM { room } else { k.ramp(i).to }, tap_alpha);
+        (a, b)
+    }
+
+    /// One frame: the input (the mean of the two sides) at the settings `p`, the two sides out
+    #[inline]
+    fn sample(&mut self, x: f32, p: &GvPoint) -> [f32; 2] {
+        let (l, r) = self.tank(x, p);
+        [x.mul_add(p.dry, l), x.mul_add(p.dry, r)]
     }
 
     fn reset(&mut self) {
@@ -608,6 +645,81 @@ impl Gverb {
         self.d = [0.0; FDN];
         self.u = [0.0; FDN];
         self.tapdelay.clear();
+    }
+}
+
+/// The crossfade's length, in seconds: a change of room is heard as a fade from the old room to the new one
+const ROOM_FADE_SECONDS: f32 = 0.1;
+
+/// GVerb's room with two engines, both allocated at the build: the active one, and the one a change of room starts. A
+/// change of room starts the other at the new room (fed the same input from there) and fades the outputs over
+/// `ROOM_FADE_SECONDS`; the old engine keeps ringing its tail during the fade, and is then left. A change during a fade
+/// waits as the pending room, and the next fade starts toward it when this one is over (never a restart mid-fade)
+struct GvFade {
+    rate: u32,
+    engines: [Box<Gverb>; 2],
+    active: usize,
+    /// the frames into the fade, while one runs
+    fade: Option<usize>,
+}
+
+impl GvFade {
+    fn new(rate: u32, room: f32) -> Self {
+        let room = clamp64(room, 1.0, 300.0);
+        Self { rate, engines: [Box::new(Gverb::new(rate, room)), Box::new(Gverb::new(rate, room))], active: 0, fade: None }
+    }
+
+    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params) {
+        let target = clamp64(k.ramp(GV_ROOM).to, 1.0, 300.0);
+        let old = self.active;
+        let new = 1 - old;
+        // a change of room, when no fade runs, starts the other engine at the new room. During a fade the newest room is
+        // the pending one: the knob's value is read again at the next block, so the latest value wins and the ones in
+        // between are dropped; the next fade starts from the engine that has gone idle
+        if self.fade.is_none() && self.engines[old].room != target {
+            self.engines[new].start(target);
+            self.fade = Some(0);
+        }
+        let fade_len = ((self.rate as f32 * ROOM_FADE_SECONDS) as usize).max(1);
+        let len = frames.len();
+        let pa = self.engines[old].piece(k, len);
+        // (the incoming engine's settings are only needed during a fade)
+        let pb = if self.fade.is_some() { self.engines[new].piece(k, len) } else { pa };
+        let n = len.max(1) as f32;
+        let mut fade = self.fade;
+        let mut active = old;
+        for (f, frame) in frames.iter_mut().enumerate() {
+            let t = f as f32 / n;
+            let x = 0.5 * (frame[0] + frame[1]);
+            let at = |pts: &(GvPoint, GvPoint), steady_ab: bool| if steady_ab { pts.0 } else { GvPoint::mix(&pts.0, &pts.1, t) };
+            match fade {
+                None => {
+                    let p = if active == old { at(&pa, pa.0 == pa.1) } else { at(&pb, pb.0 == pb.1) };
+                    *frame = self.engines[active].sample(x, &p);
+                }
+                Some(fr) => {
+                    let out_old = self.engines[old].sample(x, &at(&pa, pa.0 == pa.1));
+                    let out_new = self.engines[new].sample(x, &at(&pb, pb.0 == pb.1));
+                    let w = (fr as f32 / fade_len as f32).min(1.0);
+                    *frame = [(1.0 - w) * out_old[0] + w * out_new[0], (1.0 - w) * out_old[1] + w * out_new[1]];
+                    fade = if fr + 1 >= fade_len {
+                        active = new;
+                        None
+                    } else {
+                        Some(fr + 1)
+                    };
+                }
+            }
+        }
+        self.active = active;
+        self.fade = fade;
+    }
+
+    fn reset(&mut self) {
+        for e in &mut self.engines {
+            e.reset();
+        }
+        self.fade = None;
     }
 }
 
@@ -707,17 +819,12 @@ fn jv_lengths(fs: f64) -> [usize; 9] {
 struct JvRev {
     rate: u32,
     fs: f64,
-    /// the four combs' feedback factors
-    comb_c: [f32; 4],
     comb: [Delay; 4],
     allpass: [Delay; 3],
     left: Delay,
     right: Delay,
     lengths: [usize; 9],
-    /// the T60 the combs were set for (None: not yet)
-    t60: Option<f32>,
     apc: f64,
-    wet: f64,
 }
 
 impl JvRev {
@@ -726,43 +833,38 @@ impl JvRev {
         Self {
             rate,
             fs: f64::from(rate),
-            comb_c: [0.0; 4],
             comb: std::array::from_fn(|i| Delay::new(lengths[i])),
             allpass: std::array::from_fn(|i| Delay::new(lengths[i + 4])),
             left: Delay::new(lengths[7]),
             right: Delay::new(lengths[8]),
             lengths,
-            t60: None,
             apc: 0.7,
-            wet: 0.07,
         }
     }
 
-    /// `JVRev::set_t60`
-    fn set_t60(&mut self, t: f32) {
-        let t = if 0.000_01f64 > f64::from(t) { 0.000_01f32 } else { t };
-        for i in 0..4 {
-            self.comb_c[i] = 10f64.powf(-3.0 * self.lengths[i] as f64 / (f64::from(t) * self.fs)) as f32;
-        }
+    /// `JVRev::set_t60`: the feedback of each comb for a T60
+    fn comb_c(&self, t60: f32) -> [f32; 4] {
+        let t = if 0.000_01f64 > f64::from(t60) { 0.000_01f32 } else { t60 };
+        std::array::from_fn(|i| 10f64.powf(-3.0 * self.lengths[i] as f64 / (f64::from(t) * self.fs)) as f32)
     }
 
-    fn refresh(&mut self, k: &Params) {
-        let t = clamp64(k.get(JV_T60), 0.0, 4.6);
-        if self.t60 != Some(t) {
-            self.set_t60(t);
-            self.t60 = Some(t);
-        }
-        self.wet = f64::from(clamp64(k.get(JV_BLEND), 0.0, 0.28));
-    }
-
-    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params, due: bool) {
-        if due {
-            self.refresh(k);
-        }
-        let wet = self.wet;
-        let dry = 1.0 - wet;
+    /// A piece: the T60 and the blend go from their values at its start to those at its end, frame by frame
+    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params) {
+        let c0 = self.comb_c(clamp64(k.ramp(JV_T60).from, 0.0, 4.6));
+        let c1 = self.comb_c(clamp64(k.ramp(JV_T60).to, 0.0, 4.6));
+        let w0 = f64::from(clamp64(k.ramp(JV_BLEND).from, 0.0, 0.28));
+        let w1 = f64::from(clamp64(k.ramp(JV_BLEND).to, 0.0, 0.28));
+        let steady = c0 == c1 && w0 == w1;
+        let n = frames.len().max(1);
         let apc = -self.apc;
-        for frame in frames.iter_mut() {
+        for (f, frame) in frames.iter_mut().enumerate() {
+            let (c, wet) = if steady {
+                (c0, w0)
+            } else {
+                let t = f as f32 / n as f32;
+                (std::array::from_fn(|j| c0[j] + (c1[j] - c0[j]) * t), w0 + (w1 - w0) * (f as f64 / n as f64))
+            };
+            let dry = 1.0 - wet;
             let x0 = 0.5 * (frame[0] + frame[1]);
             let mut a = x0 + NOISE_FLOOR;
             let x = (f64::from(x0) * dry) as f32;
@@ -770,15 +872,15 @@ impl JvRev {
             a = lattice(&mut self.allpass[1], a, apc);
             a = lattice(&mut self.allpass[2], a, apc);
             a -= NOISE_FLOOR;
-            let mut t = 0.0f32;
+            let mut tank = 0.0f32;
             for j in 0..4 {
                 // JVComb::process
-                let y = a + self.comb_c[j] * self.comb[j].get();
+                let y = a + c[j] * self.comb[j].get();
                 self.comb[j].put(y);
-                t += y;
+                tank += y;
             }
-            frame[0] = (f64::from(x) + wet * f64::from(self.left.putget(t))) as f32;
-            frame[1] = (f64::from(x) + wet * f64::from(self.right.putget(t))) as f32;
+            frame[0] = (f64::from(x) + wet * f64::from(self.left.putget(tank))) as f32;
+            frame[1] = (f64::from(x) + wet * f64::from(self.right.putget(tank))) as f32;
         }
     }
 
@@ -1474,6 +1576,23 @@ impl Biquad {
     }
 }
 
+/// `comp_coeffs`' feedback of a comb's pair for a decay, at the comb's length as it is now
+fn comb_feedback(c: &Comb, decay: f32, sr: f32) -> f32 {
+    let e = 1000.0f32 * c.buflen as f32 * FR_R_COMP.mul_add(c.freq_resp, 1.0)
+        / (c.feedback / 100.0f32).powf(0.89)
+        / decay
+        / sr;
+    0.001f32.powf(e)
+}
+
+/// `comp_coeffs`' feedback and input gain of an allpass's pair for a decay, at the allpass's length as it is now
+fn allp_coefficients(a: &Allp, decay: f32, sr: f32) -> (f32, f32) {
+    let e = 11_000.0f32 * a.buflen as f32 / (a.feedback / 100.0f32).powf(0.88) / decay / sr;
+    let g = 0.001f32.powf(e);
+    let in_gain = -0.06f32 / (a.feedback / 100.0f32) / ((decay + 3500.0f32) / 10_000.0f32).powf(1.5);
+    (g, in_gain)
+}
+
 /// `push_buffer`: the word that falls out of the ring, the new one in, the read point on
 #[inline]
 fn push(buf: &mut [i32], buflen: usize, pos: &mut usize, x: i32) -> i32 {
@@ -1490,6 +1609,9 @@ fn push(buf: &mut [i32], buflen: usize, pos: &mut usize, x: i32) -> i32 {
 struct Comb {
     feedback: f32,
     fb_gain: f32,
+    /// the feedback at the start and at the end of the piece (the decay's glide)
+    fb_from: f32,
+    fb_to: f32,
     freq_resp: f32,
     buf: Vec<i32>,
     buflen: usize,
@@ -1516,6 +1638,11 @@ struct Allp {
     feedback: f32,
     fb_gain: f32,
     in_gain: f32,
+    /// the feedback and the input gain at the start and at the end of the piece (the decay's glide)
+    fb_from: f32,
+    fb_to: f32,
+    in_from: f32,
+    in_to: f32,
     buf: Vec<i32>,
     buflen: usize,
     pos: usize,
@@ -1542,11 +1669,8 @@ struct Tap {
     num_allps: usize,
     low: [Biquad; 2],
     high: [Biquad; 2],
-    old_decay: f32,
     old_stereo: f32,
     old_mode: f32,
-    dry: f32,
-    wet: f32,
     combs_on: bool,
     allps_on: bool,
     bandpass_on: bool,
@@ -1558,7 +1682,7 @@ impl Tap {
         let allp_len = (MAX_ALLP_DELAY as usize) * rate as usize / 1000;
         let max_combs = ROOMS.iter().map(|r| r.combs.len()).max().unwrap_or(0);
         let max_allps = ROOMS.iter().map(|r| r.allps.len()).max().unwrap_or(0);
-        let mut tap = Self {
+        let tap = Self {
             rate,
             sr: rate as f32,
             combs: (0..2 * max_combs)
@@ -1571,6 +1695,8 @@ impl Tap {
                     pos: 0,
                     filter: Biquad::default(),
                     last_out: 0,
+                    fb_from: 0.0,
+                    fb_to: 0.0,
                 })
                 .collect(),
             allps: (0..2 * max_allps)
@@ -1582,23 +1708,22 @@ impl Tap {
                     buflen: 0,
                     pos: 0,
                     last_out: 0,
+                    fb_from: 0.0,
+                    fb_to: 0.0,
+                    in_from: 0.0,
+                    in_to: 0.0,
                 })
                 .collect(),
             num_combs: 0,
             num_allps: 0,
             low: [Biquad::default(); 2],
             high: [Biquad::default(); 2],
-            old_decay: -10.0,
             old_stereo: -10.0,
             old_mode: -10.0,
-            dry: 1.0,
-            wet: 1.0,
             combs_on: true,
             allps_on: true,
             bandpass_on: true,
         };
-        tap.dry = db_co(0.0);
-        tap.wet = db_co(0.0);
         tap
     }
 
@@ -1643,7 +1768,8 @@ impl Tap {
     }
 
     /// `comp_coeffs`: the feedbacks of the lines for the decay, and the sides' lengths (the enhanced stereo: one side a
-    /// little shorter). The original takes a side's length before its own change in the same pass, and so do we
+    /// little shorter). The original takes a side's length before its own change in the same pass, and so do we. Run
+    /// when the room or the enhanced stereo changes: the feedbacks then are the decay's at its end, with no glide
     fn comp_coeffs(&mut self, decay: f32, stereo: f32, mode: f32) {
         if mode != self.old_mode {
             self.load(mode as usize);
@@ -1651,14 +1777,12 @@ impl Tap {
         let sr = self.sr;
         for i in 0..self.num_combs / 2 {
             let (l, r) = (2 * i, 2 * i + 1);
-            let c = &self.combs[l];
-            let e = 1000.0f32 * c.buflen as f32 * FR_R_COMP.mul_add(c.freq_resp, 1.0)
-                / (c.feedback / 100.0f32).powf(0.89)
-                / decay
-                / sr;
-            let g = 0.001f32.powf(e);
-            self.combs[l].fb_gain = g;
-            self.combs[r].fb_gain = g;
+            let g = comb_feedback(&self.combs[l], decay, sr);
+            for c in [l, r] {
+                self.combs[c].fb_gain = g;
+                self.combs[c].fb_from = g;
+                self.combs[c].fb_to = g;
+            }
             if stereo > 0.0 {
                 if i % 2 == 0 {
                     self.combs[r].buflen = (ENH_STEREO_RATIO * self.combs[l].buflen as f32) as usize;
@@ -1673,14 +1797,15 @@ impl Tap {
         }
         for i in 0..self.num_allps / 2 {
             let (l, r) = (2 * i, 2 * i + 1);
-            let a = &self.allps[l];
-            let e = 11_000.0f32 * a.buflen as f32 / (a.feedback / 100.0f32).powf(0.88) / decay / sr;
-            let g = 0.001f32.powf(e);
-            let in_gain = -0.06f32 / (a.feedback / 100.0f32) / ((decay + 3500.0f32) / 10_000.0f32).powf(1.5);
-            self.allps[l].fb_gain = g;
-            self.allps[r].fb_gain = g;
-            self.allps[l].in_gain = in_gain;
-            self.allps[r].in_gain = in_gain;
+            let (g, in_gain) = allp_coefficients(&self.allps[l], decay, sr);
+            for c in [l, r] {
+                self.allps[c].fb_gain = g;
+                self.allps[c].fb_from = g;
+                self.allps[c].fb_to = g;
+                self.allps[c].in_gain = in_gain;
+                self.allps[c].in_from = in_gain;
+                self.allps[c].in_to = in_gain;
+            }
             if stereo > 0.0 {
                 if i % 2 == 0 {
                     self.allps[r].buflen = (ENH_STEREO_RATIO * self.allps[l].buflen as f32) as usize;
@@ -1695,30 +1820,87 @@ impl Tap {
         }
     }
 
-    /// `run_Reverb`'s start: the settings that changed are worked out again, then the switches and the levels
+    /// The decay moved within a room and an enhanced stereo that stay: the feedbacks go from the decay at the piece's
+    /// start to the decay at its end (the lengths as they are now, as the original's next pass takes them)
+    fn glide_coeffs(&mut self, decay0: f32, decay1: f32) {
+        let sr = self.sr;
+        for i in 0..self.num_combs / 2 {
+            let (l, r) = (2 * i, 2 * i + 1);
+            let g0 = comb_feedback(&self.combs[l], decay0, sr);
+            let g1 = comb_feedback(&self.combs[l], decay1, sr);
+            for c in [l, r] {
+                self.combs[c].fb_from = g0;
+                self.combs[c].fb_to = g1;
+            }
+        }
+        for i in 0..self.num_allps / 2 {
+            let (l, r) = (2 * i, 2 * i + 1);
+            let (g0, in0) = allp_coefficients(&self.allps[l], decay0, sr);
+            let (g1, in1) = allp_coefficients(&self.allps[l], decay1, sr);
+            for c in [l, r] {
+                self.allps[c].fb_from = g0;
+                self.allps[c].fb_to = g1;
+                self.allps[c].in_from = in0;
+                self.allps[c].in_to = in1;
+            }
+        }
+    }
+
+    /// The feedbacks and the input gains at `t` of the way through the piece
+    fn set_gains(&mut self, t: f32) {
+        for c in &mut self.combs[..self.num_combs] {
+            c.fb_gain = c.fb_from + (c.fb_to - c.fb_from) * t;
+        }
+        for a in &mut self.allps[..self.num_allps] {
+            a.fb_gain = a.fb_from + (a.fb_to - a.fb_from) * t;
+            a.in_gain = a.in_from + (a.in_to - a.in_from) * t;
+        }
+    }
+
+    /// `run_Reverb`'s start: the room and the enhanced stereo (their changes are structural), else the decay's glide
     fn refresh(&mut self, k: &Params, room: usize) {
-        let decay = limit(k.get(TAP_DECAY), 0.0, 10_000.0);
+        let decay0 = limit(k.ramp(TAP_DECAY).from, 0.0, 10_000.0);
+        let decay1 = limit(k.ramp(TAP_DECAY).to, 0.0, 10_000.0);
         let stereo = limit(k.get(TAP_STEREO), -2.0, 2.0);
         let mode = room as f32;
-        if decay != self.old_decay || stereo != self.old_stereo || mode != self.old_mode {
-            self.comp_coeffs(decay, stereo, mode);
-            self.old_decay = decay;
-            self.old_stereo = stereo;
+        if mode != self.old_mode || stereo != self.old_stereo {
+            self.comp_coeffs(decay1, stereo, mode);
             self.old_mode = mode;
+            self.old_stereo = stereo;
+        } else if decay0 != decay1 {
+            // (only a decay that moves is worked out again, as the original's comp_coeffs is run only then)
+            self.glide_coeffs(decay0, decay1);
         }
-        self.dry = db_co(limit(k.get(TAP_DRY), -70.0, 10.0));
-        self.wet = db_co(limit(k.get(TAP_WET), -70.0, 10.0));
+    }
+
+    /// The glide is over: the feedbacks rest at the decay's end, to be the ones of the next piece's start
+    fn settle_coeffs(&mut self) {
+        for c in &mut self.combs[..self.num_combs] {
+            c.fb_from = c.fb_to;
+        }
+        for a in &mut self.allps[..self.num_allps] {
+            a.fb_from = a.fb_to;
+            a.in_from = a.in_to;
+        }
+    }
+
+    /// A piece: the levels and the feedbacks go from their values at the piece's start to those at its end
+    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params, room: usize) {
+        self.refresh(k, room);
+        let dry0 = db_co(limit(k.ramp(TAP_DRY).from, -70.0, 10.0));
+        let dry1 = db_co(limit(k.ramp(TAP_DRY).to, -70.0, 10.0));
+        let wet0 = db_co(limit(k.ramp(TAP_WET).from, -70.0, 10.0));
+        let wet1 = db_co(limit(k.ramp(TAP_WET).to, -70.0, 10.0));
         self.combs_on = limit(k.get(TAP_COMBS), -2.0, 2.0) > 0.0;
         self.allps_on = limit(k.get(TAP_ALLPASSES), -2.0, 2.0) > 0.0;
         self.bandpass_on = limit(k.get(TAP_BANDPASS), -2.0, 2.0) > 0.0;
-    }
-
-    fn process(&mut self, frames: &mut [[f32; 2]], k: &Params, room: usize, due: bool) {
-        if due {
-            self.refresh(k, room);
-        }
-        let (dry, wet) = (self.dry, self.wet);
-        for frame in frames.iter_mut() {
+        let n = frames.len().max(1) as f32;
+        let decay_moves = limit(k.ramp(TAP_DECAY).from, 0.0, 10_000.0) != limit(k.ramp(TAP_DECAY).to, 0.0, 10_000.0);
+        for (f, frame) in frames.iter_mut().enumerate() {
+            let t = f as f32 / n;
+            self.set_gains(t);
+            let dry = dry0 + (dry1 - dry0) * t;
+            let wet = wet0 + (wet1 - wet0) * t;
             let in_l = trunc(F2S * frame[0]);
             let in_r = trunc(F2S * frame[1]);
             let mut cl = in_l;
@@ -1749,6 +1931,9 @@ impl Tap {
             frame[0] = out_l as f32 * (1.0 / F2S);
             frame[1] = out_r as f32 * (1.0 / F2S);
         }
+        if decay_moves {
+            self.settle_coeffs();
+        }
     }
 
     /// `activate_Reverb`: the rings and the filters empty, the settings to be worked out again
@@ -1767,7 +1952,6 @@ impl Tap {
         for b in self.low.iter_mut().chain(self.high.iter_mut()) {
             b.clear();
         }
-        self.old_decay = -10.0;
         self.old_stereo = -10.0;
         self.old_mode = -10.0;
     }
@@ -1777,7 +1961,7 @@ impl Tap {
 // The unit
 
 enum Engine {
-    GVerb(Box<Gverb>),
+    GVerb(Box<GvFade>),
     JvRev(Box<JvRev>),
     Tap(Box<Tap>),
 }
@@ -1797,9 +1981,6 @@ pub struct RoomReverb {
     algorithm: usize,
     room: usize,
     engine: Engine,
-    /// the frames processed so far, and whether a setting changed since the last block began
-    count: usize,
-    dirty: bool,
 }
 
 impl std::fmt::Debug for RoomReverb {
@@ -1814,12 +1995,12 @@ impl std::fmt::Debug for RoomReverb {
 impl RoomReverb {
     fn new(knobs: Params, algorithm: usize, room: usize, rate: u32) -> Self {
         let engine = match algorithm {
-            GVERB => Engine::GVerb(Box::new(Gverb::new(rate))),
+            GVERB => Engine::GVerb(Box::new(GvFade::new(rate, knobs.get(GV_ROOM)))),
             JVREV => Engine::JvRev(Box::new(JvRev::new(rate))),
             // (the choice is checked by the state: the last key is TAP's)
             _ => Engine::Tap(Box::new(Tap::new(rate))),
         };
-        Self { knobs, algorithm, room, engine, count: 0, dirty: true }
+        Self { knobs, algorithm, room, engine }
     }
 }
 
@@ -1829,20 +2010,18 @@ impl Effect for RoomReverb {
 
     fn set_param(&mut self, index: usize, value: f32) {
         self.knobs.set(index, value);
-        self.dirty = true;
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        // the settings are worked out at the start of each host block (the session's blocks are 256 frames, as the
-        // LADSPA original's run is called) and when one changed
-        let due = std::mem::take(&mut self.dirty) || self.count % BLOCK == 0;
-        self.count += frames.len();
+        // a piece goes from the settings at its start to those at its end (the knobs' ramps); the pieces are cut at
+        // every change, so a change glides from where the last piece ended
         let k = &self.knobs;
         match &mut self.engine {
-            Engine::GVerb(g) => g.process(frames, k, due),
-            Engine::JvRev(j) => j.process(frames, k, due),
-            Engine::Tap(t) => t.process(frames, k, self.room, due),
+            Engine::GVerb(g) => g.process(frames, k),
+            Engine::JvRev(j) => j.process(frames, k),
+            Engine::Tap(t) => t.process(frames, k, self.room),
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -1858,6 +2037,8 @@ impl Effect for RoomReverb {
             return false;
         }
         std::mem::swap(&mut self.engine, &mut old.engine);
+        // the knobs glide on from where the old unit's ramps ended
+        self.knobs.adopt(&old.knobs);
         true
     }
 }

@@ -1,0 +1,16 @@
+{
+  "plugin:resonator": {
+    "defaults": {
+      "mode": "combCubic",
+      "params": {
+        "decay": 0.5,
+        "detune": 0.0,
+        "fb": 0.0,
+        "follow": 0.0,
+        "note": 57.0,
+        "spread": 0.0
+      }
+    },
+    "version": 1
+  }
+}

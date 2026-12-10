@@ -13,10 +13,10 @@ lm_plugin::contract_tests!(lm_plugins_effects::wave_folder::DESCRIPTOR, "wavefol
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::wave_folder::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -304,6 +304,19 @@ fn run(
     frames: usize,
     channels: u16,
 ) -> Vec<Vec<f32>> {
+    run_timed(mode, over, params, input, frames, channels, &[])
+}
+
+/// The same, with parameter events on the way (their frames are the events' times)
+fn run_timed(
+    mode: &str,
+    over: &str,
+    params: &[(&str, f64)],
+    input: fn(u64, usize) -> f32,
+    frames: usize,
+    channels: u16,
+    events: &[Timed],
+) -> Vec<Vec<f32>> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let state = state_of(mode, over, params);
@@ -314,7 +327,7 @@ fn run(
     let processor = registry.build(d.id, &state, &cx).unwrap();
     INPUT.with(|i| i.set(input));
     let mut bench = Bench::effect(processor, spec, usize::from(channels), 0, current_input);
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, 256, events, false)
 }
 
 /// The reference of a case: the renderer's mono output
@@ -509,4 +522,53 @@ fn disintegrator_drops_the_half_waves() {
     let first = (0..FRAMES).find(|&n| sweep(n as u64, 0) < 0.0 && n > 0).unwrap_or(0);
     let tail = &out[0][first + 2..];
     assert!(tail.iter().all(|x| *x == 0.0), "the half waves are not all dropped");
+}
+
+/// A 300 Hz tone at half scale: the steps it makes by itself, against which a control's move is measured
+fn tone(frame: u64, _ch: usize) -> f32 {
+    (0.5 * (2.0 * std::f64::consts::PI * 300.0 * frame as f64 / f64::from(RATE)).sin()) as f32
+}
+
+/// A parameter event at frame `at`
+fn change(key: &str, value: f32, at: u64) -> Timed {
+    let index = DESCRIPTOR.schema().params.iter().position(|p| p.key == key).unwrap();
+    Timed::new(at, EventKind::Param { index: index as u32, value })
+}
+
+/// Every control glides: moved during a tone (from its value to the other end and back), the output has no step bigger
+/// than the tone's own steps before and after the move (a control that steps per block jumps at the block's edge)
+#[test]
+fn control_moves_do_not_click() {
+    let cases: &[(&str, &str, f32, f32)] = &[
+        ("foldover", "foldDrive", 0.0, 1.0),
+        ("foldover", "foldSkew", 0.0, 1.0),
+        ("sinus", "sinWrap", 1.0, 10.0),
+        ("crossover", "xoverAmp", 0.03, 0.09),
+        ("crossover", "xoverSmooth", 1.0, 0.0),
+        ("diode", "diodeMode", 0.5, 2.5),
+        ("pointer", "pointCutoff", 35.524, 1500.0),
+        ("pointer", "pointWet", 0.5, 1.0),
+        ("shaper", "shapeAmount", -2.0, 2.0),
+        ("shaper", "shapeMorph", 0.0, 100.0),
+        ("disintegrator", "disProb", 0.5, 1.0),
+        ("disintegrator", "disMult", 0.0, -1.0),
+        ("sinefold", "sineLimit", 1.0, 0.3),
+        ("clip", "clipCeiling", -24.0, 0.0),
+        ("clip", "clipKnee", 0.0, 100.0),
+    ];
+    let frames = 96_000;
+    let at = 48_000u64;
+    for &(mode, key, from, to) in cases {
+        for (start, end) in [(from, to), (to, from)] {
+            let params = [(key, f64::from(start))];
+            let events = [change(key, end, at)];
+            let out = run_timed(mode, "off", &params, tone, frames, 2, &events);
+            let step = |a: usize, b: usize| out[0][a..b].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+            let (before, after, around) = (step(40_000, 47_990), step(80_000, 95_990), step(47_990, 52_000));
+            assert!(
+                around <= before.max(after) * 4.0 + 1e-4,
+                "{mode} {key} {start} -> {end}: step {around} against the tone's own {before} / {after}"
+            );
+        }
+    }
 }

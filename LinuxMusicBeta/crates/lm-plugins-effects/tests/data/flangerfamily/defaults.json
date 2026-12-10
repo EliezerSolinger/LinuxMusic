@@ -1,0 +1,31 @@
+{
+  "plugin:flangerfamily": {
+    "defaults": {
+      "mode": "flanger",
+      "params": {
+        "djDepth": 4.0,
+        "djFeedback": 0.0,
+        "djKill": 0.0,
+        "djMix": 100.0,
+        "djPeriod": 1.0,
+        "djReset": 0.0,
+        "flBase": 6.325,
+        "flFeedback": 0.5,
+        "flRate": 0.33437,
+        "flSweep": 2.5,
+        "flZero": 0.0,
+        "gfDelay1": 2.625,
+        "gfDelay2": 0.0,
+        "gfDouble": 0.0,
+        "gfFeedback": 0.0,
+        "gfFreq1": 1.0,
+        "gfFreq2": 1.0,
+        "gfWet": 0.5,
+        "rtFreq": 1.0,
+        "rtStall": 2.5
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

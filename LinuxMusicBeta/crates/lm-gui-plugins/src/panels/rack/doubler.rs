@@ -98,8 +98,8 @@ fn draw_placement(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         let (xl, xr) = (x0 + (x1 - x0) * pl, x0 + (x1 - x0) * pr);
         c.fill_circle(xl, y, 3.2, &Paint::Solid(Rgba::hex(AMBER)));
         c.fill_circle(xr, y, 3.2, &Paint::Solid(Rgba::hex(GREEN)));
-        kit::text(c, xl, y - 7.5, "L", 3.4, AMBER, Align::Center);
-        kit::text(c, xr, y - 7.5, "R", 3.4, GREEN, Align::Center);
+        kit::text(c, xl, y - 7.5, "L", 4.2, AMBER, Align::Center);
+        kit::text(c, xr, y - 7.5, "R", 4.2, GREEN, Align::Center);
     }
 }
 

@@ -266,6 +266,8 @@ pub struct FaderSpec {
     pub unit: &'static str,
     /// A switch parameter turned on when the fader moves
     pub wakes: Option<&'static str>,
+    /// One wheel notch in the parameter's own unit (dB on a dB fader, 1.0 by default; a 0..1 level takes 0.01)
+    pub notch: f64,
 }
 
 /// A draggable handle on a vertical track (the legacy `Draggable`): a pixmap that sits where its model's value is
@@ -1017,6 +1019,7 @@ pub fn fader(param: &'static str, x: f32, y: f32, h: f32, name: &'static str, hi
             hint: Text::new(hint),
             unit: " dBFS",
             wakes: None,
+            notch: 1.0,
         }),
         name: Text::new(name),
         tip: Text::EMPTY,
@@ -1049,6 +1052,15 @@ impl Control {
     pub fn linear(mut self) -> Self {
         if let Some(f) = self.fader_mut() {
             f.linear = true;
+        }
+        self
+    }
+
+    /// The wheel's notch on a fader that is not linear, in the parameter's own unit
+    #[must_use]
+    pub fn notch(mut self, n: f64) -> Self {
+        if let Some(f) = self.fader_mut() {
+            f.notch = n;
         }
         self
     }

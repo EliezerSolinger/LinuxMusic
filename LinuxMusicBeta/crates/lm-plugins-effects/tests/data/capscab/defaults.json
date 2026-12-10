@@ -1,0 +1,12 @@
+{
+  "plugin:capscab": {
+    "defaults": {
+      "design": "cabinetI",
+      "params": {
+        "gain": 0.0
+      },
+      "speaker": "martial"
+    },
+    "version": 1
+  }
+}

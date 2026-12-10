@@ -1,0 +1,16 @@
+{
+  "plugin:rotarycab": {
+    "defaults": {
+      "params": {
+        "fast": 0.0,
+        "hornBalance": 0.5,
+        "hornFast": 6.7,
+        "hornSlow": 0.8,
+        "micDistance": 25.0,
+        "rotorFast": 5.9,
+        "rotorSlow": 0.7
+      }
+    },
+    "version": 1
+  }
+}

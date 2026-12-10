@@ -700,50 +700,52 @@ impl WaveFolder {
             counted: 0,
         }
     }
+}
 
-    /// The piece's values from the knobs
-    fn piece(&self) -> Piece {
-        let k = &self.knobs;
-        let amp = k.get(XOVER_AMP);
-        let smooth = k.get(XOVER_SMOOTH);
-        let wrap = k.get(SIN_WRAP);
-        // (the original: `float coef = wrap * M_PI`, at least 0.05)
-        let coef = ((f64::from(wrap)) * std::f64::consts::PI) as f32;
-        let coef = if coef < 0.05 { 0.05 } else { coef };
-        let cutoff = k.get(POINT_CUTOFF);
-        let filt_scale = if cutoff < 50.0 { cutoff / 50.0 } else { 1.0 };
-        let shape_p = k.get(SHAPE_AMOUNT);
-        let shape = if shape_p < 1.0 && shape_p > -1.0 {
-            1.0
-        } else if shape_p < 0.0 {
-            -1.0 / shape_p
-        } else {
-            shape_p
-        };
-        let sine_l = k.get(SINE_LIMIT);
-        let clip_t = db2lin(f64::from(k.get(CLIP_CEILING))) as f32;
-        Piece {
-            drive: k.get(FOLD_DRIVE) + 1.0,
-            push: k.get(FOLD_SKEW),
-            sin_coef: coef,
-            xamp: amp,
-            xsmooth: smooth,
-            xfade: (f64::from((amp * smooth).abs()) + 0.0001) as f32,
-            diode: k.get(DIODE_MODE),
-            point_cut: cutoff,
-            filt_scale,
-            point_wet: k.get(POINT_WET),
-            shape,
-            morph: k.get(SHAPE_MORPH) / 100.0,
-            dis_thr: k.get(DIS_PROB) * RAND_MAX_F,
-            dis_mult: k.get(DIS_MULT),
-            sine_l,
-            inv_l: 1.0 / sine_l,
-            folds: k.get(SINE_FOLDS).round().max(1.0),
-            clip_db: k.get(CLIP_GAIN),
-            clip_t,
-            clip_knee: k.get(CLIP_KNEE) / 100.0,
-        }
+/// The piece's values at frame `f` of a block of `len` frames: each continuous knob glides from its value of the last
+/// block to this block's (`Knobs::ramp`); the stepped sine folds and the clipper's gain (its own ramp, in `Side::begin`)
+/// are read as they are
+fn piece_at(k: &Knobs<17>, f: usize, len: usize) -> Piece {
+    let r = |index: usize| k.ramp(index).at(f, len);
+    let amp = r(XOVER_AMP);
+    let smooth = r(XOVER_SMOOTH);
+    let wrap = r(SIN_WRAP);
+    // (the original: `float coef = wrap * M_PI`, at least 0.05)
+    let coef = ((f64::from(wrap)) * std::f64::consts::PI) as f32;
+    let coef = if coef < 0.05 { 0.05 } else { coef };
+    let cutoff = r(POINT_CUTOFF);
+    let filt_scale = if cutoff < 50.0 { cutoff / 50.0 } else { 1.0 };
+    let shape_p = r(SHAPE_AMOUNT);
+    let shape = if shape_p < 1.0 && shape_p > -1.0 {
+        1.0
+    } else if shape_p < 0.0 {
+        -1.0 / shape_p
+    } else {
+        shape_p
+    };
+    let sine_l = r(SINE_LIMIT);
+    let clip_t = db2lin(f64::from(r(CLIP_CEILING))) as f32;
+    Piece {
+        drive: r(FOLD_DRIVE) + 1.0,
+        push: r(FOLD_SKEW),
+        sin_coef: coef,
+        xamp: amp,
+        xsmooth: smooth,
+        xfade: (f64::from((amp * smooth).abs()) + 0.0001) as f32,
+        diode: r(DIODE_MODE),
+        point_cut: cutoff,
+        filt_scale,
+        point_wet: r(POINT_WET),
+        shape,
+        morph: r(SHAPE_MORPH) / 100.0,
+        dis_thr: r(DIS_PROB) * RAND_MAX_F,
+        dis_mult: r(DIS_MULT),
+        sine_l,
+        inv_l: 1.0 / sine_l,
+        folds: k.get(SINE_FOLDS).round().max(1.0),
+        clip_db: k.get(CLIP_GAIN),
+        clip_t,
+        clip_knee: r(CLIP_KNEE) / 100.0,
     }
 }
 
@@ -753,17 +755,28 @@ impl Effect for WaveFolder {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        let p = self.piece();
+        let frames_n = frames.len();
         let over = self.over == Over::X2;
         let mode = self.mode;
-        let frames_n = frames.len();
+        let k = &self.knobs;
+        // a knob that moved since the last block glides across this one: its piece is evaluated per frame
+        let moving = (0..17).any(|i| {
+            let r = k.ramp(i);
+            r.from != r.to
+        });
+        let first = piece_at(k, 0, frames_n);
         for f in frames.iter() {
             self.peaks[0] = self.peaks[0].max(f[0].abs()).max(f[1].abs());
         }
         for side in 0..2 {
             let s = &mut self.sides[side];
-            s.begin(mode, &p, frames_n, self.rate);
-            for f in frames.iter_mut() {
+            s.begin(mode, &first, frames_n, self.rate);
+            for (n, f) in frames.iter_mut().enumerate() {
+                let p = if moving { piece_at(k, n, frames_n) } else { first };
+                // the pointer's filter follows its cutoff as it glides
+                if moving && mode == Mode::Pointer {
+                    s.lp.lowpass(p.point_cut, 1.0, self.rate);
+                }
                 let (y, engaged) = s.run(mode, over, f[side], &p);
                 f[side] = y;
                 if engaged {
@@ -771,6 +784,7 @@ impl Effect for WaveFolder {
                 }
             }
         }
+        self.knobs.settle();
         self.counted += 2 * frames_n as u32;
         for f in frames.iter() {
             self.peaks[1] = self.peaks[1].max(f[0].abs()).max(f[1].abs());

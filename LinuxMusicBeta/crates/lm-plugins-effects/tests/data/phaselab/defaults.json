@@ -1,0 +1,29 @@
+{
+  "plugin:phaselab": {
+    "defaults": {
+      "mode": "sine",
+      "params": {
+        "attack": 0.25,
+        "decay": 0.25,
+        "depth": 50.0,
+        "fb1": 0.0,
+        "fb2": 0.0,
+        "fb3": 0.0,
+        "fb4": 0.0,
+        "feedback": 0.5,
+        "fractalRate": 0.25,
+        "freq1": 5000.75,
+        "freq2": 10000.5,
+        "freq3": 15000.2,
+        "freq4": 20000.0,
+        "lfoRate": 2.0,
+        "mix": 50.0,
+        "rate": 1.0,
+        "spread": 1.0,
+        "stereo": 0.0
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

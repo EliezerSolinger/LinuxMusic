@@ -1,0 +1,40 @@
+Reference renders of the swh-plugins LADSPA set (comb_1190, comb_1887, allpass_1895), for tests/resonator.rs. Each
+file is the mono output of one original, 4800 frames, little-endian f32 (19200 bytes).
+
+Inputs: made by the test itself (tests/resonator.rs `hit`: 512 frames of silence, then 1024 frames of noise at 0.3,
+then silence). The renderer reads it as hit.in.f32, written by `LM_RESONATOR_REFS_OUT=<dir> cargo test -p
+lm-plugins-effects --test resonator write_references_inputs` (which also writes commands.txt: the lines below).
+
+<ladspa> is /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa (the shipped libraries). The renderer is
+/private/tmp/claude-501/wt/ladspa-ab/render, built from tools/ladspa-ab/render.c (`cc -O2 -o render render.c`).
+
+Two references come from the same sources with a defect removed, built by hand with the shipped libraries' flags
+(-O3 -funroll-loops -ffast-math -fno-strict-aliasing -fPIC -shared; -I <a dir with an empty config.h>
+-I legado/plugins/LadspaEffect/swh/ladspa -I legado/include; -lm):
+
+- comb_1887_fixed.so: comb_1887.c, runComb_n. Its two chunk loops (the ones after `remain -= to_process;`) index
+  the input and the output by the chunk's start: `in[done + i]`, `out[done + i]`, with `long done = 0;` declared
+  next to `long remain = sample_count;` and `done += to_process;` after `remain -= to_process;`. The shipped code
+  restarts `in[i]` at zero in every chunk.
+- allpass_fixed.so: allpass_1895.c with the same chunk fix in runAllpass_n, and in runAllpass_l the second
+  `write_phase++;` of the constant-delay loop (after the store and the buffer_write) deleted: that loop advances the
+  write pointer twice a frame.
+
+The other shipped libraries give the same samples as the sources built with those flags (checked on comb_1190,
+comb_1887 and allpass_1895 with impulses and noise).
+
+Commands (the input is hit.in.f32; each output is this directory's file of the same name):
+render <ladspa>/comb_1190.so comb 48000 hit.in.f32 combFilter_defaults.f32 "Band separation (Hz)=220" "Feedback=0"
+render <ladspa>/comb_1190.so comb 48000 hit.in.f32 combFilter_tuned.f32 "Band separation (Hz)=84.18705" "Feedback=-0.6"
+render <ladspa>/comb_1887.so comb_c 48000 hit.in.f32 combCubic_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render <ladspa>/comb_1887.so comb_c 48000 hit.in.f32 combCubic_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"
+render <ladspa>/comb_1887.so comb_l 48000 hit.in.f32 combLinear_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render <ladspa>/comb_1887.so comb_l 48000 hit.in.f32 combLinear_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"
+render comb_1887_fixed.so comb_n 48000 hit.in.f32 combNoninterp_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render comb_1887_fixed.so comb_n 48000 hit.in.f32 combNoninterp_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"
+render <ladspa>/allpass_1895.so allpass_c 48000 hit.in.f32 allpassCubic_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render <ladspa>/allpass_1895.so allpass_c 48000 hit.in.f32 allpassCubic_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"
+render allpass_fixed.so allpass_l 48000 hit.in.f32 allpassLinear_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render allpass_fixed.so allpass_l 48000 hit.in.f32 allpassLinear_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"
+render allpass_fixed.so allpass_n 48000 hit.in.f32 allpassNoninterp_defaults.f32 "Max Delay (s)=1" "Delay Time (s)=0.0045454544" "Decay Time (s)=0.5"
+render allpass_fixed.so allpass_n 48000 hit.in.f32 allpassNoninterp_tuned.f32 "Max Delay (s)=1" "Delay Time (s)=0.011878312" "Decay Time (s)=-0.3"

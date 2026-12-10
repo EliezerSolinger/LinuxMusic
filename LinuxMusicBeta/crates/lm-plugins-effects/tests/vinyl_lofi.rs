@@ -10,10 +10,10 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::vinyl_lofi::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 lm_plugin::contract_tests!(lm_plugins_effects::vinyl_lofi::DESCRIPTOR, "vinyllofi");
@@ -309,23 +309,28 @@ fn energy_of_defaults() {
 #[test]
 fn every_mode_is_heard_at_its_defaults() {
     for mode in ["vinyl", "lofi", "gsm", "alias", "decimator", "smoothDecimate"] {
+        // (the GSM simulator's pre-filter cuts 50 dB above 3.5 kHz, so its input is a tone in the speech band)
+        let input: fn(u64) -> f32 = if mode == "gsm" { sine } else { hot };
         let case = Case {
             name: "heard",
             label: "",
             so: "",
             mode,
             stereo: false,
-            input: hot,
+            input,
             params: &[],
             fields: &[],
             ladspa: &[],
         };
         INPUT.with(|i| i.set((case.input, false)));
         let out = port(&case);
-        let dry: Vec<f32> = (0..FRAMES as u64).map(hot).collect();
-        // (the GSM simulator's delay is its frame: compare the whole piece's energy of the difference)
+        let dry: Vec<f32> = (0..FRAMES as u64).map(input).collect();
+        // (the GSM simulator's delay is its frame: compare the whole piece's energy of the difference). A difference
+        // alone also holds for a mute, so the output must keep the input's energy to a tenth at least
         let diff: f32 = out[0].iter().zip(&dry).map(|(y, x)| (y - x) * (y - x)).sum::<f32>() / FRAMES as f32;
         let energy: f32 = dry.iter().map(|x| x * x).sum::<f32>() / FRAMES as f32;
+        let out_energy: f32 = out[0].iter().map(|y| y * y).sum::<f32>() / FRAMES as f32;
+        assert!(out_energy > 0.1 * energy, "{mode}: the output is nearly silent at its defaults ({out_energy})");
         assert!(diff.sqrt() > 0.02 * energy.sqrt(), "{mode}: no effect heard at its defaults");
     }
 }
@@ -352,4 +357,91 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// The audio thread allocates nothing in Lo Fi: the crackle's pops come and go (at the crackling's most, four seconds of
+/// them), and an all-sound-off, which resets the unit on the audio thread, makes no allocation either (the bench traps
+/// every allocation of the processing when it is asked to)
+#[test]
+fn lofi_allocates_nothing_on_the_audio_thread() {
+    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
+    let params = Value::empty_object().with("crackling", Value::real(100.0).unwrap());
+    let state = Value::empty_object().with(PARAMS_KEY, params).with("mode", Value::text("lofi"));
+    let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
+    let mut bench = Bench::effect(processor, spec, 2, 0, |f, _, _| hot(f));
+    let events = [Timed::new(2 * u64::from(RATE), EventKind::AllSoundOff)];
+    bench.render(4 * RATE as usize, 256, &events, true);
+}
+
+/// The index of a parameter in the schema
+fn index_of(key: &str) -> u32 {
+    DESCRIPTOR.schema().params.iter().position(|p| p.key == key).unwrap() as u32
+}
+
+/// A bench of one mode with the given settings, fed the tone of `tone`
+fn bench_of(mode: &str, params: &[(&str, f64)]) -> Bench {
+    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
+    let mut p = Value::empty_object();
+    for (key, value) in params {
+        p = p.with(key, Value::real(*value).unwrap());
+    }
+    let state = Value::empty_object().with(PARAMS_KEY, p).with("mode", Value::text(mode));
+    let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
+    Bench::effect(processor, spec, 2, 0, |f, _, _| tone(f))
+}
+
+/// A 1 kHz sine at half scale, for the whole of a long piece
+fn tone(frame: u64) -> f32 {
+    let t = frame as f64 / f64::from(RATE);
+    (0.5 * (std::f64::consts::TAU * 1000.0 * t).sin()) as f32
+}
+
+/// The controls glide: a control moved during a tone, from one end of its range to the other and back, makes no step
+/// in the output bigger than the tone's own (the largest step before and after the move, times a margin). Each mode's
+/// continuous controls are moved in their mode; the choice fields rebuild the unit and are not in this test
+#[test]
+fn no_control_clicks() {
+    let controls: [(&str, &str); 14] = [
+        ("vinyl", "year"),
+        ("vinyl", "rpm"),
+        ("vinyl", "warp"),
+        ("vinyl", "crackle"),
+        ("vinyl", "wear"),
+        ("lofi", "crackling"),
+        ("lofi", "overload"),
+        ("lofi", "bandwidth"),
+        ("gsm", "drywet"),
+        ("alias", "level"),
+        ("decimator", "mix"),
+        ("decimator", "decimRate"),
+        ("smoothDecimate", "smoothRate"),
+        ("smoothDecimate", "smoothing"),
+    ];
+    let frames = 96_000usize;
+    let mut failures = Vec::new();
+    for (mode, key) in controls {
+        let schema = DESCRIPTOR.schema();
+        let spec = schema.params.iter().find(|p| p.key == key).unwrap();
+        for (from, to) in [(spec.min, spec.max), (spec.max, spec.min)] {
+            let mut bench = bench_of(mode, &[(key, from)]);
+            let events = [Timed::new(48_000, EventKind::Param { index: index_of(key), value: to as f32 })];
+            let out = bench.render(frames, 256, &events, false);
+            let step = |a: usize, b: usize| out[0][a..b].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+            let (before, after, at) = (step(40_000, 47_990), step(80_000, 95_990), step(47_990, 52_000));
+            let allowed = before.max(after) * 4.0 + 1e-4;
+            println!("{mode} {key} {from} -> {to}: step {at:.5} against {before:.5} / {after:.5}");
+            if at > allowed {
+                failures.push(format!("{mode} {key} {from} -> {to}: step {at} against {before} / {after}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

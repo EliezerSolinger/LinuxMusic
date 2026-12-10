@@ -1,0 +1,26 @@
+A/B references of the cmt `organ` (cmt.so, label `organ`, the Computer Music Toolkit) for the native port
+`crates/lm-plugins-instruments/src/cmt_organ.rs`. Each file is one copy of the original (one voice) driven per note,
+mono f32 little-endian, 8192 frames at 48 kHz (0.17 s), written by tools/ladspa-ab/organ-drive.c.
+
+Build the driver once (from the repository root):
+    cc -O2 -o organ-drive tools/ladspa-ab/organ-drive.c -ldl
+
+Render (the library is the compiled original; the shell must split the settings, so they are written out or `${=P}`):
+    O=build/plugins/ladspa/cmt.so   (from the repository's parent folder, as built by the project)
+    P="13=0.02 14=0.5 15=0.9 16=0.15 17=0.02 18=0.5 19=0.8 20=0.15 7=0.2 8=1 9=0 10=0.6 11=0 12=0.35"
+
+    organ-drive $O 48000 defaults.f32  4096:1:440:1 4096:0:440:1 4=0 5=0 6=0 $P
+    organ-drive $O 48000 brass.f32     4096:1:220:1 4096:0:220:1 4=1 5=0 6=0 13=0.02 14=0.5 15=0.9 16=0.15 17=0.02 18=0.5 19=0.8 20=0.15 7=0.7 8=0.7 9=0.7 10=0.7 11=0.7 12=0.7
+    organ-drive $O 48000 reed_flute.f32 4096:1:659.25:1 4096:0:659.25:1 4=0 5=1 6=1 $P
+    organ-drive $O 48000 hot.f32       4096:1:100:1 4096:0:100:1 4=0 5=0 6=0 13=0.01 14=0.05 15=1 16=0.05 17=0.01 18=0.05 19=1 20=0.05 7=1 8=1 9=1 10=1 11=1 12=1
+    organ-drive $O 48000 short.f32     300:1:880:1 7892:0:880:1 4=0 5=0 6=0 13=0.5 14=0.5 15=0.9 16=0.3 17=0.5 18=0.5 19=0.8 20=0.3 7=0.2 8=1 9=0 10=0.6 11=0 12=0.35
+    organ-drive $O 48000 sweep.f32     2048:1:440:0.5 2048:1:660:0.5 4096:0:660:0.5 4=0 5=0 6=0 $P
+
+Segments are `frames:gate:freq:velocity`; `index=value` sets a port (the plugin's port index: 4 brass, 5 flute, 6 reed,
+7..12 the harmonics 16', 8', 5 1/3', 4', 2 2/3', 2', 13..16 the low envelope (attack s, decay s, sustain, release s),
+17..20 the high one). Controls change at block boundaries (256 frames), as in any host.
+
+Cases: defaults (the port's defaults, one note), brass (the brass series, all harmonics 0.7), reed_flute (the
+reed table and the flute table on the non-brass series, 659.25 Hz), hot (all harmonics at 1, a sustain of 1 with
+short envelopes, 100 Hz), short (the note ends at 300 frames, in the slow attack), sweep (a note whose pitch changes
+from 440 to 660 Hz at a block boundary at velocity 0.5, then released).

@@ -233,3 +233,46 @@ fn write_references_inputs() {
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
 }
+
+/// A processor of `mode` on a stereo channel, built from the descriptor as the registry builds it
+fn processor(mode: &str) -> Box<dyn lm_render::Processor> {
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let state = Value::empty_object().with("mode", Value::text(mode));
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    registry.build(d.id, &state, &cx).unwrap()
+}
+
+/// A NaN or an infinity from upstream passes once and does not stay in the DC remover's memory: the output is finite
+/// from there on
+#[test]
+fn a_non_finite_sample_does_not_poison_the_dc_remover() {
+    let frames = RATE as usize / 4;
+    let input = |frame: u64, ch: usize| -> f32 {
+        match (frame, ch) {
+            (1000, 0) => f32::NAN,
+            (2000, 1) => f32::INFINITY,
+            _ => 0.3 * sine(frame, 100.0),
+        }
+    };
+    let out = render("dc", RATE, input, frames);
+    for side in &out {
+        assert!(side.iter().all(|x| x.is_finite()), "a non-finite sample reached the output");
+    }
+}
+
+/// A NaN or an infinity in the declipper is taken as silence, as in the DC remover: the output is finite
+#[test]
+fn declip_takes_a_non_finite_sample_as_silence() {
+    assert_eq!(declip(f32::NAN), 0.0, "NaN comes out as silence");
+    assert_eq!(declip(f32::INFINITY), 0.0, "+inf comes out as silence");
+    assert_eq!(declip(f32::NEG_INFINITY), 0.0, "-inf comes out as silence");
+    let input = |frame: u64, ch: usize| -> f32 {
+        if frame == 500 && ch == 0 { f32::NAN } else { 1.2 * sine(frame, 300.0) }
+    };
+    let out = render("declip", RATE, input, FRAMES);
+    assert!(out.iter().all(|side| side.iter().all(|x| x.is_finite())), "a non-finite sample reached the output");
+}

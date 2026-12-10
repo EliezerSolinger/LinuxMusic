@@ -1,0 +1,43 @@
+A/B references of the chorus family (tests/chorus_family.rs). Each .f32 is the output of one LADSPA plugin over the
+case's input (the test makes the input: the function of the case, written with LM_CHORUS_REFS_OUT=<dir>). The
+inputs are interleaved little-endian f32: one channel for the mono inputs (the port gets the same signal on both sides),
+two for TAP's stereo input. A reference has one output channel (CHORUS, FRACTAL, MULTIVOICE: the port's two sides are
+each compared with it, dual mono) or two (STEREO, STEREO FRACTAL, TAP: left and right).
+
+The commands, one per case, as the renderer runs them. The renderer is tools/ladspa-ab/render.c with its block set to
+32 frames (enum B = 32, a copy built in the scratchpad: the CAPS choruses ramp their delay time over each block, and the
+port's pieces are the grid's 32 frames), built as
+  cc -O2 -o render32 render32.c
+with <lib> the compiled plugins in build/plugins/ladspa/ (48 kHz):
+
+render <lib>/caps.so ChorusI 48000 chorus_defaults.in.f32 chorus_defaults.f32
+render <lib>/caps.so ChorusI 48000 chorus_fast.in.f32 chorus_fast.f32 "t (ms)=10" "width (ms)=4" "rate (Hz)=5" "blend=0.8" "feedforward=0.5" "feedback=0.5"
+render <fixed>/caps_fixed.so ChorusII 48000 fractal_defaults.in.f32 fractal_defaults.f32
+render <fixed>/caps_fixed.so ChorusII 48000 fractal_rate.in.f32 fractal_rate.f32 "rate=1" "feedback=0.3" "t (ms)=6"
+render <lib>/caps.so StereoChorusI 48000 stereo_defaults.in.f32 stereo_defaults.f32
+render <lib>/caps.so StereoChorusI 48000 stereo_phase.in.f32 stereo_phase.f32 "rate (Hz)=5" "phase=0.25" "feedback=0.4"
+render <lib>/caps.so StereoChorusII 48000 stereo_fractal_defaults.in.f32 stereo_fractal_defaults.f32
+render <lib>/multivoice_chorus_1201.so multivoiceChorus 48000 multivoice_defaults.in.f32 multivoice_defaults.f32 "Number of voices=4"
+render <lib>/multivoice_chorus_1201.so multivoiceChorus 48000 multivoice_hot.in.f32 multivoice_hot.f32 "Number of voices=8" "Detune (%)=3" "LFO frequency (Hz)=4" "Output attenuation (dB)=-6"
+render <lib>/tap_chorusflanger.so tap_chorusflanger 48000 tap_defaults.in.f32 tap_defaults.f32
+render <lib>/tap_chorusflanger.so tap_chorusflanger 48000 tap_flange.in.f32 tap_flange.f32 "Frequency [Hz]=3" "L/R Phase Shift [deg]=180" "Depth [%]=100" "Delay [ms]=60" "Contour [Hz]=800" "Dry Level [dB]=-3" "Wet Level [dB]=-6"
+
+<fixed>/caps_fixed.so is the CAPS source (legado/plugins/LadspaEffect/caps, read only) copied to the scratchpad with one
+line changed in Chorus.h: `taps[i].set_rate (rate * ((i + 1) * FRACTAL_RATE) / Taps);` (was `(i * FRACTAL_RATE)`, which
+froze the single tap's fractal), built with `c++ -O2 -funroll-loops -fPIC -shared -w *.cc`. The same build without that
+line reproduces the shipped build/plugins/ladspa/caps.so byte for byte (ChorusI and ChorusII checked), so the fractal
+references differ from the shipped library only by that fix.
+
+MULTIVOICE references (multivoice_defaults.f32, multivoice_hot.f32) are the swh source's own code with ONE index changed,
+the read direction of its taps (the departure documented in the header of src/chorus_family.rs): the source reads
+`delay_pos + d_base - (t*base_offset)` (ahead of the write pointer); these references read
+`(long)delay_pos - d_base + (t*base_offset)` (behind it). Made as:
+  sed-free patch by perl, on a copy of legado/plugins/LadspaEffect/swh/ladspa/multivoice_chorus_1201.c:
+    perl -0pi -e 's/dp = \(float\)\(delay_pos \+ d_base - \(t\*base_offset\)\)/dp = (float)((long)delay_pos - d_base + (t*base_offset))/' patched.c
+  cc -O3 -funroll-loops -ffast-math -fno-strict-aliasing -fPIC -DPIC -shared -I<swh>/ladspa -I<legado>/include -o patched.so patched.c -lm
+  render32 patched.so multivoiceChorus 48000 multivoice_defaults.in.f32 multivoice_defaults.f32 "Number of voices=4"
+  render32 patched.so multivoiceChorus 48000 multivoice_hot.in.f32 multivoice_hot.f32 "Number of voices=8" "Detune (%)=3" "LFO frequency (Hz)=4" "Output attenuation (dB)=-6"
+Compiler: Apple clang 21 (arm64). Flags: the swh set's own (-O3 -funroll-loops -ffast-math -fno-strict-aliasing -fPIC
+-DPIC), as swh/CMakeLists.txt. render32 is tools/ladspa-ab/render.c with enum B = 32 (cc -O2 -o render32 render32.c -lm).
+Check: the unpatched source built the same way reproduces the previous references and the shipped
+build/plugins/ladspa/multivoice_chorus_1201.so byte for byte.

@@ -1,0 +1,60 @@
+A/B references of Rotary Cabinet (tests/rotary_cab.rs). Each .f32 is the output of one LADSPA plugin over the case's
+input, stereo, 8000 frames (1/6 s), interleaved L R as f32 little-endian. The test makes the input (the function of the
+case) and LM_ROTARY_REFS_OUT=<dir> writes it as <case>.in.f32 for the references to be made again. <lib> is the compiled
+plugins, build/plugins/ladspa/.
+
+Renderer: tools/ladspa-ab/render.c with its block set to 32 frames (enum { B = 32 }, a copy built with cc -O2), the
+engine's grid. The port runs in pieces of 32 frames and the horn's and drum's phases are accumulated per block, so the
+references are rendered at that block size. At 256 the phase is accumulated at other points and single samples flip the
+cosine table index (on the shipped original, a test rendering at 256 against 32 differs by up to 0.0086 at a peak of 0.47).
+
+Reproduction (byte for byte; verified on this machine on 10/12, Apple clang 21.0.0 (clang-2100.4.1.1), macOS arm64).
+The references are reproduced from three things, in this order. <LinuxMusic> is the repo root, <work> an empty scratch
+folder.
+
+1. The inputs: LM_ROTARY_REFS_OUT=<work>/inputs cargo test -p lm-plugins-effects --test rotary_cab write_the_reference_inputs_when_asked
+   (the four <case>.in.f32 files; they are identical to the ones here).
+
+2. The renderer: tools/ladspa-ab/render.c with its block set to 32 frames, built as a copy:
+     sed 's/enum { B = 256 };/enum { B = 32 };/' <LinuxMusic>/LinuxMusicBeta/tools/ladspa-ab/render.c > <work>/render32.c
+     cc -O2 -o <work>/render32 <work>/render32.c -ldl
+   The block size is the one thing that matters: the engine's grid is 32 frames and the phases accumulate per block.
+   The repo's render.c as it is (enum B = 256) gives single-sample steps of up to 0.023 in rot_fast (frames 3750, 5625,
+   7500, 7507 and others), so the renderer must be the B = 32 build.
+
+3. The original, centred. The port centres the reads on the reported latency (see the header of src/rotary_cab.rs). The
+   original is the shipped source, legado/plugins/LadspaEffect/tap/tap-plugins/tap_rotspeak.c, with only its two read
+   formulas changed (the four fpos lines in each of its two run functions), compiled with the shipped set's CMake flags
+   (legado/plugins/LadspaEffect/tap/CMakeLists.txt: -O3 -fno-strict-aliasing -funroll-loops -ffast-math, and
+   -fgnu89-inline, which the set adds on non-MSVC builds):
+     cp <legado>/.../tap-plugins/*.h <work>/centred/ ; cp <legado>/.../tap-plugins/tap_rotspeak.c <work>/centred/tap_rotspeak_centred.c
+     cd <work>/centred
+     perl -0pi -e 's/fpos_([hb])_([LR]) = pmdepth_\1 \* \(1\.0f - cos_table\[\(unsigned long\) phase_pm_\1_\2\]\);/fpos_$1_$2 = (float)(ptr->buflen_$1_$2 \/ 2) - pmdepth_$1 * cos_table[(unsigned long) phase_pm_$1_$2];/g' tap_rotspeak_centred.c
+     cc -O3 -fno-strict-aliasing -funroll-loops -ffast-math -fgnu89-inline -fPIC -shared -I<LinuxMusic>/legado/include -I. -o tap_rotspeak_centred.so tap_rotspeak_centred.c -lm
+   The perl patch matches 8 lines (4 per run function). The md5 of the .so built here: 32551212b32dbd4549f123390f30aaa5.
+   The unmodified copy built the same way (no perl patch) renders identically to the shipped build/plugins/ladspa/tap_rotspeak.so
+   (max difference 2.4e-7 on rot_fast, peak 2.05), so the compile reproduces the shipped original's arithmetic. The shipped
+   .so itself is NOT centred (its first output is at frame buflen, 4576), so it cannot be used for these references.
+
+4. The renders, from <work>: the commands the test prints with LM_ROTARY_REFS_OUT (replace <centred> with the folder of
+   tap_rotspeak_centred.so and the renderer with <work>/render32; the inputs are <work>/inputs/<case>.in.f32):
+
+render <centred>/tap_rotspeak_centred.so tap_rotspeak 48000 rot_defaults.in.f32 rot_defaults.f32 "Horn Frequency [Hz]=0.8" "Rotor Frequency [Hz]=0.7" "Mic Distance [%]=25" "Rotor/Horn Mix=0.5"
+render <centred>/tap_rotspeak_centred.so tap_rotspeak 48000 rot_fast.in.f32 rot_fast.f32 "Horn Frequency [Hz]=6.7" "Rotor Frequency [Hz]=5.9" "Mic Distance [%]=100" "Rotor/Horn Mix=0.2"
+render <centred>/tap_rotspeak_centred.so tap_rotspeak 48000 rot_hot.in.f32 rot_hot.f32 "Horn Frequency [Hz]=4" "Rotor Frequency [Hz]=0" "Mic Distance [%]=60" "Rotor/Horn Mix=0.8"
+render <centred>/tap_rotspeak_centred.so tap_rotspeak 48000 rot_still.in.f32 rot_still.f32 "Horn Frequency [Hz]=0" "Rotor Frequency [Hz]=0" "Mic Distance [%]=25" "Rotor/Horn Mix=0.5"
+
+The renders of the four cases made this way are byte-identical to the .f32 files in this folder.
+
+The original's own LADSPA defaults are silent (both rotors at 0 Hz): rot_still is that case with the port's values.
+The port's speed switch is at its slow or fast target from the start (a unit built at a speed does not ramp), which is
+the constant speed the references are made at; the ramp is not in the originals and is tested in src/rotary_cab.rs.
+
+Residues of the test (the residue under the peak of the reference): rot_defaults -103.4 dB, rot_fast -108.4 dB,
+rot_hot -104.8 dB, rot_still -104.9 dB. Before the review's fixes rot_fast was at -92.0 dB: the Doppler depth was one
+float ulp high (the original computes it as `a * (rate / 200)`, under -ffast-math), so the read position of the horn
+rounded one ulp (2^-12 sample) the other way at some frames, 28 frames in four runs (from frame 2672, 2846, 5835), not
+one run; and the crossover's sine and cosine were not rounded to float as the original's `bq_t` stores them.
+
+The residues above are with these references (reproduced byte for byte by the recipe). The port's largest error on any
+case is 7.8e-6 (rot_fast).

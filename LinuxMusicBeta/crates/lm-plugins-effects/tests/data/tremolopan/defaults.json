@@ -1,0 +1,16 @@
+{
+  "plugin:tremolopan": {
+    "defaults": {
+      "image": "lr",
+      "mode": "tremolo",
+      "params": {
+        "depth": 50.0,
+        "gain": 0.0,
+        "phase": 0.0,
+        "rate": 4.0
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

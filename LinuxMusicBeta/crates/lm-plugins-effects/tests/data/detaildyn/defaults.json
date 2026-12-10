@@ -1,0 +1,24 @@
+{
+  "plugin:detaildyn": {
+    "defaults": {
+      "mode": "deesser",
+      "params": {
+        "attack": 0.3,
+        "attackHigh": 0.3,
+        "attackLow": 0.0,
+        "attackMid": 0.3,
+        "freq": 5500.0,
+        "monitor": 0.0,
+        "sidechain": 0.0,
+        "splitHigh": 2500.0,
+        "splitLow": 250.0,
+        "sustain": 0.0,
+        "sustainHigh": 0.0,
+        "sustainLow": 0.0,
+        "sustainMid": 0.0,
+        "threshold": -20.0
+      }
+    },
+    "version": 1
+  }
+}

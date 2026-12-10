@@ -26,7 +26,9 @@
 //! by N - 1 from 3 up. The port flips after N crossings for N above 1, so the knob is the divisor it says it is.
 //! That is exactly the original with its denominator raised by one for N of 2 and up, bit for bit (proven in
 //! `tests/sub_octave.rs`), and the denominator 1 is the original's, bit for bit too. The dead band is the port's own
-//! addition: with it off (-90 dB) the detector is the original's.
+//! addition: with it off (-90 dB) the detector is the original's. The dead band glides (its threshold ramps per sample,
+//! as the other continuous controls do), and a non-finite input sample holds the last one (the original would carry a
+//! NaN into the output until the next flip).
 //!
 //! Copyright line of the source: "Steve Harris <steve@plugin.org.uk>", GPL. Ported to Rust; distributed under the
 //! program's GPL-2.0-or-later.
@@ -100,9 +102,17 @@ enum Detector {
     DeadBand { gain: f32, decay: f32 },
 }
 
+/// The detector for a dead band of `db` dB (at or below -90 the original's)
+fn detector_at(db: f32, decay: f32) -> Detector {
+    if db <= DEAD_BAND_OFF { Detector::Original } else { Detector::DeadBand { gain: 10f32.powf(db / 20.0), decay } }
+}
+
 impl Side {
     /// One sample through the divider, with the denominator `den` (the original's `den` is the integer of the knob)
     fn run(&mut self, den: i32, x: f32, detector: Detector) -> f32 {
+        // A non-finite sample holds the last one: it would poison the amplitude sum until the next flip (a NaN on
+        // the output), and a zero would make a crossing of its own
+        let x = if x.is_finite() { x } else { self.last };
         self.count += 1.0;
         if self.crossing(x, detector) {
             self.zeroxs += 1;
@@ -172,21 +182,25 @@ impl Effect for SubOctave {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        // the original reads its denominator once a block, as an integer; the dead band likewise
+        // the original reads its denominator once a block, as an integer
         let den = self.knobs.get(DENOMINATOR) as i32;
-        let db = self.knobs.get(DEAD_BAND);
-        let detector = if db <= DEAD_BAND_OFF {
-            Detector::Original
-        } else {
-            Detector::DeadBand { gain: 10f32.powf(db / 20.0), decay: self.decay }
-        };
+        // the dead band glides from where the last piece ended to now (a flat one is computed once)
+        let band = self.knobs.ramp(DEAD_BAND);
+        let flat = band.from == band.to;
+        let decay = self.decay;
+        let len = frames.len();
         raise_peaks(&mut self.peak_in, frames);
-        for frame in frames.iter_mut() {
+        let mut detector = Detector::Original;
+        for (f, frame) in frames.iter_mut().enumerate() {
+            if !flat || f == 0 {
+                detector = detector_at(band.at(f, len), decay);
+            }
             for (s, side) in self.sides.iter_mut().enumerate() {
                 frame[s] = side.run(den, frame[s], detector);
             }
         }
         raise_peaks(&mut self.peak_out, frames);
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -195,6 +209,7 @@ impl Effect for SubOctave {
 
     fn adopt(&mut self, old: &mut Self) -> bool {
         std::mem::swap(&mut self.sides, &mut old.sides);
+        self.knobs.adopt(&old.knobs);
         true
     }
 
@@ -211,4 +226,27 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(SubOctave::new(knobs, rate)))
+}
+
+#[cfg(test)]
+mod non_finite_tests {
+    use super::*;
+
+    /// A NaN or an infinity in the input is silence to the divider: the output stays finite, at every denominator
+    #[test]
+    fn a_non_finite_input_sample_does_not_reach_the_output() {
+        for den in [1.0, 2.0, 4.0] {
+            let mut fx = SubOctave::new(Knobs::from_values([den, -90.0]), 48_000);
+            let mut frames: Vec<[f32; 2]> = (0..4800)
+                .map(|i| {
+                    let x = (0.5 * (std::f32::consts::TAU * 110.0 * i as f32 / 48_000.0).sin()) as f32;
+                    [x, x]
+                })
+                .collect();
+            frames[1000] = [f32::NAN, f32::INFINITY];
+            frames[2000] = [f32::NEG_INFINITY, f32::NAN];
+            fx.process(&mut frames);
+            assert!(frames.iter().all(|f| f[0].is_finite() && f[1].is_finite()), "denominator {den}: non-finite output");
+        }
+    }
 }

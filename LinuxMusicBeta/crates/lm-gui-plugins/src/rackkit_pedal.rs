@@ -21,7 +21,7 @@
 //! ```
 //!
 //! and draws it with [`Pedal::draw`] in its backdrop, places its knobs and switches with [`Pedal::controls`] (or
-//! builds the whole `PanelSpec` with [`Pedal::panel`]). Nothing drawn carries a real name or logo.
+//! builds the whole `PanelSpec` with [`Pedal::panel`]). A face may carry its unit's real name (the legends are its own).
 
 use crate::rackkit::{
     self as kit, Align, Finish, KnobKind, Plate, RackKnob, SwitchKind, dome, gradient_rect, mix, noise, polar, shade,
@@ -147,6 +147,11 @@ pub struct Pedal {
     pub knob_mark: u32,
     pub knobs: &'static [PedalKnob],
     pub switches: &'static [PedalSwitch],
+    /// The 0-1 parameter the footswitch is bound to (the pedal's own on/off, MIDI-mappable and automatable) instead
+    /// of the rack's bypass; the LED follows it
+    pub foot_param: Option<&'static str>,
+    /// The footswitch is a long rubber pad across the box's lower part (the Ibanez-style pedal) instead of the 3PDT
+    pub pad: bool,
 }
 
 /// Where a pedal's parts are, in the tray's pixels
@@ -181,6 +186,8 @@ impl Pedal {
             knob_mark: 0xf4f2ea,
             knobs: &[],
             switches: &[],
+            foot_param: None,
+            pad: false,
         }
     }
 
@@ -205,6 +212,17 @@ impl Pedal {
 
     pub const fn switches(self, switches: &'static [PedalSwitch]) -> Pedal {
         Pedal { switches, ..self }
+    }
+
+    /// Binds the footswitch to the stepped 0-1 parameter `param` (1 = on): the footswitch toggles it and the LED
+    /// follows it. The unit then has no rack POWER (the pedal's own switch is its on/off)
+    pub const fn foot_param(self, param: &'static str) -> Pedal {
+        Pedal { foot_param: Some(param), ..self }
+    }
+
+    /// The footswitch is a long rubber pad across the lower part of the box
+    pub const fn pad(self) -> Pedal {
+        Pedal { pad: true, ..self }
     }
 
     /// Where the parts are
@@ -292,6 +310,7 @@ impl Pedal {
         let l = self.layout();
         match l.plate {
             Some((x, y, w, h)) => (x + w / 2.0, y + h / 2.0, w, h),
+            None if self.pad => (l.foot.0, l.foot.1, l.body.2 - 18.0, 40.0),
             None => (l.foot.0, l.foot.1, 28.0, 40.0),
         }
     }
@@ -315,6 +334,10 @@ impl Pedal {
             }
             out.push(c);
         }
+        if let Some(param) = self.foot_param {
+            let (x, y, w, h) = self.power_area();
+            out.push(kit::hotspot_switch(param, x + dx, y + dy, w, h, "Footswitch"));
+        }
         for (s, &(x, y)) in self.switches.iter().zip(&l.switches) {
             out.push(kit::switch(s.param, x + dx, y + dy, SwitchKind::MiniToggle, 0x000000, s.name));
         }
@@ -323,7 +346,12 @@ impl Pedal {
 
     /// The whole face of a pedal unit: `draw` is the face's backdrop (it calls [`Pedal::draw`]), then the controls
     pub fn panel(&self, plugin: &'static str, draw: SurfDrawFn) -> PanelSpec {
-        let mut controls = vec![kit::backdrop(PEDAL_SIZE.0, PEDAL_SIZE.1, draw)];
+        // a footswitch on a parameter: the backdrop is drawn again when that parameter changes (the LED)
+        let backdrop = match self.foot_param {
+            Some(p) => kit::readout("face", 0.0, 0.0, PEDAL_SIZE.0, PEDAL_SIZE.1, std::slice::from_ref(Box::leak(Box::new(p))), draw),
+            None => kit::backdrop(PEDAL_SIZE.0, PEDAL_SIZE.1, draw),
+        };
+        let mut controls = vec![backdrop];
         controls.extend(self.controls(0.0, 0.0));
         PanelSpec {
             plugin,
@@ -377,7 +405,11 @@ impl Pedal {
         }
         led(c, l.led, self.led, working);
         if l.plate.is_none() {
-            footswitch(c, l.foot);
+            if self.pad {
+                foot_pad(c, self.power_area());
+            } else {
+                footswitch(c, l.foot);
+            }
         }
     }
 }
@@ -644,6 +676,50 @@ fn footswitch(c: &mut Canvas, p: (f32, f32)) {
     c.fill_circle(x, y, 6.2, &dome(p, 6.2, Rgba::rgb(188, 192, 198), 0.8));
     c.arc(x - 6.6, y - 6.6, 13.2, 100.0, 70.0, 1.2, Cap::Round, Rgba::alpha(255, 255, 255, 190));
     c.arc(x - 8.6, y - 8.6, 17.2, 100.0, 70.0, 0.8, Cap::Round, Rgba::alpha(255, 255, 255, 90));
+}
+
+/// The long rubber footswitch pad (centre x, centre y, width, height): a black ribbed pad in a chrome frame
+fn foot_pad(c: &mut Canvas, area: (f32, f32, f32, f32)) {
+    let (cx, cy, w, h) = area;
+    let (x, y) = (cx - w / 2.0, cy - h / 2.0);
+    c.fill_rrect(x - 1.0, y - 0.5, w + 2.0, h + 3.0, 6.0, &Paint::Solid(Rgba::alpha(0, 0, 0, 120)));
+    c.fill_rrect(
+        x,
+        y,
+        w,
+        h,
+        5.0,
+        &Paint::Linear {
+            x0: 0.0,
+            y0: y,
+            x1: 0.0,
+            y1: y + h,
+            stops: vec![(0.0, Rgba::rgb(206, 210, 216)), (0.5, Rgba::rgb(150, 154, 160)), (1.0, Rgba::rgb(92, 95, 100))],
+        },
+    );
+    let (px, py, pw, ph) = (x + 3.0, y + 3.0, w - 6.0, h - 6.0);
+    c.fill_rrect(
+        px,
+        py,
+        pw,
+        ph,
+        3.5,
+        &Paint::Linear {
+            x0: 0.0,
+            y0: py,
+            x1: 0.0,
+            y1: py + ph,
+            stops: vec![(0.0, Rgba::rgb(52, 53, 56)), (0.45, Rgba::rgb(30, 31, 33)), (1.0, Rgba::rgb(16, 16, 18))],
+        },
+    );
+    // the ribs of the rubber
+    let mut ry = py + 4.0;
+    while ry < py + ph - 3.0 {
+        c.fill_rect(px + 4.0, ry, pw - 8.0, 1.0, Rgba::alpha(0, 0, 0, 120));
+        c.fill_rect(px + 4.0, ry + 1.0, pw - 8.0, 0.8, Rgba::alpha(255, 255, 255, 22));
+        ry += 4.5;
+    }
+    c.fill_rect(px + 3.0, py + 0.6, pw - 6.0, 0.8, Rgba::alpha(255, 255, 255, 60));
 }
 
 /// The status LED in its chrome bezel, lit, with its glow on the paint

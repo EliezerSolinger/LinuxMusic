@@ -24,7 +24,9 @@
 //! Block structure: the original's modulated algorithms cut their work into blocks of 32 samples (the caps SweepVF
 //! and AutoWah `BLOCK_SIZE`); the port does the same on the absolute sample count, so the result does not depend on
 //! the host's blocks. A knob that moves ramps the cutoff and the resonance over 8 blocks (what the original does
-//! over one host block of 256 frames, the case of the renderer); the ramp is the same linear one.
+//! over one host block of 256 frames, the case of the renderer); the ramp is the same linear one. Every continuous knob
+//! of the unit ramps this way (the depths, the rates, the VCF's cutoff, resonance, envelope and decay too), so none
+//! jumps at a block's edge.
 //!
 //! Sample rate (the same in Hz at any rate): the original's envelope push (AutoWah) is in normalised frequency, so
 //! at 96 kHz it swept twice as wide in Hz; the port scales it by 48000 / the rate, and the Lorenz fractal's step by
@@ -375,6 +377,8 @@ struct Lorenz {
     y: [f64; 2],
     z: [f64; 2],
     h: f64,
+    /// the Euler steps per block (more than one below 48 kHz, so that each step is the original's size)
+    n: u32,
     i: usize,
 }
 
@@ -382,20 +386,30 @@ impl Lorenz {
     /// The original's `init()`: one `frandom()` for the start, then 10000 steps at h = 0.001
     fn new(rng: &mut Park) -> Self {
         let x0 = 0.1 + 0.0 - f64::from(rng.frandom()) * 0.1;
-        let mut l = Self { x: [x0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], h: 0.001, i: 0 };
+        let mut l = Self { x: [x0, 0.0], y: [0.0, 0.0], z: [0.0, 0.0], h: 0.001, n: 1, i: 0 };
         for _ in 0..10000 {
             l.step();
         }
         l
     }
 
-    /// The step of a block: the knob's rate, at 48 kHz; `k` is 48000 / the sample rate, so that the fractal moves at
-    /// the same speed in seconds at any rate (its block is 32 samples, whatever the rate)
+    /// The steps of a block: the knob's rate, at 48 kHz; `k` is 48000 / the sample rate, so that the fractal moves at
+    /// the same speed in seconds at any rate (its block is 32 samples, whatever the rate). Below 48 kHz the scaled step
+    /// is split into `ceil(k)` Euler steps, none bigger than the original's: one bigger step diverges on the fractal
+    /// (at 16 kHz the cutoff then sat at the filter's limit and the output rose 40 dB)
     fn set_rate(&mut self, r: f32, k: f64) {
-        self.h = 0.0000001f64.max((f64::from(r) * 0.015) * k);
+        let n = k.ceil().max(1.0);
+        self.n = n as u32;
+        self.h = 0.0000001f64.max((f64::from(r) * 0.015) * k / n);
     }
 
     fn step(&mut self) {
+        for _ in 0..self.n {
+            self.euler();
+        }
+    }
+
+    fn euler(&mut self) {
         let i = self.i;
         let j = i ^ 1;
         self.x[j] = self.x[i] + self.h * 10.0 * (self.y[i] - self.x[i]);
@@ -427,6 +441,8 @@ struct Wah {
     hp: OnePoleHp,
     f: Ramp,
     q: Ramp,
+    depth: Ramp,
+    lfo: Ramp,
     normal: f32,
     cur_normal: f32,
     envelope: f32,
@@ -446,6 +462,8 @@ impl Wah {
             hp: OnePoleHp::new(250.0 / fs),
             f: Ramp::new(f0),
             q: Ramp::new(k.get(WAH_Q)),
+            depth: Ramp::new(k.get(WAH_DEPTH)),
+            lfo: Ramp::new(k.get(WAH_LFO_DEPTH)),
             normal: NORMAL,
             cur_normal: NORMAL,
             envelope: 0.0,
@@ -456,11 +474,13 @@ impl Wah {
         let fs = f64::from(cx.rate);
         self.f.begin((f64::from(cx.knobs.get(WAH_FREQ)) / fs) as f32);
         self.q.begin(cx.knobs.get(WAH_Q));
+        self.depth.begin(cx.knobs.get(WAH_DEPTH));
+        self.lfo.begin(cx.knobs.get(WAH_LFO_DEPTH));
         let f = self.f.take();
         let q = self.q.take();
         self.cur_normal = self.normal;
         self.normal = -self.normal;
-        let depth = cx.knobs.get(WAH_DEPTH);
+        let depth = self.depth.take();
         let mut m = self.rms.rms();
         m = self.smooth.process(m + self.cur_normal);
         // (the push is in normalised frequency: scaled by 48000 / the rate, so that it is the same in Hz at any rate)
@@ -469,7 +489,7 @@ impl Wah {
         if cx.fields.wah_down {
             m = -m;
         }
-        let lfo_depth = cx.knobs.get(WAH_LFO_DEPTH);
+        let lfo_depth = self.lfo.take();
         if lfo_depth != 0.0 {
             // a triangle from -1 to 1 over the note, locked to the host's beats
             let period = [4.0, 2.0, 1.0, 0.5][usize::from(cx.fields.wah_note)];
@@ -511,6 +531,10 @@ struct Sweep {
     lorenz2: Lorenz,
     f: Ramp,
     q: Ramp,
+    depth: [Ramp; 3],
+    rate: Ramp,
+    q_depth: [Ramp; 3],
+    q_rate: Ramp,
     normal: f32,
     cur_normal: f32,
 }
@@ -532,6 +556,10 @@ impl Sweep {
             lorenz2,
             f: Ramp::new(f0),
             q: Ramp::new(k.get(SWEEP_Q)),
+            depth: SWEEP_DEPTH.map(|i| Ramp::new(k.get(i))),
+            rate: Ramp::new(k.get(SWEEP_RATE)),
+            q_depth: SWEEP_Q_DEPTH.map(|i| Ramp::new(k.get(i))),
+            q_rate: Ramp::new(k.get(SWEEP_Q_RATE)),
             normal: NORMAL,
             cur_normal: NORMAL,
         }
@@ -541,6 +569,14 @@ impl Sweep {
         let fs = f64::from(cx.rate);
         self.f.begin((f64::from(cx.knobs.get(SWEEP_FREQ)) / fs) as f32);
         self.q.begin(cx.knobs.get(SWEEP_Q));
+        for (r, i) in self.depth.iter_mut().zip(SWEEP_DEPTH) {
+            r.begin(cx.knobs.get(i));
+        }
+        self.rate.begin(cx.knobs.get(SWEEP_RATE));
+        for (r, i) in self.q_depth.iter_mut().zip(SWEEP_Q_DEPTH) {
+            r.begin(cx.knobs.get(i));
+        }
+        self.q_rate.begin(cx.knobs.get(SWEEP_Q_RATE));
         self.svf.band_out = cx.fields.sweep_out == 1;
         self.cur_normal = self.normal;
         self.normal = -self.normal;
@@ -548,9 +584,9 @@ impl Sweep {
         let q = self.q.take();
 
         let k = 48000.0 / fs;
-        self.lorenz1.set_rate(cx.knobs.get(SWEEP_RATE), k);
+        self.lorenz1.set_rate(self.rate.take(), k);
         self.lorenz1.step();
-        let [dx, dy, dz] = SWEEP_DEPTH.map(|i| cx.knobs.get(i));
+        let [dx, dy, dz] = self.depth.each_mut().map(Ramp::take);
         let mut m1 = f64::from(dx) * self.lorenz1.get_x()
             + f64::from(dy) * self.lorenz1.get_y()
             + f64::from(dz) * self.lorenz1.get_z();
@@ -563,9 +599,9 @@ impl Sweep {
         if !self.second {
             self.svf.set_f_q(fc, f64::from(q));
         } else {
-            self.lorenz2.set_rate(cx.knobs.get(SWEEP_Q_RATE), k);
+            self.lorenz2.set_rate(self.q_rate.take(), k);
             self.lorenz2.step();
-            let [qx, qy, qz] = SWEEP_Q_DEPTH.map(|i| cx.knobs.get(i));
+            let [qx, qy, qz] = self.q_depth.each_mut().map(Ramp::take);
             let m2 = f64::from(qx) * self.lorenz2.get_x()
                 + f64::from(qy) * self.lorenz2.get_y()
                 + f64::from(qz) * self.lorenz2.get_z();
@@ -586,8 +622,12 @@ impl Sweep {
 }
 
 /// The VCF 303: the trigger's envelope on the cutoff, the two-pole resonant loop recomputed every 64 samples
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct Vcf {
+    cutoff: Ramp,
+    res_knob: Ramp,
+    env: Ramp,
+    decay_knob: Ramp,
     d1: f32,
     d2: f32,
     c0: f32,
@@ -604,14 +644,37 @@ struct Vcf {
 }
 
 impl Vcf {
-    fn new(rate: u32) -> Self {
-        Self { rate: rate as f32, ..Self::default() }
+    fn new(k: &Knobs<19>, rate: u32) -> Self {
+        Self {
+            cutoff: Ramp::new(k.get(VCF_CUTOFF)),
+            res_knob: Ramp::new(k.get(VCF_RESONANCE)),
+            env: Ramp::new(k.get(VCF_ENV_MOD)),
+            decay_knob: Ramp::new(k.get(VCF_DECAY)),
+            d1: 0.0,
+            d2: 0.0,
+            c0: 0.0,
+            c0_peak: 0.0,
+            last_trigger: false,
+            envpos: 0,
+            a: 0.0,
+            b: 0.0,
+            c: 0.0,
+            e0: 0.0,
+            decay: 0.0,
+            resonance: 0.0,
+            rate: rate as f32,
+        }
     }
 
     fn block(&mut self, cx: &Ctx<'_>) {
-        let env = f64::from(cx.knobs.get(VCF_ENV_MOD));
-        let cut = f64::from(cx.knobs.get(VCF_CUTOFF));
-        let res = f64::from(cx.knobs.get(VCF_RESONANCE));
+        self.env.begin(cx.knobs.get(VCF_ENV_MOD));
+        self.cutoff.begin(cx.knobs.get(VCF_CUTOFF));
+        self.res_knob.begin(cx.knobs.get(VCF_RESONANCE));
+        self.decay_knob.begin(cx.knobs.get(VCF_DECAY));
+        let env = f64::from(self.env.take());
+        let cut = f64::from(self.cutoff.take());
+        let res = f64::from(self.res_knob.take());
+        let decay_knob = self.decay_knob.take();
         let sr = f64::from(self.rate);
         let e0 = (5.613 - 0.8 * env + 2.1553 * cut - 0.7696 * (1.0 - res)).exp() as f32;
         self.e0 = (f64::from(e0) * (std::f64::consts::PI / sr)) as f32;
@@ -624,7 +687,7 @@ impl Vcf {
         }
         self.last_trigger = trigger;
 
-        let mut d = (0.2 + 2.3 * f64::from(cx.knobs.get(VCF_DECAY))) as f32;
+        let mut d = (0.2 + 2.3 * f64::from(decay_knob)) as f32;
         d *= self.rate;
         d = 0.1f64.powf(1.0 / f64::from(d)) as f32;
         self.decay = f64::from(d).powf(64.0) as f32;
@@ -679,7 +742,7 @@ impl Engine {
             Mode::AutoWah => Engine::Wah(Wah::new(k, rate)),
             Mode::Sweep1 => Engine::Sweep(Sweep::new(k, rate, false)),
             Mode::Sweep2 => Engine::Sweep(Sweep::new(k, rate, true)),
-            Mode::Vcf303 => Engine::Vcf(Vcf::new(rate)),
+            Mode::Vcf303 => Engine::Vcf(Vcf::new(k, rate)),
         }
     }
 

@@ -1,0 +1,27 @@
+{
+  "plugin:vocoder16": {
+    "defaults": {
+      "params": {
+        "bands": 16.0,
+        "level1": 0.5,
+        "level10": 0.5,
+        "level11": 0.5,
+        "level12": 0.5,
+        "level13": 0.5,
+        "level14": 0.5,
+        "level15": 0.5,
+        "level16": 0.5,
+        "level2": 0.5,
+        "level3": 0.5,
+        "level4": 0.5,
+        "level5": 0.5,
+        "level6": 0.5,
+        "level7": 0.5,
+        "level8": 0.5,
+        "level9": 0.5,
+        "pan": 0.0
+      }
+    },
+    "version": 1
+  }
+}

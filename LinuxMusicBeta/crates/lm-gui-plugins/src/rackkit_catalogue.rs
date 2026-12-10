@@ -540,6 +540,17 @@ fn pedals_page() -> PanelSpec {
     page(PEDALS_W, PEDALS_H, draw_pedals_page, controls)
 }
 
+// ---- the instruments' page (the drawing kit of `rackkit_instruments`) -----------------------------------------------
+
+fn draw_instruments_page(c: &mut Canvas, _cx: &SurfaceCx<'_>) {
+    crate::rackkit_instruments::catalogue_page(c);
+}
+
+fn instruments_page() -> PanelSpec {
+    let (w, h) = crate::rackkit_instruments::CATALOGUE_SIZE;
+    page(w, h, draw_instruments_page, vec![])
+}
+
 // ---- the whole catalogue ---------------------------------------------------------------------------------------
 
 /// The catalogue's pages: (their name, the page)
@@ -550,6 +561,7 @@ pub fn pages() -> Vec<(&'static str, PanelSpec)> {
         ("switches", switches_page()),
         ("plates", plates_page()),
         ("pedals", pedals_page()),
+        ("instruments", instruments_page()),
     ]
 }
 
@@ -590,7 +602,7 @@ mod tests {
             .map_or_else(|_| std::env::temp_dir().join("lm-rack-faces"), std::path::PathBuf::from);
         std::fs::create_dir_all(&dir).unwrap();
         let written = super::save_pictures(&dir);
-        assert_eq!(written.len(), 12);
+        assert_eq!(written.len(), 14);
         // every control of every page is inside its page and on a parameter the page names
         for (name, page) in super::pages() {
             for control in &page.controls {

@@ -1,0 +1,25 @@
+{
+  "plugin:pitchfamily": {
+    "defaults": {
+      "mode": "granular",
+      "params": {
+        "buffer": 4.0,
+        "cents": 0.0,
+        "dry": -90.0,
+        "formant": 0.0,
+        "frequency": 1.26,
+        "level2": -6.0,
+        "rate": 0.0,
+        "ratio": 1.26,
+        "root": 0.0,
+        "second": 7.0,
+        "semitone": 4.0,
+        "snap": 0.0,
+        "voice2": 0.0,
+        "wet": 0.0
+      },
+      "scale": "major"
+    },
+    "version": 1
+  }
+}

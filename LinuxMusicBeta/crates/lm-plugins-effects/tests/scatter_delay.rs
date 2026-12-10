@@ -9,10 +9,10 @@ lm_plugin::contract_tests!(lm_plugins_effects::scatter_delay::DESCRIPTOR, "scatt
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::scatter_delay::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -332,4 +332,107 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// A steady tone, 311.7 Hz at -6 dB (not a whole number of periods in a 10 ms delay: a control swept over it shows its
+/// steps against the tone's own)
+fn steady(frame: u64, _ch: usize, _rate: u32) -> f32 {
+    0.5 * (std::f64::consts::TAU * 311.7 * frame as f64 / f64::from(RATE)).sin() as f32
+}
+
+/// Each continuous control, swept between its ends over about half a second (an event every 32 frames) while a tone
+/// plays,
+/// gives no click: no sample step larger than four of the tone's own steps at the level around it (the controls glide,
+/// as the other units' click tests allow; a control that jumps, or a tap set that switches under a crossfade, makes one
+/// sample carry the whole change). The feedback sweeps from 0 to 50 % (its loop is unstable above: a runaway by design
+/// of the sum fed back)
+#[test]
+fn no_control_clicks() {
+    let delayorama: &[(&str, f64)] = &[
+        ("taps", 4.0),
+        ("firstDelay", 0.01),
+        ("delayRange", 0.05),
+        ("ampChange", 0.5),
+        ("feedback", 0.0),
+        ("wet", 0.5),
+        ("inGain", -3.0),
+    ];
+    let granular: &[(&str, f64)] = &[("density", 8.0), ("scatter", 0.05), ("grainLength", 0.1), ("grainAttack", 0.03)];
+    let cases: [(&str, &[(&str, f64)], &[&str]); 2] = [
+        (
+            "delayorama",
+            delayorama,
+            &["inGain", "feedback", "firstDelay", "delayRange", "delayChange", "ampChange", "wet"],
+        ),
+        ("granular", granular, &["density", "scatter", "grainLength", "grainAttack"]),
+    ];
+    let tone_step = std::f32::consts::TAU * 311.7 / RATE as f32;
+    const START: usize = 48_000;
+    // (an event every 32 frames, a grid piece: faster than the taps' fades, which the ring of tap sets carries through)
+    const STEPS: usize = 750;
+    const SPAN: usize = 32;
+    let end = START + STEPS * SPAN;
+    let mut worst = 0.0f32;
+    for (mode, base, keys) in cases {
+        for key in keys {
+            let schema = DESCRIPTOR.schema();
+            let p = schema.params.iter().find(|p| p.key == *key).unwrap();
+            let index = schema.params.iter().position(|q| q.key == *key).unwrap();
+            let (lo, hi) = if *key == "feedback" { (0.0, 50.0) } else { (p.min, p.max) };
+            for (from, to) in [(lo, hi), (hi, lo)] {
+                let mut params: Vec<(&str, f64)> = base.to_vec();
+                params.retain(|(k, _)| k != key);
+                params.push((key, from));
+                let events: Vec<Timed> = (0..STEPS)
+                    .map(|k| {
+                        let v = from + (to - from) * k as f64 / (STEPS - 1) as f64;
+                        Timed::new((START + k * SPAN) as u64, EventKind::Param { index: index as u32, value: v as f32 })
+                    })
+                    .collect();
+                let out = render_events(mode, &params, steady, end + 2 * SPAN, &events);
+                for n in START - 10..end + SPAN {
+                    let step = (out[n] - out[n - 1]).abs();
+                    let local = out[n.saturating_sub(SPAN)..(n + SPAN).min(out.len())]
+                        .iter()
+                        .fold(0.0f32, |m, x| m.max(x.abs()));
+                    let allowed = 4.0 * tone_step * local + 1e-4;
+                    worst = worst.max(step / (tone_step * local).max(1e-6));
+                    assert!(step <= allowed, "{mode} {key} {from} -> {to}: step {step} at frame {n} (level {local})");
+                }
+            }
+        }
+    }
+    println!("scatterdelay: largest sample step during a control sweep, against the tone's own: {worst:.2}x");
+}
+
+/// The port's left output over `frames` with timed parameter events (a mono channel)
+fn render_events(mode: &str, params: &[(&str, f64)], input: InputFn, frames: usize, events: &[Timed]) -> Vec<f32> {
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let mut p = Value::empty_object();
+    for (key, value) in params {
+        p = p.with(key, Value::real(*value).unwrap());
+    }
+    let state = Value::empty_object().with("mode", Value::text(mode)).with(PARAMS_KEY, p);
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 1, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    let mut bench = Bench::effect(processor, spec, 1, 0, input);
+    bench.render(frames, 256, events, false).remove(0)
+}
+
+
+/// The tail of a sound dies away to zero: the feedback loop does not hang in denormal numbers (slow on the processor
+/// for ever after a sound, and a silent tail that never ends)
+#[test]
+fn the_tail_of_a_sound_reaches_zero() {
+    let params = &[("feedback", 40.0), ("taps", 3.0), ("firstDelay", 0.01), ("delayRange", 0.02), ("ampChange", 0.5)];
+    let out = render_events("delayorama", params, burst, 48_000 * 20, &[]);
+    let subnormal = out.iter().filter(|x| x.is_subnormal()).count();
+    let last_nonzero = out.iter().rposition(|x| *x != 0.0).unwrap_or(0);
+    println!("scatterdelay tail: {subnormal} subnormal samples, last non-zero at frame {last_nonzero}");
+    assert_eq!(subnormal, 0, "the tail holds denormal numbers");
+    assert!(last_nonzero < 48_000 * 19, "the tail never reaches zero (last non-zero at {last_nonzero})");
 }

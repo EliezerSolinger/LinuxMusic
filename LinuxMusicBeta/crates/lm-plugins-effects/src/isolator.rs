@@ -10,11 +10,18 @@
 //! variant of the original: one signal through the chain, the same as a stereo channel carrying it on both sides.
 //!
 //! Signal path, per side: the low peak, then the mid peak, then the high shelf (all direct form I, `flush_to_zero` on
-//! each output as in the original). No smoothing: a moved knob changes the coefficients at the piece it falls in.
+//! each output as in the original). The original sets its coefficients once per host piece, so a moved knob steps
+//! there; here the gains glide over the piece (`Knobs::ramp`), and the coefficients follow them every
+//! `RETUNE_FRAMES` frames, so a moved knob does not click. With the knobs still, the two are the same.
 //!
 //! The original reports a latency of 3 samples with an `XXX is this right?` comment. The chain is three causal IIR
 //! sections with no lookahead, so the true latency is 0 samples; `latency()` is therefore the default 0 here, and the
 //! A/B compares the outputs without any offset.
+//!
+//! The defaults are 0 dB on all three bands: the unit starts flat, as an isolator or EQ does, and the sound comes from
+//! moving the knobs. (Its effect is heard as soon as a band is moved.)
+//!
+//! A non-finite input sample is taken as 0, so a NaN or infinity cannot poison the filters' memories.
 //!
 //! State, version 1: parameters `lowGain`, `midGain`, `highGain` (-70 to +6 dB, 0). No live frame: the original
 //! publishes no measurement.
@@ -38,6 +45,11 @@ const PEAK_BW: f32 = 0.3;
 const SHELF_SLOPE: f32 = 1.5;
 /// `LN_2_2` of the swh biquad: ln(2) / 2
 const LN_2_2: f32 = 0.346_573_59;
+/// A band's centre stays below this fraction of the sample rate: at the Nyquist frequency sin(w) is 0 and the peak's
+/// coefficients would be infinite
+const MAX_FRACTION: f32 = 0.45;
+/// The coefficients are recomputed every this many frames while a gain glides
+const RETUNE_FRAMES: usize = 32;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -84,7 +96,7 @@ impl Biquad {
     /// The original's `eq_set_params`: a peak of `gain` dB at `fc`, `bw` octaves wide
     fn peak(&mut self, fc: f32, gain: f32, bw: f32, fs: f32) {
         // (the original's LIMIT and its `2.0f * M_PI` make the frequency a double before it is stored as a float)
-        let w = (2.0f64 * std::f64::consts::PI * f64::from(fc.clamp(1.0, fs / 2.0)) / f64::from(fs)) as f32;
+        let w = (2.0f64 * std::f64::consts::PI * f64::from(fc.clamp(1.0, MAX_FRACTION * fs)) / f64::from(fs)) as f32;
         let cw = w.cos();
         let sw = w.sin();
         let j = 10f64.powf(f64::from(gain * 0.025)) as f32;
@@ -99,7 +111,7 @@ impl Biquad {
 
     /// The original's `hs_set_params`: a high shelf of `gain` dB at `fc`, with `slope` limited to 0.0001..1
     fn shelf(&mut self, fc: f32, gain: f32, slope: f32, fs: f32) {
-        let w = (2.0f64 * std::f64::consts::PI * f64::from(fc.clamp(1.0, fs / 2.0)) / f64::from(fs)) as f32;
+        let w = (2.0f64 * std::f64::consts::PI * f64::from(fc.clamp(1.0, MAX_FRACTION * fs)) / f64::from(fs)) as f32;
         let cw = w.cos();
         let sw = w.sin();
         let a = 10f32.powf(gain * 0.025);
@@ -154,10 +166,8 @@ impl Isolator {
         Self { knobs, rate, sides: [Chain::default(); 2] }
     }
 
-    /// The coefficients of the three bands from the knobs (the same on both sides)
-    fn retune(&mut self) {
-        let k = &self.knobs;
-        let (lo, mid, hi) = (k.get(0), k.get(1), k.get(2));
+    /// The coefficients of the three bands for the gains (dB, the same on both sides)
+    fn retune(&mut self, [lo, mid, hi]: [f32; 3]) {
         let rate = self.rate;
         for chain in &mut self.sides {
             chain.bands[0].peak(LOW_HZ, lo, PEAK_BW, rate);
@@ -173,16 +183,23 @@ impl Effect for Isolator {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        self.retune();
-        for frame in frames.iter_mut() {
-            for (side, chain) in self.sides.iter_mut().enumerate() {
-                let mut x = frame[side];
-                for band in &mut chain.bands {
-                    x = band.run(x);
+        let n = frames.len();
+        let ramps = [0, 1, 2].map(|i| self.knobs.ramp(i));
+        for (start, piece) in (0..n).step_by(RETUNE_FRAMES).map(|s| (s, (s + RETUNE_FRAMES).min(n))) {
+            let middle = (start + piece) / 2;
+            self.retune(ramps.map(|r| r.at(middle, n)));
+            for frame in &mut frames[start..piece] {
+                for (side, chain) in self.sides.iter_mut().enumerate() {
+                    // (a non-finite sample is taken as silence, so it cannot reach the memories)
+                    let mut x = if frame[side].is_finite() { frame[side] } else { 0.0 };
+                    for band in &mut chain.bands {
+                        x = band.run(x);
+                    }
+                    frame[side] = x;
                 }
-                frame[side] = x;
             }
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -194,12 +211,14 @@ impl Effect for Isolator {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        // the filters' memories go on where they were; the coefficients follow the knobs at the next piece
+        // the filters' memories go on where they were; the coefficients follow the knobs, and the gains' ramps
+        // start where the old effect's ended
         for (new, old) in self.sides.iter_mut().zip(&old.sides) {
             for (n, o) in new.bands.iter_mut().zip(&old.bands) {
                 n.set_memory(o.memory());
             }
         }
+        self.knobs.adopt(&old.knobs);
         true
     }
 }

@@ -211,7 +211,7 @@ impl Range {
         let v = fit_between(v, self.min, self.max);
         if self.step > 0.0 {
             // rounded at the step, then clamped again (the rounding may pass the end)
-            fit_between((v / self.step).round() * self.step, self.min, self.max)
+            fit_between(self.rounded(v), self.min, self.max)
         } else {
             v
         }
@@ -293,9 +293,14 @@ impl Range {
         if self.step > 0.0 { (-self.step.log10()).ceil().max(0.0) as usize } else { 2 }
     }
 
-    /// `FloatModel::getRoundedValue`
+    /// `FloatModel::getRoundedValue`, without the binary noise of `n * step` (0.35 is not 35 * 0.01 in the last bit)
     pub fn rounded(&self, v: f64) -> f64 {
-        if self.step > 0.0 { (v / self.step).round() * self.step } else { v }
+        if self.step > 0.0 {
+            let r = (v / self.step).round() * self.step;
+            (r * 1.0e12).round() / 1.0e12
+        } else {
+            v
+        }
     }
 }
 

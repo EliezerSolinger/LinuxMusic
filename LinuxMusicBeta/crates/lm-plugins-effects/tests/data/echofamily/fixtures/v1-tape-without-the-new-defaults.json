@@ -1,0 +1,8 @@
+{
+  "mode": "tape",
+  "params": {
+    "head2Level": -6.0,
+    "tapeSpeed": 1.0
+  },
+  "sync": "free"
+}

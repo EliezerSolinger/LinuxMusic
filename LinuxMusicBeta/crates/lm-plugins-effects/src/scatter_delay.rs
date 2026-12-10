@@ -39,8 +39,16 @@
 //! - a grain of zero length (CMT divides by it: NaN in the output): no grain is made, the draws are still taken;
 //! - the Delayorama's tap sum is held to +-16 (a runaway: 128 taps at one level, fed back, grow without end; the
 //!   original's output is that sum); below the ceiling nothing changes;
-//! - a change of taps while a crossfade runs completes the crossfade at once (the original cannot change twice in a
-//!   block); a pool of 256 grains at most (the original has no limit; at the ranges of the knobs a few are live);
+//! - a change of taps while the fades of earlier changes run: the taps are kept in a ring of four sets, each change
+//!   fading its set in over 256 frames while the older sets fade out from their weights, so the output is continuous
+//!   at every change (the original cannot change twice in a block). When all four still sound, the set of least weight
+//!   is recycled and its weight is cut at once (a step of that weight times its taps: only under a sweep faster than
+//!   the fades). A pool of 256 grains at most (the original has no limit; at the ranges of the knobs a few are live);
+//! - the Delayorama's input gain, feedback and mix glide over the piece in which they change (the original steps them
+//!   per block: a change of the mix at a block's start is a click); the same values at the piece's end, so the A/B
+//!   holds its controls constant and is unaffected;
+//! - the Delayorama's feedback and tap sum are flushed to zero below 1e-30: a tail decays into denormal numbers
+//!   otherwise (33 000 of them in a 20 s tail of a test sound, slow on the processor, and a tail that never ends);
 //! - `reset` clears the taps and the random stream (the original keeps the taps of the old run, which still sound in the
 //!   first block after a reset).
 //!
@@ -65,6 +73,8 @@ use lm_base::Result;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
+
+use lm_dsp::small_effects::Ramp;
 
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, raise_peaks};
 
@@ -225,6 +235,22 @@ fn f_clamp(x: f32, a: f32, b: f32) -> f32 {
     x * 0.5
 }
 
+/// A dB ramp taken to linear gains: the gain glides between its two ends over the piece
+fn gain_ramp(r: Ramp) -> Ramp {
+    Ramp { from: db_co(r.from), to: db_co(r.to) }
+}
+
+/// A ramp scaled by a constant (a percentage taken to a fraction)
+fn scale_ramp(r: Ramp, by: f32) -> Ramp {
+    Ramp { from: r.from * by, to: r.to * by }
+}
+
+/// A value under 1e-30 is zero: the feedback's tail decays to it and stops, rather than running on in denormal numbers
+/// (slow on the processor, and a tail that never ends)
+fn flush(x: f32) -> f32 {
+    if x.abs() < 1e-30 { 0.0 } else { x }
+}
+
 /// `f_round` of the swh helpers (`lrintf`: to the nearest, ties to even)
 fn f_round(x: f32) -> i64 {
     x.round_ties_even() as i64
@@ -258,9 +284,9 @@ struct Applied {
 /// The Delayorama's settings of a piece
 #[derive(Clone, Copy)]
 struct DelaySet {
-    coef: f32,
-    feedback: f32,
-    wet: f32,
+    coef: Ramp,
+    feedback: Ramp,
+    wet: Ramp,
     applied: Applied,
 }
 
@@ -284,14 +310,35 @@ fn back(pos: usize, d: usize, size: usize) -> usize {
     if pos >= d { pos - d } else { pos + size - d }
 }
 
-/// One side of the Delayorama: the delay line, two tap sets (the one sounding and the one it crossfades to)
+/// The tap sets a lane keeps: a ring of this many (preallocated). A change of taps builds into the set of least weight
+/// and fades it in over `GRID` frames while every older set fades out from the weight it had at the change, so the
+/// weights always sum to one and the output never steps at a change, however often the taps change
+const RING: usize = 4;
+
+/// One tap set: its taps (the first `n` are in use)
+#[derive(Clone, Copy)]
+struct TapSet {
+    taps: [Tap; N_TAPS],
+    n: usize,
+}
+
+impl Default for TapSet {
+    fn default() -> Self {
+        Self { taps: [Tap::default(); N_TAPS], n: 0 }
+    }
+}
+
+/// One side of the Delayorama: the delay line, the ring of tap sets and their fades
 struct DelayLane {
     buf: Vec<f32>,
     pos: usize,
-    taps: [[Tap; N_TAPS]; 2],
-    active: usize,
-    /// The crossfade's samples so far, while a change of taps is taking over (the original's `xfade`)
-    xfade: Option<usize>,
+    sets: [TapSet; RING],
+    /// Each set's weight at the latest change (the older sets fade out from these); the newest set starts from 0
+    start: [f32; RING],
+    /// The set the latest change built: it fades in
+    newest: usize,
+    /// The frames since the latest change, counted up to `GRID` (the fade's length)
+    since: usize,
     last_out: f32,
     rng: Rand,
     applied: Applied,
@@ -303,9 +350,10 @@ impl DelayLane {
         Self {
             buf: vec![0.0; delay_size(sample_rate)],
             pos: 0,
-            taps: [[Tap::default(); N_TAPS]; 2],
-            active: 0,
-            xfade: None,
+            sets: [TapSet::default(); RING],
+            start: [1.0, 0.0, 0.0, 0.0],
+            newest: 0,
+            since: GRID as usize,
             last_out: 0.0,
             rng: Rand::new(),
             applied: Applied::default(),
@@ -316,18 +364,42 @@ impl DelayLane {
     fn reset(&mut self) {
         self.buf.fill(0.0);
         self.pos = 0;
-        self.taps = [[Tap::default(); N_TAPS]; 2];
-        self.active = 0;
-        self.xfade = None;
+        self.sets = [TapSet::default(); RING];
+        self.start = [1.0, 0.0, 0.0, 0.0];
+        self.newest = 0;
+        self.since = GRID as usize;
         self.last_out = 0.0;
         self.rng = Rand::new();
         self.applied = Applied::default();
     }
 
-    /// Builds the taps of `a` into the set that is not sounding (the original's `recalc` block, with its `srand`)
-    fn rebuild(&mut self, a: &Applied) {
+    /// The weight of a set now: the newest fades in from 0 to 1 over `GRID` frames, the others fade out from their
+    /// start weight to 0 over the same frames
+    fn weight(&self, set: usize) -> f32 {
+        let xf = self.since.min(GRID as usize) as f32 / GRID as f32;
+        if set == self.newest { xf } else { self.start[set] * (1.0 - xf) }
+    }
+
+    /// A change of taps: the set of least weight is rebuilt (the original's `recalc` block, with its `srand`) and fades
+    /// in; the others fade out from their weights now. The set recycled is cut from its weight at once when it still
+    /// sounds (only when all the ring's sets sound at once: a sweep faster than the fades)
+    fn change(&mut self, a: &Applied) {
+        let mut now = [0.0f32; RING];
+        for (set, w) in now.iter_mut().enumerate() {
+            *w = self.weight(set);
+        }
+        let slot = (0..RING).min_by(|&x, &y| now[x].total_cmp(&now[y])).unwrap_or(0);
+        self.start = now;
+        self.start[slot] = 0.0;
+        self.build(a, slot);
+        self.newest = slot;
+        self.since = 0;
+        self.applied = *a;
+    }
+
+    /// Builds the taps of `a` into `slot`
+    fn build(&mut self, a: &Applied, slot: usize) {
         let size = self.buf.len();
-        let next = self.active ^ 1;
         self.rng.srand(f_round(a.seed));
         let n = a.ntaps;
         let top = (size - 1) as f32;
@@ -345,63 +417,51 @@ impl DelayLane {
         };
         let mut delay: f32 = 1.0;
         let mut delay_sum: f32 = 0.0;
+        let set = &mut self.sets[slot];
         for i in 0..n {
             let g_rand = (1.0 - a.gain_rand) + (self.rng.next() as f32) / (RAND_MAX as f32) * 2.0 * a.gain_rand;
             let d_rand = (1.0 - a.delay_rand) + (self.rng.next() as f32) / (RAND_MAX as f32) * 2.0 * a.delay_rand;
             let t = delay_base + delay_sum * delay_fix * d_rand;
-            self.taps[next][i] = Tap { delay: (t as usize).min(size - 1), gain: gain * g_rand };
+            set.taps[i] = Tap { delay: (t as usize).min(size - 1), gain: gain * g_rand };
             delay_sum += delay;
             delay *= a.delay_scale;
             gain *= a.gain_scale;
         }
-        for tap in &mut self.taps[next][n..] {
-            *tap = Tap::default();
-        }
+        set.n = n;
     }
 
     fn run(&mut self, frames: &mut [[f32; 2]], ch: usize, s: &DelaySet) {
         let size = self.buf.len();
+        let len = frames.len();
         if s.applied != self.applied {
-            // (a change while a crossfade runs completes it first: the taps it reached are the ones sounding)
-            if self.xfade.is_some() {
-                self.active ^= 1;
-                self.xfade = None;
-            }
-            self.rebuild(&s.applied);
-            self.applied = s.applied;
-            self.xfade = Some(0);
+            self.change(&s.applied);
         }
-        let n = s.applied.ntaps;
         let mut out = self.last_out;
-        for frame in frames.iter_mut() {
+        for (i, frame) in frames.iter_mut().enumerate() {
+            let (coef, feedback, wet) = (s.coef.at(i, len), s.feedback.at(i, len), s.wet.at(i, len));
             let x = frame[ch];
-            self.buf[self.pos] = x * s.coef + out * s.feedback;
-            let mut o = 0.0f32;
-            for i in 0..n {
-                let t = self.taps[self.active][i];
-                o += self.buf[back(self.pos, t.delay, size)] * t.gain;
+            self.buf[self.pos] = x * coef + flush(out * feedback);
+            if self.since < GRID as usize {
+                self.since += 1;
             }
-            if let Some(k) = self.xfade {
-                let k = k + 1;
-                let xf = k as f32 / GRID as f32;
-                o *= 1.0 - xf;
-                let nx = self.active ^ 1;
-                for i in 0..n {
-                    let t = self.taps[nx][i];
-                    o += self.buf[back(self.pos, t.delay, size)] * t.gain * xf;
+            let mut o = 0.0f32;
+            for k in 0..RING {
+                let w = self.weight(k);
+                if w == 0.0 {
+                    continue;
                 }
-                if k == GRID as usize {
-                    self.active = nx;
-                    self.xfade = None;
-                } else {
-                    self.xfade = Some(k);
+                let set = &self.sets[k];
+                let mut sum = 0.0f32;
+                for t in &set.taps[..set.n] {
+                    sum += self.buf[back(self.pos, t.delay, size)] * t.gain;
                 }
+                o += sum * w;
             }
             // the runaway ceiling: a feedback whose taps sum above it (128 taps at the same level, fed back) would grow
             // without end; below it nothing changes
-            o = o.clamp(-LOOP_CEILING, LOOP_CEILING);
+            o = flush(o.clamp(-LOOP_CEILING, LOOP_CEILING));
             out = o;
-            frame[ch] = x + s.wet * (o - x);
+            frame[ch] = x + wet * (o - x);
             self.pos += 1;
             if self.pos == size {
                 self.pos = 0;
@@ -615,9 +675,9 @@ impl ScatterDelay {
         let top = (delay_size(self.sample_rate) - 1) as f32;
         let ntaps = f_round(k.get(TAPS)).clamp(2, N_TAPS as i64) as usize;
         DelaySet {
-            coef: db_co(k.get(IN_GAIN)),
-            feedback: k.get(FEEDBACK) * 0.01,
-            wet: k.get(WET),
+            coef: gain_ramp(k.ramp(IN_GAIN)),
+            feedback: scale_ramp(k.ramp(FEEDBACK), 0.01),
+            wet: k.ramp(WET),
             applied: Applied {
                 ntaps,
                 start: k.get(FIRST_DELAY),
@@ -669,6 +729,7 @@ impl Effect for ScatterDelay {
             }
         }
         raise_peaks(&mut self.peaks, frames);
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {

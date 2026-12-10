@@ -7,10 +7,10 @@ lm_plugin::contract_tests!(lm_plugins_effects::delay_lab::DESCRIPTOR, "delaylab"
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::delay_lab::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -270,6 +270,11 @@ fn port(case: &Case) -> Vec<Vec<f32>> {
 
 /// The same over @p frames (the tempo test needs a beat of Scape's)
 fn port_for(case: &Case, frames: usize) -> Vec<Vec<f32>> {
+    render_with(case, frames, &[])
+}
+
+/// The same, with the parameter events (at their frames) the case is played with
+fn render_with(case: &Case, frames: usize, events: &[Timed]) -> Vec<Vec<f32>> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let mut p = Value::empty_object();
@@ -288,7 +293,7 @@ fn port_for(case: &Case, frames: usize) -> Vec<Vec<f32>> {
     INPUT.with(|i| i.set(case.input));
     let mut bench = Bench::effect(processor, spec, 2, 0, |f, c, _| case_input_of(f, c));
     bench.set_tempo(case.tempo);
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, 256, events, false)
 }
 
 /// The references, read as the renderer wrote them: interleaved f32, two sides
@@ -400,4 +405,80 @@ fn each_mode_is_audible_at_its_defaults() {
         println!("{mode} at its defaults: tail rms {rms:.5}");
         assert!(rms > 0.001, "{mode} is silent after its input at the defaults: rms {rms}");
     }
+}
+
+/// The tails die out in normal floats: no output sample of any mode is subnormal (the slow path of the processor) once
+/// its input has ended, at the defaults and with a long Canyon time
+#[test]
+fn tails_have_no_subnormal_samples() {
+    const MODES: [(&str, &[(&str, &str)], &[(&str, f64)]); 3] = [
+        ("lcr", &[("mode", "lcr")], &[("feedback", 99.0), ("lowDamp", 0.0)]),
+        ("canyon", &[("mode", "canyon")], &[("leftToRightFeedback", 99.0), ("rightToLeftFeedback", -99.0)]),
+        ("scape", &[("mode", "scape")], &[("scapeFeedback", 100.0), ("scapeBlend", 100.0)]),
+    ];
+    for (mode, fields, params) in MODES {
+        let case = Case {
+            name: "tails",
+            original: Original::Lcr,
+            input: burst,
+            params,
+            fields,
+            tempo: 120.0,
+            ladspa: &[],
+        };
+        let out = port_for(&case, 96_000);
+        let subnormal = out.iter().flat_map(|side| side.iter()).filter(|x| **x != 0.0 && !x.is_normal()).count();
+        println!("{mode}: {subnormal} subnormal samples");
+        assert_eq!(subnormal, 0, "{mode}: subnormal samples in the tail");
+    }
+}
+
+/// A tone for the control tests: 700 Hz at -12 dBFS, from the start
+fn tone(frame: u64, _ch: usize) -> f32 {
+    0.25 * (2.0 * std::f32::consts::PI * 700.0 * frame as f32 / RATE as f32).sin()
+}
+
+/// No click on a control move: the largest step of the output around a move of each continuous control (to its far
+/// end, at a frame) is at most four times the largest step the tone itself makes before or after it. The times are
+/// left out: a delay time that moves is a pitch glide of the tone, by design, not a click
+#[test]
+fn control_moves_do_not_click() {
+    let modes: [(&str, Original, &[(&str, &str)], &[&str]); 3] = [
+        (
+            "lcr",
+            Original::Lcr,
+            &[("mode", "lcr")],
+            &["feedback", "highDamp", "lowDamp", "spread", "wet", "leftLevel", "centreLevel", "rightLevel"],
+        ),
+        ("canyon", Original::Lcr, &[("mode", "canyon")], &["leftToRightFeedback", "rightToLeftFeedback", "cutoff"]),
+        ("scape", Original::Scape, &[("mode", "scape")], &["scapeFeedback", "scapeDry", "scapeBlend"]),
+    ];
+    let mut worst = 0.0f32;
+    for (mode, original, fields, keys) in modes {
+        for key in keys {
+            let spec = DESCRIPTOR.schema().params.into_iter().find(|p| p.key == *key).unwrap();
+            let to = if spec.def > (spec.min + spec.max) / 2.0 { spec.min } else { spec.max };
+            let case = Case {
+                name: "click",
+                original,
+                input: tone,
+                params: &[],
+                fields,
+                tempo: 120.0,
+                ladspa: &[],
+            };
+            let event = Timed::new(48_000, EventKind::Param { index: index_of(key), value: to as f32 });
+            let out = render_with(&case, 96_000, &[event]);
+            let step = |a: usize, b: usize| out[0][a..b].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+            let (before, after, at) = (step(40_000, 47_990), step(80_000, 95_990), step(48_000, 52_000));
+            let allowed = before.max(after) * 4.0 + 1e-3;
+            worst = worst.max(at / before.max(after).max(1e-6));
+            assert!(at <= allowed, "{mode} {key} -> {to}: step {at} against the tone's {before} / {after}");
+        }
+    }
+    println!("largest step around a control move, against the tone's own: {worst}x");
+}
+
+fn index_of(key: &str) -> u32 {
+    DESCRIPTOR.schema().params.iter().position(|p| p.key == key).unwrap() as u32
 }

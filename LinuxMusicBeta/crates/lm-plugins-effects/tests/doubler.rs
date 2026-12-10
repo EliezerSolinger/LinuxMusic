@@ -10,10 +10,10 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::doubler::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 lm_plugin::contract_tests!(lm_plugins_effects::doubler::DESCRIPTOR, "doubler");
@@ -158,6 +158,16 @@ fn input_bytes(case: &Case) -> Vec<u8> {
 
 /// A stereo render of the port: the state's settings over the defaults, `frames` long, from `input`
 fn render(params: &[(&str, f64)], input: fn(u64, usize) -> f32, frames: usize) -> Vec<Vec<f32>> {
+    render_moves(params, &[], input, frames)
+}
+
+/// As [`render`], with parameter events on the way (`moves`, at their absolute frames)
+fn render_moves(
+    params: &[(&str, f64)],
+    moves: &[Timed],
+    input: fn(u64, usize) -> f32,
+    frames: usize,
+) -> Vec<Vec<f32>> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let mut p = Value::empty_object();
@@ -172,7 +182,7 @@ fn render(params: &[(&str, f64)], input: fn(u64, usize) -> f32, frames: usize) -
     let processor = registry.build(d.id, &state, &cx).unwrap();
     INPUT.with(|i| i.set(input));
     let mut bench = Bench::effect(processor, spec, 2, 0, |f, c, _| case_input_of(f, c));
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, 256, moves, false)
 }
 
 /// The references, read as the renderer wrote them: interleaved f32, split into the two sides
@@ -221,6 +231,55 @@ fn the_wet_is_delayed_by_25_to_50_ms() {
         .fold((0usize, 0.0f32), |(i, m), (j, x)| if x.abs() > m { (j, x.abs()) } else { (i, m) });
     assert!(peak > 0.1, "the wet is silent");
     assert!((1200..=2400).contains(&at), "the echo at sample {at} (of 48 kHz): outside 25 to 50 ms");
+}
+
+/// A 1 kHz tone at half scale, the source of the glide test
+fn tone_1k(frame: u64, ch: usize) -> f32 {
+    let t = frame as f64 / f64::from(RATE);
+    (0.5 * (std::f64::consts::TAU * 1000.0 * t + ch as f64 * 0.7).sin()) as f32
+}
+
+/// The largest difference of two neighbouring samples, over both sides, after the wet line has filled (its first 60 ms
+/// are the empty ring's start-up step, which is the same with or without the moves)
+fn largest_step(out: &[Vec<f32>]) -> f32 {
+    out.iter().flat_map(|x| x[4_800..].windows(2).map(|w| (w[1] - w[0]).abs())).fold(0.0f32, f32::max)
+}
+
+/// Every control moved over its whole range during a tone, once as a jump (at the start of a block) and once as a sweep
+/// (40 blocks, a step each): the largest sample step is within 1.1 times the tone's own, the steady steps of the same
+/// tone with the control at either end of its range. A moved control glides (no click, no read jump in the wet)
+#[test]
+fn a_moved_control_glides() {
+    // (the state's key, its index in the keys, from, to)
+    const CONTROLS: [(&str, u32, f64, f64); 8] = [
+        ("time", 0, 0.0, 1.0),
+        ("pitch", 1, 0.0, 1.0),
+        ("dryLevel", 2, 0.0, -90.0),
+        ("dryPosL", 3, 0.0, 1.0),
+        ("dryPosR", 4, 1.0, 0.0),
+        ("wetLevel", 5, 0.0, 12.0),
+        ("wetPosL", 6, 0.0, 1.0),
+        ("wetPosR", 7, 1.0, 0.0),
+    ];
+    const FRAMES: usize = 48_000;
+    for (key, index, from, to) in CONTROLS {
+        let at = |v: f64| [(key, v)];
+        // the tone's own: the steady render at either end, the same tone
+        let own = largest_step(&render(&at(from), tone_1k, FRAMES)).max(largest_step(&render(&at(to), tone_1k, FRAMES)));
+        let jump = [Timed::new(12_032, EventKind::Param { index, value: to as f32 })];
+        let sweep: Vec<Timed> = (0..40u64)
+            .map(|j| {
+                let v = from + (to - from) * (j + 1) as f64 / 40.0;
+                Timed::new(24_000 + 256 * j, EventKind::Param { index, value: v as f32 })
+            })
+            .collect();
+        for (kind, moves) in [("jump", &jump[..]), ("sweep", &sweep[..])] {
+            let out = render_moves(&at(from), moves, tone_1k, FRAMES);
+            let worst = largest_step(&out);
+            println!("{key} {kind}: largest step {worst:.4}, the tone's own {own:.4}");
+            assert!(worst < 1.1 * own, "{key} {kind}: a step of {worst}, the tone's own {own}");
+        }
+    }
 }
 
 /// Writes the inputs and the renderer's command lines, for the references to be made again (behind an env var)

@@ -1,0 +1,48 @@
+{
+  "plugin:chorusfamily": {
+    "defaults": {
+      "mode": "stereo",
+      "params": {
+        "fracBlend": 1.0,
+        "fracDelay": 5.0,
+        "fracFeedback": 0.0,
+        "fracFeedforward": 0.25,
+        "fracRate": 0.25,
+        "fracWidth": 1.0,
+        "monoBlend": 1.0,
+        "monoDelay": 5.0,
+        "monoFeedback": 0.0,
+        "monoFeedforward": 0.25,
+        "monoRate": 1.25,
+        "monoWidth": 1.0,
+        "sfBlend": 1.0,
+        "sfDelay": 11.875,
+        "sfFeedback": 0.0,
+        "sfFeedforward": 0.5,
+        "sfRate": 0.25,
+        "sfWidth": 2.875,
+        "stereoBlend": 1.0,
+        "stereoDelay": 2.5,
+        "stereoFeedback": 0.0,
+        "stereoFeedforward": 0.25,
+        "stereoPhase": 1.0,
+        "stereoRate": 1.25,
+        "stereoWidth": 1.0,
+        "tapContour": 100.0,
+        "tapDelay": 25.0,
+        "tapDepth": 75.0,
+        "tapDry": 0.0,
+        "tapFrequency": 1.25,
+        "tapPhase": 90.0,
+        "tapWet": 0.0,
+        "voiceAttenuation": 0.0,
+        "voiceDelayBase": 10.0,
+        "voiceDetune": 1.0,
+        "voiceLfoRate": 9.0,
+        "voiceSpread": 0.5,
+        "voices": 4.0
+      }
+    },
+    "version": 1
+  }
+}

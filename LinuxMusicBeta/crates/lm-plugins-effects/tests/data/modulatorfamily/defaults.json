@@ -1,0 +1,20 @@
+{
+  "plugin:modulatorfamily": {
+    "defaults": {
+      "mode": "lfo",
+      "params": {
+        "carrierOffset": 0.0,
+        "depth": 2.0,
+        "follow": 0.0,
+        "freq": 440.0,
+        "sawLevel": 0.0,
+        "sineLevel": 1.0,
+        "squareLevel": 0.0,
+        "triLevel": 0.0,
+        "wet": 100.0
+      },
+      "tuning": "free"
+    },
+    "version": 2
+  }
+}

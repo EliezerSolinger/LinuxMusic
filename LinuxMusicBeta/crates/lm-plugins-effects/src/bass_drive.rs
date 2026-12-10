@@ -8,7 +8,8 @@
 //!   kept at least a half octave over the low one), each a Linkwitz-Riley of 24 dB/octave (two Butterworth sections
 //!   each way), cascaded: the top band is split off first, the rest split again, and the top band goes through the
 //!   all-pass the lower split makes of the low and the high (a second-order all-pass with the Butterworth poles, which
-//!   is what a 24 dB/octave Linkwitz-Riley pair sums to), so the three bands add back flat. The two splits glide to
+//!   is what a 24 dB/octave Linkwitz-Riley pair sums to), so the three bands add back flat: flat in magnitude, with the
+//!   standard Linkwitz-Riley phase (the sum is a fourth-order all-pass of the input, not a copy of it). The two splits glide to
 //!   a new frequency (about 8 ms) and their coefficients are made again every 8 samples while they glide: no click;
 //! - the bands' own gains (SOLO and MUTE: with any SOLO on, only the soloed bands that are not muted are heard, a mute
 //!   always wins) glide over 5 ms; they act on the dry side of the blend too, so what is heard is what is blended;
@@ -41,8 +42,10 @@
 //! (500-5000 Hz, 1500), `blend` (0-100 %, 100), the switch `lowTight` (off), `tightAmount` (0-100 %, 50) and `output`
 //! (-24 to 12 dB, 0). The live frame (16 bytes): each band's peak after its shaper, tilt and level (linear, the
 //! louder side; since the last frame) and the gain LOW TIGHT is applying (linear, 1 for none), four little-endian `f32`.
-//! Reported latency: 8 samples, where a click's peak comes out (the oversampling's delay and the crossover's all-pass
-//! at high frequencies; the low bands are later, as any all-pass crossover's are).
+//! Reported latency: 8 samples, where a click's peak comes out at the defaults (the oversampling's delay and the
+//! crossover's all-pass at high frequencies; the low bands are later, as any all-pass crossover's are). At the wide
+//! splits (400 Hz with 5 kHz, 50 Hz with 5 kHz) the peak comes out one sample later, 9: the report is fixed at build,
+//! so this is the one sample the unit does not report.
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, Hiss, NOMINAL};
@@ -510,7 +513,7 @@ impl Effect for BassDrive {
             {
                 let s = &mut self.s;
                 let mono = 0.5 * (raw[0][0] + raw[0][1]);
-                s.tight_ms += (mono * mono - s.tight_ms) * k_tms;
+                s.tight_ms = flush(s.tight_ms + (mono * mono - s.tight_ms) * k_tms);
                 let level = 10.0 * (s.tight_ms + 1e-12).log10();
                 let over = level + 18.0;
                 let slope = 1.0 - 1.0 / ratio;
@@ -522,7 +525,7 @@ impl Effect for BassDrive {
                     (over + 3.0).powi(2) / 12.0 * slope
                 };
                 let want = -reduction;
-                s.tight_db += (want - s.tight_db) * if want < s.tight_db { k_att } else { k_rel };
+                s.tight_db = flush(s.tight_db + (want - s.tight_db) * if want < s.tight_db { k_att } else { k_rel });
                 let gain = 1.0 + s.mono * (lin(s.tight_db) - 1.0);
                 s.tight_gain = gain;
                 for ch in 0..2 {
@@ -560,13 +563,13 @@ impl Effect for BassDrive {
                             *v += w * (sh * gain - *v);
                         }
                         // (the power without the DC a lopsided curve makes, which a 5 Hz blocker takes out)
-                        side.dcm += (sum / 8.0 - side.dcm) * k_dc;
+                        side.dcm = flush(side.dcm + (sum / 8.0 - side.dcm) * k_dc);
                         ey += squares / 8.0 - 2.0 * side.dcm * sum / 8.0 + side.dcm * side.dcm;
                     }
                     let mut y = f64::from(side.down.process(&mut buf));
                     if dc_on {
-                        let out = y - side.dc[0] + dc_r * side.dc[1];
-                        side.dc = [y, out];
+                        let out = flush(y - side.dc[0] + dc_r * side.dc[1]);
+                        side.dc = [flush(y), out];
                         y = out;
                     }
                     pre[ch] = y;
@@ -574,8 +577,8 @@ impl Effect for BassDrive {
                 }
                 // level compensation: the band's loudness back to its clean one
                 let s = &mut self.s;
-                s.ms_in[b] += (0.5 * ex - s.ms_in[b]) * k60;
-                s.ms_out[b] += (0.5 * ey.max(0.0) - s.ms_out[b]) * k60;
+                s.ms_in[b] = flush(s.ms_in[b] + (0.5 * ex - s.ms_in[b]) * k60);
+                s.ms_out[b] = flush(s.ms_out[b] + (0.5 * ey.max(0.0) - s.ms_out[b]) * k60);
                 let c = ((s.ms_in[b] + 1e-14) / (s.ms_out[b] + 1e-14)).sqrt().clamp(1.0 / 128.0, 4.0);
                 s.comp[b] += (if shaped { c } else { 1.0 } - s.comp[b]) * k5;
                 let tc = s.tilt_c[b];
@@ -583,7 +586,7 @@ impl Effect for BassDrive {
                 for ch in 0..2 {
                     let side = &mut s.bands[b][ch];
                     let t = tc[0] * pre[ch] + side.tilt;
-                    side.tilt = tc[1] * pre[ch] - tc[2] * t;
+                    side.tilt = flush(tc[1] * pre[ch] - tc[2] * t);
                     let out = t * s.level[b];
                     wet[ch] += out;
                     peak = peak.max(out.abs());
@@ -651,6 +654,13 @@ fn finite(v: f32) -> f32 {
     if v.is_finite() { v } else { 0.0 }
 }
 
+/// A state below 1e-30 is zero: the unit's own followers, blockers and smoothers decay through the subnormal range
+/// otherwise, and a subnormal costs time (the change is 600 dB under any sound)
+#[inline]
+fn flush(x: f64) -> f64 {
+    if x.abs() < 1e-30 { 0.0 } else { x }
+}
+
 #[inline]
 fn before_mix(old: f32, new: f32, t: f32) -> f32 {
     old + t * (new - old)
@@ -669,4 +679,68 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
         Ok(BassDrive::new(knobs.clone(), kinds, rate, seed))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The unit's own f64 states that decay in silence: the crossover's, the followers, the DC blockers, the tilts and
+    /// the LOW TIGHT smoother (the lm-dsp oversampler's are its own)
+    fn states(d: &BassDrive) -> Vec<f64> {
+        let s = &d.s;
+        let mut v = Vec::new();
+        v.extend_from_slice(&s.ms_in);
+        v.extend_from_slice(&s.ms_out);
+        v.push(s.tight_ms);
+        v.push(s.tight_db);
+        for xo in &s.xo {
+            v.extend(xo.lp.iter().flatten().flatten().copied());
+            v.extend(xo.hp.iter().flatten().flatten().copied());
+            v.extend(xo.ap.iter().copied());
+        }
+        for band in &s.bands {
+            for side in band {
+                v.push(side.dcm);
+                v.push(side.tilt);
+                v.extend(side.dc.iter().copied());
+            }
+        }
+        v
+    }
+
+    /// A tone through every type and the LOW TIGHT, then a minute of silence: no state of the unit is ever subnormal
+    #[test]
+    fn no_state_goes_subnormal_in_long_silence() {
+        let mut now = [0.0f32; COUNT];
+        for b in 0..BANDS {
+            now[b * PER_BAND] = 30.0;
+            now[b * PER_BAND + 1] = 50.0;
+        }
+        now[LOW_SPLIT] = 150.0;
+        now[HIGH_SPLIT] = 1500.0;
+        now[BLEND] = 100.0;
+        now[TIGHT] = 1.0;
+        now[AMOUNT] = 50.0;
+        let mut d = BassDrive::new(Knobs::from_values(now), [Kind::Tube, Kind::Fuzz, Kind::Transistor], 48_000.0, 1);
+        let mut frames = vec![[0.0f32; 2]; 256];
+        let mut t = 0u64;
+        for _ in 0..188 {
+            for f in frames.iter_mut() {
+                let p = t as f64 * std::f64::consts::TAU / 48_000.0;
+                let x = (0.5 * (60.0 * p).sin() + 0.2 * (700.0 * p).sin()) as f32;
+                *f = [x, -x];
+                t += 1;
+            }
+            d.process(&mut frames);
+        }
+        let mut worst = 0;
+        for block in 0..(60 * 48_000 / 256) {
+            frames.iter_mut().for_each(|f| *f = [0.0; 2]);
+            d.process(&mut frames);
+            let n = states(&d).iter().filter(|x| x.is_subnormal()).count();
+            worst = worst.max(n);
+            assert_eq!(n, 0, "block {block}: {n} subnormal states");
+        }
+    }
 }

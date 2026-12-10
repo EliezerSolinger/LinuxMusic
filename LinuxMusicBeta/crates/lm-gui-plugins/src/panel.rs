@@ -1969,17 +1969,19 @@ impl<H: PortHost> PluginPanel<H> {
             ScrollDelta::Pixels(d) => d.y > px(0.),
         };
         let m = ev.modifiers;
+        let Kind::Fader(f) = &self.spec.controls[ctrl].kind else { return };
+        // a notch is a dB on a linear or dB fader; the parameter's own unit otherwise (`notch`)
+        let notch = if f.linear { 1.0 } else { f.notch };
         let step = if m.alt {
             return;
         } else if m.shift {
-            3.0
+            3.0 * notch
         } else if m.control {
-            0.1
+            0.1 * notch
         } else {
-            1.0
+            notch
         };
         let delta = if up { step } else { -step };
-        let Kind::Fader(f) = &self.spec.controls[ctrl].kind else { return };
         self.wake(ctrl, cx);
         let r = self.range(ctrl);
         let v = self.param(f.param, cx);

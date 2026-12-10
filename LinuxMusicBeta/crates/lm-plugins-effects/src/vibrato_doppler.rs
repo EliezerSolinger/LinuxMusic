@@ -15,6 +15,11 @@
 //! Both are mono algorithms: each side of a stereo channel runs its own copy, fed its own side, and a mono channel is
 //! one signal on both sides (the mean of the two sides is the algorithm's output).
 //!
+//! Glides (the coordinator's rule): every continuous knob ramps over the piece in which it changed: the vibrato's
+//! frequency (its phase is the integral of it), its depth in samples, the levels; the reflector's fragment length is
+//! read per sample and the levels ramp. A constant knob is the original's value exactly, so the A/B cases prove the
+//! same sound; a moving one is measured by a test (no sample step larger than the tone's own).
+//!
 //! Defaults. The originals' own defaults are silent for the vibrato (0 Hz, 0 %: no modulation, a plain delay) and the
 //! unit is for hearing, so the vibrato rests at 5 Hz and 2 % (a gentle vibrato), with the dry level off and the wet at
 //! 0 dB as the original. The reflector's are the original's: a 415 ms fragment, the dry off, the wet at 0 dB.
@@ -46,6 +51,7 @@
 //! originals publish no measurement.
 
 use lm_base::Result;
+use lm_dsp::small_effects::Ramp;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
@@ -192,38 +198,73 @@ fn vibrato_buflen(rate: u32) -> usize {
     (f64::from(0.2f32 * rate as f32) / std::f64::consts::PI).ceil() as usize
 }
 
-/// The vibrato's settings of a piece, as the original's `run` computes them
+/// The vibrato's settings, each a ramp over the piece (a knob that moved glides from its old value to its new one; the
+/// original's are constant over a call, and a constant ramp is the original's value exactly)
 #[derive(Clone, Copy)]
-struct VibSet {
-    freq: f32,
-    depth: f32,
-    dry: f32,
-    wet: f32,
+struct VibRamps {
+    /// Hz
+    freq: Ramp,
+    /// samples: the depth of the delay's swing
+    depth: Ramp,
+    /// linear gains
+    dry: Ramp,
+    wet: Ramp,
 }
 
-impl VibSet {
+/// The depth in samples of a vibrato at `percent` and `freq`, as the original's `run` computes it: the percentage of
+/// the maximum, over the rate and the frequency (the original's double-precision division), limited to the half swing
+/// of the delay (the wet delay is centred on the dry's, so it must not go below 0). At a frequency of 0 there is no
+/// modulation
+fn vibrato_depth(freq: f32, percent: f32, buflen: usize, rate: u32) -> f32 {
+    if freq == 0.0 {
+        return 0.0;
+    }
+    let half = vibrato_half_swing(buflen) as f64;
+    let d = f64::from(percent * rate as f32 / 200.0) / std::f64::consts::PI / f64::from(freq);
+    let clamped = if d < 0.0 {
+        0.0
+    } else if d > half {
+        half
+    } else {
+        d
+    };
+    clamped as f32
+}
+
+/// A ramp over the frames `base..base + len` of a piece of `total` frames: the same ramp, cut (a ramp that holds is
+/// returned as it is)
+fn part(r: Ramp, base: usize, len: usize, total: usize) -> Ramp {
+    if r.from == r.to {
+        return r;
+    }
+    let end = if base + len >= total { r.to } else { r.at(base + len, total) };
+    Ramp { from: r.at(base, total), to: end }
+}
+
+impl VibRamps {
     fn from_knobs(k: &Knobs<7>, buflen: usize, rate: u32) -> Self {
-        let freq = limit(k.get(VIB_FREQ), 0.0, PM_FREQ);
-        // the depth in samples: the percentage of the maximum, over the rate and the frequency (the original's
-        // double-precision division), limited to the half swing of the delay: the wet delay is centred on the dry's
-        // delay, so it must not go below 0
-        let half = vibrato_half_swing(buflen) as f64;
-        let percent = limit(k.get(VIB_DEPTH), 0.0, PM_DEPTH);
-        let d = f64::from(percent * rate as f32 / 200.0) / std::f64::consts::PI / f64::from(freq);
-        let clamped = if d < 0.0 {
-            0.0
-        } else if d > half {
-            half
-        } else {
-            d
+        let (f, p, d, w) = (k.ramp(VIB_FREQ), k.ramp(VIB_DEPTH), k.ramp(VIB_DRY), k.ramp(VIB_WET));
+        let freq = Ramp { from: limit(f.from, 0.0, PM_FREQ), to: limit(f.to, 0.0, PM_FREQ) };
+        let depth = Ramp {
+            from: vibrato_depth(freq.from, limit(p.from, 0.0, PM_DEPTH), buflen, rate),
+            to: vibrato_depth(freq.to, limit(p.to, 0.0, PM_DEPTH), buflen, rate),
         };
-        // (at a frequency of 0 the original's depth is 0: no modulation)
-        let depth = if freq == 0.0 { 0.0 } else { clamped as f32 };
+        let gain = |v: f32| db2lin(limit(v, -90.0, 20.0));
         Self {
             freq,
             depth,
-            dry: db2lin(limit(k.get(VIB_DRY), -90.0, 20.0)),
-            wet: db2lin(limit(k.get(VIB_WET), -90.0, 20.0)),
+            dry: Ramp { from: gain(d.from), to: gain(d.to) },
+            wet: Ramp { from: gain(w.from), to: gain(w.to) },
+        }
+    }
+
+    /// The settings of the frames `base..base + len` of a piece of `total` frames
+    fn part(&self, base: usize, len: usize, total: usize) -> Self {
+        Self {
+            freq: part(self.freq, base, len, total),
+            depth: part(self.depth, base, len, total),
+            dry: part(self.dry, base, len, total),
+            wet: part(self.wet, base, len, total),
         }
     }
 }
@@ -247,59 +288,86 @@ impl VibratoSide {
     }
 
     /// A piece of one side, in place. The phase of each sample is the block's start plus the original's
-    /// `COS_TABLE_SIZE * freq * sample_index / sample_rate`, in single precision
-    fn run(&mut self, x: &mut [f32], s: &VibSet, cos: &[f32], buflen: usize, rate: u32) {
+    /// `COS_TABLE_SIZE * freq * sample_index / sample_rate`, in single precision. The frequency glides linearly over the
+    /// piece, so the phase is the integral of it: with a frequency that holds, the terms are the original's
+    fn run(&mut self, x: &mut [f32], s: &VibRamps, cos: &[f32], buflen: usize, rate: u32) {
         let rate_f = rate as f32;
+        let c = COS_TABLE_SIZE as f32;
+        let len = x.len();
+        let lenf = len as f32;
+        let f0 = s.freq.from;
+        // the frequency's change per sample over the piece (0 when it holds)
+        let slope = if s.freq.from == s.freq.to { 0.0 } else { (s.freq.to - s.freq.from) / lenf };
         for (k, sample) in x.iter_mut().enumerate() {
+            let kf = k as f32;
             let input = *sample;
-            let mut phase = COS_TABLE_SIZE as f32 * s.freq * (k as f32) / rate_f + self.phase;
-            while phase >= COS_TABLE_SIZE as f32 {
-                phase -= COS_TABLE_SIZE as f32;
+            let mut phase = (c * f0 * kf + c * slope * kf * kf * 0.5) / rate_f + self.phase;
+            while phase >= c {
+                phase -= c;
             }
             push(&mut self.ring, buflen, &mut self.pos, input);
             // `depth * (1 - cos)` as the original's fast-math build fuses it: one multiply-add, depth - depth * cos
             // the wet read is centred on the dry's read position (buflen / 2): its delay is the dry's delay plus
             // depth * cos, so the vibrato swings both ways about the latency
             let base = (buflen / 2) as f32;
-            let fpos = (-s.depth).mul_add(cos[(phase as usize).min(COS_TABLE_SIZE - 1)], base);
-            let n = fpos.floor();
-            let rem = fpos - n;
-            let s_a = read(&self.ring, buflen, self.pos, buffer_offset(n));
-            let s_b = read(&self.ring, buflen, self.pos, buffer_offset(n) + 1);
-            *sample = s.wet * ((1.0 - rem) * s_a + rem * s_b) + s.dry * read(&self.ring, buflen, self.pos, buflen / 2);
+            let depth = s.depth.at(k, len);
+            let fpos = (-depth).mul_add(cos[(phase as usize).min(COS_TABLE_SIZE - 1)], base);
+            let whole = fpos.floor();
+            let rem = fpos - whole;
+            let s_a = read(&self.ring, buflen, self.pos, buffer_offset(whole));
+            let s_b = read(&self.ring, buflen, self.pos, buffer_offset(whole) + 1);
+            let (wet, dry) = (s.wet.at(k, len), s.dry.at(k, len));
+            *sample = wet * ((1.0 - rem) * s_a + rem * s_b) + dry * read(&self.ring, buflen, self.pos, buflen / 2);
         }
-        let count = x.len() as f32;
-        self.phase += COS_TABLE_SIZE as f32 * s.freq * count / rate_f;
-        while self.phase >= COS_TABLE_SIZE as f32 {
-            self.phase -= COS_TABLE_SIZE as f32;
+        self.phase += (c * f0 * lenf + c * slope * lenf * lenf * 0.5) / rate_f;
+        while self.phase >= c {
+            self.phase -= c;
         }
     }
 }
 
-/// The reflector's settings of a piece
+/// The reflector's settings, each a ramp over the piece: the fragment's length (ms), and the dry and the wet (linear; the
+/// wet with the original's 1/3 factor for the three taps)
 #[derive(Clone, Copy)]
-struct ReflSet {
-    /// The fragment's length in samples (the original's `buflen0`), and the two delayed copies'
-    len: usize,
-    delay1: usize,
-    delay2: usize,
-    dry: f32,
-    /// The wet level with the original's 1/3 factor for the three taps
-    wet: f32,
+struct ReflRamps {
+    fragment: Ramp,
+    dry: Ramp,
+    wet: Ramp,
 }
 
-impl ReflSet {
-    fn from_knobs(k: &Knobs<7>, rate: u32) -> Self {
-        let fragment = limit(k.get(REFL_FRAGMENT), MIN_FRAGMENT_MS, MAX_FRAGMENT_MS);
-        // 2 * fragment * rate / 1000, in single precision, truncated to samples
-        let len = (2.0f32 * fragment * rate as f32 / 1000.0) as usize;
+impl ReflRamps {
+    fn from_knobs(k: &Knobs<7>) -> Self {
+        let (f, d, w) = (k.ramp(REFL_FRAGMENT), k.ramp(REFL_DRY), k.ramp(REFL_WET));
+        let frag = |v: f32| limit(v, MIN_FRAGMENT_MS, MAX_FRAGMENT_MS);
+        let gain = |v: f32| db2lin(limit(v, -90.0, 20.0));
         Self {
-            len,
-            delay1: len / 3,
-            delay2: 2 * len / 3,
-            dry: db2lin(limit(k.get(REFL_DRY), -90.0, 20.0)),
-            wet: 0.333_333_f32 * db2lin(limit(k.get(REFL_WET), -90.0, 20.0)),
+            fragment: Ramp { from: frag(f.from), to: frag(f.to) },
+            dry: Ramp { from: gain(d.from), to: gain(d.to) },
+            wet: Ramp { from: 0.333_333_f32 * gain(w.from), to: 0.333_333_f32 * gain(w.to) },
         }
+    }
+
+    /// The settings of the frames `base..base + len` of a piece of `total` frames
+    fn part(&self, base: usize, len: usize, total: usize) -> Self {
+        Self {
+            fragment: part(self.fragment, base, len, total),
+            dry: part(self.dry, base, len, total),
+            wet: part(self.wet, base, len, total),
+        }
+    }
+}
+
+/// The fragment's length in samples (the original's `buflen0`): `2 * fragment * rate / 1000` in single precision,
+/// truncated
+fn fragment_len(ms: f32, rate: u32) -> usize {
+    (2.0f32 * ms * rate as f32 / 1000.0) as usize
+}
+
+/// A position brought into its ring of `len` samples (a ring that shrank under it)
+fn wrap_into(pos: &mut usize, len: usize) {
+    let len = len.max(1);
+    if *pos >= len {
+        *pos %= len;
     }
 }
 
@@ -348,58 +416,51 @@ impl ReflectorSide {
         self.frag = 0;
     }
 
-    /// A piece of one side, in place: the original's `run`, sample by sample
-    fn run(&mut self, x: &mut [f32], s: &ReflSet, cos: &[f32]) {
-        let (bl0, bl1, bl2) = (s.len, s.len, s.len);
-        // a fragment that shrank under the read position (or a position past a shorter ring) is brought back into
-        // its ring; the original reads a negative index there
-        if self.frag >= bl0 {
-            self.frag %= bl0;
-        }
-        if self.pos0 >= bl0 {
-            self.pos0 %= bl0;
-        }
-        if self.pos1 >= bl1 {
-            self.pos1 %= bl1;
-        }
-        if self.pos2 >= bl2 {
-            self.pos2 %= bl2;
-        }
-        if self.dpos1 >= s.delay1.max(1) {
-            self.dpos1 %= s.delay1.max(1);
-        }
-        if self.dpos2 >= s.delay2.max(1) {
-            self.dpos2 %= s.delay2.max(1);
-        }
-        for sample in x.iter_mut() {
+    /// A piece of one side, in place: the original's `run`, sample by sample, with the fragment's length, the dry and
+    /// the wet of each sample (the ramps over the piece; read as whole samples, as the original does, while they hold)
+    fn run(&mut self, x: &mut [f32], s: &ReflRamps, cos: &[f32], rate: u32) {
+        let total = x.len();
+        for (k, sample) in x.iter_mut().enumerate() {
+            let len = fragment_len(s.fragment.at(k, total), rate).max(1);
+            let (d1, d2) = (len / 3, 2 * len / 3);
+            let (dry, wet) = (s.dry.at(k, total), s.wet.at(k, total));
             let input = *sample;
-            let in1 = push(&mut self.delay1, s.delay1, &mut self.dpos1, input);
-            let in2 = push(&mut self.delay2, s.delay2, &mut self.dpos2, input);
+            // a fragment or a position past a ring that shrank is brought back into it (the original reads a negative
+            // index there)
+            wrap_into(&mut self.frag, len);
+            wrap_into(&mut self.pos0, len);
+            wrap_into(&mut self.pos1, len);
+            wrap_into(&mut self.pos2, len);
+            wrap_into(&mut self.dpos1, d1);
+            wrap_into(&mut self.dpos2, d2);
 
-            push(&mut self.ring0, bl0, &mut self.pos0, in2);
-            push(&mut self.ring1, bl1, &mut self.pos1, in1);
-            push(&mut self.ring2, bl2, &mut self.pos2, input);
+            let in1 = push(&mut self.delay1, d1, &mut self.dpos1, input);
+            let in2 = push(&mut self.delay2, d2, &mut self.dpos2, input);
 
-            let fp1 = (self.frag + bl0 / 3) % bl0;
-            let fp2 = (self.frag + 2 * bl1 / 3) % bl1;
+            push(&mut self.ring0, len, &mut self.pos0, in2);
+            push(&mut self.ring1, len, &mut self.pos1, in1);
+            push(&mut self.ring2, len, &mut self.pos2, input);
 
-            let out0 = read(&self.ring0, bl0, self.pos0, bl0 - self.frag - 1);
-            let out1 = read(&self.ring1, bl1, self.pos1, bl1 - fp1 - 1);
-            let out2 = read(&self.ring2, bl2, self.pos2, bl2 - fp2 - 1);
+            let fp1 = (self.frag + len / 3) % len;
+            let fp2 = (self.frag + 2 * len / 3) % len;
+
+            let out0 = read(&self.ring0, len, self.pos0, len - self.frag - 1);
+            let out1 = read(&self.ring1, len, self.pos1, len - fp1 - 1);
+            let out2 = read(&self.ring2, len, self.pos2, len - fp2 - 1);
 
             self.frag += 2;
-            if self.frag >= bl0 {
+            if self.frag >= len {
                 self.frag = 0;
             }
 
-            let arg0 = ((self.frag as f32 / bl0 as f32) * COS_TABLE_SIZE as f32) as usize;
-            let arg1 = ((fp1 as f32 / bl1 as f32) * COS_TABLE_SIZE as f32) as usize;
-            let arg2 = ((fp2 as f32 / bl2 as f32) * COS_TABLE_SIZE as f32) as usize;
+            let arg0 = ((self.frag as f32 / len as f32) * COS_TABLE_SIZE as f32) as usize;
+            let arg1 = ((fp1 as f32 / len as f32) * COS_TABLE_SIZE as f32) as usize;
+            let arg2 = ((fp2 as f32 / len as f32) * COS_TABLE_SIZE as f32) as usize;
             let am0 = 1.0 - cos[arg0.min(COS_TABLE_SIZE - 1)];
             let am1 = 1.0 - cos[arg1.min(COS_TABLE_SIZE - 1)];
             let am2 = 1.0 - cos[arg2.min(COS_TABLE_SIZE - 1)];
 
-            *sample = s.dry * input + s.wet * (am0 * out0 + am1 * out1 + am2 * out2);
+            *sample = dry * input + wet * (am0 * out0 + am1 * out1 + am2 * out2);
         }
     }
 }
@@ -448,18 +509,23 @@ impl Effect for VibratoDoppler {
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let rate = self.rate;
         let cos = &self.cos;
+        let total = frames.len();
+        // the pieces of at most 4096 frames: a side is gathered in this buffer
+        const CHUNK: usize = 4096;
         match &mut self.engine {
             Engine::Vibrato { buflen, sides } => {
-                let set = VibSet::from_knobs(&self.knobs, *buflen, rate);
+                let buflen = *buflen;
+                let ramps = VibRamps::from_knobs(&self.knobs, buflen, rate);
                 // each side is one copy of the mono algorithm: gather its channel, run it, put it back
-                let mut side_buf = [0.0f32; 4096];
+                let mut side_buf = [0.0f32; CHUNK];
                 for (c, side) in sides.iter_mut().enumerate() {
-                    for chunk in frames.chunks_mut(side_buf.len()) {
+                    for (i, chunk) in frames.chunks_mut(CHUNK).enumerate() {
                         let n = chunk.len();
                         for (dst, f) in side_buf[..n].iter_mut().zip(chunk.iter()) {
                             *dst = f[c];
                         }
-                        side.run(&mut side_buf[..n], &set, cos, *buflen, rate);
+                        let part = ramps.part(i * CHUNK, n, total);
+                        side.run(&mut side_buf[..n], &part, cos, buflen, rate);
                         for (f, src) in chunk.iter_mut().zip(side_buf[..n].iter()) {
                             f[c] = *src;
                         }
@@ -467,15 +533,16 @@ impl Effect for VibratoDoppler {
                 }
             }
             Engine::Reflector { sides } => {
-                let set = ReflSet::from_knobs(&self.knobs, rate);
-                let mut side_buf = [0.0f32; 4096];
+                let ramps = ReflRamps::from_knobs(&self.knobs);
+                let mut side_buf = [0.0f32; CHUNK];
                 for (c, side) in sides.iter_mut().enumerate() {
-                    for chunk in frames.chunks_mut(side_buf.len()) {
+                    for (i, chunk) in frames.chunks_mut(CHUNK).enumerate() {
                         let n = chunk.len();
                         for (dst, f) in side_buf[..n].iter_mut().zip(chunk.iter()) {
                             *dst = f[c];
                         }
-                        side.run(&mut side_buf[..n], &set, cos);
+                        let part = ramps.part(i * CHUNK, n, total);
+                        side.run(&mut side_buf[..n], &part, cos, rate);
                         for (f, src) in chunk.iter_mut().zip(side_buf[..n].iter()) {
                             f[c] = *src;
                         }
@@ -483,6 +550,7 @@ impl Effect for VibratoDoppler {
                 }
             }
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {

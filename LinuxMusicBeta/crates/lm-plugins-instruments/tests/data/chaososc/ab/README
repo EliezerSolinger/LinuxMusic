@@ -1,0 +1,12 @@
+References: the CAPS "Lorenz" and "Roessler" LADSPA plugins (caps.so, built from legado/plugins/LadspaEffect/caps),
+rendered with tools/ladspa-ab/render (built as /private/tmp/claude-501/wt/ladspa-ab/render; 8000 frames at 48 kHz,
+mono output, a zero input file of 8000 frames, the controls given as port=value). Command lines, from the directory
+holding in8k.f32 (32000 zero bytes):
+
+render caps.so Lorenz 48000 in8k.f32 lorenz_a.f32 "h=0.3" "x=1" "y=0" "z=0" "volume=0.5"
+render caps.so Lorenz 48000 in8k.f32 lorenz_b.f32 "h=0.05" "x=0.3" "y=1" "z=0.7" "volume=1"
+render caps.so Roessler 48000 in8k.f32 rossler_a.f32 "h=0.1" "x=1" "y=0.5" "z=0" "volume=0.5"
+render caps.so Roessler 48000 in8k.f32 rossler_b.f32 "h=0.05" "x=0.5" "y=0" "z=1" "volume=0.8"
+
+caps.so is /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so. The start state is drawn with the
+Park-Miller sequence from seed 1 (the plugin's rand(), as the A/B tests use it).

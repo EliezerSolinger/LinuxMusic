@@ -13,10 +13,10 @@ lm_plugin::contract_tests!(lm_plugins_effects::sc_dynamics::DESCRIPTOR, "scdynam
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::sc_dynamics::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -92,7 +92,8 @@ struct Case {
     params: &'static [(&'static str, f64)],
 }
 
-/// Every control at the schema's defaults (the state's keys)
+/// Every control at the originals' values (the LADSPA defaults the references were rendered with): each case has all of
+/// them explicitly, its own changes on top. The schema's defaults (the unit's own) are tested apart.
 const DEFAULTS: &[(&str, f64)] = &[
     ("attack", 101.125),
     ("release", 401.0),
@@ -400,6 +401,11 @@ fn key_of(frame: u64, ch: usize, _: u32) -> f32 {
 /// The port's output over the case's input, both sides (a mono case is fed the same signal on both), with the key
 /// (or without it); the channels as the port has them
 fn port_with(case: &Case, key: Option<Signal>) -> Vec<Vec<f32>> {
+    run_port(case, key, &[], FRAMES)
+}
+
+/// [`port_with`] with parameter events during the render, over `frames` frames
+fn run_port(case: &Case, key: Option<Signal>, events: &[Timed], frames: usize) -> Vec<Vec<f32>> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let mut p = Value::empty_object();
@@ -417,7 +423,7 @@ fn port_with(case: &Case, key: Option<Signal>) -> Vec<Vec<f32>> {
         KEY.with(|c| c.set(k));
     }
     let mut bench = Bench::effect_keyed(processor, spec, 2, 0, input_of, key.map(|_| key_of as _));
-    bench.render(FRAMES, 256, &[], false)
+    bench.render(frames, 256, events, false)
 }
 
 fn port(case: &Case) -> Vec<Vec<f32>> {
@@ -544,6 +550,118 @@ fn the_dyson_reports_its_delay_line() {
     let processor = registry.build(d.id, &state, &cx).unwrap();
     assert_eq!(processor.latency(), 999);
     assert!(out[0].iter().all(|x| x.is_finite()), "finite output");
+}
+
+/// A NaN and an infinity in the middle of a hot noise: no mode's output goes non-finite, and the sound comes back after
+/// them (a NaN would otherwise sit in the running sums until the next reset)
+fn non_finite_in_the_middle(frame: u64, ch: usize) -> f32 {
+    match frame {
+        1000 => f32::NAN,
+        1001 => f32::INFINITY,
+        _ => hot(frame, ch),
+    }
+}
+
+#[test]
+fn a_non_finite_sample_does_not_outlive_itself() {
+    for mode in ["sc1", "sc2", "sc3", "sc4", "sc4m", "se4", "dyson"] {
+        let case = Case {
+            name: "non_finite",
+            mode,
+            input: non_finite_in_the_middle,
+            key: None,
+            stereo: mode != "dyson",
+            params: &[("threshold", -20.0), ("ratio", 4.0)],
+        };
+        let out = port(&case);
+        assert!(out.iter().all(|ch| ch.iter().all(|x| x.is_finite())), "{mode}: finite output");
+        let tail = &out[0][1500..];
+        let rms = (tail.iter().map(|x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
+        assert!(rms > 0.01, "{mode}: the sound comes back after the non-finite samples, rms {rms}");
+    }
+}
+
+const MAKEUP_LOW: &[(&str, f64)] = &[("makeup", 0.0)];
+const MAKEUP_HIGH: &[(&str, f64)] = &[("makeup", 12.0)];
+const ATTENUATION_LOW: &[(&str, f64)] = &[("attenuation", 0.0)];
+const ATTENUATION_HIGH: &[(&str, f64)] = &[("attenuation", -12.0)];
+const THRESHOLD_LOW: &[(&str, f64)] = &[("attack", 1.5), ("ratio", 4.0), ("threshold", -30.0)];
+const THRESHOLD_HIGH: &[(&str, f64)] = &[("attack", 1.5), ("ratio", 4.0), ("threshold", -10.0)];
+const RATIO_LOW: &[(&str, f64)] = &[("attack", 1.5), ("threshold", -20.0), ("ratio", 2.0)];
+const RATIO_HIGH: &[(&str, f64)] = &[("attack", 1.5), ("threshold", -20.0), ("ratio", 8.0)];
+const KNEE_LOW: &[(&str, f64)] = &[("attack", 1.5), ("threshold", -6.0), ("ratio", 20.0), ("knee", 1.0)];
+const KNEE_HIGH: &[(&str, f64)] = &[("attack", 1.5), ("threshold", -6.0), ("ratio", 20.0), ("knee", 10.0)];
+
+/// A steady half-scale DC: no ripple in the detectors, so a turned control's own motion is all there is to see
+fn dc_half(_frame: u64, _ch: usize) -> f32 {
+    0.5
+}
+
+/// A control turned during a steady input glides: over the glide the largest sample step is at most twice its mean (a
+/// smoothstep's is 1.5 times; a click would be one large step), and the two settings differ audibly
+fn assert_turn_glides(mode: &'static str, index: u32, low: &'static [(&'static str, f64)], high: &'static [(&'static str, f64)]) {
+    const AT: u64 = 9000;
+    const LONG: usize = 12_000;
+    const GLIDE: f32 = 240.0;
+    let case = |params: &'static [(&'static str, f64)]| Case { name: "glide", mode, input: dc_half, key: None, stereo: false, params };
+    let low_out = run_port(&case(low), None, &[], LONG);
+    let high_out = run_port(&case(high), None, &[], LONG);
+    let value = high[high.len() - 1].1 as f32;
+    let events = [Timed::new(AT, EventKind::Param { index, value })];
+    let swept = run_port(&case(low), None, &events, LONG);
+    let y = &swept[0];
+    // in dB: the gains are linear in the glided settings' dB, so the smooth shape is in the dB (in amplitude the steps grow
+    // with the gain, which is not a click)
+    let db = |v: f32| 20.0 * (v / 0.5).log10();
+    let (start, end) = (db(y[8999]), db(y[9300]));
+    assert!((end - start).abs() > 1.0, "{mode} parameter {index}: the settings differ by {} dB", (end - start).abs());
+    assert!((y[8999] - low_out[0][8999]).abs() < 1e-5, "{mode} {index}: the turn starts at the low setting");
+    assert!((y[9300] - high_out[0][9300]).abs() < 1e-5, "{mode} {index}: the turn ends at the high setting");
+    let mean_step = (end - start).abs() / GLIDE;
+    let max_step = y[8950..9400].windows(2).map(|w| (db(w[1]) - db(w[0])).abs()).fold(0.0f32, f32::max);
+    assert!(max_step <= 2.0 * mean_step, "{mode} parameter {index}: the largest step {max_step} dB, the mean {mean_step} dB");
+}
+
+/// The makeup (SC4) and the attenuation (SE4) turned: they glide
+#[test]
+fn a_turned_makeup_or_attenuation_glides() {
+    assert_turn_glides("sc4", 5, MAKEUP_LOW, MAKEUP_HIGH);
+    assert_turn_glides("se4", 8, ATTENUATION_LOW, ATTENUATION_HIGH);
+}
+
+/// The threshold, the ratio and the knee turned (SC4, with an instant attack, so that the curve moves the gain at once):
+/// they glide too, sample by sample along the curve
+#[test]
+fn a_turned_threshold_ratio_or_knee_glides() {
+    assert_turn_glides("sc4", 2, THRESHOLD_LOW, THRESHOLD_HIGH);
+    assert_turn_glides("sc4", 3, RATIO_LOW, RATIO_HIGH);
+    assert_turn_glides("sc4", 4, KNEE_LOW, KNEE_HIGH);
+}
+
+/// The port at the schema's defaults (only the mode given): every mode is audible on a hot signal, the gain changing
+/// by more than half a dB over the tail
+#[test]
+fn each_mode_is_audible_at_its_defaults() {
+    let modes = ["sc1", "sc2", "sc3", "sc4", "sc4m", "se4", "dyson"];
+    for mode in modes {
+        let d = &DESCRIPTOR;
+        let registry = Registry::new(&[d]).unwrap();
+        let state = Value::empty_object().with("mode", Value::text(mode));
+        let complete = registry.complete(d.id, &state).unwrap();
+        let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+        let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+        let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+        let processor = registry.build(d.id, &state, &cx).unwrap();
+        INPUT.with(|i| i.set(hot_mono));
+        let mut bench = Bench::effect_keyed(processor, spec, 2, 0, input_of, None);
+        let out = bench.render(FRAMES, 256, &[], false);
+        assert!(out.iter().all(|ch| ch.iter().all(|x| x.is_finite())), "{mode}: finite");
+        let tail = 1500..FRAMES;
+        let input: Vec<f32> = tail.clone().map(|f| hot_mono(f as u64, 0)).collect();
+        let rms = |v: &[f32]| (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt();
+        let gain_db = 20.0 * (rms(&out[0][tail]) / rms(&input)).log10();
+        assert!(gain_db.abs() > 0.5, "{mode}: {gain_db} dB at its defaults");
+    }
 }
 
 /// Writes the inputs and the renderer's command lines, for the references to be made again (behind an env var)

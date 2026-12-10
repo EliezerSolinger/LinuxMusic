@@ -7,11 +7,14 @@ lm_plugin::contract_tests!(lm_plugins_effects::isolator::DESCRIPTOR, "isolator")
 use std::fs;
 use std::path::Path;
 
+mod measure;
+
 use lm_plugin::Registry;
 use lm_plugin::testing::{Bench, test_resources};
 use lm_plugins_effects::isolator::DESCRIPTOR;
 use lm_render::ProcessSpec;
 use lm_state::{PARAMS_KEY, Value};
+use measure::Signal;
 
 const RATE: u32 = 48_000;
 /// Frames of every case: 0.125 s (the references stay far under 300 KB)
@@ -226,4 +229,80 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// A band moved while a tone plays glides: over the change, no sample step beyond the steadier of the two levels it
+/// moves between (a coefficient set that jumps at a piece's edge clicks; a level change is the filter's own, and is
+/// allowed to step as much as the tone does at the level it reaches)
+#[test]
+fn a_moved_knob_glides_without_a_click() {
+    const CASES: [(f32, &str, f64); 3] = [(100.0, "lowGain", -70.0), (1000.0, "midGain", 6.0), (10_000.0, "highGain", -30.0)];
+    let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    for (hz, key, to) in CASES {
+        let frames = RATE as usize;
+        let at = frames / 2;
+        let event = [measure::change(&DESCRIPTOR, key, to as f32, at as u64)];
+        let out = measure::render_with(&DESCRIPTOR, 2, &[], Signal::at(hz, 0.0), frames, &event).swap_remove(0);
+        let before = step(&out[at - 4000..at]);
+        let after = step(&out[frames - RATE as usize / 4..]);
+        let window = step(&out[at - 64..at + 4096]);
+        let limit = 1.05 * before.max(after);
+        println!("isolator {key} at {hz} Hz: largest step {window:.6} across the change (before {before:.6}, after {after:.6})");
+        assert!(window <= limit, "{key} at {hz} Hz: a step of {window:.6} against {limit:.6}");
+    }
+}
+
+/// Tones with a NaN, an infinity and a minus infinity in them (frames 100, 200, 300), and the same with silence there
+fn with_bad_samples(frame: u64, ch: usize, rate: u32) -> f32 {
+    match frame {
+        100 => f32::NAN,
+        200 => f32::INFINITY,
+        300 => f32::NEG_INFINITY,
+        _ => steady(frame, ch, rate),
+    }
+}
+
+fn with_silence(frame: u64, ch: usize, rate: u32) -> f32 {
+    match frame {
+        100 | 200 | 300 => 0.0,
+        _ => steady(frame, ch, rate),
+    }
+}
+
+/// A non-finite input sample is taken as silence: the output is finite, and it is the output of the same signal with
+/// silence in those frames, so the memories are never poisoned
+#[test]
+fn a_non_finite_sample_is_taken_as_silence() {
+    let gains = [6.0, -12.0, 3.0];
+    for channels in [1u16, 2] {
+        let bad = render_for(channels, gains, with_bad_samples, FRAMES);
+        let quiet = render_for(channels, gains, with_silence, FRAMES);
+        for channel in &bad {
+            assert!(channel.iter().all(|x| x.is_finite()), "a non-finite output on {channels} channel(s)");
+        }
+        assert_eq!(bad, quiet, "{channels} channel(s)");
+    }
+}
+
+/// A band at the top of the range, on a low sample rate, keeps finite coefficients: the output is finite and bounded
+#[test]
+fn a_low_sample_rate_stays_finite() {
+    let d = &DESCRIPTOR;
+    for rate in [2_000u32, 8_000, 16_000, 22_050] {
+        let registry = Registry::new(&[d]).unwrap();
+        let mut p = Value::empty_object();
+        for key in KEYS {
+            p = p.with(key, Value::real(6.0).unwrap());
+        }
+        let state = Value::empty_object().with(PARAMS_KEY, p);
+        let complete = registry.complete(d.id, &state).unwrap();
+        let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
+        let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
+        let cx = lm_plugin::BuildContext { spec, resources: &resources, channels: 2, offline: false };
+        let processor = registry.build(d.id, &state, &cx).unwrap();
+        let mut bench = Bench::effect(processor, spec, 2, 0, steady);
+        for channel in bench.render(rate as usize, 256, &[], false) {
+            assert!(channel.iter().all(|x| x.is_finite() && x.abs() < 100.0), "rate {rate}");
+        }
+    }
 }

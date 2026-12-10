@@ -6,7 +6,7 @@
         "duck": 0.0,
         "duckRelease": 250.0,
         "head1Level": 0.0,
-        "head1Pos": 0.0,
+        "head1Pos": 0.25,
         "head2Level": -90.0,
         "head2Pos": 1.0,
         "head3Level": -90.0,
@@ -15,7 +15,7 @@
         "head4Pos": 3.0,
         "revDry": 0.0,
         "revFeedback": 0.0,
-        "revTime": 0.0,
+        "revTime": 0.25,
         "revWet": 0.0,
         "revXfade": 1250.0,
         "syncLeft": 1.0,
@@ -35,6 +35,6 @@
       },
       "sync": "free"
     },
-    "version": 1
+    "version": 2
   }
 }

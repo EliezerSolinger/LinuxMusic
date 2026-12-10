@@ -1,5 +1,5 @@
 //! Bass Drive: the contract, and what the unit does (a three-band overdrive, a Linkwitz-Riley crossover that sums
-//! flat, a shaper per band at four times the rate, level compensation: docs/rack-sound.md)
+//! flat, a shaper per band at eight times the rate, level compensation: docs/rack-sound.md)
 
 mod measure;
 
@@ -402,6 +402,18 @@ fn the_latency_is_where_a_click_comes_out() {
     assert_eq!(peak - 1000, LATENCY as usize);
     let (p, _) = build(&[], CLEAN, 2);
     assert_eq!(p.latency(), LATENCY);
+}
+
+/// The reported latency holds at the other splits too: the click's peak comes out at LATENCY wherever the crossover is
+#[test]
+fn the_latency_holds_at_every_split() {
+    for (lo, hi) in [(50.0, 500.0), (400.0, 5000.0), (50.0, 5000.0), (400.0, 600.0), (150.0, 1500.0)] {
+        let p = [("drive2", 0.0), ("drive3", 0.0), ("lowSplit", lo), ("highSplit", hi)];
+        let out = run(2, &p, CLEAN, Src::Click, 4000, &[]);
+        let peak = out[0].iter().enumerate().fold((0, 0.0f32), |a, (i, v)| if v.abs() > a.1 { (i, v.abs()) } else { a }).0;
+        println!("split {lo}/{hi}: click peak at {}", peak as i64 - 1000);
+        assert!((peak as i64 - 1000 - LATENCY as i64).abs() <= 1, "split {lo}/{hi}");
+    }
 }
 
 /// A mono channel is one channel: the same sound as the left side of a stereo one fed the same, in one channel

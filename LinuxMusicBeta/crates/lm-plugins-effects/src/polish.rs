@@ -16,7 +16,8 @@
 //!   even harmonics (warm), the drive the amount of them; a 3 Hz blocker takes the offset the bias makes. Mixed
 //!   with the band's own signal (also 24 samples late) by a per-band share;
 //! - the four bands add; the wet signal is mixed with the dry one (also delayed) by a share that goes from 0 to 1
-//!   over the first 8 % of AMOUNT, so that at 0 % the unit is a pure delay, and above 8 % it is the processed
+//!   over the first 8 % of AMOUNT, so that at 0 % the unit is the all-pass tree alone (the same phase as the processed
+//!   path), and above 8 % it is the processed
 //!   signal (the crossover's all-pass phase is part of it);
 //! - the level match: the unit is LEVEL-COMPENSATED, so the ear judges the colour and not the volume. The K-weighted
 //!   power (the BS.1770 weighting's two stages: a 38 Hz high-pass and a +4 dB high shelf at 1.7 kHz; a 0.4 s window; both sides) of the input and of the unit's output (after the limiter,
@@ -28,8 +29,14 @@
 //!   interpolator, look-ahead of 1.5 ms, the reduction held for the largest ask of 16 ms, a release, spread by a box
 //!   so the gain reaches the peak on its own sample), ceiling -1 dBTP, always (the wall is 0.4 dB under it, a guard for the interpolator's error on white noise): nothing passes it, whatever the
 //!   AMOUNT, the CHARACTER and the input, and TRIM only lowers it;
-//! - the A/B switch (COMPARE): the dry signal, delayed the same as the processed one (a whole number of samples, so
-//!   the switch is a level-and-colour comparison without a click), gliding over 10 ms.
+//! - the A/B switch (COMPARE): the band split summed at unity gains (the same all-pass tree the processed path runs
+//!   through, so the switch differs only by the processing, not by phase), delayed the same as the processed one (a
+//!   whole number of samples, so the switch is a level-and-colour comparison without a click), gliding over 10 ms.
+//!
+//! Latency: the reported latency (96 samples at 48 kHz: the look-ahead and the half-band) is the delay of the signal's
+//! high-frequency content and of the all-pass tree's centre. The four bands recombine to a flat all-pass, not to a
+//! linear-phase filter: the LR4 sections' group delay grows toward the bass (about 97 samples at 3 kHz, 121 at 1 kHz,
+//! 300 at 200 Hz, 330 at 55 Hz, measured). The phase is the design (a minimum-phase split); COMPARE shares it.
 //!
 //! Every internal setting (gains, thresholds' slopes, make-ups, times, drives, biases, widths, the level match's lift, the dry/wet
 //! share) glides over 40 ms toward the value that the character and AMOUNT ask for, so a moved knob or a changed
@@ -231,6 +238,13 @@ const KAISER_BETA: f64 = 3.0;
 const HB_M: usize = 12;
 const HB_BETA: f64 = 7.0;
 const NEPER_DB: f32 = 8.685_89;
+
+/// The band split summed at unity gains (the all-pass tree that the processed path and COMPARE both run through), for
+/// tests and for the reference: the same arithmetic as the unit's own
+pub fn all_pass_tree(x: &[f32], rate: f32) -> Vec<f32> {
+    let mut bands = Bands::new(rate);
+    x.iter().map(|v| bands.run(*v).iter().sum()).collect()
+}
 
 /// The look-ahead, in samples
 pub fn look_ahead(rate: f32) -> usize {
@@ -595,8 +609,8 @@ struct State {
     voices: [[Voice; 4]; 2],
     /// each band's gain reduction, dB, and the envelope of the dry signal's delay
     reduction: [f32; 4],
-    /// the dry signal, delayed: the full latency long
-    dry: [Vec<f32>; 2],
+    /// the band split summed at unity gains (the all-pass tree the COMPARE path shares), delayed the same way
+    ap: [Vec<f32>; 2],
     dry_p: usize,
     limit: [LimitSide; 2],
     /// the ceiling that the peaks leaving the delay were read against needs none: it is fixed
@@ -640,7 +654,7 @@ impl Polish {
                 bands: [Bands::new(rate); 2],
                 voices: [[(); 4].map(|()| Voice::new()), [(); 4].map(|()| Voice::new())],
                 reduction: [0.0; 4],
-                dry: [vec![0.0; full + 1], vec![0.0; full + 1]],
+                ap: [vec![0.0; full + 1], vec![0.0; full + 1]],
                 dry_p: 0,
                 limit: [LimitSide::new(look, boxed, hold), LimitSide::new(look, boxed, hold)],
                 cur,
@@ -740,7 +754,7 @@ impl Effect for Polish {
         let release = (-1.0 / (RELEASE_MS * 0.001 * rate)).exp();
         let (kernels, taps) = (self.kernels, self.taps);
         let st = &mut self.st;
-        let full = st.dry[0].len();
+        let full = st.ap[0].len();
         let look = st.limit[0].delay.len();
         let boxed = st.limit[0].window.len();
         // (the times and the curve's constants are worked out once for the piece, from the settings it starts with)
@@ -761,7 +775,8 @@ impl Effect for Polish {
             st.trim += (trim_goal - st.trim) * glide;
             st.compare += (compare_goal - st.compare) * compare_glide;
             let x = [0, 1].map(|ch| if frame[ch].is_finite() { frame[ch].clamp(-64.0, 64.0) } else { 0.0 });
-            // the dry signal's delay line: the dry share is read at the half-band's delay, the A/B at the full
+            // the all-pass tree's delay line: the share's dry is the tree read at the half-band's delay, COMPARE at the
+            // full latency, so 0 %, COMPARE and the processed path share one phase
             let dry_at = |line: &[f32], p: usize, age: usize| line[(p + full - age) % full];
             let bands = [st.bands[0].run(x[0]), st.bands[1].run(x[1])];
             let k_in = [0, 1].map(|ch| st.k_in[ch].run(x[ch]));
@@ -807,10 +822,11 @@ impl Effect for Polish {
             }
             // the dry signal in step, the share, the push
             let mut out = [0.0f32; 2];
+            let mut ask = [0.0f32; 2];
             for ch in 0..2 {
                 let p = st.dry_p;
-                st.dry[ch][p] = x[ch];
-                let d_dry = dry_at(&st.dry[ch], p, 2 * HB_M);
+                st.ap[ch][p] = bands[ch].iter().sum();
+                let d_dry = dry_at(&st.ap[ch], p, 2 * HB_M);
                 let share = st.cur[WET];
                 let push = lin(st.matched * share);
                 let u = (d_dry + share * (wet[ch] - d_dry)) * push;
@@ -823,12 +839,10 @@ impl Effect for Polish {
                 side.history[side.hp] = u;
                 let peak = true_peak(side, &kernels) * (1.0 + 1e-6) / ceiling;
                 out[ch] = delayed;
-                let ask = if peak > 1.0 { peak.ln() } else { 0.0 };
-                // (linked: the larger of the two, below)
-                st.limit_gr = st.limit_gr.max(0.0);
-                frame[ch] = ask;
+                ask[ch] = if peak > 1.0 { peak.ln() } else { 0.0 };
             }
-            let larger = frame[0].max(frame[1]);
+            // (linked: the larger of the two)
+            let larger = ask[0].max(ask[1]);
             let mut k_out = [0.0f32; 2];
             for ch in 0..2 {
                 let side = &mut st.limit[ch];
@@ -846,8 +860,8 @@ impl Effect for Polish {
                 k_out[ch] = st.k_out[ch].run(leveled);
                 let limited = leveled * st.trim;
                 st.limit_gr = st.limit_gr.max(mean * NEPER_DB);
-                // A/B: the dry signal, a whole latency late
-                let compared = dry_at(&st.dry[ch], st.dry_p, full - 1);
+                // A/B: the all-pass tree's output, a whole latency late
+                let compared = dry_at(&st.ap[ch], st.dry_p, full - 1);
                 let y = limited + st.compare * (compared - limited);
                 frame[ch] = y;
                 st.peak[ch] = st.peak[ch].max(y.abs());

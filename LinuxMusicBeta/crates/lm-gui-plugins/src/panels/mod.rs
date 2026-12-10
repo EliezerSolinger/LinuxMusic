@@ -6,6 +6,10 @@ pub mod ampandir;
 pub mod amplifikation;
 pub mod bitinvader;
 pub mod calf;
+pub mod chaososc;
+pub mod cmtanalogue;
+pub mod cmtorgan;
+pub mod cmtphasemod;
 pub mod compressor;
 pub mod crossovereq;
 pub mod delay;
@@ -53,6 +57,7 @@ pub mod sid;
 pub mod slicert;
 pub mod slewdistortion;
 pub mod spectrumanalyzer;
+pub mod syndrum;
 pub mod tripleoscillator;
 pub mod vectorscope;
 pub mod vibed;
@@ -69,6 +74,10 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (mallets::ID, || &mallets::PANEL),
     (bitinvader::ID, || &bitinvader::PANEL),
     (kicker::ID, || &kicker::PANEL),
+    (chaososc::ID, || &chaososc::PANEL),
+    (cmtorgan::ID, || &cmtorgan::PANEL),
+    (cmtanalogue::ID, || &cmtanalogue::PANEL),
+    (cmtphasemod::ID, || &cmtphasemod::PANEL),
     ("bitcrush", || &effects::BITCRUSH_PANEL),
     ("bassbooster", || &effects::BASSBOOSTER_PANEL),
     ("reverbsc", || &effects::REVERBSC_PANEL),
@@ -114,6 +123,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (xpressive::ID, || &xpressive::PANEL),
     (sampler::ID, || &sampler::PANEL),
     (slicert::ID, || &slicert::PANEL),
+    (syndrum::ID, || &syndrum::PANEL),
     (slewdistortion::ID, || &slewdistortion::PANEL),
     (multitapecho::ID, || &multitapecho::PANEL),
     (oscilloscope::ID, || &oscilloscope::PANEL),

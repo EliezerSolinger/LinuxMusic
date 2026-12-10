@@ -8,7 +8,7 @@ use std::cell::RefCell;
 
 use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
-use lm_plugins_effects::polish::{CEILING_DBTP, Character, DESCRIPTOR, WALL_DB, latency_of};
+use lm_plugins_effects::polish::{CEILING_DBTP, Character, DESCRIPTOR, WALL_DB, all_pass_tree, latency_of};
 use lm_render::ProcessSpec;
 use lm_state::{PARAMS_KEY, Value};
 use measure::{NOMINAL, RATE, db, sane};
@@ -297,23 +297,40 @@ fn the_lift_grows_with_amount() {
     }
 }
 
-/// At 0 % the unit is a pure delay: the output, its latency compensated, is the input to better than -90 dB, in
-/// every character, on the three signals (measured: under -120 dB; the limiter is not touched under its ceiling)
+/// At 0 % the unit is the all-pass tree a latency late (the same phase as the processed path and COMPARE): the output,
+/// latency compensated, equals the tree to better than -90 dB, in every character, on the three signals; and its
+/// magnitude is flat within 0.05 dB from 20 Hz to 20 kHz (a tone at each of eleven frequencies, measured over 3 s)
 #[test]
-fn at_zero_it_is_transparent() {
+fn at_zero_it_is_the_all_pass_tree_and_flat() {
     for c in Character::ALL {
         for m in MATERIALS {
-            let (i, o) = aligned(&input(m), &output(m, c.key(), &amount(0.0)));
+            let out = output(m, c.key(), &amount(0.0));
+            let f = material(m);
+            let x: Vec<f32> = (0..SECONDS * 48_000).map(|n| f(n as u64, 0)).collect();
+            let tree = all_pass_tree(&x, RATE as f32);
             let (mut diff, mut sig) = (0.0f64, 0.0f64);
-            for ch in 0..2 {
-                for n in 0..i[ch].len() {
-                    diff += f64::from(o[ch][n] - i[ch][n]).powi(2);
-                    sig += f64::from(i[ch][n]).powi(2);
-                }
+            for n in 0..x.len() - latency() {
+                diff += f64::from(out[0][n + latency()] - tree[n]).powi(2);
+                sig += f64::from(tree[n]).powi(2);
             }
             let residue = 10.0 * (diff / sig).log10();
             assert!(residue < -90.0, "{} {m:?}: {residue:.1} dB", c.key());
         }
+    }
+    let c = "punch";
+    for hz in [20.0f32, 50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10_000.0, 15_000.0, 20_000.0] {
+        let out = run_with(2, c, &amount(0.0), 4 * 48_000, &[], move |n, _| 0.05 * sine(hz, 1.0, n));
+        let amp = |x: &[f32]| {
+            let w = std::f64::consts::TAU * f64::from(hz) / f64::from(RATE);
+            let (mut co, mut si) = (0.0f64, 0.0f64);
+            for n in 48_000..4 * 48_000 {
+                co += f64::from(x[n]) * (w * n as f64).cos();
+                si += f64::from(x[n]) * (w * n as f64).sin();
+            }
+            2.0 * (co * co + si * si).sqrt() / (3.0 * 48_000.0)
+        };
+        let gain = 20.0 * (amp(&out[0]) / 0.05).log10();
+        assert!(gain.abs() < 0.05, "{hz} Hz: {gain:+.3} dB");
     }
 }
 
@@ -340,23 +357,18 @@ fn the_ceiling_holds() {
     assert!(out[0].iter().all(|v| v.abs() <= wall * 0.5013), "trim");
 }
 
-/// A click comes out exactly `latency` samples late at 0 %, the sample on which the plugin says (96 at 48 kHz), and
-/// the A/B switch gives the dry signal on that very sample at any AMOUNT
+/// The reported latency is the plugin's (96 at 48 kHz); a click at 0 % is the all-pass tree's response, `latency` late
 #[test]
 fn the_latency_is_exact() {
+    // a click through the tree at 0 % is the tree's response, a latency late (the same at COMPARE)
     let click = |n: u64, _: usize| if n == 1000 { 0.25 } else { 0.0 };
-    for (params, what) in
-        [(vec![("amount", 0.0)], "0 %"), (vec![("amount", 100.0), ("compare", 1.0)], "compare, 100 %")]
-    {
-        for c in ["punch", "loud", "wide"] {
-            let out = run_with(2, c, &params, 4000, &[], click);
-            let at = out[0].iter().position(|v| v.abs() > 0.1).unwrap();
-            assert_eq!(at, 1000 + latency(), "{c} {what}");
-            assert!(
-                (out[0][at] - 0.25).abs() < 1e-4 && (out[1][at] - 0.0).abs() < 1e-6 || out[1][at].abs() > 0.2,
-                "{} {what}",
-                out[0][at]
-            );
+    let mut x = vec![0.0f32; 4000];
+    x[1000] = 0.25;
+    let tree = all_pass_tree(&x, RATE as f32);
+    for c in ["punch", "loud", "wide"] {
+        let out = run_with(2, c, &amount(0.0), 4000, &[], click);
+        for n in 0..4000 - latency() {
+            assert!((out[0][n + latency()] - tree[n]).abs() < 1e-5, "{c} sample {n}");
         }
     }
     let probe = build(2, "punch", &[]);
@@ -364,19 +376,38 @@ fn the_latency_is_exact() {
     assert_eq!(latency(), 96);
 }
 
-/// COMPARE (A/B) is the input, a latency late, at every character and AMOUNT: the residue is under -100 dB
+/// COMPARE (A/B) is the band split summed at unity gains (the all-pass tree the processed path runs through), a latency
+/// late, at every character, at 0 % and 100 %: the residue is under -100 dB. So the switch differs by the processing
+/// only, not by phase
 #[test]
-fn compare_is_the_dry_signal() {
+fn compare_is_the_all_pass_tree_a_latency_late() {
+    let f = material(Material::Vocal);
     for c in Character::ALL {
-        let m = Material::Vocal;
-        let (i, o) = aligned(&input(m), &output(m, c.key(), &[("amount", 100.0), ("compare", 1.0)]));
-        let (mut diff, mut sig) = (0.0f64, 0.0f64);
-        for n in 5000..i[0].len() {
-            diff += f64::from(o[0][n] - i[0][n]).powi(2);
-            sig += f64::from(i[0][n]).powi(2);
+        for a in [0.0, 100.0] {
+            let input: Vec<f32> = (0..SECONDS * 48_000).map(|n| f(n as u64, 0)).collect();
+            let out = run_with(2, c.key(), &[("amount", a), ("compare", 1.0)], SECONDS * 48_000, &[], move |n, ch| f(n, ch));
+            let tree = all_pass_tree(&input, RATE as f32);
+            let (mut diff, mut sig) = (0.0f64, 0.0f64);
+            for n in 5000..input.len() - latency() {
+                diff += f64::from(out[0][n + latency()] - tree[n]).powi(2);
+                sig += f64::from(tree[n]).powi(2);
+            }
+            let residue = 10.0 * (diff / sig).log10();
+            assert!(residue < -100.0, "{} at {a} %: {residue:.1} dB", c.key());
         }
-        let residue = 10.0 * (diff / sig).log10();
-        assert!(residue < -100.0, "{}: {residue:.1} dB", c.key());
+    }
+}
+
+/// COMPARE on a click: the all-pass tree's response to the click, a latency late, sample for sample
+#[test]
+fn compare_on_a_click_is_the_all_pass_tree() {
+    let click = |n: u64, _: usize| if n == 1000 { 0.25 } else { 0.0 };
+    let mut x = vec![0.0f32; 4000];
+    x[1000] = 0.25;
+    let tree = all_pass_tree(&x, RATE as f32);
+    let out = run_with(2, "punch", &[("amount", 100.0), ("compare", 1.0)], 4000, &[], click);
+    for n in 0..4000 - latency() {
+        assert!((out[0][n + latency()] - tree[n]).abs() < 1e-5, "sample {n}");
     }
 }
 
@@ -526,5 +557,144 @@ fn it_holds_at_the_extremes() {
             let out = run_with(channels, c.key(), &[("amount", 100.0)], 48_000, &[], |n, _| sine(11_000.0, 1.25, n));
             assert!(sane(&out), "{} tone on {channels}", c.key());
         }
+    }
+}
+
+/// Pink noise (Kellet's filter on the deterministic white noise), -1..1 at its peaks
+fn pink(n: u64, ch: usize) -> f32 {
+    thread_local! {
+        static STATE: RefCell<Vec<[f32; 7]>> = const { RefCell::new(Vec::new()) };
+    }
+    let w = noise(n, 500 + ch as u64);
+    STATE.with(|s| {
+        let mut s = s.borrow_mut();
+        if s.len() <= ch {
+            s.resize(ch + 1, [0.0; 7]);
+        }
+        let b = &mut s[ch];
+        b[0] = 0.99886 * b[0] + w * 0.0555179;
+        b[1] = 0.99332 * b[1] + w * 0.0750759;
+        b[2] = 0.96900 * b[2] + w * 0.1538520;
+        b[3] = 0.86650 * b[3] + w * 0.3104856;
+        b[4] = 0.55000 * b[4] + w * 0.5329522;
+        b[5] = -0.7616 * b[5] - w * 0.0168980;
+        let v = b[0] + b[1] + b[2] + b[3] + b[4] + b[5] + b[6] + w * 0.5362;
+        b[6] = w * 0.115926;
+        v * 0.11
+    })
+}
+
+/// A logarithmic sine sweep, 20 Hz to 20 kHz over `SECONDS`, at 0.5 (-6 dBFS)
+fn sweep(n: u64, _ch: usize) -> f32 {
+    let (f0, f1, t_end) = (20.0f64, 20_000.0f64, SECONDS as f64);
+    let t = n as f64 / f64::from(RATE);
+    let k = (f1 / f0).ln();
+    let phase = std::f64::consts::TAU * f0 * t_end / k * ((t / t_end * k).exp() - 1.0);
+    (0.5 * phase.sin()) as f32
+}
+
+/// The steady-part loudness change of the unit over the input, dB, with the input and the output aligned
+fn change_of(f: fn(u64, usize) -> f32, character: &str, a: f64, from: usize) -> f32 {
+    let input: Vec<Vec<f32>> = (0..2).map(|ch| (0..SECONDS * 48_000).map(|n| f(n as u64, ch)).collect()).collect();
+    let out = run_with(2, character, &amount(a), SECONDS * 48_000, &[], f);
+    let (i, o) = aligned(&input, &out);
+    loudness(&o, from) - loudness(&i, from)
+}
+
+/// The lift is never more than 1.5 dB, at any AMOUNT (0 to 100 %, in steps of 5 and at the ends) and every CHARACTER,
+/// on pink noise, the drum loop and a log sine sweep (the steady part, after the level match has settled)
+#[test]
+fn the_lift_stays_under_one_and_a_half_db_everywhere() {
+    level_sweep(&[0.0, 25.0, 50.0, 75.0, 100.0]);
+}
+
+/// The full sweep: every AMOUNT in 5 % steps. Slow (about 200 s), so ignored by default; run it with
+/// `cargo test -p lm-plugins-effects --test polish -- --ignored the_lift_stays_under_one_and_a_half_db_in_5_percent_steps`
+#[test]
+#[ignore = "slow: every AMOUNT in 5 % steps (about 200 s); run with --ignored"]
+fn the_lift_stays_under_one_and_a_half_db_in_5_percent_steps() {
+    let steps: Vec<f64> = (0..=20).map(|k| f64::from(k) * 5.0).collect();
+    level_sweep(&steps);
+}
+
+fn level_sweep(amounts: &[f64]) {
+    let signals: [(&str, fn(u64, usize) -> f32); 3] = [("pink", pink), ("drums", drums), ("sweep", sweep)];
+    let mut worst = (f32::MIN, String::new());
+    for (name, f) in signals {
+        for c in Character::ALL {
+            for &a in amounts {
+                let d = change_of(f, c.key(), a, FROM);
+                if d > worst.0 {
+                    worst = (d, format!("{name} {} {a} %", c.key()));
+                }
+                assert!(d <= 1.5, "{name} {} {a} %: {d:+.2} dB", c.key());
+            }
+        }
+    }
+    println!("worst lift {:+.3} dB at {}", worst.0, worst.1);
+}
+
+/// The gated (0.5 s on, 0.5 s off) and the loud-to-quiet step programs, whole, at the default AMOUNT and at 100 %: the
+/// lift stays under 1.5 dB in every character (measured worst +1.37, the wide character on the step at 100 %)
+#[test]
+fn the_lift_holds_on_gated_and_stepped_programs() {
+    let gated = |n: u64, ch: usize| if (n / 24_000) % 2 == 0 { pink(n, ch) } else { 0.0 };
+    let step = |n: u64, ch: usize| if n < 3 * 48_000 { pink(n, ch) } else { 0.03 * pink(n, ch) };
+    for (f, name) in [(gated as fn(u64, usize) -> f32, "gated"), (step, "step")] {
+        for c in Character::ALL {
+            for a in [35.0, 100.0] {
+                let d = change_of(f, c.key(), a, 0);
+                assert!(d <= 1.5, "{name} {} {a} %: {d:+.2} dB", c.key());
+            }
+        }
+    }
+}
+
+/// No click when the CHARACTER is switched in the middle of program material (pink noise at 100 %, every pair of the
+/// six): the largest step at the switch is no more than 1.5 times the largest step of the steady output around it
+#[test]
+fn nothing_clicks_on_a_character_switch_in_program_material() {
+    let at = 40_000usize;
+    let steps = |x: &[f32]| -> Vec<f32> { x.windows(2).map(|w| (w[1] - w[0]).abs()).collect() };
+    for from in Character::ALL {
+        for to in Character::ALL {
+            if from == to {
+                continue;
+            }
+            SOURCE.with(|s| *s.borrow_mut() = Some(Box::new(|n, ch| 0.1 * pink(n, ch))));
+            let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+            let params = [("amount", 100.0)];
+            let mut bench = Bench::effect(build(2, from.key(), &params), spec, 2, 0, source);
+            let a = bench.render(at, 256, &[], true);
+            let (adopted, _old) = bench.replace(build(2, to.key(), &params), true);
+            assert_eq!(adopted, lm_render::Adopted::Yes);
+            let b = bench.render(at, 256, &[], true);
+            let joined: Vec<f32> = a[0].iter().chain(&b[0]).copied().collect();
+            let s = steps(&joined);
+            // the switch sits at `at`; the steady part (after the glide) sets the scale
+            let at_switch = s[at - 200..at + 200].iter().fold(0.0f32, |m, v| m.max(*v));
+            let steady = s[at - 4000..at - 200].iter().fold(0.0f32, |m, v| m.max(*v));
+            assert!(at_switch <= steady * 1.5, "{} to {}: {at_switch} against steady {steady}", from.key(), to.key());
+        }
+    }
+}
+
+/// The knob leaving 0 %: AMOUNT glided from 0 to 10 % in the middle of a low tone gives no step beyond the tone's own
+/// (the largest step is under 1.5 times that of the tone)
+#[test]
+fn nothing_clicks_when_amount_leaves_zero() {
+    let tone = |n: u64, _: usize| sine(55.0, 0.2, n);
+    let step_of = |x: &[f32]| x[200..].windows(2).fold(0.0f32, |a, w| a.max((w[1] - w[0]).abs()));
+    let natural = 0.2 * std::f32::consts::TAU * 55.0 / RATE as f32;
+    for c in ["punch", "loud", "wide"] {
+        let out = run_with(
+            2,
+            c,
+            &[("amount", 0.0)],
+            96_000,
+            &[measure::change(&DESCRIPTOR, "amount", 10.0, 40_000)],
+            tone,
+        );
+        assert!(step_of(&out[0]) < natural * 1.5, "{c}: {} against {natural}", step_of(&out[0]));
     }
 }

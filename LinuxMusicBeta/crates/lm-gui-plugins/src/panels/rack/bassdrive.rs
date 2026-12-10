@@ -117,7 +117,7 @@ fn type_legends(c: &mut Canvas, x: f32, y: f32) {
         let (px, py) = kit::polar((x, y), a, 22.0);
         let align = if a < 0.0 { Align::Right } else { Align::Left };
         let dx = if a < 0.0 { 2.0 } else { -2.0 };
-        kit::text(c, px + dx, py - 2.0, word, 3.6, INK, align);
+        kit::text(c, px + dx, py - 2.0, word, 4.2, INK, align);
     }
 }
 
@@ -131,56 +131,56 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::text_bold(c, 82.0, 62.0, "BD-3", 24.0, AMBER, Align::Center);
     kit::text(c, 82.0, 94.0, "TRI-BAND", 5.0, INK, Align::Center);
     kit::text(c, 82.0, 103.0, "BASS DRIVE", 5.0, INK, Align::Center);
-    kit::text(c, 82.0, 120.0, "CLEAN LOW END", 3.8, DIM, Align::Center);
-    kit::text(c, 82.0, 128.0, "DIRTY MIDS AND TOP", 3.8, DIM, Align::Center);
+    kit::text(c, 82.0, 120.0, "CLEAN LOW END", 4.2, DIM, Align::Center);
+    kit::text(c, 82.0, 128.0, "DIRTY MIDS AND TOP", 4.2, DIM, Align::Center);
     kit::rule(c, (28.0, 142.0), (136.0, 142.0), 0.6, DIM);
     // the signal path, as a sketch: three bands out of the splitter into the mixer
     for (i, (name, _)) in NAMES.iter().enumerate() {
         let y = 156.0 + i as f32 * 16.0;
-        kit::text(c, 30.0, y, name, 4.0, INK, Align::Left);
+        kit::text(c, 30.0, y, name, 4.2, INK, Align::Left);
         c.line((52.0, y + 2.5), (96.0, y + 2.5), 0.9, crate::raster::Cap::Flat, &Paint::Solid(ink(150)));
         c.fill_polygon(&[(96.0, y), (104.0, y + 2.5), (96.0, y + 5.0)], &Paint::Solid(ink(150)));
         c.line((104.0, y + 2.5), (110.0, y + 2.5), 0.9, crate::raster::Cap::Flat, &Paint::Solid(ink(150)));
     }
     c.line((110.0, 158.5), (110.0, 190.5), 0.9, crate::raster::Cap::Flat, &Paint::Solid(ink(150)));
     c.line((110.0, 174.5), (126.0, 174.5), 0.9, crate::raster::Cap::Flat, &Paint::Solid(ink(150)));
-    kit::text(c, 82.0, 202.0, "24 DB/OCT SPLIT", 3.6, DIM, Align::Center);
-    kit::text(c, 82.0, 210.0, "8X OVERSAMPLED", 3.6, DIM, Align::Center);
+    kit::text(c, 82.0, 202.0, "24 DB/OCT SPLIT", 4.2, DIM, Align::Center);
+    kit::text(c, 82.0, 210.0, "8X OVERSAMPLED", 4.2, DIM, Align::Center);
     kit::vent(c, 30.0, 226.0, 104.0, 16.0, 7);
-    kit::text(c, 82.0, 246.0, "SER. 9714-0326", 3.5, DIM, Align::Center);
+    kit::text(c, 82.0, 246.0, "SER. 9714-0326", 4.2, DIM, Align::Center);
 
     // the three band rows
     for (b, top) in ROW_TOP.into_iter().enumerate() {
         panel(c, ROW_X, top, ROW_W, ROW_H);
         let cy = top + 38.0;
         kit::text_bold(c, 166.0, top + 12.0, NAMES[b].0, 11.0, AMBER, Align::Left);
-        kit::text(c, 166.0, top + 29.0, NAMES[b].1, 4.0, INK, Align::Left);
-        kit::text(c, 166.0, top + 38.0, "ACTIVITY", 3.6, DIM, Align::Left);
+        kit::text(c, 166.0, top + 29.0, NAMES[b].1, 4.2, INK, Align::Left);
+        kit::text(c, 166.0, top + 38.0, "ACTIVITY", 4.2, DIM, Align::Left);
         // the activity ladder's window
         kit::window(c, 163.0, top + 45.0, 70.0, 13.0, 2.0, 0x07080a);
         // drive
         kit::scale(c, (DRIVE_X, cy), 24.0, 11, 2.4, INK);
         kit::text(c, DRIVE_X, top + 3.0, "DRIVE", 4.6, INK, Align::Center);
-        kit::text(c, DRIVE_X - 24.0, cy + 17.0, "0", 3.6, DIM, Align::Center);
-        kit::text(c, DRIVE_X + 24.0, cy + 17.0, "40", 3.6, DIM, Align::Center);
+        kit::text(c, DRIVE_X - 24.0, cy + 17.0, "0", 4.2, DIM, Align::Center);
+        kit::text(c, DRIVE_X + 24.0, cy + 17.0, "40", 4.2, DIM, Align::Center);
         // type
         kit::text(c, TYPE_X, top + 3.0, "TYPE", 4.6, INK, Align::Center);
         type_legends(c, TYPE_X, cy);
         // tone
         kit::scale(c, (TONE_X, cy), 19.5, 9, 2.2, INK);
         kit::text(c, TONE_X, top + 7.0, "TONE", 4.6, INK, Align::Center);
-        kit::text(c, TONE_X - 19.0, cy + 17.0, "DARK", 3.5, DIM, Align::Center);
-        kit::text(c, TONE_X + 19.0, cy + 17.0, "BRIGHT", 3.5, DIM, Align::Center);
+        kit::text(c, TONE_X - 19.0, cy + 17.0, "DARK", 4.2, DIM, Align::Center);
+        kit::text(c, TONE_X + 19.0, cy + 17.0, "BRIGHT", 4.2, DIM, Align::Center);
         // level
         kit::scale(c, (LEVEL_X, cy), 19.5, 9, 2.2, INK);
         kit::text(c, LEVEL_X, top + 7.0, "LEVEL", 4.6, INK, Align::Center);
-        kit::text(c, LEVEL_X - 19.0, cy + 17.0, "-24", 3.5, DIM, Align::Center);
-        kit::text(c, LEVEL_X + 19.0, cy + 17.0, "+12", 3.5, DIM, Align::Center);
+        kit::text(c, LEVEL_X - 19.0, cy + 17.0, "-24", 4.2, DIM, Align::Center);
+        kit::text(c, LEVEL_X + 19.0, cy + 17.0, "+12", 4.2, DIM, Align::Center);
         // solo and mute
-        kit::text(c, SOLO_X, top + 7.0, "SOLO", 4.0, INK, Align::Center);
-        kit::text(c, MUTE_X, top + 7.0, "MUTE", 4.0, INK, Align::Center);
+        kit::text(c, SOLO_X, top + 7.0, "SOLO", 4.2, INK, Align::Center);
+        kit::text(c, MUTE_X, top + 7.0, "MUTE", 4.2, INK, Align::Center);
         kit::rule(c, (SOLO_X - 14.0, top + 62.0), (MUTE_X + 14.0, top + 62.0), 0.6, DIM);
-        kit::text(c, (SOLO_X + MUTE_X) / 2.0, top + 64.0, "MONITOR", 3.4, DIM, Align::Center);
+        kit::text(c, (SOLO_X + MUTE_X) / 2.0, top + 64.0, "MONITOR", 4.2, DIM, Align::Center);
     }
 
     // the side panel
@@ -193,34 +193,34 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         kit::scale(c, (x, KNOB_Y), 20.5, 9, 2.2, INK);
         kit::text(c, x, 40.0, name, 4.2, INK, Align::Center);
     }
-    kit::text(c, XO[0].0 - 14.0, KNOB_Y + 19.0, "50", 3.5, DIM, Align::Center);
-    kit::text(c, XO[0].0 + 14.0, KNOB_Y + 19.0, "400", 3.5, DIM, Align::Center);
-    kit::text(c, XO[1].0 - 14.0, KNOB_Y + 19.0, "0.5K", 3.5, DIM, Align::Center);
-    kit::text(c, XO[1].0 + 14.0, KNOB_Y + 19.0, "5K", 3.5, DIM, Align::Center);
-    kit::text(c, XO[2].0 - 14.0, KNOB_Y + 19.0, "-24", 3.5, DIM, Align::Center);
-    kit::text(c, XO[2].0 + 14.0, KNOB_Y + 19.0, "+12", 3.5, DIM, Align::Center);
-    kit::text(c, 631.0, KNOB_Y + 27.0, "SPLIT HZ", 3.5, DIM, Align::Center);
+    kit::text(c, XO[0].0 - 14.0, KNOB_Y + 19.0, "50", 4.2, DIM, Align::Center);
+    kit::text(c, XO[0].0 + 14.0, KNOB_Y + 19.0, "400", 4.2, DIM, Align::Center);
+    kit::text(c, XO[1].0 - 14.0, KNOB_Y + 19.0, "0.5K", 4.2, DIM, Align::Center);
+    kit::text(c, XO[1].0 + 14.0, KNOB_Y + 19.0, "5K", 4.2, DIM, Align::Center);
+    kit::text(c, XO[2].0 - 14.0, KNOB_Y + 19.0, "-24", 4.2, DIM, Align::Center);
+    kit::text(c, XO[2].0 + 14.0, KNOB_Y + 19.0, "+12", 4.2, DIM, Align::Center);
+    kit::text(c, 631.0, KNOB_Y + 27.0, "SPLIT HZ", 4.2, DIM, Align::Center);
     kit::rule(c, (578.0, 106.0), (738.0, 106.0), 0.5, DIM);
     // blend
     kit::scale(c, BLEND, 26.0, 11, 2.6, INK);
     kit::text(c, BLEND.0, 110.0, "BLEND", 4.6, INK, Align::Center);
-    kit::text(c, BLEND.0 - 20.0, BLEND.1 + 24.0, "DRY", 3.6, DIM, Align::Center);
-    kit::text(c, BLEND.0 + 20.0, BLEND.1 + 24.0, "WET", 3.6, DIM, Align::Center);
+    kit::text(c, BLEND.0 - 20.0, BLEND.1 + 24.0, "DRY", 4.2, DIM, Align::Center);
+    kit::text(c, BLEND.0 + 20.0, BLEND.1 + 24.0, "WET", 4.2, DIM, Align::Center);
     // low tight
     kit::text(c, 693.0, 110.0, "LOW TIGHT", 4.6, INK, Align::Center);
-    kit::text(c, TIGHT_SWITCH.0, TIGHT_SWITCH.1 - 28.0, "", 3.5, DIM, Align::Center);
-    kit::text(c, TIGHT_SWITCH.0, TIGHT_SWITCH.1 + 24.0, "MONO + COMP", 3.5, DIM, Align::Center);
+    kit::text(c, TIGHT_SWITCH.0, TIGHT_SWITCH.1 - 28.0, "", 4.2, DIM, Align::Center);
+    kit::text(c, TIGHT_SWITCH.0, TIGHT_SWITCH.1 + 24.0, "MONO + COMP", 4.2, DIM, Align::Center);
     kit::scale(c, TIGHT_AMOUNT, 19.5, 9, 2.2, INK);
-    kit::text(c, TIGHT_AMOUNT.0, TIGHT_AMOUNT.1 + 24.0, "AMOUNT", 3.5, DIM, Align::Center);
+    kit::text(c, TIGHT_AMOUNT.0, TIGHT_AMOUNT.1 + 24.0, "AMOUNT", 4.2, DIM, Align::Center);
     kit::rule(c, (578.0, 190.0), (738.0, 190.0), 0.5, DIM);
     // the ladder of what low tight takes down
-    kit::text(c, SIDE_X + 88.0, 196.0, "LOW TIGHT GAIN REDUCTION  DB", 3.8, INK, Align::Center);
+    kit::text(c, SIDE_X + 88.0, 196.0, "LOW TIGHT GAIN REDUCTION  DB", 4.2, INK, Align::Center);
     kit::window(c, TIGHT_METER.0 - 4.0, TIGHT_METER.1 - 4.0, TIGHT_METER.2 + 8.0, TIGHT_METER.3 + 8.0, 2.0, 0x07080a);
     for (k, label) in ["0", "3", "6", "9", "12"].into_iter().enumerate() {
         let x = TIGHT_METER.0 + TIGHT_METER.2 * k as f32 / 4.0;
-        kit::text(c, x, TIGHT_METER.1 + 16.0, label, 3.5, DIM, Align::Center);
+        kit::text(c, x, TIGHT_METER.1 + 16.0, label, 4.2, DIM, Align::Center);
     }
-    kit::text(c, SIDE_X + 88.0, 244.0, "ROAD-READY", 3.6, DIM, Align::Center);
+    kit::text(c, SIDE_X + 88.0, 244.0, "ROAD-READY", 4.2, DIM, Align::Center);
 }
 
 /// A band's activity: its level after its shaper, on a ladder of LEDs over 40 dB

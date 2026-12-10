@@ -34,7 +34,6 @@ const ROOM_JOG: RackKnob = RackKnob::new(KnobKind::Jog, 40, 0x3b4048, 0x9fd8ff);
 
 const ALGORITHM_KEYS: [&str; 3] = ["gverb", "jvrev", "tap"];
 const ALGORITHM_LEGENDS: [&str; 3] = ["GVERB", "JVREV", "TAP"];
-/// The room types of the field `tapRoom` (in the plugin's order)
 /// The room types of the field `tapRoom` (in the plugin's order) and their names in TAP's RDF
 const ROOM_KEYS: [&str; 43] = [
     "afterBurn",

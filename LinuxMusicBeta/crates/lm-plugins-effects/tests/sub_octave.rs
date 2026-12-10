@@ -14,15 +14,17 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::sub_octave::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 lm_plugin::contract_tests!(lm_plugins_effects::sub_octave::DESCRIPTOR, "suboctave");
 
 const RATE: u32 = 48_000;
+/// The dead band's index among the schema's params
+const DEAD_BAND_INDEX: u32 = 1;
 /// 0.1 s: the references stay small (one channel, 4 bytes a sample)
 const FRAMES: usize = 4800;
 /// The residue's floor, dB under the reference's peak
@@ -184,6 +186,54 @@ fn a_noisy_bass_tracks_at_half_with_the_dead_band_on() {
     let off = render_port(noisy_bass, &[("deadBand", -90.0)], RATE as usize);
     let off_flips = sign_changes(&off[0]);
     assert!(off_flips > 3 * 55, "the hiss does not make flips with the band off: {off_flips}");
+}
+
+/// The dead band is a continuous control: swept during the noisy bass (-20 to -25 dB over the second, a step at every
+/// block), the divider keeps tracking at half the pitch, 55 flips a second, and the square keeps its level (no sample
+/// past it, no glitch where the threshold moves)
+#[test]
+fn a_dead_band_sweep_glides_and_keeps_tracking() {
+    let seconds = RATE as usize;
+    let events: Vec<Timed> = (0..seconds / 256)
+        .map(|b| {
+            let db = -20.0 - 5.0 * b as f32 / (seconds / 256) as f32;
+            Timed::new((b * 256) as u64, EventKind::Param { index: DEAD_BAND_INDEX, value: db })
+        })
+        .collect();
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
+    let state = Value::empty_object().with(PARAMS_KEY, Value::empty_object());
+    let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
+    INPUT.with(|i| i.set(noisy_bass));
+    let mut bench = Bench::effect(processor, spec, 2, 0, |f, _c, _| INPUT.with(|i| i.get())(f));
+    let out = bench.render(seconds, 256, &events, false).swap_remove(0);
+    let flips = sign_changes(&out);
+    assert!((flips as i64 - 55).abs() <= 2, "the sweep: {flips} flips, expected 55");
+    let peak = out.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    assert!(peak < 0.35, "the square's level jumped: {peak}");
+}
+
+/// A non-finite sample in the input (a NaN, an infinity from upstream) is silence to the divider: it does not reach the
+/// output, nor the level of the next stretch, for any denominator
+#[test]
+fn a_non_finite_sample_does_not_reach_the_output() {
+    fn poisoned(frame: u64) -> f32 {
+        match frame {
+            1000 => f32::NAN,
+            2000 => f32::INFINITY,
+            3000 => f32::NEG_INFINITY,
+            _ => bass(frame),
+        }
+    }
+    for den in [1.0, 2.0, 4.0] {
+        let out = render_port(poisoned, &[("denominator", den), OFF], FRAMES);
+        assert!(out[0].iter().all(|x| x.is_finite()), "denominator {den}: a non-finite output");
+        let peak = out[0].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        assert!(peak < 0.5, "denominator {den}: the level ran away: {peak}");
+    }
 }
 
 #[test]

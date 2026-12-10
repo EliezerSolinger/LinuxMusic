@@ -9,10 +9,10 @@ lm_plugin::contract_tests!(lm_plugins_effects::vibrato_doppler::DESCRIPTOR, "vib
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::vibrato_doppler::DESCRIPTOR;
-use lm_render::{ProcessSpec, Processor};
+use lm_render::{EventKind, ProcessSpec, Processor};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -300,5 +300,42 @@ fn both_modes_run_on_a_stereo_channel() {
         let out = render_with(mode, &[], 2, steady, 2048);
         assert_eq!(out.len(), 2);
         assert!(out.iter().flatten().all(|v| v.is_finite()), "{mode}: a non-finite sample");
+    }
+}
+
+/// A control turned while a tone plays glides: the sweep is 64 steps, one every 64 frames, from the default to the
+/// target, and the largest sample step through it is no larger than twice the tone's own steps before it (a jump of
+/// the delay or of a level would step the sound)
+#[test]
+fn a_control_swept_during_a_tone_glides() {
+    const STEPS: usize = 64;
+    const HOP: usize = 64;
+    const START: usize = 60_000;
+    const FRAMES_SWEPT: usize = 90_000;
+    // (mode, the key, the default it starts from, the target)
+    let cases: [(&str, &str, f32, f32); 5] = [
+        ("vibrato", "vibDepth", 2.0, 10.0),
+        ("vibrato", "vibFreq", 5.0, 2.0),
+        ("vibrato", "vibWet", 0.0, -6.0),
+        ("reflector", "reflFragment", 415.0, 380.0),
+        ("reflector", "reflWet", 0.0, -6.0),
+    ];
+    let d = &DESCRIPTOR;
+    for (mode, key, from, to) in cases {
+        let index = d.schema().params.iter().position(|p| p.key == key).expect("a parameter of the unit");
+        let events: Vec<Timed> = (0..STEPS)
+            .map(|i| {
+                let value = from + (to - from) * (i + 1) as f32 / STEPS as f32;
+                Timed::new((START + i * HOP) as u64, EventKind::Param { index: index as u32, value })
+            })
+            .collect();
+        let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+        let mut bench = Bench::effect(processor_of(mode, &[], 1), spec, 1, 0, tone);
+        let out = bench.render(FRAMES_SWEPT, 256, &events, false).remove(0);
+        let largest = |a: usize, b: usize| (a..b).map(|n| (out[n + 1] - out[n]).abs()).fold(0.0f32, f32::max);
+        let steady = largest(START - 20_000, START - 5_000);
+        let turn = largest(START - 200, START + STEPS * HOP + 200);
+        println!("vibratodoppler {mode} {key}: largest sample step {turn:e} through the sweep, {steady:e} steady");
+        assert!(turn < 2.0 * steady, "{mode} {key}: the sweep steps by {turn:e} against a steady {steady:e}");
     }
 }

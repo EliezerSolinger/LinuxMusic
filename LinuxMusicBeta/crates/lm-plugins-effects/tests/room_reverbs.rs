@@ -18,9 +18,9 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::path::PathBuf;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 use lm_plugins_effects::room_reverbs::{DESCRIPTOR, ROOM_KEYS};
@@ -205,6 +205,11 @@ fn input_fn(frame: u64, ch: usize, _rate: u32) -> f32 {
 
 /// The port's output for `input` with the case's settings (interleaved, stereo)
 fn render(case: &Case, input: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
+    render_at(case, input, RATE)
+}
+
+/// The same at a sample rate
+fn render_at(case: &Case, input: Vec<[f32; 2]>, rate: u32) -> Vec<[f32; 2]> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let mut p = Value::empty_object();
@@ -216,8 +221,8 @@ fn render(case: &Case, input: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
         .with("algorithm", Value::text(case.algorithm))
         .with("tapRoom", Value::text(case.room));
     let complete = registry.complete(d.id, &state).unwrap();
-    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
-    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
+    let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
     let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap();
     let frames = input.len();
@@ -259,6 +264,141 @@ fn block_energy_db(port: &[[f32; 2]], reference: &[[f32; 2]]) -> f64 {
             (er > 0.0).then(|| 10.0 * (ep.max(1e-30) / er).log10())
         })
         .fold(0.0f64, |m, db| m.max(db.abs()))
+}
+
+/// A large room at a high rate: the early section's tap reaches 69 000 samples back at 192 kHz with the room at 300 m,
+/// past the line it used to be kept in (44 000 samples). The output stays finite and rings, and the port does not read
+/// outside its line
+#[test]
+fn big_room_at_192_khz_stays_finite_and_rings() {
+    let case = Case {
+        name: "big_room_192k",
+        algorithm: "gverb",
+        room: "afterBurn",
+        input: Input::Burst,
+        mono: true,
+        frames: 19_200,
+        params: &[("gvRoomSize", 300.0)],
+    };
+    let out = render_at(&case, case_input(&case), 192_000);
+    assert!(out.iter().flatten().all(|x| x.is_finite()), "the output is not finite");
+    let tail: Vec<f32> = out[9600..].iter().flatten().copied().collect();
+    let rms = (tail.iter().map(|x| x * x).sum::<f32>() / tail.len() as f32).sqrt();
+    let db = 20.0 * f64::from(rms).log10();
+    eprintln!("room reverb gverb 300 m at 192 kHz: tail {db:.1} dBFS RMS");
+    assert!(db > -50.0, "the tail sounds at {db:.1} dBFS, under -50");
+}
+
+/// The renderer's events: a control changed at a frame of a tone (1 kHz, 0.5), the output compared with the same run
+/// without the change. The difference of the two must not step by more than the tone itself does (0.5 * 2 pi 1 kHz /
+/// 48 kHz): a control that jumps would step the difference by its own size times the signal
+fn render_change(algorithm: &'static str, changes: &[(u64, u32, f32)], frames: usize) -> Vec<f32> {
+    TONE.with(|t| t.set((1000.0, 0.5)));
+    let registry = Registry::new(&[&DESCRIPTOR]).unwrap();
+    let state = Value::empty_object().with("algorithm", Value::text(algorithm)).with("tapRoom", Value::text("afterBurn"));
+    let complete = registry.complete(DESCRIPTOR.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &DESCRIPTOR.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(DESCRIPTOR.id, &state, &cx).unwrap();
+    let mut bench = Bench::effect(processor, spec, 2, 0, tone_fn);
+    let events: Vec<Timed> =
+        changes.iter().map(|&(at, index, value)| Timed::new(at, EventKind::Param { index, value })).collect();
+    bench.render(frames, 256, &events, false).remove(0)
+}
+
+thread_local! {
+    static TONE: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((1000.0, 0.5)) };
+}
+
+fn tone_fn(frame: u64, _ch: usize, _rate: u32) -> f32 {
+    let (hz, peak) = TONE.with(|t| t.get());
+    peak * (std::f32::consts::TAU * hz * frame as f32 / RATE as f32).sin()
+}
+
+/// Every continuous control, changed in the middle of a tone, glides: no sample of the difference from the unchanged run
+/// steps by more than the tone does
+#[test]
+fn a_control_change_does_not_click() {
+    let changes: [(&str, usize, f32); 11] = [
+        ("gverb", 4, -10.0),
+        ("gverb", 5, -20.0),
+        ("gverb", 6, -3.0),
+        ("gverb", 2, 0.1),
+        ("gverb", 3, 0.2),
+        ("gverb", 1, 2.0),
+        ("jvrev", 7, 0.5),
+        ("jvrev", 8, 0.25),
+        ("tap", 9, 500.0),
+        ("tap", 10, -10.0),
+        ("tap", 11, -10.0),
+    ];
+    let at = 2400u64;
+    let frames = 4800;
+    let bound = 0.5 * std::f32::consts::TAU * 1000.0 / RATE as f32;
+    let mut failed = Vec::new();
+    for (algorithm, index, value) in changes {
+        let reference = render_change(algorithm, &[], frames);
+        let changed = render_change(algorithm, &[(at, index as u32, value)], frames);
+        let diff: Vec<f32> = changed.iter().zip(&reference).map(|(a, b)| a - b).collect();
+        let worst = diff[at as usize..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        eprintln!("room reverb {algorithm} key {index} -> {value}: largest step {worst:.4} (the tone's {bound:.4})");
+        if worst > bound {
+            failed.push(format!("{algorithm} key {index} -> {value} steps by {worst:.4}"));
+        }
+    }
+    assert!(failed.is_empty(), "the tone steps by {bound:.4}; {}", failed.join("; "));
+}
+
+/// A change of room is a crossfade (100 ms) from the old engine to a new one started at the new room: the output
+/// steps no more than the reverb itself does (the unchanged run's largest step over the same frames, plus the tone's
+/// own step), so there is no click where the change falls, and the old room's tail is faded out, not cut
+#[test]
+fn a_room_size_change_does_not_click() {
+    let at = 2400usize;
+    let frames = 9600;
+    let reference = render_change("gverb", &[], frames);
+    let changed = render_change("gverb", &[(at as u64, 0, 20.0)], frames);
+    let worst = |out: &[f32]| out[at..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    let bound = 0.5 * std::f32::consts::TAU * 1000.0 / RATE as f32;
+    let (got, own) = (worst(&changed), worst(&reference));
+    eprintln!("room reverb gverb 75 -> 20 m: largest step {got:.4}, the unchanged run's {own:.4}");
+    assert!(got <= own + bound, "the room steps by {got:.4}; the unchanged run by {own:.4}, the tone by {bound:.4}");
+}
+
+/// Two changes of room 30 ms apart: the second waits for the first fade (a pending room), and neither steps the output
+/// more than the reverb itself does
+#[test]
+fn two_room_changes_30_ms_apart_do_not_click() {
+    let at = 2400usize;
+    let frames = 14_400;
+    let reference = render_change("gverb", &[], frames);
+    let changed = render_change("gverb", &[(at as u64, 0, 20.0), (at as u64 + 1440, 0, 40.0)], frames);
+    let worst = |out: &[f32]| out[at..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    let bound = 0.5 * std::f32::consts::TAU * 1000.0 / RATE as f32;
+    let (got, own) = (worst(&changed), worst(&reference));
+    eprintln!("room reverb gverb 75 -> 20 -> 40 m, 30 ms apart: largest step {got:.4}, the unchanged run's {own:.4}");
+    assert!(got <= own + bound, "the rooms step by {got:.4}; the unchanged run by {own:.4}, the tone by {bound:.4}");
+}
+
+/// A long silent tail (60 s at the shortest time, 0.1 s): no output sample is subnormal. A regression guard: the feedback
+/// lines and filters are flushed below the flush floor (where a processor slows down); the output does not reach the
+/// subnormal range within this tail even without the flushes, so this test does not show the flushes by itself
+#[test]
+fn a_long_silent_tail_has_no_subnormals() {
+    let case = Case {
+        name: "silent_tail",
+        algorithm: "gverb",
+        room: "afterBurn",
+        input: Input::Burst,
+        mono: true,
+        frames: 48_000 * 60,
+        params: &[("gvRevTime", 0.1)],
+    };
+    let out = render(&case, case_input(&case));
+    let subnormal = out.iter().flatten().filter(|x| x.is_subnormal()).count();
+    eprintln!("room reverb gverb silent tail: {subnormal} subnormal samples");
+    assert_eq!(subnormal, 0, "the tail has {subnormal} subnormal samples");
 }
 
 /// Each case, sample against sample: GVerb and JVRev at least 90 dB under the reference's peak; TAP at least

@@ -9,10 +9,10 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::valve_warmth::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 lm_plugin::contract_tests!(lm_plugins_effects::valve_warmth::DESCRIPTOR, "valvewarmth");
@@ -275,4 +275,115 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// The processor's output over `frames` frames of `input`, with the parameter events of `events` (the key, the value,
+/// the frame), on the first channel
+fn piece(mode: &str, params: &[(&str, f64)], events: &[(u64, &str, f32)], frames: usize, input: fn(u64) -> f32) -> Vec<f32> {
+    INPUT.with(|i| i.set(input));
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let mut p = Value::empty_object();
+    for (key, value) in params {
+        p = p.with(key, Value::real(*value).unwrap());
+    }
+    let state = Value::empty_object().with(PARAMS_KEY, p).with("mode", Value::text(mode));
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    let timed: Vec<Timed> = events
+        .iter()
+        .map(|&(at, key, value)| {
+            let index = DESCRIPTOR.schema().params.iter().position(|p| p.key == key).unwrap();
+            Timed::new(at, EventKind::Param { index: index as u32, value })
+        })
+        .collect();
+    let mut bench = Bench::effect(processor, spec, 2, 0, |f, _c, _| INPUT.with(|i| i.get())(f));
+    bench.render(frames, 256, &timed, false).remove(0)
+}
+
+/// A bad sample (NaN, or an infinity) at the start of the input, then the sine
+fn nan_then_sine(frame: u64) -> f32 {
+    if frame < 256 { f32::NAN } else { sine(frame) }
+}
+
+fn inf_then_sine(frame: u64) -> f32 {
+    if frame < 256 { f32::INFINITY } else { sine(frame) }
+}
+
+/// A non-finite sample from upstream must not stay in a unit's memory: the valve's leaky integrator and the
+/// rectifier's averages kept it for ever, so every later sample came out NaN until the unit was rebuilt. The bad
+/// sample is taken as silence; after it the unit plays on, finite and audible, in every mode
+#[test]
+fn a_non_finite_sample_does_not_poison_the_unit() {
+    for mode in ["overdrive", "sigmoid", "tubeWarmth", "valve", "valveRect"] {
+        for input in [nan_then_sine as fn(u64) -> f32, inf_then_sine] {
+            let out = piece(mode, &[], &[], 9600, input);
+            let tail = &out[4800..];
+            assert!(tail.iter().all(|x| x.is_finite()), "{mode}: the tail is not finite");
+            assert!(peak(tail) > 0.1, "{mode}: the tail is silent ({})", peak(tail));
+        }
+    }
+}
+
+fn peak(x: &[f32]) -> f32 {
+    x.iter().fold(0.0f32, |m, v| m.max(v.abs()))
+}
+
+/// The sharpest turn of a wave: the second difference (as in the amplifier's test)
+fn kink_of(x: &[f32]) -> f32 {
+    x.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0f32, f32::max)
+}
+
+/// Every continuous control glides: turned during a tone, the wave has no kink larger than the steady sounds it
+/// goes between (within 10 %), so no click. The controls that are set per sample now ramp over the piece in which
+/// they change (the pre and post gains of the sigmoid glide by their own one-pole)
+#[test]
+fn a_turned_knob_glides() {
+    // (a steepness moves by a fade between curves, each at its own steepness: see the header)
+    let cases: [(&str, &str, f64, f64); 9] = [
+        ("overdrive", "drive", 1.0, 3.0),
+        ("sigmoid", "preGain", 0.0, 12.0),
+        ("sigmoid", "postGain", 0.0, -12.0),
+        ("tubeWarmth", "tubeDrive", 2.575, 10.0),
+        ("tubeWarmth", "tubeBlend", 10.0, -10.0),
+        ("valve", "valveLevel", 0.0, 0.5),
+        ("valve", "valveCharacter", 0.0, 0.8),
+        ("valveRect", "sag", 0.0, 1.0),
+        ("valveRect", "rectDistortion", 0.0, 1.0),
+    ];
+    let frames = 96_000;
+    let at = 48_012;
+    let mut report = Vec::new();
+    for (mode, key, from, to) in cases {
+        let swept = piece(mode, &[(key, from)], &[(at, key, to as f32)], frames, sine);
+        // the two steady sounds, each over the window of the turn
+        let before = piece(mode, &[(key, from)], &[], frames, sine);
+        let after = piece(mode, &[(key, to)], &[], frames, sine);
+        let window = 9_600..(at as usize + 4_800);
+        let steady = kink_of(&before[window.clone()]).max(kink_of(&after[window.clone()]));
+        let kink = kink_of(&swept[window]);
+        let ok = kink < 1.1 * steady;
+        report.push(format!("{mode} {key}: kink {kink:.5} against steady {steady:.5} {}", if ok { "ok" } else { "FAIL" }));
+    }
+    println!("{}", report.join("\n"));
+    assert!(report.iter().all(|r| !r.ends_with("FAIL")), "{}", report.join("\n"));
+}
+
+
+/// A second turn in the middle of the first one's fade freezes the mix and goes on from it: no step at either turn
+#[test]
+fn a_turn_during_a_fade_does_not_step() {
+    let frames = 96_000;
+    let at = 48_012;
+    let swept = piece("valve", &[("valveCharacter", 0.0)], &[(at, "valveCharacter", 0.8), (at + 400, "valveCharacter", 0.2)], frames, sine);
+    let steady: Vec<f32> = [0.0, 0.8, 0.2]
+        .iter()
+        .map(|&v| kink_of(&piece("valve", &[("valveCharacter", v)], &[], frames, sine)[9_600..(at as usize + 4_800)]))
+        .collect();
+    let steady = steady.into_iter().fold(0.0f32, f32::max);
+    let kink = kink_of(&swept[9_600..(at as usize + 4_800)]);
+    assert!(kink < 1.1 * steady, "the two turns: kink {kink} against the steady {steady}");
 }

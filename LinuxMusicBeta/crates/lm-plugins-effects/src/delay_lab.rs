@@ -31,10 +31,12 @@
 //! Time is in seconds for Canyon, milliseconds for L/C/R, BPM for Scape.
 //!
 //! Departures from the originals, all deliberate: the defaults are musical (L/C/R 375, 500 and 250 ms, wet 40 %,
-//! feedback 30 %; Canyon as above; Scape unchanged), so every mode is audible at its defaults (a test checks it); the
-//! level and delay ramps re-aim every 256 frames from the
-//! activation (the originals' blocks, so the same sound at the renderer's block size, and no dependence on the host's
-//! block size otherwise); a change of mode is a new algorithm and starts its own sound; a Scape mono input is the
+//! feedback 30 %; Canyon as above; Scape unchanged), so every mode is audible at its defaults (a test checks it); every
+//! control glides: the ramps re-aim every 256 frames from the activation (the originals' blocks, so the same sound at
+//! the renderer's block size, and no dependence on the host's block size otherwise), and a move is heard as a ramp, not
+//! a step (a test sweeps each control but the times, a pitch glide by design); the Canyon accumulators are flushed to
+//! zero below the normal floats, as the L/C/R path already is (the subnormal tails were a slow path; the A/B stays far
+//! under its bar); a change of mode is a new algorithm and starts its own sound; a Scape mono input is the
 //! mid of the two inputs; the renormal constant flips per segment, not per block (5e-14: no residue); the tunings are
 //! the originals' (their frequencies are not in Hz: the A/B proves them as they are, and they are left for a later
 //! port). The fused multiply-adds of the arm64 reference move the last bit of the shelved feedback loop: the
@@ -62,7 +64,9 @@ pub const ID: &str = "delaylab";
 
 /// The parameters, in the schema's order: key, lower, upper, default, unit. The defaults are musical (each mode is
 /// audible at them; the A/B cases set the originals' own values explicitly)
-const PARAMS: [(&str, f64, f64, f64, &str); 20] = [
+const N_PARAMS: usize = 20;
+
+const PARAMS: [(&str, f64, f64, f64, &str); N_PARAMS] = [
     ("leftDelay", 0.0, 2700.0, 375.0, "ms"),
     ("leftLevel", 0.0, 50.0, 25.0, "%"),
     ("centreDelay", 0.0, 2700.0, 500.0, "ms"),
@@ -304,32 +308,70 @@ impl Biquad {
     }
 }
 
-/// A parameter that moves toward its target the way the original's levels and delays do: at every block of [`RAMP`]
-/// frames (counted from the activation, so the result does not depend on how the host cuts its blocks) the step to
-/// the target is set, `(target - now) / block`, and the value is accumulated frame by frame. Starts at 0
+/// Every parameter's glide. A control that moves is ramped toward its target the way the original's levels and delays
+/// are: at every block of [`RAMP`] frames (counted from the activation, so the result does not depend on how the host
+/// cuts its blocks) the step to the target is set, `(target - now) / block`, and the value is accumulated frame by
+/// frame. The values are in the units the processing reads them in (the levels and delays of L/C/R as fractions and
+/// samples, the rest as the parameters). The levels and delays of L/C/R start from silence, as the original's do; the
+/// others start at their values.
 #[derive(Clone, Copy, Debug)]
-struct Glide {
-    now: f32,
-    step: f32,
-    target: f32,
+struct Glides {
+    now: [f32; N_PARAMS],
+    step: [f32; N_PARAMS],
+    target: [f32; N_PARAMS],
+    frames_done: u32,
 }
 
-impl Glide {
-    fn new() -> Self {
-        Self { now: 0.0, step: 0.0, target: 0.0 }
+impl Glides {
+    fn new(start: [f32; N_PARAMS]) -> Self {
+        Self { now: start, step: [0.0; N_PARAMS], target: start, frames_done: 0 }
     }
 
-    /// The block's step: from where the glide is now to its target
-    fn retarget(&mut self) {
-        self.step = (self.target - self.now) * (1.0 / RAMP as f32);
-    }
-
-    /// The value of the next frame
-    fn tick(&mut self) -> f32 {
-        self.now += self.step;
+    /// The next frame's values
+    #[inline]
+    fn tick(&mut self) -> [f32; N_PARAMS] {
+        if self.frames_done % RAMP == 0 {
+            for i in 0..N_PARAMS {
+                self.step[i] = (self.target[i] - self.now[i]) * (1.0 / RAMP as f32);
+            }
+        }
+        self.frames_done = self.frames_done.wrapping_add(1);
+        for i in 0..N_PARAMS {
+            self.now[i] += self.step[i];
+        }
         self.now
     }
 }
+
+/// The values a glide starts at: the levels and delays of L/C/R from silence (the original's activation), the rest
+/// at the parameters; in the units the glides keep (see [`Glides`])
+fn start_values(p: &[f32; N_PARAMS], mode: Mode, fs: f32, tempo_host: bool) -> [f32; N_PARAMS] {
+    let mut s = unit_values(p, fs, tempo_host);
+    if mode == Mode::Lcr {
+        for i in [LEFT_LEVEL, CENTRE_LEVEL, RIGHT_LEVEL, LEFT_DELAY, CENTRE_DELAY, RIGHT_DELAY] {
+            s[i] = 0.0;
+        }
+    }
+    s
+}
+
+/// The parameters in the glides' units: the levels as fractions, the L/C/R delays in samples, the rest as they are
+fn unit_values(p: &[f32; N_PARAMS], fs: f32, tempo_host: bool) -> [f32; N_PARAMS] {
+    let mut u = *p;
+    for i in [LEFT_LEVEL, CENTRE_LEVEL, RIGHT_LEVEL] {
+        u[i] = p[i] * 0.01;
+    }
+    for i in [LEFT_DELAY, CENTRE_DELAY, RIGHT_DELAY] {
+        u[i] = p[i] * fs * 0.001;
+    }
+    if tempo_host {
+        u[BPM] = HOST_BPM_START;
+    }
+    u
+}
+
+/// The tempo the host's is taken to be before the transport has said (the same as the unit's first one)
+const HOST_BPM_START: f32 = 120.0;
 
 struct Lcr {
     buf: Vec<f32>,
@@ -340,10 +382,6 @@ struct Lcr {
     /// The damping the filters were last set for (NaN: not yet)
     damp: [f32; 2],
     fs: f32,
-    /// Left level, centre level, right level, left delay, centre delay, right delay (samples)
-    glide: [Glide; 6],
-    /// The frames since the activation: the glides re-aim at every block of [`RAMP`] of them
-    frames_done: u32,
 }
 
 impl Lcr {
@@ -360,8 +398,6 @@ impl Lcr {
             filters: [Biquad::default(); 2],
             damp: [f32::NAN; 2],
             fs,
-            glide: [Glide::new(); 6],
-            frames_done: 0,
         }
     }
 
@@ -369,42 +405,28 @@ impl Lcr {
         self.buf.fill(0.0);
         self.pos = 0;
         self.filters.iter_mut().for_each(Biquad::clear);
-        self.glide.iter_mut().for_each(|g| *g = Glide::new());
-        self.frames_done = 0;
     }
 
-    fn process(&mut self, p: &[f32; 20], frames: &mut [[f32; 2]]) {
+    fn process(&mut self, g: &mut Glides, frames: &mut [[f32; 2]]) {
         let fs = self.fs;
-        let fb = (p[FEEDBACK] * 0.01).clamp(-0.99, 0.99);
-        let spr_t = 0.5 + p[SPREAD] * 0.01;
-        let spr_o = 0.5 - p[SPREAD] * 0.01;
-        let wet = p[WET] * 0.01;
-        if self.damp != [p[LOW_DAMP], p[HIGH_DAMP]] {
-            let low_d = p[LOW_DAMP];
-            let high_d = p[HIGH_DAMP];
-            self.filters[0].low_shelf(fs * 0.0001 * 2f32.powf(low_d * 0.12), -0.5 * low_d, 0.5, fs);
-            self.filters[1].high_shelf(fs * (0.41 - 0.0001 * 2f32.powf(high_d * 0.12)), -70.0, 0.9, fs);
-            self.damp = [low_d, high_d];
-        }
-        // The levels and the delays (in samples): their targets now, the steps at each block
-        self.glide[0].target = p[LEFT_LEVEL] * 0.01;
-        self.glide[1].target = p[CENTRE_LEVEL] * 0.01;
-        self.glide[2].target = p[RIGHT_LEVEL] * 0.01;
-        self.glide[3].target = p[LEFT_DELAY] * fs * 0.001;
-        self.glide[4].target = p[CENTRE_DELAY] * fs * 0.001;
-        self.glide[5].target = p[RIGHT_DELAY] * fs * 0.001;
         let mask = self.mask;
         for frame in frames.iter_mut() {
-            if self.frames_done % RAMP == 0 {
-                self.glide.iter_mut().for_each(Glide::retarget);
+            let v = g.tick();
+            let fb = (v[FEEDBACK] * 0.01).clamp(-0.99, 0.99);
+            let spr_t = 0.5 + v[SPREAD] * 0.01;
+            let spr_o = 0.5 - v[SPREAD] * 0.01;
+            let wet = v[WET] * 0.01;
+            // the damping's filters follow the glide (they are set again only when it has moved)
+            if self.damp != [v[LOW_DAMP], v[HIGH_DAMP]] {
+                let low_d = v[LOW_DAMP];
+                let high_d = v[HIGH_DAMP];
+                self.filters[0].low_shelf(fs * 0.0001 * 2f32.powf(low_d * 0.12), -0.5 * low_d, 0.5, fs);
+                self.filters[1].high_shelf(fs * (0.41 - 0.0001 * 2f32.powf(high_d * 0.12)), -70.0, 0.9, fs);
+                self.damp = [low_d, high_d];
             }
-            self.frames_done = self.frames_done.wrapping_add(1);
-            let ll = self.glide[0].tick();
-            let cl = self.glide[1].tick();
-            let rl = self.glide[2].tick();
-            let ld = self.glide[3].tick();
-            let cd = self.glide[4].tick();
-            let rd = self.glide[5].tick();
+            // the levels (fractions) and the delays (samples) are the glides' own units
+            let (ll, cl, rl) = (v[LEFT_LEVEL], v[CENTRE_LEVEL], v[RIGHT_LEVEL]);
+            let (ld, cd, rd) = (v[LEFT_DELAY], v[CENTRE_DELAY], v[RIGHT_DELAY]);
             let (in_l, in_r) = (frame[0], frame[1]);
             let pos = self.pos;
             let at = |n: u32| (pos.wrapping_sub(n)) & mask;
@@ -453,24 +475,32 @@ impl Canyon {
         self.accum_r = 0.0;
     }
 
-    fn process(&mut self, p: &[f32; 20], frames: &mut [[f32; 2]]) {
+    fn process(&mut self, g: &mut Glides, frames: &mut [[f32; 2]]) {
         let sr = self.sample_rate;
         let size = self.size;
-        let ltr_off = (p[LTR_TIME] * sr) as usize;
-        let rtl_off = (p[RTL_TIME] * sr) as usize;
-        let ltr_fb = p[LTR_FEEDBACK] * 0.01;
-        let rtl_fb = p[RTL_FEEDBACK] * 0.01;
-        let ltr_invmag = 1.0 - ltr_fb.abs();
-        let rtl_invmag = 1.0 - rtl_fb.abs();
-        let filter_invmag = 0.5f64.powf((4.0 * std::f64::consts::PI * f64::from(p[CUTOFF])) / f64::from(sr)) as f32;
-        let filter_mag = 1.0 - filter_invmag;
+        // the cutoff's coefficient is set again only when its glide has moved
+        let mut cutoff = f32::NAN;
+        let (mut filter_invmag, mut filter_mag) = (0.0f32, 1.0f32);
         for frame in frames.iter_mut() {
+            let v = g.tick();
+            let ltr_off = (v[LTR_TIME] * sr) as usize;
+            let rtl_off = (v[RTL_TIME] * sr) as usize;
+            let ltr_fb = v[LTR_FEEDBACK] * 0.01;
+            let rtl_fb = v[RTL_FEEDBACK] * 0.01;
+            let ltr_invmag = 1.0 - ltr_fb.abs();
+            let rtl_invmag = 1.0 - rtl_fb.abs();
+            if v[CUTOFF] != cutoff {
+                cutoff = v[CUTOFF];
+                filter_invmag = 0.5f64.powf((4.0 * std::f64::consts::PI * f64::from(cutoff)) / f64::from(sr)) as f32;
+                filter_mag = 1.0 - filter_invmag;
+            }
             let pos1 = (self.pos + size - rtl_off) % size;
             let pos2 = (self.pos + size - ltr_off) % size;
             let mut accum_l = frame[0] * rtl_invmag + self.data_r[pos1] * rtl_fb;
             let mut accum_r = frame[1] * ltr_invmag + self.data_l[pos2] * ltr_fb;
-            accum_l = self.accum_l * filter_invmag + accum_l * filter_mag;
-            accum_r = self.accum_r * filter_invmag + accum_r * filter_mag;
+            // flushed: the tail of an input that has ended runs through the subnormals otherwise (a slow path)
+            accum_l = flush_to_zero(self.accum_l * filter_invmag + accum_l * filter_mag);
+            accum_r = flush_to_zero(self.accum_r * filter_invmag + accum_r * filter_mag);
             self.accum_l = accum_l;
             self.accum_r = accum_r;
             self.data_l[self.pos] = accum_l;
@@ -698,19 +728,14 @@ impl Scape {
         self.svf[2].set_f_q(400.0 + f64::from(2400.0 * f) / fs, f64::from(1.0 - f));
     }
 
-    fn process(&mut self, p: &[f32; 20], tempo_bpm: f32, division: Division, frames: &mut [[f32; 2]]) {
-        let bpm = tempo_bpm.clamp(BPM_MIN, BPM_MAX);
-        let t1 = self.fs * 60.0 / f64::from(bpm);
-        let t2 = t1 * division.ratio();
-        let fb = (p[SCAPE_FEEDBACK] * 0.01).clamp(0.0, 1.0);
-        let dry = f64::from((p[SCAPE_DRY] * 0.01).clamp(0.0, 1.0));
-        let dry = dry * dry;
-        let blend = f64::from((p[SCAPE_BLEND] * 0.01).clamp(0.0, 1.0));
+    fn process(&mut self, g: &mut Glides, division: Division, frames: &mut [[f32; 2]]) {
         let len = frames.len();
         let mut at = 0;
         while at < len {
             self.normal = -self.normal;
             if self.period <= 1.0 {
+                // the tuning's cycle is the tempo where it is now
+                let t2 = self.fs * 60.0 / f64::from(g.now[BPM].clamp(BPM_MIN, BPM_MAX)) * division.ratio();
                 self.retune(t2);
             }
             let n = (self.period as usize).min(len - at);
@@ -718,6 +743,13 @@ impl Scape {
                 break;
             }
             for frame in &mut frames[at..at + n] {
+                let v = g.tick();
+                let t1 = self.fs * 60.0 / f64::from(v[BPM].clamp(BPM_MIN, BPM_MAX));
+                let t2 = t1 * division.ratio();
+                let fb = (v[SCAPE_FEEDBACK] * 0.01).clamp(0.0, 1.0);
+                let dry = f64::from((v[SCAPE_DRY] * 0.01).clamp(0.0, 1.0));
+                let dry = dry * dry;
+                let blend = f64::from((v[SCAPE_BLEND] * 0.01).clamp(0.0, 1.0));
                 let mono = 0.5 * (frame[0] + frame[1]);
                 let x0 = mono + self.normal;
                 let x1 = self.delay.get_at(t1 as f32);
@@ -753,11 +785,15 @@ enum Voice {
 }
 
 pub struct DelayLab {
-    p: [f32; 20],
+    /// The parameters as set (the glides follow them)
+    p: [f32; N_PARAMS],
+    mode: Mode,
     division: Division,
     tempo_host: bool,
     /// The host's tempo, from the transport
     host_bpm: f32,
+    fs: f32,
+    glides: Glides,
     voice: Voice,
 }
 
@@ -768,13 +804,14 @@ impl std::fmt::Debug for DelayLab {
 }
 
 impl DelayLab {
-    fn new(p: [f32; 20], mode: Mode, division: Division, tempo_host: bool, sample_rate: f32, seed: u64) -> Self {
+    fn new(p: [f32; N_PARAMS], mode: Mode, division: Division, tempo_host: bool, sample_rate: f32, seed: u64) -> Self {
         let voice = match mode {
             Mode::Lcr => Voice::Lcr(Box::new(Lcr::new(sample_rate))),
             Mode::Canyon => Voice::Canyon(Box::new(Canyon::new(sample_rate))),
             Mode::Scape => Voice::Scape(Box::new(Scape::new(sample_rate, seed))),
         };
-        Self { p, division, tempo_host, host_bpm: 120.0, voice }
+        let glides = Glides::new(start_values(&p, mode, sample_rate, tempo_host));
+        Self { p, mode, division, tempo_host, host_bpm: HOST_BPM_START, fs: sample_rate, glides, voice }
     }
 }
 
@@ -790,36 +827,44 @@ impl Effect for DelayLab {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        let p = self.p;
+        // every control glides toward its parameter; the host's tempo is the Scape tempo when it is followed
+        let mut targets = unit_values(&self.p, self.fs, self.tempo_host);
+        if self.tempo_host {
+            targets[BPM] = self.host_bpm;
+        }
+        self.glides.target = targets;
+        // the tempo is not a level to ramp up from: the first block after the activation is at the tempo it has
+        if self.glides.frames_done == 0 {
+            self.glides.now[BPM] = targets[BPM];
+        }
         match &mut self.voice {
-            Voice::Lcr(v) => v.process(&p, frames),
-            Voice::Canyon(v) => v.process(&p, frames),
-            Voice::Scape(v) => {
-                let bpm = if self.tempo_host { self.host_bpm } else { p[BPM] };
-                v.process(&p, bpm, self.division, frames);
-            }
+            Voice::Lcr(v) => v.process(&mut self.glides, frames),
+            Voice::Canyon(v) => v.process(&mut self.glides, frames),
+            Voice::Scape(v) => v.process(&mut self.glides, self.division, frames),
         }
     }
 
     fn reset(&mut self) {
         match &mut self.voice {
-            Voice::Lcr(v) => v.reset(),
+            Voice::Lcr(v) => {
+                v.reset();
+                // the original's activation starts the levels and delays from silence again
+                self.glides = Glides::new(start_values(&self.p, self.mode, self.fs, self.tempo_host));
+            }
             Voice::Canyon(v) => v.reset(),
             Voice::Scape(v) => v.reset(),
         }
     }
 
-    /// A rebuild of the same mode takes over the sound (lines, filters, ramps, the generator); another mode starts
+    /// A rebuild of the same mode takes over the sound (lines, filters, glides, the generator); another mode starts
     /// its own
     fn adopt(&mut self, old: &mut Self) -> bool {
-        match (&mut self.voice, &mut old.voice) {
+        let same = match (&mut self.voice, &mut old.voice) {
             (Voice::Lcr(new), Voice::Lcr(old)) => {
                 std::mem::swap(&mut new.buf, &mut old.buf);
                 new.pos = old.pos;
                 new.filters = old.filters;
                 new.damp = old.damp;
-                new.glide = old.glide;
-                new.frames_done = old.frames_done;
                 true
             }
             (Voice::Canyon(new), Voice::Canyon(old)) => {
@@ -842,7 +887,11 @@ impl Effect for DelayLab {
                 true
             }
             _ => false,
+        };
+        if same {
+            self.glides = old.glides;
         }
+        same
     }
 }
 

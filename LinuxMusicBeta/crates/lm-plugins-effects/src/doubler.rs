@@ -15,8 +15,15 @@
 //! - the output: the dry input at its level, the wet at its level, each spread over the two outputs by its two
 //!   positions: out L = dryL × dry + (1 − dryR) × dry_R + wetL × wet + (1 − wetR) × wet_R, and out R the mirror of it.
 //!
-//! The settings are read at the start of each run of the host (the original's `run`); the fractal tables are rebuilt
-//! when the tracking knobs move, at the start of the run and at each stretch's end.
+//! The tracking settings are read at the start of each run of the host (the original's `run`); the fractal tables are
+//! rebuilt when the tracking knobs move, at the start of the run and at each stretch's end.
+//!
+//! Glide (a departure, the coordinator's rule for the LADSPA ports): the levels, the positions and the depth (which
+//! the pitch knob sets) glide over each block from where they were to where they are (`knobs.ramp`), so that a turned
+//! knob never steps a sample. The walks glide too: when a tracking knob moves, the original snaps the walk to its old
+//! target (a step of up to 6 ms in the delay, or of the pitch); this port keeps the walk where it is and glides it to
+//! the new table's first point over the stretch. Constant controls give the original's arithmetic exactly: the A/B
+//! holds its controls constant, and the walks start at the table's first point, where both agree.
 //!
 //! Parameters (the TAP ports, their ranges and defaults): `time` (Time Tracking, 0 to 1, 0.5), `pitch` (Pitch Tracking,
 //! 0 to 1, 0.5), `dryLevel` and `wetLevel` (dB, −90 to +20, 0; at −90 the side is off), `dryPosL` and `dryPosR` (0 to 1:
@@ -43,6 +50,7 @@
 //! Ported to Rust; distributed under the program's GPL-2.0-or-later.
 
 use lm_base::Result;
+use lm_dsp::small_effects::Ramp;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Value};
@@ -204,14 +212,13 @@ impl Wander {
         Wander { table: Ring::new(NOISE_LEN), stretch, n: stretch, value: 0.0, target: 0.0, slope: 0.0 }
     }
 
-    /// A new tracking value: the table is redrawn and the walk restarts from the value it was at
+    /// A new tracking value: the table is redrawn and the walk glides from the value it is at to the new table's first
+    /// point (the original snaps the value to its old target here, a step in the delay or the pitch; see the header)
     fn retarget(&mut self, h: f32, rng: &mut Rand) {
-        self.value = self.target;
-        let prev = self.target;
         fractal(&mut self.table.buf, h, rng);
         self.table.pos = 0;
         self.target = self.table.push(0.0);
-        self.slope = (self.target - prev) / self.stretch as f32;
+        self.slope = (self.target - self.value) / self.stretch as f32;
         self.n = 0;
     }
 
@@ -282,36 +289,47 @@ impl Sound {
     }
 }
 
-/// The settings of a run, as TAP takes them at the run's start
+/// The map of a knob's ramp (from the last piece's end to now) through a function of its value
+fn ramped(knobs: &Knobs<KNOBS>, index: usize, f: impl Fn(f32) -> f32) -> Ramp {
+    let r = knobs.ramp(index);
+    Ramp { from: f(r.from), to: f(r.to) }
+}
+
+/// The delay's depth in samples for a pitch knob value: a few samples, from 5 (at pitch 0) to 0.6 (at pitch 1), limited
+/// to half the ring
+fn depth_of(pitch: f32, rate: u32, ring_len: usize) -> f32 {
+    let depth_f = (rate as f32 * (1.0 / 6000.0)) * (2.0 - limit(pitch, 0.0, 1.0) * 1.75);
+    let half = (ring_len / 2) as f64;
+    (f64::from(depth_f) * std::f64::consts::FRAC_1_PI).clamp(0.0, half) as f32
+}
+
+/// The settings of a block: the tracking values the walks are set for (taken at the block's start), and the ramps of
+/// the rest over the block (each glides from where it was to where it is, so that no sample steps)
 struct Settings {
     pitch_h: f32,
     time_h: f32,
-    depth: f32,
-    dry: f32,
-    wet: f32,
-    dry_pos_l: f32,
-    dry_pos_r: f32,
-    wet_pos_l: f32,
-    wet_pos_r: f32,
+    depth: Ramp,
+    dry: Ramp,
+    wet: Ramp,
+    dry_pos_l: Ramp,
+    dry_pos_r: Ramp,
+    wet_pos_l: Ramp,
+    wet_pos_r: Ramp,
 }
 
 impl Settings {
     fn of(knobs: &Knobs<KNOBS>, rate: u32, ring_len: usize) -> Settings {
         let pitch_knob = limit(knobs.get(PITCH), 0.0, 1.0);
-        // depth: a few samples, from 5 (at pitch 0) to 0.6 (at pitch 1), limited to half the ring
-        let depth_f = (rate as f32 * (1.0 / 6000.0)) * (2.0 - pitch_knob * 1.75);
-        let half = (ring_len / 2) as f64;
-        let depth = (f64::from(depth_f) * std::f64::consts::FRAC_1_PI).clamp(0.0, half) as f32;
         Settings {
             pitch_h: pitch_knob + 0.75,
             time_h: limit(knobs.get(TIME), 0.0, 1.0) + 0.5,
-            depth,
-            dry: db2lin(limit(knobs.get(DRY_LEVEL), -90.0, 20.0)),
-            wet: db2lin(limit(knobs.get(WET_LEVEL), -90.0, 20.0)),
-            dry_pos_l: 1.0 - limit(knobs.get(DRY_POS_L), 0.0, 1.0),
-            dry_pos_r: limit(knobs.get(DRY_POS_R), 0.0, 1.0),
-            wet_pos_l: 1.0 - limit(knobs.get(WET_POS_L), 0.0, 1.0),
-            wet_pos_r: limit(knobs.get(WET_POS_R), 0.0, 1.0),
+            depth: ramped(knobs, PITCH, |p| depth_of(p, rate, ring_len)),
+            dry: ramped(knobs, DRY_LEVEL, |x| db2lin(limit(x, -90.0, 20.0))),
+            wet: ramped(knobs, WET_LEVEL, |x| db2lin(limit(x, -90.0, 20.0))),
+            dry_pos_l: ramped(knobs, DRY_POS_L, |x| 1.0 - limit(x, 0.0, 1.0)),
+            dry_pos_r: ramped(knobs, DRY_POS_R, |x| limit(x, 0.0, 1.0)),
+            wet_pos_l: ramped(knobs, WET_POS_L, |x| 1.0 - limit(x, 0.0, 1.0)),
+            wet_pos_r: ramped(knobs, WET_POS_R, |x| limit(x, 0.0, 1.0)),
         }
     }
 }
@@ -332,9 +350,10 @@ impl Doubler {
         let s = Settings::of(&self.knobs, self.rate, ring_len);
         let sr = self.rate as f32;
         let buflen = ring_len as f32;
+        let n = frames.len();
         let snd = &mut self.sound;
 
-        // the tracking values changed: the walks restart on new tables (TAP's run, at its start)
+        // the tracking values changed: the walks glide to the new tables (TAP's run, at its start)
         if snd.old_pitch != s.pitch_h {
             snd.pitch.retarget(s.pitch_h, &mut snd.rng);
             snd.old_pitch = s.pitch_h;
@@ -344,31 +363,34 @@ impl Doubler {
             snd.old_time = s.time_h;
         }
 
-        for frame in frames.iter_mut() {
+        for (f, frame) in frames.iter_mut().enumerate() {
             let (in_l, in_r) = (frame[0], frame[1]);
             snd.ring_l.push(in_l);
             snd.ring_r.push(in_r);
             snd.pitch.step(s.pitch_h, &mut snd.rng);
             snd.time.step(s.time_h, &mut snd.rng);
 
+            let depth = s.depth.at(f, n);
             let delay = 12.5_f32.mul_add(snd.time.value, 37.5);
-            let fpos = (snd.pitch.value - 1.0).mul_add(s.depth, (sr * NEG_MS).mul_add(delay, buflen - 1.0));
-            let n = fpos.floor();
-            let rem = fpos - n;
-            let k = if n > 0.0 { n as usize } else { 0 };
+            let fpos = (snd.pitch.value - 1.0).mul_add(depth, (sr * NEG_MS).mul_add(delay, buflen - 1.0));
+            let k_pos = fpos.floor();
+            let rem = fpos - k_pos;
+            let k = if k_pos > 0.0 { k_pos as usize } else { 0 };
 
             let (a_l, b_l) = (snd.ring_l.read(k), snd.ring_l.read(k + 1));
             let (a_r, b_r) = (snd.ring_r.read(k), snd.ring_r.read(k + 1));
 
-            let dry_l = s.dry * in_l;
-            let dry_r = s.dry * in_r;
-            let wet_l = s.wet * ((1.0 - rem) * a_l + rem * b_l);
-            let wet_r = s.wet * ((1.0 - rem) * a_r + rem * b_r);
+            let dry = s.dry.at(f, n);
+            let wet = s.wet.at(f, n);
+            let dry_l = dry * in_l;
+            let dry_r = dry * in_r;
+            let wet_l = wet * ((1.0 - rem) * a_l + rem * b_l);
+            let wet_r = wet * ((1.0 - rem) * a_r + rem * b_r);
 
-            let out_l =
-                s.dry_pos_l * dry_l + (1.0 - s.dry_pos_r) * dry_r + s.wet_pos_l * wet_l + (1.0 - s.wet_pos_r) * wet_r;
-            let out_r =
-                (1.0 - s.dry_pos_l) * dry_l + s.dry_pos_r * dry_r + (1.0 - s.wet_pos_l) * wet_l + s.wet_pos_r * wet_r;
+            let (dpl, dpr) = (s.dry_pos_l.at(f, n), s.dry_pos_r.at(f, n));
+            let (wpl, wpr) = (s.wet_pos_l.at(f, n), s.wet_pos_r.at(f, n));
+            let out_l = dpl * dry_l + (1.0 - dpr) * dry_r + wpl * wet_l + (1.0 - wpr) * wet_r;
+            let out_r = (1.0 - dpl) * dry_l + dpr * dry_r + (1.0 - wpl) * wet_l + wpr * wet_r;
             *frame = [out_l, out_r];
         }
     }
@@ -385,6 +407,7 @@ impl Effect for Doubler {
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         self.run(frames);
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -396,6 +419,7 @@ impl Effect for Doubler {
             return false;
         }
         std::mem::swap(&mut self.sound, &mut old.sound);
+        self.knobs.adopt(&old.knobs);
         true
     }
 }

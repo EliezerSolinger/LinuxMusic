@@ -25,6 +25,10 @@
 //! is a rebuild that adopts the sound of the old one (both modes share one DC blocker and one envelope per side, so a
 //! change of mode goes on from where the signal is). Neither original reports latency: this unit reports none.
 //!
+//! The controls glide: the curve and the distortion move toward their knobs with a one-pole of 2 ms, frame by frame,
+//! so a knob turned mid-tone steps nothing (the legacy plugins set them per block). A constant knob is exact from the
+//! first piece, so the A/B cases, which hold their controls, prove the same curves.
+//!
 //! A plain defect of `chebstortion`, fixed: its polynomial is a local of the run, uninitialised when a run starts
 //! between two of the fifth samples, so the first samples of such a run read whatever the stack holds. Here the
 //! curve is kept across the runs, as the C means it. The A/B references are rendered with runs of a multiple of five
@@ -253,19 +257,38 @@ pub struct HarmonicGen {
     knobs: Knobs<11>,
     mode: Mode,
     sides: [Side; 2],
+    /// the curve and the distortion as they are now, gliding toward the knobs (see `process`)
+    cur: [f32; HARMONICS],
+    cur_dist: f32,
+    /// whether `cur` has been set from the knobs (the first piece sets it, so a unit starts where its knobs are)
+    primed: bool,
+    /// the one-pole coefficient of the glide, per frame
+    alpha: f32,
 }
 
+/// The time constant of the glide of the curve and the distortion, seconds (a change is 95 % done after about 6 ms)
+const GLIDE_SECONDS: f32 = 0.002;
+
 impl HarmonicGen {
-    fn new(knobs: Knobs<11>, mode: Mode) -> HarmonicGen {
-        HarmonicGen { knobs, mode, sides: [Side::new(), Side::new()] }
+    fn new(knobs: Knobs<11>, mode: Mode, rate: f32) -> HarmonicGen {
+        HarmonicGen {
+            knobs,
+            mode,
+            sides: [Side::new(), Side::new()],
+            cur: [0.0; HARMONICS],
+            cur_dist: 0.0,
+            primed: false,
+            alpha: 1.0 - (-1.0 / (GLIDE_SECONDS * rate)).exp(),
+        }
     }
 
-    fn mags(&self) -> [f32; 10] {
+    /// The curve's coefficients for the knobs as they are
+    fn coefficients(&self) -> [f32; HARMONICS] {
         let mut mags = [0.0f32; 10];
         for (i, m) in mags.iter_mut().enumerate() {
             *m = limit(self.knobs.get(FUNDAMENTAL + i), -1.0, 1.0);
         }
-        mags
+        harmonic_coefficients(&mags)
     }
 }
 
@@ -275,9 +298,23 @@ impl Effect for HarmonicGen {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        let distortion = limit(self.knobs.get(DISTORTION), 0.0, 3.0);
-        let piece = Piece { mode: self.mode, coef: harmonic_coefficients(&self.mags()), distortion, lut: cd_lut() };
+        // The curve and the distortion glide toward the knobs, frame by frame, over about 10 ms (a one-pole of
+        // GLIDE_SECONDS): a knob turned mid-tone steps nothing. The first piece sets them where the knobs are, and
+        // a constant knob is therefore exact from the start (the A/B cases hold their controls)
+        let target = self.coefficients();
+        let target_dist = limit(self.knobs.get(DISTORTION), 0.0, 3.0);
+        if !self.primed {
+            self.cur = target;
+            self.cur_dist = target_dist;
+            self.primed = true;
+        }
+        let lut = cd_lut();
         for frame in frames.iter_mut() {
+            for (c, t) in self.cur.iter_mut().zip(&target) {
+                *c += (t - *c) * self.alpha;
+            }
+            self.cur_dist += (target_dist - self.cur_dist) * self.alpha;
+            let piece = Piece { mode: self.mode, coef: self.cur, distortion: self.cur_dist, lut };
             for (s, side) in self.sides.iter_mut().enumerate() {
                 frame[s] = piece.apply(side, frame[s]);
             }
@@ -286,10 +323,15 @@ impl Effect for HarmonicGen {
 
     fn reset(&mut self) {
         self.sides = [Side::new(), Side::new()];
+        self.primed = false;
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
         std::mem::swap(&mut self.sides, &mut old.sides);
+        // the curve goes on from where the old unit's glide is
+        self.cur = old.cur;
+        self.cur_dist = old.cur_dist;
+        self.primed = old.primed;
         true
     }
 }
@@ -297,5 +339,6 @@ impl Effect for HarmonicGen {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?;
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
-    EffectProcessor::build(cx, || Ok(HarmonicGen::new(knobs, mode)))
+    let rate = cx.spec.sample_rate as f32;
+    EffectProcessor::build(cx, || Ok(HarmonicGen::new(knobs, mode, rate)))
 }

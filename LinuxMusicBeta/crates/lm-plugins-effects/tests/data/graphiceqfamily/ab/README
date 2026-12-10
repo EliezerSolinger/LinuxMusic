@@ -1,0 +1,22 @@
+# References for tests/graphic_eq_family.rs
+
+Each .f32 file is the output of the original LADSPA plugin, rendered by tools/ladspa-ab/render (built to
+/private/tmp/claude-501/wt/ladspa-ab/render) from the compiled sets in /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa:
+caps.so (labels Eq for one channel, Eq2x2 for two) and mbeq_1197.so (label mbeq). The inputs are made by the test:
+`LM_GEQ_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test graphic_eq_family write_references_inputs` writes them,
+with commands.txt. Every port value is given explicitly on the render line (the unit's flat defaults are 0 dB).
+
+The render line of each case, with <lib> = the set's library (caps.so for Eq/Eq2x2, mbeq_1197.so for mbeq):
+
+```
+render <lib> Eq2x2 48000 caps_defaults.in.f32 caps_defaults.f32 "2=0" "3=0" "4=0" "5=0" "6=0" "7=0" "8=0" "9=0" "10=0" "11=0"
+render <lib> Eq2x2 48000 caps_hot_sweep.in.f32 caps_hot_sweep.f32 "4=0" "6=0" "8=0" "9=0" "11=0" "2=12" "3=-24" "5=24" "7=-48" "10=6"
+render <lib> Eq2x2 48000 caps_hot_noise.in.f32 caps_hot_noise.f32 "2=0" "3=0" "4=0" "5=0" "7=0" "9=0" "10=0" "11=24" "8=-12" "6=9"
+render <lib> Eq 48000 caps_mono_defaults.in.f32 caps_mono_defaults.f32 "1=0" "2=0" "3=0" "4=0" "5=0" "6=0" "7=0" "8=0" "9=0" "10=0"
+render <lib> mbeq 48000 mb_defaults.in.f32 mb_defaults.f32 "0=0" "1=0" "2=0" "3=0" "4=0" "5=0" "6=0" "7=0" "8=0" "9=0" "10=0" "11=0" "12=0" "13=0" "14=0"
+render <lib> mbeq 48000 mb_extremes.in.f32 mb_extremes.f32 "1=0" "2=0" "3=0" "4=0" "5=0" "6=0" "7=0" "9=0" "10=0" "12=0" "14=0" "0=-70" "8=30" "13=30" "11=-20"
+render <lib> mbeq 48000 mb_flat.in.f32 mb_flat.f32 "0=0" "1=0" "2=0" "3=0" "4=0" "5=0" "6=0" "7=0" "8=0" "9=0" "10=0" "11=0" "12=0" "13=0" "14=0"
+```
+
+mb_defaults' input is the test's faded multitone (no abrupt onset: an abrupt onset puts energy in the top bins,
+where the original reads an uninitialised coefficient; see the port's header).

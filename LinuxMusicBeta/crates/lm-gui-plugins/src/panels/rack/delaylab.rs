@@ -118,15 +118,19 @@ fn draw_lcd(c: &mut Canvas, cx: &SurfaceCx<'_>) {
                 kit::number((cx.param)("cutoff"), 0, 5)
             ),
         ),
-        "scape" => (
-            "SCAPE  TEMPO DELAY".to_string(),
-            format!(
-                "{} BPM  {}  FB {}",
-                kit::number((cx.param)("bpm"), 1, 5),
-                division,
-                kit::number((cx.param)("scapeFeedback"), 0, 3)
-            ),
-        ),
+        "scape" => {
+            // the host's tempo drives the delay when it is followed: the BPM knob is not what plays then
+            let host = (cx.field)("tempo").as_text() == Some("host");
+            let speed = if host {
+                "HOST TEMPO".to_string()
+            } else {
+                format!("{} BPM", kit::number((cx.param)("bpm"), 1, 5))
+            };
+            (
+                "SCAPE  TEMPO DELAY".to_string(),
+                format!("{speed}  {division}  FB {}", kit::number((cx.param)("scapeFeedback"), 0, 3)),
+            )
+        }
         _ => (
             "L/C/R  DELAY".to_string(),
             format!(
@@ -191,7 +195,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
             ],
             draw_lcd,
         ),
-        &["mode", "division"],
+        &["mode", "division", "tempo"],
     ));
     // the veils of the two sections not chosen (under the knobs: they dim the legends only)
     controls

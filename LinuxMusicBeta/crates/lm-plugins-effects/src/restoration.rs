@@ -15,7 +15,14 @@
 //!  - the DC pole is set by the rate, `p = 0.999^(48000 / rate)`, so the cutoff is the same in Hz at 44.1, 48 or 96 kHz
 //!    (the C's pole is per sample: its cutoff doubled at 96 kHz and fell at 44.1 kHz);
 //!  - the DC state is flushed to zero below 1e-30, so a long silence after a signal does not sit in the denormal range
-//!    (where a processor stalls); the flush is far under the residue the A/B measures.
+//!    (where a processor stalls); the flush is far under the residue the A/B measures;
+//!  - a non-finite input sample (NaN, an infinity) is taken as silence by the DC remover: the C would keep the NaN in
+//!    its memory and silence the side until the unit is reset. Finite input is unchanged, so the A/B does not reach it.
+//!    The declipper does the same with a non-finite sample (the C passes the NaN on, and it would reach the mixer).
+//!
+//! Defaults: the mode defaults to `declip`. A repair box that leaves clean audio alone is the right default, so
+//! "audible at defaults" does not apply to this unit by design: on material within ±0.8 the declipper is a pass-through,
+//! and it is heard on the hot peaks it repairs; the DC remover is heard on material with an offset.
 //!
 //! Neither mode has a parameter: the unit's only state is the choice `mode` (`declip`, `dc`; `declip`). The sides are
 //! processed as the C does, in single precision. No meters, no live frame. Latency 0 in both modes.
@@ -83,6 +90,8 @@ fn schemas() -> Vec<NodeSchema> {
 
 /// Declipper's curve (the C's `runDeclip`, in single precision)
 pub fn declip(x: f32) -> f32 {
+    // a NaN or an infinity comes out as silence (the C would pass the NaN on)
+    let x = if x.is_finite() { x } else { 0.0 };
     if x < CLIP && x > -CLIP {
         x
     } else if x > 0.0 {
@@ -101,6 +110,8 @@ struct Side {
 
 impl Side {
     fn step(&mut self, pole: f32, x: f32) -> f32 {
+        // a NaN or an infinity passes as silence: once in the memory it would stay there and silence the side for good
+        let x = if x.is_finite() { x } else { 0.0 };
         self.otm1 = pole * self.otm1 + x - self.itm1;
         self.itm1 = x;
         if self.otm1.abs() < FLUSH {

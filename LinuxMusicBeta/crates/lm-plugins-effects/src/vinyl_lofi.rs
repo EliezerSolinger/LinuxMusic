@@ -38,6 +38,15 @@
 //!  - the click table's entry 2048 is the peak (1.0), where the C reads an unset element (see `Vinyl::new`);
 //!  - the GSM error bits and the decimator's sync read their random and tempo values at the piece, not per block.
 //!
+//! Controls glide, where the C steps them per block: the levels and mixes (drywet, level, mix, smoothing) move per frame
+//! over the piece, the others per stretch of 16 frames (the knob's value at the stretch's middle). A knob that does not
+//! move is its value, so the A/B cases are unchanged. The audio thread allocates nothing: the pop list of the Lo Fi is
+//! reserved for its bound (`pop_capacity`), and the all-sound-off reset clears in place.
+//!
+//! Departure in reset: the C's `activate` keeps the Lo Fi's compressor gain, its pops and its bandwidth limiters' state.
+//! Here `reset` returns the Lo Fi to the state of `new` (compressor gain 0.5, no pops, slew memories at zero), so an
+//! all-sound-off starts it clean. The A/B cases are unaffected (they run from a fresh instance).
+//!
 //! The modes' memories are all kept, so a change of mode goes on from where the signal is (`adopt`). Reported latency:
 //! 160 samples at 8 kHz in `gsm` mode (960 at 48 kHz), none elsewhere.
 
@@ -125,6 +134,9 @@ impl Mode {
 const MODE_KEYS: [&str; 6] = ["vinyl", "lofi", "gsm", "alias", "decimator", "smoothDecimate"];
 /// The mode a new unit starts in
 const DEFAULT_MODE: Mode = Mode::Vinyl;
+
+/// The frames a stretch of the piece runs with one set of knob values (the controls glide in steps of this)
+const GLIDE: usize = 16;
 
 const SYNC_KEYS: [&str; 2] = ["free", "host"];
 const DIVISION_KEYS: [&str; 4] = ["quarter", "eighth", "sixteenth", "thirtysecond"];
@@ -653,6 +665,13 @@ struct LoFi {
     record: Record,
 }
 
+/// The most pops alive at once, so that the list never grows on the audio thread: a crackle lives at most `rate / 500`
+/// calls of `Record::process` (its step is at least `500 / rate`) and a loud pop at most `rate / 2500`, and each call
+/// starts at most one of each
+fn pop_capacity(rate2: i32) -> usize {
+    rate2 as usize / 250 + 16
+}
+
 impl LoFi {
     fn new(rate: u32) -> LoFi {
         let r2 = (rate * 2) as i32;
@@ -660,13 +679,18 @@ impl LoFi {
             rate: rate as i32,
             comp: Compressor::new(r2, 1.6),
             slew: [Slew { x: 0.0, dx: 8000.0 / rate as f32 }; 2],
-            record: Record { rate: r2, amount: 0, pops: Vec::with_capacity(16), rng: Rand::new() },
+            record: Record { rate: r2, amount: 0, pops: Vec::with_capacity(pop_capacity(r2)), rng: Rand::new() },
         }
     }
 
+    /// The state of `new`, in place: the audio thread's all-sound-off resets the unit, and it allocates nothing
     fn reset(&mut self) {
-        let fresh = LoFi::new(self.rate as u32);
-        *self = fresh;
+        let r2 = self.rate * 2;
+        self.comp = Compressor::new(r2, 1.6);
+        self.slew = [Slew { x: 0.0, dx: 8000.0 / self.rate as f32 }; 2];
+        self.record.amount = 0;
+        self.record.pops.clear();
+        self.record.rng = Rand::new();
     }
 
     fn process(&mut self, crackling: f32, overload: f32, bandwidth: f32, frames: &mut [[f32; 2]]) {
@@ -938,65 +962,21 @@ impl Effect for VinylLofi {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        let k = self.knobs;
-        let rate_f = self.rate as f32;
-        match self.mode {
-            Mode::Vinyl => {
-                let knobs = VinylKnobs {
-                    year: k.get(YEAR),
-                    rpm: k.get(RPM),
-                    warp: k.get(WARP),
-                    click: k.get(CRACKLE),
-                    wear: k.get(WEAR),
-                };
-                self.vinyl.process(knobs, frames);
+        // the controls glide across the piece: each stretch of `GLIDE` frames runs with the knobs' values at its
+        // middle (a knob that does not move is its value, so the A/B cases, with their knobs still, are unchanged)
+        let n = frames.len();
+        let mut at = 0;
+        while at < n {
+            let end = (at + GLIDE).min(n);
+            let middle = (at + end) / 2;
+            let mut now = [0.0f32; 17];
+            for (i, v) in now.iter_mut().enumerate() {
+                *v = self.knobs.ramp(i).at(middle, n);
             }
-            Mode::Lofi => self.lofi.process(k.get(CRACKLING), k.get(OVERLOAD), k.get(BANDWIDTH), frames),
-            Mode::Gsm => {
-                let p =
-                    GsmParams { drywet: k.get(DRYWET), passes: f_round(k.get(PASSES)), error: f_round(k.get(ERROR)) };
-                for frame in frames.iter_mut() {
-                    for s in 0..2 {
-                        frame[s] = self.gsm[s].step(frame[s], &p);
-                    }
-                }
-            }
-            Mode::Alias => {
-                let coef = 1.0f32 - 2.0 * k.get(LEVEL);
-                for frame in frames.iter_mut() {
-                    for s in 0..2 {
-                        frame[s] = alias(&mut self.mono[s], frame[s], coef);
-                    }
-                }
-            }
-            Mode::Decimator => {
-                let bits = k.get(BITS);
-                let (step, stepr) = if bits >= 31.0 || bits < 1.0 {
-                    (0.0f32, 1.0f32)
-                } else {
-                    let step = 0.5f64.powf(f64::from(bits - 0.999)) as f32;
-                    (step, 1.0 / step)
-                };
-                let fs = self.decimate_rate();
-                let ratio = if fs >= rate_f { 1.0 } else { fs / rate_f };
-                let p = DecParams { step, stepr, ratio, mix: k.get(MIX) };
-                for frame in frames.iter_mut() {
-                    for s in 0..2 {
-                        frame[s] = decimate(&mut self.mono[s], frame[s], &p);
-                    }
-                }
-            }
-            Mode::SmoothDecimate => {
-                let rate_hz = k.get(SMOOTH_RATE) * rate_f;
-                let inc = f_clamp(rate_hz / rate_f, 0.0, 1.0);
-                let smooth = k.get(SMOOTHING);
-                for frame in frames.iter_mut() {
-                    for s in 0..2 {
-                        frame[s] = smooth_decimate(&mut self.mono[s], frame[s], inc, smooth);
-                    }
-                }
-            }
+            self.process_stretch(Knobs::from_values(now), &mut frames[at..end], at, n);
+            at = end;
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -1014,11 +994,79 @@ impl Effect for VinylLofi {
         std::mem::swap(&mut self.gsm, &mut old.gsm);
         std::mem::swap(&mut self.mono, &mut old.mono);
         self.bpm = old.bpm;
+        self.knobs.adopt(&old.knobs);
         true
     }
 
     fn latency(&self) -> u32 {
         if self.mode == Mode::Gsm { self.gsm[0].latency() } else { 0 }
+    }
+}
+
+impl VinylLofi {
+    /// One stretch of the piece (its frames start at `at` of a piece of `n` frames), with the knobs of its middle; the
+    /// levels and mixes (drywet, level, mix, smoothing) glide per frame over the piece
+    fn process_stretch(&mut self, k: Knobs<17>, frames: &mut [[f32; 2]], at: usize, n: usize) {
+        let rate_f = self.rate as f32;
+        let (drywet, level, mix, smoothing) =
+            (self.knobs.ramp(DRYWET), self.knobs.ramp(LEVEL), self.knobs.ramp(MIX), self.knobs.ramp(SMOOTHING));
+        match self.mode {
+            Mode::Vinyl => {
+                let knobs = VinylKnobs {
+                    year: k.get(YEAR),
+                    rpm: k.get(RPM),
+                    warp: k.get(WARP),
+                    click: k.get(CRACKLE),
+                    wear: k.get(WEAR),
+                };
+                self.vinyl.process(knobs, frames);
+            }
+            Mode::Lofi => self.lofi.process(k.get(CRACKLING), k.get(OVERLOAD), k.get(BANDWIDTH), frames),
+            Mode::Gsm => {
+                let (passes, error) = (f_round(k.get(PASSES)), f_round(k.get(ERROR)));
+                for (j, frame) in frames.iter_mut().enumerate() {
+                    let p = GsmParams { drywet: drywet.at(at + j, n), passes, error };
+                    for s in 0..2 {
+                        frame[s] = self.gsm[s].step(frame[s], &p);
+                    }
+                }
+            }
+            Mode::Alias => {
+                for (j, frame) in frames.iter_mut().enumerate() {
+                    let coef = 1.0f32 - 2.0 * level.at(at + j, n);
+                    for s in 0..2 {
+                        frame[s] = alias(&mut self.mono[s], frame[s], coef);
+                    }
+                }
+            }
+            Mode::Decimator => {
+                let bits = k.get(BITS);
+                let (step, stepr) = if bits >= 31.0 || bits < 1.0 {
+                    (0.0f32, 1.0f32)
+                } else {
+                    let step = 0.5f64.powf(f64::from(bits - 0.999)) as f32;
+                    (step, 1.0 / step)
+                };
+                let fs = self.decimate_rate();
+                let ratio = if fs >= rate_f { 1.0 } else { fs / rate_f };
+                for (j, frame) in frames.iter_mut().enumerate() {
+                    let p = DecParams { step, stepr, ratio, mix: mix.at(at + j, n) };
+                    for s in 0..2 {
+                        frame[s] = decimate(&mut self.mono[s], frame[s], &p);
+                    }
+                }
+            }
+            Mode::SmoothDecimate => {
+                let rate_hz = k.get(SMOOTH_RATE) * rate_f;
+                let inc = f_clamp(rate_hz / rate_f, 0.0, 1.0);
+                for (j, frame) in frames.iter_mut().enumerate() {
+                    let smooth = smoothing.at(at + j, n);
+                    for s in 0..2 {
+                        frame[s] = smooth_decimate(&mut self.mono[s], frame[s], inc, smooth);
+                    }
+                }
+            }
+        }
     }
 }
 

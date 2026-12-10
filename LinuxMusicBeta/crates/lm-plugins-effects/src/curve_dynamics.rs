@@ -24,6 +24,9 @@
 //! `maximum`; `independent`). The window's live frame: the envelope volume of each side and the gain adjustment of
 //! each side (dB, after the stereo link), four little-endian `f32`, as the original's output ports.
 //!
+//! Departure: the four controls glide over each piece of the block (the coordinator's rule for every LADSPA port), where
+//! the original takes each control once per block; a control that does not move is the original's constant, to the bit.
+//!
 //! Fixed-point, as the original's default build: the sample squares are integers of 2^31 scale (the detector's
 //! windows are 64-bit integers that stay far from their limit below full scale), so the arithmetic (the truncations,
 //! the float-to-integer conversions) is kept as the original does it, to be A/B-able sample by sample.
@@ -263,18 +266,24 @@ impl Effect for CurveDynamics {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
+        let n = frames.len();
+        // the four controls glide over the piece (a frame takes the value the glide has there); a control that does
+        // not move is the original's constant, to the bit
         let k = &self.knobs;
-        let attack = k.get(0).clamp(4.0, 500.0);
-        let release = k.get(1).clamp(4.0, 1000.0);
-        let offset = k.get(2).clamp(-20.0, 20.0);
-        let mugain = db2lin(k.get(3).clamp(-20.0, 20.0));
-        let ga = self.steps[(attack * 0.001 * (TABSIZE - 1) as f32) as usize];
-        let gr = self.steps[(release * 0.001 * (TABSIZE - 1) as f32) as usize];
-        let ef_a = ga * 0.25;
-        let ef_ai = 1.0 - ef_a;
+        let (attack, release, offset, makeup) = (k.ramp(0), k.ramp(1), k.ramp(2), k.ramp(3));
+        let makeup_moves = makeup.from != makeup.to;
+        let mugain_fixed = db2lin(makeup.to.clamp(-20.0, 20.0));
         let f2s = F2S as f32;
+        let curve = self.curve;
+        let link = self.link;
 
-        for frame in frames.iter_mut() {
+        for (f, frame) in frames.iter_mut().enumerate() {
+            let attack = attack.at(f, n).clamp(4.0, 500.0);
+            let release = release.at(f, n).clamp(4.0, 1000.0);
+            let ga = self.steps[(attack * 0.001 * (TABSIZE - 1) as f32) as usize];
+            let gr = self.steps[(release * 0.001 * (TABSIZE - 1) as f32) as usize];
+            let ef_a = ga * 0.25;
+            let ef_ai = 1.0 - ef_a;
             let x = *frame;
             for (lane, &input) in self.lanes.iter_mut().zip(&x) {
                 let s = (input * f2s) as i64;
@@ -300,12 +309,13 @@ impl Effect for CurveDynamics {
                 for lane in &mut self.lanes {
                     lane.acc = 0;
                 }
+                let offset = offset.at(f, n).clamp(-20.0, 20.0);
                 let mut adjust = [0.0f32; 2];
                 for (ch, lane) in self.lanes.iter_mut().enumerate() {
                     lane.level = 20.0 * ((2.0 * f64::from(lane.env) / f64::from(F2S)) as f32).log10();
-                    adjust[ch] = table_gain(self.curve, lane.level + offset);
+                    adjust[ch] = table_gain(curve, lane.level + offset);
                 }
-                match self.link {
+                match link {
                     Link::Independent => {}
                     Link::Average => {
                         let a = (adjust[0] + adjust[1]) / 2.0;
@@ -322,11 +332,13 @@ impl Effect for CurveDynamics {
                 }
             }
 
+            let mugain = if makeup_moves { db2lin(makeup.at(f, n).clamp(-20.0, 20.0)) } else { mugain_fixed };
             for (ch, lane) in self.lanes.iter_mut().enumerate() {
                 lane.gain = lane.gain * ef_a + lane.gain_out * ef_ai;
                 frame[ch] = x[ch] * lane.gain * mugain;
             }
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {

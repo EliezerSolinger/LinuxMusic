@@ -8,11 +8,13 @@ lm_plugin::contract_tests!(lm_plugins_effects::echo_family::DESCRIPTOR, "echofam
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::echo_family::DESCRIPTOR;
 use lm_render::ProcessSpec;
 use lm_state::{PARAMS_KEY, Value};
+
+mod measure;
 
 const RATE: u32 = 48_000;
 
@@ -206,7 +208,8 @@ const CASES: &[Case] = &[
         name: "tape_defaults",
         mode: "tape",
         input: burst,
-        params: &[],
+        // (the LADSPA defaults, set explicitly: the port's own defaults are musical)
+        params: &[("head1Pos", 0.0)],
         ladspa: &[],
         frames: 7200,
         mono: true,
@@ -268,7 +271,8 @@ const CASES: &[Case] = &[
         name: "rev_defaults",
         mode: "reverse",
         input: burst,
-        params: &[],
+        // (the LADSPA default, set explicitly: the port's own default is musical)
+        params: &[("revTime", 0.0)],
         ladspa: &[],
         frames: 4800,
         mono: true,
@@ -357,6 +361,37 @@ fn run_with(
     tempo: f64,
     same_sides: bool,
 ) -> Vec<Vec<f32>> {
+    run_events(mode, sync, params, input, frames, tempo, same_sides, &[])
+}
+
+/// [`run_with`] with parameters changing while it plays (`events`, in the order of their frames)
+#[allow(clippy::too_many_arguments)]
+fn run_events(
+    mode: &str,
+    sync: &str,
+    params: &[(&str, f64)],
+    input: fn(u64, usize) -> f32,
+    frames: usize,
+    tempo: f64,
+    same_sides: bool,
+    events: &[Timed],
+) -> Vec<Vec<f32>> {
+    run_blocks(mode, sync, params, input, frames, tempo, same_sides, events, 256)
+}
+
+/// [`run_events`] at a block size of `block` frames
+#[allow(clippy::too_many_arguments)]
+fn run_blocks(
+    mode: &str,
+    sync: &str,
+    params: &[(&str, f64)],
+    input: fn(u64, usize) -> f32,
+    frames: usize,
+    tempo: f64,
+    same_sides: bool,
+    events: &[Timed],
+    block: usize,
+) -> Vec<Vec<f32>> {
     SAME_SIDES.with(|s| s.set(same_sides));
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
@@ -369,7 +404,38 @@ fn run_with(
     INPUT.with(|i| i.set(input));
     let mut bench = Bench::effect(processor, spec, 2, 0, current_input);
     bench.set_tempo(tempo);
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, block, events, false)
+}
+
+/// The port's output with the host's tempo changing from block to block: `tempo(k)` is set before the block k of 256
+/// frames (a synced delay follows it)
+fn run_tempo(
+    mode: &str,
+    sync: &str,
+    params: &[(&str, f64)],
+    input: fn(u64, usize) -> f32,
+    frames: usize,
+    tempo: impl Fn(usize) -> f64,
+) -> Vec<Vec<f32>> {
+    SAME_SIDES.with(|s| s.set(false));
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let state = state_of(mode, sync, params);
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    INPUT.with(|i| i.set(input));
+    let mut bench = Bench::effect(processor, spec, 2, 0, current_input);
+    let mut out = vec![Vec::with_capacity(frames), Vec::with_capacity(frames)];
+    for k in 0..frames / 256 {
+        bench.set_tempo(tempo(k));
+        for (o, side) in out.iter_mut().zip(bench.render(256, 256, &[], false)) {
+            o.extend(side);
+        }
+    }
+    out
 }
 
 /// The port's output of a case (both channels; a mono case gives the same input on both sides)
@@ -509,6 +575,109 @@ fn reverse_sync_sets_the_length_from_the_note() {
     let slow = run("reverse", "quarter", &[("syncLeft", 1.0)], burst, 60_000, 60.0);
     let free_slow = run("reverse", "free", &[("revTime", 1.0)], burst, 60_000, 60.0);
     assert_eq!(slow, free_slow);
+}
+
+fn rms(v: &[f32]) -> f32 {
+    (v.iter().map(|x| x * x).sum::<f32>() / v.len() as f32).sqrt()
+}
+
+/// Each mode is heard at its defaults: the burst comes back as an echo after it (the tape's head and the reverse's
+/// delay used to sit at 0, where the tape was silent and the reverse was a dry bypass)
+#[test]
+fn each_mode_is_audible_at_its_defaults() {
+    for mode in ["tape", "tap", "reverse"] {
+        let out = run(mode, "free", &[], burst, 24_000, 120.0);
+        let echo = out.iter().map(|side| rms(&side[2400..24_000])).fold(0.0f32, f32::max);
+        assert!(echo > 0.01, "{mode} at its defaults: the echo's rms is {echo}");
+    }
+}
+
+/// A non-finite input sample (a NaN from upstream) does not stay in the echo: the ducker's envelope and the feedback
+/// paths would keep it for good, and the echo would be NaN from then on
+#[test]
+fn a_non_finite_input_does_not_stay_in_the_echo() {
+    fn poisoned(frame: u64, ch: usize) -> f32 {
+        match frame {
+            0 => f32::NAN,
+            1..=2400 => 0.5 * noise(frame, ch),
+            _ => 0.0,
+        }
+    }
+    let cases: [(&str, &[(&str, f64)]); 3] = [
+        ("tap", &[("duck", 50.0), ("tapLeftFeedback", 40.0), ("tapRightFeedback", 40.0)]),
+        ("tape", &[("head1Pos", 0.25)]),
+        ("reverse", &[("revTime", 0.02), ("revFeedback", 0.6)]),
+    ];
+    for (mode, params) in cases {
+        let out = run(mode, "free", params, poisoned, 14_400, 120.0);
+        for side in &out {
+            assert!(side.iter().all(|x| x.is_finite()), "{mode}: a non-finite output sample");
+        }
+        let tail = out.iter().map(|side| rms(&side[4800..14_400])).fold(0.0f32, f32::max);
+        assert!(tail > 1e-4, "{mode}: the echo after the poisoned sample is {tail}");
+    }
+}
+
+/// A 1 kHz tone at half scale, both sides
+fn tone(frame: u64, _ch: usize) -> f32 {
+    0.5 * (std::f32::consts::TAU * 1000.0 * frame as f32 / RATE as f32).sin()
+}
+
+fn max_step(x: &[f32]) -> f32 {
+    x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+/// A control swept during a tone (over 32 blocks from frame 24 000) makes no sample step bigger than the same run's own
+/// steps: the port glides its controls, as the other units do
+#[test]
+fn a_swept_control_does_not_click() {
+    let cases: [(&str, &[(&str, f64)], &str, f32, f32); 5] = [
+        ("tap", &[("tapLeftTime", 100.0)], "tapLeftTime", 100.0, 130.0),
+        ("tap", &[], "tapLeftLevel", 0.0, -12.0),
+        ("tape", &[("head1Pos", 0.25)], "head1Pos", 0.25, 0.3),
+        ("tape", &[("head1Pos", 0.25)], "head1Level", 0.0, -12.0),
+        ("reverse", &[("revTime", 0.25)], "revWet", 0.0, -12.0),
+    ];
+    let mut failures = Vec::new();
+    for (mode, params, key, from, to) in cases {
+        let steady = run(mode, "free", params, tone, 48_000, 120.0);
+        let sweep: Vec<Timed> = (1..=32u64)
+            .map(|k| measure::change(&DESCRIPTOR, key, from + (to - from) * k as f32 / 32.0, 24_000 + k * 256))
+            .collect();
+        let swept = run_events(mode, "free", params, tone, 48_000, 120.0, false, &sweep);
+        let window = 23_000..40_000;
+        let (a, b) = (max_step(&steady[0][window.clone()]), max_step(&swept[0][window]));
+        if b > 1.5 * a + 1e-3 {
+            failures.push(format!("{mode} {key}: a step of {b} against the run's own {a}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The reverse's time sweep does not depend on the host's block size: the same sweep at blocks of 32 and of 100 frames
+/// (a block that ends mid-piece) gives the same output
+#[test]
+fn a_reverse_time_sweep_is_block_invariant() {
+    let sweep: Vec<Timed> = (1..=32u64)
+        .map(|k| measure::change(&DESCRIPTOR, "revTime", 0.25 + 0.25 * k as f32 / 32.0, 24_576 + k * 256))
+        .collect();
+    let small = run_blocks("reverse", "free", &[("revTime", 0.25)], tone, 40_960, 120.0, false, &sweep, 32);
+    let large = run_blocks("reverse", "free", &[("revTime", 0.25)], tone, 40_960, 120.0, false, &sweep, 100);
+    assert!(small == large, "the sweep differs between blocks of 32 and of 100 frames");
+}
+
+/// A synced delay glides when the host's tempo changes: a tempo sweep of 0.05 bpm a block (the echo moves about ten
+/// samples a block) makes no sample step bigger than the steady tempo's own
+#[test]
+fn a_synced_delay_glides_with_the_tempo() {
+    let params: &[(&str, f64)] = &[("tapDry", -70.0)];
+    // (an eighth at 120 bpm is 12 000 samples: the echo is in the window from there on)
+    let steady = run_tempo("tap", "eighth", params, tone, 24_576, |_| 120.0);
+    let swept = run_tempo("tap", "eighth", params, tone, 24_576, |k| 120.0 - 0.05 * k as f64);
+    let window = 14_000..24_000;
+    assert!(swept[0] != steady[0], "the tempo did not reach the delay");
+    let (a, b) = (max_step(&steady[0][window.clone()]), max_step(&swept[0][window]));
+    assert!(b <= 1.5 * a + 1e-3, "a step of {b} against the steady tempo's own {a}");
 }
 
 /// Writes the inputs and the renderer's command lines, for the references to be made again (behind an env var)

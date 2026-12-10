@@ -16,10 +16,10 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::curve_dynamics::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATE: u32 = 48_000;
@@ -240,6 +240,11 @@ fn port(case: &Case) -> Vec<Vec<f32>> {
 
 /// [`port`] over `frames` frames
 fn port_for(case: &Case, frames: usize) -> Vec<Vec<f32>> {
+    port_timed(case, frames, &[])
+}
+
+/// [`port_for`] with controls moved while it plays (the events, in the order of their frames)
+fn port_timed(case: &Case, frames: usize, events: &[Timed]) -> Vec<Vec<f32>> {
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
     let (params, fields) = settings(case);
@@ -259,7 +264,7 @@ fn port_for(case: &Case, frames: usize) -> Vec<Vec<f32>> {
     let processor = registry.build(d.id, &state, &cx).unwrap();
     INPUT.with(|i| i.set(case.input));
     let mut bench = Bench::effect(processor, spec, n, 0, case_input_of);
-    bench.render(frames, 256, &[], false)
+    bench.render(frames, 256, events, false)
 }
 
 /// A loud sine (half scale, -9 dB RMS) through the limiter at -12 dB: the detector's level is 20 log10(2 rms) = -3.0 dB,
@@ -340,4 +345,56 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// A control moved while a tone plays glides over its piece, as the other ports' do: a makeup change of 6 dB at 0.5 s
+/// would step the output by its whole size in one sample. The largest step around the change stays within the steps
+/// of the tone itself, before and after (the output's own: the gain changes its level), for each control that the
+/// port glides (the times, the offset, the makeup gain)
+#[test]
+fn a_moved_control_glides_without_a_step() {
+    let case = Case { name: "moved", original: Original::Stereo, input: sine, params: &[], fields: &[] };
+    let at = 24_000usize;
+    let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+    // (the parameter's index in the descriptor, its new value)
+    for (index, value) in [(3u32, 6.0f32), (2, 6.0), (0, 20.0), (1, 40.0)] {
+        let ev = [Timed::new(at as u64, EventKind::Param { index, value })];
+        let out = port_timed(&case, 36_000, &ev);
+        for (side, v) in out.iter().enumerate() {
+            let own = step(&v[at - 1200..at - 200]).max(step(&v[at + 1000..at + 2000]));
+            let jump = step(&v[at - 200..at + 1000]);
+            assert!(
+                jump < 1.2 * own,
+                "control {index} to {value}, side {side}: a step of {jump}, the tone's own is {own}"
+            );
+        }
+    }
+}
+
+/// A faint noise (about -46 dBFS RMS): under the hard gate's threshold, for the gates to act on
+fn faint(frame: u64, ch: usize) -> f32 {
+    0.004 * noise(frame, ch)
+}
+
+/// Every mode is heard at its defaults: on a loud tone, or on quiet or faint noise (the gates act under their
+/// thresholds, the limiters and compressors over theirs), its level moves by a decibel or more once it has settled
+#[test]
+fn every_mode_is_audible_at_its_defaults() {
+    let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let inputs: [fn(u64, usize) -> f32; 3] = [loud, quiet, faint];
+    for key in lm_plugins_effects::curve_dynamics::FUNCTION_KEYS {
+        let mut best = 0.0f32;
+        for input in inputs {
+            let fields: &'static [(&'static str, &'static str)] = Box::leak(Box::new([("function", key)]));
+            let case = Case { name: key, original: Original::Stereo, input, params: &[], fields };
+            let out = port_for(&case, 36_000);
+            for (ch, v) in out.iter().enumerate() {
+                let dry: Vec<f32> = (24_000..36_000u64).map(|f| input(f, ch)).collect();
+                let gain = 20.0 * (rms(&v[24_000..]) / rms(&dry)).log10();
+                best = best.max(gain.abs());
+            }
+        }
+        println!("{key}: largest level change at the defaults {best:.1} dB");
+        assert!(best >= 1.0, "{key}: the defaults change the level by {best} dB at most");
+    }
 }

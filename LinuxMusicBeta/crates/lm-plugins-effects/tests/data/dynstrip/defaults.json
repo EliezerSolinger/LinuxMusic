@@ -1,0 +1,23 @@
+{
+  "plugin:dynstrip": {
+    "defaults": {
+      "mode": "compress",
+      "params": {
+        "attack": 10.0,
+        "duck": 0.0,
+        "hfFc": 23520.0,
+        "hold": 100.0,
+        "keyListen": 0.0,
+        "knee": 3.25,
+        "lfFc": 33.6,
+        "makeup": 6.0,
+        "range": -90.0,
+        "ratio": 4.0,
+        "release": 100.0,
+        "threshold": -20.0
+      },
+      "tracking": "peak"
+    },
+    "version": 1
+  }
+}

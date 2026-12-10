@@ -20,6 +20,7 @@ pub mod analogwidgets;
 pub mod rackkit;
 pub mod rackkit_catalogue;
 pub mod rackkit_extra;
+pub mod rackkit_instruments;
 pub mod rackkit_pedal;
 pub mod assets;
 pub mod graphs;

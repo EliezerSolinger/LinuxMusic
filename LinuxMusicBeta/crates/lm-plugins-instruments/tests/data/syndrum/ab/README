@@ -1,0 +1,10 @@
+References: the compiled cmt.so (legado/plugins/LadspaEffect/cmt, built at build/plugins/ladspa/cmt.so) run by
+tools/ladspa-ab/render (cc -O2 -o render render.c). Each input is 24000 zero floats (0.5 s at 48 kHz, mono); the
+renderer takes its frame count from it. Every case has the trigger held at 1 from the start (one strike).
+
+  render cmt.so syndrum 48000 zero24k.f32 defaults.f32 "Trigger=1" "Velocity=1" "Frequency (Hz)=110" "Resonance=0.35" "Frequency Ratio=1"
+  render cmt.so syndrum 48000 zero24k.f32 hard.f32 "Trigger=1" "Velocity=0.5" "Frequency (Hz)=55" "Resonance=0.1" "Frequency Ratio=4"
+  render cmt.so syndrum 48000 zero24k.f32 high.f32 "Trigger=1" "Velocity=0.8" "Frequency (Hz)=330" "Resonance=0.6" "Frequency Ratio=0.3"
+
+The zero input: 24000 little-endian f32 zeros (python: array('f', [0.0]*24000).tobytes()). The "defaults" case uses the
+musical defaults of the instrument; the LADSPA defaults themselves (all zero) are silent.

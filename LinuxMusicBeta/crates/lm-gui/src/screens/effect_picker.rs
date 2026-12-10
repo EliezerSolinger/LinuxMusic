@@ -286,7 +286,7 @@ struct Item {
 }
 
 /// Plugins the explorers never list: test fixtures
-const HIDDEN: &[&str] = &["testsine"];
+const HIDDEN: &[&str] = &["testsine", "modeling-test"];
 
 /// The order of the categories of a core that does not give one (the fake port's): the known ones, then the rest
 fn fallback_order(key: &str) -> i64 {

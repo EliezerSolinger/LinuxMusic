@@ -1,0 +1,40 @@
+{
+  "plugin:gong": {
+    "defaults": {
+      "exciter": "input",
+      "params": {
+        "dampInner": 0.5,
+        "dampOuter": 0.5,
+        "impGain": -70.0,
+        "innerSize1": 0.5,
+        "innerSize2": 0.5,
+        "innerSize3": 0.5,
+        "innerSize4": 0.5,
+        "innerStiffMinus1": 0.5,
+        "innerStiffMinus2": 0.5,
+        "innerStiffMinus3": 0.5,
+        "innerStiffMinus4": 0.5,
+        "innerStiffPlus1": 0.5,
+        "innerStiffPlus2": 0.5,
+        "innerStiffPlus3": 0.5,
+        "innerStiffPlus4": 0.5,
+        "micPos": 0.25,
+        "outerSize1": 0.5,
+        "outerSize2": 0.5,
+        "outerSize3": 0.5,
+        "outerSize4": 0.5,
+        "outerStiffMinus1": 0.5,
+        "outerStiffMinus2": 0.5,
+        "outerStiffMinus3": 0.5,
+        "outerStiffMinus4": 0.5,
+        "outerStiffPlus1": 0.5,
+        "outerStiffPlus2": 0.5,
+        "outerStiffPlus3": 0.5,
+        "outerStiffPlus4": 0.5,
+        "strikeDuration": 0.1005,
+        "strikeGain": 0.0
+      }
+    },
+    "version": 1
+  }
+}

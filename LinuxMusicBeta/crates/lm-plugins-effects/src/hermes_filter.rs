@@ -22,6 +22,15 @@
 //! - LFO 2 NOISE: the original advances the second LFO's sample-and-hold phase with the first LFO's frequency; the unit
 //!   uses the second's.
 //! - The filters' LFO levels act on the LFOs; the LFOs are heard only through the filters' cutoffs (as in the original).
+//! - GLIDES (the coordinator's rule for the LADSPA ports): every continuous knob ramps over the piece in which it changed
+//!   (levels, gains, drives, depths, feedbacks, the delays' wet levels, the filters' resonance, Q and LFO levels). The
+//!   oscillators' and LFOs' frequencies, the crossover and the filters' cutoffs are set up every 16 samples from the
+//!   ramp at that sample. A delay that moves is read between two samples (at least one sample, at most its line: the
+//!   original reads a time under a sample as the whole line, two seconds, which a glide would jump to); a delay that
+//!   holds is read at whole samples, as the original does, which is what the A/B proves.
+//! - A non-finite input sample is taken as silence (left in, it would stay in the delay lines and the filters).
+//! - A delay's write is flushed to zero below the single-precision normal range, as the filters' memories are.
+//! - Adopting a processor of another sample rate is refused (the delay lines are the length of the rate).
 //!
 //! Defaults: the original's defaults are a distortion with no sound of its own (drives at 0, the crossover at 1.5 and
 //! 7.7 kHz, bands at 0 dB, the filters off), and its outputs at those defaults are near silence on a sine: the unit's
@@ -43,19 +52,15 @@
 //!
 //! The window has no live frame: the original publishes none.
 
-use std::sync::Arc;
-
 use lm_base::Result;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, Velocity};
+use lm_dsp::small_effects::Ramp;
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
 
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
 
 pub const ID: &str = "hermesfilter";
-
-/// The block of the unit's set-up (the original's per-call set-up, at the grid's pieces of 32 samples)
-const BLOCK: u64 = 32;
 
 // The parameters, in the schema's order
 const LFO_FREQ: [usize; 2] = [0, 1];
@@ -140,12 +145,6 @@ pub struct Fields {
     lfo_wave: [u8; 2],
     osc_wave: [u8; 2],
     filt_type: [u8; 3],
-}
-
-/// What a block reads: the knobs, the fields, the rate
-struct Ctx<'a> {
-    knobs: &'a Knobs<45>,
-    fields: &'a Fields,
 }
 
 /// The Park-Miller generator (seed 1): the reference platform's `rand()`
@@ -469,11 +468,126 @@ impl Svh {
 
 const DELAYS: usize = 3;
 
-/// The Hermes Filter: the modular path of the original, per sample
+/// The values of one frame: each knob at it (a knob that holds is its value at every frame)
+#[derive(Clone, Copy, Debug)]
+struct Live {
+    osc_gain: [f32; 2],
+    in_gain: f32,
+    rm_gain: [f32; 3],
+    rm_depth: [f32; 3],
+    band: [f32; 3],
+    drive: [f32; 3],
+    wet: [f32; 3],
+    fb: [f32; 3],
+    /// each delay's length in samples
+    delay: [f32; 3],
+    res: [f32; 3],
+    filt_lfo: [[f32; 2]; 3],
+    filt_freq: [f32; 3],
+    filt_q: [f32; 3],
+    /// the crossover's upper and lower frequencies
+    xover: [f32; 2],
+    osc_freq: [f32; 2],
+    lfo_freq: [f32; 2],
+}
+
+/// The knobs of a piece as ramps, each endpoint mapped to the value the path reads (the gains to linear)
+#[derive(Clone, Copy, Debug)]
+struct Ramps {
+    osc_gain: [Ramp; 2],
+    in_gain: Ramp,
+    rm_gain: [Ramp; 3],
+    rm_depth: [Ramp; 3],
+    band: [Ramp; 3],
+    drive: [Ramp; 3],
+    wet: [Ramp; 3],
+    fb: [Ramp; 3],
+    /// the delays in samples (see `Ramps::at`)
+    delay: [Ramp; 3],
+    res: [Ramp; 3],
+    filt_lfo: [[Ramp; 2]; 3],
+    filt_freq: [Ramp; 3],
+    filt_q: [Ramp; 3],
+    xover: [Ramp; 2],
+    osc_freq: [Ramp; 2],
+    lfo_freq: [Ramp; 2],
+    /// the length of a delay line
+    len: usize,
+}
+
+/// A knob's ramp with each endpoint mapped through `f`
+fn mapped(r: Ramp, f: impl Fn(f32) -> f32) -> Ramp {
+    Ramp { from: f(r.from), to: f(r.to) }
+}
+
+/// A delay's length in samples when it holds: the whole samples of its time, as the original reads them. A time under a
+/// sample, or a negative one, is zero, which the original reads as the whole line (two seconds)
+fn held_delay(samples: f32, len: usize) -> f32 {
+    let off = samples as i64;
+    let off = if off > len as i64 || off < 0 { 0 } else { off };
+    if off == 0 { len as f32 } else { off as f32 }
+}
+
+impl Ramps {
+    fn of(k: &Knobs<45>, rate: u32) -> Self {
+        let sr = rate as f32;
+        let lin = |i: usize| mapped(k.ramp(i), db_co);
+        let raw = |i: usize| k.ramp(i);
+        Self {
+            osc_gain: OSC_GAIN.map(lin),
+            in_gain: lin(IN_GAIN),
+            rm_gain: RM_GAIN.map(lin),
+            rm_depth: RM_DEPTH.map(raw),
+            band: BAND_GAIN.map(lin),
+            drive: DRIVE.map(raw),
+            wet: DELAY_WET.map(raw),
+            fb: DELAY_FB.map(raw),
+            delay: DELAY_LEN.map(|i| mapped(k.ramp(i), |s| s * sr)),
+            res: FILT_RES.map(raw),
+            filt_lfo: FILT_LFO.map(|p| p.map(raw)),
+            filt_freq: FILT_FREQ.map(raw),
+            filt_q: FILT_Q.map(raw),
+            xover: [XOVER_HIGH, XOVER_LOW].map(raw),
+            osc_freq: OSC_FREQ.map(raw),
+            lfo_freq: LFO_FREQ.map(raw),
+            len: 2 * rate as usize,
+        }
+    }
+
+    /// The values at frame `f` of a piece of `n` frames. A moving delay glides between samples (at least one, at most
+    /// the line); a held one is the original's whole-sample reading
+    fn at(&self, f: usize, n: usize) -> Live {
+        let at = |r: &Ramp| r.at(f, n);
+        let len = self.len as f32;
+        Live {
+            osc_gain: self.osc_gain.map(|r| at(&r)),
+            in_gain: at(&self.in_gain),
+            rm_gain: self.rm_gain.map(|r| at(&r)),
+            rm_depth: self.rm_depth.map(|r| at(&r)),
+            band: self.band.map(|r| at(&r)),
+            drive: self.drive.map(|r| at(&r)),
+            wet: self.wet.map(|r| at(&r)),
+            fb: self.fb.map(|r| at(&r)),
+            delay: self.delay.map(|r| if r.from == r.to { held_delay(r.to, self.len) } else { at(&r).clamp(1.0, len) }),
+            res: self.res.map(|r| at(&r)),
+            filt_lfo: self.filt_lfo.map(|p| p.map(|r| at(&r))),
+            filt_freq: self.filt_freq.map(|r| at(&r)),
+            filt_q: self.filt_q.map(|r| at(&r)),
+            xover: self.xover.map(|r| at(&r)),
+            osc_freq: self.osc_freq.map(|r| at(&r)),
+            lfo_freq: self.lfo_freq.map(|r| at(&r)),
+        }
+    }
+}
+
+/// The Hermes Filter's path of one side: the modular path of the original, per sample. Its delay lines hold the value
+/// written at each sample; a delay of `d` samples reads the value written `d` samples ago (the original's read-then-write
+/// at a line of its length, for a time of zero)
 struct Hermes {
-    tables: Arc<BloTables>,
     rate: f32,
     rate_i: i64,
+    /// the length of a delay line
+    len: usize,
     count: i64,
     lfo: [f32; 2],
     lfo_phase: [f32; 2],
@@ -483,22 +597,11 @@ struct Hermes {
     rng: Park,
     delay: [Vec<f32>; DELAYS],
     pos: [usize; DELAYS],
-    dela_off: [usize; DELAYS],
-    dela_wet: [f32; DELAYS],
-    dela_fb: [f32; DELAYS],
     filt: [Svh; DELAYS],
-    filt_type: [u8; DELAYS],
-    filt_freq: [f32; DELAYS],
-    filt_res: [f32; DELAYS],
-    filt_lfo: [[f32; 2]; DELAYS],
-    drive: [f32; DELAYS],
-    band: [f32; DELAYS],
-    /// The crossover: `[0]` the high-pass above the upper frequency, `[1]` the low-pass below the lower one
+    /// each filter's type as the field gives it (0 is none)
+    filt_kind: [u8; DELAYS],
+    /// the crossover: `[0]` the high-pass above the upper frequency, `[1]` the low-pass below the lower one
     xover: [Svh; 2],
-    osc_gain: [f32; 2],
-    in_gain: f32,
-    rm_gain: [f32; 3],
-    rm_depth: [f32; 3],
 }
 
 /// The original's wave number of a field: the index in the field's keys to the table's wave (saw and square swap)
@@ -513,90 +616,62 @@ fn blo_wave(index: u8) -> usize {
 }
 
 impl Hermes {
-    fn new(tables: Arc<BloTables>, rate: u32) -> Self {
+    fn new(rate: u32, fields: &Fields) -> Self {
         let rate_f = rate as f32;
         let len = 2 * rate as usize;
         // the crossover as the original's activate sets it: a high-pass at 1 kHz, a low-pass at 100 Hz (Q 0)
         let mut xover = [Svh::default(); 2];
         xover[0].setup(rate_f, 1000.0, 0.0, 2);
         xover[1].setup(rate_f, 100.0, 0.0, 1);
+        let mut osc = [Blo::new(rate_f); 2];
+        let mut lfo_osc = [Blo::new(rate_f); 2];
+        for n in 0..2 {
+            osc[n].wave = blo_wave(fields.osc_wave[n]);
+            lfo_osc[n].wave = blo_wave(fields.lfo_wave[n]);
+        }
         Self {
-            tables,
             rate: rate_f,
             rate_i: i64::from(rate),
+            len,
             count: 0,
             lfo: [0.0; 2],
             lfo_phase: [0.0; 2],
             lfo_freq: [0.0; 2],
-            osc: [Blo::new(rate_f); 2],
-            lfo_osc: [Blo::new(rate_f); 2],
+            osc,
+            lfo_osc,
             rng: Park::new(),
             delay: [vec![0.0; len], vec![0.0; len], vec![0.0; len]],
             pos: [0; DELAYS],
-            dela_off: [0; DELAYS],
-            dela_wet: [0.0; DELAYS],
-            dela_fb: [0.0; DELAYS],
             filt: [Svh::default(); DELAYS],
-            filt_type: [0; DELAYS],
-            filt_freq: [0.0; DELAYS],
-            filt_res: [0.0; DELAYS],
-            filt_lfo: [[0.0; 2]; DELAYS],
-            drive: [0.0; DELAYS],
-            band: [1.0; DELAYS],
+            filt_kind: fields.filt_type,
             xover,
-            osc_gain: [0.0; 2],
-            in_gain: 1.0,
-            rm_gain: [0.0; 3],
-            rm_depth: [0.0; 3],
         }
     }
 
-    fn block(&mut self, cx: &Ctx<'_>) {
-        let k = cx.knobs;
-        let f = cx.fields;
-        let sr = self.rate;
-        let sri = self.rate_i;
-        // the crossover
-        let ufreq = f_clamp(k.get(XOVER_HIGH), 200.0, (sri / 6) as f32);
-        let lfreq = f_clamp(k.get(XOVER_LOW), 0.0, ufreq);
-        self.xover[0].setup_f(sr, ufreq);
-        self.xover[1].setup_f(sr, lfreq);
-        for n in 0..DELAYS {
-            let mut off = (k.get(DELAY_LEN[n]) * sr) as i64;
-            if off > sri * 2 || off < 0 {
-                off = 0;
-            }
-            self.dela_off[n] = off as usize;
-            self.dela_wet[n] = k.get(DELAY_WET[n]);
-            self.dela_fb[n] = k.get(DELAY_FB[n]);
-            self.band[n] = db_co(k.get(BAND_GAIN[n]));
-            self.drive[n] = k.get(DRIVE[n]);
-            self.filt_type[n] = f.filt_type[n];
-            self.filt_freq[n] = k.get(FILT_FREQ[n]);
-            self.filt_res[n] = k.get(FILT_RES[n]);
-            self.filt_lfo[n] = [k.get(FILT_LFO[n][0]), k.get(FILT_LFO[n][1])];
-            self.filt[n].setup(sr, k.get(FILT_FREQ[n]), k.get(FILT_Q[n]), f.filt_type[n]);
-        }
-        self.osc_gain = [db_co(k.get(OSC_GAIN[0])), db_co(k.get(OSC_GAIN[1]))];
-        self.in_gain = db_co(k.get(IN_GAIN));
-        self.rm_gain = [db_co(k.get(RM_GAIN[0])), db_co(k.get(RM_GAIN[1])), db_co(k.get(RM_GAIN[2]))];
-        self.rm_depth = [k.get(RM_DEPTH[0]), k.get(RM_DEPTH[1]), k.get(RM_DEPTH[2])];
-        let t = Arc::clone(&self.tables);
+    /// The set-up that follows the knobs, every 16 samples (the original's set-up per call, and its filter cutoffs
+    /// per 16 samples): the oscillators and LFOs' frequencies and the crossover's cutoffs
+    fn retune(&mut self, v: &Live, t: &BloTables) {
+        let ufreq = f_clamp(v.xover[0], 200.0, (self.rate_i / 6) as f32);
+        let lfreq = f_clamp(v.xover[1], 0.0, ufreq);
+        self.xover[0].setup_f(self.rate, ufreq);
+        self.xover[1].setup_f(self.rate, lfreq);
         for n in 0..2 {
-            self.osc[n].wave = blo_wave(f.osc_wave[n]);
-            self.osc[n].set_freq(&t, k.get(OSC_FREQ[n]));
-            self.lfo_osc[n].wave = blo_wave(f.lfo_wave[n]);
-            self.lfo_freq[n] = k.get(LFO_FREQ[n]);
-            self.lfo_osc[n].set_freq(&t, self.lfo_freq[n] * 16.0);
+            self.osc[n].set_freq(t, v.osc_freq[n]);
+            self.lfo_freq[n] = v.lfo_freq[n];
+            self.lfo_osc[n].set_freq(t, self.lfo_freq[n] * 16.0);
         }
     }
 
-    fn sample(&mut self, input: f32) -> f32 {
+    fn sample(&mut self, input: f32, v: &Live, t: &BloTables) -> f32 {
         self.count += 1;
-        let data = &self.tables.data;
+        let tick = (self.count & 15) == 1;
+        if tick {
+            self.retune(v, t);
+        }
+        let data = &t.data;
         let osc1 = if self.osc[0].wave == BLO_NOISE { self.rng.noise() } else { self.osc[0].run_lin(data) };
         let osc2 = if self.osc[1].wave == BLO_NOISE { self.rng.noise() } else { self.osc[1].run_lin(data) };
-        if (self.count & 15) == 1 {
+        if tick {
             let sr_f = self.rate;
             if self.lfo_osc[0].wave == BLO_NOISE {
                 self.lfo_phase[0] += self.lfo_freq[0];
@@ -618,44 +693,51 @@ impl Hermes {
             }
         }
         let inp = input;
-        let rm1 = ringmod(osc2, osc1, self.rm_depth[0]);
-        let rm2 = ringmod(inp, osc2, self.rm_depth[1]);
-        let rm3 = ringmod(osc1, inp, self.rm_depth[2]);
-        let mixer1 = osc1 * self.osc_gain[0]
-            + osc2 * self.osc_gain[1]
-            + inp * self.in_gain
-            + rm1 * self.rm_gain[0]
-            + rm2 * self.rm_gain[1]
-            + rm3 * self.rm_gain[2];
+        let rm1 = ringmod(osc2, osc1, v.rm_depth[0]);
+        let rm2 = ringmod(inp, osc2, v.rm_depth[1]);
+        let rm3 = ringmod(osc1, inp, v.rm_depth[2]);
+        let mixer1 = osc1 * v.osc_gain[0]
+            + osc2 * v.osc_gain[1]
+            + inp * v.in_gain
+            + rm1 * v.rm_gain[0]
+            + rm2 * v.rm_gain[1]
+            + rm3 * v.rm_gain[2];
         let mixer1 = soft_clip(mixer1);
         let mut xo = [0.0f32; 3];
         xo[0] = self.xover[0].run(mixer1);
         xo[2] = self.xover[1].run(mixer1);
+        // The middle band is what is left
         xo[1] = mixer1 - xo[0] - xo[2];
 
-        let len = 2 * self.rate_i as usize;
+        let len = self.len;
         let mut mixer2 = 0.0f32;
         for i in 0..DELAYS {
             let x = xo[i];
             let ax = x.abs();
-            let d = self.drive[i];
+            let d = v.drive[i];
             let dist = x * (ax + d) / (x * x + (d - 1.0) * ax + 1.0);
-            let filt = if self.filt_type[i] == 0 {
+            let filt = if self.filt_kind[i] == 0 {
                 dist
             } else {
-                if self.count % 16 == 1 {
-                    let lfo_level = self.filt_lfo[i][0] * self.lfo[0] + self.filt_lfo[i][1] * self.lfo[1];
-                    self.filt[i].setup_f(self.rate, self.filt_freq[i] + lfo_level);
+                if tick {
+                    let lfo_level = v.filt_lfo[i][0] * self.lfo[0] + v.filt_lfo[i][1] * self.lfo[1];
+                    self.filt[i].setup(self.rate, v.filt_freq[i], v.filt_q[i], self.filt_kind[i]);
+                    self.filt[i].setup_f(self.rate, v.filt_freq[i] + lfo_level);
                 }
-                let fb = self.filt_res[i] * self.filt[i].b;
+                let fb = v.res[i] * self.filt[i].b;
                 self.filt[i].run(dist + fb)
             };
+            // the delay: the value written `d` samples ago, between two samples when the length moves (`frac`)
             let p = self.pos[i];
-            let dela = self.delay[i][p] * self.dela_wet[i] + filt;
-            let w = (p + self.dela_off[i]) % len;
-            self.delay[i][w] = filt + dela * self.dela_fb[i];
+            let whole = v.delay[i] as usize;
+            let frac = v.delay[i] - whole as f32;
+            let a = self.delay[i][(p + 2 * len - whole) % len];
+            let b = self.delay[i][(p + 2 * len - whole - 1) % len];
+            let read = a + frac * (b - a);
+            let dela = read * v.wet[i] + filt;
+            self.delay[i][p] = flush(filt + dela * v.fb[i]);
             self.pos[i] = (p + 1) % len;
-            mixer2 += self.band[i] * dela;
+            mixer2 += v.band[i] * dela;
         }
         soft_clip(mixer2)
     }
@@ -680,17 +762,15 @@ impl Hermes {
 /// The unit's processor: one copy of the path per side
 struct HermesFilter {
     knobs: Knobs<45>,
-    fields: Fields,
-    /// Samples into the current block
-    phase: u64,
+    rate: u32,
+    tables: BloTables,
     sides: [Hermes; 2],
 }
 
 impl HermesFilter {
     fn new(knobs: Knobs<45>, fields: Fields, rate: u32) -> Self {
-        let tables = Arc::new(BloTables::new());
-        let sides = [Hermes::new(Arc::clone(&tables), rate), Hermes::new(tables, rate)];
-        Self { knobs, fields, phase: 0, sides }
+        let sides = [Hermes::new(rate, &fields), Hermes::new(rate, &fields)];
+        Self { knobs, rate, tables: BloTables::new(), sides }
     }
 }
 
@@ -700,18 +780,17 @@ impl Effect for HermesFilter {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        let HermesFilter { knobs, fields, phase, sides, .. } = self;
-        for frame in frames.iter_mut() {
-            if *phase == 0 {
-                let cx = Ctx { knobs, fields };
-                for side in sides.iter_mut() {
-                    side.block(&cx);
-                }
-            }
-            frame[0] = sides[0].sample(frame[0]);
-            frame[1] = sides[1].sample(frame[1]);
-            *phase = (*phase + 1) % BLOCK;
+        let n = frames.len();
+        let ramps = Ramps::of(&self.knobs, self.rate);
+        let HermesFilter { tables, sides, .. } = self;
+        for (f, frame) in frames.iter_mut().enumerate() {
+            let v = ramps.at(f, n);
+            // A non-finite input is taken as silence: left in, it would stay in the delay lines and the filters
+            let [l, r] = frame.map(|x| if x.is_finite() { x } else { 0.0 });
+            frame[0] = sides[0].sample(l, &v, tables);
+            frame[1] = sides[1].sample(r, &v, tables);
         }
+        self.knobs.settle();
     }
 
     fn reset(&mut self) {
@@ -721,9 +800,13 @@ impl Effect for HermesFilter {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        // the paths' memories go on where they were; the fields and knobs are the new ones
+        // the paths' memories go on where they were (their lines are the length of their rate); the knobs' ramps start
+        // where the old one's ended
+        if old.rate != self.rate {
+            return false;
+        }
         std::mem::swap(&mut self.sides, &mut old.sides);
-        self.phase = old.phase;
+        self.knobs.adopt(&old.knobs);
         true
     }
 }

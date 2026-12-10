@@ -1,0 +1,24 @@
+Reference renders of the originals of Modulator Family, for tests/modulator_family.rs (it_matches_the_originals_on_every_case).
+
+Originals: legado/plugins/LadspaEffect/swh/ladspa/ringmod_1188.xml (Steve Harris), compiled as
+/Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/ringmod_1188.so, and cmt's am.cpp (Richard W.E. Furse) as
+/Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so. The originals are mono: one renderer run per side.
+
+Inputs: made by the test itself (tests/modulator_family.rs: burst_and_sine, sweep, sine_pair, hot_noise, key_sines,
+key_over_full). `LM_MOD_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test modulator_family write_references_inputs`
+writes <case>-<l|r>.in.f32 (4000 frames: the signal, then the key for the two keyed modes) and commands.txt.
+
+Renderer: tools/ladspa-ab/render.c, built as: cc -O2 -o render render.c. Ports by index, each given explicitly.
+
+Files: <case>-l.f32 and <case>-r.f32, mono f32, 4000 frames each (48000 Hz, 83 ms).
+
+Commands (<in> is <case>-<side>.in.f32, <out> is <case>-<side>.f32):
+render <ladspa>/ringmod_1188.so ringmod_1i1o1l 48000 <in> <out> 0=2 1=440 2=1 3=0 4=0 5=0     (lfo_defaults)
+render <ladspa>/ringmod_1188.so ringmod_1i1o1l 48000 <in> <out> 0=1 1=37 2=0.5 3=0.7 4=0.3 5=-0.4   (lfo_am_waves)
+render <ladspa>/ringmod_1188.so ringmod_2i1o 48000 <in> <out> 0=2                                 (external_rm)
+render <ladspa>/ringmod_1188.so ringmod_2i1o 48000 <in> <out> 0=1                                 (external_am)
+render <ladspa>/cmt.so am 48000 <in> <out>                                                        (am_product)
+
+The port's settings of each case are in CASES (tests/modulator_family.rs); the originals' ports are set to the same.
+Residues (A/B, dB under the peak): lfo_defaults -240 (bit-exact), lfo_am_waves -140 (float rounding), external_rm,
+external_am and am_product -240 (bit-exact).

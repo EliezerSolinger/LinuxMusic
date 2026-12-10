@@ -1,0 +1,23 @@
+CAPS loudspeaker cabinets: the references, rendered by the reference renderer (tools/ladspa-ab/render, built from
+tools/ladspa-ab/render.c) from the compiled CAPS library (build/plugins/ladspa/caps.so), mono, 4800 frames, at the rate
+on each line (CabinetII's table follows the rate). Each line is one case: its input file (written by tests/caps_cab.rs,
+write_references_inputs) and its two ports. Run from a folder with the inputs:
+
+render caps.so CabinetI 44100 cab1_none.in.f32 cab1_none.f32 "model=0" "gain (dB)=0"
+render caps.so CabinetI 44100 cab1_off_axis.in.f32 cab1_off_axis.f32 "model=1" "gain (dB)=0"
+render caps.so CabinetI 44100 cab1_on_axis.in.f32 cab1_on_axis.f32 "model=2" "gain (dB)=0"
+render caps.so CabinetI 44100 cab1_supertramp.in.f32 cab1_supertramp.f32 "model=3" "gain (dB)=0"
+render caps.so CabinetI 44100 cab1_little_wing.in.f32 cab1_little_wing.f32 "model=4" "gain (dB)=6"
+render caps.so CabinetI 44100 cab1_martial.in.f32 cab1_martial.f32 "model=5" "gain (dB)=-6"
+render caps.so CabinetI 44100 cab1_clamped.in.f32 cab1_clamped.f32 "model=7" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_none.in.f32 cab2_none.f32 "model=0" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_off_axis.in.f32 cab2_off_axis.f32 "model=1" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_on_axis.in.f32 cab2_on_axis.f32 "model=2" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_supertramp.in.f32 cab2_supertramp.f32 "model=3" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_little_wing.in.f32 cab2_little_wing.f32 "model=4" "gain (dB)=12"
+render caps.so CabinetII 48000 cab2_martial.in.f32 cab2_martial.f32 "model=5" "gain (dB)=0"
+render caps.so CabinetII 48000 cab2_mesa.in.f32 cab2_mesa.f32 "model=6" "gain (dB)=-12"
+render caps.so CabinetII 48000 cab2_pro_jr.in.f32 cab2_pro_jr.f32 "model=7" "gain (dB)=0"
+render caps.so CabinetII 44100 cab2_44100.in.f32 cab2_44100.f32 "model=3" "gain (dB)=0"
+render caps.so CabinetII 88200 cab2_88200.in.f32 cab2_88200.f32 "model=5" "gain (dB)=3"
+render caps.so CabinetII 96000 cab2_96000.in.f32 cab2_96000.f32 "model=6" "gain (dB)=0"

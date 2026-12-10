@@ -1,0 +1,16 @@
+{
+  "plugin:bodeshifter": {
+    "defaults": {
+      "mode": "shifter",
+      "params": {
+        "cvAtten": 1.0,
+        "feedback": 0.0,
+        "lfoAmount": 0.0,
+        "lfoRate": 0.5,
+        "mix": -1.0,
+        "shift": 100.0
+      }
+    },
+    "version": 1
+  }
+}

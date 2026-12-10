@@ -303,3 +303,35 @@ fn write_references_inputs() {
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
 }
+
+/// A pan swept across its whole range, one step every `every` frames (each step's crossfade ends before the next), with
+/// the tone playing: the largest sample step of the sweep, and the tone's own steady step at the start
+fn sweep_steps(rate: u32, every: u64) -> (f32, f32) {
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let state = Value::empty_object().with(PARAMS_KEY, Value::empty_object().with("pan", Value::real(-36.0).unwrap()));
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
+    let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
+    let cx = lm_plugin::BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    let frames = 72 * every as usize + 2000;
+    let events: Vec<_> = (1..=72u64).map(|k| measure::change(d, "pan", -36.0 + k as f32, k * every)).collect();
+    let mut bench = Bench::effect(processor, spec, 2, 0, tone);
+    let out = bench.render(frames, 256, &events, false);
+    let step = |n: usize| (out[0][n + 1] - out[0][n]).abs().max((out[1][n + 1] - out[1][n]).abs());
+    let steady = (1000..1900).map(step).fold(0.0f32, f32::max);
+    let worst = (1000..frames - 2).map(step).fold(0.0f32, f32::max);
+    (steady, worst)
+}
+
+/// A control swept across its range while a tone plays gives no sample step beyond the tone's own (twice its steady
+/// step, at 48 kHz and at 96 kHz, where the FIR's switch takes effect at its block)
+#[test]
+fn a_swept_pan_gives_no_step_beyond_the_tones() {
+    for (rate, every) in [(RATE, 600u64), (96_000, 1200)] {
+        let (steady, worst) = sweep_steps(rate, every);
+        println!("binauralpan sweep {rate} Hz: largest sample step {worst:e} against a steady {steady:e}");
+        assert!(worst < 2.0 * steady, "at {rate} Hz the sweep steps by {worst:e} against a steady {steady:e}");
+    }
+}

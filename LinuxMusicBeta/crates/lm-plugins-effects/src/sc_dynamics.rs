@@ -38,8 +38,11 @@
 //! `threshold` (dB), `ratio`, `knee` (dB), `makeup` (dB, the compressors), `rmsPeak` (0 to 1), `chainBalance` (SC3),
 //! `attenuation` (dB, SE4), and the Dyson's `peakLimit` (dB), `dysonRelease` (s), `fastRatio` and `slowRatio` (0 to 1).
 //! Each mode keeps to its own original's ranges: SC1, SC2 and SC3 take an attack from 2 ms and a ratio up to 10, as
-//! their LADSPA ports do. The choice `mode` is read at the build (a change takes a new unit). The defaults are those of
-//! SC4 (the LADSPA defaults of the ports: attack 101.125 ms, release 401 ms, threshold 0 dB, ratio 1, knee 3.25 dB).
+//! their LADSPA ports do. The choice `mode` is read at the build (a change takes a new unit). The defaults are musical
+//! ones, not the LADSPA defaults (threshold 0 dB and ratio 1 are inert: SC4 at them passes its input unchanged): attack
+//! 101.125 ms, release 401 ms, threshold -18 dB, ratio 3, knee 3.25 dB, makeup 0 dB, the Dyson peak limit -6 dB (at 0 dB
+//! its target is the full scale and a hot signal passes unchanged). One ratio serves every mode, so SE4
+//! starts at 3 too (its expansion is 1.5 at that ratio). The A/B cases give the originals' values explicitly.
 //!
 //! Latency: none, except the Dyson compressor, whose look-ahead is its delay line of 1000 samples (the original reads its
 //! output 999 samples behind its input: the port reports that, as the original does in its output).
@@ -52,6 +55,13 @@
 //! Corrections of the originals, each stated where it is made: SC4m's peak follower takes the signed level in the
 //! original (so it ends negative on the negative half of a wave, and the mix with RMS/peak above 0 goes wrong); the port
 //! takes the level's magnitude, as SC4 does. With RMS/peak at 0 (the default) the two are the same.
+//!
+//! Departures of the port (none changes a steady output): the makeup (SE4's attenuation), the threshold, the ratio and
+//! the knee glide over 5 ms along a smoothstep when they are turned, where the originals take them at each run's start,
+//! so a turn is never a step (the curve is recomputed per sample from the glided values); a non-finite input sample (or
+//! key sample) reads as silence, since the originals' running sums would keep a NaN for ever (the swh build has no
+//! guard); and SE4's ratio is kept above 1.001 (at exactly 1 the expander's slope is infinite). The A/B cases hold their
+//! controls still, so the references are unchanged.
 
 use std::sync::LazyLock;
 
@@ -116,17 +126,17 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:scdynamics", 1)
+        NodeSchema::new("plugin:scdynamics", 2)
             .param(ParamSpec::new(KEYS[ATTACK], 1.5, 400.0, 101.125).scale(Scale::Log).unit("ms"))
             .param(ParamSpec::new(KEYS[RELEASE], 2.0, 800.0, 401.0).scale(Scale::Log).unit("ms"))
-            .param(ParamSpec::new(KEYS[THRESHOLD], -30.0, 0.0, 0.0).unit("dB"))
-            .param(ParamSpec::new(KEYS[RATIO], 1.0, 20.0, 1.0).scale(Scale::Log))
+            .param(ParamSpec::new(KEYS[THRESHOLD], -30.0, 0.0, -18.0).unit("dB"))
+            .param(ParamSpec::new(KEYS[RATIO], 1.0, 20.0, 3.0).scale(Scale::Log))
             .param(ParamSpec::new(KEYS[KNEE], 1.0, 10.0, 3.25).unit("dB"))
             .param(ParamSpec::new(KEYS[MAKEUP], 0.0, 24.0, 0.0).unit("dB"))
             .param(ParamSpec::new(KEYS[RMS_PEAK], 0.0, 1.0, 0.0))
             .param(ParamSpec::new(KEYS[CHAIN_BALANCE], 0.0, 1.0, 0.0))
             .param(ParamSpec::new(KEYS[ATTENUATION], -24.0, 0.0, 0.0).unit("dB"))
-            .param(ParamSpec::new(KEYS[PEAK_LIMIT], -30.0, 0.0, 0.0).unit("dB"))
+            .param(ParamSpec::new(KEYS[PEAK_LIMIT], -30.0, 0.0, -6.0).unit("dB"))
             .param(ParamSpec::new(KEYS[DYSON_RELEASE], 0.0, 1.0, 0.25).unit("s"))
             .param(ParamSpec::new(KEYS[FAST_RATIO], 0.0, 1.0, 0.5))
             .param(ParamSpec::new(KEYS[SLOW_RATIO], 0.0, 1.0, 0.5))
@@ -238,6 +248,13 @@ fn round_to_zero(x: f32) -> f32 {
     (f64::from(up) - 1e-18) as f32
 }
 
+/// A sample as the detectors may take it: a NaN or an infinity reads as silence (the port's own guard; the originals
+/// have none, and one such sample would stay in their running sums for ever). Finite samples pass unchanged.
+#[inline]
+fn finite(x: f32) -> f32 {
+    if x.is_finite() { x } else { 0.0 }
+}
+
 /// `f_max` of `ladspa-util.h` (branch-free, the sources' arithmetic)
 #[inline]
 fn f_max(x: f32, a: f32) -> f32 {
@@ -302,8 +319,6 @@ struct Gains {
     gr: f32,
     /// The slope above the knee (compressors `(ratio - 1) / ratio`, the expander `ratio / (ratio - 1)`)
     rs: f32,
-    /// The makeup (compressors) or attenuation (SE4) as a linear factor
-    mug: f32,
     threshold: f32,
     knee: f32,
     knee_min: f32,
@@ -312,6 +327,27 @@ struct Gains {
     ef_ai: f32,
     chain_balance: f32,
     chain_balance_inv: f32,
+}
+
+/// The slope above the knee of the ratio (compressors `(ratio - 1) / ratio`, the expander `ratio / (ratio - 1)`). The
+/// expander's ratio is kept above 1.001 (at exactly 1 its slope is infinite, and a NaN would reach the gain). The gain in
+/// dB is linear in the slope, so the ratio glides as its slope (a glide of the ratio itself is not smooth in the gain)
+fn slope(expander: bool, ratio: f32) -> f32 {
+    if expander {
+        let r = ratio.max(1.001);
+        r / (r - 1.0)
+    } else {
+        (ratio - 1.0) / ratio
+    }
+}
+
+/// The static curve's settings from the slope, threshold and knee (per sample, as the controls glide)
+fn set_curve(g: &mut Gains, slope: f32, threshold: f32, knee: f32) {
+    g.rs = slope;
+    g.threshold = threshold;
+    g.knee = knee;
+    g.knee_min = db2lin(threshold - knee);
+    g.knee_max = db2lin(threshold + knee);
 }
 
 /// One detector and gain computer with its smoothing (a side of a per-side mode, or the one of a linked mode)
@@ -358,7 +394,7 @@ impl Det {
 
     /// One sample of the single follower (SC1, SC2, SC3); `nan_env` is SC3's guard on the envelope
     #[inline]
-    fn simple(&mut self, lev: f32, g: &Gains, nan_env: bool) -> f32 {
+    fn simple(&mut self, lev: f32, g: &Gains, nan_env: bool, moving: bool) -> f32 {
         self.sum += lev * lev;
         self.env = if self.amp > self.env {
             self.env * g.ga + self.amp * (1.0 - g.ga)
@@ -370,6 +406,9 @@ impl Det {
         if tick {
             self.amp = self.rms.process(self.sum * 0.25);
             self.sum = 0.0;
+        }
+        // the target at the detector's rate (every fourth sample), or every sample while the curve glides
+        if tick || moving {
             if nan_env && self.env.is_nan() {
                 self.env = 0.0;
             } else {
@@ -382,7 +421,7 @@ impl Det {
 
     /// One sample of the RMS/peak detector (SC4, SC4m, SE4)
     #[inline]
-    fn dual(&mut self, lev: f32, g: &Gains, rms_peak: f32, nan_rms: bool) -> f32 {
+    fn dual(&mut self, lev: f32, g: &Gains, rms_peak: f32, nan_rms: bool, moving: bool) -> f32 {
         self.sum += lev * lev;
         self.env_rms = if self.amp > self.env_rms {
             self.env_rms * g.ga + self.amp * (1.0 - g.ga)
@@ -405,6 +444,8 @@ impl Det {
                 self.env_rms = 0.0;
             }
             self.env = lin_interp(rms_peak, self.env_rms, self.env_peak);
+        }
+        if tick || moving {
             self.gain_t = Self::target(g, self.env);
         }
         self.gain = self.gain * g.ef_a + self.gain_t * g.ef_ai;
@@ -414,6 +455,56 @@ impl Det {
     /// The state at the build and after a reset (the sources' instantiate: the gain starts at 0)
     fn clear(&mut self) {
         *self = Self::new();
+    }
+}
+
+/// A level in dB that glides to a turned value over a fixed time (5 ms) along a smoothstep, so that a turn is never a
+/// step and the glide starts and ends without a corner (a straight glide would end with a kink)
+#[derive(Clone, Copy)]
+struct Glide {
+    from: f32,
+    to: f32,
+    pos: u32,
+    frames: u32,
+}
+
+impl Glide {
+    fn new(value: f32) -> Self {
+        Self { from: value, to: value, pos: 0, frames: 0 }
+    }
+
+    /// The value now, without moving on
+    fn at(&self) -> f32 {
+        if self.pos >= self.frames || self.from == self.to {
+            return self.to;
+        }
+        let t = self.pos as f32 / self.frames as f32;
+        self.from + (self.to - self.from) * (t * t * (3.0 - 2.0 * t))
+    }
+
+    /// A new target: the glide starts from the value now, if the target moved
+    fn begin(&mut self, target: f32, frames: u32) {
+        if target != self.to {
+            self.from = self.at();
+            self.to = target;
+            self.pos = 0;
+            self.frames = frames;
+        }
+    }
+
+    /// Whether the glide is still moving
+    fn moving(&self) -> bool {
+        self.pos < self.frames && self.from != self.to
+    }
+
+    /// The value of this sample; then the glide moves on
+    #[inline]
+    fn take(&mut self) -> f32 {
+        let v = self.at();
+        if self.pos < self.frames {
+            self.pos += 1;
+        }
+        v
     }
 }
 
@@ -630,7 +721,16 @@ struct ScDynamics {
     sides: [Det; 2],
     /// The Dyson compressor's sides
     dyson: [Dyson; 2],
+    /// The glides, in dB or as the controls are: the output level, the threshold, the ratio, the knee
+    glides: [Glide; GLIDES],
 }
+
+/// The glides' indices: the output level (makeup, or SE4's attenuation), the threshold, the ratio, the knee
+const GLIDE_LEVEL: usize = 0;
+const GLIDE_THRESHOLD: usize = 1;
+const GLIDE_RATIO: usize = 2;
+const GLIDE_KNEE: usize = 3;
+const GLIDES: usize = 4;
 
 impl ScDynamics {
     fn new(knobs: Knobs<KNOBS>, mode: Mode, rate: f32) -> Self {
@@ -641,7 +741,37 @@ impl ScDynamics {
         }
         // touch the tables now, not on the audio thread
         LazyLock::force(&TABLES);
-        Self { knobs, mode, rate, as_tbl, sides: [Det::new(), Det::new()], dyson: [Dyson::new(), Dyson::new()] }
+        let mut this = Self {
+            knobs,
+            mode,
+            rate,
+            as_tbl,
+            sides: [Det::new(), Det::new()],
+            dyson: [Dyson::new(), Dyson::new()],
+            glides: [Glide::new(0.0); GLIDES],
+        };
+        this.glides = this.glide_values();
+        this
+    }
+
+    /// The knob of the output level: the makeup (compressors) or the attenuation (SE4)
+    fn level_knob(&self) -> usize {
+        if self.mode == Mode::Se4 { ATTENUATION } else { MAKEUP }
+    }
+
+    /// The output level's value now, in dB, within its range
+    fn level(&self) -> f32 {
+        self.value(self.level_knob())
+    }
+
+    /// The glides at the controls' values now (no glide: the start, and after a reset)
+    fn glide_values(&self) -> [Glide; GLIDES] {
+        [
+            Glide::new(self.level()),
+            Glide::new(self.value(THRESHOLD)),
+            Glide::new(slope(self.mode == Mode::Se4, self.value(RATIO))),
+            Glide::new(self.value(KNEE)),
+        ]
     }
 
     /// The range of a knob in this mode (the ports' ranges of the original)
@@ -696,23 +826,22 @@ impl ScDynamics {
         };
         let gr = self.as_tbl[(f_round(release * 0.001 * (A_TBL - 1) as f32) as usize).min(A_TBL - 1)];
         let expander = mode == Mode::Se4;
-        let rs = if expander { ratio / (ratio - 1.0) } else { (ratio - 1.0) / ratio };
-        let mug = if expander { db2lin(self.value(ATTENUATION)) } else { db2lin(self.value(MAKEUP)) };
         let ef_a = ga * 0.25;
-        Gains {
+        let mut g = Gains {
             ga,
             gr,
-            rs,
-            mug,
-            threshold,
-            knee,
-            knee_min: db2lin(threshold - knee),
-            knee_max: db2lin(threshold + knee),
+            rs: 0.0,
+            threshold: 0.0,
+            knee: 0.0,
+            knee_min: 0.0,
+            knee_max: 0.0,
             ef_a,
             ef_ai: 1.0 - ef_a,
             chain_balance,
             chain_balance_inv: 1.0 - chain_balance,
-        }
+        };
+        set_curve(&mut g, slope(expander, ratio), threshold, knee);
+        g
     }
 
     fn dyson_run(&self) -> DysonRun {
@@ -748,30 +877,54 @@ impl Effect for ScDynamics {
             let c = self.dyson_run();
             for frame in frames.iter_mut() {
                 for (s, x) in frame.iter_mut().enumerate() {
-                    *x = self.dyson[s].run(*x, &c);
+                    *x = self.dyson[s].run(finite(*x), &c);
                 }
             }
             return;
         }
-        let g = self.gains();
+        let mut g = self.gains();
         let rms_peak = self.value(RMS_PEAK);
+        // the level, threshold, ratio and knee glide over 5 ms when turned (a step would be a click), sample by sample
+        let glide_frames = (0.005 * self.rate).round().max(1.0) as u32;
+        let expander = mode == Mode::Se4;
+        let targets = [
+            self.level(),
+            self.value(THRESHOLD),
+            slope(expander, self.value(RATIO)),
+            self.value(KNEE),
+        ];
+        for (glide, target) in self.glides.iter_mut().zip(targets) {
+            glide.begin(target, glide_frames);
+        }
         for (i, frame) in frames.iter_mut().enumerate() {
+            let moving = self.glides[GLIDE_THRESHOLD].moving()
+                || self.glides[GLIDE_RATIO].moving()
+                || self.glides[GLIDE_KNEE].moving();
+            let mug = db2lin(self.glides[GLIDE_LEVEL].take());
+            let threshold = self.glides[GLIDE_THRESHOLD].take();
+            let rs = self.glides[GLIDE_RATIO].take();
+            let knee = self.glides[GLIDE_KNEE].take();
+            set_curve(&mut g, rs, threshold, knee);
+            // A non-finite sample reads as silence: the running sums of the detectors would keep it for ever
+            for x in frame.iter_mut() {
+                *x = finite(*x);
+            }
             let [l, r] = *frame;
-            let k = key.map(|k| k[i]);
+            let k = key.map(|k| [finite(k[i][0]), finite(k[i][1])]);
             match mode {
                 Mode::Sc1 => {
                     for s in 0..2 {
                         let x = frame[s];
-                        let gain = self.sides[s].simple(x, &g, false);
-                        frame[s] = x * gain * g.mug;
+                        let gain = self.sides[s].simple(x, &g, false, moving);
+                        frame[s] = x * gain * mug;
                     }
                 }
                 Mode::Sc2 => {
                     for s in 0..2 {
                         let x = frame[s];
                         let lev = k.map_or(x, |k| k[s]);
-                        let gain = self.sides[s].simple(lev, &g, false);
-                        frame[s] = x * gain * g.mug;
+                        let gain = self.sides[s].simple(lev, &g, false, moving);
+                        frame[s] = x * gain * mug;
                     }
                 }
                 Mode::Sc3 => {
@@ -780,22 +933,22 @@ impl Effect for ScDynamics {
                         None => (l + r) * 0.5,
                     };
                     let lev = g.chain_balance_inv * (l + r) * 0.5 + g.chain_balance * sc;
-                    let gain = self.sides[0].simple(lev, &g, true);
-                    frame[0] = l * gain * g.mug;
-                    frame[1] = r * gain * g.mug;
+                    let gain = self.sides[0].simple(lev, &g, true, moving);
+                    frame[0] = l * gain * mug;
+                    frame[1] = r * gain * mug;
                 }
                 Mode::Sc4 | Mode::Se4 => {
                     let lev = f_max(l.abs(), r.abs());
-                    let gain = self.sides[0].dual(lev, &g, rms_peak, true);
-                    frame[0] = l * gain * g.mug;
-                    frame[1] = r * gain * g.mug;
+                    let gain = self.sides[0].dual(lev, &g, rms_peak, true, moving);
+                    frame[0] = l * gain * mug;
+                    frame[1] = r * gain * mug;
                 }
                 Mode::Sc4m => {
                     for s in 0..2 {
                         let x = frame[s];
                         // the magnitude, as SC4 takes it (the original's signed peak follower is corrected here)
-                        let gain = self.sides[s].dual(x.abs(), &g, rms_peak, false);
-                        frame[s] = x * gain * g.mug;
+                        let gain = self.sides[s].dual(x.abs(), &g, rms_peak, false, moving);
+                        frame[s] = x * gain * mug;
                     }
                 }
                 Mode::Dyson => unreachable!("the Dyson compressor runs above"),
@@ -806,9 +959,11 @@ impl Effect for ScDynamics {
     fn reset(&mut self) {
         self.sides.iter_mut().for_each(Det::clear);
         self.dyson.iter_mut().for_each(Dyson::clear);
+        self.glides = self.glide_values();
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
+        self.glides = old.glides;
         std::mem::swap(&mut self.sides, &mut old.sides);
         std::mem::swap(&mut self.dyson, &mut old.dyson);
         true

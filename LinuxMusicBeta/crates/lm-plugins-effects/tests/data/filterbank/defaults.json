@@ -1,0 +1,22 @@
+{
+  "plugin:filterbank": {
+    "defaults": {
+      "mode": "lowpass",
+      "params": {
+        "freq": 2637.24,
+        "reso": 0.755,
+        "stages": 1.0,
+        "svfQ": 0.25,
+        "svfRes": 0.0,
+        "sweepBeats": 1.0,
+        "sweepDepth": 0.0,
+        "sweepRate": 0.5,
+        "sweepSync": 0.0,
+        "width": 321.99
+      },
+      "svfType": "none",
+      "sweepShape": "sine"
+    },
+    "version": 1
+  }
+}

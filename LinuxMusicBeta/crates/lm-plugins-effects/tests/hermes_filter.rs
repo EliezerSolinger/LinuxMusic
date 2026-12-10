@@ -18,6 +18,8 @@ use lm_plugins_effects::hermes_filter::DESCRIPTOR;
 use lm_render::ProcessSpec;
 use lm_state::{PARAMS_KEY, Value};
 
+mod measure;
+
 const RATE: u32 = 48_000;
 /// 0.1 s per case: the references stay small (the unit's references are under 300 KB in all)
 const FRAMES: usize = 4800;
@@ -348,4 +350,76 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// The largest sample step of `x` over `from..to`
+fn step_in(x: &[f32], from: usize, to: usize) -> f32 {
+    x[from..to].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0, f32::max)
+}
+
+/// A control that moves while the tone plays glides over the piece in which it moved: the output takes no step larger
+/// than it does with the control held (a click is what a step of the level, the delay or the frequency would make). The
+/// window is the change and the piece after it; each control moves from its start to its target in one event
+#[test]
+fn a_swept_control_glides() {
+    const AT: u64 = 8192;
+    const FRAMES: usize = 16_384;
+    let tone = measure::Signal::at(1000.0, 6.0);
+    let base: Vec<(&str, f64)> = vec![
+        ("delay1Length", 0.02),
+        ("delay1Wet", 0.5),
+        ("delay1Feedback", 0.4),
+        ("osc1Gain", -6.0),
+        ("osc2Gain", -12.0),
+        ("rm1Gain", -6.0),
+        ("rm1Depth", 1.0),
+    ];
+    let cases: &[(&str, f64, f64)] = &[
+        ("inGain", 0.0, -20.0),
+        ("osc1Gain", -70.0, -6.0),
+        ("rm1Depth", 0.0, 2.0),
+        ("drive1", 0.3, 2.5),
+        ("band1Gain", 0.0, -30.0),
+        ("delay1Wet", 0.0, 0.9),
+        ("delay1Feedback", 0.1, 0.9),
+        ("delay1Length", 0.02, 0.05),
+        ("osc1Freq", 110.0, 330.0),
+        ("xoverLow", 400.0, 900.0),
+        ("filt1Freq", 1200.0, 300.0),
+    ];
+    for (key, from, to) in cases {
+        let mut params = base.clone();
+        params.retain(|(k, _)| k != key);
+        params.push((key, *from));
+        let held = measure::render(&DESCRIPTOR, 2, &params, tone, FRAMES);
+        let event = measure::change(&DESCRIPTOR, key, *to as f32, AT);
+        let moved = measure::render_with(&DESCRIPTOR, 2, &params, tone, FRAMES, &[event]);
+        let window = (AT as usize - 64, AT as usize + 4096);
+        let (own, step) = (step_in(&held[0], window.0, window.1), step_in(&moved[0], window.0, window.1));
+        println!("{key} {from} -> {to}: largest step {step:.4} (held {own:.4})");
+        assert!(step.is_finite() && step <= 1.5 * own + 2e-3, "{key} {from} -> {to}: a step of {step} (held {own})");
+    }
+}
+
+/// A non-finite input is taken as silence: a NaN left in would stay in the delay lines and the filters, and the output
+/// would be NaN from then on
+#[test]
+fn a_non_finite_input_does_not_poison_the_unit() {
+    fn poisoned(frame: u64, ch: usize) -> f32 {
+        if frame < 200 { f32::NAN } else { tone_noise(frame, ch) }
+    }
+    let out = run(&state_of(&[], &[]), poisoned, FRAMES).remove(0);
+    assert!(out.iter().all(|x| x.is_finite()), "the output is not finite");
+    let level = (out[FRAMES - 2048..].iter().map(|x| x * x).sum::<f32>() / 2048.0).sqrt();
+    assert!(level > 1e-2, "the unit is silent after a non-finite input ({level})");
+}
+
+/// The unit reports no latency (its header says so): an impulse at the first frame comes out in the first frame
+#[test]
+fn it_has_no_latency() {
+    fn impulse(frame: u64, _ch: usize) -> f32 {
+        if frame == 0 { 0.5 } else { 0.0 }
+    }
+    let out = run(&state_of(&[], &[]), impulse, 64).remove(0);
+    assert!(out[0].abs() > 1e-3, "the first frame is silent: {}", out[0]);
 }

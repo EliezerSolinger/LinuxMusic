@@ -1,0 +1,20 @@
+Reference renders of the swh-plugins originals (LADSPA builds, from legado/plugins/LadspaEffect/swh), for
+tests/bode_shifter.rs. The renderer is tools/ladspa-ab/render.c (built as /private/tmp/claude-501/wt/ladspa-ab/render).
+Inputs: made by the test (its functions sweep, hot, tone, cv_ramp, cv_wobble; the case table CASES);
+`LM_BODE_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test bode_shifter write_references_inputs` writes them.
+
+Output columns, interleaved per frame: shifter (bodeShifter): down, up. cv (bodeShifterCV): down, up, mix out.
+The test compares the mix output (up at mix -1, down at mix +1) with the column of each case.
+
+Commands (<build> = /Users/castrot1/Desktop/LinuxMusic/build):
+render <build>/plugins/ladspa/bode_shifter_1431.so bodeShifter 48000 shifter_up.in.f32 shifter_up.f32 "Frequency shift=100"
+render <build>/plugins/ladspa/bode_shifter_1431.so bodeShifter 48000 shifter_down_hot.in.f32 shifter_down_hot.f32 "Frequency shift=440"
+render <build>/plugins/ladspa/bode_shifter_cv_1432.so bodeShifterCV 48000 cv_ramp_up.in.f32 cv_ramp_up.f32 "Base shift=100" "Mix (-1=down, +1=up)=-1" "CV Attenuation=1"
+render <build>/plugins/ladspa/bode_shifter_cv_1432.so bodeShifterCV 48000 cv_wobble_down.in.f32 cv_wobble_down.f32 "Base shift=200" "Mix (-1=down, +1=up)=1" "CV Attenuation=0.5"
+
+Bars (tests/bode_shifter.rs, it_matches_the_swh_originals_on_every_case): the shifter cases must be under -90 dB of
+the reference peak; the cv cases under -80 dB, and every 256-frame block of the level within 0.01 dB of the reference.
+The cv residue (-83 and -86 dB) grows slowly over a case with a moving CV: it is the phase accumulator's operation
+order under the originals' -ffast-math. The shipped bode_shifter_cv_1432.so is byte-identical to a rebuild of its
+source with -O3 -ffast-math -funroll-loops -fno-strict-aliasing, so the references are the originals exactly.
+The shifter residues are -101.5 and -128.5 dB.

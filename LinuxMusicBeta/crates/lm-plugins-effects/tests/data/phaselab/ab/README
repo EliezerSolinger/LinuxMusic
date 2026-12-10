@@ -1,0 +1,41 @@
+Reference renders of the LADSPA originals (the legacy LADSPA sets, compiled into build/plugins/ladspa), for
+tests/phase_lab.rs.
+
+Inputs: made by the test itself (tests/phase_lab.rs: make_input, the cases in CASES). They are not committed:
+`LM_PHASELAB_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test phase_lab write_references_inputs` writes
+<case>.in.f32 (4800 frames, mono, interleaved little-endian f32 = one channel) and commands.txt, the renderer's
+command lines (each run from the folder holding the inputs, the outputs written there).
+
+Each <case>.f32 is the original's output for the case's input: mono, little-endian f32, 4800 frames at 48000 Hz,
+19200 bytes. The 18 together: about 350 KB.
+
+Renderer: tools/ladspa-ab/render.c. Binary: /private/tmp/claude-501/wt/ladspa-ab/render (if it is missing:
+cc -O2 -o render tools/ladspa-ab/render.c). Libraries: build/plugins/ladspa/caps.so (PhaserI, PhaserII) and
+build/plugins/ladspa/phasers_1217.so (autoPhaser, fourByFourPole, lfoPhaser).
+
+Every port of each original is given explicitly (its LADSPA name as the renderer shows it: `--list`), with the case's
+values on top of the unit's defaults. The renderer clamps a control to its port's range: the CAPS PhaserI and
+PhaserII feedback is 0 to 0.999 (so the cases use feedback 0 or more for those two), and the swh feedbacks are -1 to 1.
+Depth and mix are the unit's percentages here; the renderer gets the plugin's 0 to 1 (depth 50 is 0.5). The MIX of
+the ENVELOPE, FOUR POLE and LFO cases is 100 % (the all-pass output alone, the original's own output).
+
+Commands (<lib> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa; the inputs are <case>.in.f32):
+
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserI 48000 sine_defaults.in.f32 sine_defaults.f32 "rate (Hz)=1" "depth=0.5" "spread=1" "feedback=0.5"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserI 48000 sine_sweep.in.f32 sine_sweep.f32 "rate (Hz)=6" "depth=1" "spread=0.5" "feedback=0.9"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserI 48000 sine_hot.in.f32 sine_hot.f32 "rate (Hz)=0.3" "depth=0.8" "spread=1.8" "feedback=0.6"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserII 48000 fractal_defaults.in.f32 fractal_defaults.f32 "rate=0.25" "depth=0.5" "spread=1" "feedback=0.5"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserII 48000 fractal_fast.in.f32 fractal_fast.f32 "rate=0.9" "depth=1" "spread=0.3" "feedback=0.9"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserII 48000 fractal_hot.in.f32 fractal_hot.f32 "rate=0.5" "depth=0.6" "spread=1.5" "feedback=0.4"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so autoPhaser 48000 envelope_defaults.in.f32 envelope_defaults.f32 "Attack time (s)=0.25" "Decay time (s)=0.25" "Modulation depth=0.5" "Feedback=0.5" "Spread (octaves)=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so autoPhaser 48000 envelope_fast.in.f32 envelope_fast.f32 "Attack time (s)=0.01" "Decay time (s)=0.3" "Modulation depth=1" "Feedback=-0.5" "Spread (octaves)=2"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so autoPhaser 48000 envelope_hot.in.f32 envelope_hot.f32 "Attack time (s)=0.05" "Decay time (s)=0.05" "Modulation depth=0.3" "Feedback=0.9" "Spread (octaves)=0.2"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so fourByFourPole 48000 fourpole_defaults.in.f32 fourpole_defaults.f32 "Frequency 1=5000.75" "Feedback 1=0" "Frequency 2=10000.5" "Feedback 2=0" "Frequency 3=15000.2" "Feedback 3=0" "Frequency 4=20000" "Feedback 4=0"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so fourByFourPole 48000 fourpole_low.in.f32 fourpole_low.f32 "Frequency 1=300" "Feedback 1=0.3" "Frequency 2=900" "Feedback 2=0.6" "Frequency 3=2700" "Feedback 3=-0.4" "Frequency 4=7000" "Feedback 4=0.8"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so fourByFourPole 48000 fourpole_hot.in.f32 fourpole_hot.f32 "Frequency 1=40" "Feedback 1=0.9" "Frequency 2=200" "Feedback 2=-0.9" "Frequency 3=1000" "Feedback 3=0.5" "Frequency 4=15000" "Feedback 4=0"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so lfoPhaser 48000 lfo_defaults.in.f32 lfo_defaults.f32 "LFO rate (Hz)=2" "LFO depth=0.5" "Feedback=0.5" "Spread (octaves)=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so lfoPhaser 48000 lfo_fast.in.f32 lfo_fast.f32 "LFO rate (Hz)=25" "LFO depth=1" "Feedback=0.8" "Spread (octaves)=0.5"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so lfoPhaser 48000 lfo_slow.in.f32 lfo_slow.f32 "LFO rate (Hz)=0.3" "LFO depth=0.6" "Feedback=-0.5" "Spread (octaves)=2"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so lfoPhaser 48000 lfo_hot.in.f32 lfo_hot.f32 "LFO rate (Hz)=7.3" "LFO depth=0.4" "Feedback=0.95" "Spread (octaves)=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/phasers_1217.so lfoPhaser 48000 lfo_burst.in.f32 lfo_burst.f32 "LFO rate (Hz)=1.2" "LFO depth=0.7000000000000001" "Feedback=0.5" "Spread (octaves)=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so PhaserII 48000 fractal_burst.in.f32 fractal_burst.f32 "rate=0.25" "depth=0.9" "spread=1" "feedback=0.5"

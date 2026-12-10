@@ -247,9 +247,12 @@ fn exercise(o: &mut Opened<'_>) {
             assert_eq!(o.state(), before, "{id}: the view is not saved in the plugin");
             continue;
         }
-        if let Kind::Button(b) = &c.kind
-            && let Bind::Open { .. } = b.bind
-        {
+        let open_bind = match &c.kind {
+            Kind::Button(b) => matches!(b.bind, Bind::Open { .. }),
+            Kind::Toggle(t) => matches!(t.bind, Bind::Open { .. }),
+            _ => false,
+        };
+        if open_bind {
             // asks for a file with the system's dialog: not driven here
             continue;
         }
@@ -257,15 +260,27 @@ fn exercise(o: &mut Opened<'_>) {
             // a text, or a list the core fills: nothing to move here
             continue;
         }
-        if let Kind::Button(b) = &c.kind
-            && let Bind::Press(_) = b.bind
-        {
+        let bind = match &c.kind {
+            Kind::Button(b) => Some(b.bind),
+            Kind::Toggle(t) => Some(t.bind),
+            _ => None,
+        };
+        if let Some(Bind::Press(_)) = bind {
             // a push button changes several things in one step, with no model of its own
             let before = o.state();
             o.click(id, MouseButton::Left);
-            assert_ne!(o.state(), before, "{id}: the press changes the state");
-            o.undo();
-            assert_eq!(o.state(), before, "{id}: in one undo step");
+            if matches!(c.kind, Kind::Button(_)) {
+                assert_ne!(o.state(), before, "{id}: the press changes the state");
+            }
+            if o.state() != before {
+                o.undo();
+                assert_eq!(o.state(), before, "{id}: in one undo step");
+            }
+            continue;
+        }
+        if let Some(Bind::Action { .. }) = bind {
+            // runs an action in the core (the analysis of a sample): no field of its own to check here
+            o.click(id, MouseButton::Left);
             continue;
         }
         // the control is a mapping target and the schema has its key (I-21: every control is mappable)
@@ -278,6 +293,10 @@ fn exercise(o: &mut Opened<'_>) {
         }
         if let Kind::Graph(_) | Kind::Surface(_) = &c.kind {
             // a graph is drawn, not set to a value: no menu in the legacy, nothing a controller could move
+        } else if let Some(Bind::Momentary { .. }) = bind {
+            // a momentary push button has no menu (the panel gives push binds none): its MIDI learn is not offered here
+        } else if let Kind::TextEdit(_) = &c.kind {
+            // a text has no menu and no number to map
         } else {
             learn_and_forget(o, i, id);
         }
@@ -301,9 +320,16 @@ fn exercise(o: &mut Opened<'_>) {
                 let key = k.param;
                 o.click(id, MouseButton::Middle);
                 let def = o.field(key);
+                // from the middle of its range, so a drag both ways moves it (a default at the minimum cannot go down)
+                let (lo, hi) = match schema.find_field(key).map(|f| &f.kind) {
+                    Some(lm_port::FieldKind::Int { min, max }) => (*min, *max),
+                    _ => panic!("{id}: {key} is an int field of the schema"),
+                };
+                set_field(o, key, Value::int((lo + hi) / 2));
+                let start = o.field(key).as_int().unwrap();
                 o.drag(id, 100.0, Modifiers::none());
                 let low = o.field(key).as_int().unwrap();
-                assert!(low < def.as_int().unwrap(), "{id}: dragged down");
+                assert!(low < start, "{id}: dragged down");
                 o.drag(id, -50.0, Modifiers::none());
                 assert!(o.field(key).as_int().unwrap() > low, "{id}: dragged up");
                 o.click(id, MouseButton::Middle);
@@ -347,7 +373,8 @@ fn exercise(o: &mut Opened<'_>) {
                 assert_eq!(o.param(key), r.wheel(v, false, 10.0), "{id}: Shift wheel");
                 // the middle button: the default
                 o.click(id, MouseButton::Middle);
-                assert_eq!(o.param(key), p.def, "{id}: middle click resets");
+                // the tree stores a param as f32: the reset is compared in that precision
+                assert_eq!(o.param(key) as f32, p.def as f32, "{id}: middle click resets");
                 // double click and type a value
                 o.double_click(id);
                 assert!(o.cx.debug_bounds("value-entry").is_some(), "{id}: the value entry opens");
@@ -361,13 +388,18 @@ fn exercise(o: &mut Opened<'_>) {
                 }
                 o.cx.simulate_keystrokes("enter");
                 o.settle();
-                let want = if k.volume { r.fit(10f64.powf(-6.0 / 20.0) * k.zero_dbfs) } else { quarter };
+                // the text is what was typed (qt_number rounds the quarter to its digits)
+                let want = if k.volume {
+                    r.fit(10f64.powf(-6.0 / 20.0) * k.zero_dbfs)
+                } else {
+                    r.fit(typed.parse::<f64>().expect("a typed number"))
+                };
                 assert!((o.param(key) - want).abs() < 1e-9, "{id}: typed {typed}: {} vs {want}", o.param(key));
                 // the menu: reset
                 o.click(id, MouseButton::Right);
                 assert!(o.cx.debug_bounds("control-menu").is_some(), "{id}: the menu opens");
                 o.click("menu-reset", MouseButton::Left);
-                assert_eq!(o.param(key), p.def, "{id}: menu reset");
+                assert_eq!(o.param(key) as f32, p.def as f32, "{id}: menu reset");
                 // the menu: add the automation lane, then it offers to remove it
                 o.click(id, MouseButton::Right);
                 o.click("menu-add-lane", MouseButton::Left);
@@ -390,8 +422,9 @@ fn exercise(o: &mut Opened<'_>) {
                 // draw a line across the graph: one gesture, one undo step
                 let before = o.field(g.field);
                 let b = o.cx.debug_bounds(id).expect("the graph is drawn");
-                let (x0, y0) = (b.origin.x + px(4.0), b.origin.y + px(4.0));
-                let (x1, y1) = (b.origin.x + b.size.width - px(4.0), b.origin.y + b.size.height - px(4.0));
+                // edge to edge: the cursor is kept inside the graph's 2-pixel border, so the line covers every sample
+                let (x0, y0) = (b.origin.x, b.origin.y);
+                let (x1, y1) = (b.origin.x + b.size.width - px(1.0), b.origin.y + b.size.height - px(1.0));
                 o.cx.simulate_mouse_move(point(x0, y0), None, Modifiers::none());
                 o.cx.simulate_mouse_down(point(x0, y0), MouseButton::Left, Modifiers::none());
                 for k in 1..=10 {
@@ -536,8 +569,9 @@ fn learn_and_forget(o: &mut Opened<'_>, i: usize, id: &'static str) {
 
 fn set_field(o: &mut Opened<'_>, key: &str, v: Value) {
     let op = EditOp::Set { id: Ref::Id(o.node), path: vec![PathStep::key("state"), PathStep::key(key)], value: v };
-    o.host.update(o.cx, |h, _| {
+    o.host.update(o.cx, |h, cx| {
         let _ = h.port.apply(Label::new("test"), vec![op]);
+        cx.notify();
     });
     o.settle();
 }
@@ -549,8 +583,9 @@ fn set_param(o: &mut Opened<'_>, key: &str, v: f64) {
         path: vec![PathStep::key("state"), PathStep::key("params"), PathStep::key(key)],
         value: Value::real(v).unwrap(),
     };
-    o.host.update(o.cx, |h, _| {
+    o.host.update(o.cx, |h, cx| {
         let _ = h.port.apply(Label::new("test"), vec![op]);
+        cx.notify();
     });
     o.settle();
 }
@@ -594,6 +629,12 @@ fn tripleoscillator(cx: &mut TestAppContext) {
 #[gpui::test]
 fn kicker(cx: &mut TestAppContext) {
     let mut o = open(cx, &[(&lm_plugins_instruments::kicker::DESCRIPTOR, true)], "kicker");
+    exercise(&mut o);
+}
+
+#[gpui::test]
+fn cmtorgan(cx: &mut TestAppContext) {
+    let mut o = open(cx, &[(&lm_plugins_instruments::cmt_organ::DESCRIPTOR, true)], "cmtorgan");
     exercise(&mut o);
 }
 

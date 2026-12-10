@@ -1,0 +1,19 @@
+Reference renders of the five original LADSPA plugins of the Stereo Image Tools unit (the compiled libraries in build/plugins/ladspa/), one per case. The inputs are written by the test: LM_STEREOIMAGE_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test stereo_image write_references_inputs (48 kHz, 2400 frames; one column for the Pan's mono source, two for the stereo inputs).
+
+The renderer is tools/ladspa-ab/render.c as built (256-frame blocks): the spatialiser's smoothing is its per-sample glide at that block. Each line: the renderer, the plugin's label, the rate, the input, the output, and the plugin's controls by port name.
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Pan 48000 pan_ladspa_defaults.in.f32 pan_ladspa_defaults.f32 "pan=0" "width=0" "t=10.075" "mono=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Pan 48000 pan_left_wide.in.f32 pan_left_wide.f32 "pan=-0.6" "width=0.8" "t=25" "mono=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Pan 48000 pan_mono_hot.in.f32 pan_mono_hot.f32 "pan=0.3" "width=1" "t=3" "mono=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Pan 48000 pan_burst_far.in.f32 pan_burst_far.f32 "pan=0.9" "width=0.4" "t=40" "mono=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/karaoke_1409.so karaoke 48000 karaoke_removal.in.f32 karaoke_removal.f32 "Vocal volume (dB)=-70"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/karaoke_1409.so karaoke 48000 karaoke_partial.in.f32 karaoke_partial.f32 "Vocal volume (dB)=-12"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/karaoke_1409.so karaoke 48000 karaoke_unity.in.f32 karaoke_unity.f32 "Vocal volume (dB)=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_spatialiser_1422.so matrixSpatialiser 48000 spatial_narrow.in.f32 spatial_narrow.f32 "Width=-200"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_spatialiser_1422.so matrixSpatialiser 48000 spatial_neutral.in.f32 spatial_neutral.f32 "Width=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_spatialiser_1422.so matrixSpatialiser 48000 spatial_wide.in.f32 spatial_wide.f32 "Width=300"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_spatialiser_1422.so matrixSpatialiser 48000 spatial_default.in.f32 spatial_default.f32 "Width=48"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_st_ms_1420.so matrixStMS 48000 encode_plain.in.f32 encode_plain.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_ms_st_1421.so matrixMSSt 48000 decode_width_one.in.f32 decode_width_one.f32 "Width=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_ms_st_1421.so matrixMSSt 48000 decode_wide.in.f32 decode_wide.f32 "Width=1.8"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/matrix_ms_st_1421.so matrixMSSt 48000 decode_narrow.in.f32 decode_narrow.f32 "Width=0.3"

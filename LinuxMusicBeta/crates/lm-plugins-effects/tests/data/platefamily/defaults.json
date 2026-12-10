@@ -1,0 +1,27 @@
+{
+  "plugin:platefamily": {
+    "defaults": {
+      "model": "dattorro",
+      "params": {
+        "dtBandwidth": 0.502,
+        "dtBlend": 0.25,
+        "dtDamping": 0.250375,
+        "dtDuck": 0.0,
+        "dtFreeze": 0.0,
+        "dtPreDelay": 0.0,
+        "dtTail": 0.3745,
+        "fvDamping": 0.5,
+        "fvDry": 0.5,
+        "fvFreeze": 0.0,
+        "fvPreDelay": 0.0,
+        "fvRoomSize": 0.5,
+        "fvWet": 0.33,
+        "fvWidth": 0.5,
+        "plDamping": 0.25,
+        "plTime": 4.255,
+        "plWet": 0.25
+      }
+    },
+    "version": 1
+  }
+}

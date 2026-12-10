@@ -1,0 +1,12 @@
+References: the swh LADSPA plugins (GPL, Steve Harris) rendered by tools/ladspa-ab/render over 7200 frames of mono 48 kHz.
+Inputs: written by the test write_references_inputs (LM_FLANGER_REFS_OUT=<dir>): fl_*, dj_*, retro_* and the sweep cases use a 200 Hz sine at half scale; giant_defaults is noise at half scale (hash of the frame index); all mono.
+Build: the compiled plugins in build/plugins/ladspa; renderer /private/tmp/claude-501/wt/ladspa-ab/render (cc -O2 tools/ladspa-ab/render.c).
+Commands (run in the folder with the .in.f32 files; each prints its frame count):
+render <so> flanger_1191.so flanger 48000 fl_defaults.in.f32 fl_defaults.f32 "Delay base (ms)=6.325" "Max slowdown (ms)=2.5" "LFO frequency (Hz)=0.33437" "Feedback=0"
+render <so> flanger_1191.so flanger 48000 fl_fast_feedback.in.f32 fl_fast_feedback.f32 "Delay base (ms)=1" "Max slowdown (ms)=3" "LFO frequency (Hz)=5" "Feedback=0.7"
+render <so> dj_flanger_1438.so djFlanger 48000 dj_defaults.in.f32 dj_defaults.f32 "LFO sync=0" "LFO period (s)=1" "LFO depth (ms)=4" "Feedback (%)=0"
+render <so> dj_flanger_1438.so djFlanger 48000 dj_fast_feedback.in.f32 dj_fast_feedback.f32 "LFO sync=0" "LFO period (s)=0.25" "LFO depth (ms)=5" "Feedback (%)=60"
+render <so> retro_flange_1208.so retroFlange 48000 retro_defaults.in.f32 retro_defaults.f32 "Average stall (ms)=2.5" "Flange frequency (Hz)=1"
+render <so> retro_flange_1208.so retroFlange 48000 retro_fast.in.f32 retro_fast.f32 "Average stall (ms)=6" "Flange frequency (Hz)=6"
+render <so> giant_flange_1437.so giantFlange 48000 giant_defaults.in.f32 giant_defaults.f32 "Double delay=0" "LFO frequency 1 (Hz)=1" "Delay 1 range (s)=2.625" "LFO frequency 2 (Hz)=1" "Delay 2 range (s)=0" "Feedback=0" "Dry/Wet level=0.5"
+render <so> giant_flange_1437.so giantFlange 48000 giant_double_feedback.in.f32 giant_double_feedback.f32 "Double delay=1" "LFO frequency 1 (Hz)=4" "Delay 1 range (s)=0.05" "LFO frequency 2 (Hz)=2" "Delay 2 range (s)=0.03" "Feedback=50" "Dry/Wet level=0.7"

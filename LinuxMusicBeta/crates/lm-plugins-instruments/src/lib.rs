@@ -9,6 +9,10 @@
 
 pub mod audio;
 pub mod bit_invader;
+pub mod chaos_osc;
+pub mod cmt_analogue;
+pub mod cmt_organ;
+pub mod cmt_phasemod;
 pub mod kicker;
 pub mod lb302;
 pub mod monstro;
@@ -17,6 +21,7 @@ pub mod organic;
 pub mod sfxr;
 pub mod slicert;
 pub mod src_port;
+pub mod syndrum;
 pub mod vibed;
 pub mod watsyn;
 pub mod xpressive;
@@ -26,6 +31,10 @@ use lm_plugin::Descriptor;
 /// Every instrument of this crate, for the registry
 pub static ALL: &[&Descriptor] = &[
     &bit_invader::DESCRIPTOR,
+    &chaos_osc::DESCRIPTOR,
+    &cmt_analogue::DESCRIPTOR,
+    &cmt_organ::DESCRIPTOR,
+    &cmt_phasemod::DESCRIPTOR,
     &kicker::DESCRIPTOR,
     &lb302::DESCRIPTOR,
     &monstro::DESCRIPTOR,
@@ -33,6 +42,7 @@ pub static ALL: &[&Descriptor] = &[
     &organic::DESCRIPTOR,
     &sfxr::DESCRIPTOR,
     &slicert::DESCRIPTOR,
+    &syndrum::DESCRIPTOR,
     &vibed::DESCRIPTOR,
     &watsyn::DESCRIPTOR,
     &xpressive::DESCRIPTOR,

@@ -9,10 +9,10 @@ use std::cell::Cell;
 use std::fs;
 use std::path::Path;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::harmonic_gen::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 lm_plugin::contract_tests!(lm_plugins_effects::harmonic_gen::DESCRIPTOR, "harmonicgen");
@@ -246,4 +246,54 @@ fn write_references_inputs() {
         commands.push('\n');
     }
     fs::write(dir.join("commands.txt"), commands).unwrap();
+}
+
+/// The output of a stereo unit on an input, with the state's params and mode and parameter events
+fn render_events(input: fn(u64) -> f32, mode: &str, params: &[(&str, f64)], events: &[Timed], frames: usize) -> Vec<Vec<f32>> {
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let mut p = Value::empty_object();
+    for (key, value) in params {
+        p = p.with(key, Value::real(*value).unwrap());
+    }
+    let state = Value::empty_object().with(PARAMS_KEY, p).with("mode", Value::text(mode));
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    INPUT.with(|i| i.set(input));
+    let mut bench = Bench::effect(processor, spec, 2, 0, |f, _c, _| INPUT.with(|i| i.get())(f));
+    bench.render(frames, 256, events, false)
+}
+
+/// The largest sample step of a signal, from frame `from` on
+fn largest_step(x: &[f32], from: usize) -> f32 {
+    x[from..].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max)
+}
+
+/// A knob turned over a tone glides: the largest sample step after the turn is no more than the steady output's own
+/// (on either setting, 10 % margin). Stepping the curve at the turn gives a step the tone does not have
+#[test]
+fn a_turned_knob_glides() {
+    const AT: usize = 24_012;
+    const FRAMES: usize = 36_000;
+    const SETTLED: usize = 4_800;
+    // (mode, the knob's index, its key, its new value)
+    let turns: [(&str, usize, &str, f64); 5] = [
+        ("harmonics", 0, "fundamental", 0.2),
+        ("harmonics", 1, "h2", -0.6),
+        ("harmonics", 2, "h3", 0.9),
+        ("chebyshev", 10, "distortion", 3.0),
+        ("chebyshev", 10, "distortion", 0.0),
+    ];
+    for (mode, index, key, value) in turns {
+        let before = render_events(sine, mode, &[], &[], FRAMES);
+        let after = render_events(sine, mode, &[(key, value)], &[], FRAMES);
+        let turned = render_events(sine, mode, &[], &[Timed::new(AT as u64, EventKind::Param { index: index as u32, value: value as f32 })], FRAMES);
+        let steady = largest_step(&before[0], SETTLED).max(largest_step(&after[0], SETTLED));
+        let worst = largest_step(&turned[0], SETTLED);
+        println!("{mode} {key}={value}: turned {worst:.5}, steady {steady:.5}");
+        assert!(worst <= 1.1 * steady, "{mode} {key}={value}: a step of {worst} against the steady {steady}");
+    }
 }

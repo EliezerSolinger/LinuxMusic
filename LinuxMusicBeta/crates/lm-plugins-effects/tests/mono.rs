@@ -68,6 +68,9 @@ fn every_effect_runs_on_a_mono_channel() {
             || d.id == "calf-flanger"
             || d.id == "calf-phaser"
             || d.id == "calf-haasenhancer"
+            // (the chorus family's stereo chorus sets its sides apart by its phase at the defaults: on one channel
+            // that phase rests at 0, checked by its own rest test below)
+            || d.id == lm_plugins_effects::chorus_family::ID
         {
             continue;
         }
@@ -114,6 +117,13 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     let mono = render(ring, 1, &[("mod_phase", 0.5)]);
     assert!(worst(&mono[0], &one[0]) < SAME, "calf-ringmodulator: {}", worst(&mono[0], &one[0]));
     // Calf's flanger and phaser: their sides on a stereo phase at the defaults, at rest on one channel
+    // the chorus family's stereo chorus: its phase at the defaults sets the sides apart; one channel rests it at 0, and
+    // is then the stereo channel's fold with the phase there
+    let family = &lm_plugins_effects::chorus_family::DESCRIPTOR;
+    let st = render(family, 2, &[("stereoPhase", 0.0)]);
+    let fold: Vec<f32> = st[0].iter().zip(&st[1]).map(|(l, r)| 0.5 * (l + r)).collect();
+    let mono = render(family, 1, &[]);
+    assert!(worst(&mono[0], &fold) < SAME, "chorus family: {}", worst(&mono[0], &fold));
     // Calf's Haas enhancer: its default delays (2.05 and 2.12 ms) set the sides apart; one channel rests both
     // balances at 0, and is then the stereo channel's fold with them there
     let haas = lm_plugins_effects::ALL.iter().find(|d| d.id == "calf-haasenhancer").expect("calf-haasenhancer");

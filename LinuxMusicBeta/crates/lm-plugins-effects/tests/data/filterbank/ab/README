@@ -1,0 +1,24 @@
+Renderer commands for the references in this folder (tools/ladspa-ab/render, built at /private/tmp/claude-501/wt/ladspa-ab/render, from the compiled set in build/plugins/ladspa). Inputs: noise.f32 (half-scale hash noise, 3000 frames) and sweep.f32 (30 Hz to 20 kHz chirp at 0.8), both mono f32 at 48 kHz, written by the test write_references_inputs (LM_FB_REFS_OUT=<dir>). Each command writes <mode>-<case>.f32 (interleaved if the plugin has two outputs). Port indices: the renderer's --list order.
+
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/lowpass_iir_1891.so lowpass_iir 48000 <refs>/noise.f32 <refs>/lowpass-a.f32 0=2637.24 1=1
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/lowpass_iir_1891.so lowpass_iir 48000 <refs>/sweep.f32 <refs>/lowpass-b.f32 0=1200 1=4
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/highpass_iir_1890.so highpass_iir 48000 <refs>/noise.f32 <refs>/highpass-a.f32 0=300 1=1
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/highpass_iir_1890.so highpass_iir 48000 <refs>/sweep.f32 <refs>/highpass-b.f32 0=2000 1=5
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/bandpass_iir_1892.so bandpass_iir 48000 <refs>/noise.f32 <refs>/bandpass-a.f32 0=2637.24 1=321.99 2=1
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/bandpass_iir_1892.so bandpass_iir 48000 <refs>/sweep.f32 <refs>/bandpass-b.f32 0=800 1=150 2=3
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/bandpass_a_iir_1893.so bandpass_a_iir 48000 <refs>/noise.f32 <refs>/bandpassAnalog-a.f32 0=2637.24 1=321.99
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/bandpass_a_iir_1893.so bandpass_a_iir 48000 <refs>/sweep.f32 <refs>/bandpassAnalog-b.f32 0=150 1=40
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/notch_iir_1894.so notch_iir 48000 <refs>/noise.f32 <refs>/notch-a.f32 0=2637.24 1=321.99 2=1
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/notch_iir_1894.so notch_iir 48000 <refs>/sweep.f32 <refs>/notch-b.f32 0=1000 1=200 2=4
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so buttlow_iir 48000 <refs>/noise.f32 <refs>/butterLow-a.f32 0=2637.24 1=0.755
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so buttlow_iir 48000 <refs>/sweep.f32 <refs>/butterLow-b.f32 0=300 1=1.3
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so butthigh_iir 48000 <refs>/noise.f32 <refs>/butterHigh-a.f32 0=300 1=0.755
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so butthigh_iir 48000 <refs>/sweep.f32 <refs>/butterHigh-b.f32 0=3000 1=0.2
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so bwxover_iir 48000 <refs>/noise.f32 <refs>/butterCross-a.f32 0=2637.24 1=0.755
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/butterworth_1902.so bwxover_iir 48000 <refs>/sweep.f32 <refs>/butterCross-b.f32 0=800 1=1.2
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/svf_1214.so svf 48000 <refs>/noise.f32 <refs>/svf-a.f32 2=0 3=2637.24 4=0.25 5=0
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/svf_1214.so svf 48000 <refs>/sweep.f32 <refs>/svf-b.f32 2=3 3=1000 4=0.7 5=0.4
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so lpf 48000 <refs>/noise.f32 <refs>/onePoleLow-a.f32 0=2637.24
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so lpf 48000 <refs>/sweep.f32 <refs>/onePoleLow-b.f32 0=400
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so hpf 48000 <refs>/noise.f32 <refs>/onePoleHigh-a.f32 0=2637.24
+/private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so hpf 48000 <refs>/sweep.f32 <refs>/onePoleHigh-b.f32 0=400

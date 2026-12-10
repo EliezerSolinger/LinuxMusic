@@ -14,40 +14,58 @@ pub mod bass_booster;
 pub mod bass_drive;
 pub mod binaural_pan;
 pub mod bitcrush;
+pub mod bode_shifter;
+pub mod caps_amp;
+pub mod caps_cab;
 pub mod calf;
 pub mod chorus;
+pub mod chorus_family;
 pub mod compressor;
 pub mod crossover_eq;
 pub mod curve_dynamics;
 pub mod deesser;
 pub mod delay;
 pub mod delay_lab;
+pub mod detail_dyn;
 pub mod dispersion;
 pub mod doubler;
 pub mod dual_filter;
+pub mod dyn_strip;
 pub mod dynamics_processor;
 pub mod echo_family;
 pub mod eq;
 pub mod exciter;
+pub mod filter_bank;
 pub mod filter_lab;
 pub mod flanger;
+pub mod flanger_family;
 pub mod frequency_shifter;
+pub mod gong;
 pub mod graphic_eq;
+pub mod graphic_eq_family;
 pub mod granular_pitch_shifter;
 pub mod harmonic_gen;
 pub mod hermes_filter;
 pub mod isolator;
 pub mod lomm;
 pub mod maletomp;
+pub mod maximizer;
+pub mod modulator_family;
 pub mod multitap_echo;
 pub mod noise_gate;
 pub mod oscilloscope;
+pub mod param_eq_family;
 pub mod peak_limiter;
 pub mod polish;
+pub mod phase_lab;
 pub mod phaser;
+pub mod pitch_family;
+pub mod plate_family;
 pub mod plate_reverb;
 pub mod restoration;
+pub mod resonator;
 pub mod reverb_sc;
+pub mod rotary_cab;
 pub mod room_reverbs;
 pub mod sc_dynamics;
 pub mod scatter_delay;
@@ -55,14 +73,17 @@ pub mod slew_distortion;
 pub mod spectrum_analyzer;
 pub mod spring_reverb;
 pub mod stereo_enhancer;
+pub mod stereo_image;
 pub mod stereo_matrix;
 pub mod sub_octave;
 pub mod tape_echo;
 pub mod tremolo;
+pub mod tremolo_pan;
 pub mod valve_warmth;
 pub mod vinyl_lofi;
 pub mod vectorscope;
 pub mod vibrato_doppler;
+pub mod vocoder16;
 pub mod wave_folder;
 pub mod wave_shaper;
 
@@ -75,7 +96,11 @@ pub static ALL: &[&Descriptor] = &[
     &bass_drive::DESCRIPTOR,
     &binaural_pan::DESCRIPTOR,
     &bitcrush::DESCRIPTOR,
+    &bode_shifter::DESCRIPTOR,
+    &caps_amp::DESCRIPTOR,
+    &caps_cab::DESCRIPTOR,
     &chorus::DESCRIPTOR,
+    &chorus_family::DESCRIPTOR,
     &compressor::DESCRIPTOR,
     &crossover_eq::DESCRIPTOR,
     &curve_dynamics::DESCRIPTOR,
@@ -128,47 +153,64 @@ pub static ALL: &[&Descriptor] = &[
     &deesser::DESCRIPTOR,
     &delay::DESCRIPTOR,
     &delay_lab::DESCRIPTOR,
+    &detail_dyn::DESCRIPTOR,
     &dispersion::DESCRIPTOR,
     &doubler::DESCRIPTOR,
     &dual_filter::DESCRIPTOR,
+    &dyn_strip::DESCRIPTOR,
     &dynamics_processor::DESCRIPTOR,
     &echo_family::DESCRIPTOR,
     &eq::DESCRIPTOR,
     &exciter::DESCRIPTOR,
+    &filter_bank::DESCRIPTOR,
     &filter_lab::DESCRIPTOR,
     &hermes_filter::DESCRIPTOR,
     &flanger::DESCRIPTOR,
+    &flanger_family::DESCRIPTOR,
     &frequency_shifter::DESCRIPTOR,
+    &gong::DESCRIPTOR,
     &graphic_eq::DESCRIPTOR,
+    &graphic_eq_family::DESCRIPTOR,
     &granular_pitch_shifter::DESCRIPTOR,
     &harmonic_gen::DESCRIPTOR,
     &isolator::DESCRIPTOR,
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
+    &maximizer::DESCRIPTOR,
+    &modulator_family::DESCRIPTOR,
     &multitap_echo::DESCRIPTOR,
     &noise_gate::DESCRIPTOR,
     &oscilloscope::DESCRIPTOR,
+    &param_eq_family::DESCRIPTOR,
     &peak_limiter::DESCRIPTOR,
     &polish::DESCRIPTOR,
+    &phase_lab::DESCRIPTOR,
     &phaser::DESCRIPTOR,
+    &pitch_family::DESCRIPTOR,
+    &plate_family::DESCRIPTOR,
     &plate_reverb::DESCRIPTOR,
     &restoration::DESCRIPTOR,
+    &resonator::DESCRIPTOR,
     &reverb_sc::DESCRIPTOR,
     &room_reverbs::DESCRIPTOR,
+    &rotary_cab::DESCRIPTOR,
     &sc_dynamics::DESCRIPTOR,
     &scatter_delay::DESCRIPTOR,
     &slew_distortion::DESCRIPTOR,
     &spectrum_analyzer::DESCRIPTOR,
     &spring_reverb::DESCRIPTOR,
     &stereo_enhancer::DESCRIPTOR,
+    &stereo_image::DESCRIPTOR,
     &stereo_matrix::DESCRIPTOR,
     &sub_octave::DESCRIPTOR,
     &tape_echo::DESCRIPTOR,
     &tremolo::DESCRIPTOR,
+    &tremolo_pan::DESCRIPTOR,
     &valve_warmth::DESCRIPTOR,
     &vinyl_lofi::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
     &vibrato_doppler::DESCRIPTOR,
+    &vocoder16::DESCRIPTOR,
     &wave_folder::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,
 ];

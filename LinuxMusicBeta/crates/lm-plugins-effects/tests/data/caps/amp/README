@@ -1,0 +1,19 @@
+CAPS amplifiers and preamps: the references, rendered by the reference renderer (tools/ladspa-ab/render, built from
+tools/ladspa-ab/render.c) from the compiled CAPS library (build/plugins/ladspa/caps.so), mono, 48 kHz, 4800 frames.
+Each line is one case: its input file (the input is written by tests/caps_amp.rs, write_references_inputs) and its settings,
+every control given explicitly (the renderer's defaults for the rest). Run from a folder with the inputs:
+
+render caps.so AmpIII 48000 ampiii_defaults.in.f32 ampiii_defaults.f32 "gain=1" "temperature=0.5025" "drive=1"
+render caps.so AmpIII 48000 ampiii_hot.in.f32 ampiii_hot.f32 "gain=6" "drive=0.2" "temperature=0.9"
+render caps.so AmpIV 48000 ampiv_defaults.in.f32 ampiv_defaults.f32 "gain=1" "temperature=0.5025" "bass=0" "mid=0" "treble=0" "hi=0" "drive=1"
+render caps.so AmpIV 48000 ampiv_tone.in.f32 ampiv_tone.f32 "drive=1" "gain=4" "bass=6" "mid=-10" "treble=8" "hi=4" "temperature=0.9"
+render caps.so AmpV 48000 ampv_defaults.in.f32 ampv_defaults.f32 "gain=1" "bass=0" "tone=0" "drive=0.750025" "watts=77.5"
+render caps.so AmpV 48000 ampv_tone.in.f32 ampv_tone.f32 "gain=2" "bass=-6" "tone=0.8" "watts=150" "drive=0.2"
+render caps.so AmpVTS 48000 ampvts_defaults.in.f32 ampvts_defaults.f32 "model=0" "gain=2.25" "bass=0.5" "mid=1" "treble=0.75" "drive=0.250075" "watts=0.750025"
+render caps.so AmpVTS 48000 ampvts_ac30.in.f32 ampvts_ac30.f32 "model=5" "gain=3" "bass=0.2" "mid=0.9" "treble=0.4" "drive=0.8" "watts=1"
+render caps.so AmpVTS 48000 ampvts_sag.in.f32 ampvts_sag.f32 "bass=0.5" "mid=1" "treble=0.75" "drive=0.250075" "model=1" "gain=2.5" "watts=0.3"
+render caps.so PreampIII 48000 pre3_defaults.in.f32 pre3_defaults.f32 "gain=1" "temperature=0.25375"
+render caps.so PreampIII 48000 pre3_hot.in.f32 pre3_hot.f32 "gain=8" "temperature=1"
+render caps.so PreampIV 48000 pre4_tone.in.f32 pre4_tone.f32 "temperature=0.5025" "gain=1" "bass=-8" "mid=5" "treble=10" "hi=-6"
+render caps.so ToneStack 48000 tonestack_defaults.in.f32 tonestack_defaults.f32 "model=0" "bass=0.5" "mid=0.5" "treble=0.5"
+render caps.so ToneStack 48000 tonestack_jcm.in.f32 tonestack_jcm.f32 "model=3" "bass=0.9" "mid=0.1" "treble=0.7"

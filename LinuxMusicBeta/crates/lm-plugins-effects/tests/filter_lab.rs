@@ -404,3 +404,120 @@ fn the_response_is_the_same_in_hz_at_96_khz() {
         assert!(worst <= 1.2, "{mode}: the 96 kHz response is {worst:.2} dB from 48 kHz up to 15 kHz");
     }
 }
+
+fn sine300(frame: u64, _ch: usize, _: u32) -> f32 {
+    (0.3 * (std::f64::consts::TAU * 300.0 * frame as f64 / 48_000.0).sin()) as f32
+}
+
+/// The output of a state over a tone, with parameter events (the host's tempo at 120)
+fn run_events(state: &Value, frames: usize, events: &[lm_plugin::testing::Timed]) -> Vec<f32> {
+    let d = &DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let complete = registry.complete(d.id, state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+    let processor = registry.build(d.id, state, &cx).unwrap();
+    let mut bench = Bench::effect(processor, spec, 2, 0, sine300);
+    bench.set_tempo(120.0);
+    bench.render(frames, 256, events, false).remove(0)
+}
+
+/// No click on any control move: the largest sample step of the output around a change of each continuous control,
+/// from one end of its range to the other and back, is no bigger than twice the largest step the output makes before
+/// or after it (the tone's own; the filter is centred on the tone so that its output is large). The fixed build's worst
+/// is 1.7 (the 303's cutoff, a glide over 256 frames), and the unglided AutoWah LFO's jump is 2.2. The frequency of a
+/// sweep is printed but not held to this: a move of 83 to 3383 Hz glides over 256 frames, a fast sweep of a band-pass
+/// rather than a click, and the output's own steps are too small there to compare with
+#[test]
+fn no_control_clicks() {
+    let groups: &[(&str, &[&str])] = &[
+        ("autowah", &["wahFreq", "wahQ", "wahDepth", "wahLfoDepth"]),
+        ("sweep1", &["sweepFreq", "sweepQ", "sweepDepthX", "sweepDepthY", "sweepDepthZ", "sweepRate"]),
+        (
+            "sweep2",
+            &[
+                "sweepFreq", "sweepQ", "sweepDepthX", "sweepDepthY", "sweepDepthZ", "sweepRate", "sweepQDepthX",
+                "sweepQDepthY", "sweepQDepthZ", "sweepQRate",
+            ],
+        ),
+        ("vcf303", &["vcfCutoff", "vcfResonance", "vcfEnvMod", "vcfDecay"]),
+    ];
+    let mut failures = Vec::new();
+    for (mode, keys) in groups {
+        for key in *keys {
+            let schema = DESCRIPTOR.schema();
+            let (min, max) = {
+                let p = schema.params.iter().find(|p| p.key == *key).unwrap();
+                (p.min, p.max)
+            };
+            let index = schema.params.iter().position(|p| p.key == *key).unwrap() as u32;
+            for (from, to) in [(min, max), (max, min)] {
+                // the filter centred on the tone, so that its own output is large enough to compare with
+                let mut params: Vec<(&str, f64)> = vec![(key, from)];
+                match *mode {
+                    "autowah" if *key != "wahFreq" => params.push(("wahFreq", 300.0)),
+                    "sweep1" | "sweep2" if *key != "sweepFreq" => params.push(("sweepFreq", 300.0)),
+                    "vcf303" => params.push(("vcfTrigger", 1.0)),
+                    _ => {}
+                }
+                let state = state_of(mode, &params, &[]);
+                let events = [lm_plugin::testing::Timed::new(
+                    48_000,
+                    lm_render::EventKind::Param { index, value: to as f32 },
+                )];
+                let out = run_events(&state, 96_000, &events);
+                let step = |a: usize, b: usize| out[a..b].windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+                let (before, after, at) = (step(40_000, 47_990), step(80_000, 95_990), step(48_000, 52_000));
+                let ratio = at / before.max(after).max(1e-9);
+                println!("{mode} {key} {from:.3} -> {to:.3}: step {at:.3e}, own {before:.3e}/{after:.3e}, ratio {ratio:.2}");
+                if at > before.max(after) * 2.0 + 1e-4 && *key != "sweepFreq" {
+                    failures.push(format!("{mode} {key} {from} -> {to}: ratio {ratio:.2}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "control clicks:\n{}", failures.join("\n"));
+}
+
+/// The sweeps at their widest (the whole range of the cutoff, the rate and the depths at their top) stay finite and
+/// bounded at every rate: the fractal's step is scaled to the rate, and it is split so that no Euler step is bigger
+/// than the original's at 48 kHz (one bigger step made the output of the sweeps rise 40 dB below 48 kHz)
+#[test]
+fn the_sweeps_stay_bounded_at_every_rate() {
+    for rate in [8_000u32, 16_000, 48_000, 96_000] {
+        for freq in [83.0, 3383.0] {
+            for mode in ["sweep1", "sweep2"] {
+                let state = state_of(
+                    mode,
+                    &[
+                        ("sweepFreq", freq),
+                        ("sweepRate", 1.0),
+                        ("sweepQRate", 1.0),
+                        ("sweepDepthX", 1.0),
+                        ("sweepDepthY", 1.0),
+                        ("sweepDepthZ", 1.0),
+                        ("sweepQDepthX", 1.0),
+                        ("sweepQDepthY", 1.0),
+                        ("sweepQDepthZ", 1.0),
+                    ],
+                    &[],
+                );
+                let d = &DESCRIPTOR;
+                let registry = Registry::new(&[d]).unwrap();
+                let complete = registry.complete(d.id, &state).unwrap();
+                let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
+                let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
+                let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+                let processor = registry.build(d.id, &state, &cx).unwrap();
+                let mut bench = Bench::effect(processor, spec, 2, 0, sine300);
+                let out = bench.render(rate as usize * 4, 256, &[], false);
+                let peak = out.iter().flatten().fold(0.0f32, |m, x| m.max(x.abs()));
+                println!("{mode} at {rate} Hz, cutoff {freq}: peak {peak:.3}");
+                assert!(out.iter().flatten().all(|x| x.is_finite()), "{mode} at {rate} Hz: not finite");
+                // the input is 0.3: a band-pass or a low-pass at its resonance stays within a few times that
+                assert!(peak < 1.0, "{mode} at {rate} Hz, cutoff {freq}: peak {peak}");
+            }
+        }
+    }
+}

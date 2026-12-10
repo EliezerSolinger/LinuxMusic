@@ -1,0 +1,15 @@
+Reference renders of the original cmt `phasemod` (Computer Music Toolkit, label `phasemod`, id 1226), from the compiled
+library build/plugins/ladspa/cmt.so, mono, 48 kHz, 0.25 s (12000 frames) each, f32 little-endian.
+
+Ports: 1 Gate, 2 Velocity, 3 Frequency; operator k (1..6) has base 4 + 7(k-1): base Modulation, +1 Octave, +2 Waveform,
++3 Attack, +4 Decay, +5 Sustain, +6 Release. The note is on at frame 256 and off at frame 6016; blocks are 16 frames.
+Velocity is 1 in the references (the instrument multiplies by the note's velocity, the original's operators by it: the
+same line). The driver is the scratch tool described in cmtanalogue/ab/README.
+
+Cases (key -> frequency: 69 = 440 Hz, 57 = 220 Hz, 81 = 880 Hz):
+- defaults.f32: the musical defaults of the port (operator 2 modulated by operator 1 at 0.45, operator 1 an octave up).
+- e_piano.f32: operator 1 triangle, operator 2 modulated by 0.9 at the same octave (0), key 57.
+- stacked_chain.f32: a chain of six modulations 0.3, 0.6, 0.4, 0.5, 0.2, 0 with octaves 0, 1, 0, -1, 1, 0 and waves
+  sine, triangle, square, saw, rectified, sine; key 81.
+- square_saw_long.f32: all six with sustain 1 and decay 2 s, release 0.5, waves square, saw, square, saw, sine, triangle;
+  key 57.
