@@ -1,0 +1,12 @@
+Reference renders of the LADSPA `divider` (swh divider_1186, Audio Divider (Suboctave Generator)), one per case.
+The inputs are written by the test: LM_SUBOCTAVE_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test sub_octave write_references_inputs
+(mono, 4800 frames at 48 kHz; the renderer is tools/ladspa-ab/render, built with: cc -O2 -o <dir>/render tools/ladspa-ab/render.c).
+The original's denominator is the port's plus one for every case above 1: the original never reaches its denominator
+(its count is taken modulo it and reset at every flip), so its N+1 flips after N crossings, which is the port's N.
+Each line: the renderer, the plugin's label, the rate, the input, the output, and the plugin's controls by port name.
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/divider_1186.so divider 48000 div1_defaults.in.f32 div1_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/divider_1186.so divider 48000 div1_burst.in.f32 div1_burst.f32 "Denominator=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/divider_1186.so divider 48000 div2_sweep.in.f32 div2_sweep.f32 "Denominator=3"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/divider_1186.so divider 48000 div4_hot.in.f32 div4_hot.f32 "Denominator=5"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/divider_1186.so divider 48000 div8_bass.in.f32 div8_bass.f32 "Denominator=9"

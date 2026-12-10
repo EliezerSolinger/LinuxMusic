@@ -12,6 +12,7 @@ pub mod effect;
 pub mod amplifier;
 pub mod bass_booster;
 pub mod bass_drive;
+pub mod binaural_pan;
 pub mod bitcrush;
 pub mod calf;
 pub mod chorus;
@@ -28,10 +29,13 @@ pub mod dynamics_processor;
 pub mod echo_family;
 pub mod eq;
 pub mod exciter;
+pub mod filter_lab;
 pub mod flanger;
 pub mod frequency_shifter;
 pub mod graphic_eq;
 pub mod granular_pitch_shifter;
+pub mod harmonic_gen;
+pub mod hermes_filter;
 pub mod isolator;
 pub mod lomm;
 pub mod maletomp;
@@ -46,15 +50,20 @@ pub mod restoration;
 pub mod reverb_sc;
 pub mod room_reverbs;
 pub mod sc_dynamics;
+pub mod scatter_delay;
 pub mod slew_distortion;
 pub mod spectrum_analyzer;
 pub mod spring_reverb;
 pub mod stereo_enhancer;
 pub mod stereo_matrix;
+pub mod sub_octave;
 pub mod tape_echo;
 pub mod tremolo;
 pub mod valve_warmth;
+pub mod vinyl_lofi;
 pub mod vectorscope;
+pub mod vibrato_doppler;
+pub mod wave_folder;
 pub mod wave_shaper;
 
 use lm_plugin::Descriptor;
@@ -64,6 +73,7 @@ pub static ALL: &[&Descriptor] = &[
     &amplifier::DESCRIPTOR,
     &bass_booster::DESCRIPTOR,
     &bass_drive::DESCRIPTOR,
+    &binaural_pan::DESCRIPTOR,
     &bitcrush::DESCRIPTOR,
     &chorus::DESCRIPTOR,
     &compressor::DESCRIPTOR,
@@ -125,10 +135,13 @@ pub static ALL: &[&Descriptor] = &[
     &echo_family::DESCRIPTOR,
     &eq::DESCRIPTOR,
     &exciter::DESCRIPTOR,
+    &filter_lab::DESCRIPTOR,
+    &hermes_filter::DESCRIPTOR,
     &flanger::DESCRIPTOR,
     &frequency_shifter::DESCRIPTOR,
     &graphic_eq::DESCRIPTOR,
     &granular_pitch_shifter::DESCRIPTOR,
+    &harmonic_gen::DESCRIPTOR,
     &isolator::DESCRIPTOR,
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
@@ -143,14 +156,19 @@ pub static ALL: &[&Descriptor] = &[
     &reverb_sc::DESCRIPTOR,
     &room_reverbs::DESCRIPTOR,
     &sc_dynamics::DESCRIPTOR,
+    &scatter_delay::DESCRIPTOR,
     &slew_distortion::DESCRIPTOR,
     &spectrum_analyzer::DESCRIPTOR,
     &spring_reverb::DESCRIPTOR,
     &stereo_enhancer::DESCRIPTOR,
     &stereo_matrix::DESCRIPTOR,
+    &sub_octave::DESCRIPTOR,
     &tape_echo::DESCRIPTOR,
     &tremolo::DESCRIPTOR,
     &valve_warmth::DESCRIPTOR,
+    &vinyl_lofi::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
+    &vibrato_doppler::DESCRIPTOR,
+    &wave_folder::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,
 ];

@@ -44,6 +44,20 @@ from the inventory decide the metal, the knobs, the legends' style, the meters; 
 (see the other faces' pictures) and like a real, handsome unit. Every parameter and field on the face, every
 control working; meters and lamps from the live frame. Save the pictures and look at them; iterate.
 
+## Lessons from wave 1
+
+- The shipped `.so` files are built with `-ffast-math`/`-O3` (see each set's `CMakeLists.txt`): fused multiply-adds,
+  reciprocal divides, rounding where the source floors. When the A/B stalls around -80 dB, rebuild the plugin from
+  its source with those flags to confirm, and mirror the operations (`mul_add` at the same spots); say so in the
+  header. Where feedback amplifies the last bit (reverbs), compare block energy instead and state the floor.
+- `rand()` on the reference platform is Park–Miller (seed 1); use that sequence for a deterministic port.
+- **Audible at defaults**: the unit must make its effect heard at its defaults in every mode. Where the LADSPA
+  defaults are silent or inert (wet 0, feedback -100 %...), choose musical defaults, set the originals' values
+  explicitly in the A/B cases, and add a test that each mode is audible at its defaults.
+- Choice keys get real names: look in the set's `.rdf` files (`ladspa:hasLabel`) before inventing.
+- A face may need a bench binary `crates/lm-rack-face-dev/src/bin/<id>.rs` (one line, see the others) to render.
+- Never leave a background retry loop running when you finish.
+
 ## Rules
 
 - Only your own files plus your registry lines. Do not edit `legado/`, `lm-dsp`, `lm-plugins-analog`,

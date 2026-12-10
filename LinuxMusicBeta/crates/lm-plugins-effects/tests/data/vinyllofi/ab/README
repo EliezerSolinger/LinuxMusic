@@ -1,0 +1,16 @@
+Reference renders of the six original LADSPA plugins (the compiled libraries in build/plugins/ladspa/), one per case.
+The inputs are written by the test: LM_VINYLLOFI_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test vinyl_lofi write_references_inputs
+(mono cases one channel, the stereo cases L R interleaved, 4800 frames at 48 kHz; the renderer is tools/ladspa-ab/render, built with: cc -O2 -o <dir>/render tools/ladspa-ab/render.c).
+Each line: the renderer, the plugin's label, the rate, the input, the output, and the plugin's controls by port name.
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/vynil_1905.so vynil 48000 vinyl_defaults.in.f32 vinyl_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/vynil_1905.so vynil 48000 vinyl_worn.in.f32 vinyl_worn.f32 "Year=1950" "RPM=45" "Surface warping=0.6" "Crackle=0.5" "Wear=0.4"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so lofi 48000 lofi_defaults.in.f32 lofi_defaults.f32 "Opamp Bandwidth Limiting (Hz)=8000"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so lofi 48000 lofi_driven.in.f32 lofi_driven.f32 "Crackling (%)=30" "Powersupply Overloading (%)=60" "Opamp Bandwidth Limiting (Hz)=3000"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/gsm_1215.so gsm 48000 gsm_defaults.in.f32 gsm_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/gsm_1215.so gsm 48000 gsm_error.in.f32 gsm_error.f32 "Dry/wet mix=0.7" "Number of passes=2" "Error rate (bits/block)=3"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/alias_1407.so alias 48000 alias_defaults.in.f32 alias_defaults.f32 "Aliasing level=0.3"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/decimator_1202.so decimator 48000 decimator_defaults.in.f32 decimator_defaults.f32 "Bit depth=8" "Sample rate (Hz)=12000"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/decimator_1202.so decimator 48000 decimator_low.in.f32 decimator_low.f32 "Bit depth=4" "Sample rate (Hz)=24000"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/smooth_decimate_1414.so smoothDecimate 48000 smooth_defaults.in.f32 smooth_defaults.f32 "Resample rate=12000" "Smoothing=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/smooth_decimate_1414.so smoothDecimate 48000 smooth_soft.in.f32 smooth_soft.f32 "Resample rate=24000" "Smoothing=0.5"

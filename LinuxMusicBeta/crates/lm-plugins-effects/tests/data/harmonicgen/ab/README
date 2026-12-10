@@ -1,0 +1,19 @@
+Reference renders of the two original LADSPA plugins of the Harmonic Generator unit (the compiled libraries in
+build/plugins/ladspa/), one per case. The inputs are written by the test: LM_HARMONICGEN_REFS_OUT=<dir> cargo test -p
+lm-plugins-effects --test harmonic_gen write_references_inputs (mono, 4800 frames at 48 kHz).
+
+The renderer is tools/ladspa-ab/render.c built with its block size changed from 256 to 240 frames: a copy made with
+`sed 's/256/240/g' tools/ladspa-ab/render.c > <dir>/render.c`, built with `cc -O2 -o <dir>/render <dir>/render.c -ldl`.
+Reason: the Chebyshev distortion keeps its curve in a local that is not initialised when a run starts between two of
+its fifth samples (a plain defect of the original). A block size that is a multiple of five gives every run a fresh
+curve, so the references are rendered with 240-frame blocks.
+
+Each line: the renderer, the plugin's label, the rate, the input, the output, and the plugin's controls by port name.
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/harmonic_gen_1220.so harmonicGen 48000 harmonics_defaults.in.f32 harmonics_defaults.f32 "Fundamental magnitude=1" "2nd harmonic magnitude=0.4" "3rd harmonic magnitude=0.2"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/harmonic_gen_1220.so harmonicGen 48000 harmonics_sum_over_one.in.f32 harmonics_sum_over_one.f32 "Fundamental magnitude=0.5" "2nd harmonic magnitude=-0.3" "3rd harmonic magnitude=0.2" "5th harmonic magnitude=0.6" "7th harmonic magnitude=0.4"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/harmonic_gen_1220.so harmonicGen 48000 harmonics_sum_under_one.in.f32 harmonics_sum_under_one.f32 "Fundamental magnitude=0.3" "2nd harmonic magnitude=0" "3rd harmonic magnitude=0" "4th harmonic magnitude=0.2" "10th harmonic magnitude=-0.1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/harmonic_gen_1220.so harmonicGen 48000 harmonics_hot.in.f32 harmonics_hot.f32 "Fundamental magnitude=1" "2nd harmonic magnitude=0.5" "3rd harmonic magnitude=0" "10th harmonic magnitude=0.5"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/chebstortion_1430.so chebstortion 48000 chebyshev_defaults.in.f32 chebyshev_defaults.f32 "Distortion=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/chebstortion_1430.so chebstortion 48000 chebyshev_hot.in.f32 chebyshev_hot.f32 "Distortion=3"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/chebstortion_1430.so chebstortion 48000 chebyshev_low.in.f32 chebyshev_low.f32 "Distortion=0.5"

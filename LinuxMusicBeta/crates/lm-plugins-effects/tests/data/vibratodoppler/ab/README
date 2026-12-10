@@ -1,0 +1,36 @@
+A/B references of Vibrato and Doppler (tests/vibrato_doppler.rs). Each .f32 is the output of one LADSPA plugin over the
+case's input, mono, 8000 frames (1/6 s); the test makes the input (the function of the case) and LM_VIBDOP_REFS_OUT=<dir>
+writes it as <case>.in.f32. <lib> is the compiled plugins, build/plugins/ladspa/.
+
+Renderer: tools/ladspa-ab/render.c with its block set to 32 frames (enum { B = 32 }, a copy built with cc -O2). The port
+runs in pieces of 32 frames (the engine's grid) and the vibrato's cosine phase is accumulated per block, so the
+references are rendered at that block size. At 256 the phase is accumulated at other points and single samples flip
+the cosine table index.
+
+Vibrato, centred. The port centres the wet path on the dry path's delay (see the header of src/vibrato_doppler.rs). The
+original's tap_vibrato.c is copied and only its read formula and its depth limit are changed, then compiled with the
+original's flags (-O3 -ffast-math -fno-strict-aliasing -funroll-loops -fPIC -shared, with legado/include for ladspa.h):
+  cp tap_vibrato.c tap_vibrato_centred.c
+  sed -i '' 's/0, ptr->buflen \/ 2);/0, ptr->buflen - 1 - ptr->buflen \/ 2);/' tap_vibrato_centred.c
+  sed -i '' 's|fpos = depth \* (1.0f - cos_table\[(unsigned long) phase\]);|fpos = (float)(ptr->buflen / 2) - depth * cos_table[(unsigned long) phase];|' tap_vibrato_centred.c
+  cc -O3 -ffast-math -fno-strict-aliasing -funroll-loops -fPIC -shared -I<legado>/include -I. -o tap_vibrato_centred.so tap_vibrato_centred.c -lm
+The unmodified copy built the same way reproduces the shipped tap_vibrato.so's output bit for bit (checked on vib_defaults), so the
+build is the original's. The four modulated cases are rendered from tap_vibrato_centred.so; they differ from the shipped
+original only by that centring and the depth limit (the clip is 1527 samples at 48 kHz, not 1528).
+
+render <centred>/tap_vibrato_centred.so tap_vibrato 48000 vib_defaults.in.f32 vib_defaults.f32 "Frequency [Hz]=5" "Depth [%]=2" "Dry Level [dB]=-90" "Wet Level [dB]=0"
+render <centred>/tap_vibrato_centred.so tap_vibrato 48000 vib_deep_clip.in.f32 vib_deep_clip.f32 "Frequency [Hz]=3" "Depth [%]=20" "Dry Level [dB]=-90" "Wet Level [dB]=0"
+render <centred>/tap_vibrato_centred.so tap_vibrato 48000 vib_mix.in.f32 vib_mix.f32 "Frequency [Hz]=6" "Depth [%]=1" "Dry Level [dB]=-6" "Wet Level [dB]=-3"
+render <centred>/tap_vibrato_centred.so tap_vibrato 48000 vib_mid.in.f32 vib_mid.f32 "Frequency [Hz]=6" "Depth [%]=0.5" "Dry Level [dB]=-3" "Wet Level [dB]=0"
+
+The dry path does not depend on the depth, so the dry-only case is the shipped original's own output (exact):
+render <lib>/tap_vibrato.so tap_vibrato 48000 vib_dry_only.in.f32 vib_dry_only.f32 "Frequency [Hz]=5" "Depth [%]=2" "Dry Level [dB]=0" "Wet Level [dB]=-90"
+
+Reflector, the shipped original (it is not centred and has no latency):
+render <lib>/tap_reflector.so tap_reflector 48000 refl_defaults.in.f32 refl_defaults.f32 "Fragment Length [ms]=415" "Dry Level [dB]=-90" "Wet Level [dB]=0"
+render <lib>/tap_reflector.so tap_reflector 48000 refl_short_mix.in.f32 refl_short_mix.f32 "Fragment Length [ms]=100" "Dry Level [dB]=-6" "Wet Level [dB]=-3"
+render <lib>/tap_reflector.so tap_reflector 48000 refl_hot.in.f32 refl_hot.f32 "Fragment Length [ms]=60" "Dry Level [dB]=-90" "Wet Level [dB]=0"
+
+The vibrato's LADSPA defaults are silent (0 Hz, 0 %), so every vibrato case sets its frequency and depth explicitly; the
+port's own defaults (5 Hz, 2 %) are those of vib_defaults. The reflector's first 0.8 s are nearly silent (its ring takes
+that long to fill), so refl_defaults has a small peak; the residue is taken against that peak.

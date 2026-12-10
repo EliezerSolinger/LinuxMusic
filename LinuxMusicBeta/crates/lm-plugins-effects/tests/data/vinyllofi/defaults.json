@@ -1,0 +1,29 @@
+{
+  "plugin:vinyllofi": {
+    "defaults": {
+      "division": "quarter",
+      "mode": "vinyl",
+      "params": {
+        "bandwidth": 8000.0,
+        "bits": 8.0,
+        "crackle": 0.0,
+        "crackling": 0.0,
+        "decimRate": 0.25,
+        "drywet": 1.0,
+        "error": 0.0,
+        "level": 0.3,
+        "mix": 1.0,
+        "overload": 0.0,
+        "passes": 1.0,
+        "rpm": 33.0,
+        "smoothRate": 0.25,
+        "smoothing": 1.0,
+        "warp": 0.0,
+        "wear": 0.0,
+        "year": 1990.0
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

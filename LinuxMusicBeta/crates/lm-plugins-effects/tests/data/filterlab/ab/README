@@ -1,0 +1,20 @@
+A/B references of the Modulated Filter Lab (tests/filter_lab.rs). Each .f32 is the output of one LADSPA plugin over
+the case's input, one channel, 4800 frames at 48 kHz (0.1 s), little-endian f32. The test makes the inputs (the
+functions of each case: a burst, continuous noise at 0.5 or 0.9, a tone with noise); `LM_FILTERLAB_REFS_OUT=<dir>`
+writes them as <case>.in.f32 with commands.txt, for the references to be made again.
+
+The commands, as the renderer (tools/ladspa-ab/render.c, built at /private/tmp/claude-501/wt/ladspa-ab/render) runs
+them, with <lib> the compiled plugins in build/plugins/ladspa/ (caps.so, cmt.so). Every port of each plugin is given
+explicitly as a port index (the renderer takes `index=value`), so the references do not depend on the renderer's own
+defaults. Port indices: AutoWah 1 f, 2 Q, 3 depth. SweepVFI and SweepVFII 1 f, 2 Q, 3 mode (0 low-pass, 1 band-pass),
+4-6 f depth x/y/z, 7 f rate; SweepVFII also 8-10 Q depth x/y/z and 11 Q rate. vcf303 2 trigger, 3 cutoff, 4 resonance,
+5 envelope modulation, 6 decay. The Hermes Filter has its own references (tests/data/hermesfilter/ab/).
+
+render <lib>/caps.so AutoWah 48000 wah_defaults.in.f32 wah_defaults.f32 "1=92.8051" "2=0.2505" "3=0.5"
+render <lib>/caps.so AutoWah 48000 wah_deep.in.f32 wah_deep.f32 "1=300" "2=0.8" "3=1"
+render <lib>/caps.so SweepVFI 48000 sweep1_defaults.in.f32 sweep1_defaults.f32 "1=209.717" "2=0.5" "4=0.25" "5=0.5" "6=1" "7=0.25075" "3=1"
+render <lib>/caps.so SweepVFI 48000 sweep1_lowpass.in.f32 sweep1_lowpass.f32 "1=800" "2=0.9" "4=1" "5=0.3" "6=0.6" "7=0.5" "3=0"
+render <lib>/caps.so SweepVFII 48000 sweep2_defaults.in.f32 sweep2_defaults.f32 "1=209.717" "2=0.5" "4=0.25" "5=0.5" "6=1" "7=0.25075" "8=0.25" "9=0.5" "10=1" "11=0.25075" "3=1"
+render <lib>/caps.so SweepVFII 48000 sweep2_qsweep.in.f32 sweep2_qsweep.f32 "1=209.717" "2=0.5" "4=0.25" "5=0.5" "6=1" "7=0.25075" "8=1" "9=0.6" "10=0.2" "11=0.3" "3=0"
+render <lib>/cmt.so vcf303 48000 vcf_defaults.in.f32 vcf_defaults.f32 "2=0" "3=0.5" "4=0.6" "5=0.5" "6=0.5"
+render <lib>/cmt.so vcf303 48000 vcf_trigger.in.f32 vcf_trigger.f32 "2=1" "3=0.3" "4=0.9" "5=0.8" "6=0.3"

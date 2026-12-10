@@ -191,14 +191,14 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
             "compressor" | "dynamicsprocessor" | "curvedynamics" | "scdynamics" | "polish" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => {
                 ("dynamics", "Dynamics")
             }
-            "eq" | "crossovereq" | "isolator" | "restoration" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
-            "waveshaper" | "slewdistortion" | "valvewarmth" | "bassdrive" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
-            "delay" | "multitapecho" | "roomreverbs" | "doubler" | "delaylab" | "echofamily" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
+            "eq" | "crossovereq" | "filterlab" | "hermesfilter" | "isolator" | "restoration" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
+            "waveshaper" | "slewdistortion" | "vinyllofi" | "harmonicgen" | "wavefolder" | "valvewarmth" | "bassdrive" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
+            "delay" | "multitapecho" | "scatterdelay" | "vibratodoppler" | "roomreverbs" | "doubler" | "delaylab" | "echofamily" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
             | "tapeecho" | "springreverb" | "platereverb" => {
                 ("time", "Delay, reverb and modulation")
             }
-            "stereomatrix" | "stereoenhancer" => ("stereo", "Stereo"),
-            "granularpitchshifter" | "frequencyshifter" => ("pitch", "Pitch and frequency"),
+            "stereomatrix" | "stereoenhancer" | "binauralpan" => ("stereo", "Stereo"),
+            "granularpitchshifter" | "frequencyshifter" | "suboctave" => ("pitch", "Pitch and frequency"),
             _ if id.starts_with("calf-") => ("calf", "Calf Studio Gear"),
             _ if id.starts_with("gx-") => ("guitar", "Guitar rack"),
             _ => ("other", "Other"),
@@ -247,6 +247,15 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("echofamily", "Tape delay, TAP stereo echo with cross, Haas and swap, and reverse delay; tempo sync and ducking"),
         ("polish", "One-knob enhancer: six characters over a four-band engine, level-matched, with a -1 dBTP safety limiter"),
         ("bassdrive", "Multiband bass overdrive: a clean low end and dirt on the mids and highs, blended to taste"),
+        ("vinyllofi", "Record and lo-fi ageing: worn vinyl, lo-fi console, GSM phone codec, aliasing and two decimators"),
+        ("harmonicgen", "Ten harmonic levels build the waveform, or Chebyshev distortion with a drive"),
+        ("filterlab", "Modulated filters: AutoWah with a tempo LFO, two Lorenz-fractal sweeps and a 303-style filter"),
+        ("hermesfilter", "Modular filter path: LFOs and oscillators into ring modulators and a three-band split, each band with its filter and echo"),
+        ("scatterdelay", "Texture delays: a multi-tap Delayorama with random spread and a granular cloud"),
+        ("wavefolder", "Nine waveshapers: folding, sine wrap, crossover, diode, pointer cast, shaper, disintegrator, sine fold and an oversampled clipper"),
+        ("vibratodoppler", "A pitch vibrato and a moving-reflector Doppler in one box"),
+        ("binauralpan", "Places a mono source around the head for headphones, by dummy-head responses in 5-degree steps"),
+        ("suboctave", "Octave divider: a square wave at 1/N of the input's pitch, with a tracking gate"),
         ("maletomp", "Handmade tube vari-mu compressor: stereo linked, four modes, one big VU"),
         ("chorus", "Stereo bucket-brigade chorus and ensemble, with a vibrato mode"),
         ("phaser", "Studio phase shifter: 4 to 12 stages swept in octaves, with feedback"),

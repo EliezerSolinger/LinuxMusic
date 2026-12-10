@@ -1,0 +1,10 @@
+{
+  "plugin:binauralpan": {
+    "defaults": {
+      "params": {
+        "pan": 0.0
+      }
+    },
+    "version": 1
+  }
+}

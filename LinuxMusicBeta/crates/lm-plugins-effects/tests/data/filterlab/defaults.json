@@ -1,0 +1,32 @@
+{
+  "plugin:filterlab": {
+    "defaults": {
+      "mode": "autowah",
+      "params": {
+        "sweepDepthX": 0.25,
+        "sweepDepthY": 0.5,
+        "sweepDepthZ": 1.0,
+        "sweepFreq": 209.717,
+        "sweepQ": 0.5,
+        "sweepQDepthX": 0.25,
+        "sweepQDepthY": 0.5,
+        "sweepQDepthZ": 1.0,
+        "sweepQRate": 0.25075,
+        "sweepRate": 0.25075,
+        "vcfCutoff": 0.5,
+        "vcfDecay": 0.5,
+        "vcfEnvMod": 0.5,
+        "vcfResonance": 0.6,
+        "vcfTrigger": 0.0,
+        "wahDepth": 0.5,
+        "wahFreq": 92.8051,
+        "wahLfoDepth": 0.0,
+        "wahQ": 0.2505
+      },
+      "sweepOut": "bandpass",
+      "wahDirection": "up",
+      "wahLfoNote": "quarter"
+    },
+    "version": 1
+  }
+}

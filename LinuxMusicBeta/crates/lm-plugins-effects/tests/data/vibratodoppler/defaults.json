@@ -1,0 +1,17 @@
+{
+  "plugin:vibratodoppler": {
+    "defaults": {
+      "mode": "vibrato",
+      "params": {
+        "reflDry": -90.0,
+        "reflFragment": 415.0,
+        "reflWet": 0.0,
+        "vibDepth": 2.0,
+        "vibDry": -90.0,
+        "vibFreq": 5.0,
+        "vibWet": 0.0
+      }
+    },
+    "version": 1
+  }
+}

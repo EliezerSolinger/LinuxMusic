@@ -1,0 +1,28 @@
+{
+  "plugin:wavefolder": {
+    "defaults": {
+      "mode": "foldover",
+      "oversample": "off",
+      "params": {
+        "clipCeiling": -0.9151498,
+        "clipGain": 6.0,
+        "clipKnee": 0.0,
+        "diodeMode": 0.5,
+        "disMult": 0.0,
+        "disProb": 0.5,
+        "foldDrive": 0.0,
+        "foldSkew": 0.0,
+        "pointCutoff": 35.524,
+        "pointWet": 0.5,
+        "shapeAmount": -2.0,
+        "shapeMorph": 0.0,
+        "sinWrap": 1.0,
+        "sineFolds": 1.0,
+        "sineLimit": 1.0,
+        "xoverAmp": 0.03,
+        "xoverSmooth": 1.0
+      }
+    },
+    "version": 1
+  }
+}

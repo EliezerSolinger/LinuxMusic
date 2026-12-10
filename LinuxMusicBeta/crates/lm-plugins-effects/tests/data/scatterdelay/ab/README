@@ -1,0 +1,25 @@
+A/B references of Scatter Delay (tests/scatter_delay.rs). Each .f32 is the mono output of one LADSPA plugin over the
+case's input: the test makes the input (the function of the case in the test, written with LM_SCATTER_REFS_OUT=<dir>
+as <case>.in.f32 with commands.txt; the inputs are not kept here). Frames are 48 kHz, one channel.
+
+The commands, as the renderer (tools/ladspa-ab/render.c, built at /private/tmp/claude-501/wt/ladspa-ab/render, 256-frame
+blocks) runs them, with <lib> the compiled plugins in build/plugins/ladspa/:
+
+Delayorama (delayorama_1402.so) at 256-frame blocks:
+render <lib>/delayorama_1402.so delayorama 48000 <case>.in.f32 <case>.f32 "<port name>=<value>" ...
+  delay_defaults, delay_echoes, delay_random, delay_rising_taps (the settings are in the test's CASES and commands.txt).
+
+Granular Scatter (cmt.so grain_scatter): the original counts its grains once per block of the host, and rounds the count
+to a whole number, so at 256-frame blocks a density of 10 never sounds. The port draws once per period of the smallest
+whole number of 256-frame blocks holding one grain on average (4864 frames at density 10, 6144 at density 8), so the
+references are the original compiled with its block at that length: the renderer's source (tools/ladspa-ab/render.c)
+with `enum { B = 4864 }` (grains_short_scatter) and `enum { B = 6144 }` (grains_cloud), built with cc -O2 as the renderer.
+  grains_short_scatter: render <lib>/cmt.so grain_scatter 48000 ... "Density (Grains/s)=10" "Scatter (s)=0.1" (the rest
+  at the LADSPA defaults: Grain Length 0.2, Grain Attack 0.05), at block 4864.
+  grains_cloud: render <lib>/cmt.so grain_scatter 48000 ... "Density (Grains/s)=8" "Scatter (s)=0.05" "Grain Length (s)=0.1"
+  "Grain Attack (s)=0.03", at block 6144.
+
+The commands of every case, one line each, are in the test's CASES and in commands.txt written by LM_SCATTER_REFS_OUT.
+The Delayorama's rand() is the reference platform's Park-Miller generator (its srand(seed) at each change of taps; the
+cases with a random seed agree to about -140 dB, so the generator is the same). The residues of the port are in the
+test's output (about -138 dB on the delay cases).

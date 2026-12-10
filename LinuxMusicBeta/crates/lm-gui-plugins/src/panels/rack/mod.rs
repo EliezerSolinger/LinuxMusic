@@ -12,6 +12,7 @@ pub mod amplifier;
 pub mod amplifikation;
 pub mod bassbooster;
 pub mod bassdrive;
+pub mod binauralpan;
 pub mod bitcrush;
 pub mod chorus;
 pub mod compressor;
@@ -27,10 +28,13 @@ pub mod dynamicsprocessor;
 pub mod echofamily;
 pub mod eq;
 pub mod exciter;
+pub mod filterlab;
 pub mod flanger;
 pub mod frequencyshifter;
 pub mod granularpitchshifter;
 pub mod graphiceq;
+pub mod harmonicgen;
+pub mod hermesfilter;
 pub mod isolator;
 pub mod lomm;
 pub mod maletomp;
@@ -44,16 +48,21 @@ pub mod platereverb;
 pub mod restoration;
 pub mod reverbsc;
 pub mod roomreverbs;
+pub mod scatterdelay;
 pub mod scdynamics;
 pub mod slewdistortion;
 pub mod spectrumanalyzer;
 pub mod springreverb;
 pub mod stereoenhancer;
 pub mod stereomatrix;
+pub mod suboctave;
 pub mod tapeecho;
 pub mod tremolo;
 pub mod valvewarmth;
+pub mod vinyllofi;
 pub mod vectorscope;
+pub mod vibratodoppler;
+pub mod wavefolder;
 pub mod waveshaper;
 
 type SpecFn = fn() -> &'static PanelSpec;
@@ -65,6 +74,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (amplifikation::ID, || &amplifikation::FACE),
     (bassbooster::ID, || &bassbooster::FACE),
     (bassdrive::ID, || &bassdrive::FACE),
+    (binauralpan::ID, || &binauralpan::FACE),
     (bitcrush::ID, || &bitcrush::FACE),
     (chorus::ID, || &chorus::FACE),
     (compressor::ID, || &compressor::FACE),
@@ -80,10 +90,13 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (echofamily::ID, || &echofamily::FACE),
     (eq::ID, || &eq::FACE),
     (exciter::ID, || &exciter::FACE),
+    (filterlab::ID, || &filterlab::FACE),
     (flanger::ID, || &flanger::FACE),
+    (hermesfilter::ID, || &hermesfilter::FACE),
     (frequencyshifter::ID, || &frequencyshifter::FACE),
     (granularpitchshifter::ID, || &granularpitchshifter::FACE),
     (graphiceq::ID, || &graphiceq::FACE),
+    (harmonicgen::ID, || &harmonicgen::FACE),
     (isolator::ID, || &isolator::FACE),
     (lomm::ID, || &lomm::FACE),
     (maletomp::ID, || &maletomp::FACE),
@@ -97,16 +110,21 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (restoration::ID, || &restoration::FACE),
     (reverbsc::ID, || &reverbsc::FACE),
     (roomreverbs::ID, || &roomreverbs::FACE),
+    (scatterdelay::ID, || &scatterdelay::FACE),
     (scdynamics::ID, || &scdynamics::FACE),
     (slewdistortion::ID, || &slewdistortion::FACE),
     (spectrumanalyzer::ID, || &spectrumanalyzer::FACE),
     (springreverb::ID, || &springreverb::FACE),
     (stereoenhancer::ID, || &stereoenhancer::FACE),
     (stereomatrix::ID, || &stereomatrix::FACE),
+    (suboctave::ID, || &suboctave::FACE),
     (tapeecho::ID, || &tapeecho::FACE),
     (tremolo::ID, || &tremolo::FACE),
     (valvewarmth::ID, || &valvewarmth::FACE),
+    (vinyllofi::ID, || &vinyllofi::FACE),
     (vectorscope::ID, || &vectorscope::FACE),
+    (vibratodoppler::ID, || &vibratodoppler::FACE),
+    (wavefolder::ID, || &wavefolder::FACE),
     (waveshaper::ID, || &waveshaper::FACE),
 ];
 
