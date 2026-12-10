@@ -712,6 +712,44 @@ impl EffectWindow {
         )
     }
 
+    /// The zoom button on a unit's ear: the same faceplate, large, in a window of its own
+    fn ear_zoom(&self, index: usize, x: &PluginView, cx: &Context<Self>) -> Option<AnyElement> {
+        let face = unit_of(&x.plugin).is_some_and(|u| u.2);
+        let unit = lm_gui_plugins::panel_place(&x.plugin) == Some(lm_gui_plugins::PanelPlace::RackUnit);
+        if !face && !unit {
+            return None;
+        }
+        let id = x.id;
+        let plugin = x.plugin.clone();
+        Some(
+            div()
+                .id(("ef-ear-zoom", id.number as usize))
+                .debug_selector(move || format!("ef-ear-zoom-{index}"))
+                .w(px(12.))
+                .h(px(12.))
+                .flex_none()
+                .rounded(px(2.))
+                .border_1()
+                .border_color(gpui::rgb(0x0a0a0a))
+                .bg(gpui::rgb(0x5a5d62))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(9.))
+                .text_color(gpui::rgb(0x101112))
+                .child("+")
+                .cursor_pointer()
+                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Open large in a window")).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(cx.listener(move |w, _, _, cx| {
+                    let title = plugin_name(&w.scx.core.read(cx).port().plugins(), &plugin).to_string();
+                    let p = plugin.clone();
+                    let _ = w.scx.workspace.update(cx, |ws, cx| ws.open_unit_zoom(id, &p, title, cx));
+                }))
+                .into_any_element(),
+        )
+    }
+
     /// A rack unit: its panel as its faceplate, always shown. A click with the right button on it opens the
     /// effect's menu; bypassed, it is dimmed
     fn rack_unit(&self, index: usize, x: &PluginView, pill: bool, cx: &Context<Self>) -> AnyElement {
@@ -755,7 +793,8 @@ impl EffectWindow {
                         .rounded(px(4.))
                         .bg(gpui::rgba(0x000000a0))
                         .child(self.ear_light(index, x, cx))
-                        .children(self.ear_button(index, x, cx)),
+                        .children(self.ear_button(index, x, cx))
+                        .children(self.ear_zoom(index, x, cx)),
                 )
             })
             // the faceplate's POWER switch is the effect's bypass
@@ -1101,14 +1140,17 @@ impl Render for EffectWindow {
                     Home::Left => {
                         left.push(self.ear_light(p.index, x, cx));
                         left.extend(self.ear_button(p.index, x, cx));
+                        left.extend(self.ear_zoom(p.index, x, cx));
                     }
                     Home::Right => {
                         right.push(self.ear_light(p.index, x, cx));
                         right.extend(self.ear_button(p.index, x, cx));
+                        right.extend(self.ear_zoom(p.index, x, cx));
                     }
                     Home::Both => {
                         left.push(self.ear_light(p.index, x, cx));
                         right.extend(self.ear_button(p.index, x, cx));
+                        right.extend(self.ear_zoom(p.index, x, cx));
                     }
                     Home::Inside => {}
                 }

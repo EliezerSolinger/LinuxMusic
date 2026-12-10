@@ -751,6 +751,28 @@ fn effects(cx: &mut TestAppContext) {
     let _ = insert;
 }
 
+/// A rack unit's zoom button: the same faceplate, large, in a window of its own; a second click brings it to the
+/// front, no second window
+#[gpui::test]
+fn a_rack_unit_opens_large_in_a_window(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let id = some_channel(&ws, cx);
+    let node = Value::object([("plugin", Value::text("maletomp")), ("state", Value::empty_object())]);
+    let op = lm_port::EditOp::Insert { temp: 1, parent: lm_port::Ref::Id(id), list: "inserts".into(), index: 0, node };
+    core(&ws, cx).update(cx, |core, _| {
+        core.report(|pt| pt.apply(lm_port::Label::new("test"), vec![op]));
+    });
+    settle(cx);
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(id, cx));
+    settle(cx);
+    let before = cx.update(|_, app| app.windows().len());
+    click(cx, "ef-ear-zoom-0");
+    assert_eq!(cx.update(|_, app| app.windows().len()), before + 1, "the zoom opens a window");
+    click(cx, "ef-ear-zoom-0");
+    assert_eq!(cx.update(|_, app| app.windows().len()), before + 1, "once");
+}
+
 /// The send button on another strip: the selected channel's send to it, made and removed; its knob moves the amount.
 /// An FX knob makes the send to its return and moves it in the same gesture
 #[gpui::test]

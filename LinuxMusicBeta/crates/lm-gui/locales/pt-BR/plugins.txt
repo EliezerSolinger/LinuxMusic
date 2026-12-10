@@ -71,6 +71,7 @@ Reset the effect = Reiniciar o efeito
 Effects = Efeitos
 Chain latency: {0} (compensated) = Latência da cadeia: {0} (compensada)
 Bypass all = Desligar todos
+Open large in a window = Abrir grande numa janela
 Turn all on = Ligar todos
 loading… = carregando…
 + effect · {0} = + efeito · {0}

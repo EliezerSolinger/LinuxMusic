@@ -98,6 +98,8 @@ pub struct Workspace {
     detached: Vec<(Detachable, gpui::AnyWindowHandle)>,
     /// The plugins whose panel is in a window of its own (too large for a dock), by node
     popups: Vec<(NodeId, gpui::AnyWindowHandle)>,
+    /// The rack units opened large, in windows of their own (the zoom button on a unit)
+    zooms: Vec<(NodeId, gpui::AnyWindowHandle)>,
 }
 
 /// What a detached window shows: the page or screen, with the guard that closes the gestures a release outside
@@ -139,6 +141,72 @@ impl Render for PluginPopup {
             .bg(c(THEME.bg1))
             .child(self.view.clone())
             .child(lm_gui_plugins::release_guard(self.core.downgrade()))
+    }
+}
+
+/// A rack unit's faceplate in a window of its own, drawn as large as the window lets it (the zoom of the rack's
+/// unit): the same face as in the rack, with its POWER switch as the effect's bypass
+struct ZoomPopup {
+    panel: Entity<lm_gui_plugins::PluginPanel<Core>>,
+    plugin: String,
+    /// The face's own size (at zoom 1)
+    base: (f32, f32),
+    core: Entity<Core>,
+    node: NodeId,
+    activation: Option<gpui::Subscription>,
+    _observe: gpui::Subscription,
+}
+
+impl Render for ZoomPopup {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.activation.is_none() {
+            self.activation = Some(lm_gui_plugins::guard_activation(self.core.clone(), window, cx));
+        }
+        let Some(view) = self.core.read(cx).port().find(self.node) else {
+            window.remove_window();
+            return div().into_any_element();
+        };
+        let bypass = view.get("bypass").and_then(Value::as_bool).unwrap_or(false);
+        // the face fills the window, its proportions kept
+        let size = window.viewport_size();
+        let zoom = (size.width.as_f32() / self.base.0).min(size.height.as_f32() / self.base.1).clamp(0.25, 4.0);
+        self.panel.update(cx, |p, cx| p.set_zoom(zoom, cx));
+        let (node, core) = (self.node, self.core.clone());
+        div()
+            .size_full()
+            .bg(gpui::rgb(0x18191b))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                div()
+                    .relative()
+                    .w(px(self.base.0 * zoom))
+                    .h(px(self.base.1 * zoom))
+                    .when(bypass, |d| d.opacity(0.55))
+                    .child(self.panel.clone())
+                    .children(lm_gui_plugins::rack_power(&self.plugin).map(|(x, y)| {
+                        div()
+                            .id("zoom-power")
+                            .absolute()
+                            .left(px((x - 14.0) * zoom))
+                            .top(px((y - 20.0) * zoom))
+                            .w(px(28. * zoom))
+                            .h(px(40. * zoom))
+                            .cursor_pointer()
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |_, _, _, cx| {
+                                crate::screens::instrument::apply_ops(
+                                    &core,
+                                    "Bypass",
+                                    vec![lm_port::EditOp::set(node, &["bypass"], Value::bool(!bypass))],
+                                    cx,
+                                );
+                            }))
+                    })),
+            )
+            .child(lm_gui_plugins::release_guard(self.core.downgrade()))
+            .into_any_element()
     }
 }
 
@@ -298,6 +366,7 @@ impl Workspace {
             device_failed: false,
             detached: Vec::new(),
             popups: Vec::new(),
+            zooms: Vec::new(),
             _activation: activation,
         };
         // what is there at the start is not news: only the notices that come later float
@@ -1333,6 +1402,55 @@ impl Workspace {
         });
         if let Ok(handle) = opened {
             self.popups.push((node, handle.into()));
+        }
+    }
+
+    /// A rack unit's faceplate (its face, or the panel that is its unit) in a window of its own, large: opened, or
+    /// brought to the front when it is open already. The window opens at 1.6 times the face (as much as the screen
+    /// lets it) and the face follows the window's size
+    pub fn open_unit_zoom(&mut self, node: NodeId, plugin: &str, title: String, cx: &mut Context<Self>) {
+        self.zooms.retain(|(_, h)| h.update(cx, |_, _, _| ()).is_ok());
+        if let Some((_, h)) = self.zooms.iter().find(|(n, _)| *n == node) {
+            let _ = h.update(cx, |_, window, _| window.activate_window());
+            return;
+        }
+        let core = self.core.clone();
+        let face = lm_gui_plugins::rack_face(plugin).is_some();
+        let Some(base) = (if face { lm_gui_plugins::rack_face(plugin).map(|f| f.size) } else { lm_gui_plugins::panel_size(plugin) })
+        else {
+            return;
+        };
+        let zoom = 1.6f32.min(1500.0 / base.0).min(900.0 / base.1).max(0.5);
+        let plugin = plugin.to_owned();
+        let options = gpui::WindowOptions {
+            titlebar: Some(gpui::TitlebarOptions { title: Some(title.into()), ..Default::default() }),
+            window_bounds: Some(gpui::WindowBounds::Windowed(gpui::Bounds::new(
+                gpui::point(px(100.), px(100.)),
+                gpui::size(px(base.0 * zoom), px(base.1 * zoom)),
+            ))),
+            kind: gpui::WindowKind::Floating,
+            ..Default::default()
+        };
+        let opened = cx.open_window(options, move |window, cx| {
+            let panel = if face {
+                lm_gui_plugins::open_face(&plugin, node, core.clone(), zoom, cx)
+            } else {
+                lm_gui_plugins::open_entity(&plugin, node, core.clone(), cx)
+            };
+            let Some(panel) = panel else { return cx.new(|cx| gpui_component::Root::new(cx.new(|_| gpui::Empty), window, cx)) };
+            let popup = cx.new(|cx| ZoomPopup {
+                panel,
+                plugin: plugin.clone(),
+                base,
+                node,
+                activation: None,
+                _observe: cx.observe(&core, |_, _, cx| cx.notify()),
+                core,
+            });
+            cx.new(|cx| gpui_component::Root::new(popup, window, cx))
+        });
+        if let Ok(handle) = opened {
+            self.zooms.push((node, handle.into()));
         }
     }
 
