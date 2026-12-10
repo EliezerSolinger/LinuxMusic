@@ -1,0 +1,12 @@
+{
+  "plugin:ce2": {
+    "defaults": {
+      "params": {
+        "depth": 0.5,
+        "engaged": 1.0,
+        "rate": 0.5
+      }
+    },
+    "version": 1
+  }
+}

@@ -79,6 +79,29 @@ próximo.
       swing do amplificador em 7,5 V (o supply de 18 V; a referência não tem trilhos, então acima disso o swing decide).
       Contra o circuito: nível até 0,27 dB e distorção em 15 %. Plugin `klon` (params `gain`, `treble`, `level` e o pedal
       `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
+- [x] Boss CE-2 Chorus (10/12), com o BBD. O circuito (`spice/ce2.cir`, do esquema e da lista de peças do "Pork Barrel" da
+      Madbean Pedals, clone do CE-2 cujos valores são os do pedal, sem o pot BLEND: buffer de entrada com C1, R2, R3 e o
+      primeiro transistor; o pré-ênfase IC1_A com R5 || (R6 + C3) na entrada e R8 || C4 na realimentação, ganho 1 que sobe a
+      5,7 nos agudos; o filtro de entrada do BBD, C8 R14 e R15 C9, R16 C10, R17 C11 com C10 ligado ao emissor do segundo
+      transistor (bootstrap); o BBD MN3007; o filtro de saída, C13 R21, R22 C14, R23 C15 (bootstrap no terceiro transistor),
+      R24 C16, e C17 R27; o somador/de-ênfase IC1_B com R9 R45 no caminho seco e R26 R46 no molhado, e R12 C7 R13 na saída;
+      transistores 2SC945 no híbrido-pi, gm 13,9 mS, 4558 como transcondutância de ganho 1e5 e GBW 3 MHz) é a referência do
+      caminho de áudio, A/B contra o ngspice a -114 e -85 dB (`ce2-out`, `ce2-wet`). O CE-2 não tem compander: o pré-ênfase e o
+      de-ênfase são a redução de ruído. Por equações, a 2x: cada estágio como uma rede nodal com seguidores e amplificadores
+      ideais (matriz invertida uma vez, trapézio nos capacitores), o BBD por baldes (512 períodos de clock, o sinal amostrado
+      nos instantes do clock e retido, ganho 0,8 na carga de 56k, limite suave em 1,5 V), o clock do MN3101 como o oscilador
+      RC (C21 carregado por R39 e pela corrente do LFO via Q4, R35 e D1, zerado por Q5 e D2: o período pela integral de
+      C dV / I, de tabela), dividido por 2 como o chip, o LFO do esquema (IC4_A, o Schmitt com R30 R31, e IC4_B, o
+      integrador com R33, C19 e o pot RATE: 0,32 a 3,56 Hz; triângulo de ±2 V) e o pot DEPTH com R34 C20. O atraso vai de
+      2,9 a 4,3 ms com DEPTH no máximo (o oscilador a 236 kHz sem corrente do D1, até 372 kHz). Contra o circuito: o caminho
+      estático (o BBD como ganho, sem atraso) até 0,20 dB de 60 Hz a 14 kHz; o atraso, o clock e o LFO por comportamento
+      (`tests/ce2.rs`). Não verificado: o chip MN3101 e a faixa de excursão do TL062 não têm folha de dados lida aqui: o limiar
+      do inversor (metade do supply), o nível de reset (0,75 V), a divisão por 2, o ganho de inserção do BBD (0,8) e o limite
+      de 1,5 V são estimativas; o LFO no motor não roda (o comparador regenera mais rápido que qualquer passo), então
+      `spice/ce2-lfo.cir` só no ngspice: a frequência 8 % acima das equações e o triângulo de ±1,86 V (as equações: ±2,05 V
+      do comparador ideal), por causa do joelho dos grampos do modelo do TL062; sem ruído nem o tique do clock. Plugin `ce2`
+      (params `rate`, `depth` e o pedal `engaged`, 0 a 1; 0,5, 0,5 e ligado), mono por canal, cada canal com o seu LFO. O
+      registro em `ALL` e o navegador vêm com a face
 - [x] Fulltone OCD (10/12), versão 3 (lista de peças da PCB Guitar Mania: R2 10k, R3 1M, R4 2k2, R9 39k, C1 22n, C2 68n,
       C3 220p, DRIVE 1M, TONE 10k, VOLUME 500k). O esquema do pedal é uma imagem que não se lê por máquina: a ligação dos
       estágios é reconstruída da lista de peças e das análises publicadas (Analog Is Not Dead), e isso é dito no código.

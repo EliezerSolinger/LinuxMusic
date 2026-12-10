@@ -1,0 +1,84 @@
+* Boss CE-2 Chorus, the audio path (one channel), from the schematic and bill of materials of the "Pork Barrel" (Madbean
+* Pedals, 2019, a CE-2 clone whose values are the CE-2's; the BLEND pot omitted, as in the original): the input
+* (C1 R2 R3), Q1 an emitter follower, the pre-emphasis stage (IC1_A, R5 || (R6 C3) in, R8 || C4 across), the wet path's
+* filters (C8 R14, R15 C9, R16 C10 bootstrapped to Q2's emitter, R17 C11), Q2, the BBD (MN3007) as a gain with no delay
+* (the engine has no bucket brigade: the equations' model has its static gain 0.8 into its 56 k load), its output filters
+* (C13 R21, R22 C14, R23 C15 bootstrapped to Q3's emitter, R24 C16), Q3, C17 R27, the summing stage (IC1_B: R9 R45 and
+* R26 R46 in, R11 || C5 || (R10 C6) across) and the output (R12 C7 R13).
+* The signal is the small signal about the bias (VB = VD / 2, the pedal's 9 V supply with its protection diode and 33 ohm):
+* the bias node is the ground here. The transistors (2SC945 class, hfe 300) in the hybrid-pi: gm 13.9 mS at the 0.36 mA
+* the 10 k emitter resistors carry, rpi 21.6 k. The 4558s as a gain of 1e5 with a 3 MHz gain-bandwidth behind a low output resistance.
+VIN in 0 0
+R1 in 0 1meg
+C1 in a 47n
+R2 a b1 1k
+R3 b1 0 470k
+Rpi1 b1 e1 21.6k
+Gq1 0 e1 b1 e1 13.9m
+R4 e1 0 10k
+C2 e1 x 1u
+R5 x y 47k
+C3 x m6 6.8n
+R6 m6 y 10k
+* IC1_A: inverting, + at ground (through R7, 10 k, at the bias)
+Gu1 0 p1 0 y 1m
+Rp1 p1 0 100meg
+Cp1 p1 0 53p
+Gb1 0 u1 p1 u1 10
+R8 y u1 47k
+C4 y u1 100p
+* the wet path's input filter
+C8 u1 w1 33n
+R14 w1 0 100k
+R15 w1 w2 10k
+C9 w2 0 3.3n
+R16 w2 w3 10k
+C10 w3 e2 8.2n
+R17 w3 b2 10k
+C11 b2 0 470p
+Rpi2 b2 e2 21.6k
+Gq2 0 e2 b2 e2 13.9m
+R18 e2 0 10k
+R19 e2 bin 4.7k
+* the BBD: a gain of 0.8 (static: no delay), its load R20 to the supply (ground here)
+Gp 0 pb bin pb 10
+Rd1 pb pd 200
+Rd2 pd 0 800
+Gb4 0 o pd o 10
+R20 o 0 56k
+* the wet path's output filter
+C13 o s2 33n
+R21 s2 0 330k
+R22 s2 t1 10k
+C14 t1 0 3.3n
+R23 t1 t2 10k
+C15 t2 e3 8.2n
+R24 t2 b3 10k
+C16 b3 0 470p
+Rpi3 b3 e3 21.6k
+Gq3 0 e3 b3 e3 13.9m
+R25 e3 0 10k
+C17 e3 r 33n
+R27 r 0 1meg
+R26 r q 27k
+R46 q f 20k
+* the dry path
+R9 u1 mm 27k
+R45 mm f 20k
+* IC1_B: inverting, + at ground
+Gu2 0 p2 0 f 1m
+Rp2 p2 0 100meg
+Cp2 p2 0 53p
+Gb2 0 u2 p2 u2 10
+R11 f u2 47k
+C5 f u2 100p
+C6 f c6 6.8n
+R10 c6 u2 10k
+* the output
+R12 u2 oa 470
+C7 oa out 1u
+R13 out 0 100k
+*@ output out out 0
+*@ output pre u1 0
+*@ output wet r 0
+*@ output bbd bin 0

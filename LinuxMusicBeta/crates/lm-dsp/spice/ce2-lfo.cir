@@ -1,0 +1,33 @@
+* NOT in the engine's A/B (the comparator's regeneration is faster than any step the engine can hold: it runs in ngspice only,
+* `.tran 5u 8 uic` with `.ic v(ob)=0.1 v(ib)=4.375`). Boss CE-2 Chorus, the LFO: IC4_A (TL062) a Schmitt trigger, R30 from its output and R31 from IC4_B's to its + input; IC4_B an
+* integrator (R33, C19, the RATE pot with R32 to the reference). The reference is VC / 2 (R28 R29, 8.75 V supply). The TL062's
+* output stage as the rails it reaches on this supply (1.5 V in from each: a clamp of the gain stage's node, the 0.58 V of the
+* 1N914-model diode at the 1 mA the stage gives allowed for). Parts from the "Pork Barrel" schematic.
+VREF ref 0 DC 4.375
+VH hh 0 DC 6.67
+VL hl 0 DC 2.08
+* IC4_A
+Gua 0 pa tp ref 1m
+Rpa pa 0 100meg
+Cpa pa 0 53p
+Gba 0 oa pa oa 10
+Dha pa hh CLIP
+Dla hl pa CLIP
+R30 oa tp 47k
+R31 ob tp 33k
+* IC4_B, inverting: - at ib, + at the reference
+Gub 0 pb ref ib 1m
+Rpb pb 0 100meg
+Cpb pb 0 53p
+Gbb 0 ob pb ob 10
+Dhb pb hh CLIP
+Dlb hl pb CLIP
+C19 ib ob 100n
+R33 w ib 1meg
+* the RATE pot (100 k): the top at IC4_A's output, the bottom through R32 to the reference
+RT oa w 50k
+RB w rl 50k
+R32 rl ref 10k
+.model CLIP D(IS=2.52n N=1.752)
+*@ output tri ob ref
+*@ output sq oa ref

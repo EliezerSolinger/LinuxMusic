@@ -20,6 +20,7 @@ pub mod la2a;
 pub mod mdx1400;
 pub mod memoryman;
 pub mod dd3;
+pub mod ce2;
 pub mod klon;
 pub mod ocd;
 pub mod phase90;
