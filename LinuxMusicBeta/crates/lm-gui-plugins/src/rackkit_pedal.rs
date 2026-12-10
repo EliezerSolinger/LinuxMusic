@@ -11,8 +11,8 @@
 //! high, and with the rails, its shadow and the room the cables need, three units (210 px) would crowd it.
 //!
 //! The footswitch of a pedal is the unit's bypass: [`Pedal::power`] is its centre, which the face's plugin hands to
-//! `rack_power` (the rack puts its bypass button over it). The status LED is drawn lit (a bypassed unit is dimmed by
-//! the rack itself; a face cannot read the bypass state). A face declares a pedal as a `const`:
+//! `rack_power` (the rack puts its bypass button over [`Pedal::power_area`]). The status LED is lit while the unit works
+//! and dark when bypassed (`SurfaceCx::bypass`; the rack also dims a bypassed unit). A face declares a pedal as a `const`:
 //!
 //! ```ignore
 //! const PEDAL: Pedal = Pedal::new(PedalKind::Standard, PedalFinish::Powder(0x2f9a52), "TUBE DRIVER")
@@ -286,6 +286,16 @@ impl Pedal {
         self.layout().foot
     }
 
+    /// The footswitch's hit area as the rack's bypass button (centre x, centre y, width, height): around the 3PDT
+    /// switch, or on the `Compact` kind the whole plate (the pedal is stepped on anywhere on it)
+    pub fn power_area(&self) -> (f32, f32, f32, f32) {
+        let l = self.layout();
+        match l.plate {
+            Some((x, y, w, h)) => (x + w / 2.0, y + h / 2.0, w, h),
+            None => (l.foot.0, l.foot.1, 28.0, 40.0),
+        }
+    }
+
     /// The knobs and mini switches as controls, the tray at `(dx, dy)` on the face (0, 0 on a pedal's own face)
     pub fn controls(&self, dx: f32, dy: f32) -> Vec<Control> {
         let l = self.layout();
@@ -329,6 +339,11 @@ impl Pedal {
 
     /// Draws the tray, the pedal on it and every legend, in a canvas of the tray's size
     pub fn draw(&self, c: &mut Canvas) {
+        self.draw_state(c, true);
+    }
+
+    /// [`Pedal::draw`] with the status LED lit (`working`) or dark (the unit is bypassed)
+    pub fn draw_state(&self, c: &mut Canvas, working: bool) {
         let l = self.layout();
         tray(c);
         let (bx, by, bw, _) = l.body;
@@ -360,7 +375,7 @@ impl Pedal {
         if let Some(p) = l.plate {
             boss_plate(c, p, self);
         }
-        led(c, l.led, self.led);
+        led(c, l.led, self.led, working);
         if l.plate.is_none() {
             footswitch(c, l.foot);
         }
@@ -632,15 +647,19 @@ fn footswitch(c: &mut Canvas, p: (f32, f32)) {
 }
 
 /// The status LED in its chrome bezel, lit, with its glow on the paint
-fn led(c: &mut Canvas, p: (f32, f32), color: u32) {
+fn led(c: &mut Canvas, p: (f32, f32), color: u32, lit: bool) {
     let (x, y) = p;
     let on = Rgba::hex(color);
-    for k in 0..5 {
-        c.fill_circle(x, y, 11.0 - k as f32 * 1.5, &Paint::Solid(with_alpha(on, 0.05 + k as f32 * 0.012)));
+    if lit {
+        for k in 0..5 {
+            c.fill_circle(x, y, 11.0 - k as f32 * 1.5, &Paint::Solid(with_alpha(on, 0.05 + k as f32 * 0.012)));
+        }
     }
     c.fill_circle(x + 0.5, y + 1.0, 6.0, &Paint::Solid(Rgba::alpha(0, 0, 0, 110)));
     c.fill_circle(x, y, 5.4, &dome(p, 5.4, Rgba::rgb(168, 172, 178), 0.6));
     c.fill_circle(x, y, 3.7, &Paint::Solid(Rgba::rgb(22, 22, 24)));
+    // an unlit LED is the dark lens: a hint of its colour, no highlight
+    let lens = |v: f32| if lit { v } else { v - 0.78 };
     c.fill_circle(
         x,
         y,
@@ -649,10 +668,10 @@ fn led(c: &mut Canvas, p: (f32, f32), color: u32) {
             cx: x - 0.6,
             cy: y - 0.7,
             radius: 3.6,
-            stops: vec![(0.0, shade(on, 0.85)), (0.45, shade(on, 0.15)), (1.0, shade(on, -0.35))],
+            stops: vec![(0.0, shade(on, lens(0.85))), (0.45, shade(on, lens(0.15))), (1.0, shade(on, lens(-0.35)))],
         },
     );
-    c.fill_circle(x - 1.0, y - 1.1, 0.9, &Paint::Solid(Rgba::alpha(255, 255, 255, 220)));
+    c.fill_circle(x - 1.0, y - 1.1, 0.9, &Paint::Solid(Rgba::alpha(255, 255, 255, if lit { 220 } else { 60 })));
 }
 
 /// The DC jack on the enclosure's top edge: a black barrel with its silver ring and the hole

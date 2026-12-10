@@ -185,14 +185,14 @@ impl Render for ZoomPopup {
                     .h(px(self.base.1 * zoom))
                     .when(bypass, |d| d.opacity(0.55))
                     .child(self.panel.clone())
-                    .children(lm_gui_plugins::rack_power(&self.plugin).map(|(x, y)| {
+                    .children(lm_gui_plugins::rack_power_area(&self.plugin).map(|(x, y, w, h)| {
                         div()
                             .id("zoom-power")
                             .absolute()
-                            .left(px((x - 14.0) * zoom))
-                            .top(px((y - 20.0) * zoom))
-                            .w(px(28. * zoom))
-                            .h(px(40. * zoom))
+                            .left(px((x - w / 2.0) * zoom))
+                            .top(px((y - h / 2.0) * zoom))
+                            .w(px(w * zoom))
+                            .h(px(h * zoom))
                             .cursor_pointer()
                             .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(move |_, _, _, cx| {

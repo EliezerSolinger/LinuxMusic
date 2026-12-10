@@ -336,6 +336,9 @@ pub struct SurfaceCx<'a> {
     pub base: &'a dyn Fn(&str) -> f64,
     /// The mouse over the surface, surface-local (the spectrum analyzer's cursor readout)
     pub hover: Option<(f32, f32)>,
+    /// The unit is bypassed (the node's `bypass`): a face may show it (a pedal's status LED, a POWER lamp); false
+    /// where the drawing has no node (thumbnails, tests)
+    pub bypass: bool,
 }
 
 /// A bit of [`SurfaceSpec::tag`]: the wheel over the surface changes a panel-local zoom value (`SurfaceCx::zoom`, not

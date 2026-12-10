@@ -331,6 +331,11 @@ impl<H: PortHost> PluginPanel<H> {
         self.host.read(cx).port().find(self.node).and_then(|n| n.get("state").cloned())
     }
 
+    /// The node is bypassed (its `bypass` in the tree)
+    pub fn bypassed(&self, cx: &App) -> bool {
+        self.host.read(cx).port().find(self.node).and_then(|n| n.get("bypass").and_then(Value::as_bool)).unwrap_or(false)
+    }
+
     /// A parameter's value: the one being dragged, the tree's, or the schema's default (the tree omits defaults)
     pub fn param(&self, key: &str, cx: &App) -> f64 {
         if let Some(v) = self.overrides.get(key) {
@@ -1049,6 +1054,7 @@ impl<H: PortHost> PluginPanel<H> {
             press,
             base: &base,
             hover,
+            bypass: self.bypassed(cx),
         };
         Some(f(s, &sc))
     }
@@ -2544,6 +2550,7 @@ impl<H: PortHost> PluginPanel<H> {
                 } else {
                     Vec::new()
                 };
+                let bypass = self.bypassed(cx);
                 let zoom = self.zoom_of_ctrl(ctrl, sf.tag);
                 let hover = self.cursor.filter(|c| c.0 == ctrl).map(|c| (c.1, c.2));
                 let peaks = self.waves.get(&ctrl).and_then(|w| w.block.clone());
@@ -2573,6 +2580,7 @@ impl<H: PortHost> PluginPanel<H> {
                     v.to_bits().hash(&mut h);
                 }
                 active.hash(&mut h);
+                bypass.hash(&mut h);
                 zoom.to_bits().hash(&mut h);
                 hover.map(|(x, y)| (x.to_bits(), y.to_bits())).hash(&mut h);
                 if fading {
@@ -2613,6 +2621,7 @@ impl<H: PortHost> PluginPanel<H> {
                             press: (0.0, 0.0),
                             base: &param,
                             hover,
+                            bypass,
                         };
                         (sf.draw)(cv, &sc);
                     }),

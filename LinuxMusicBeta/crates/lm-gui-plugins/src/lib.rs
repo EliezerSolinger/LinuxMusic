@@ -132,6 +132,15 @@ pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
     }
 }
 
+/// The hit area of a unit's POWER switch as the rack's bypass button (centre x, centre y, width, height, in the
+/// panel's coordinates): the 28 x 40 px around [`rack_power`], or the unit's own (a pedal's footswitch or plate)
+pub fn rack_power_area(plugin: &str) -> Option<(f32, f32, f32, f32)> {
+    match plugin {
+        "gx-ts9sim" => Some(panels::rack::ts9pedal::power_area()),
+        _ => rack_power(plugin).map(|(x, y)| (x, y, 28.0, 40.0)),
+    }
+}
+
 /// The rack face of a plugin (`panels::rack`): the faceplate the effects' rack shows for it, a rack unit drawn with
 /// the [`rackkit`]. A plugin may have a face and a panel: the face has its quick controls and the panel all of them
 pub fn rack_face(plugin: &str) -> Option<&'static spec::PanelSpec> {

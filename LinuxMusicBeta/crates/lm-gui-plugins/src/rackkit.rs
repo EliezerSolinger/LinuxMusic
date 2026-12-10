@@ -1616,6 +1616,7 @@ pub(crate) fn paint_controls(out: &mut Canvas, spec: &PanelSpec, params: ParamOf
                     press: (0.0, 0.0),
                     base: &value,
                     hover: None,
+                    bypass: false,
                 };
                 (s.draw)(&mut c, &cx);
                 out.composite(&c, control.x, control.y);

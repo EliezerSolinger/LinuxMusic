@@ -773,6 +773,33 @@ fn a_rack_unit_opens_large_in_a_window(cx: &mut TestAppContext) {
     assert_eq!(cx.update(|_, app| app.windows().len()), before + 1, "once");
 }
 
+/// A pedal's footswitch is its unit's bypass over the whole hit area its face gives (`rack_power_area`), edge included
+#[gpui::test]
+fn a_pedals_footswitch_area_toggles_the_bypass(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let id = some_channel(&ws, cx);
+    let node = Value::object([("plugin", Value::text("gx-ts9sim")), ("state", Value::empty_object())]);
+    let op = lm_port::EditOp::Insert { temp: 1, parent: lm_port::Ref::Id(id), list: "inserts".into(), index: 0, node };
+    core(&ws, cx).update(cx, |core, _| {
+        core.report(|pt| pt.apply(lm_port::Label::new("test"), vec![op]));
+    });
+    settle(cx);
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(id, cx));
+    settle(cx);
+    assert!(!channel(&ws, cx, id).inserts[0].bypass);
+    let b = bounds(cx, "ef-power-0");
+    // just inside the area's top-left corner
+    let edge = point(b.origin.x + px(1.5), b.origin.y + px(1.5));
+    cx.simulate_click(edge, Modifiers::none());
+    cx.run_until_parked();
+    assert!(channel(&ws, cx, id).inserts[0].bypass, "the edge of the area bypasses");
+    let edge = point(b.origin.x + b.size.width - px(1.5), b.origin.y + b.size.height - px(1.5));
+    cx.simulate_click(edge, Modifiers::none());
+    cx.run_until_parked();
+    assert!(!channel(&ws, cx, id).inserts[0].bypass, "the opposite edge brings it back");
+}
+
 /// The send button on another strip: the selected channel's send to it, made and removed; its knob moves the amount.
 /// An FX knob makes the send to its return and moves it in the same gesture
 #[gpui::test]

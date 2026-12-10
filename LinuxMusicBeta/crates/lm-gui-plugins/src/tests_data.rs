@@ -176,6 +176,7 @@ fn snapshots() {
                             press: (0.0, 0.0),
                             base: &param,
                             hover: None,
+                            bypass: false,
                         };
                         (sf.draw)(&mut one, &sc);
                     }

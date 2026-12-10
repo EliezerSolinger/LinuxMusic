@@ -798,16 +798,16 @@ impl EffectWindow {
                 )
             })
             // the faceplate's POWER switch is the effect's bypass
-            .children(lm_gui_plugins::rack_power(&x.plugin).map(|(px_, py_)| {
+            .children(lm_gui_plugins::rack_power_area(&x.plugin).map(|(px_, py_, pw, ph)| {
                 let bypass = x.bypass;
                 div()
                     .id(("ef-power", id.number as usize))
                     .debug_selector(move || format!("ef-power-{index}"))
                     .absolute()
-                    .left(px((px_ - 14.0) * RACK_ZOOM))
-                    .top(px((py_ - 20.0) * RACK_ZOOM))
-                    .w(px(28. * RACK_ZOOM))
-                    .h(px(40. * RACK_ZOOM))
+                    .left(px((px_ - pw / 2.0) * RACK_ZOOM))
+                    .top(px((py_ - ph / 2.0) * RACK_ZOOM))
+                    .w(px(pw * RACK_ZOOM))
+                    .h(px(ph * RACK_ZOOM))
                     .cursor_pointer()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |w, _, _, cx| {

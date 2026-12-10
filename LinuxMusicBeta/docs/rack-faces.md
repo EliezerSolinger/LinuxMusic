@@ -238,8 +238,13 @@ catálogo mostra todos os tipos e acabamentos, em duas fileiras (vizinhos formam
   Veja `panels/rack/ts9pedal.rs`. Nome do pedal: inventado, nunca o de um fabricante.
 - **O pedal de pé é o bypass**: como o POWER do rack, o centro do pedal de pé é `PEDAL.power()` e o plugin o entrega em
   `rack_power` (`lib.rs`: `"gx-ts9sim" => Some(panels::rack::ts9pedal::power())`); o rack põe o seu botão de bypass
-  sobre ele e a unidade bypassada aparece escurecida. O LED é desenhado aceso (a face não lê o estado do bypass).
-  Na forma `Compact` o pedal de pé é a placa, mas a área de clique é a mesma dos outros (28 x 40 px no centro dela).
+  sobre a **área de clique** do pedal de pé (`PEDAL.power_area()` -> `rack_power_area`: centro e tamanho; no rack e na
+  janela de zoom) e a unidade bypassada aparece escurecida. A área é 28 x 40 px em volta da chave 3PDT; na forma `Compact`
+  é a placa inteira (o pedal se pisa em qualquer ponto dela).
+- **O estado do bypass chega ao desenho**: `SurfaceCx::bypass` (preenchido pelo painel a partir do `bypass` do nó, e o
+  desenho refaz quando ele muda). O LED do pedal acende com a unidade funcionando e apaga bypassada
+  (`PEDAL.draw_state(c, !cx.bypass)`). Outros frontais podem usá-lo, p.ex. uma lâmpada POWER (la2a, maletomp e os
+  Calf com `power`); por enquanto só o pedal usa.
 - Um plugin com frontal de pedal (`kit::PEDAL_SIZE`) é a unidade no rack mesmo que tenha um painel do tamanho de um
   aparelho (`rack_pedal` em `lib.rs`); o painel completo abre pela orelha, como nos outros frontais.
 
