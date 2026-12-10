@@ -26,6 +26,9 @@
 
 pub mod data;
 pub mod dsp;
+pub mod pedals;
+
+pub use pedals::PEDALS;
 
 use std::any::Any;
 
@@ -415,6 +418,11 @@ impl Processor for Amplifikation {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    build_channel(state, cx, None)
+}
+
+/// The amp built from `state`; with `forced` the channel is that one (the pedals: one channel each, no `channel` field)
+pub(crate) fn build_channel(state: &Value, cx: &BuildContext<'_>, forced: Option<usize>) -> Result<Box<dyn Processor>> {
     let s = StateView::new(state);
     let rate = f64::from(cx.spec.sample_rate);
     let mut settings = Settings {
@@ -427,7 +435,10 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         volume: s.param_f32("volume")?,
         ..Settings::default()
     };
-    settings.channel = s.choice("channel", |k| CHANNELS.iter().position(|c| *c == k))?;
+    settings.channel = match forced {
+        Some(channel) => channel,
+        None => s.choice("channel", |k| CHANNELS.iter().position(|c| *c == k))?,
+    };
     let cabinet = s.choice("cabinet", |k| CABINETS.iter().position(|c| *c == k))?;
     settings.internal_cabinet = cabinet == 0;
     let external = cabinet == 2;

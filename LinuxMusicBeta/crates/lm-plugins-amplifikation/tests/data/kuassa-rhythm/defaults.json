@@ -1,0 +1,18 @@
+{
+  "plugin:kuassa-rhythm": {
+    "defaults": {
+      "cabinet": "int",
+      "ir": null,
+      "params": {
+        "bass": 0.5,
+        "gain": 0.5,
+        "input": 0.2,
+        "middle": 0.5,
+        "presence": 0.5,
+        "treble": 0.5,
+        "volume": 0.5
+      }
+    },
+    "version": 1
+  }
+}
