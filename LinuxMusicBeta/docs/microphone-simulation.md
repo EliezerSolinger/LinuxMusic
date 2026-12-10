@@ -30,7 +30,7 @@ manufacturer datasheet's contents is therefore **[unverified]** unless said othe
   | omni | 1 | 1 | all | none | 0 | 1 |
   | subcardioid / wide cardioid | 0.7 | +0.4 | ~ +-100 deg | none | 2.8 | 0.52 |
   | cardioid | 0.5 | 0 | +-65 deg | 180 | 4.8 | 0.33 |
-  | supercardioid | 0.366 | -0.27 | +-58 deg | 125 deg | 7.4 | 0.18 |
+  | supercardioid | 0.366 | -0.27 | +-58 deg | 125 deg | 5.72 | 0.268 |
   | hypercardioid | 0.25 | -0.5 | +-52 deg | 110 deg | 6.0 | 0.25 |
   | figure-8 | 0 | -1 | +-45 deg | 90 | 4.8 | 0.33 |
 
@@ -84,8 +84,8 @@ Off axis, only the gradient term carries cos(theta) and the near-field term: `H 
 this is the "1st-order near-field model", the same as the NFC filters used in ambisonics: Daniel 2003, with the same 1 + 1/(jkr)].
 Consequences:
 - Corner frequency `f_c = c / (2 pi r)`: 5 cm -> 1.09 kHz; 10 cm -> 546 Hz; 30 cm -> 182 Hz; 1 m -> 55 Hz.
-- Boost (dB) relative to far field, `20 log10 sqrt(1 + ((1-a)/kr)^2)`: figure-8 at kr = 1: +3 dB, kr = 0.3: +10.6 dB, kr = 0.1: +20 dB;
-  cardioid (1-a = 0.5) at kr = 0.1: +14 dB; at kr = 0.3: +5 dB. Boost grows 6 dB/oct below f_c, in theory without bound.
+- Boost (dB) relative to far field, `20 log10 sqrt(1 + ((1-a)/kr)^2)`: figure-8 at kr = 1: +3 dB, kr = 0.3: +10.83 dB, kr = 0.1: +20 dB;
+  cardioid (1-a = 0.5) at kr = 0.1: +14 dB; at kr = 0.3: +5.77 dB. Boost grows 6 dB/oct below f_c, in theory without bound.
 - It is a property of the *gradient part*. Omni: none. Cardioid: half-strength. Phase also changes: the near-field term has a +90 deg
   (lagging, `-j`) component that matters when summing two mics or mics with the room.
 - Real mics limit it: LF roll-off of the electronics/capsule (stiffness-controlled diaphragm, bass cut switches, high-pass) and

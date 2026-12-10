@@ -3668,6 +3668,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "lm-microfones"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "lm-dsp",
+]
+
+[[package]]
 name = "lm-midimap"
 version = "0.1.0"
 dependencies = [
@@ -3675,6 +3683,26 @@ dependencies = [
  "libm",
  "lm-base",
  "lm-state",
+]
+
+[[package]]
+name = "lm-modeling"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "libm",
+ "lm-dsp",
+ "lm-microfones",
+]
+
+[[package]]
+name = "lm-modeling-lab"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "lm-dsp",
+ "lm-microfones",
+ "lm-modeling",
 ]
 
 [[package]]

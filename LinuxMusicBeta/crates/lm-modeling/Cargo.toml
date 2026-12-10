@@ -1,0 +1,19 @@
+[package]
+name = "lm-modeling"
+description = "LinuxMusic: the physical-modeling framework (stages, chains, elements, presets as constants)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libm.workspace = true
+lm-dsp.workspace = true
+lm-microfones = { path = "../lm-microfones" }
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
