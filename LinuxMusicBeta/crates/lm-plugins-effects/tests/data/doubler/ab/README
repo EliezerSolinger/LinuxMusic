@@ -1,0 +1,9 @@
+References of tests/doubler.rs: TAP Fractal Doubler (tap_doubler.c, Tom Szilagyi, GPL), run by tools/ladspa-ab/render
+from the compiled TAP library. Input files: the test writes them (LM_DOUBLER_REFS_OUT=<dir> cargo test -p lm-plugins-effects
+--test doubler write_references_inputs), 48 kHz, interleaved little-endian f32, stereo. Renderer: cc -O2 -o render tools/ladspa-ab/render.c
+Command lines (run in the directory holding the input files; the output is the .f32 of the same name):
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_doubler.so tap_doubler 48000 defaults.in.f32 defaults.f32 "Time Tracking=0.5" "Pitch Tracking=0.5" "Dry Level [dB]=0" "Dry Left Position=0" "Dry Right Position=1" "Wet Level [dB]=0" "Wet Left Position=0" "Wet Right Position=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_doubler.so tap_doubler 48000 wander_swapped.in.f32 wander_swapped.f32 "Time Tracking=1" "Pitch Tracking=0" "Dry Level [dB]=-3" "Dry Left Position=1" "Dry Right Position=0" "Wet Level [dB]=-6" "Wet Left Position=0.3" "Wet Right Position=0.7"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_doubler.so tap_doubler 48000 hot_wet_only.in.f32 hot_wet_only.f32 "Time Tracking=0.5" "Pitch Tracking=0.5" "Dry Left Position=0" "Dry Right Position=1" "Wet Left Position=0" "Wet Right Position=1" "Dry Level [dB]=-90" "Wet Level [dB]=12"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_doubler.so tap_doubler 48000 sine_low_pitch.in.f32 sine_low_pitch.f32 "Dry Left Position=0" "Dry Right Position=1" "Wet Level [dB]=0" "Wet Left Position=0" "Wet Right Position=1" "Time Tracking=0.2" "Pitch Tracking=0.8" "Dry Level [dB]=-90"

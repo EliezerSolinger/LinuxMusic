@@ -1,0 +1,33 @@
+{
+  "plugin:bassdrive": {
+    "defaults": {
+      "params": {
+        "blend": 100.0,
+        "drive1": 0.0,
+        "drive2": 15.0,
+        "drive3": 14.0,
+        "highSplit": 1500.0,
+        "level1": 0.0,
+        "level2": 0.0,
+        "level3": 0.0,
+        "lowSplit": 150.0,
+        "lowTight": 0.0,
+        "mute1": 0.0,
+        "mute2": 0.0,
+        "mute3": 0.0,
+        "output": 0.0,
+        "solo1": 0.0,
+        "solo2": 0.0,
+        "solo3": 0.0,
+        "tightAmount": 50.0,
+        "tone1": 0.0,
+        "tone2": 0.0,
+        "tone3": 0.0
+      },
+      "type1": "clean",
+      "type2": "tube",
+      "type3": "transistor"
+    },
+    "version": 1
+  }
+}

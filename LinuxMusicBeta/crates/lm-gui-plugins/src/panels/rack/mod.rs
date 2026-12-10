@@ -11,21 +11,27 @@ pub mod ampandir;
 pub mod amplifier;
 pub mod amplifikation;
 pub mod bassbooster;
+pub mod bassdrive;
 pub mod bitcrush;
 pub mod chorus;
 pub mod compressor;
 pub mod crossovereq;
+pub mod curvedynamics;
 pub mod deesser;
 pub mod delay;
+pub mod delaylab;
 pub mod dispersion;
+pub mod doubler;
 pub mod dualfilter;
 pub mod dynamicsprocessor;
+pub mod echofamily;
 pub mod eq;
 pub mod exciter;
 pub mod flanger;
 pub mod frequencyshifter;
 pub mod granularpitchshifter;
 pub mod graphiceq;
+pub mod isolator;
 pub mod lomm;
 pub mod maletomp;
 pub mod multitapecho;
@@ -33,8 +39,12 @@ pub mod noisegate;
 pub mod oscilloscope;
 pub mod peaklimiter;
 pub mod phaser;
+pub mod polish;
 pub mod platereverb;
+pub mod restoration;
 pub mod reverbsc;
+pub mod roomreverbs;
+pub mod scdynamics;
 pub mod slewdistortion;
 pub mod spectrumanalyzer;
 pub mod springreverb;
@@ -42,6 +52,7 @@ pub mod stereoenhancer;
 pub mod stereomatrix;
 pub mod tapeecho;
 pub mod tremolo;
+pub mod valvewarmth;
 pub mod vectorscope;
 pub mod waveshaper;
 
@@ -53,21 +64,27 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (amplifier::ID, || &amplifier::FACE),
     (amplifikation::ID, || &amplifikation::FACE),
     (bassbooster::ID, || &bassbooster::FACE),
+    (bassdrive::ID, || &bassdrive::FACE),
     (bitcrush::ID, || &bitcrush::FACE),
     (chorus::ID, || &chorus::FACE),
     (compressor::ID, || &compressor::FACE),
     (crossovereq::ID, || &crossovereq::FACE),
+    (curvedynamics::ID, || &curvedynamics::FACE),
     (deesser::ID, || &deesser::FACE),
     (delay::ID, || &delay::FACE),
+    (delaylab::ID, || &delaylab::FACE),
     (dispersion::ID, || &dispersion::FACE),
+    (doubler::ID, || &doubler::FACE),
     (dualfilter::ID, || &dualfilter::FACE),
     (dynamicsprocessor::ID, || &dynamicsprocessor::FACE),
+    (echofamily::ID, || &echofamily::FACE),
     (eq::ID, || &eq::FACE),
     (exciter::ID, || &exciter::FACE),
     (flanger::ID, || &flanger::FACE),
     (frequencyshifter::ID, || &frequencyshifter::FACE),
     (granularpitchshifter::ID, || &granularpitchshifter::FACE),
     (graphiceq::ID, || &graphiceq::FACE),
+    (isolator::ID, || &isolator::FACE),
     (lomm::ID, || &lomm::FACE),
     (maletomp::ID, || &maletomp::FACE),
     (multitapecho::ID, || &multitapecho::FACE),
@@ -75,8 +92,12 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (oscilloscope::ID, || &oscilloscope::FACE),
     (peaklimiter::ID, || &peaklimiter::FACE),
     (phaser::ID, || &phaser::FACE),
+    (polish::ID, || &polish::FACE),
     (platereverb::ID, || &platereverb::FACE),
+    (restoration::ID, || &restoration::FACE),
     (reverbsc::ID, || &reverbsc::FACE),
+    (roomreverbs::ID, || &roomreverbs::FACE),
+    (scdynamics::ID, || &scdynamics::FACE),
     (slewdistortion::ID, || &slewdistortion::FACE),
     (spectrumanalyzer::ID, || &spectrumanalyzer::FACE),
     (springreverb::ID, || &springreverb::FACE),
@@ -84,6 +105,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (stereomatrix::ID, || &stereomatrix::FACE),
     (tapeecho::ID, || &tapeecho::FACE),
     (tremolo::ID, || &tremolo::FACE),
+    (valvewarmth::ID, || &valvewarmth::FACE),
     (vectorscope::ID, || &vectorscope::FACE),
     (waveshaper::ID, || &waveshaper::FACE),
 ];

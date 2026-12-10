@@ -1,0 +1,899 @@
+//! Polish: a one-knob "make it sound better" processor. One big AMOUNT knob and a six-position CHARACTER selector;
+//! the unit gives a sound weight, punch or sheen in one move, and is louder for it, by design, up to a ceiling.
+//!
+//! The unit (its rack face: "NORTHGATE ACOUSTICS, Tonal Enhancer Model Q-1", an early-2000s loudness / enhancer box,
+//! digital, 24-bit, "finish a mix with one knob") is, stage by stage (docs/rack-sound.md):
+//! - the signal splits in four bands at 110 Hz, 1 kHz and 6 kHz (a tree of Linkwitz-Riley 24 dB/octave sections,
+//!   the bands in step: the other branches pass through the same all-pass sections, so the four add back to a
+//!   flat all-pass);
+//! - each band has its own gain cell, a stereo-linked feed-forward compressor in the log domain (peak of the louder
+//!   side, 6 dB soft knee, attack and release in dB), whose threshold, attack and release belong to the CHARACTER;
+//!   its ratio and its make-up grow with AMOUNT (ratio 1 and 0 dB at 0 %), and a static tilt (a gain per band);
+//! - the band's width (mid/side: the side signal times a gain, per band: the bass can be narrowed while the top is
+//!   opened);
+//! - the harmonic stage, per band, at twice the rate (a linear-phase half-band pair, 24 samples of delay, a whole
+//!   number): a biased tanh, unity slope at the origin, so a small signal is not touched. The bias makes the
+//!   even harmonics (warm), the drive the amount of them; a 3 Hz blocker takes the offset the bias makes. Mixed
+//!   with the band's own signal (also 24 samples late) by a per-band share;
+//! - the four bands add; the wet signal is mixed with the dry one (also delayed) by a share that goes from 0 to 1
+//!   over the first 8 % of AMOUNT, so that at 0 % the unit is a pure delay, and above 8 % it is the processed
+//!   signal (the crossover's all-pass phase is part of it);
+//! - the level match: the unit is LEVEL-COMPENSATED, so the ear judges the colour and not the volume. The K-weighted
+//!   power (the BS.1770 weighting's two stages: a 38 Hz high-pass and a +4 dB high shelf at 1.7 kHz; a 0.4 s window; both sides) of the input and of the unit's output (after the limiter,
+//!   before TRIM) are compared, and a gain before the limiter integrates the difference, slowly (1 s time constant,
+//!   in decibels: it cannot pump), to keep the output at the input's loudness plus a LIFT of 1 dB at the full
+//!   AMOUNT (0 dB at 0 %, `1 dB * t`): "a touch fuller". The gain is limited to +-12 dB, is held while the input is
+//!   silent (under -90 dB re full scale in power) and is scaled by the dry/wet share, so at 0 % it is exactly 0 dB;
+//! - the true-peak look-ahead limiter, as `peak_limiter.rs` builds it (4x true-peak detector from a 64-tap Kaiser
+//!   interpolator, look-ahead of 1.5 ms, the reduction held for the largest ask of 16 ms, a release, spread by a box
+//!   so the gain reaches the peak on its own sample), ceiling -1 dBTP, always (the wall is 0.4 dB under it, a guard for the interpolator's error on white noise): nothing passes it, whatever the
+//!   AMOUNT, the CHARACTER and the input, and TRIM only lowers it;
+//! - the A/B switch (COMPARE): the dry signal, delayed the same as the processed one (a whole number of samples, so
+//!   the switch is a level-and-colour comparison without a click), gliding over 10 ms.
+//!
+//! Every internal setting (gains, thresholds' slopes, make-ups, times, drives, biases, widths, the level match's lift, the dry/wet
+//! share) glides over 40 ms toward the value that the character and AMOUNT ask for, so a moved knob or a changed
+//! CHARACTER (which rebuilds the unit, taking the old one's sound, with the settings it had) does not click.
+//! AMOUNT's law: `t = (AMOUNT / 100) ^ 1.2` morphs everything between transparent (0) and the full voicing (1);
+//! 25, 50, 75 % are t of 0.19, 0.43, 0.71.
+//!
+//! The characters (full voicings; the band order is bass, low-mid, high-mid, air):
+//! - `punch`: the compressors let the attack through (slow attacks, quick releases) and the body is eased; a
+//!   push of the low-mids' weight and of the presence (all of it at the input's loudness, +1 dB at most); transformer-like odd harmonics on the low-mid;
+//! - `warm`: the lows and the low-mids up, the air a little down, an even-harmonic stage on the lows, soft ratios;
+//! - `bright`: presence and air up, an exciter-like harmonic stage on the high-mid and the air, light compression;
+//! - `glue`: all bands the same 2:1, slow attack, slow release, a little tape-like odd harmonic: the mix holds together;
+//! - `loud`: ratios of 4:1 and 5:1, quick: the most the unit changes the dynamics (the most gain reduction under the level match), never the level;
+//! - `wide`: the sides opened from the low-mids up (the bass narrowed), the air up, gentle compression.
+//!
+//! The measured figures are in `tests/polish.rs`'s comments.
+//!
+//! State, version 1: `amount` (0 to 100 %, 35), `trim` (-12 to 0 dB, 0), `compare` (switch, off); field `character`
+//! (`punch`, `warm`, `bright`, `glue`, `loud`, `wide`; `punch`). The window's live frame, eight little-endian `f32`:
+//! the four bands' reduction in dB (positive, the largest since the last frame), the limiter's reduction in dB, the
+//! output's peak of each side (linear), and a zero.
+
+use lm_base::Result;
+use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
+use lm_render::Processor;
+use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
+
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+
+pub const ID: &str = "polish";
+const KEYS: [&str; 3] = ["amount", "trim", "compare"];
+
+/// What the selector's positions are
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Character {
+    Punch,
+    Warm,
+    Bright,
+    Glue,
+    Loud,
+    Wide,
+}
+
+const CHARACTER_KEYS: [&str; 6] = ["punch", "warm", "bright", "glue", "loud", "wide"];
+
+impl Character {
+    pub const ALL: [Character; 6] =
+        [Character::Punch, Character::Warm, Character::Bright, Character::Glue, Character::Loud, Character::Wide];
+
+    pub fn key(self) -> &'static str {
+        CHARACTER_KEYS[self as usize]
+    }
+
+    pub fn from_key(key: &str) -> Option<Character> {
+        Character::ALL.into_iter().find(|c| c.key() == key)
+    }
+
+    /// The full voicing
+    fn voicing(self) -> Voicing {
+        // bands: bass, low-mid, high-mid, air
+        match self {
+            Character::Punch => Voicing {
+                eq: [1.5, -1.0, 2.0, 1.0],
+                thr: [-24.0, -24.0, -22.0, -26.0],
+                ratio: [3.0, 2.5, 3.0, 2.0],
+                makeup: [2.0, 1.5, 2.0, 1.0],
+                attack: [30.0, 20.0, 15.0, 8.0],
+                release: [120.0, 100.0, 80.0, 60.0],
+                sat: [0.0, 0.35, 0.3, 0.0],
+                drive: [6.0, 8.0, 8.0, 6.0],
+                bias: [0.0; 4],
+                side: [1.0; 4],
+            },
+            Character::Warm => Voicing {
+                eq: [2.0, 2.0, -0.5, -3.0],
+                thr: [-26.0, -26.0, -26.0, -30.0],
+                ratio: [1.8, 1.8, 1.6, 1.4],
+                makeup: [1.0, 1.0, 0.5, 0.0],
+                attack: [40.0, 30.0, 20.0, 10.0],
+                release: [200.0, 160.0, 120.0, 100.0],
+                sat: [0.45, 0.45, 0.25, 0.0],
+                drive: [9.0, 9.0, 6.0, 0.0],
+                bias: [0.3, 0.3, 0.2, 0.0],
+                side: [1.0; 4],
+            },
+            Character::Bright => Voicing {
+                eq: [-1.0, -0.5, 2.5, 4.0],
+                thr: [-26.0, -26.0, -26.0, -28.0],
+                ratio: [1.5, 1.5, 2.0, 2.0],
+                makeup: [0.0, 0.0, 1.0, 1.0],
+                attack: [30.0, 20.0, 10.0, 5.0],
+                release: [150.0, 120.0, 80.0, 60.0],
+                sat: [0.0, 0.0, 0.5, 0.6],
+                drive: [0.0, 0.0, 9.0, 12.0],
+                bias: [0.0, 0.0, 0.1, 0.1],
+                side: [1.0; 4],
+            },
+            Character::Glue => Voicing {
+                eq: [0.5, 0.0, 0.0, 0.5],
+                thr: [-24.0, -24.0, -24.0, -26.0],
+                ratio: [2.0, 2.0, 2.0, 2.0],
+                makeup: [2.0, 2.0, 2.0, 2.0],
+                attack: [12.0, 8.0, 6.0, 4.0],
+                release: [300.0, 250.0, 200.0, 160.0],
+                sat: [0.3, 0.3, 0.3, 0.2],
+                drive: [4.0, 4.0, 4.0, 4.0],
+                bias: [0.05; 4],
+                side: [1.0; 4],
+            },
+            Character::Loud => Voicing {
+                eq: [1.5, 0.0, 0.5, 1.0],
+                thr: [-30.0, -30.0, -30.0, -32.0],
+                ratio: [4.0, 4.0, 5.0, 4.0],
+                makeup: [4.0, 4.0, 4.0, 3.0],
+                attack: [3.0, 2.0, 1.5, 1.0],
+                release: [80.0, 70.0, 60.0, 50.0],
+                sat: [0.4, 0.4, 0.4, 0.3],
+                drive: [6.0, 6.0, 6.0, 6.0],
+                bias: [0.05; 4],
+                side: [1.0; 4],
+            },
+            Character::Wide => Voicing {
+                eq: [0.0, 0.0, 1.0, 2.0],
+                thr: [-26.0, -26.0, -26.0, -28.0],
+                ratio: [1.8, 1.8, 1.8, 1.6],
+                makeup: [1.0, 1.0, 1.0, 1.0],
+                attack: [30.0, 20.0, 15.0, 10.0],
+                release: [150.0, 120.0, 100.0, 80.0],
+                sat: [0.0, 0.0, 0.0, 0.0],
+                drive: [0.0; 4],
+                bias: [0.0; 4],
+                side: [0.7, 1.4, 1.9, 2.1],
+            },
+        }
+    }
+}
+
+pub static DESCRIPTOR: Descriptor = Descriptor {
+    id: ID,
+    name: "plugin.polish.name",
+    kind: PluginKind::Effect,
+    schemas,
+    ports: no_ports,
+    velocity: Velocity::Ignored,
+    display: Some(DisplaySpec { bytes: 32 }),
+    build,
+    tests: TestHints::new(),
+};
+
+fn schemas() -> Vec<NodeSchema> {
+    vec![
+        NodeSchema::new("plugin:polish", 1)
+            .param(ParamSpec::new("amount", 0.0, 100.0, 35.0).unit("%"))
+            .param(ParamSpec::new("trim", -12.0, 0.0, 0.0).unit("dB"))
+            .param(ParamSpec::new("compare", 0.0, 1.0, 0.0).scale(Scale::Stepped))
+            .field(FieldSpec::choice("character", &CHARACTER_KEYS, Character::Punch.key())),
+    ]
+}
+
+/// The splits between the four bands, Hz
+const SPLITS: [f32; 3] = [110.0, 1000.0, 6000.0];
+/// The ceiling, dBTP: nothing leaves the unit above it
+pub const CEILING_DBTP: f32 = -1.0;
+/// The limiter's wall, dB: a guard under the ceiling for what a 64-tap interpolator misses in white noise up to the
+/// Nyquist rate (measured, hot drums with a white snare: 0.3 dB over its wall)
+pub const WALL_DB: f32 = -1.4;
+/// The lift over the input's loudness that the level match allows at the full AMOUNT, dB
+const LIFT_DB: f32 = 1.0;
+/// The level match: its time constant (s), the K-weighting's corners, the power window (s), the least input
+/// power it works on (a silence holds it), and how far it may go (dB)
+const MATCH_S: f32 = 1.0;
+const K_HZ: f32 = 38.0;
+const K_SHELF_HZ: f32 = 1680.0;
+const K_SHELF_DB: f32 = 4.0;
+const POWER_S: f32 = 0.4;
+const MATCH_FLOOR: f32 = 1e-9;
+const MATCH_MAX: f32 = 12.0;
+const KNEE: f32 = 6.0;
+/// How fast every internal setting glides, ms, and how fast COMPARE does
+const GLIDE_MS: f32 = 40.0;
+const COMPARE_MS: f32 = 10.0;
+/// The dry/wet share reaches 1 at this AMOUNT (a fraction)
+const WET_AT: f32 = 0.08;
+/// The exponent of AMOUNT's law
+const LAW: f32 = 1.2;
+/// The level (linear) at which the harmonic stage's curve begins to bend, at 0 dB of drive: -12 dBFS
+const CLIP: f32 = 0.25;
+const DC_HZ: f32 = 3.0;
+
+// The limiter (see peak_limiter.rs)
+const LOOK_MS: f32 = 1.5;
+const LOOK_MIN: usize = 32;
+const HOLD_MS: f32 = 16.0;
+const RELEASE_MS: f32 = 70.0;
+const TAPS: usize = 64;
+const DETECTOR_DELAY: usize = TAPS / 2;
+const KAISER_BETA: f64 = 3.0;
+const HB_M: usize = 12;
+const HB_BETA: f64 = 7.0;
+const NEPER_DB: f32 = 8.685_89;
+
+/// The look-ahead, in samples
+pub fn look_ahead(rate: f32) -> usize {
+    ((LOOK_MS * 0.001 * rate).round() as usize).max(LOOK_MIN)
+}
+
+/// What the unit delays the signal by, samples, at any setting (the half-band's delay and the look-ahead)
+pub fn latency_of(rate: f32) -> u32 {
+    (look_ahead(rate) + 2 * HB_M) as u32
+}
+
+// The settings, flat, so that they glide as one
+const EQ: usize = 0;
+const THR: usize = 4;
+const SLOPE: usize = 8;
+const MAKE: usize = 12;
+const ATT: usize = 16;
+const REL: usize = 20;
+const SAT: usize = 24;
+const DRIVE: usize = 28;
+const BIAS: usize = 32;
+const SIDE: usize = 36;
+const LIFT: usize = 40;
+const WET: usize = 41;
+const N: usize = 42;
+
+/// A voicing: what each band is given at the full AMOUNT
+#[derive(Clone, Copy)]
+struct Voicing {
+    eq: [f32; 4],
+    thr: [f32; 4],
+    ratio: [f32; 4],
+    makeup: [f32; 4],
+    attack: [f32; 4],
+    release: [f32; 4],
+    sat: [f32; 4],
+    drive: [f32; 4],
+    bias: [f32; 4],
+    side: [f32; 4],
+}
+
+/// The settings a character and an AMOUNT (0 to 1) ask for
+fn target(v: &Voicing, amount: f32) -> [f32; N] {
+    let t = amount.clamp(0.0, 1.0).powf(LAW);
+    let mut s = [0.0f32; N];
+    for b in 0..4 {
+        s[EQ + b] = v.eq[b] * t;
+        s[THR + b] = v.thr[b];
+        s[SLOPE + b] = (1.0 - 1.0 / v.ratio[b]) * t;
+        s[MAKE + b] = v.makeup[b] * t;
+        s[ATT + b] = v.attack[b];
+        s[REL + b] = v.release[b];
+        s[SAT + b] = v.sat[b] * t;
+        s[DRIVE + b] = v.drive[b];
+        s[BIAS + b] = v.bias[b];
+        s[SIDE + b] = 1.0 + (v.side[b] - 1.0) * t;
+    }
+    s[LIFT] = LIFT_DB * t;
+    s[WET] = (amount / WET_AT).clamp(0.0, 1.0);
+    s
+}
+
+fn bessel_i0(x: f64) -> f64 {
+    let (mut sum, mut term, q) = (1.0f64, 1.0f64, x * x / 4.0);
+    for k in 1..60 {
+        term *= q / (f64::from(k) * f64::from(k));
+        sum += term;
+        if term < 1e-18 * sum {
+            break;
+        }
+    }
+    sum
+}
+
+fn kaiser(t: f64, half_width: f64, beta: f64) -> f64 {
+    let r = t / half_width;
+    if r.abs() >= 1.0 { 0.0 } else { bessel_i0(beta * (1.0 - r * r).sqrt()) / bessel_i0(beta) }
+}
+
+fn sinc(x: f64) -> f64 {
+    if x.abs() < 1e-12 { 1.0 } else { (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x) }
+}
+
+/// The detector's three interpolating kernels (a quarter, a half and three quarters of the way to the next sample)
+fn detector_kernels() -> [[f32; TAPS]; 3] {
+    let mut kernels = [[0.0f32; TAPS]; 3];
+    for (phase, kernel) in kernels.iter_mut().enumerate() {
+        let f = (phase + 1) as f64 / 4.0;
+        let half = DETECTOR_DELAY as i32;
+        let taps: Vec<f64> = (1 - half..=half)
+            .map(|j| {
+                let t = f64::from(j) - f;
+                sinc(t) * kaiser(t, half as f64, KAISER_BETA)
+            })
+            .collect();
+        let sum: f64 = taps.iter().sum();
+        for (idx, tap) in taps.iter().enumerate() {
+            kernel[TAPS - 1 - idx] = (tap / sum) as f32;
+        }
+    }
+    kernels
+}
+
+/// The half-band pair's taps (the odd-phase taps of the up filter)
+fn halfband_taps() -> [f32; 2 * HB_M] {
+    let m2 = (2 * HB_M) as f64;
+    let mut c = [0.0f64; 2 * HB_M];
+    for (j, v) in c.iter_mut().enumerate() {
+        let s = (2 * j + 1) as f64 - m2;
+        *v = 2.0 * sinc(s / 2.0) * 0.5 * kaiser(s, m2, HB_BETA);
+    }
+    let sum: f64 = c.iter().sum();
+    let mut out = [0.0f32; 2 * HB_M];
+    for (o, v) in out.iter_mut().zip(c) {
+        *o = (v / sum) as f32;
+    }
+    out
+}
+
+/// The harmonic stage's oversampling, one signal: up, the curve on both points, down; `2 * HB_M` samples of delay
+#[derive(Clone)]
+struct Halfband {
+    x: [f32; 2 * HB_M],
+    xp: usize,
+    even: [f32; 2 * HB_M],
+    odd: [f32; 2 * HB_M],
+    op: usize,
+}
+
+impl Halfband {
+    fn new() -> Self {
+        Self { x: [0.0; 2 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 2 * HB_M], op: 0 }
+    }
+
+    #[inline]
+    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
+        const M: usize = 2 * HB_M;
+        self.xp = (self.xp + 1) % M;
+        self.x[self.xp] = input;
+        let at = |p: usize, age: usize| (p + M - age) % M;
+        let mut odd = 0.0f32;
+        for (j, c) in taps.iter().enumerate() {
+            odd += c * self.x[at(self.xp, j)];
+        }
+        let even = self.x[at(self.xp, HB_M)];
+        self.even[self.xp] = curve(even);
+        let odd = curve(odd);
+        let mut out = 0.5 * self.even[at(self.xp, HB_M)];
+        for (j, c) in taps.iter().enumerate() {
+            out += 0.5 * c * self.odd[(self.op + M - j) % M];
+        }
+        self.op = (self.op + 1) % M;
+        self.odd[self.op] = odd;
+        out
+    }
+}
+
+/// A two-pole section (Butterworth), double precision: the lows of a crossover at 110 Hz want it
+#[derive(Clone, Copy, Default)]
+struct Biquad {
+    b: [f64; 3],
+    a: [f64; 2],
+    z: [f64; 2],
+}
+
+impl Biquad {
+    fn tune(&mut self, hz: f32, rate: f32, high: bool) {
+        let w = std::f64::consts::TAU * f64::from((hz / rate).clamp(1e-4, 0.45));
+        let alpha = w.sin() / std::f64::consts::SQRT_2;
+        let c = w.cos();
+        let a0 = 1.0 + alpha;
+        self.b = if high {
+            [(1.0 + c) / 2.0 / a0, -(1.0 + c) / a0, (1.0 + c) / 2.0 / a0]
+        } else {
+            [(1.0 - c) / 2.0 / a0, (1.0 - c) / a0, (1.0 - c) / 2.0 / a0]
+        };
+        self.a = [-2.0 * c / a0, (1.0 - alpha) / a0];
+    }
+
+    /// A high shelf (RBJ, Q of a Butterworth)
+    fn shelf(&mut self, hz: f32, gain_db: f32, rate: f32) {
+        let a = 10f64.powf(f64::from(gain_db) / 40.0);
+        let w = std::f64::consts::TAU * f64::from(hz / rate);
+        let (sn, cs) = (w.sin(), w.cos());
+        let al = sn / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
+        let r = 2.0 * a.sqrt() * al;
+        let a0 = (a + 1.0) - (a - 1.0) * cs + r;
+        self.b = [
+            a * ((a + 1.0) + (a - 1.0) * cs + r) / a0,
+            -2.0 * a * ((a - 1.0) + (a + 1.0) * cs) / a0,
+            a * ((a + 1.0) + (a - 1.0) * cs - r) / a0,
+        ];
+        self.a = [2.0 * ((a - 1.0) - (a + 1.0) * cs) / a0, ((a + 1.0) - (a - 1.0) * cs - r) / a0];
+    }
+
+    #[inline]
+    fn run(&mut self, x: f64) -> f64 {
+        let y = self.b[0] * x + self.z[0];
+        self.z[0] = self.b[1] * x - self.a[0] * y + self.z[1];
+        self.z[1] = self.b[2] * x - self.a[1] * y;
+        if self.z[0].abs() < 1e-30 {
+            self.z[0] = 0.0;
+        }
+        if self.z[1].abs() < 1e-30 {
+            self.z[1] = 0.0;
+        }
+        y
+    }
+}
+
+/// A Linkwitz-Riley split: the low and the high of two sections each (24 dB/octave)
+#[derive(Clone, Copy, Default)]
+struct Lr4 {
+    low: [Biquad; 2],
+    high: [Biquad; 2],
+}
+
+impl Lr4 {
+    fn new(hz: f32, rate: f32) -> Self {
+        let mut s = Self::default();
+        s.low.iter_mut().for_each(|b| b.tune(hz, rate, false));
+        s.high.iter_mut().for_each(|b| b.tune(hz, rate, true));
+        s
+    }
+
+    #[inline]
+    fn split(&mut self, x: f64) -> (f64, f64) {
+        let low = self.low[0].run(x);
+        let high = self.high[0].run(x);
+        (self.low[1].run(low), self.high[1].run(high))
+    }
+
+    /// Low plus high: the all-pass of the same corner
+    #[inline]
+    fn all_pass(&mut self, x: f64) -> f64 {
+        let (l, h) = self.split(x);
+        l + h
+    }
+}
+
+/// One side's four bands, in step: split at the top, then the lower part again, and the upper branches through the
+/// all-pass of every split below them
+#[derive(Clone, Copy)]
+struct Bands {
+    top: Lr4,
+    mid: Lr4,
+    mid_ap: Lr4,
+    low: Lr4,
+    low_ap_mid: Lr4,
+    low_ap_top: Lr4,
+}
+
+impl Bands {
+    fn new(rate: f32) -> Self {
+        let [f1, f2, f3] = SPLITS;
+        Self {
+            top: Lr4::new(f3, rate),
+            mid: Lr4::new(f2, rate),
+            mid_ap: Lr4::new(f2, rate),
+            low: Lr4::new(f1, rate),
+            low_ap_mid: Lr4::new(f1, rate),
+            low_ap_top: Lr4::new(f1, rate),
+        }
+    }
+
+    #[inline]
+    fn run(&mut self, x: f32) -> [f32; 4] {
+        let (lo3, hi3) = self.top.split(f64::from(x));
+        let (lo2, mid2) = self.mid.split(lo3);
+        let hi3 = self.mid_ap.all_pass(hi3);
+        let (bass, low_mid) = self.low.split(lo2);
+        let mid2 = self.low_ap_mid.all_pass(mid2);
+        let hi3 = self.low_ap_top.all_pass(hi3);
+        [bass as f32, low_mid as f32, mid2 as f32, hi3 as f32]
+    }
+}
+
+/// A sliding maximum over the last `window` values
+#[derive(Clone)]
+struct MaxWindow {
+    index: Vec<u64>,
+    value: Vec<f32>,
+    head: usize,
+    len: usize,
+    t: u64,
+    window: u64,
+}
+
+impl MaxWindow {
+    fn new(window: usize) -> Self {
+        Self { index: vec![0; window + 2], value: vec![0.0; window + 2], head: 0, len: 0, t: 0, window: window as u64 }
+    }
+
+    #[inline]
+    fn push(&mut self, v: f32) -> f32 {
+        let cap = self.index.len();
+        while self.len > 0 && self.value[(self.head + self.len - 1) % cap] <= v {
+            self.len -= 1;
+        }
+        let back = (self.head + self.len) % cap;
+        self.index[back] = self.t;
+        self.value[back] = v;
+        self.len += 1;
+        while self.index[self.head] + self.window <= self.t {
+            self.head = (self.head + 1) % cap;
+            self.len -= 1;
+        }
+        self.t += 1;
+        self.value[self.head]
+    }
+}
+
+/// One side of the limiter
+#[derive(Clone)]
+struct LimitSide {
+    history: [f32; TAPS],
+    hp: usize,
+    delay: Vec<f32>,
+    dp: usize,
+    hold: MaxWindow,
+    fast: f32,
+    window: Vec<f32>,
+    wp: usize,
+    sum: f64,
+}
+
+impl LimitSide {
+    fn new(look: usize, boxed: usize, hold: usize) -> Self {
+        Self {
+            history: [0.0; TAPS],
+            hp: 0,
+            delay: vec![0.0; look],
+            dp: 0,
+            hold: MaxWindow::new(hold),
+            fast: 0.0,
+            window: vec![0.0; boxed],
+            wp: 0,
+            sum: 0.0,
+        }
+    }
+}
+
+/// One band of one side: its dry delay, half-band and offset blocker
+#[derive(Clone)]
+struct Voice {
+    stage: Halfband,
+    dry: [f32; 2 * HB_M],
+    dp: usize,
+    dc_x: f32,
+    dc_y: f32,
+}
+
+impl Voice {
+    fn new() -> Self {
+        Self { stage: Halfband::new(), dry: [0.0; 2 * HB_M], dp: 0, dc_x: 0.0, dc_y: 0.0 }
+    }
+}
+
+/// All the sound the unit holds: what an adopting unit takes over
+struct State {
+    bands: [Bands; 2],
+    voices: [[Voice; 4]; 2],
+    /// each band's gain reduction, dB, and the envelope of the dry signal's delay
+    reduction: [f32; 4],
+    /// the dry signal, delayed: the full latency long
+    dry: [Vec<f32>; 2],
+    dry_p: usize,
+    limit: [LimitSide; 2],
+    /// the ceiling that the peaks leaving the delay were read against needs none: it is fixed
+    cur: [f32; N],
+    /// the level match: the K-weighting of the input and of the output, their powers, the gain (dB)
+    k_in: [Weighting; 2],
+    k_out: [Weighting; 2],
+    p_in: f32,
+    p_out: f32,
+    matched: f32,
+    compare: f32,
+    trim: f32,
+    // the meters since the last frame
+    band_gr: [f32; 4],
+    limit_gr: f32,
+    peak: [f32; 2],
+}
+
+struct Polish {
+    knobs: Knobs<3>,
+    character: Character,
+    rate: f32,
+    kernels: [[f32; TAPS]; 3],
+    taps: [f32; 2 * HB_M],
+    st: State,
+}
+
+impl Polish {
+    fn new(knobs: Knobs<3>, character: Character, rate: f32) -> Self {
+        let look = look_ahead(rate);
+        let boxed = look - DETECTOR_DELAY + 1;
+        let hold = ((HOLD_MS * 0.001 * rate).round() as usize).max(boxed);
+        let cur = target(&character.voicing(), knobs.get(0) / 100.0);
+        let full = look + 2 * HB_M;
+        Self {
+            character,
+            rate,
+            kernels: detector_kernels(),
+            taps: halfband_taps(),
+            st: State {
+                bands: [Bands::new(rate); 2],
+                voices: [[(); 4].map(|()| Voice::new()), [(); 4].map(|()| Voice::new())],
+                reduction: [0.0; 4],
+                dry: [vec![0.0; full + 1], vec![0.0; full + 1]],
+                dry_p: 0,
+                limit: [LimitSide::new(look, boxed, hold), LimitSide::new(look, boxed, hold)],
+                cur,
+                k_in: [Weighting::new(rate); 2],
+                k_out: [Weighting::new(rate); 2],
+                p_in: 0.0,
+                p_out: 0.0,
+                matched: 0.0,
+                compare: if knobs.on(2) { 1.0 } else { 0.0 },
+                trim: lm_dsp::character::db(knobs.get(1).clamp(-12.0, 0.0)),
+                band_gr: [0.0; 4],
+                limit_gr: 0.0,
+                peak: [0.0; 2],
+            },
+            knobs,
+        }
+    }
+}
+
+/// The loudness weighting: a high-pass and a high shelf
+#[derive(Clone, Copy, Default)]
+struct Weighting {
+    high_pass: Biquad,
+    shelf: Biquad,
+}
+
+impl Weighting {
+    fn new(rate: f32) -> Self {
+        let mut w = Self::default();
+        w.high_pass.tune(K_HZ, rate, true);
+        w.shelf.shelf(K_SHELF_HZ, K_SHELF_DB, rate);
+        w
+    }
+
+    #[inline]
+    fn run(&mut self, x: f32) -> f32 {
+        let y = self.high_pass.run(f64::from(x));
+        self.shelf.run(y) as f32
+    }
+}
+
+/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate
+#[inline]
+fn true_peak(side: &LimitSide, kernels: &[[f32; TAPS]; 3]) -> f32 {
+    let at = |age: usize| side.history[(side.hp + TAPS - age) % TAPS];
+    let mut peak = at(DETECTOR_DELAY).abs();
+    for kernel in kernels {
+        let mut v = 0.0f32;
+        for (age, c) in kernel.iter().enumerate() {
+            v += c * at(age);
+        }
+        peak = peak.max(v.abs());
+    }
+    peak
+}
+
+#[inline]
+fn lin(db: f32) -> f32 {
+    (db * 0.115_129_25).exp()
+}
+
+/// The reduction a level asks for: `slope` dB per dB over the threshold, with a soft knee
+#[inline]
+fn asked(over: f32, slope: f32) -> f32 {
+    let down = if over <= -KNEE / 2.0 {
+        0.0
+    } else if over >= KNEE / 2.0 {
+        over
+    } else {
+        (over + KNEE / 2.0).powi(2) / (2.0 * KNEE)
+    };
+    down * slope
+}
+
+impl Effect for Polish {
+    fn latency(&self) -> u32 {
+        latency_of(self.rate)
+    }
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        self.knobs.set(index, value);
+    }
+
+    fn process(&mut self, frames: &mut [[f32; 2]]) {
+        let rate = self.rate;
+        let k = &self.knobs;
+        let goal = target(&self.character.voicing(), k.get(0).clamp(0.0, 100.0) / 100.0);
+        let trim_goal = lm_dsp::character::db(k.get(1).clamp(-12.0, 0.0));
+        let compare_goal = if k.on(2) { 1.0 } else { 0.0 };
+        let glide = 1.0 - (-1.0 / (GLIDE_MS * 0.001 * rate)).exp();
+        let compare_glide = 1.0 - (-1.0 / (COMPARE_MS * 0.001 * rate)).exp();
+        let coefficient = |ms: f32| 1.0 - (-1.0 / (ms.max(0.05) * 0.001 * rate)).exp();
+        let power = 1.0 - (-1.0 / (POWER_S * rate)).exp();
+        let match_step = 1.0 / (MATCH_S * rate);
+        let dc = 1.0 - std::f32::consts::TAU * DC_HZ / rate;
+        let ceiling = lm_dsp::character::db(WALL_DB);
+        let release = (-1.0 / (RELEASE_MS * 0.001 * rate)).exp();
+        let (kernels, taps) = (self.kernels, self.taps);
+        let st = &mut self.st;
+        let full = st.dry[0].len();
+        let look = st.limit[0].delay.len();
+        let boxed = st.limit[0].window.len();
+        // (the times and the curve's constants are worked out once for the piece, from the settings it starts with)
+        let mut att = [0.0f32; 4];
+        let mut rel = [0.0f32; 4];
+        let mut norm = [(0.0f32, 0.0f32, 0.0f32); 4];
+        for b in 0..4 {
+            att[b] = coefficient(st.cur[ATT + b]);
+            rel[b] = coefficient(st.cur[REL + b]);
+            let bias = st.cur[BIAS + b];
+            let tb = bias.tanh();
+            norm[b] = (lin(st.cur[DRIVE + b]) / CLIP, tb, 1.0 - tb * tb);
+        }
+        for frame in frames.iter_mut() {
+            for (c, g) in st.cur.iter_mut().zip(&goal) {
+                *c += (*g - *c) * glide;
+            }
+            st.trim += (trim_goal - st.trim) * glide;
+            st.compare += (compare_goal - st.compare) * compare_glide;
+            let x = [0, 1].map(|ch| if frame[ch].is_finite() { frame[ch].clamp(-64.0, 64.0) } else { 0.0 });
+            // the dry signal's delay line: the dry share is read at the half-band's delay, the A/B at the full
+            let dry_at = |line: &[f32], p: usize, age: usize| line[(p + full - age) % full];
+            let bands = [st.bands[0].run(x[0]), st.bands[1].run(x[1])];
+            let k_in = [0, 1].map(|ch| st.k_in[ch].run(x[ch]));
+            st.p_in += (0.5 * (k_in[0] * k_in[0] + k_in[1] * k_in[1]) - st.p_in) * power;
+            // the gain cells, linked
+            let mut gain = [1.0f32; 4];
+            for b in 0..4 {
+                let level = bands[0][b].abs().max(bands[1][b].abs()).max(1e-6);
+                let over = 20.0 * level.log10() - st.cur[THR + b];
+                let want = asked(over, st.cur[SLOPE + b]);
+                let r = &mut st.reduction[b];
+                *r += (want - *r) * if want > *r { att[b] } else { rel[b] };
+                if r.abs() < 1e-9 {
+                    *r = 0.0;
+                }
+                st.band_gr[b] = st.band_gr[b].max(*r);
+                gain[b] = lin(st.cur[EQ + b] + st.cur[MAKE + b] - *r);
+            }
+            // width, the harmonic stage, and the sum
+            let mut wet = [0.0f32; 2];
+            for b in 0..4 {
+                let l = bands[0][b] * gain[b];
+                let r = bands[1][b] * gain[b];
+                let (m, s) = (0.5 * (l + r), 0.5 * (l - r) * st.cur[SIDE + b]);
+                let y = [m + s, m - s];
+                let mix = st.cur[SAT + b];
+                let (kk, tb, slope) = norm[b];
+                let b0 = st.cur[BIAS + b];
+                for ch in 0..2 {
+                    let v = &mut st.voices[ch][b];
+                    let z = v.stage.run(y[ch], &taps, |u| {
+                        let w = u * kk;
+                        ((w + b0).tanh() - tb) / (kk * slope)
+                    });
+                    // (the blocker takes the offset the bias makes)
+                    let blocked = z - v.dc_x + dc * v.dc_y;
+                    v.dc_x = z;
+                    v.dc_y = if blocked.abs() < 1e-20 { 0.0 } else { blocked };
+                    let dry = std::mem::replace(&mut v.dry[v.dp], y[ch]);
+                    v.dp = (v.dp + 1) % v.dry.len();
+                    wet[ch] += dry + mix * (v.dc_y - dry);
+                }
+            }
+            // the dry signal in step, the share, the push
+            let mut out = [0.0f32; 2];
+            for ch in 0..2 {
+                let p = st.dry_p;
+                st.dry[ch][p] = x[ch];
+                let d_dry = dry_at(&st.dry[ch], p, 2 * HB_M);
+                let share = st.cur[WET];
+                let push = lin(st.matched * share);
+                let u = (d_dry + share * (wet[ch] - d_dry)) * push;
+                // the limiter: the audio delayed, the detector on the true peak
+                let side = &mut st.limit[ch];
+                let delayed = side.delay[side.dp];
+                side.delay[side.dp] = u;
+                side.dp = (side.dp + 1) % look;
+                side.hp = (side.hp + 1) % TAPS;
+                side.history[side.hp] = u;
+                let peak = true_peak(side, &kernels) * (1.0 + 1e-6) / ceiling;
+                out[ch] = delayed;
+                let ask = if peak > 1.0 { peak.ln() } else { 0.0 };
+                // (linked: the larger of the two, below)
+                st.limit_gr = st.limit_gr.max(0.0);
+                frame[ch] = ask;
+            }
+            let larger = frame[0].max(frame[1]);
+            let mut k_out = [0.0f32; 2];
+            for ch in 0..2 {
+                let side = &mut st.limit[ch];
+                let held = side.hold.push(larger);
+                side.fast = held.max(side.fast * release);
+                if side.fast < 1e-12 {
+                    side.fast = 0.0;
+                }
+                let old = side.window[side.wp];
+                side.window[side.wp] = side.fast;
+                side.wp = (side.wp + 1) % boxed;
+                side.sum += f64::from(side.fast) - f64::from(old);
+                let mean = (side.sum / boxed as f64).max(0.0) as f32;
+                let leveled = (out[ch] * (-mean).exp()).clamp(-ceiling, ceiling);
+                k_out[ch] = st.k_out[ch].run(leveled);
+                let limited = leveled * st.trim;
+                st.limit_gr = st.limit_gr.max(mean * NEPER_DB);
+                // A/B: the dry signal, a whole latency late
+                let compared = dry_at(&st.dry[ch], st.dry_p, full - 1);
+                let y = limited + st.compare * (compared - limited);
+                frame[ch] = y;
+                st.peak[ch] = st.peak[ch].max(y.abs());
+            }
+            st.dry_p = (st.dry_p + 1) % full;
+            // the level match: the output's loudness (K-weighted power) kept at the input's plus the lift
+            st.p_out += (0.5 * (k_out[0] * k_out[0] + k_out[1] * k_out[1]) - st.p_out) * power;
+            if st.p_in > MATCH_FLOOR {
+                let err = 10.0 * (st.p_in / st.p_out.max(1e-12)).log10() + st.cur[LIFT];
+                st.matched = (st.matched + err * match_step).clamp(-MATCH_MAX, MATCH_MAX);
+            }
+        }
+    }
+
+    fn reset(&mut self) {
+        let (character, knobs, rate) = (self.character, self.knobs, self.rate);
+        *self = Polish::new(knobs, character, rate);
+    }
+
+    fn adopt(&mut self, old: &mut Self) -> bool {
+        std::mem::swap(&mut self.st, &mut old.st);
+        true
+    }
+
+    fn display(&mut self, frame: &mut [u8]) {
+        let st = &mut self.st;
+        let v = [
+            st.band_gr[0],
+            st.band_gr[1],
+            st.band_gr[2],
+            st.band_gr[3],
+            st.limit_gr,
+            st.peak[0],
+            st.peak[1],
+            st.matched * st.cur[WET],
+        ];
+        put_f32s(frame, &v);
+        st.band_gr = [0.0; 4];
+        st.limit_gr = 0.0;
+        st.peak = [0.0; 2];
+    }
+}
+
+fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    let knobs = Knobs::from_state(state, &KEYS)?;
+    let character = StateView::new(state).choice("character", Character::from_key)?;
+    let rate = cx.spec.sample_rate as f32;
+    EffectProcessor::build(cx, || Ok(Polish::new(knobs, character, rate)))
+}

@@ -1,0 +1,27 @@
+{
+  "plugin:roomreverbs": {
+    "defaults": {
+      "algorithm": "gverb",
+      "params": {
+        "gvBandwidth": 0.75,
+        "gvDamping": 0.5,
+        "gvDry": -70.0,
+        "gvEarly": 0.0,
+        "gvRevTime": 7.575,
+        "gvRoomSize": 75.75,
+        "gvTail": -17.5,
+        "jvBlend": 0.07,
+        "jvT60": 2.3,
+        "tapAllpasses": 1.0,
+        "tapBandpass": 1.0,
+        "tapCombs": 1.0,
+        "tapDecay": 2500.0,
+        "tapDry": 0.0,
+        "tapStereo": 1.0,
+        "tapWet": 0.0
+      },
+      "tapRoom": "afterBurn"
+    },
+    "version": 2
+  }
+}

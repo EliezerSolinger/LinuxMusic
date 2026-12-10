@@ -1,0 +1,15 @@
+{
+  "plugin:curvedynamics": {
+    "defaults": {
+      "function": "compress2to1At6",
+      "params": {
+        "attack": 128.0,
+        "makeupGain": 0.0,
+        "offsetGain": 0.0,
+        "release": 502.0
+      },
+      "stereoMode": "independent"
+    },
+    "version": 1
+  }
+}

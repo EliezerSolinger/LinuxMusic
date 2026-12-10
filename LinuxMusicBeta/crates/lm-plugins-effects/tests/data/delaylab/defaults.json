@@ -1,0 +1,32 @@
+{
+  "plugin:delaylab": {
+    "defaults": {
+      "division": "half",
+      "mode": "lcr",
+      "params": {
+        "bpm": 82.5,
+        "centreDelay": 500.0,
+        "centreLevel": 25.0,
+        "cutoff": 4000.0,
+        "feedback": 30.0,
+        "highDamp": 50.0,
+        "leftDelay": 375.0,
+        "leftLevel": 25.0,
+        "leftToRightFeedback": 40.0,
+        "leftToRightTime": 0.25,
+        "lowDamp": 50.0,
+        "rightDelay": 250.0,
+        "rightLevel": 25.0,
+        "rightToLeftFeedback": 40.0,
+        "rightToLeftTime": 0.35,
+        "scapeBlend": 75.0,
+        "scapeDry": 25.0,
+        "scapeFeedback": 25.0,
+        "spread": 25.0,
+        "wet": 40.0
+      },
+      "tempo": "knob"
+    },
+    "version": 2
+  }
+}

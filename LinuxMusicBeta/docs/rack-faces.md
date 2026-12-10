@@ -75,7 +75,7 @@ janelas, molduras, parafusos decorativos, logotipo: tudo desenhado no fundo.
 
 Placa e serigrafia (no `draw_face`):
 
-- `kit::plate(c, w, h, Plate { color, finish })` com `Finish::{Brushed, Anodized, Enamel, Hammertone, Wrinkle, Tolex, WoodCheeks}`;
+- `kit::plate(c, w, h, Plate { color, finish })` com `Finish::{Brushed, Anodized, Enamel, Hammertone, Wrinkle, Tolex, WoodCheeks, DiamondPlate}`;
 - `kit::text` / `kit::text_bold(c, x, y_do_topo, "TEXTO", altura, cor, Align::{Left, Center, Right})`;
   `kit::text_width(s, altura)`; só maiúsculas, dígitos e `- + = / < > % # & . , : ' ( ) °`;
 - `kit::scale(c, centro, raio, marcas, comprimento, cor)` e `kit::scale_labels(c, centro, raio, &["0", "5", "10"],
@@ -184,7 +184,10 @@ um knob `Stepped`).
 | `kit::nixie(c, x, y, altura, "1250.7")` | tubos nixie (digitais dos anos 60/70): dígito de fio laranja, malha e pilha apagada |
 | `kit::dot_matrix(c, x, y, "TEXTO", ponto, Glass)` | LCD de matriz de pontos 5x7 (anos 90), sobre um `kit::glass`; cada caractere ocupa 6 pontos de largura e 7 de altura |
 
-**Placas**: `Finish::Tolex` (vinil granulado, a cor da placa é o tom; prata-acinzentado para aparelho tipo amplificador)
+**Placas**: `Finish::DiamondPlate` (chapa xadrez de alumínio, de piso de ônibus e caixa de estrada: losangos em relevo
+em fileiras alternadas, escovado claro entre eles, luz no canto superior esquerdo; é uma textura agitada: ponha a
+serigrafia em painéis serigrafados ou plaquetas rebitadas por cima, com `kit::round_rect`/`kit::screw`, para ficar
+legível); `Finish::Tolex` (vinil granulado, a cor da placa é o tom; prata-acinzentado para aparelho tipo amplificador)
 e `Finish::WoodCheeks` (cor da placa entre duas laterais de nogueira de `kit::WOOD_CHEEK` = 16 px, anos 70 de
 sintetizador: deixe os controles longe delas); helpers `kit::tolex`, `kit::tolex_strip` (faixa com vivo e costura),
 `kit::wood_cheeks(c, w, h, largura, cor)` (outra madeira) e `kit::stripe(c, x, y, w, h, cor, filetes)` (faixa de

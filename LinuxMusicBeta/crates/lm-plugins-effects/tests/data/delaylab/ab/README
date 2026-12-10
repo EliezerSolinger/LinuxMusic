@@ -1,0 +1,24 @@
+Reference renders of the three LADSPA originals (the swh, cmt and caps sets, compiled for arm64), for
+tests/delay_lab.rs: the L/C/R Delay (lcrDelay), the Canyon Delay (canyon_delay) and C* Scape. The render tool is
+tools/ladspa-ab/render.c, built at /private/tmp/claude-501/wt/ladspa-ab/render (`cc -O2 -o render render.c` from
+tools/ladspa-ab/); its 256-frame blocks are the same as the test's.
+
+Inputs: made by the test itself (tests/delay_lab.rs: `burst`, `hot`, `mixed`, `mono`, and the table CASES). The
+input files are not kept here: `LM_DELAYLAB_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test delay_lab
+write_references_inputs` writes <case>.in.f32 (4800 frames, two columns for L/C/R and Canyon, one for Scape: the
+mono original) and commands.txt.
+
+Each file: 4800 frames of stereo f32 (38400 bytes); the seven together 269 KB. The Scape cases take a mono input
+(19200 bytes) and give stereo output.
+
+Commands (the libraries are in /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/; the inputs are the <case>.in.f32 of the
+test; the settings are the originals' own port values, the percent of the unit divided by 100 where the original
+takes a fraction):
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/lcr_delay_1436.so lcrDelay 48000 lcr_defaults.in.f32 lcr_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/lcr_delay_1436.so lcrDelay 48000 lcr_taps.in.f32 lcr_taps.f32 "L delay (ms)=30" "L level=40" "C delay (ms)=60" "C level=30" "R delay (ms)=45" "R level=35" "Feedback=40" "High damp (%)=30" "Low damp (%)=20" "Spread=40" "Dry/Wet level=0.6"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/lcr_delay_1436.so lcrDelay 48000 lcr_hot.in.f32 lcr_hot.f32 "L delay (ms)=12" "L level=50" "C delay (ms)=0" "C level=50" "R delay (ms)=20" "R level=50" "Feedback=90" "High damp (%)=0" "Low damp (%)=100" "Spread=50" "Dry/Wet level=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so canyon_delay 48000 canyon_cross.in.f32 canyon_cross.f32 "Left to Right Time (Seconds)=0.02" "Left to Right Feedback (Percent)=0.5" "Right to Left Time (Seconds)=0.03" "Right to Left Feedback (Percent)=-0.6" "Low-Pass Cutoff (Hz)=3000"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/cmt.so canyon_delay 48000 canyon_hot.in.f32 canyon_hot.f32 "Left to Right Time (Seconds)=0.5" "Left to Right Feedback (Percent)=0.9" "Right to Left Time (Seconds)=0.25" "Right to Left Feedback (Percent)=0.8" "Low-Pass Cutoff (Hz)=800"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Scape 48000 scape_defaults.in.f32 scape_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/caps.so Scape 48000 scape_host.in.f32 scape_host.f32 "bpm=240" "divider=2" "feedback=0.6" "dry=0.4" "blend=1"

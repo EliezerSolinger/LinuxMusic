@@ -209,7 +209,7 @@ pub fn legend_of(unit: &str) -> Legend {
             Brushed if luminance(l.plate.color) > 0.5 && l.trim != Inset => Legend::Engraved,
             Brushed => Legend::Silk,
             Enamel => if odd { Legend::Bold } else { Legend::Boxed },
-            Anodized | Finish::Tolex | Finish::WoodCheeks => if odd { Legend::Silk } else { Legend::Inverse },
+            Anodized | Finish::Tolex | Finish::WoodCheeks | Finish::DiamondPlate => if odd { Legend::Silk } else { Legend::Inverse },
         },
     }
 }

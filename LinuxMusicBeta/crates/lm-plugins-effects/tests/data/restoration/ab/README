@@ -1,0 +1,28 @@
+Reference renders of the two original swh plugins (the LADSPA build), for tests/restoration.rs: `declip` (Declipper,
+declip_1195.so) and `dcRemove` (DC Offset Remover, dc_remove_1207.so), the two modes of the unit `restoration`.
+
+Each case has two mono references, one per side: <case>.left.f32 and <case>.right.f32 (4800 frames, one channel,
+little-endian f32, 19200 bytes each; ten files, 192 KB in all). The inputs are made by the test itself
+(tests/restoration.rs: hot_sine, noise_hot, sweep_over for declip; offset_burst, dc_step for the DC remover; the
+table CASES). `LM_RESTORATION_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test restoration write_references_inputs`
+writes <case>.<side>.in.f32 and commands.txt.
+
+Renderer: tools/ladspa-ab/render.c, built with `cc -O2 -o render render.c`. The plugins take no controls, so the
+command lines have no port settings. Both are mono (one input, one output port), so the inputs are one channel.
+
+Commands (<ladspa> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa; the inputs are <case>.<side>.in.f32):
+
+render <ladspa>/declip_1195.so declip 48000 hot_sine.left.in.f32 hot_sine.left.f32
+render <ladspa>/declip_1195.so declip 48000 hot_sine.right.in.f32 hot_sine.right.f32
+render <ladspa>/declip_1195.so declip 48000 noise_hot.left.in.f32 noise_hot.left.f32
+render <ladspa>/declip_1195.so declip 48000 noise_hot.right.in.f32 noise_hot.right.f32
+render <ladspa>/declip_1195.so declip 48000 sweep_over.left.in.f32 sweep_over.left.f32
+render <ladspa>/declip_1195.so declip 48000 sweep_over.right.in.f32 sweep_over.right.f32
+render <ladspa>/dc_remove_1207.so dcRemove 48000 offset_burst.left.in.f32 offset_burst.left.f32
+render <ladspa>/dc_remove_1207.so dcRemove 48000 offset_burst.right.in.f32 offset_burst.right.f32
+render <ladspa>/dc_remove_1207.so dcRemove 48000 dc_step.left.in.f32 dc_step.left.f32
+render <ladspa>/dc_remove_1207.so dcRemove 48000 dc_step.right.in.f32 dc_step.right.f32
+
+The original's DC pole is 0.999 per sample (defined at 48 kHz; the port's pole at 48 kHz is the same). The physics
+tests (declip's curve, the DC cutoff at 48 and 96 kHz, the silence's flush) have no reference: they check the port
+alone against the formulas of the sources.

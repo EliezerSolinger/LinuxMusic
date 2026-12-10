@@ -115,6 +115,10 @@ pub enum Finish {
     /// The plate's color between two walnut end cheeks (the side panels of seventies synthesizers); the cheeks are
     /// [`crate::rackkit::WOOD_CHEEK`] px wide, so keep the controls clear of them
     WoodCheeks,
+    /// Diamond plate (tread plate): bright brushed aluminium with raised lozenges in a staggered pattern, each lit on
+    /// its upper edge and shaded on its lower (the floors of buses and the skins of road cases). Busy: put legends
+    /// on screen-printed panels or riveted plates over it
+    DiamondPlate,
 }
 
 /// The width of the wooden end cheeks of [`Finish::WoodCheeks`], and the walnut they are of
@@ -177,6 +181,7 @@ pub fn plate(c: &mut Canvas, w: f32, h: f32, p: Plate) {
         }
         Finish::Tolex => crate::rackkit_extra::tolex(c, 0.0, 0.0, w, h, p.color),
         Finish::WoodCheeks => crate::rackkit_extra::wood_cheeks(c, w, h, WOOD_CHEEK, 0x74482a),
+        Finish::DiamondPlate => crate::rackkit_extra::diamond_plate(c, 0.0, 0.0, w, h, p.color),
     }
     // The edges: light on the top and the left, shadow on the bottom and the right
     c.fill_rect(0.0, 0.0, w, 1.0, Rgba::alpha(255, 255, 255, 70));

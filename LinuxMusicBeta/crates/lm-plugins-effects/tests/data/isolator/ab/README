@@ -1,0 +1,17 @@
+References of the Isolator port (src/isolator.rs), rendered from the swh-plugins original.
+
+Original: build/plugins/ladspa/dj_eq_1901.so (labels dj_eq, dj_eq_mono), rendered with tools/ladspa-ab/render
+(built as /private/tmp/claude-501/wt/ladspa-ab/render; if missing: cc -O2 -o <out> tools/ladspa-ab/render.c).
+
+Inputs: 6000 frames at 48 kHz, written by the test helper:
+  LM_ISOLATOR_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test isolator write_references_inputs
+which writes <case>.in.f32 (interleaved f32, one float per channel per frame) and commands.txt into <dir>.
+
+Command lines (run in the folder holding the .in.f32 files; <dj_eq_1901.so> is the path above):
+
+render <dj_eq_1901.so> dj_eq 48000 stereo_defaults.in.f32 stereo_defaults.f32 "Lo gain (dB)=0" "Mid gain (dB)=0" "Hi gain (dB)=0"
+render <dj_eq_1901.so> dj_eq 48000 stereo_kill_low_boost_high.in.f32 stereo_kill_low_boost_high.f32 "Lo gain (dB)=-70" "Mid gain (dB)=0" "Hi gain (dB)=6"
+render <dj_eq_1901.so> dj_eq 48000 stereo_hot_scoop_mid.in.f32 stereo_hot_scoop_mid.f32 "Lo gain (dB)=6" "Mid gain (dB)=-70" "Hi gain (dB)=-12"
+render <dj_eq_1901.so> dj_eq_mono 48000 mono_boost_mid_cut_high.in.f32 mono_boost_mid_cut_high.f32 "Lo gain (dB)=3" "Mid gain (dB)=6" "Hi gain (dB)=-30"
+
+Output: interleaved f32 (L, R per frame for the stereo cases; one channel for the mono case).

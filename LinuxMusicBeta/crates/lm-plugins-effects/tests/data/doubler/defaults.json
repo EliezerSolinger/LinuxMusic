@@ -1,0 +1,17 @@
+{
+  "plugin:doubler": {
+    "defaults": {
+      "params": {
+        "dryLevel": 0.0,
+        "dryPosL": 0.0,
+        "dryPosR": 1.0,
+        "pitch": 0.5,
+        "time": 0.5,
+        "wetLevel": 0.0,
+        "wetPosL": 0.0,
+        "wetPosR": 1.0
+      }
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "plugin:polish": {
+    "defaults": {
+      "character": "punch",
+      "params": {
+        "amount": 35.0,
+        "compare": 0.0,
+        "trim": 0.0
+      }
+    },
+    "version": 1
+  }
+}

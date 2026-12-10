@@ -1,0 +1,19 @@
+{
+  "plugin:valvewarmth": {
+    "defaults": {
+      "mode": "valve",
+      "params": {
+        "drive": 1.0,
+        "postGain": 0.0,
+        "preGain": 0.0,
+        "rectDistortion": 0.0,
+        "sag": 0.0,
+        "tubeBlend": 10.0,
+        "tubeDrive": 2.575,
+        "valveCharacter": 0.0,
+        "valveLevel": 0.0
+      }
+    },
+    "version": 1
+  }
+}

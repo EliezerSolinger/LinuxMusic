@@ -1,0 +1,21 @@
+A/B references of the echo family (tests/echo_family.rs). Each .f32 is the output of one LADSPA plugin over
+the case's input (the test makes the input: the function of the case, written with LM_ECHO_REFS_OUT=<dir>).
+The commands, one per case, as the renderer (tools/ladspa-ab/render.c, built at /private/tmp/claude-501/wt/ladspa-ab/render)
+runs them, with <lib> the compiled plugins in build/plugins/ladspa/:
+
+render <lib>/tap_echo.so tap_stereo_echo 48000 tap_defaults.in.f32 tap_defaults.f32 "L Delay [ms]=100" "L Feedback [%]=0" "R/Haas Delay [ms]=100" "R/Haas Feedback [%]=0" "L Echo Level [dB]=0" "R Echo Level [dB]=0" "Dry Level [dB]=0" "Cross Mode=0" "Haas Effect=0" "Swap Outputs=0"
+render <lib>/tap_echo.so tap_stereo_echo 48000 tap_haas_cross.in.f32 tap_haas_cross.f32 "L Feedback [%]=0" "R/Haas Delay [ms]=100" "R/Haas Feedback [%]=0" "L Echo Level [dB]=0" "R Echo Level [dB]=0" "Dry Level [dB]=0" "Swap Outputs=0" "Cross Mode=1" "Haas Effect=1" "L Delay [ms]=15"
+render <lib>/tap_echo.so tap_stereo_echo 48000 tap_pingpong.in.f32 tap_pingpong.f32 "Haas Effect=0" "Swap Outputs=0" "Cross Mode=1" "L Delay [ms]=20" "R/Haas Delay [ms]=35" "L Feedback [%]=60" "R/Haas Feedback [%]=60" "L Echo Level [dB]=-3" "R Echo Level [dB]=-3" "Dry Level [dB]=-6"
+render <lib>/tap_echo.so tap_stereo_echo 48000 tap_swap_levels.in.f32 tap_swap_levels.f32 "R/Haas Feedback [%]=0" "Cross Mode=0" "Haas Effect=0" "Swap Outputs=1" "L Delay [ms]=10" "R/Haas Delay [ms]=33" "L Feedback [%]=30" "L Echo Level [dB]=-6" "R Echo Level [dB]=3" "Dry Level [dB]=-6"
+render <lib>/tape_delay_1211.so tapeDelay 48000 tape_defaults.in.f32 tape_defaults.f32 "Tape speed (inches/sec, 1=normal)=1" "Dry level (dB)=-90" "Tap 1 distance (inches)=0" "Tap 1 level (dB)=0" "Tap 2 distance (inches)=1" "Tap 2 level (dB)=-90" "Tap 3 distance (inches)=2" "Tap 3 level (dB)=-90" "Tap 4 distance (inches)=3" "Tap 4 level (dB)=-90"
+render <lib>/tape_delay_1211.so tapeDelay 48000 tape_slap.in.f32 tape_slap.f32 "Tape speed (inches/sec, 1=normal)=4" "Dry level (dB)=-6" "Tap 1 distance (inches)=0.02" "Tap 1 level (dB)=-2" "Tap 2 distance (inches)=0.06" "Tap 2 level (dB)=-6" "Tap 3 distance (inches)=0.1" "Tap 3 level (dB)=-10" "Tap 4 distance (inches)=0.14" "Tap 4 level (dB)=-14"
+render <lib>/tape_delay_1211.so tapeDelay 48000 tape_slow_hot.in.f32 tape_slow_hot.f32 "Dry level (dB)=-90" "Tap 3 distance (inches)=2" "Tap 3 level (dB)=-90" "Tap 4 distance (inches)=3" "Tap 4 level (dB)=-90" "Tape speed (inches/sec, 1=normal)=0.5" "Tap 1 distance (inches)=0.02" "Tap 1 level (dB)=0" "Tap 2 distance (inches)=0.05" "Tap 2 level (dB)=-3"
+render <lib>/revdelay_1605.so revdelay 48000 rev_defaults.in.f32 rev_defaults.f32 "Delay Time (s)=0" "Dry Level (dB)=0" "Wet Level (dB)=0" "Feedback=0" "Crossfade samples=1250"
+render <lib>/revdelay_1605.so revdelay 48000 rev_feedback.in.f32 rev_feedback.f32 "Delay Time (s)=0.02" "Dry Level (dB)=-6" "Wet Level (dB)=-3" "Feedback=0.6" "Crossfade samples=300"
+render <lib>/revdelay_1605.so revdelay 48000 rev_hot.in.f32 rev_hot.f32 "Dry Level (dB)=0" "Wet Level (dB)=0" "Delay Time (s)=0.01" "Feedback=0.9" "Crossfade samples=40"
+
+The reverse delay cases (rev_*) were rendered with the same renderer compiled with the block of one frame
+(enum B = 1, a copy in the scratchpad): the original's output depends on the host's block size (at blocks of 128 or
+256 frames it differs from one frame at a time, at the block ends), and the port follows the per-sample algorithm.
+The tape and TAP references are the same at blocks of 1 and 256 frames (checked byte for byte).
+Cases are mono (tape, reverse: one channel, the input on both sides of the port) or stereo (TAP).

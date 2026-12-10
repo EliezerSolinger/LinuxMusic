@@ -1,0 +1,40 @@
+{
+  "plugin:echofamily": {
+    "defaults": {
+      "mode": "tap",
+      "params": {
+        "duck": 0.0,
+        "duckRelease": 250.0,
+        "head1Level": 0.0,
+        "head1Pos": 0.0,
+        "head2Level": -90.0,
+        "head2Pos": 1.0,
+        "head3Level": -90.0,
+        "head3Pos": 2.0,
+        "head4Level": -90.0,
+        "head4Pos": 3.0,
+        "revDry": 0.0,
+        "revFeedback": 0.0,
+        "revTime": 0.0,
+        "revWet": 0.0,
+        "revXfade": 1250.0,
+        "syncLeft": 1.0,
+        "syncRight": 1.0,
+        "tapCross": 0.0,
+        "tapDry": 0.0,
+        "tapHaas": 0.0,
+        "tapLeftFeedback": 0.0,
+        "tapLeftLevel": 0.0,
+        "tapLeftTime": 100.0,
+        "tapRightFeedback": 0.0,
+        "tapRightLevel": 0.0,
+        "tapRightTime": 100.0,
+        "tapSwap": 0.0,
+        "tapeDry": -90.0,
+        "tapeSpeed": 1.0
+      },
+      "sync": "free"
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "plugin:isolator": {
+    "defaults": {
+      "params": {
+        "highGain": 0.0,
+        "lowGain": 0.0,
+        "midGain": 0.0
+      }
+    },
+    "version": 1
+  }
+}

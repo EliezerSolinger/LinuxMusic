@@ -1,0 +1,19 @@
+Reference renders of the five original LADSPA plugins (the compiled libraries in build/plugins/ladspa/), one per case.
+The inputs are written by the test: LM_VALVEWARMTH_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test valve_warmth write_references_inputs
+(mono, 4800 frames at 48 kHz; the renderer is tools/ladspa-ab/render, built with: cc -O2 -o <dir>/render tools/ladspa-ab/render.c).
+Each line: the renderer, the plugin's label, the rate, the input, the output, and the plugin's controls by port name.
+
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/foverdrive_1196.so foverdrive 48000 overdrive_defaults.in.f32 overdrive_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/foverdrive_1196.so foverdrive 48000 overdrive_drive3.in.f32 overdrive_drive3.f32 "Drive level=3"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_sigmoid.so tap_sigmoid 48000 sigmoid_defaults.in.f32 sigmoid_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_sigmoid.so tap_sigmoid 48000 sigmoid_gains.in.f32 sigmoid_gains.f32 "Pre Gain [dB]=12" "Post Gain [dB]=-6"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_sigmoid.so tap_sigmoid 48000 sigmoid_quiet.in.f32 sigmoid_quiet.f32 "Pre Gain [dB]=-20" "Post Gain [dB]=6"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_tubewarmth.so tap_tubewarmth 48000 tube_defaults.in.f32 tube_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_tubewarmth.so tap_tubewarmth 48000 tube_hot.in.f32 tube_hot.f32 "Drive=10" "Tape--Tube Blend=-10"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/tap_tubewarmth.so tap_tubewarmth 48000 tube_low.in.f32 tube_low.f32 "Drive=0.5" "Tape--Tube Blend=0"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_1209.so valve 48000 valve_defaults.in.f32 valve_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_1209.so valve 48000 valve_driven.in.f32 valve_driven.f32 "Distortion level=0.5" "Distortion character=0.8"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_1209.so valve 48000 valve_hot.in.f32 valve_hot.f32 "Distortion level=0.2" "Distortion character=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_rect_1405.so valveRect 48000 rect_defaults.in.f32 rect_defaults.f32
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_rect_1405.so valveRect 48000 rect_sag.in.f32 rect_sag.f32 "Sag level=1" "Distortion=1"
+render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/valve_rect_1405.so valveRect 48000 rect_mid.in.f32 rect_mid.f32 "Sag level=0.5" "Distortion=0.3"

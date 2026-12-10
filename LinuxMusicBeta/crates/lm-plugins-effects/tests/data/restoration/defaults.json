@@ -1,0 +1,8 @@
+{
+  "plugin:restoration": {
+    "defaults": {
+      "mode": "declip"
+    },
+    "version": 1
+  }
+}

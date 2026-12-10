@@ -11,31 +11,41 @@ pub mod effect;
 
 pub mod amplifier;
 pub mod bass_booster;
+pub mod bass_drive;
 pub mod bitcrush;
 pub mod calf;
 pub mod chorus;
 pub mod compressor;
 pub mod crossover_eq;
+pub mod curve_dynamics;
 pub mod deesser;
 pub mod delay;
+pub mod delay_lab;
 pub mod dispersion;
+pub mod doubler;
 pub mod dual_filter;
 pub mod dynamics_processor;
+pub mod echo_family;
 pub mod eq;
 pub mod exciter;
 pub mod flanger;
 pub mod frequency_shifter;
 pub mod graphic_eq;
 pub mod granular_pitch_shifter;
+pub mod isolator;
 pub mod lomm;
 pub mod maletomp;
 pub mod multitap_echo;
 pub mod noise_gate;
 pub mod oscilloscope;
 pub mod peak_limiter;
+pub mod polish;
 pub mod phaser;
 pub mod plate_reverb;
+pub mod restoration;
 pub mod reverb_sc;
+pub mod room_reverbs;
+pub mod sc_dynamics;
 pub mod slew_distortion;
 pub mod spectrum_analyzer;
 pub mod spring_reverb;
@@ -43,6 +53,7 @@ pub mod stereo_enhancer;
 pub mod stereo_matrix;
 pub mod tape_echo;
 pub mod tremolo;
+pub mod valve_warmth;
 pub mod vectorscope;
 pub mod wave_shaper;
 
@@ -52,10 +63,12 @@ use lm_plugin::Descriptor;
 pub static ALL: &[&Descriptor] = &[
     &amplifier::DESCRIPTOR,
     &bass_booster::DESCRIPTOR,
+    &bass_drive::DESCRIPTOR,
     &bitcrush::DESCRIPTOR,
     &chorus::DESCRIPTOR,
     &compressor::DESCRIPTOR,
     &crossover_eq::DESCRIPTOR,
+    &curve_dynamics::DESCRIPTOR,
     &calf::analyzer::DESCRIPTOR,
     &calf::bass_enhancer::DESCRIPTOR,
     &calf::compensation_delay::DESCRIPTOR,
@@ -104,24 +117,32 @@ pub static ALL: &[&Descriptor] = &[
     &calf::xover4band::DESCRIPTOR,
     &deesser::DESCRIPTOR,
     &delay::DESCRIPTOR,
+    &delay_lab::DESCRIPTOR,
     &dispersion::DESCRIPTOR,
+    &doubler::DESCRIPTOR,
     &dual_filter::DESCRIPTOR,
     &dynamics_processor::DESCRIPTOR,
+    &echo_family::DESCRIPTOR,
     &eq::DESCRIPTOR,
     &exciter::DESCRIPTOR,
     &flanger::DESCRIPTOR,
     &frequency_shifter::DESCRIPTOR,
     &graphic_eq::DESCRIPTOR,
     &granular_pitch_shifter::DESCRIPTOR,
+    &isolator::DESCRIPTOR,
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
     &multitap_echo::DESCRIPTOR,
     &noise_gate::DESCRIPTOR,
     &oscilloscope::DESCRIPTOR,
     &peak_limiter::DESCRIPTOR,
+    &polish::DESCRIPTOR,
     &phaser::DESCRIPTOR,
     &plate_reverb::DESCRIPTOR,
+    &restoration::DESCRIPTOR,
     &reverb_sc::DESCRIPTOR,
+    &room_reverbs::DESCRIPTOR,
+    &sc_dynamics::DESCRIPTOR,
     &slew_distortion::DESCRIPTOR,
     &spectrum_analyzer::DESCRIPTOR,
     &spring_reverb::DESCRIPTOR,
@@ -129,6 +150,7 @@ pub static ALL: &[&Descriptor] = &[
     &stereo_matrix::DESCRIPTOR,
     &tape_echo::DESCRIPTOR,
     &tremolo::DESCRIPTOR,
+    &valve_warmth::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,
 ];

@@ -1,0 +1,28 @@
+Reference renders of the three Room Reverbs algorithms (the original LADSPA plugins, compiled), for
+crates/lm-plugins-effects/tests/room_reverbs.rs.
+
+Inputs: made by the test itself (room_reverbs.rs: make_input, case_input, the table CASES). The test writes them, with the
+renderer's command lines, as
+  ROOM_REVERBS_WRITE=<dir> cargo test -p lm-plugins-effects --test room_reverbs write_inputs -- --ignored
+<case>.in.f32: 4800 frames each, mono (one float a frame) for gverb and jvrev, stereo (interleaved) for tap.
+
+Renderer: tools/ladspa-ab/render.c (cc -O2 -o render render.c -lm). <build> is the build folder that holds plugins/ladspa/
+(gverb_1216.so, caps.so, tap_reverb.so). Every control is set explicitly (the port's defaults; the case's changes):
+GVerb ports 0-6 are Roomsize, Reverb time, Damping, Input bandwidth, Dry, Early, Tail; JVRev ports 1-2 are t60 and blend;
+TAP ports 0-6 are Decay, Dry, Wet, Comb Filters, Allpass Filters, Bandpass Filter, Enhanced Stereo, and port 7 is the
+Reverb Type (the room index).
+
+Commands (run in this folder):
+
+render <build>/plugins/ladspa/gverb_1216.so gverb 48000 gverb_defaults.in.f32 gverb_defaults.f32 "0=75.75" "1=7.575" "2=0.5" "3=0.75" "4=-70" "5=0" "6=-17.5"
+render <build>/plugins/ladspa/gverb_1216.so gverb 48000 gverb_small_hot.in.f32 gverb_small_hot.f32 "0=12" "1=1.2" "2=0.3" "3=0.4" "4=-20" "5=-6" "6=-9"
+render <build>/plugins/ladspa/caps.so JVRev 48000 jvrev_defaults.in.f32 jvrev_defaults.f32 "1=2.3" "2=0.07"
+render <build>/plugins/ladspa/caps.so JVRev 48000 jvrev_long_sine.in.f32 jvrev_long_sine.f32 "1=4" "2=0.25"
+render <build>/plugins/ladspa/tap_reverb.so tap_reverb 48000 tap_room00_defaults.in.f32 tap_room00_defaults.f32 "0=2500" "1=0" "2=0" "3=1" "4=1" "5=1" "6=1" "7=0"
+render <build>/plugins/ladspa/tap_reverb.so tap_reverb 48000 tap_room42_mixed.in.f32 tap_room42_mixed.f32 "0=2500" "1=0" "2=0" "3=1" "4=0" "5=1" "6=0" "7=42"
+render <build>/plugins/ladspa/tap_reverb.so tap_reverb 48000 tap_room22_hot.in.f32 tap_room22_hot.f32 "0=4000" "1=-6" "2=3" "3=1" "4=1" "5=1" "6=1" "7=22"
+
+The originals were built by the program's CMake: gverb_1216.c and tap_reverb.c with -O3 -ffast-math (their own sources
+compiled with those flags reproduce gverb_small_hot.f32 and tap_room42_mixed.f32 bit for bit), caps.c++ with -O2 (no fast
+math). The TAP references therefore differ from a strict-IEEE port by integer LSBs (see the test's header); GVerb and
+JVRev are matched to the residues the test states.

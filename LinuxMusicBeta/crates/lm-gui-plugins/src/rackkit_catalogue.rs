@@ -357,9 +357,9 @@ fn switches_page() -> PanelSpec {
 // ---- the plates' page ------------------------------------------------------------------------------------------
 
 const PLATES_W: f32 = 1120.0;
-const PLATES_H: f32 = 600.0;
+const PLATES_H: f32 = 680.0;
 
-const FINISHES: [(Finish, &str); 7] = [
+const FINISHES: [(Finish, &str); 8] = [
     (Finish::Brushed, "BRUSHED"),
     (Finish::Anodized, "ANODIZED"),
     (Finish::Enamel, "ENAMEL"),
@@ -367,12 +367,13 @@ const FINISHES: [(Finish, &str); 7] = [
     (Finish::Wrinkle, "WRINKLE"),
     (Finish::Tolex, "TOLEX"),
     (Finish::WoodCheeks, "WOOD CHEEKS"),
+    (Finish::DiamondPlate, "DIAMOND PLATE"),
 ];
 
 fn draw_plates_page(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::plate(c, cx.w, cx.h, Plate { color: 0x303236, finish: Finish::Anodized });
     kit::text_bold(c, 14.0, 10.0, "PLATE FINISHES, THREE COLORS EACH", 11.0, DARK_INK, Align::Left);
-    let sets: [[u32; 3]; 7] = [
+    let sets: [[u32; 3]; 8] = [
         [0xb9bcc0, 0xc9a24a, 0x5a5e66],
         [0x1c1d20, 0x24384e, 0x6a2a52],
         [0xe2d8b8, 0x6e1c22, 0x2e6a52],
@@ -380,6 +381,7 @@ fn draw_plates_page(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         [0x2a2a2c, 0x5a3a2a, 0x2a4a3a],
         [0xa4a8ac, 0x1e1e20, 0x5c4a3a],
         [0x30323a, 0xb9bcc0, 0xd8d0b0],
+        [0xaeb2b6, 0x6a6e74, 0x8a7a52],
     ];
     for (i, (finish, name)) in FINISHES.iter().enumerate() {
         kit::text(c, 14.0, 36.0 + i as f32 * 74.0, name, 4.6, DARK_INK, Align::Left);
@@ -390,19 +392,19 @@ fn draw_plates_page(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         }
     }
     // the strips and the stripe
-    kit::text(c, 14.0, 556.0, "STRIPES", 4.6, DARK_INK, Align::Left);
+    kit::text(c, 14.0, 630.0, "STRIPES", 4.6, DARK_INK, Align::Left);
     let mut x = 130.0;
     for (color, pins) in [(0xc4322b, 0), (0xe0b030, 1), (0x2d6fb3, 2), (0xf2efe6, 1)] {
         let mut band = Canvas::new(120.0, 34.0, c.scale);
         kit::plate(&mut band, 120.0, 34.0, Plate { color: 0x24262a, finish: Finish::Anodized });
         kit::stripe(&mut band, 0.0, 12.0, 120.0, 8.0, color, pins);
-        c.composite(&band, x, 548.0);
+        c.composite(&band, x, 622.0);
         x += 130.0;
     }
-    kit::text(c, 660.0, 556.0, "TOLEX STRIP", 4.6, DARK_INK, Align::Left);
+    kit::text(c, 660.0, 630.0, "TOLEX STRIP", 4.6, DARK_INK, Align::Left);
     let mut strip = Canvas::new(300.0, 34.0, c.scale);
     kit::tolex_strip(&mut strip, 0.0, 0.0, 300.0, 34.0, 0x9a9ea2);
-    c.composite(&strip, 780.0, 548.0);
+    c.composite(&strip, 780.0, 622.0);
 }
 
 fn plates_page() -> PanelSpec {

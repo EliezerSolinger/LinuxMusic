@@ -1327,6 +1327,50 @@ pub fn tolex(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, color: u32) {
     }
 }
 
+/// Diamond plate over the rectangle in `color`: brushed aluminium between raised lozenges in a staggered pattern (each
+/// cell's lozenge turned 90 degrees from its neighbours'), the light from the upper left: a bright edge on each
+/// lozenge's upper left, a shadow under its lower right
+pub fn diamond_plate(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, color: u32) {
+    let base = Rgba::hex(color);
+    gradient_rect(c, x, y, w, h, shade(base, 0.08), shade(base, -0.08));
+    // the brushing between the lozenges
+    let rows = (h * c.scale) as u32;
+    for k in 0..rows {
+        let n = noise(k * 7 + 11);
+        let line = if n > 0.5 { white(255) } else { black(255) };
+        c.fill_rect(x, y + k as f32 / c.scale, w, 1.0 / c.scale, with_alpha(line, (n - 0.5).abs() * 0.12));
+    }
+    let pitch = 10.0f32;
+    let (half_len, half_wid) = (3.9f32, 1.25f32);
+    let lozenge = |cx: f32, cy: f32, flip: bool, k: f32| -> [(f32, f32); 4] {
+        // a long rhombus on the diagonal, `k` the share of its size
+        let (l, wd) = (half_len * k, half_wid * k);
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let axis = if flip { (s, -s) } else { (s, s) };
+        let perp = (-axis.1, axis.0);
+        [
+            (cx + axis.0 * l, cy + axis.1 * l),
+            (cx + perp.0 * wd, cy + perp.1 * wd),
+            (cx - axis.0 * l, cy - axis.1 * l),
+            (cx - perp.0 * wd, cy - perp.1 * wd),
+        ]
+    };
+    let (cols, lines) = ((w / pitch) as i32 + 2, (h / (pitch * 0.5)) as i32 + 2);
+    for j in 0..lines {
+        for i in 0..cols {
+            let (cx, cy) = (x + i as f32 * pitch + 0.5 * pitch * (j % 2) as f32, y + j as f32 * pitch * 0.5);
+            let flip = (i + j / 2) % 2 == 1;
+            let shift = |p: [(f32, f32); 4], dx: f32, dy: f32| p.map(|(a, b)| (a + dx, b + dy));
+            let body = lozenge(cx, cy, flip, 1.0);
+            c.fill_polygon(&shift(body, 0.7, 0.9), &solid(black(78)));
+            c.fill_polygon(&shift(body, -0.45, -0.55), &solid(white(120)));
+            c.fill_polygon(&body, &solid(shade(base, 0.02 + 0.05 * noise((i * 31 + j * 17) as u32 + 3))));
+            // the crown of the lozenge, a touch brighter along its length
+            c.fill_polygon(&lozenge(cx - 0.15, cy - 0.2, flip, 0.55), &solid(white(34)));
+        }
+    }
+}
+
 /// A strip of tolex: the covering with a welted, stitched edge on both long sides and a seam of dark thread (for the
 /// band of an amplifier-like unit)
 pub fn tolex_strip(c: &mut Canvas, x: f32, y: f32, w: f32, h: f32, color: u32) {

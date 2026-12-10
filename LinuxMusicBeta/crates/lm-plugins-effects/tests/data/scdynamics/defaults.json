@@ -1,0 +1,23 @@
+{
+  "plugin:scdynamics": {
+    "defaults": {
+      "mode": "sc4",
+      "params": {
+        "attack": 101.125,
+        "attenuation": 0.0,
+        "chainBalance": 0.0,
+        "dysonRelease": 0.25,
+        "fastRatio": 0.5,
+        "knee": 3.25,
+        "makeup": 0.0,
+        "peakLimit": 0.0,
+        "ratio": 1.0,
+        "release": 401.0,
+        "rmsPeak": 0.0,
+        "slowRatio": 0.5,
+        "threshold": 0.0
+      }
+    },
+    "version": 1
+  }
+}

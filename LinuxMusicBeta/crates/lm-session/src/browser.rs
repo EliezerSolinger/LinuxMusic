@@ -188,12 +188,12 @@ pub fn plugin_category(id: &str, instrument: bool) -> (&'static str, &'static st
             | "pultec-meq5" | "dbx231" | "re201" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" | "fender6g15" | "memoryman" | "vx2000" | "mdx1400" | "distressor" | "maletomp" => {
                 ("classics", "Analog classics")
             }
-            "compressor" | "dynamicsprocessor" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => {
+            "compressor" | "dynamicsprocessor" | "curvedynamics" | "scdynamics" | "polish" | "lomm" | "amplifier" | "deesser" | "noisegate" | "peaklimiter" => {
                 ("dynamics", "Dynamics")
             }
-            "eq" | "crossovereq" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
-            "waveshaper" | "slewdistortion" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
-            "delay" | "multitapecho" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
+            "eq" | "crossovereq" | "isolator" | "restoration" | "dualfilter" | "bassbooster" | "graphiceq" | "exciter" => ("filter", "Filters and EQ"),
+            "waveshaper" | "slewdistortion" | "valvewarmth" | "bassdrive" | "bitcrush" | "ampandir" | "amplifikation" => ("distortion", "Distortion"),
+            "delay" | "multitapecho" | "roomreverbs" | "doubler" | "delaylab" | "echofamily" | "reverbsc" | "flanger" | "dispersion" | "chorus" | "phaser" | "tremolo"
             | "tapeecho" | "springreverb" | "platereverb" => {
                 ("time", "Delay, reverb and modulation")
             }
@@ -236,6 +236,17 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("click", "The metronome click"),
         ("compressor", "Evens out the loud and quiet parts"),
         ("deesser", "Takes the harsh s sounds of a voice down"),
+        ("isolator", "Three-band DJ isolator: cut or boost low, mid and high from -70 to +6 dB"),
+        ("curvedynamics", "Compressor, limiter, expander and gate on 15 transfer curves, with a stereo link"),
+        ("scdynamics", "Studio compressor and expander: SC1 to SC4, SC4m, SE4 and Dyson characters, with a key input"),
+        ("roomreverbs", "Room reverbs: GVerb, JVRev and the TAP Reverberator's 43 rooms under one algorithm switch"),
+        ("valvewarmth", "Tube line-amp saturator: overdrive, sigmoid, tube, valve and rectifier modes"),
+        ("restoration", "Declipper and DC offset remover: one switch for the two repairs"),
+        ("doubler", "Artificial double tracking: a copy that wanders in time and pitch, placed across the stereo field"),
+        ("delaylab", "Three stereo delays under one switch: L/C/R taps, cross-fed Canyon, and Scape locked to the tempo"),
+        ("echofamily", "Tape delay, TAP stereo echo with cross, Haas and swap, and reverse delay; tempo sync and ducking"),
+        ("polish", "One-knob enhancer: six characters over a four-band engine, level-matched, with a -1 dBTP safety limiter"),
+        ("bassdrive", "Multiband bass overdrive: a clean low end and dirt on the mids and highs, blended to taste"),
         ("maletomp", "Handmade tube vari-mu compressor: stereo linked, four modes, one big VU"),
         ("chorus", "Stereo bucket-brigade chorus and ensemble, with a vibrato mode"),
         ("phaser", "Studio phase shifter: 4 to 12 stages swept in octaves, with feedback"),
