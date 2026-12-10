@@ -57,6 +57,16 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
         "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
     ),
     (
+        "comp-ssl",
+        0.4,
+        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
+    ),
+    (
+        "comp-ssl-fast",
+        1.5,
+        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
+    ),
+    (
         "strip-12ax7-light",
         0.004,
         "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",
