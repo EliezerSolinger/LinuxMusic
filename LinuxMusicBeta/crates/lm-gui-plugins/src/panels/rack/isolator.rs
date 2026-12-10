@@ -60,8 +60,8 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
             let (lx, ly) = at(x, ROW, LEGEND_R, angle(db));
             kit::text(c, lx, ly - 2.2, label, 3.6, DIM, Align::Center);
         }
-        kit::text(c, x, 127.0, name, 4.8, INK, Align::Center);
-        kit::text(c, x, 132.0, freq, 3.4, DIM, Align::Center);
+        kit::text(c, x, 125.0, name, 4.8, INK, Align::Center);
+        kit::text(c, x, 132.5, freq, 3.6, DIM, Align::Center);
     }
 }
 

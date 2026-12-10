@@ -68,9 +68,9 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         kit::screw(c, x, y, 2.4, 40.0);
     }
     // the maker's name and the model, at the bottom left
-    kit::text_bold(c, 18.0, 114.0, "LUMARD", 11.0, INK, Align::Left);
+    kit::text_bold(c, 18.0, 112.0, "LUMARD", 11.0, INK, Align::Left);
     kit::rule(c, (18.0, 127.0), (84.0, 127.0), 0.8, INK);
-    kit::text(c, 18.0, 130.0, "VT-62 CHANNEL PREAMP", 3.4, INK, Align::Left);
+    kit::text(c, 18.0, 130.5, "VT-62 CHANNEL PREAMP", 3.6, INK, Align::Left);
     // the group headers, each over a rule with its name
     for (name, from, to) in GROUPS {
         let mid = (from + to) / 2.0;

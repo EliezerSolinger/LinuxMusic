@@ -57,10 +57,10 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     // the mode's legends
     kit::text(c, MODE.0, MODE.1 + 27.0, "MODE", 4.2, INK, Align::Center);
     // group headers and rules: row A (L/C/R)
-    group(c, "LEFT", 0, 1, ROW_A - 24.0);
-    group(c, "CENTRE", 2, 3, ROW_A - 24.0);
-    group(c, "RIGHT", 4, 5, ROW_A - 24.0);
-    group(c, "FEEDBACK  DAMPING  SPREAD  WET", 6, 10, ROW_A - 24.0);
+    group(c, "LEFT", 0, 1, ROW_A - 29.0);
+    group(c, "CENTRE", 2, 3, ROW_A - 29.0);
+    group(c, "RIGHT", 4, 5, ROW_A - 29.0);
+    group(c, "FEEDBACK  DAMPING  SPREAD  WET", 6, 10, ROW_A - 29.0);
     // row B: Canyon and Scape
     group(c, "CANYON CROSS", 0, 4, ROW_B - 34.0);
     group(c, "SCAPE TEMPO DELAY", 5, 10, ROW_B - 34.0);
@@ -145,7 +145,7 @@ fn draw_lcd(c: &mut Canvas, cx: &SurfaceCx<'_>) {
 fn veil(c: &mut Canvas, cx: &SurfaceCx<'_>, of: &str) {
     let mode = (cx.field)("mode");
     if mode.as_text().unwrap_or("lcr") != of {
-        c.fill_rect(0.0, 0.0, cx.w, cx.h, Rgba::alpha(0xb4, 0xbc, 0xae, 150));
+        c.fill_rect(0.0, 0.0, cx.w, cx.h, Rgba::alpha(0xb4, 0xbc, 0xae, 95));
     }
 }
 

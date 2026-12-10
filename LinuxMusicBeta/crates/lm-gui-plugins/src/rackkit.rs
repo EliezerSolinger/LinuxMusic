@@ -356,29 +356,110 @@ pub fn text_bold(c: &mut Canvas, x: f32, y: f32, s: &str, size: f32, color: u32,
     text_in(c, x, y, s, size, Rgba::hex(color), align, (size * 0.24).max(1.1));
 }
 
+/// What lies under a legend: its mean colour, and how much the plate's texture varies there (the standard deviation
+/// of the luminance); `None` where nothing opaque is painted yet
+fn ground_under(c: &Canvas, x: f32, y: f32, w: f32, h: f32) -> Option<(Rgba, f32)> {
+    let s = c.scale;
+    let (x0, x1) = (((x * s).floor().max(0.0)) as usize, ((((x + w) * s).ceil()) as usize).min(c.width));
+    let (y0, y1) = (((y * s).floor().max(0.0)) as usize, ((((y + h) * s).ceil()) as usize).min(c.height));
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    let (mut n, mut sum, mut sq) = (0.0f32, [0.0f32; 3], 0.0f32);
+    for py in (y0..y1).step_by(1) {
+        for px in (x0..x1).step_by(1) {
+            let p = c.pixel(px, py);
+            if p[3] < 0.98 {
+                continue;
+            }
+            let l = 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+            n += 1.0;
+            sum[0] += p[0];
+            sum[1] += p[1];
+            sum[2] += p[2];
+            sq += l * l;
+        }
+    }
+    if n < 4.0 {
+        return None;
+    }
+    let mean = Rgba { r: sum[0] / n, g: sum[1] / n, b: sum[2] / n, a: 1.0 };
+    let l = 0.2126 * mean.r + 0.7152 * mean.g + 0.0722 * mean.b;
+    Some((mean, (sq / n - l * l).max(0.0).sqrt()))
+}
+
+/// The relative luminance of a colour (sRGB)
+fn luminance(c: Rgba) -> f32 {
+    let lin = |v: f32| if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
+    0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b)
+}
+
+/// The least contrast (ratio of luminances) a legend keeps against what it is printed on
+const LEGEND_CONTRAST: f32 = 4.2;
+/// The smallest capital height of a legend, in logical pixels
+const LEGEND_MIN: f32 = 3.6;
+/// How much the luminance under a legend must vary (the plate's texture) for it to get a halo
+const TEXTURE_VARIATION: f32 = 0.03;
+
 #[allow(clippy::too_many_arguments)]
 fn text_in(c: &mut Canvas, x: f32, y: f32, s: &str, size: f32, color: Rgba, align: Align, pen: f32) {
+    let size0 = size;
+    let size = size.max(LEGEND_MIN);
+    let pen = if size > size0 { pen.max((size * 0.14).max(0.75)) } else { pen };
     let u = size / 6.0;
     let mut at = match align {
         Align::Left => x,
         Align::Center => x - text_width(s, size) / 2.0,
         Align::Right => x - text_width(s, size),
     };
-    let paint = Paint::Solid(color);
-    for ch in s.chars() {
-        let (strokes, w) = glyph(ch);
-        for stroke in strokes {
-            if stroke.len() == 1 || (stroke.len() == 2 && stroke[0] == stroke[1]) {
-                c.fill_circle(at + f32::from(stroke[0].0) * u, y + f32::from(stroke[0].1) * u, pen * 0.62, &paint);
-                continue;
+    let mut color = color;
+    let mut halo = None;
+    if size <= 9.0 {
+        let tw = text_width(s, size);
+        if let Some((ground, spread)) = ground_under(c, at - 1.0, y - 1.0, tw + 2.0, size + 2.0) {
+            let (lg, lt) = (luminance(ground), luminance(color));
+            let (hi, lo) = if lt > lg { (lt, lg) } else { (lg, lt) };
+            if (hi + 0.05) / (lo + 0.05) < LEGEND_CONTRAST {
+                // too faint against the plate: pushed away from it until it reads
+                let to = if lt > lg || lg < 0.18 { Rgba::rgb(255, 255, 255) } else { Rgba::rgb(0, 0, 0) };
+                for k in 1..=20 {
+                    let cand = mix(color, to, k as f32 / 20.0);
+                    let lc = luminance(cand);
+                    let (hi, lo) = if lc > lg { (lc, lg) } else { (lg, lc) };
+                    color = cand;
+                    if (hi + 0.05) / (lo + 0.05) >= LEGEND_CONTRAST {
+                        break;
+                    }
+                }
             }
-            for pair in stroke.windows(2) {
-                let a = (at + f32::from(pair[0].0) * u, y + f32::from(pair[0].1) * u);
-                let b = (at + f32::from(pair[1].0) * u, y + f32::from(pair[1].1) * u);
-                c.line(a, b, pen, Cap::Round, &paint);
+            if spread > TEXTURE_VARIATION {
+                halo = Some(with_alpha(ground, 0.72));
             }
         }
-        at += w * u + u * 1.7;
+    }
+    let start = at;
+    let passes: &[(Rgba, f32)] = &[(halo.unwrap_or(color), pen + 1.3), (color, pen)];
+    for (k, &(col, width)) in passes.iter().enumerate() {
+        if k == 0 && halo.is_none() {
+            continue;
+        }
+        at = start;
+        let paint = Paint::Solid(col);
+        for ch in s.chars() {
+            let (strokes, w) = glyph(ch);
+            for stroke in strokes {
+                if stroke.len() == 1 || (stroke.len() == 2 && stroke[0] == stroke[1]) {
+                    c.fill_circle(at + f32::from(stroke[0].0) * u, y + f32::from(stroke[0].1) * u, width * 0.62, &paint);
+                    continue;
+                }
+                for pair in stroke.windows(2) {
+                    let a = (at + f32::from(pair[0].0) * u, y + f32::from(pair[0].1) * u);
+                    let b = (at + f32::from(pair[1].0) * u, y + f32::from(pair[1].1) * u);
+                    c.line(a, b, width, Cap::Round, &paint);
+                }
+            }
+            at += w * u + u * 1.7;
+        }
     }
 }
 
@@ -1689,7 +1770,8 @@ pub fn save_pictures(face: &PanelSpec, params: &[(&'static str, f64, f64, f64)],
     let frame = [0.5f32, 0.35, 0.4, 0.3, 0.45, 0.5, 0.6, 0.2, 0.3, 0.25, 0.5, 0.4];
     let rest = dir.join(format!("{}.png", face.plugin));
     let work = dir.join(format!("{}-work.png", face.plugin));
-    preview(face, &of, &[], 2.0).save_png(&rest.to_string_lossy());
-    preview(face, &busy, &frame, 2.0).save_png(&work.to_string_lossy());
+    let zoom = std::env::var("LM_RACK_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0);
+    preview(face, &of, &[], zoom).save_png(&rest.to_string_lossy());
+    preview(face, &busy, &frame, zoom).save_png(&work.to_string_lossy());
     vec![rest, work]
 }

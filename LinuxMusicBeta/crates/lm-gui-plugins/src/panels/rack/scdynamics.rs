@@ -23,7 +23,7 @@ const CAP: RackKnob = RackKnob::new(KnobKind::RackCap, 34, 0x202327, 0xf0eee8);
 const CAP_SMALL: RackKnob = RackKnob::new(KnobKind::RackCap, 26, 0x202327, 0xf0eee8);
 const MODE_KNOB: RackKnob = RackKnob::new(KnobKind::Stepped, 34, 0x2b2e33, 0x1a1c1f).steps(7);
 const ROW1: f32 = 50.0;
-const ROW2: f32 = 110.0;
+const ROW2: f32 = 113.0;
 /// The VU's window: x, y, w, h
 const VU: (f32, f32, f32, f32) = (18.0, 56.0, 150.0, 44.0);
 /// The mode switch and the labels of its seven positions, clockwise from the lower left (the detents' order)
@@ -67,7 +67,7 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         [(236.0, 306.0, "TIME"), (376.0, 516.0, "CURVE"), (586.0, 586.0, "OUTPUT"), (690.0, 690.0, "MODE")];
     for (x0, x1, name) in groups {
         let (a, b) = ((x0 - 22.0).max(200.0), (x1 + 22.0).min(756.0));
-        kit::rule(c, (a, 14.0), (b, 14.0), 0.6, DIM);
+        kit::rule(c, (a, 13.0), (b, 13.0), 0.6, DIM);
         kit::text(c, (x0 + x1) / 2.0, 6.0, name, 3.8, RED, Align::Center);
     }
     // the knobs' scales and legends

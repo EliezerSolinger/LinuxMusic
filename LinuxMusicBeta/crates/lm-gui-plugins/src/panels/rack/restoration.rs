@@ -33,8 +33,8 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     }
     // the maker and the model, on the left
     kit::text_bold(c, 18.0, 9.0, "NORDVOX", 8.5, INK, Align::Left);
-    kit::text_bold(c, 18.0, 19.5, "BROADCAST", 3.8, INK, Align::Left);
-    kit::rule(c, (18.0, 27.0), (112.0, 27.0), 0.6, INK);
+    kit::text_bold(c, 18.0, 20.5, "BROADCAST", 3.8, INK, Align::Left);
+    kit::rule(c, (18.0, 28.0), (112.0, 28.0), 0.6, INK);
     kit::text(c, 18.0, 31.0, "RESTORATION BOX", 4.4, INK, Align::Left);
     kit::text(c, 18.0, 39.0, "MODEL RB-70", 3.6, INK, Align::Left);
     // the selector's legend, and its two positions under the knob's ends

@@ -92,7 +92,7 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         kit::text(c, x + 27.0, TOP_Y + 21.0, high, 3.8, DIM, Align::Center);
     }
     kit::text(c, BIG_KNOBS[0].0, 72.5, "DB", 3.6, DIM, Align::Center);
-    kit::text(c, BIG_KNOBS[1].0, 72.5, "DBFS", 3.6, DIM, Align::Center);
+    kit::text(c, BIG_KNOBS[1].0, 70.5, "DBFS", 3.6, DIM, Align::Center);
     kit::text(c, BIG_KNOBS[2].0, 72.5, "MS", 3.6, DIM, Align::Center);
     kit::scale(c, (LINK_X, LOW_Y), 19.0, 11, 2.4, INK);
     kit::text(c, LINK_X, 128.0, "STEREO LINK", 4.2, INK, Align::Center);
@@ -100,7 +100,7 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::text(c, LINK_X + 23.0, LOW_Y + 10.0, "100", 3.6, DIM, Align::Center);
     // the character selector: its three positions around the knob
     kit::scale(c, (SELECTOR_X, LOW_Y), 21.0, 3, 3.0, INK);
-    kit::text(c, SELECTOR_X, LOW_Y - 31.0, "FET", 4.0, INK, Align::Center);
+    kit::text(c, SELECTOR_X, LOW_Y - 29.5, "FET", 4.0, INK, Align::Center);
     kit::text(c, SELECTOR_X - 24.0, LOW_Y + 10.0, "CLEAN", 4.0, INK, Align::Right);
     kit::text(c, SELECTOR_X + 24.0, LOW_Y + 10.0, "DIODE", 4.0, INK, Align::Left);
     kit::text(c, SELECTOR_X, 128.0, "CHARACTER", 4.2, INK, Align::Center);

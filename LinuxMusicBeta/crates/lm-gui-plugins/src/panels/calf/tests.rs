@@ -269,7 +269,7 @@ fn calf_faces_of_the_ports() {
             .copied()
             .chain((0..40).map(|i| 0.3 + (i as f32 * 0.7).sin() * 0.2))
             .collect();
-        preview(face, &of, &fields, &frame, 2.0).save_png(&dir.join(format!("{}.png", d.id)).to_string_lossy());
+        preview(face, &of, &fields, &frame, std::env::var("LM_RACK_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0)).save_png(&dir.join(format!("{}.png", d.id)).to_string_lossy());
         n += 1;
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
@@ -383,7 +383,7 @@ fn calf_graph_pictures() {
         if id.starts_with("calf-compressor") || id.starts_with("calf-monocompressor") || id.starts_with("calf-gate") {
             frame = vec![0.25, 0.2, 0.0, 0.0, 0.7];
         }
-        preview(face, &of, &fields, &frame, 2.0).save_png(&dir.join(format!("graph-{id}.png")).to_string_lossy());
+        preview(face, &of, &fields, &frame, std::env::var("LM_RACK_ZOOM").ok().and_then(|v| v.parse().ok()).unwrap_or(2.0)).save_png(&dir.join(format!("graph-{id}.png")).to_string_lossy());
     }
 }
 
