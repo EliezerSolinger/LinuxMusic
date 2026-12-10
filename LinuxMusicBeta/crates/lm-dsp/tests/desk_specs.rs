@@ -202,6 +202,7 @@ fn the_ssl_compressor_releases_in_its_range() {
         let quiet = 0.0005f32;
         let window = (RATE as usize) / 100;
         let mut gains = Vec::new();
+        let mut meter = Vec::new();
         let (mut i2, mut o2) = (0.0f64, 0.0f64);
         for i in 0..(RATE as usize) * 20 {
             let x = quiet * sin(2.0 * std::f64::consts::PI * 1000.0 * i as f64 / f64::from(RATE)) as f32;
@@ -211,11 +212,20 @@ fn the_ssl_compressor_releases_in_its_range() {
             o2 += f64::from(l * l);
             if (i + 1) % window == 0 {
                 gains.push(10.0 * log10(o2 / i2));
+                meter.push(f64::from(c.reduction()));
                 (i2, o2) = (0.0, 0.0);
             }
         }
         let (start, end) = (gains[0], *gains.last().unwrap());
         let held = end - start;
+        // The meter shows what the gain takes, the slow part of the SSL's reduction too: a second into the release it
+        // reads the dB the gain is still short of its end, to within 3 dB
+        let short = end - gains[99];
+        assert!(
+            (meter[99] - short).abs() < 3.0,
+            "{release}: the meter reads {:.1} dB, the gain is {short:.1} short",
+            meter[99]
+        );
         let t = gains.iter().position(|g| *g > end - 0.1 * held).map(|k| (k + 1) as f64 * 0.01);
         let t = t.expect("it releases");
         eprintln!("SSL release knob {release}: {held:.1} dB to come back, 90 % of it in {t:.2} s");

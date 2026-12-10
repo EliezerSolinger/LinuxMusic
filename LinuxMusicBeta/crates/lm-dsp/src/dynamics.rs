@@ -612,9 +612,10 @@ impl ChannelCompressor {
         self.settings.ratio > 0.0
     }
 
-    /// The gain reduction now, in dB
+    /// The gain reduction now, in dB: what the gain takes (the SSL's is the larger of its fast part and its slow one,
+    /// which builds up while it compresses and lets go over the knob's release)
     pub fn reduction(&self) -> f32 {
-        self.reduction
+        if self.dual_release { self.reduction.max(self.slow_reduction) } else { self.reduction }
     }
 
     /// The make-up gain, in dB
@@ -640,6 +641,7 @@ impl ChannelCompressor {
                 self.real = Some(real);
                 self.reset();
             }
+            self.dual_release = false;
             self.units.set(real, &settings);
             self.makeup = strip_units::makeup_db(real, &settings);
             return;
