@@ -271,31 +271,8 @@ fn screen(p: &mut Pen, x: f32, y: f32, w: f32, h: f32, kind: ScreenKind) {
         &[(0.0, col(0.0, 0.0, 0.0, 0.25)), (0.5, col(0.0, 0.0, 0.0, 0.0)), (1.0, col(0.0, 0.0, 0.0, 0.25))],
     );
     p.rrect(sx, sy, sw, sh, 0.0, &dull);
-    // the grid
-    let grid = Paint::Solid(col(0.15, 0.2, 0.0, 0.5));
-    match kind {
-        ScreenKind::Plain => {}
-        ScreenKind::Frequency | ScreenKind::Level => {
-            // level lines every 12 dB from +24 to -60 (the legends are the surface's texts)
-            for i in 0..8 {
-                let ly = sy + super::graphs::level_y(sh, 24.0 - 12.0 * i as f32);
-                p.c.line((sx * k, ly * k), ((sx + sw) * k, ly * k), 1.0, Cap::Flat, &grid);
-            }
-            if kind == ScreenKind::Frequency {
-                // the frequency lines: 20 Hz to 20 kHz, each step of 1..9 in the decade
-                for i in 0..28 {
-                    let dec = (i / 9) as f32;
-                    let m = (i % 9 + 1) as f32 + 1.0;
-                    let f = m * 10f32.powf(dec + 1.0);
-                    let pos = ((f / 20.0).log10() / 3.0).clamp(0.0, 1.0);
-                    let lx = sx + sw * pos;
-                    let major = [100.0f32, 1000.0, 10000.0].iter().any(|v| (f - v).abs() < 0.5);
-                    let grid = Paint::Solid(Rgba { a: if major { 0.5 } else { 0.18 }, ..col(0.15, 0.2, 0.0, 1.0) });
-                    p.c.line((lx * k, sy * k), (lx * k, (sy + sh) * k), 1.0, Cap::Flat, &grid);
-                }
-            }
-        }
-    }
+    // the grid is the graph's (`graphs`): it follows the unit's parameters
+    let _ = (kind, k);
 }
 
 /// Dots of a meter scale (`calf_meter_scale_expose`; the numbers are the surface's texts)
@@ -704,8 +681,9 @@ pub fn draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         Wk::Tap => p.img("tap_inactive", None, ((w - 77.0) / 2.0).floor(), ((h - 77.0) / 2.0).floor()),
         Wk::Button { .. } => button(&mut p, w, h),
         Wk::Combo => combo(&mut p, w, h),
-        Wk::Screen { kind, graph } => {
-            screen(&mut p, 0.0, 0.0, w, h, *kind);
+        Wk::Screen { graph, .. } => {
+            // the grid is the graph's: it moves with the unit's parameters (an equalizer's zoom)
+            screen(&mut p, 0.0, 0.0, w, h, ScreenKind::Plain);
             if let Some(g) = graph {
                 super::graphs::draw(p.c, cx, *g, d);
             }
@@ -833,7 +811,7 @@ pub fn texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
             let px = layout::TEXT_PX * k;
             vec![t(cx.w / 2.0, cx.h / 2.0 + 0.34 * px, px, label.clone(), 0x001a1a, true)]
         }
-        Wk::Screen { kind, .. } => super::graphs::texts(cx, *kind, d),
+        Wk::Screen { graph, .. } => super::graphs::texts(cx, *graph, d),
         _ => Vec::new(),
     }
 }

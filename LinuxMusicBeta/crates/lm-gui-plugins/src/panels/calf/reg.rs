@@ -120,14 +120,10 @@ pub enum Wk {
     },
 }
 
-/// What a graph draws from the unit (a hook per unit: [`super::graphs`])
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GraphKind {
-    /// A band-pass response from two frequency parameters
-    Response,
-    /// The waveform bins of the live frame
-    Waveform,
-}
+/// What a graph draws from the unit (a hook per unit: [`super::graphs`]): the function that builds its scene from the
+/// surface's parameters, fields and live frame
+#[derive(Clone, Copy, Debug)]
+pub struct GraphKind(pub fn(&crate::spec::SurfaceCx<'_>, &Wd) -> super::graphs::Scene);
 
 #[derive(Clone, Debug)]
 pub struct Wd {

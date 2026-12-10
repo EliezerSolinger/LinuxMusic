@@ -341,7 +341,8 @@ impl B {
             }
             "line-graph" | "phase-graph" | "tuner" | "pattern" | "curve" => {
                 let kind = if n.attr("freqhandles").is_some() { ScreenKind::Frequency } else { ScreenKind::Level };
-                let graph = super::graphs::hook(self.unit.id.as_str(), n.attr("param").unwrap_or(""));
+                let graph = super::graphs::hook(self.unit.id.as_str(), n.attr("param").unwrap_or(""))
+                    .or_else(|| super::graphs::default_for(kind));
                 self.surface(l, Wk::Screen { kind, graph }, "screen", "", None, true, page);
             }
             _ => {}

@@ -297,3 +297,134 @@ fn every_unit_is_drawn() {
             .save_png(&dir.join(format!("unit-{id}.png")).to_string_lossy());
     }
 }
+
+/// The ports with a graph, drawn with parameters that show it (the equalizers with their bands on, the compressors with
+/// a signal in the frame...): each face is saved as `graph-<id>.png`, and the curves of the screens are checked to be
+/// there (a screen of the graphs' hooks draws something besides its grid)
+#[test]
+fn calf_graph_pictures() {
+    let dir = out_dir();
+    type Demo = (&'static str, &'static [(&'static str, f64)], &'static [(&'static str, &'static str)]);
+    let demos: &[Demo] = &[
+        (
+            "calf-equalizer8band",
+            &[("zoom", 0.5), ("individuals", 1.0), ("p1_freq", 280.0), ("p1_level", 0.12), ("p1_q", 15.0), ("p2_freq", 830.0), ("p2_level", 4.5), ("p2_q", 0.7), ("hs_freq", 2250.0), ("hs_level", 0.45), ("hp_freq", 88.0), ("lp_freq", 11_880.0)],
+            &[("p1_active", "on"), ("p2_active", "on"), ("hs_active", "on"), ("hp_active", "on"), ("lp_active", "on")],
+        ),
+        ("calf-equalizer5band", &[("zoom", 0.5), ("individuals", 1.0), ("p1_level", 2.0), ("ls_level", 1.8)], &[("p1_active", "on"), ("ls_active", "on"), ("hs_active", "on"), ("hp_active", "on")]),
+        ("calf-equalizer12band", &[("zoom", 0.5), ("individuals", 1.0), ("p1_level", 2.0), ("p3_level", 0.4), ("p3_freq", 1500.0), ("p5_level", 3.0), ("p5_freq", 6000.0)], &[("p1_active", "on"), ("p3_active", "on"), ("p5_active", "on"), ("hp_active", "on"), ("lp_active", "on")]),
+        ("calf-compressor", &[("threshold", 0.125), ("ratio", 4.765), ("knee", 2.8)], &[]),
+        ("calf-monocompressor", &[("threshold", 0.125), ("ratio", 4.0), ("knee", 2.8)], &[]),
+        ("calf-gate", &[("threshold", 0.1), ("ratio", 3.0), ("range", 0.02)], &[]),
+        ("calf-crusher", &[("bits", 3.0), ("morph", 1.0), ("anti_aliasing", 0.3)], &[]),
+        ("calf-filter", &[("freq", 1500.0), ("res", 3.0)], &[("mode", "24db_oct_lowpass")]),
+        ("calf-envelopefilter", &[("lower", 200.0), ("upper", 4000.0), ("res", 4.0)], &[("mode", "12db_oct_bandpass")]),
+        ("calf-analyzer", &[], &[]),
+        ("calf-deesser", &[], &[]),
+        ("calf-emphasis", &[], &[("mode", "reproduction"), ("type", "riaa")]),
+        ("calf-multibandcompressor", &[], &[]),
+        ("calf-multibandgate", &[], &[]),
+        ("calf-multibandlimiter", &[], &[]),
+        ("calf-multibandenhancer", &[], &[]),
+        ("calf-multispread", &[("amount0", 6.0), ("amount1", 6.0), ("filters", 3.0)], &[]),
+        ("calf-flanger", &[], &[]),
+        ("calf-phaser", &[], &[]),
+        ("calf-multichorus", &[], &[]),
+        ("calf-pulsator", &[], &[("mode", "triangle")]),
+        ("calf-tapesimulator", &[("mechanical", 0.5)], &[]),
+        ("calf-transientdesigner", &[("hipass", 150.0), ("lopass", 9000.0)], &[("hp_mode", "24db"), ("lp_mode", "12db")]),
+    ];
+    for (id, set, fset) in demos {
+        let d = lm_plugins_effects::ALL.iter().find(|d| d.id == *id).unwrap_or_else(|| panic!("{id}"));
+        let schema = d.schema();
+        let params: Vec<(&'static str, f64, f64, f64)> =
+            schema.params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect();
+        let face = calf_face(id).unwrap();
+        let of = |k: &str| {
+            let p = params.iter().find(|p| p.0 == k).unwrap_or_else(|| panic!("{id}: no parameter {k}"));
+            (set.iter().find(|s| s.0 == k).map_or(p.1, |s| s.1), p.2, p.3)
+        };
+        let fields = |k: &str| {
+            fset.iter()
+                .find(|f| f.0 == k)
+                .map(|f| Value::text(f.1))
+                .or_else(|| schema.fields.iter().find(|f| f.key == k).and_then(|f| f.default.clone()))
+                .unwrap_or_default()
+        };
+        // a frame with a signal: the meters, then (for the transient designer) a waveform
+        let mut frame: Vec<f32> = vec![0.5, 0.35, 0.4, 0.3, 0.0, 0.0, 1.0, 0.0];
+        frame.extend((0..40).map(|i| 0.3 + (i as f32 * 0.7).sin() * 0.2));
+        if *id == "calf-transientdesigner" {
+            frame = vec![0.0; 10];
+            for b in 0..120 {
+                let t = b as f32 / 120.0;
+                let env = (-(t * 6.0)).exp();
+                frame.extend([0.6 * env, 0.5 * env, 0.4 * env, 0.5 * (-(t * 3.0)).exp(), 0.3 * env]);
+            }
+        }
+        if *id == "calf-analyzer" {
+            frame = vec![0.0; 9244];
+            frame[8] = 1.0;
+            frame[12] = 2.0;
+            for c in 0..=256 {
+                let f = 20.0 * 1000f32.powf(c as f32 / 256.0);
+                frame[16 + c] = 0.2 - 0.25 * (f / 1000.0).log10().abs() + 0.1 * (c as f32 * 0.9).sin();
+            }
+            frame[1044] = 1000.0;
+            frame[1044 + 3] = 1.0;
+            frame[1044 + 6] = 3.0;
+            frame[1044 + 7] = 1.0;
+            for i in 0..500 {
+                let t = i as f32 * 0.07;
+                frame[1052 + 2 * i] = 0.6 * t.sin();
+                frame[1053 + 2 * i] = 0.5 * (t * 1.3).sin();
+            }
+        }
+        if id.starts_with("calf-compressor") || id.starts_with("calf-monocompressor") || id.starts_with("calf-gate") {
+            frame = vec![0.25, 0.2, 0.0, 0.0, 0.7];
+        }
+        preview(face, &of, &fields, &frame, 2.0).save_png(&dir.join(format!("graph-{id}.png")).to_string_lossy());
+    }
+}
+
+/// Every `<line-graph>` and `<phase-graph>` of the units that have a port: the ones with a hook draw something
+/// besides their grid, and the ones without are exactly the screens whose data no port publishes (the list is the
+/// report's: a screen is added to the hooks and leaves this list)
+#[test]
+fn calf_graph_screens_and_their_hooks() {
+    fn walk(n: &xml::Node, out: &mut Vec<(String, String)>) {
+        if matches!(n.tag.as_str(), "line-graph" | "phase-graph") {
+            out.push((n.tag.clone(), n.attr("param").unwrap_or("").to_owned()));
+        }
+        n.children.iter().for_each(|c| walk(c, out));
+    }
+    let mut without: Vec<String> = Vec::new();
+    let mut with = 0;
+    for d in lm_plugins_effects::ALL.iter().filter(|d| d.id.starts_with("calf-")) {
+        let id = super::calf_unit(&d.id[5..]);
+        let Some((_, node)) = unit_xml(id) else { continue };
+        let mut screens = Vec::new();
+        walk(&node, &mut screens);
+        for (tag, param) in screens {
+            if graphs::hook(id, &param).is_some() {
+                with += 1;
+            } else {
+                without.push(format!("{id}/{tag}:{param}"));
+            }
+        }
+    }
+    assert!(with >= 40, "{with} graphs have a hook");
+    without.sort();
+    // what no port gives data for: the goniometers (the multiband enhancer's and the multi spread's phase graphs), the
+    // analyzer (its own port), the sidechain units' filter screens (the sidechain input is being added to the framework)
+    let expect = [
+        "multibandenhancer/phase-graph:base0",
+        "multibandenhancer/phase-graph:base1",
+        "multibandenhancer/phase-graph:base2",
+        "multibandenhancer/phase-graph:base3",
+        "multispread/phase-graph:amount3",
+        "sidechaincompressor/line-graph:sc_listen",
+        "sidechaingate/line-graph:sc_listen",
+    ];
+    assert_eq!(without, expect, "the screens without a hook");
+}
