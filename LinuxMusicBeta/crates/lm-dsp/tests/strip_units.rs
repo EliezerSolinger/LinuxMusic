@@ -55,7 +55,10 @@ fn a_louder_signal_is_compressed_and_the_meter_shows_it() {
         let s = settings(model, 0.5, 0.6);
         let (nominal, _) = run(s, -18.0, seconds);
         let (loud, reduction) = run(s, -8.0, seconds);
-        eprintln!("{model:?}: 10 dB over nominal comes out {:.1} dB over, the meter {reduction:.1} dB", loud - nominal + 10.0);
+        eprintln!(
+            "{model:?}: 10 dB over nominal comes out {:.1} dB over, the meter {reduction:.1} dB",
+            loud - nominal + 10.0
+        );
         // (the 670 limits harder than it compresses: all within the 10 dB's worth)
         assert!(loud - nominal < 8.0, "{model:?}: {loud} vs {nominal}");
         assert!(reduction > 1.0, "{model:?}: {reduction}");
@@ -85,5 +88,30 @@ fn changing_models_stays_finite() {
             c.process(&mut l, &mut r);
             assert!(l.is_finite() && r.is_finite(), "{model:?}");
         }
+    }
+}
+
+/// A hard onset into a unit that has not engaged (a switch of model on a hot signal, as `ab/cases.json`'s
+/// comp-model-change: 0.8 of full scale into the 670 with its make-up on) never goes over full scale by more than the
+/// ceiling's bend
+#[test]
+fn a_hard_onset_stays_under_the_ceiling() {
+    for model in REAL {
+        let mut c = ChannelCompressor::new(RATE);
+        c.begin(settings(CompressorModel::Ssl, 0.7, 0.7));
+        let sine = |n: usize| 0.8 * sin(2.0 * std::f64::consts::PI * 440.0 * n as f64 / f64::from(RATE)) as f32;
+        for n in 0..12032 {
+            let (mut l, mut r) = (sine(n), sine(n));
+            c.process(&mut l, &mut r);
+        }
+        c.begin(settings(model, 0.7, 0.7));
+        let mut peak = 0.0f32;
+        for n in 12032..24000 {
+            let (mut l, mut r) = (sine(n), sine(n));
+            c.process(&mut l, &mut r);
+            peak = peak.max(l.abs()).max(r.abs());
+        }
+        eprintln!("{model:?}: peak {peak:.2} after the switch");
+        assert!(peak <= 1.0, "{model:?}: {peak}");
     }
 }

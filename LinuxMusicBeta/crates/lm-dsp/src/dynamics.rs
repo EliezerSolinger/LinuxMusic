@@ -880,8 +880,8 @@ impl ChannelCompressor {
             let mut frame = [*left, *right];
             self.units.process(real, &mut frame);
             let gain = dbfs_to_amp(self.makeup);
-            *left = frame[0] * gain;
-            *right = frame[1] * gain;
+            *left = strip_units::ceiling(frame[0] * gain);
+            *right = strip_units::ceiling(frame[1] * gain);
             self.reduction = self.units.reduction(real);
             return;
         }

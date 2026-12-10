@@ -135,6 +135,21 @@ pub fn pre_gain_db(real: Real, s: &CompressorSettings) -> f64 {
         }
 }
 
+/// The strip's ceiling, put after the make-up: a unit's attack takes some samples to catch a hard onset (a switch of model, a note after silence)
+/// and the make-up is already on, so that its output may overshoot; past 0.9 of full scale it is bent softly toward 1
+#[inline]
+pub fn ceiling(x: f32) -> f32 {
+    const KNEE: f32 = 0.9;
+    let a = x.abs();
+    if a <= KNEE {
+        return x;
+    }
+    // (tanh by its exponential: the same curve, no libm call per sample on the common path)
+    let t = (a - KNEE) * 10.0;
+    let e = crate::math::expf(-2.0 * t);
+    x.signum() * (KNEE + 0.1 * (1.0 - e) / (1.0 + e))
+}
+
 /// A table's value at @p x (0 to 1 over `AMOUNTS` points)
 fn along(row: &[f32; AMOUNTS], x: f32) -> f32 {
     let p = x.clamp(0.0, 1.0) * (AMOUNTS - 1) as f32;
