@@ -1,0 +1,74 @@
+* MXR Dyna Comp (one channel). Schematic and values of Kroening, Dempwolf and Zoelzer, "Analysis and Simulation of an Analog
+* Guitar Compressor" (DAFx-11, Fig. 1), the 1975 script unit: the input buffer Q1 and its two OTA inputs (the flat one on the
+* left, the one behind the 2k trimmer P and the R5 C1 C5 high-pass lift on the right), the CA3080 as its transistors (the
+* Iabc diode and mirror, the differential pair, the PNP mirrors and the NPN mirror that make Iout = Ic5 - Ic4), the output
+* stage Q2 (emitter follower and phase splitter) with R8 C4 as the OTA's load, the two peak detectors (C8 and C7 with a diode
+* clamp and Q5 and Q4's base) that discharge C10 against R14, and Q3 with the SENS pot and R11 that turn C10's volts into
+* Iabc. The 2N3904 for all of them; the 9 V rail with the bias divider R9 R10 (2.93 V)
+V1 vcc 0 DC 9
+R9 vcc vbs 56k
+R10 vbs 0 27k
+C6 vbs 0 1u
+VIN in 0 0
+* (a second input, idle, so that the A/B settles the operating point as ngspice's does: C10 takes 1.5 s to charge from power on)
+VIN2 spare 0 0
+RSPARE spare 0 1k
+* input stage
+C3 in b1 10n
+R6 b1 q1b 10k
+R7 vbs q1b 1meg
+Q1 vcc q1b e1 N3904
+R1 e1 0 10k
+C2 e1 n2 1u
+R3 n2 0 1meg
+RP1 n2 pw 1k
+RP2 pw n5 1k
+R2 vcc pw 470k
+R4 n5 0 1meg
+R5 n5 m 15k
+C1 n5 m 10n
+C5 m 0 1u
+* the CA3080: the Iabc port abc, the tail, the pair (n2 the inverting input, n5 the non-inverting)
+Dabc abc nb DOTA
+Qd nb nb 0 NOTA
+Qt tail nb 0 NOTA
+Q4i c4 n2 tail NOTA
+Q5i c5 n5 tail NOTA
+Qp1 c5 c5 vcc POTA
+Qp2 o c5 vcc POTA
+Qp3 c4 c4 vcc POTA
+Qp4 nm c4 vcc POTA
+Qn1 nm nm 0 NOTA
+Qn2 o nm 0 NOTA
+* output stage
+R8 o vbs 150k
+C4 o vbs 1n
+Q2 c2 o e2 N3904
+R12 vcc c2 10k
+R13 e2 0 10k
+C9 e2 oa 50n
+R15 oa ov 10k
+RVOLU ov out 23.5k
+RVOLL out 0 23.5k
+* the detectors, C10 and the Iabc source
+C8 c2 x5 10n
+R17 x5 0 1meg
+DX5 0 x5 D914
+Q5 c10 x5 0 N3904
+C7 e2 x4 10n
+R16 x4 0 1meg
+DX4 0 x4 D914
+Q4 c10 x4 0 N3904
+R14 vcc c10 150k
+C10 c10 0 10u
+Q3 vcc c10 e3 N3904
+RSENS e3 s1 235k
+R11 s1 abc 27k
+.model N3904 NPN(IS=6.7e-15 BF=300 BR=4)
+.model NOTA NPN(IS=1e-14 BF=300 BR=4)
+.model POTA PNP(IS=1e-14 BF=100 BR=2)
+.model DOTA D(IS=2.52e-9 N=1.752)
+.model D914 D(IS=2.52e-9 N=1.752)
+*@ output out out 0
+*@ output ota o 0
+*@ output env c10 0

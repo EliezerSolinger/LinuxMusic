@@ -1,0 +1,12 @@
+{
+  "plugin:dynacomp": {
+    "defaults": {
+      "params": {
+        "engaged": 1.0,
+        "output": 0.5,
+        "sensitivity": 0.5
+      }
+    },
+    "version": 1
+  }
+}
