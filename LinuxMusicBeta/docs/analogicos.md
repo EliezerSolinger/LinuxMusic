@@ -50,6 +50,15 @@ próximo.
       EQH-2 3,2; HLF-3C 0,3; EMT 140 9,7; mola 6G15 3,8; Memory Man 1,0; VX2000 0,3; MDX1400 0,6; Distressor 1,0.
       Todas juntas: cerca de 41 %. Os circuitos de referência, por canal: 670 51 %, LA-2A 28 %, EQP-1A 26 %,
       1176 19 % (`lm-dsp/tests/*_bench.rs`)
+- [x] A mesa contra o que se especifica (10/12, `lm-dsp/tests/desk_specs.rs`): não há esquema publicado do EQ do 4000 G (só os
+      manuais das emulações da Waves e da Brainworx), então a mesa é medida contra o especificado e travada em teste:
+      a faixa neutra é plana; o passa-alta de 18 dB/oitava e o passa-baixa de 12 dB/oitava (Butterworth, -3,01 dB no
+      botão, -18,1 dB uma oitava abaixo do passa-alta); os bells do G com reforço e corte espelhados (+18 dB no centro) e
+      os shelves chegando ao ganho (+15,3 dB: o leve excesso que o manual descreve), a metade do ganho no botão; as chaves
+      HMF x3 e LMF /3; o compressor SSL (limiar +10 a -20 dBu, ratio até infinito, release de 0,1 a 4 s: 90 % da volta em
+      0,27 s e 9 s) e o gate (a faixa de 0 a 40 dB, fecha exatamente por ela). O que não dá para verificar sem o esquema
+      (a interação entre as bandas do circuito, a distorção do EQ) fica como estava. Os números da Waves (±20 dB em Q 3,5,
+      sem BELL no G) são do plugin, não do hardware: não foram adotados
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
