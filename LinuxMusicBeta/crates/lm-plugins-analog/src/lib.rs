@@ -8,6 +8,7 @@ pub mod dbx160x;
 pub mod dbx231;
 pub mod dbx_xl;
 pub mod distressor;
+pub mod dynacomp;
 pub mod emt140;
 pub mod fairchild670;
 pub mod fender6g15;

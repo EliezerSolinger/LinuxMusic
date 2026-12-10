@@ -174,6 +174,17 @@ impl NetworkFilter {
         self.rate
     }
 
+    /// The output's dependence on the input at this sample, `y = feedthrough () u + history ()`: for a network driven
+    /// through a nonlinear element, whose operating point has to be found before the sample is processed
+    pub fn feedthrough(&self) -> f64 {
+        self.d
+    }
+
+    /// The part of the output that the states give (see [`feedthrough`](Self::feedthrough))
+    pub fn history(&self) -> f64 {
+        self.r[..self.states].iter().zip(&self.s).map(|(r, s)| r * s).sum()
+    }
+
     /// The bilinear transform warped so that the network's response is exact at @p hz (a resonance, a dominant pole):
     /// the trapezoid's 2 / T becomes w / tan(w T / 2). Without it (the default) every frequency is warped alike, and a
     /// sharp peak near the rate's half falls a little low. Call it before [`set`](Self::set); the states carry on

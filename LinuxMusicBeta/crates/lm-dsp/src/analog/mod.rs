@@ -32,6 +32,7 @@ pub mod noise;
 pub mod ocd;
 pub mod phase90;
 pub mod t4;
+pub mod dynacomp;
 pub mod ts808;
 pub mod urei1176;
 pub mod urei1176_fit;

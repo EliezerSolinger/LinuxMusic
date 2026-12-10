@@ -173,6 +173,29 @@ próximo.
       de 1 M). Contra o circuito: nível até 0,10 dB e distorção em 15 % (a 150 Hz, 1 e 4 kHz, de 2 mV a 0,6 V, cinco
       ajustes); contra o ngspice, o nó do clipper a -109 dB e a saída a -99 dB. Plugin `bd2` (params `gain`, `tone`,
       `level` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
+- [x] MXR Dyna Comp (10/12), um dos pedais. O circuito (`spice/dynacomp.cir`, do esquema e dos valores do artigo DAFx-11
+      "Analysis and Simulation of an Analog Guitar Compressor", de Kroening, Dempwolf e Zoelzer, o Dyna Comp script de 1975:
+      o buffer Q1, as duas entradas do OTA (uma plana, a outra atrás do trimpot de 2k e da rede R5 C1 C5, que levanta os
+      agudos), o CA3080 escrito em transistores (o diodo e o espelho de Iabc, o par diferencial, os espelhos PNP e o NPN que
+      dão Iout = Ic5 - Ic4), o Q2 (seguidor e divisor de fase) com R8 C4 de carga, os dois detectores de pico (C8 e C7 com
+      grampo de diodo e a base do Q5 e do Q4), C10 com R14 e o Q3 com o pot SENS e R11, que transformam os volts de C10 em
+      Iabc; 2N3904 em todos; o OTA com beta 300 (NPN) e 100 (PNP, para o erro dos espelhos) e sem efeito Early) é a
+      referência, A/B contra o ngspice a -98 dB (`dynacomp-ota`, `dynacomp-driven`; o ngspice só fecha o transiente com
+      `reltol=3e-5`). Por equações, a 2x: a lei do OTA (a tanh do par com a corrente de cauda Iabc e os erros de beta dos
+      espelhos), o nó de saída com o Q2 e os capacitores (Newton de 3 incógnitas por amostra, junto com o detector do Q4,
+      porque a base do Q4 puxa do emissor do Q2), o detector do Q5 (Newton escalar, com o C8 em série com R12), C10 pela
+      regra do trapézio, Iabc pela lei logarítmica do diodo, do transistor do espelho e do Q3 (com um atraso de uma amostra
+      em relação ao C10: a banda da malha é bem menor que a taxa), e o Q1 como seguidor exponencial sobre a carga que a rede
+      lhe dá (o Q1 corta nos picos negativos: sem isso a 2a harmônica do circuito, 11 % no emissor a 4 kHz com 1 V, não
+      aparece). Contra o circuito, depois que o envelope assenta (2,5 s): nível até 0,13 dB (só no sinal de 5 mV; o resto
+      em 0,03 dB) e distorção em 15 %, em quatro ajustes dos botões, 150 Hz, 1 e 4 kHz, de 5 mV a 1 V; o envelope (C10)
+      em 2 mV ao longo de um burst de 0,5 s a 0,6 V entre trechos de 20 mV (ataque de poucos milissegundos, release de segundos), e o nível
+      de saída dentro de 0,23 dB. A defasagem de uma ou duas amostras dos filtros de sobreamostragem desloca os primeiros
+      milissegundos de um degrau, e o teste os pula; e a distorção só conta as harmônicas até 0,4 da taxa. Plugin
+      `dynacomp` (params `output`, `sensitivity` e o pedal `engaged`, 0 a 1; 0,5, 0,5 e ligado), mono por canal. Não
+      resolvido: o ruído do CA3080 (o manual não dá número), a resistência diferencial de entrada do OTA (que depende de
+      Iabc: 0,3 % no nível) e a tensão de bias de 2,93 V tratada como constante (o circuito a tem com 18k e C6 de impedância).
+      O registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
