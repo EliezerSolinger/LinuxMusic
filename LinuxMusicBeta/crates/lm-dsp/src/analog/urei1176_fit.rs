@@ -48,8 +48,8 @@ pub static LAW: [f64; 211] = [
 ];
 /// The stages' swings: the preamplifier's (its rails'), the output's (fitted)
 pub const PREAMP_SWING: f64 = 20.0;
-pub const OUTPUT_SWING: f64 = 29.414;
-pub const OUTPUT_ORDER: f64 = 4.639;
+pub const OUTPUT_SWING: f64 = 58.969;
+pub const OUTPUT_ORDER: f64 = 3.668;
 /// The FET's threshold and beta (the netlist's), the control's rest the "Q" bias leaves (for the meter)
 pub const FET_THRESHOLD: f64 = -1.372000;
 pub const FET_BETA: f64 = 1.125000e-3;
@@ -57,11 +57,11 @@ pub const CALIBRATED_REST: f64 = -1.379100;
 /// The FET's drain curve: the drain's signal is its linear one over 1 plus these times `drain_basis`
 pub static DRAIN_CURVE: [f64; 6] = [1.155789, 1.559864, -1.103269, 0.485447, -2.420982, 1.351758];
 /// Each ratio's gain on the sidechain (4, 8, 12, 20, all), calibrated settled against the circuit
-pub static RATIO_GAIN: [f64; 5] = [0.95180, 1.06035, 1.07994, 1.07868, 0.89327];
+pub static RATIO_GAIN: [f64; 5] = [0.96990, 1.10092, 1.12631, 1.12858, 0.88567];
 /// Calibrated in the loop against the circuit: the sidechain's gain, the diodes' resistance, ATTACK's scale, the
 /// slow part's depth and time
-pub const SIDECHAIN_GAIN: f64 = 0.48798;
-pub const DIODE_OHMS: f64 = 0.07;
+pub const SIDECHAIN_GAIN: f64 = 0.46514;
+pub const DIODE_OHMS: f64 = 55.79;
 pub const ATTACK_SCALE: f64 = 0.5000;
-pub const SLOW_DEPTH: f64 = 0.7141;
-pub const SLOW_TIME: f64 = 1.6459;
+pub const SLOW_DEPTH: f64 = 0.8776;
+pub const SLOW_TIME: f64 = 1.3763;

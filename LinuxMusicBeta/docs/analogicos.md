@@ -45,9 +45,13 @@ próximo.
       a -15 / -10 / -5 dBu contra 0,20 / 1,3 / 2,5 %; o limite da saída calibrado junto, 29 V ordem 4,6) e o LA-2A
       pelo estágio de saída (limite de 12,9 V, ordem 10: 8,4 % de THD a 2 V de entrada contra 7,1 %, 30 % contra 26 %
       bem acima; antes as equações não limitavam nada e chegavam a 61 V). Teste de cada um contra o circuito
+- [x] Custo em tempo real (10/12, pelo plugin, estéreo, 48 kHz, % de um núcleo; entrada senoidal, estado padrão):
+      LA-2A 1,0; 1176 3,4; 670 5,6; 160X 0,7; 166XL 1,0; 266XL 0,8; EQP-1A 3,0; MEQ-5 0,9; 231 0,2; RE-201 4,7;
+      EQH-2 3,2; HLF-3C 0,3; EMT 140 9,7; mola 6G15 3,8; Memory Man 1,0; VX2000 0,3; MDX1400 0,6; Distressor 1,0.
+      Todas juntas: cerca de 41 %. Os circuitos de referência, por canal: 670 51 %, LA-2A 28 %, EQP-1A 26 %,
+      1176 19 % (`lm-dsp/tests/*_bench.rs`)
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
-      dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist); medir o
-      custo em tempo real com a máquina livre
+      dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
   - [x] Por equações (09/12): o atenuador (a fonte do transformador, R5, R6, R7, a célula, o pot de GAIN e o ramo do
         sidechain) pela sua álgebra resistiva a cada amostra, com a célula do momento; a ênfase (R37 com C12 no pot
