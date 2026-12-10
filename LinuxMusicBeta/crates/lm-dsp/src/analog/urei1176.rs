@@ -770,8 +770,16 @@ pub struct Urei1176 {
     ratio_gain: f64,
     up: [Upsampler<1>; 2],
     down: [Downsampler<1>; 2],
+    /// Each unit's own noise, and its sigma (volts, at the equations' rate)
+    noise: [super::noise::Noise; 2],
+    noise_sigma: f64,
     settings: Urei1176Settings,
 }
+
+/// The unit's own noise: the manual's signal to noise of over 81 dB with the input at the threshold of limiting, 30 Hz
+/// to 18 kHz (a bound: the threshold's output taken at the +4 dBu operating level)
+pub const NOISE_DBU: f64 = -77.0;
+const NOISE_BAND: f64 = 18000.0;
 
 impl Urei1176 {
     /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (`None`: reference units). Allocates: never
@@ -813,6 +821,11 @@ impl Urei1176 {
             ratio_gain: 1.0,
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
+            noise: [
+                super::noise::Noise::new(unit.unwrap_or(0x1176) ^ super::noise::SALT),
+                super::noise::Noise::new(unit.unwrap_or(0x1176) ^ super::noise::SALT ^ SECOND_UNIT),
+            ],
+            noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, rate),
             settings: Urei1176Settings { input: -1.0, ..Default::default() },
         };
         u.set(&Urei1176Settings::default());
@@ -882,6 +895,7 @@ impl Urei1176 {
     }
 
     pub fn reset(&mut self) {
+        self.noise.iter_mut().for_each(super::noise::Noise::reset);
         let rest = self.rest;
         for lane in &mut self.lanes {
             let input = lane.input.clone();
@@ -941,6 +955,7 @@ impl Urei1176 {
                 preamps[u] = p;
                 let w = p * self.output_share;
                 let y = clip(chain(&self.output, &mut lane.output, w), fit::OUTPUT_SWING, fit::OUTPUT_ORDER);
+                let y = y + self.noise[u].sample() * self.noise_sigma;
                 buffers[u][k] = (y / volts) as f32;
             }
             // The sidechains: each rectifier's diode, its input over C22 through ATTACK's resistance, charges C22; C22

@@ -440,6 +440,12 @@ struct Unit {
     blocker: (f64, f64),
 }
 
+/// The unit's own noise: the manual's 75 dB under +10 dBm at the output (-65 dBu), through the amplifier's band. It
+/// enters at the amplifier's input, white; `NOISE_TO_INPUT` is what makes the output come out at that level
+/// (measured by `tests/la2a.rs`, at the default settings)
+pub const NOISE_DBU: f64 = -65.0;
+const NOISE_TO_INPUT: f64 = 1.02;
+
 /// The panel's capacitance (Cel)
 const PANEL_FARADS: f64 = 1.5e-9;
 
@@ -477,6 +483,9 @@ pub struct La2a {
     panels: [NetworkFilter; 2],
     emphasis: Biquad,
     blocker_coefficient: f64,
+    /// Each unit's own noise (its tubes': the amplifier's input), and the volts it comes in at
+    noise: [super::noise::Noise; 2],
+    noise_volts: f64,
     /// V4's swing: up, down, its order (the fit's)
     swing: (f64, f64, f64),
     settings: La2aSettings,
@@ -524,6 +533,11 @@ impl La2a {
             panels: [panel.clone(), panel],
             emphasis: emphasis_filter(0.0, sample_rate),
             blocker_coefficient: crate::math::exp(-2.0 * core::f64::consts::PI * 2.0 / sample_rate),
+            noise: [
+                super::noise::Noise::new(unit.unwrap_or(0x1a2a) ^ super::noise::SALT),
+                super::noise::Noise::new(unit.unwrap_or(0x1a2a) ^ super::noise::SALT ^ SECOND_UNIT),
+            ],
+            noise_volts: super::noise::dbu_to_volts(NOISE_DBU) * NOISE_TO_INPUT,
             swing: (fit::SWING_UP, fit::SWING_DOWN, fit::SWING_ORDER),
             settings: La2aSettings { gain: -1.0, ..Default::default() },
         };
@@ -548,6 +562,7 @@ impl La2a {
 
     pub fn reset(&mut self) {
         self.t4.iter_mut().for_each(T4::reset);
+        self.noise.iter_mut().for_each(super::noise::Noise::reset);
         self.units = [Unit::default(); 2];
         self.panels.iter_mut().for_each(NetworkFilter::reset);
         for (cell, dark) in self.cells.iter_mut().zip(self.dark) {
@@ -613,7 +628,8 @@ impl La2a {
         for u in 0..n {
             let (_, vb) = attenuator(self.cells[u], r7, branch);
             let unit = &mut self.units[u];
-            let mut v = emf[u] * vb * gain * fit::AMP_GAIN * self.parts[u].amp;
+            let mut v =
+                emf[u] * vb * gain * fit::AMP_GAIN * self.parts[u].amp + self.noise[u].sample() * self.noise_volts;
             for (b, st) in self.amp.iter().zip(unit.amp.iter_mut()) {
                 v = st.run(b, v);
             }

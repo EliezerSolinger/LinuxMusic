@@ -31,9 +31,16 @@ próximo.
       (`Circuit::linearize`); netlists juntáveis (`suffixed`, `join`) para as versões estéreo; o crate
       `lm-plugins-analog`; o estilo de botão `KnobStyle::Analog` e os desenhos vivos em `lm-gui-plugins/src/analogwidgets.rs`;
       painéis de rack pelo tamanho (`rack_size`, combinado com a sessão da mesa, que desenha o móvel)
-- [ ] Base comum restante: o ruído próprio dos circuitos (térmico dos resistores, das válvulas), a histerese dos
-      transformadores, o FET, a célula VCA; medir o custo em tempo real com a máquina livre
-- [ ] Teletronix LA-2A
+- [x] Ruído próprio (09/12 e 10/12): `analog::noise` (fonte branca semeada, a mesma em toda renderização, própria de
+      cada unidade; `white_sigma` dá a mesma densidade em qualquer taxa), no nível que o manual de cada aparelho dá,
+      medido contra ele (`lm-dsp/tests/noise_floors.rs`): LA-2A -65 dBu (75 dB abaixo de +10 dBm); 1176 -77 dBu (S/N
+      acima de 81 dB no limiar, 30 Hz a 18 kHz: um limite, tomado no nível de operação de +4 dBu); 670 -66 dBu (70 dB
+      abaixo de +4 dBm); 160X -89 dBu (ruído equivalente de entrada, 20 Hz a 20 kHz); 166XL e 266XL -93 dBu (22 kHz).
+      Sem ruído (sem especificação): os Pultec (a válvula do amplificador do EQP-1A e do MEQ-5 não tem número), os
+      ecos e reverbs (o ruído deles é parte do som: o RE-201 e a fita, por exemplo)
+- [ ] Base comum restante: a histerese dos transformadores, o ruído térmico dos resistores e das válvulas onde o
+      manual não dá número; medir o custo em tempo real com a máquina livre
+- [x] Teletronix LA-2A
   - [x] Por equações (09/12): o atenuador (a fonte do transformador, R5, R6, R7, a célula, o pot de GAIN e o ramo do
         sidechain) pela sua álgebra resistiva a cada amostra, com a célula do momento; a ênfase (R37 com C12 no pot
         de PEAK REDUCTION) pela sua função de primeira ordem; as respostas do amplificador e do sidechain (até as
@@ -52,7 +59,8 @@ próximo.
   - [x] Unidades com tolerâncias, modo econômico (a 0,25 dB do circuito, umas 10 vezes mais barato), par estéreo com os
         terminais 6 ligados (um circuito de sidechain com as duas unidades), plugin `la2a` (o pad do jumper J1: GAIN 50
         dá ganho unitário), painel 3U fiel (frente e fundo)
-  - [ ] O ruído (75 dB abaixo de +10 dBm no manual), quando o ruído próprio entrar na base
+  - [x] O ruído (09/12): -65 dBu na saída (75 dB abaixo de +10 dBm, o manual), branco na entrada do amplificador,
+        o mesmo em toda renderização e próprio de cada unidade (`analog::noise`; `tests/la2a.rs`)
 - [x] UREI 1176LN (Rev D, black face)
   - [x] Por equações (09/12): a ponte em T do INPUT e a magnetização do T1 como rede passiva (`NetworkFilter`: o corte
         de graves depende da posição do INPUT); as respostas até o dreno do FET, do pré-amplificador, do amplificador
@@ -154,7 +162,7 @@ próximo.
       e a dispersão oscilam muito acima da banda); T104 com as relações do artigo e 20 H por meia primária.
     - O custo: 18 % de um núcleo por canal sem limitar, até ~80 % limitando forte (o sidechain em classe B e as 6973
       saturando: Newton de 4 passos e continuação em 5 % das amostras); o econômico pela metade. A otimizar.
-- [ ] dbx 160X (09/12: o 160X, que tem esquema publicado, no lugar do 160A; os chips dbx, o VCA 2150 e o RMS 2252,
+- [x] dbx 160X (09/12: o 160X, que tem esquema publicado, no lugar do 160A; os chips dbx, o VCA 2150 e o RMS 2252,
       pelas equações das folhas de dados; o resto, op-amps e a rede de diodos do OverEasy, como circuito)
   - [x] Controle como circuito (`spice/dbx160x-control.cir`, do esquema do manual de serviço 5.2): o amplificador de
         limiar U104B, a curva OverEasy U104A com os diodos D107–D109, o retificador D110 e U105B, o retificador de

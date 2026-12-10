@@ -24,6 +24,7 @@ pub mod la2a_fit;
 pub mod mdx1400;
 pub mod memoryman;
 pub mod network;
+pub mod noise;
 pub mod t4;
 pub mod urei1176;
 pub mod urei1176_fit;

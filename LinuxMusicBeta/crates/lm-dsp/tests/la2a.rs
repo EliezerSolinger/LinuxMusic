@@ -339,3 +339,28 @@ fn a_linked_pair_reduces_both_channels() {
         }
     }
 }
+
+/// "Noise: 75 dB below +10 dBm" (the manual): the output's noise with the input silent, over the audio band, at the
+/// default settings, is -65 dBu (within 1 dB), the same every render, and different between two units
+#[test]
+fn its_own_noise_is_the_manual_s() {
+    let rms = |unit: Option<u64>| {
+        let mut l = La2a::new(RATE, T4Params::REFERENCE, unit, 1);
+        l.set(&La2aSettings::default());
+        let mut sum = 0.0;
+        let n = 96000;
+        for i in 0..n + 24000 {
+            let mut f = [0.0f32];
+            l.process(&mut f);
+            if i >= 24000 {
+                sum += f64::from(f[0]) * f64::from(f[0]);
+            }
+        }
+        20.0 * log10((sum / n as f64).sqrt() * f64::from(VOLTS_PER_UNIT) / 0.7746)
+    };
+    let (a, b) = (rms(None), rms(None));
+    eprintln!("noise: {a:.2} dBu");
+    assert_eq!(a, b);
+    assert!((a + 65.0).abs() < 1.0, "{a}");
+    assert!((rms(Some(1)) - a).abs() > 0.0);
+}

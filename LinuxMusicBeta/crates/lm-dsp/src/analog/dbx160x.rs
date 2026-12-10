@@ -162,8 +162,15 @@ struct Channel {
 #[derive(Debug)]
 pub struct Dbx160x {
     channels: Vec<Channel>,
+    /// Each channel's own noise, and its sigma (volts)
+    noise: Vec<super::noise::Noise>,
+    noise_sigma: f64,
     settings: Dbx160xSettings,
 }
+
+/// The manual's noise: equivalent input noise under -89 dBu, 20 Hz to 20 kHz unweighted (at unity gain, so the output's)
+pub const NOISE_DBU: f64 = -89.0;
+const NOISE_BAND: f64 = 20000.0;
 
 impl Dbx160x {
     /// @p channels units (1 or 2) whose seed is @p unit (their THRESHOLD a little off and their curves a little
@@ -182,7 +189,7 @@ impl Dbx160x {
             }
             None => Parts { threshold_db: 0.0, scale: 1.0 },
         };
-        let channels = (0..channels.clamp(1, 2) as u64)
+        let channels: Vec<Channel> = (0..channels.clamp(1, 2) as u64)
             .map(|i| {
                 let mut meter = Rms::new(sample_rate);
                 meter.coefficient = 1.0 - crate::math::exp(-1.0 / (METER_TIME * sample_rate));
@@ -195,7 +202,15 @@ impl Dbx160x {
                 }
             })
             .collect();
-        Self { channels, settings: Dbx160xSettings::default() }
+        let noise = (0..channels.len() as u64)
+            .map(|i| super::noise::Noise::new(unit.unwrap_or(0x160) ^ super::noise::SALT ^ i.wrapping_mul(0x9e37_79b9)))
+            .collect();
+        Self {
+            channels,
+            noise,
+            noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, sample_rate),
+            settings: Dbx160xSettings::default(),
+        }
     }
 
     pub fn channels(&self) -> usize {
@@ -207,6 +222,7 @@ impl Dbx160x {
     }
 
     pub fn reset(&mut self) {
+        self.noise.iter_mut().for_each(super::noise::Noise::reset);
         for c in &mut self.channels {
             c.rms.mean_square = 0.0;
             c.reduction = 0.0;
@@ -269,6 +285,8 @@ impl Dbx160x {
             let y = y / crate::math::exp(crate::math::log(1.0 + r8) / 8.0);
             channel.meters[0].step(v);
             channel.meters[1].step(y);
+            // (the bypass relay passes the input as it is)
+            let y = if s.bypass { y } else { y + self.noise[c].sample() * self.noise_sigma };
             *x = (y / f64::from(VOLTS_PER_UNIT)) as f32;
         }
     }

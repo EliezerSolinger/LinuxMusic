@@ -204,7 +204,14 @@ pub struct DbxXl {
     settings: Settings,
     shelf_coefficient: f64,
     gate_detector: f64,
+    /// Each channel's own noise, and its sigma (volts)
+    noise: [super::noise::Noise; 2],
+    noise_sigma: f64,
 }
+
+/// The manual's output noise: -93 dBu, 22 kHz unweighted, at unity gain
+pub const NOISE_DBU: f64 = -93.0;
+const NOISE_BAND: f64 = 22000.0;
 
 impl DbxXl {
     /// The unit whose seed is @p unit (`None`: the reference one). Allocates: never on the audio thread
@@ -225,6 +232,11 @@ impl DbxXl {
             settings: Settings::default(),
             shelf_coefficient: coefficient(1.0 / (2.0 * core::f64::consts::PI * 100.0), sample_rate),
             gate_detector: coefficient(gate_time, sample_rate),
+            noise: [
+                super::noise::Noise::new(unit.unwrap_or(0x266) ^ super::noise::SALT),
+                super::noise::Noise::new(unit.unwrap_or(0x266) ^ super::noise::SALT ^ 0x9e37_79b9),
+            ],
+            noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, sample_rate),
         }
     }
 
@@ -237,6 +249,7 @@ impl DbxXl {
     }
 
     pub fn reset(&mut self) {
+        self.noise.iter_mut().for_each(super::noise::Noise::reset);
         self.channels = [Channel::default(); 2];
     }
 
@@ -381,6 +394,7 @@ impl DbxXl {
             let r2 = r * r;
             let r8 = r2 * r2 * r2 * r2;
             y /= exp(log(1.0 + r8) / 8.0);
+            y += self.noise[c].sample() * self.noise_sigma;
             frame[c] = (y / f64::from(VOLTS_PER_UNIT)) as f32;
         }
     }
