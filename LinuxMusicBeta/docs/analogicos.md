@@ -79,6 +79,23 @@ próximo.
       swing do amplificador em 7,5 V (o supply de 18 V; a referência não tem trilhos, então acima disso o swing decide).
       Contra o circuito: nível até 0,27 dB e distorção em 15 %. Plugin `klon` (params `gain`, `treble`, `level` e o pedal
       `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
+- [x] Fulltone OCD (10/12), versão 3 (lista de peças da PCB Guitar Mania: R2 10k, R3 1M, R4 2k2, R9 39k, C1 22n, C2 68n,
+      C3 220p, DRIVE 1M, TONE 10k, VOLUME 500k). O esquema do pedal é uma imagem que não se lê por máquina: a ligação dos
+      estágios é reconstruída da lista de peças e das análises publicadas (Analog Is Not Dead), e isso é dito no código.
+      O circuito (`spice/ocd.cir`): buffer de entrada (2N5088 como transcondutância), a primeira metade do TL082 não
+      inversora (perna de ganho 2k2 + 68n, realimentação 10k + DRIVE com 220p), 39k em série para o clipper, dois MOSFETs
+      BS170/2N7000 ligados como diodo (gate no dreno) em antiparalelo para o bias, a segunda metade com a perna de ganho 18k
+      com o ramo do TONE (47n, 1k e o pot) e a realimentação de 22k, a chave HP/LP (LP: 1n sobre os 22k e o ramo em 1k; HP: sem
+      o 1n, o ramo em 500 ohms), o volume e o seguidor 2N5457 (gm 3 mS). Aproximação dita: o MOSFET como diodo (joelho de
+      2,1 V, o limiar a 1 mA, e 100 mV por década: IS 9,5e-24, N 1,68), pois o motor não tem FET; a lei quadrática acima do
+      joelho não existe (os 39k mantêm a corrente abaixo de 0,1 mA); os trilhos como um grampo de diodos depois de cada
+      op-amp (±2,6 V mais o diodo), não a saturação dentro da malha; o diodo 1N34A da versão 4 fica de fora (versão 3). Por
+      equações, a 2x: redes passivas (`NetworkFilter`), o estágio 1 linear exato (trapézio no 220p e o polo do GBW), o nó do
+      clipper por Newton (220p, o acoplamento de 100n em 510k e o par de MOSFETs), o estágio 2 como um biquad, o volume
+      como rede. Contra o circuito (ngspice a -60 dB nos dois casos de `spice_ab`; o teste em `tests/ocd.rs`): nível até
+      0,17 dB, distorção em 15 % (o harmônico até 20 kHz, nos dois), cinco ajustes com as duas posições da chave. Plugin
+      `ocd` (params `drive`, `tone`, `level`, `hp` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5, LP e ligado). O registro em
+      `ALL` e o navegador vêm com a face
 - [x] MXR Phase 90 (10/12), versão script de 1974 (sem o resistor de realimentação da versão block). O circuito
       (`spice/phase90.cir`, com os valores do artigo DAFx24 "Wave digital model of the MXR Phase 90", que os toma do
       esquema da ElectroSmash: buffer de entrada com C1 0,01 µF, R1 10k e R2 470k; quatro estágios passa-tudo de
