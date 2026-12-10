@@ -1,0 +1,96 @@
+* Boss BD-2 Blues Driver (the discrete clone schematic "Blues Driver 2 Clone", gaussmarkov, 21.05.07, whose values are the
+* pedal's; the layout of "Perf and PCB Effects Layouts" agrees with them): the first discrete operational amplifier (a JFET
+* pair Q1 Q2 with the PNP Q3 as the gain and R7 as its load, C4 its compensation), its feedback (R6 and the GAIN pot's A
+* gang, C3; the gain network R5 C2), the tone shaping (R8, C5 R9, C6, C7, R10, R11), the clipper (two 1N914 each way),
+* the second discrete amplifier (Q4 Q5 Q6, the same, with the pot's B gang), the tone network (R18 C12, C13, C14, TONE,
+* C15), LEVEL with C16 and R19 into the TL071 (IC1, whose feedback R20 C17 and the bass boost C18 with the gyrator Q7:
+* C19 R21 R22 R23) and the output. The supply is the pedal's 9 V with the bias divider R25 R26 (C22) at 4.5 V; the
+* battery's diode and C21 are not in the signal's way. The JFETs as J201 (the pedal's: 2SK184 in the original) and
+* the bipolars 2N3906 and 2N3904; the op-amp as a G of 1m into 100Meg with a 53 pF pole + follower. The pots: GAIN 250k
+* audio (A and B gangs as the variable resistance from pin 1 to the wiper tied to pin 3), TONE 10k linear, LEVEL 100k audio.
+VIN in 0 0
+Vcc vcc 0 DC 9
+R25 vcc vr 10k
+R26 vr 0 10k
+C22 vr 0 47u
+R1 in 0 2meg
+C1 in g1 0.1u
+R2 vr g1 220k
+* the first amplifier
+J1 d1 g1 s1 J201
+J2 vcc f s1 J201
+R3 vcc d1 2.2k
+R4 s1 0 4.7k
+Q3 o1 d1 vcc P3906
+R7 o1 0 2.2k
+C4 d1 o1 47p
+C3 o1 f 47p
+R6 f gm 22k
+RGA gm o1 25k
+R5 f gr 1.5k
+C2 gr 0 0.15u
+* the tone shaping and the clipper
+R8 o1 u 100k
+C5 o1 c5 220p
+R9 c5 tc 330k
+C6 u tc 0.1u
+C7 u v 0.047u
+R10 v tc 1meg
+R11 v 0 15k
+D1 tc m1 D914
+D2 m1 0 D914
+D3 0 m2 D914
+D4 m2 tc D914
+* the second amplifier
+C8 tc g2 2.2n
+R12 vr g2 1meg
+J3 d2 g2 s2 J201
+J4 vcc f2 s2 J201
+R13 vcc d2 2.2k
+R14 s2 0 4.7k
+Q6 o2 d2 vcc P3906
+R17 o2 0 2.2k
+C11 d2 o2 100p
+C10 f2 o2 100p
+R16 f2 gm2 33k
+RGB gm2 o2 25k
+R15 f2 gr2 2.2k
+C9 gr2 0 1u
+* the tone network and LEVEL
+R18 o2 w 5.6k
+C12 o2 w 5.6n
+C13 w 0 5.6n
+C14 w tt 18n
+RTA tt wp 5k
+RTB wp tb 5k
+C15 tb 0 18n
+RLH wp lw 90k
+RLL lw 0 10k
+C16 lw x 47n
+R19 vr x 470k
+* IC1: the TL071 as a non-inverting amplifier, + at x, - at n
+Gu5 0 p5 x n 1m
+Rp5 p5 0 100meg
+Cp5 p5 0 53p
+Gb5 0 o5 p5 o5 10
+D5 x n D914
+D6 n x D914
+R20 n o5 6.8k
+C17 n o5 2.2n
+C18 n pp 56n
+R23 pp e 1.2k
+R22 e 0 10k
+C19 pp b 56n
+R21 vr b 470k
+Q7 vcc b e N3904
+C20 o5 out 10u
+R24 out 0 2meg
+.model J201 NJF(VTO=-0.8 BETA=0.9m LAMBDA=2m IS=1f)
+.model P3906 PNP(IS=1e-14 BF=200 BR=4 VAF=100)
+.model N3904 NPN(IS=1e-14 BF=300 BR=4 VAF=100)
+.model D914 D(IS=2.52n N=1.752)
+*@ output out out 0
+*@ output o1 o1 0
+*@ output clip tc 0
+*@ output o2 o2 0
+*@ output o5 o5 0

@@ -22,6 +22,7 @@ pub mod memoryman;
 pub mod dd3;
 pub mod ce2;
 pub mod klon;
+pub mod bd2;
 pub mod ocd;
 pub mod phase90;
 pub mod ts808;

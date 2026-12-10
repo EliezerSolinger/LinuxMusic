@@ -1,0 +1,13 @@
+{
+  "plugin:bd2": {
+    "defaults": {
+      "params": {
+        "engaged": 1.0,
+        "gain": 0.5,
+        "level": 0.5,
+        "tone": 0.5
+      }
+    },
+    "version": 1
+  }
+}

@@ -156,6 +156,23 @@ próximo.
       `e_level` 0 a 1, `f_back` 0 a 1, `d_time` 50 a 800 ms, e o pedal `engaged`; 0,5, 0,3, 300 e ligado), mono por canal.
       Fica de fora: a faixa de 12,5 a 50 ms existe no modelo mas o plugin oferece 50 a 800 ms; o modo Hold; o ruído do
       pedal. O registro em `ALL` e o navegador vêm com a face
+- [x] Boss BD-2 Blues Driver (10/12), um dos pedais. O circuito (`spice/bd2.cir`, o esquema "Blues Driver 2 Clone" do
+      gaussmarkov, cujos valores são os do pedal; o layout do Perf and PCB Effects Layouts confere: dois amplificadores
+      operacionais discretos, cada um com o par de JFET (J201), o PNP (2N3906) e R7/R17 de 2,2 k, o GAIN de 250 k em duas
+      seções na realimentação, o tone shaper passivo, o clipper de dois 1N914 para cada lado, a rede de TONE, o LEVEL, o
+      TL071 com o reforço de graves (girador: 2N3904 com C18, C19, R21 a R23) e a saída) é a referência. Por equações,
+      a 2x: três redes nodais (`Nodal`, em `bd2.rs`: resolvidas quando um botão se move, depois poucas multiplicações por
+      amostra, com transcondutâncias e injeções de corrente), os transistores pelas suas equações (Ebers-Moll do PNP com
+      o efeito Early, os dois diodos e o 2N3904 do girador), achados por Newton em tensões de junção com limite de passo,
+      em cada amostra. Sem nenhum parâmetro ajustado: o par de JFET entra pela sua transcondutância no ponto de
+      polarização (gm 1,07 e 1,57 mS, e a resistência de fonte comum de 4,7 k que dá peso 0,88 à porta da realimentação)
+      e o polo vem do capacitor de Miller (C4, C11) do próprio circuito. Aproximações: o par de JFET é linear (o limite
+      da corrente de cauda não está; quem satura é o PNP, por corte e por saturação), sem capacitâncias dos transistores
+      além do Miller, o swing do TL071 um clip suave em 3,2 V depois do estágio (a referência não tem trilhos: acima de
+      2 V na saída o teste não compara), a entrada sem o buffer do pedal (o esquema não o tem; o BD-2 de fábrica tem um
+      de 1 M). Contra o circuito: nível até 0,10 dB e distorção em 15 % (a 150 Hz, 1 e 4 kHz, de 2 mV a 0,6 V, cinco
+      ajustes); contra o ngspice, o nó do clipper a -109 dB e a saída a -99 dB. Plugin `bd2` (params `gain`, `tone`,
+      `level` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
