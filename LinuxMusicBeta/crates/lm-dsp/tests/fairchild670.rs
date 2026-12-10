@@ -1,9 +1,12 @@
 //! The Fairchild 670 against its manual (December 1959): unity gain at its INPUT step, the "INPUT VS. OUTPUT
-//! CURVES" (5, 3 the factory's, 4), the attack and release by time constant, distortion, overload, the economy mode
-//! and the LAT-VERT matrix. Levels in dBu (dBm in 600 ohms) at the input and the output.
+//! CURVES" (5, 3 the factory's, 4), the attack and release by time constant, distortion, overload and the LAT-VERT
+//! matrix; and the equations (what plays) against the reference circuits. Levels in dBu (dBm in 600 ohms) at the input
+//! and the output.
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::analog::fairchild670::{DC_FACTORY, Fairchild670, Fairchild670Settings, Mode, UNITY_INPUT_DB};
+use lm_dsp::analog::fairchild670::{
+    DC_FACTORY, Fairchild670, Fairchild670Circuit, Fairchild670Settings, Mode, UNITY_INPUT_DB,
+};
 use lm_dsp::gain_stage::VOLTS_PER_UNIT;
 use lm_dsp::math::{cos, log10, pow, sin};
 
@@ -159,28 +162,9 @@ fn overload() {
             assert!(f[0].is_finite(), "{position} at {i}");
             peak = peak.max(f[0].abs());
         }
-        eprintln!(
-            "position {position}, +30 dBu in: peak {:.1} dBu, continuations {:?}",
-            dbu(f64::from(peak)),
-            u.restarts(0)
-        );
+        eprintln!("position {position}, +30 dBu in: peak {:.1} dBu", dbu(f64::from(peak)));
         assert!(dbu(f64::from(peak)) < 30.0);
     }
-}
-
-/// The economy mode: the same gain, about the same limiting
-#[test]
-fn economy() {
-    let mut levels = Vec::new();
-    for economy in [false, true] {
-        let mut u = unit(Fairchild670Settings { economy, ..Default::default() });
-        let quiet = tone(&mut u, -20.0, 0.5).0;
-        let loud = tone(&mut u, 15.0, 1.0).0;
-        eprintln!("economy {economy}: {quiet:.2} dBu out at -20, {loud:.2} at +15 (GR {:.1})", u.reduction(0));
-        levels.push((quiet, loud));
-    }
-    assert!((levels[0].0 - levels[1].0).abs() < 1.0, "{levels:?}");
-    assert!((levels[0].1 - levels[1].1).abs() < 3.0, "{levels:?}");
 }
 
 /// LAT-VERT: a signal on the left alone comes out on the left alone (the matrices undo each other below the
@@ -203,4 +187,106 @@ fn lat_vert() {
     eprintln!("LAT-VERT: left {:.1} dBu, separation {separation:.1} dB (the manual's 40)", dbu(f64::from(left)));
     assert!(separation > 30.0, "{separation}");
     let _ = UNITY_INPUT_DB;
+}
+
+/// What plays (the equations) and the reference circuits, alike to the comparison
+trait Unit {
+    fn process(&mut self, frame: &mut [f32]);
+}
+
+impl Unit for Fairchild670 {
+    fn process(&mut self, frame: &mut [f32]) {
+        Fairchild670::process(self, frame);
+    }
+}
+
+impl Unit for Fairchild670Circuit {
+    fn process(&mut self, frame: &mut [f32]) {
+        Fairchild670Circuit::process(self, frame);
+    }
+}
+
+/// The output's level every 20 ms along @p levels (dBu, each @p seconds), after half a second at -40 dBu
+fn course(u: &mut dyn Unit, levels: &[f64], seconds: f64) -> Vec<f64> {
+    let mut out = Vec::new();
+    let mut peak = 0.0f32;
+    let mut t = 0usize;
+    for (k, l) in std::iter::once(&-40.0).chain(levels).enumerate() {
+        let a = amplitude(*l);
+        let n = if k == 0 { (0.5 * RATE) as usize } else { (seconds * RATE) as usize };
+        for _ in 0..n {
+            let mut f = [(a * sin(TAU * 1000.0 * t as f64 / RATE)) as f32];
+            t += 1;
+            u.process(&mut f);
+            peak = peak.max(f[0].abs());
+            if t.is_multiple_of(960) {
+                if k > 0 {
+                    out.push(dbu(f64::from(peak)));
+                }
+                peak = 0.0;
+            }
+        }
+    }
+    out
+}
+
+/// The equations follow the circuits: an upward sweep at DC THRESHOLD 0.1, the factory's and 0.9, AC THRESHOLD half
+/// way and INPUT at 6 dB, and a burst with its release at the factory's: each level settled within 0.6 dB (0.2 but at
+/// DC THRESHOLD 0.9 and +25 dBu, the 6973s' saturation: 0.54), its first 100 ms (the attack's overshoot, and the
+/// control's own after the largest steps) within 2.5
+#[test]
+fn the_equations_follow_the_circuit() {
+    let sweep = vec![-10.0, -5.0, 0.0, 5.0, 10.0, 15.0, 20.0, 25.0];
+    let mut cases = Vec::new();
+    for dc in [0.1, DC_FACTORY, 0.9] {
+        cases.push((
+            Fairchild670Settings { dc_threshold: [dc; 2], time_constant: [1; 2], ..Default::default() },
+            sweep.clone(),
+            0.4,
+        ));
+    }
+    cases.push((
+        Fairchild670Settings {
+            ac_threshold: [0.5; 2],
+            input_db: [6.0; 2],
+            time_constant: [1; 2],
+            ..Default::default()
+        },
+        sweep.clone(),
+        0.4,
+    ));
+    cases.push((
+        Fairchild670Settings { time_constant: [2; 2], ..Default::default() },
+        vec![-10.0, 17.0, 17.0, -13.0, -13.0, -13.0],
+        0.25,
+    ));
+    let results: Vec<(Vec<f64>, Vec<f64>)> = std::thread::scope(|scope| {
+        let h: Vec<_> = cases
+            .iter()
+            .map(|(s, levels, seconds)| {
+                scope.spawn(move || {
+                    let mut c = Fairchild670Circuit::new(RATE, None, 1);
+                    c.set(s);
+                    let mut e = Fairchild670::new(RATE, None, 1);
+                    e.set(s);
+                    (course(&mut c, levels, *seconds), course(&mut e, levels, *seconds))
+                })
+            })
+            .collect();
+        h.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    let mut worst = Vec::new();
+    for (k, (a, b)) in results.iter().enumerate() {
+        let per = a.len() / cases[k].1.len();
+        let (mut settled, mut first) = (0.0f64, 0.0f64);
+        for (i, (x, y)) in a.iter().zip(b).enumerate() {
+            let d = (x - y).abs();
+            if i % per < 5 { first = first.max(d) } else { settled = settled.max(d) }
+        }
+        eprintln!("case {k}: settled within {settled:.2} dB, the first 100 ms {first:.2} dB");
+        worst.push((settled, first));
+    }
+    for (k, (settled, first)) in worst.iter().enumerate() {
+        assert!(*settled <= 0.6 && *first <= 2.5, "case {k}: {settled:.2} dB settled, {first:.2} dB after the steps");
+    }
 }

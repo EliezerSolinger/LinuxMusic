@@ -1,8 +1,8 @@
 //! Fairchild 670 (lm-plugins-analog `fairchild670`): the unit as it is, an 8U rack panel. Its front (the artwork,
 //! `assets-src/fairchild670/faceplate.py`): for each channel its meter, METERING switch (BAL, ZERO, BAL), INPUT GAIN,
 //! THRESHOLD and TIME CONSTANT; the AGC switch (LEFT-RIGHT, LAT-VERT) between them. Its back, the button at the lower
-//! right turning the unit around: what is inside the chassis, each channel's DC THRESHOLD, and the two choices the
-//! program adds (the economy mode, the reference unit).
+//! right turning the unit around: what is inside the chassis, each channel's DC THRESHOLD, and the choice the program
+//! adds (the reference unit).
 //!
 //! Each meter shows what its METERING switch picks, from the live frame: at ZERO the gain reduction (0 VU at rest,
 //! the needle falling with the limiting), at BAL each half's plate current against the two's mean (0 VU balanced).
@@ -254,10 +254,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         .in_view_n(0),
     );
     controls.push(
-        led(Bind::Switch { param: "economy" }, "economy", 470.0, 180.0, LedColor::Yellow, "", "Economy mode")
-            .in_view_n(1),
-    );
-    controls.push(
         led(Bind::Flag { field: "reference" }, "reference", 470.0, 202.0, LedColor::Yellow, "", "Reference unit")
             .in_view_n(1),
     );
@@ -271,10 +267,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         view_backgrounds: &VIEWS,
         fill: 0xa9b0b4,
         controls,
-        labels: vec![
-            back_label(490.0, 179.0, "Economy mode (linearized circuit)"),
-            back_label(490.0, 201.0, "Reference unit (every part at its value)"),
-        ],
+        labels: vec![back_label(490.0, 201.0, "Reference unit (every part at its value)")],
         file_drop: None,
     }
 });

@@ -1,0 +1,18 @@
+{
+  "params": {
+    "dcL": 0.5,
+    "dcR": 0.44,
+    "economy": 1.0,
+    "inputL": 8.0,
+    "inputR": 7.0,
+    "meterL": 1.0,
+    "meterR": 0.0,
+    "mode": 1.0,
+    "thresholdL": 9.0,
+    "thresholdR": 10.0,
+    "timeL": 2.0,
+    "timeR": 3.0
+  },
+  "reference": false,
+  "unit": 4321
+}

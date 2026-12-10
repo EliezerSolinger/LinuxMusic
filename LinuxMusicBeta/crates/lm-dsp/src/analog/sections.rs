@@ -100,6 +100,25 @@ pub fn fit(frequencies: &[f64], db: &[f64], guess: Section, rate: f64) -> (Secti
 /// biquads at @p rate (what plays), their frequencies kept under 0.45 of it and their Qs between 0.05 and 30. The
 /// RMS error (dB) with them (for the fit generators, not the audio thread)
 pub fn fit_many(frequencies: &[f64], db: &[f64], guesses: &[Section], rate: f64) -> (Vec<Section>, f64) {
+    fit_bounded(frequencies, db, guesses, rate, Bounds { highest: 0.45 * rate, lowest_q: 0.05 })
+}
+
+/// What a fit's sections may be: their frequencies' ceiling (Hz) and their Qs' floor (a Q under 0.5 splits into two
+/// real roots a factor of 1/Q apart: one may land far above the band, where the fit knows nothing)
+#[derive(Clone, Copy, Debug)]
+pub struct Bounds {
+    pub highest: f64,
+    pub lowest_q: f64,
+}
+
+/// [`fit_many`] within @p bounds (a filter that must keep its response at every rate: no root above the band)
+pub fn fit_bounded(
+    frequencies: &[f64],
+    db: &[f64],
+    guesses: &[Section],
+    rate: f64,
+    bounds: Bounds,
+) -> (Vec<Section>, f64) {
     let m = guesses.len();
     let d = 5 * m;
     let to = |s: &[Section]| -> Vec<f64> {
@@ -109,10 +128,10 @@ pub fn fit_many(frequencies: &[f64], db: &[f64], guesses: &[Section], rate: f64)
         v.chunks(5)
             .map(|v| Section {
                 gain_db: v[0],
-                fz: exp(v[1]).clamp(5.0, 0.45 * rate),
-                qz: exp(v[2]).clamp(0.05, 30.0),
-                fp: exp(v[3]).clamp(5.0, 0.45 * rate),
-                qp: exp(v[4]).clamp(0.05, 30.0),
+                fz: exp(v[1]).clamp(5.0, bounds.highest.min(0.45 * rate)),
+                qz: exp(v[2]).clamp(bounds.lowest_q, 30.0),
+                fp: exp(v[3]).clamp(5.0, bounds.highest.min(0.45 * rate)),
+                qp: exp(v[4]).clamp(bounds.lowest_q, 30.0),
             })
             .collect()
     };
