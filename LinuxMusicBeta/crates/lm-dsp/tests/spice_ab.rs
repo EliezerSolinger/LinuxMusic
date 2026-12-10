@@ -321,6 +321,38 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The Ibanez TS808's reference circuit: the clipping stage's diode pair at 1 kHz, a sine of 50 mV and of 400 mV
+    // (the diodes just conducting, and driven hard), DRIVE at 200k, the tone and the volume at the middle
+    Case {
+        name: "ts808-clipping",
+        netlist: "ts808.cir",
+        probe: "clip",
+        rate: 192000.0,
+        amplitude: 0.05,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 4800,
+        tolerance_db: -60.0,
+        options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    Case {
+        name: "ts808-driven",
+        netlist: "ts808.cir",
+        probe: "out",
+        rate: 192000.0,
+        amplitude: 0.4,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 4800,
+        tolerance_db: -60.0,
+        options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // The Pultec EQP-1A, flat: the passive network, the push-pull amplifier and its feedback winding
     Case {
         name: "pultec-eqp1a",

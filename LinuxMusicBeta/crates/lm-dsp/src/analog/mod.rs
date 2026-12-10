@@ -26,6 +26,7 @@ pub mod memoryman;
 pub mod network;
 pub mod noise;
 pub mod t4;
+pub mod ts808;
 pub mod urei1176;
 pub mod urei1176_fit;
 pub mod vx2000;

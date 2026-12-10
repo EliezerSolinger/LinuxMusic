@@ -59,6 +59,17 @@ próximo.
       0,27 s e 9 s) e o gate (a faixa de 0 a 40 dB, fecha exatamente por ela). O que não dá para verificar sem o esquema
       (a interação entre as bandas do circuito, a distorção do EQ) fica como estava. Os números da Waves (±20 dB em Q 3,5,
       sem BELL no G) são do plugin, não do hardware: não foram adotados
+- [x] Ibanez TS808 Tube Screamer (10/12), o primeiro dos pedais (TS808, Klon, OCD, BD-2, CE-2, Phase 90, Dyna Comp, DD-3,
+      a pedido do usuário; a face de cada um é da sessão da mesa, no formato pedal). Pelo método dos clássicos: o circuito
+      (`spice/ts808.cir`, o modelo LTSpice do Nash Reilly, que dá os valores do pedal: buffer de entrada, o estágio de
+      clipagem com 4,7k + 0,047 µF para terra e 51k + DRIVE na realimentação com o par de 1N4148 e 51p em paralelo, o tone
+      e o volume, o buffer de saída; op-amps como transcondutância de ganho 1e5 com GBW de 3 MHz, seguidores de emissor
+      como transcondutâncias) é a referência, A/B contra o ngspice a -95 dB; por equações, a 2x: as redes passivas pelas
+      equações nodais (`NetworkFilter`), o grampo de diodos resolvido a cada amostra (Newton no diodo e no capacitor de
+      51 pF), o tone como uma função de transferência exata (um biquad) e o volume como rede. Contra o circuito: o nível
+      até 0,37 dB e a distorção em 15 % (a 150 Hz, 1 e 4 kHz, de 10 mV a 0,6 V, cinco ajustes). 1,6 a 2,8 % de um núcleo
+      por canal. Plugin `ts808` (params `drive`, `tone`, `level` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado),
+      mono por canal; sem ruído (o manual não dá número). O registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A

@@ -19,6 +19,7 @@ pub mod re201;
 pub mod la2a;
 pub mod mdx1400;
 pub mod memoryman;
+pub mod ts808;
 pub mod urei1176;
 pub mod vx2000;
 

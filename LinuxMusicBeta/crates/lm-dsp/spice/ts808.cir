@@ -1,0 +1,59 @@
+* Ibanez TS808 Tube Screamer (one channel): input buffer, the clipping stage (a JRC4558 half, its gain network 4.7k + 0.047u,
+* 51k + DRIVE in the feedback with the 1N4148 pair and 51p across it), the tone and volume stage (the other half) and the
+* output buffer. From Nash Reilly's LTSpice model of the TS808 (cushychicken.github.io, 2015; the values he gives
+* for the pedal: the 2SC1815's as 2SC4081, the 4558 as the LT1214 there), with an op-amp as a 100k V/V... 1e5 gain with a 3 MHz
+* gain-bandwidth (its pole at 30 Hz) behind a low output resistance, the emitter followers as transconductances (a
+* 1 mA stage: 40 mS) with the base's input resistance (beta Re). The pots' wipers: TONE 0 to 20k and VOLUME 0 to 100k as the
+* two sections of each, DRIVE 1 to 500k in series with its 51k
+VIN in 0 0
+VB vb 0 DC 4.5
+* input buffer
+C1 in b1 0.02u
+R3 b1 b 1k
+R2 b vb 510k
+Rbe b 0 1meg
+Gq1 0 e b e 0.04
+R1 e 0 10k
+* clipping stage: U2 non-inverting at g
+C2 e g 1u
+R4 g vb 10k
+Gu2 0 p2 g um 1m
+Rp2 p2 0 100meg
+Cp2 p2 0 53p
+Gb2 0 o2 p2 o2 10
+R6 um ym 4.7k
+C5 ym 0 0.047u
+R5 um fb 51k
+RDRIVE fb o2 200k
+C4 um o2 51p
+D1 um o2 D4148
+D2 o2 um D4148
+* tone: the low-pass R8 C3 into U1's non-inverting input a
+R8 o2 a 1k
+C3 a 0 0.22u
+R9 a vb 10k
+Gu1 0 p1 a m1 1m
+Rp1 p1 0 100meg
+Cp1 p1 0 53p
+Gb1 0 o1 p1 o1 10
+R10 m1 o1 1k
+RTONEL m1 w 10k
+RTONEH w a 10k
+R11 w c6 220
+C6 c6 0 0.22u
+* volume
+R14 o1 v1 1k
+C7 v1 v2 1u
+RVOLH v2 vl 1k
+RVOLL vl vb 99k
+* output buffer
+C8 vl b2 1u
+R18 b2 vb 510k
+R19 b2 vb 510k
+Rbe2 b2 0 1meg
+Gq2 0 e2 b2 e2 0.04
+R17 e2 0 10k
+.model D4148 D(IS=2.52n N=1.752)
+*@ output out e2 0
+*@ output clip o2 0
+*@ output tone o1 0
