@@ -765,6 +765,10 @@ pub fn reference(frequencies: &[f64]) -> Reference {
     Reference { grids, audio, cathodes, line_per_amp, push_pull, plates, lows, front, ac, back, transfer, rest_gain }
 }
 
+/// The unit's own noise: the manual's 70 dB below +4 dBm (-66 dBu), over the audio band (20 kHz taken)
+pub const NOISE_DBU: f64 = -66.0;
+const NOISE_BAND: f64 = 20000.0;
+
 /// The sidechain's band (Hz): a fourth order Butterworth lowpass at its input, so that what it hears is the same at
 /// every rate (T103 already falls there; above it the fits know nothing)
 pub const SIDE_BAND: f64 = 20000.0;
@@ -994,6 +998,9 @@ pub struct Fairchild670 {
     calibration: [f64; 6],
     /// (for the fit generator: DC THRESHOLD's gain held)
     dc_override: Option<f64>,
+    /// Each channel's own noise, and its sigma (volts, at the equations' rate)
+    noise: [super::noise::Noise; 2],
+    noise_sigma: f64,
     /// The meter's envelopes' fall per sample
     fall: f64,
     up: [Upsampler<2>; 2],
@@ -1047,6 +1054,11 @@ impl Fairchild670 {
                 fit::BRIDGE_AMPS,
             ],
             dc_override: None,
+            noise: [
+                super::noise::Noise::new(unit.unwrap_or(0x670) ^ super::noise::SALT),
+                super::noise::Noise::new(unit.unwrap_or(0x670) ^ super::noise::SALT ^ SECOND_CHANNEL),
+            ],
+            noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, rate),
             fall: crate::math::exp(-1.0 / (METER_FALL * sample_rate)),
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
@@ -1100,6 +1112,7 @@ impl Fairchild670 {
     }
 
     pub fn reset(&mut self) {
+        self.noise.iter_mut().for_each(super::noise::Noise::reset);
         for lane in &mut self.lanes {
             let input = lane.input.clone();
             *lane = Lane { input, ..Lane::new(self.rate) };
@@ -1168,7 +1181,8 @@ impl Fairchild670 {
                 let v = p - lane.magnetizing / (T102_LOAD + plates);
                 lane.magnetizing += dt * v / T102_HENRIES;
                 let y = chain(&self.line, &mut lane.line, v) * gain;
-                *sample = (y / volts) as f32;
+                // (the noise at the output, after what the sidechain reads)
+                *sample = ((y + self.noise[c].sample() * self.noise_sigma) / volts) as f32;
                 // The sidechain from the line: its band, the front, AC THRESHOLD, the 12AX7s' pair at AC and DC THRESHOLD,
                 // the 12BH7s and 6973s into T104 (their swing), the bridge into the time constants (its diodes' current
                 // from the last voltage, the capacitors implicitly)
