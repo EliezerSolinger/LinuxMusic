@@ -4,7 +4,7 @@
 //! desk's nominal level (+4 dBu) comes out short of its input at, settled (the tables `strip_units_fit.rs`, made by
 //! `tests/strip_units_fit.rs`).
 //!
-//! Levels are the desk's: a sample of 1 is the units' [`VOLTS_PER_UNIT`] volts peak.
+//! Levels are the desk's: a sample of 1 is the units' `VOLTS_PER_UNIT` volts peak, in the strip and in the units.
 
 use crate::analog::dbx160x::{Dbx160x, Dbx160xSettings};
 use crate::analog::fairchild670::{Fairchild670, Fairchild670Settings, Mode};
@@ -44,10 +44,8 @@ pub const FAIRCHILD_SHAPES: usize = 5;
 /// The 160X's RATIO at 0 (1:1: none), then every eighth, in its table
 pub const DBX_RATIOS: usize = 9;
 
-/// The level of the sine the make-up is for: +4 dBu RMS, which the strip holds at -18 dBFS RMS (peak -15), where the
-/// units hold it at -18 dBFS peak: a unit is fed 3 dB under the strip's samples and its output brought back up
+/// The level of the sine the make-up is for: +4 dBu RMS (the desk's alignment is the units': a sample peak of -18 dBFS)
 pub const NOMINAL_DBU: f64 = 4.0;
-pub const TRIM_DB: f64 = -3.010_299_956_639_812;
 
 /// The 160X as the strip sets it: THRESHOLD from COMP (+12 to -38 dBu), RATIO from 1:1 to its infinity
 pub fn dbx_settings(s: &CompressorSettings) -> Dbx160xSettings {
@@ -123,16 +121,15 @@ pub const LA2A_PAD_DB: f64 = 22.18;
 /// ranges end (the 1176's onset at -27.5 dBu, the 670's at -11 dBu with its INPUT at 0 dB), the drive that COMP asks
 /// beyond them (the make-up takes it off; the 670's to 8 dB)
 pub fn pre_gain_db(real: Real, s: &CompressorSettings) -> f64 {
-    TRIM_DB
-        + match real {
-            Real::Dbx160 => 0.0,
-            Real::Urei1176 => (-27.5 - f64::from(CompressorModel::Urei1176.threshold_for(s.amount))).max(0.0),
-            Real::La2a => -LA2A_PAD_DB,
-            // (to 8 dB: past it the 670's tubes are out of their curves)
-            Real::Fairchild670 => {
-                (-11.0 - f64::from(CompressorModel::Fairchild670.threshold_for(s.amount))).clamp(0.0, 8.0)
-            }
+    match real {
+        Real::Dbx160 => 0.0,
+        Real::Urei1176 => (-27.5 - f64::from(CompressorModel::Urei1176.threshold_for(s.amount))).max(0.0),
+        Real::La2a => -LA2A_PAD_DB,
+        // (to 8 dB: past it the 670's tubes are out of their curves)
+        Real::Fairchild670 => {
+            (-11.0 - f64::from(CompressorModel::Fairchild670.threshold_for(s.amount))).clamp(0.0, 8.0)
         }
+    }
 }
 
 /// The strip's ceiling, put after the make-up: a unit's attack takes some samples to catch a hard onset (a switch of model, a note after silence)
@@ -189,9 +186,8 @@ pub struct StripUnits {
     urei: Urei1176,
     la2a: La2a,
     fairchild: Fairchild670,
-    /// The gain in front of the unit playing, and behind it (linear)
+    /// The gain in front of the unit playing (linear)
     pre: f32,
-    post: f32,
 }
 
 impl Clone for StripUnits {
@@ -211,7 +207,6 @@ impl StripUnits {
             la2a: La2a::new(rate, T4Params::REFERENCE, None, 2),
             fairchild: Fairchild670::new(rate, None, 2),
             pre: 1.0,
-            post: crate::math::pow(10.0, -TRIM_DB / 20.0) as f32,
         }
     }
 
@@ -244,8 +239,6 @@ impl StripUnits {
             Real::La2a => self.la2a.process(frame),
             Real::Fairchild670 => self.fairchild.process(frame),
         }
-        frame[0] *= self.post;
-        frame[1] *= self.post;
     }
 
     /// The gain reduction (dB, positive) @p real's unit shows

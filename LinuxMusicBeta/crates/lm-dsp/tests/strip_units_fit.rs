@@ -2,7 +2,7 @@
 //! --nocapture`): the make-up gain of the strip's real units, from each unit settled on a sine at +4 dBu RMS.
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed};
+use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, DBU_TO_DBFS};
 use lm_dsp::math::{log10, pow, sin};
 use lm_dsp::strip_units::{
     AMOUNTS, DBX_RATIOS, FAIRCHILD_SHAPES, LA2A_MODES, NOMINAL_DBU, Real, StripUnits, UREI_RATIOS,
@@ -14,8 +14,8 @@ const RATE: f32 = 48000.0;
 fn net_gain_db(real: Real, s: &CompressorSettings) -> f32 {
     let mut units = StripUnits::new(RATE);
     units.set(real, s);
-    // (the strip's nominal level: +4 dBu RMS is -18 dBFS RMS, a peak of -15 dBFS)
-    let peak = pow(10.0, (NOMINAL_DBU - 22.0 + 3.010_3) / 20.0) as f32;
+    // (the desk's nominal level: +4 dBu RMS, a sample peak of -18 dBFS)
+    let peak = pow(10.0, (NOMINAL_DBU + f64::from(DBU_TO_DBFS) + 3.010_3) / 20.0) as f32;
     let seconds = if real == Real::La2a { 8.0 } else { 4.0 };
     let n = (seconds * f64::from(RATE)) as usize;
     let window = (0.5 * f64::from(RATE)) as usize;

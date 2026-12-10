@@ -27,6 +27,41 @@ const NULL: f32 = 3.162_277_7e-5;
 /// Cases where the port differs from the legacy program on purpose, with the largest difference allowed and why
 const INTENTIONAL: &[(&str, f32, &str)] = &[
     (
+        "strip-gate",
+        0.0001,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "strip-gate-kick",
+        0.65,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "strip-gate-expander",
+        0.08,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "comp-api2500",
+        0.75,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "comp-gates",
+        0.37,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "comp-altec",
+        0.4,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
+        "comp-rca-dual",
+        0.15,
+        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+    ),
+    (
         "comp-dbx160",
         0.7,
         "Since 10/12 the strip's dbx 160, 1176, LA-2A and Fairchild 670 are the real units by their equations (`strip_units`), not the legacy's behavioural engines: the same controls, mapped onto the units' own, the make-up measured on the unit; the sound differs on purpose (the legacy's models were a first approximation: the real ones follow their circuits)",
@@ -58,7 +93,7 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
     ),
     (
         "comp-ssl",
-        0.4,
+        0.6,
         "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
     ),
     (
