@@ -67,6 +67,11 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
         "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
     ),
     (
+        "comp-model-change",
+        5.0,
+        "Before the change the SSL compressor of the 4000 G channel (07/12: threshold +10 to -20, so the legacy's make-up at these knob positions lands elsewhere), after it the Fairchild 670 by its equations (10/12): both differ on purpose",
+    ),
+    (
         "strip-12ax7-light",
         0.004,
         "The tubes clip at a tube desk's +20 dBu now, not at 0 dBFS (decisoes-autonomas, 08/12): the case runs on the legacy's scale, which is the same stage (it nulls bit for bit when the scale is a power of two), but the light path's slow states (sag, blocking), in single precision, part from the legacy's by the scaling's rounding",
