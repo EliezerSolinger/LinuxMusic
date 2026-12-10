@@ -26,6 +26,7 @@ pub mod mdx1400;
 pub mod memoryman;
 pub mod network;
 pub mod noise;
+pub mod phase90;
 pub mod t4;
 pub mod ts808;
 pub mod urei1176;

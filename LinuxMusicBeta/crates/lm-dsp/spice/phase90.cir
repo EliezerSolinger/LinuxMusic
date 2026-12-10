@@ -1,0 +1,78 @@
+* MXR Phase 90 (the 1974 script logo version, without the feedback resistor of the later block logo), one channel: the input
+* buffer, four first order all-pass stages (an op-amp with R3 = R4 = 10k whose non-inverting input is fed by C2 = 47n
+* from the stage's input, with R5 = 24k and the JFET's channel from there to the bias Vref = 5.1 V: its break frequency
+* 1/(2 pi (R5 || Rds) C2)), and the mixer (the input's and the fourth stage's signals added: the notches), then the
+* output coupling. Values from the DAFx24 paper "Wave digital model of the MXR Phase 90" (Giampiccolo et al.,
+* which takes them from the ElectroSmash schematic): R1 10k, C1 0.01u, R2 470k, R3 R4 10k, C2 47n, R5 24k,
+* C3 47n, R6 150k; the 2N5952 as there (Vp -2.021 V, Idss 5.367 mA so BETA = Idss/Vp^2, lambda 4m). The output's
+* PNP common-emitter stage is a unity gain mixer here (its make-up is not published), non-inverting so that the
+* bypass crossfades in phase. The LFO is the second input (VIN2), the gates' volts above the sources (Vgs):
+* the sweep is time varying, and the engine takes it as an input. Op-amps as in ts808.cir (gm 1m into 100Meg with
+* 53 pF, the follower 10: 3 MHz gain-bandwidth)
+VIN in 0 0
+VIN2 g vref 0
+VB vref 0 DC 5.1
+* input buffer
+C1 in b1 0.01u
+R1 b1 b 10k
+R2 b vref 470k
+Gu0 0 q0 b s1 1m
+Rq0 q0 0 100meg
+Cq0 q0 0 53p
+Gb0 0 s1 q0 s1 10
+* the four all-pass stages
+R13 s1 m1 10k
+R14 m1 s2 10k
+C12 s1 p1 47n
+R15 p1 vref 24k
+J1 p1 g vref FET
+Gu1 0 q1 p1 m1 1m
+Rq1 q1 0 100meg
+Cq1 q1 0 53p
+Gb1 0 s2 q1 s2 10
+R23 s2 m2 10k
+R24 m2 s3 10k
+C22 s2 p2 47n
+R25 p2 vref 24k
+J2 p2 g vref FET
+Gu2 0 q2 p2 m2 1m
+Rq2 q2 0 100meg
+Cq2 q2 0 53p
+Gb2 0 s3 q2 s3 10
+R33 s3 m3 10k
+R34 m3 s4 10k
+C32 s3 p3 47n
+R35 p3 vref 24k
+J3 p3 g vref FET
+Gu3 0 q3 p3 m3 1m
+Rq3 q3 0 100meg
+Cq3 q3 0 53p
+Gb3 0 s4 q3 s4 10
+R43 s4 m4 10k
+R44 m4 s5 10k
+C42 s4 p4 47n
+R45 p4 vref 24k
+J4 p4 g vref FET
+Gu4 0 q4 p4 m4 1m
+Rq4 q4 0 100meg
+Cq4 q4 0 53p
+Gb4 0 s5 q4 s5 10
+* mixer: the input and the fourth stage's output, half each (inverting), then inverted again
+Rm1 s1 x 150k
+Rm2 s5 x 150k
+Rf x ox 75k
+Gum 0 qx vref x 1m
+Rqx qx 0 100meg
+Cqx qx 0 53p
+Gbx 0 ox qx ox 10
+Ra ox y 10k
+Rb y oy 10k
+Guy 0 qy vref y 1m
+Rqy qy 0 100meg
+Cqy qy 0 53p
+Gby 0 oy qy oy 10
+* output coupling: C3 47n into R6 150k (22 Hz)
+C3 oy out 47n
+Ro out vref 150k
+.model FET NJF(VTO=-2.021 BETA=1.3139m LAMBDA=4m IS=33f)
+*@ output out out 0

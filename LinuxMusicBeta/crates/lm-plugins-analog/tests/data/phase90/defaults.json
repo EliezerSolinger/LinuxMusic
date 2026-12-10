@@ -1,0 +1,11 @@
+{
+  "plugin:phase90": {
+    "defaults": {
+      "params": {
+        "engaged": 1.0,
+        "speed": 0.5
+      }
+    },
+    "version": 1
+  }
+}

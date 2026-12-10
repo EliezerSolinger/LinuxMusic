@@ -79,6 +79,24 @@ próximo.
       swing do amplificador em 7,5 V (o supply de 18 V; a referência não tem trilhos, então acima disso o swing decide).
       Contra o circuito: nível até 0,27 dB e distorção em 15 %. Plugin `klon` (params `gain`, `treble`, `level` e o pedal
       `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
+- [x] MXR Phase 90 (10/12), versão script de 1974 (sem o resistor de realimentação da versão block). O circuito
+      (`spice/phase90.cir`, com os valores do artigo DAFx24 "Wave digital model of the MXR Phase 90", que os toma do
+      esquema da ElectroSmash: buffer de entrada com C1 0,01 µF, R1 10k e R2 470k; quatro estágios passa-tudo de
+      primeira ordem, cada um um amp-op com R3 = R4 = 10k e C2 47 nF na entrada não inversora, com R5 24k em paralelo
+      com o canal de um JFET 2N5952 (Vp -2,021 V, Idss 5,367 mA, lambda 4 m); o misturador soma a entrada e o quarto
+      estágio, meio a meio, que é o notch; acoplamento de saída C3 47 nF com 150k, 22 Hz) é a referência, A/B contra o
+      ngspice a -94 e -92 dB. O LFO é a segunda entrada do circuito (tensão de gate), porque a varredura varia no tempo.
+      Por equações, a 2x: o JFET como resistor controlado por tensão, resolvido como o circuito o tem (a equação do nó
+      do estágio, o trapézio do capacitor, R5 e a corrente do canal de Shichman-Hodges por Vgs e pela tensão do próprio
+      nó, por Newton a cada amostra: a resistência segue o sinal além do LFO, daí a distorção par do canal), o buffer e
+      o acoplamento como passa-altas, o misturador e o swing do amp-op (3,5 V). Contra o circuito (cinco gates de
+      -2,2 a -1,7 V, 100 Hz a 3 kHz, 20 mV a 0,5 V): nível até 0,29 dB e distorção em 15 %; a varredura (LFO a 4 Hz,
+      nível em janelas de 5 ms) até 0,5 dB. Plugin `phase90` (params `speed` e o pedal `engaged`, 0 a 1; 0,5 e ligado),
+      mono por canal (um LFO por canal). Não resolvido, por não haver número publicado que eu tenha achado: a faixa de
+      velocidade do LFO (aqui 0,2 a 5 Hz, exponencial) e a excursão do gate (aqui Vgs de -2,10 a -1,70 V, triângulo, que
+      leva o notch de cerca de 330 Hz a 1,3 kHz); o estágio de saída (transistor PNP em emissor comum) é um misturador
+      de ganho unitário e fase direta (o ganho de make-up dele não é publicado); R1/C1 na entrada seguem o artigo. O
+      registro em `ALL` e o navegador vêm com a face
 - [ ] Base comum restante: o ruído térmico dos resistores e das válvulas onde o manual não dá número, a histerese
       dos transformadores (não mediu diferença no 1176 e no LA-2A; os núcleos do 670 são lineares no netlist)
 - [x] Teletronix LA-2A
