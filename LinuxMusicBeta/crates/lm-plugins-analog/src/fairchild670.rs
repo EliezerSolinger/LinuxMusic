@@ -1,12 +1,13 @@
 //! Fairchild 670 stereo limiter (`lm_dsp::analog::fairchild670`): each channel's INPUT GAIN (a 20 step attenuator),
 //! THRESHOLD (the AC THRESHOLD), TIME CONSTANT and METERING switch, the AGC mode switch (LEFT-RIGHT or LAT-VERT), and
-//! inside each channel's DC THRESHOLD; the economy mode.
+//! inside each channel's DC THRESHOLD.
 //!
-//! State, version 1: `inputL`, `inputR` (0–20, the dial's steps clockwise: the attenuation is 20 less the step; 7,
+//! State, version 2: `inputL`, `inputR` (0–20, the dial's steps clockwise: the attenuation is 20 less the step; 7,
 //! the unity gain the manual asks for), `thresholdL`, `thresholdR` (0–10; 10, the factory's curve), `timeL`, `timeR`
 //! (1–6; 3), `meterL`, `meterR` (0 BAL, 1 ZERO, 2 BAL; 1), `mode` (0 LEFT-RIGHT, 1 LAT-VERT; 0), `dcL`, `dcR` (the DC
-//! THRESHOLD, 0–1; the factory's), `economy` (switch, off); fields `unit` (the instance's unit, drawn when it is
-//! inserted) and `reference` (the reference unit instead; off).
+//! THRESHOLD, 0–1; the factory's); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the
+//! reference unit instead; off). Version 1 had `economy` (the circuits linearized): the unit now plays its equations
+//! only (the circuits are lm-dsp's reference), and it goes.
 //!
 //! A mono channel is the 670's left channel; a stereo one, both; more channels, 670s and a last left channel.
 //!
@@ -28,7 +29,7 @@ pub const ID: &str = "fairchild670";
 const STEPS: f64 = 20.0;
 
 /// The parameters: key, min, max, default, scale, unit
-const PARAMS: [(&str, f64, f64, f64, Scale, &str); 12] = [
+const PARAMS: [(&str, f64, f64, f64, Scale, &str); 11] = [
     ("inputL", 0.0, STEPS, STEPS - lm_dsp::analog::fairchild670::UNITY_INPUT_DB, Scale::Stepped, ""),
     ("inputR", 0.0, STEPS, STEPS - lm_dsp::analog::fairchild670::UNITY_INPUT_DB, Scale::Stepped, ""),
     ("thresholdL", 0.0, 10.0, 10.0, Scale::Linear, ""),
@@ -40,14 +41,12 @@ const PARAMS: [(&str, f64, f64, f64, Scale, &str); 12] = [
     ("mode", 0.0, 1.0, 0.0, Scale::Stepped, ""),
     ("dcL", 0.0, 1.0, DC_FACTORY, Scale::Linear, ""),
     ("dcR", 0.0, 1.0, DC_FACTORY, Scale::Linear, ""),
-    ("economy", 0.0, 1.0, 0.0, Scale::Stepped, ""),
 ];
 const INPUT: usize = 0;
 const THRESHOLD: usize = 2;
 const TIME: usize = 4;
 const MODE: usize = 8;
 const DC: usize = 9;
-const ECONOMY: usize = 11;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -65,8 +64,19 @@ fn no_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: Vec::new() }
 }
 
+/// Version 1 had the economy switch: it goes
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(match state.get("params") {
+        Some(params) => {
+            let params = params.clone().without("economy");
+            state.with("params", params)
+        }
+        None => state,
+    })
+}
+
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:fairchild670", 1);
+    let mut s = NodeSchema::new("plugin:fairchild670", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale, unit) in PARAMS {
         let mut p = ParamSpec::new(key, min, max, def).scale(scale);
         if !unit.is_empty() {
@@ -78,7 +88,7 @@ fn schemas() -> Vec<NodeSchema> {
 }
 
 /// The settings the knobs make
-fn settings(k: &[f32; 12]) -> Fairchild670Settings {
+fn settings(k: &[f32; 11]) -> Fairchild670Settings {
     let pair = |i: usize| [f64::from(k[i]), f64::from(k[i + 1])];
     let input = pair(INPUT).map(|step| STEPS - step.round());
     Fairchild670Settings {
@@ -87,7 +97,6 @@ fn settings(k: &[f32; 12]) -> Fairchild670Settings {
         dc_threshold: pair(DC),
         time_constant: pair(TIME).map(|t| t.round().clamp(1.0, 6.0) as u8),
         mode: if k[MODE] >= 0.5 { Mode::LatVert } else { Mode::LeftRight },
-        economy: k[ECONOMY] >= 0.5,
     }
 }
 
@@ -95,7 +104,7 @@ fn settings(k: &[f32; 12]) -> Fairchild670Settings {
 struct Fairchild670Processor {
     units: Vec<Fairchild670>,
     channels: usize,
-    knobs: [f32; 12],
+    knobs: [f32; 11],
     /// Whose units these are: the unit's seed (`None`: the reference units)
     unit: Option<u64>,
 }
@@ -211,7 +220,7 @@ impl Processor for Fairchild670Processor {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let mut knobs = [0.0f32; 12];
+    let mut knobs = [0.0f32; 11];
     for (k, (key, ..)) in knobs.iter_mut().zip(PARAMS) {
         *k = view.param_f32(key)?;
     }

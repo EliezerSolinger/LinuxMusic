@@ -4,7 +4,6 @@
       "params": {
         "dcL": 0.44,
         "dcR": 0.44,
-        "economy": 0.0,
         "inputL": 7.0,
         "inputR": 7.0,
         "meterL": 1.0,
@@ -18,6 +17,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

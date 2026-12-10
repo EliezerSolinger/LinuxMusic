@@ -104,6 +104,10 @@ pub fn atan(x: f64) -> f64 {
     libm::atan(x)
 }
 #[inline]
+pub fn atan2(y: f64, x: f64) -> f64 {
+    libm::atan2(y, x)
+}
+#[inline]
 pub fn log10(x: f64) -> f64 {
     libm::log10(x)
 }

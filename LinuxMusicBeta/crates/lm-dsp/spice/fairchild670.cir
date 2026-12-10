@@ -87,4 +87,6 @@ Rsc out 0 979
 *@ output out out 0
 *@ output pa pa 0
 *@ output pb pb 0
+*@ output grid ga gb
+*@ output cathodes ka kb
 *@ exact Rsrc R1A R1B Rload Rsc

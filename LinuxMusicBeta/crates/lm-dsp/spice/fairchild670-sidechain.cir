@@ -157,4 +157,6 @@ Vneg bneg 0 DC -14
 *@ output s7 s7 z7
 *@ output pa3 pa3 0
 *@ output pa1 pa1 0
+*@ output grid wa wb
+*@ output plates pa1 pb1
 *@ exact R1a R2a R3a R4a R5a R1b R2b R3b R4b R5b R117a R117b RSCT2 RSCT4 RSR68 RSR470 RSRU RSRV

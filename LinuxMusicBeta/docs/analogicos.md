@@ -118,12 +118,31 @@ próximo.
   - [x] Contra o manual (`lm-dsp/tests/fairchild670.rs`): ganho unitário no degrau 13 do INPUT (o manual: "aprox.
         10 dB"); 40 Hz a 15 kHz +-1 dB; as curvas 5 (limite em +10 dBm) e 3 (de fábrica: +6 dBm a +20) da figura
         "INPUT VS. OUTPUT CURVES"; release 0,11 / 0,31 / 0,88 / 1,74 s de τ nas posições 1 a 4 (o manual: 0,3 / 0,8 /
-        2 / 5 s de recuperação, uns 3 τ), as automáticas mais longas com tom sustentado; LAT-VERT; sobrecarga estável;
-        modo econômico (6386, 12AX7, 6973 e a ponte não lineares)
+        2 / 5 s de recuperação, uns 3 τ), as automáticas mais longas com tom sustentado; LAT-VERT; sobrecarga estável
+  - [x] Por equações (09/12): os circuitos ficam como referência (`Fairchild670Circuit`); toca `Fairchild670`:
+        - o INPUT e o T101 (o secundário referido ao primário: exato para o transformador ideal; a capacitância nas
+          grades, a do netlist e a das 6386, ajustada onde cai a ressonância do circuito, 117 pF) como rede passiva
+          (`NetworkFilter`), a 4x (o push-pull perto do corte é não linearidade aguda: as harmônicas não podem dobrar);
+        - o push-pull como mapa medido por tons (a linha contra a tensão grade-catodo, por controle, 51 linhas), o
+          laço dos catodos (705 Ω com C101) e o T102 com sua indutância de magnetização e a condutância das placas
+          (cada metade na tensão da sua grade: a metade que conduz segura os graves; medida por controle, o canto
+          vai de 25 Hz em repouso a 129 Hz no corte), os agudos do T102 em seções;
+        - o sidechain: banda de 20 kHz (4ª ordem, igual em toda taxa), a frente em seções, o ganho do AC THRESHOLD
+          medido, a transferência das 12AX7 medida no pico de cada tom (como a ponte a vê) por AC e DC THRESHOLD (a
+          fonte das grades muda com o AC), o acoplamento C103/C104 nas grades das 12BH7 que conduzem (a memória do
+          nível), a traseira em seções, o limite das 6973, a ponte de germânio resolvida implícita com as constantes
+          de tempo (exata: diodo por R + 1/A), a corrente que as 6973 dão;
+        - calibrados no laço contra o circuito (`tests/fairchild670_fit.rs`, `LM_FIT=1`, `2`, `4`): ganho do
+          sidechain, resistência da ponte, limite e ordem do 6973, condução das grades das 12BH7, corrente máxima, e
+          o ganho por DC THRESHOLD (21 pontos); casos: varreduras a 1 kHz, AC na metade e INPUT 6 dB, rajada e
+          release, varreduras a 110 Hz e o material de teste dos plugins (dente de serra).
+        Contra o circuito: assentado a 0,2 dB (0,54 em DC 0,9 a +25 dBu), os primeiros 100 ms depois de cada degrau
+        a 2,2 dB; 40 e 110 Hz como o circuito; igual em 44,1 a 192 kHz (tons a 0,08 dB). 2,8 % de um núcleo por
+        canal (o circuito: 52 %). Estado versão 2, sem modo econômico
   - [x] Plugin `fairchild670` (Dynamics; padrão: ganho unitário, a curva 3 de fábrica, constante 3), painel 8U fiel
         (das fotos CC BY 2.0 do Wikimedia: os dois medidores com METERING BAL/ZERO/BAL, INPUT GAIN em 20 degraus,
-        THRESHOLD, TIME CONSTANT, a chave AGC; no fundo o DC THRESHOLD de cada canal, o modo econômico e a unidade de
-        referência), traduções
+        THRESHOLD, TIME CONSTANT, a chave AGC; no fundo o DC THRESHOLD de cada canal e a unidade de referência),
+        traduções
   - Diferenças conhecidas e o que foi deduzido:
     - Distorção: 3,3 % a +18 dBm sem limitar (o manual: < 1 %); o ponto de operação é o do artigo (ZERO -7,2 V,
       equilíbrio -3,1 V, 705 Ω), que o manual não dá.
