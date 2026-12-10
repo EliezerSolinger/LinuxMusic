@@ -1,0 +1,22 @@
+{
+  "plugin:calf-haasenhancer": {
+    "defaults": {
+      "m_source": "mid_l_r",
+      "params": {
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "m_phase": 0.0,
+        "s_balance1": -1.0,
+        "s_balance2": 1.0,
+        "s_delay1": 2.05,
+        "s_delay2": 2.12,
+        "s_gain": 1.0,
+        "s_gain1": 1.0,
+        "s_gain2": 1.0,
+        "s_phase1": 0.0,
+        "s_phase2": 1.0
+      }
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,26 @@
+Reference renders of Calf's ReverseDelay (the LADSPA build, veal.so), for tests/calf_reverse_delay.rs.
+
+Inputs: made by the test itself (calf_reverse_delay.rs: `burst`, `hot`, `mixed`; the case table CASES).
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_reverse_delay write_references_inputs`
+writes <case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt.
+
+Renderer: render_block, the copy of tools/ladspa-ab/render.c with its block size changed from 256 to 8192 frames
+(`enum { B = 256 }` becomes `enum { B = 8192 }`); its source is kept next to this README as render_block.c, built with
+`cc -O2 -o render_block render_block.c -lm`. The other renderer is unchanged. Each case is
+then one run of the plugin over its 4800 frames. The 256-frame blocks of render.c are not used: Calf's ReverseDelay
+restarts its lines at every run (its params_changed runs each block, in the LADSPA and the LV2 builds alike), so over
+256-frame blocks the line never reaches the echoes of a delay longer than a block and the output is the input with no
+echo (checked: at Subdivide 16, Time L 1, the 256-block render has no echo after the burst; the one-run render has
+the echoes). The port keeps the restart for changes of a line's length or window only, so its output does not depend
+on the block size; the references are the unit at its intent, one run. Every port is set explicitly, at Calf's
+metadata defaults, then the case's changes. Host BPM is the case's tempo (133 for sync_host, the bench's tempo).
+
+Each file: 4800 frames of stereo f32 (38400 bytes); the five together 192 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+render_block <veal.so> ReverseDelay 48000 defaults.in.f32 defaults.f32 "Tempo=120" "Host BPM=120" "Subdivide=4" "Time L=5" "Time R=5" "Feedback=0.5" "Dry/Wet=0" "Stereo Width=0" "Sync BPM=0" "Window=0.5" "Reset=0" "Bypass=0" "Input Gain=1" "Output Gain=1"
+render_block <veal.so> ReverseDelay 48000 short_echo.in.f32 short_echo.f32 "Tempo=120" "Host BPM=120" "Subdivide=16" "Time L=1" "Time R=2" "Feedback=0.5" "Dry/Wet=0.5" "Stereo Width=0" "Sync BPM=0" "Window=0.5" "Reset=0" "Bypass=0" "Input Gain=1" "Output Gain=1"
+render_block <veal.so> ReverseDelay 48000 wide_window.in.f32 wide_window.f32 "Tempo=120" "Host BPM=120" "Subdivide=8" "Time L=2" "Time R=3" "Feedback=0.7" "Dry/Wet=-0.3" "Stereo Width=0.6" "Sync BPM=0" "Window=0.8" "Reset=0" "Bypass=0" "Input Gain=1" "Output Gain=1"
+render_block <veal.so> ReverseDelay 48000 hot_full.in.f32 hot_full.f32 "Tempo=120" "Host BPM=120" "Subdivide=16" "Time L=1" "Time R=1" "Feedback=0.9" "Dry/Wet=1" "Stereo Width=1" "Sync BPM=0" "Window=0.5" "Reset=0" "Bypass=0" "Input Gain=4" "Output Gain=0.5"
+render_block <veal.so> ReverseDelay 48000 sync_host.in.f32 sync_host.f32 "Tempo=120" "Host BPM=133" "Subdivide=16" "Time L=1" "Time R=2" "Feedback=0.5" "Dry/Wet=0.5" "Stereo Width=0" "Sync BPM=1" "Window=0.5" "Reset=0" "Bypass=0" "Input Gain=1" "Output Gain=1"

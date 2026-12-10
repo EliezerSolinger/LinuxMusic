@@ -1,0 +1,13 @@
+{
+  "plugin:calf-emphasis": {
+    "defaults": {
+      "mode": "reproduction",
+      "params": {
+        "level_in": 1.0,
+        "level_out": 1.0
+      },
+      "type": "compact_disc_cd"
+    },
+    "version": 1
+  }
+}

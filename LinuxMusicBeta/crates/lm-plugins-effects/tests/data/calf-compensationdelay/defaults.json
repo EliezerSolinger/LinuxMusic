@@ -1,0 +1,17 @@
+{
+  "plugin:calf-compensationdelay": {
+    "defaults": {
+      "params": {
+        "distance_cm": 0.0,
+        "distance_m": 0.0,
+        "distance_mm": 0.0,
+        "dry": 0.000244140625,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "temp": 20.0,
+        "wet": 1.0
+      }
+    },
+    "version": 1
+  }
+}

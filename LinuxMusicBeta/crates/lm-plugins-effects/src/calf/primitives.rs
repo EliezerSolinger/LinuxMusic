@@ -1539,3 +1539,417 @@ impl LookaheadLimiter {
         true
     }
 }
+
+// ---- the biquad filters of `biquad.h` and `audio_fx.cpp` (the filter module) and the ramps of `inertia.h` ----------
+
+/// `biquad_coeffs` (`biquad.h`): the five coefficients, in double. A new set is the identity (`set_null`).
+#[derive(Clone, Copy, Debug)]
+pub struct BiquadCoeffs {
+    pub a0: f64,
+    pub a1: f64,
+    pub a2: f64,
+    pub b1: f64,
+    pub b2: f64,
+}
+
+impl Default for BiquadCoeffs {
+    fn default() -> Self {
+        BiquadCoeffs { a0: 1.0, a1: 0.0, a2: 0.0, b1: 0.0, b2: 0.0 }
+    }
+}
+
+impl BiquadCoeffs {
+    /// `set_bilinear_direct`: the coefficients as given
+    pub fn set_bilinear_direct(&mut self, a0: f64, a1: f64, a2: f64, b1: f64, b2: f64) {
+        self.a0 = a0;
+        self.a1 = a1;
+        self.a2 = a2;
+        self.b1 = b1;
+        self.b2 = b2;
+    }
+
+    /// `set_bilinear`: the analog prototype's numerator and denominator, bilinear-transformed
+    fn set_bilinear(&mut self, aa0: f64, aa1: f64, aa2: f64, ab0: f64, ab1: f64, ab2: f64) {
+        let q = 1.0 / (ab0 + ab1 + ab2);
+        self.a0 = (aa0 + aa1 + aa2) * q;
+        self.a1 = 2.0 * (aa0 - aa2) * q;
+        self.a2 = (aa0 - aa1 + aa2) * q;
+        self.b1 = 2.0 * (ab0 - ab2) * q;
+        self.b2 = (ab0 - ab1 + ab2) * q;
+    }
+
+    /// `set_lp_rbj(fc, q, sr, gain)` (the float arguments Calf takes)
+    pub fn set_lp_rbj(&mut self, fc: f32, q: f32, sr: f32, gain: f32) {
+        let omega = 2.0 * PI * f64::from(fc) / f64::from(sr);
+        let (sn, cs) = (omega.sin(), omega.cos());
+        let alpha = sn / f64::from(2.0f32 * q);
+        let inv = 1.0 / (1.0 + alpha);
+        self.a0 = f64::from(gain) * inv * (1.0 - cs) * 0.5;
+        self.a2 = self.a0;
+        self.a1 = self.a0 + self.a0;
+        self.b1 = -2.0 * cs * inv;
+        self.b2 = (1.0 - alpha) * inv;
+    }
+
+    /// `set_hp_rbj(fc, q, esr, gain)` (the float arguments Calf takes)
+    pub fn set_hp_rbj(&mut self, fc: f32, q: f32, esr: f32, gain: f32) {
+        let omega = 2.0 * PI * f64::from(fc) / f64::from(esr);
+        let (sn, cs) = (omega.sin(), omega.cos());
+        let alpha = sn / f64::from(2.0f32 * q);
+        let inv = 1.0 / (1.0 + alpha);
+        self.a0 = f64::from(gain) * inv * (1.0 + cs) / 2.0;
+        self.a1 = -2.0 * self.a0;
+        self.a2 = self.a0;
+        self.b1 = -2.0 * cs * inv;
+        self.b2 = (1.0 - alpha) * inv;
+    }
+
+    /// `set_bp_rbj(fc, q, esr, gain)` (double arguments: the original passes the Q unrounded)
+    pub fn set_bp_rbj(&mut self, fc: f64, q: f64, esr: f64, gain: f64) {
+        let omega = 2.0 * PI * fc / esr;
+        let (sn, cs) = (omega.sin(), omega.cos());
+        let alpha = sn / (2.0 * q);
+        let inv = 1.0 / (1.0 + alpha);
+        self.a0 = gain * inv * alpha;
+        self.a1 = 0.0;
+        self.a2 = -gain * inv * alpha;
+        self.b1 = -2.0 * cs * inv;
+        self.b2 = (1.0 - alpha) * inv;
+    }
+
+    /// `set_br_rbj(fc, q, esr, gain)` (double arguments)
+    pub fn set_br_rbj(&mut self, fc: f64, q: f64, esr: f64, gain: f64) {
+        let omega = 2.0 * PI * fc / esr;
+        let (sn, cs) = (omega.sin(), omega.cos());
+        let alpha = sn / (2.0 * q);
+        let inv = 1.0 / (1.0 + alpha);
+        self.a0 = gain * inv;
+        self.a1 = -gain * inv * 2.0 * cs;
+        self.a2 = gain * inv;
+        self.b1 = -2.0 * cs * inv;
+        self.b2 = (1.0 - alpha) * inv;
+    }
+
+    /// `set_allpass(freq, pole_r, sr)`: Calf's own, the bilinear transform of a second-order all-pass, with the
+    /// frequency held under 0.49 sr (`prewarp`)
+    pub fn set_allpass(&mut self, freq: f32, pole_r: f32, sr: f32) {
+        let mut f = freq;
+        if f64::from(f) > f64::from(sr) * 0.49 {
+            f = (f64::from(sr) * 0.49) as f32;
+        }
+        let a = (PI * f64::from(f) / f64::from(sr)).tan();
+        let q = f64::from(pole_r);
+        self.set_bilinear(a * a + q * q, -2.0 * a, 1.0, a * a + q * q, 2.0 * a, 1.0);
+    }
+
+    /// `freq_gain(freq, sr)`: |H(z)| at `freq`, as the original computes it (the frequency rounded to float first)
+    pub fn freq_gain(&self, freq: f32, sr: f32) -> f32 {
+        let w = f64::from((f64::from(freq) * (2.0 * PI / f64::from(sr))) as f32);
+        // z = 1 / exp(j w) = exp(-j w)
+        let z = (w.cos(), -w.sin());
+        let mul = |a: (f64, f64), b: (f64, f64)| (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0);
+        let z2 = mul(z, z);
+        let num = (self.a0 + self.a1 * z.0 + self.a2 * z2.0, self.a1 * z.1 + self.a2 * z2.1);
+        let den = (1.0 + self.b1 * z.0 + self.b2 * z2.0, self.b1 * z.1 + self.b2 * z2.1);
+        let d = den.0 * den.0 + den.1 * den.1;
+        let h = mul(num, (den.0 / d, -den.1 / d));
+        (h.0 * h.0 + h.1 * h.1).sqrt() as f32
+    }
+}
+
+/// `biquad_d1` (`biquad.h`): the coefficients and the direct form I states (four variables), in double
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BiquadD1 {
+    pub c: BiquadCoeffs,
+    x1: f64,
+    x2: f64,
+    y1: f64,
+    y2: f64,
+}
+
+impl BiquadD1 {
+    /// `process(in)`: one sample, the states moved
+    #[inline]
+    pub fn process(&mut self, input: f64) -> f64 {
+        let c = self.c;
+        let out = input * c.a0 + self.x1 * c.a1 + self.x2 * c.a2 - self.y1 * c.b1 - self.y2 * c.b2;
+        self.x2 = self.x1;
+        self.y2 = self.y1;
+        self.x1 = input;
+        self.y1 = out;
+        out
+    }
+
+    /// `sanitize`: the states cleaned of the values under 2^-24
+    pub fn sanitize(&mut self) {
+        self.x1 = sanitize_d(self.x1);
+        self.y1 = sanitize_d(self.y1);
+        self.x2 = sanitize_d(self.x2);
+        self.y2 = sanitize_d(self.y2);
+    }
+
+    /// `reset`: the states to zero
+    pub fn reset(&mut self) {
+        self.x1 = 0.0;
+        self.y1 = 0.0;
+        self.x2 = 0.0;
+        self.y2 = 0.0;
+    }
+}
+
+/// Calf's `biquad_filter_module` (`audio_fx.h`, `audio_fx.cpp`): one of the 13 filter types, as 1 to 3 sections (order)
+/// of one set of coefficients per side. Calf's mode numbers: 0 to 2 low-pass (12, 24, 36 dB/oct), 3 to 5 high-pass,
+/// 6 to 8 band-pass (6, 12, 18), 9 to 11 band-reject, 12 all-pass.
+#[derive(Clone, Copy, Debug)]
+pub struct BiquadFilter {
+    order: usize,
+    left: [BiquadD1; 3],
+    right: [BiquadD1; 3],
+}
+
+impl Default for BiquadFilter {
+    fn default() -> Self {
+        BiquadFilter { order: 0, left: [BiquadD1::default(); 3], right: [BiquadD1::default(); 3] }
+    }
+}
+
+impl BiquadFilter {
+    /// `calculate_filter(freq, q, mode, gain)` at sample rate `srate`: the coefficients of the mode's sections
+    pub fn calculate_filter(&mut self, freq: f32, q: f32, mode: usize, srate: u32, gain: f32) {
+        let sr = srate as f32;
+        let mut c = BiquadCoeffs::default();
+        self.order = match mode {
+            0..=2 => {
+                let order = mode + 1;
+                c.set_lp_rbj(freq, root_q(q, order), sr, gain);
+                order
+            }
+            3..=5 => {
+                let order = mode - 2;
+                c.set_hp_rbj(freq, root_q(q, order), sr, gain);
+                order
+            }
+            6..=8 => {
+                let order = mode - 5;
+                c.set_bp_rbj(f64::from(freq), f64::from(q).powf(1.0 / order as f64), f64::from(srate), f64::from(gain));
+                order
+            }
+            9..=11 => {
+                let order = mode - 8;
+                c.set_br_rbj(f64::from(freq), order as f64 * 0.1 * f64::from(q), f64::from(srate), f64::from(gain));
+                order
+            }
+            _ => {
+                c.set_allpass(freq, 1.0, sr);
+                3
+            }
+        };
+        for i in 0..self.order {
+            self.left[i].c = c;
+            self.right[i].c = c;
+        }
+    }
+
+    /// `filter_activate`: the states of the sections to zero
+    pub fn reset(&mut self) {
+        for i in 0..self.order {
+            self.left[i].reset();
+            self.right[i].reset();
+        }
+    }
+
+    /// `process_channel` for one sample of one side: the input times `lvl_in`, through the sections in series, the
+    /// result as a float, times `lvl_out`. The states are cleaned by [`BiquadFilter::sanitize`] at the end of a run
+    #[inline]
+    pub fn process(&mut self, side: usize, input: f32, lvl_in: f32, lvl_out: f32) -> f32 {
+        let sections = if side == 0 { &mut self.left } else { &mut self.right };
+        let mut v = f64::from(input * lvl_in);
+        for s in sections[..self.order].iter_mut() {
+            v = s.process(v);
+        }
+        (v as f32) * lvl_out
+    }
+
+    /// `sanitize` of the sections of both sides (the original does it at the end of each run of samples)
+    pub fn sanitize(&mut self) {
+        for i in 0..self.order {
+            self.left[i].sanitize();
+            self.right[i].sanitize();
+        }
+    }
+
+    /// The sections' states of `other` (the sound a replacing instance takes over), with its coefficients
+    pub fn take_states(&mut self, other: &BiquadFilter) {
+        self.left = other.left;
+        self.right = other.right;
+    }
+}
+
+/// `pow(q, 1.0 / order)` rounded to float, as the original's float parameter takes it
+fn root_q(q: f32, order: usize) -> f32 {
+    f64::from(q).powf(1.0 / order as f64) as f32
+}
+
+/// `exponential_ramp` with `inertia<>` (`inertia.h`): a value that moves to each new target over `len` steps, each step
+/// a constant factor, in float as the original computes it
+#[derive(Clone, Copy, Debug)]
+pub struct ExpInertia {
+    pub value: f32,
+    old: f32,
+    count: u32,
+    len: i32,
+    root: f32,
+    delta: f32,
+}
+
+impl ExpInertia {
+    /// A new inertia of ramp length `len`, at `init` (the value and the target)
+    pub fn new(len: i32, init: f32) -> Self {
+        ExpInertia { value: init, old: init, count: 0, len, root: 1.0 / len as f32, delta: 1.0 }
+    }
+
+    /// `set_length`: the length of the next ramps (the one under way keeps its count)
+    pub fn set_length(&mut self, len: i32) {
+        self.len = len;
+        self.root = 1.0 / len as f32;
+    }
+
+    pub fn length(&self) -> i32 {
+        self.len
+    }
+
+    /// `set_inertia(source)`: a new target starts a ramp from the value there is now
+    pub fn set_inertia(&mut self, source: f32) {
+        if source != self.old {
+            self.delta = (source / self.value).powf(self.root);
+            self.count = self.len as u32;
+            self.old = source;
+        }
+    }
+
+    /// `step`: one step of the ramp under way (the value lands on the target when it ends)
+    pub fn step(&mut self) {
+        if self.count > 0 {
+            self.value *= self.delta;
+            self.count -= 1;
+            if self.count == 0 {
+                self.value = self.old;
+            }
+        }
+    }
+
+    /// `active`: whether a ramp is under way
+    pub fn active(&self) -> bool {
+        self.count > 0
+    }
+}
+
+/// `once_per_n` (`inertia.h`): a countdown of `frequency` samples that says when it has run out
+#[derive(Clone, Copy, Debug)]
+pub struct OncePerN {
+    frequency: u32,
+    left: u32,
+}
+
+impl OncePerN {
+    pub fn new(frequency: u32) -> Self {
+        OncePerN { frequency, left: frequency }
+    }
+
+    /// `start`: the countdown from the beginning
+    pub fn start(&mut self) {
+        self.left = self.frequency;
+    }
+
+    /// `get(desired)`: how many of `desired` samples may go before the countdown ends (it is taken from the countdown)
+    pub fn get(&mut self, desired: u32) -> u32 {
+        if desired > self.left {
+            let d = self.left;
+            self.left = 0;
+            d
+        } else {
+            self.left -= desired;
+            desired
+        }
+    }
+
+    /// `elapsed`: whether the countdown has run out (it starts again when it has)
+    pub fn elapsed(&mut self) -> bool {
+        if self.left == 0 {
+            self.left = self.frequency;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl GainSmoothing {
+    /// Calf's `gain_smoothing` with a ramp of `len` samples (its `set_sample_rate` makes it sr/100: the delay units
+    /// keep that length, the modulation effects' 64 is the default above)
+    pub fn with_len(len: u32) -> GainSmoothing {
+        GainSmoothing { value: 0.0, old: 0.0, count: 0, len, mul: 1.0f32 / len as f32, delta: 0.0 }
+    }
+}
+
+/// Calf's `dsp::overlap_window` (`audio_fx.h`): a window that ramps up over the first half of its active samples,
+/// holds, and ramps down over the last half, then starts again; the reverse delay reads its line through one. As the
+/// original: `set_coef` (a window of `t` of `full` samples) does nothing when the active part is not shorter than the
+/// whole, and `get` is one sample of the window, the value of a window that has finished is its start again.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct OverlapWindow {
+    val: f32,
+    step: f32,
+    acc: f32,
+    active: u32,
+    full: u32,
+    counter: u32,
+}
+
+impl OverlapWindow {
+    /// `set_coef(t, full_samples)`: the active part is `t` of the whole
+    pub fn set_coef(&mut self, t: f32, full: u32) {
+        self.set_full(0.0, full, (t * full as f32) as u32);
+    }
+
+    /// `set_full(min_val, full_samples, active_samples)`: false, and nothing changes, when the active part is not
+    /// shorter than the whole
+    pub fn set_full(&mut self, min_val: f32, full: u32, active: u32) -> bool {
+        if active >= full {
+            return false;
+        }
+        self.acc = min_val;
+        self.val = min_val;
+        self.full = full;
+        self.active = active;
+        self.counter = 0;
+        // (a float divided by the unsigned half: 0 gives an infinite step, as the original's)
+        self.step = (1.0 - min_val) / ((active / 2) as f32);
+        true
+    }
+
+    /// `get()`: the window's value for the next sample
+    #[inline]
+    pub fn get(&mut self) -> f32 {
+        let half = self.active / 2;
+        if self.counter < half {
+            self.acc += self.step;
+            self.counter += 1;
+            self.acc
+        } else if self.counter >= half && self.counter <= self.full - half {
+            self.counter += 1;
+            1.0
+        } else if self.counter > self.full - half && self.counter < self.full {
+            self.acc -= self.step;
+            self.counter += 1;
+            self.acc
+        } else if self.counter >= self.full {
+            let ret = self.acc;
+            self.acc = self.val;
+            self.counter = 0;
+            ret
+        } else {
+            1.0
+        }
+    }
+}

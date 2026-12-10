@@ -1,0 +1,18 @@
+{
+  "plugin:calf-bassenhancer": {
+    "defaults": {
+      "params": {
+        "amount": 1.0,
+        "blend": 0.0,
+        "drive": 8.5,
+        "floor": 20.0,
+        "floor_active": 0.0,
+        "freq": 100.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "listen": 0.0
+      }
+    },
+    "version": 1
+  }
+}

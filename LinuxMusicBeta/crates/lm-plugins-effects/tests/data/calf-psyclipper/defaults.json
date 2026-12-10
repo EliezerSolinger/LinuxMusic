@@ -1,0 +1,24 @@
+{
+  "plugin:calf-psyclipper": {
+    "defaults": {
+      "params": {
+        "adaptive_distortion": 0.5,
+        "auto_level": 1.0,
+        "clip_level": 1.0,
+        "diff_only": 0.0,
+        "iterations": 10.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "protection1000": 20.0,
+        "protection125": 14.0,
+        "protection16000": 5.0,
+        "protection2000": 20.0,
+        "protection250": 16.0,
+        "protection4000": 20.0,
+        "protection500": 18.0,
+        "protection8000": 15.0
+      }
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "plugin:calf-stereotools": {
+    "defaults": {
+      "mode": "lr_lr_stereo_default",
+      "params": {
+        "balance_in": 0.0,
+        "balance_out": 0.0,
+        "delay": 0.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "mlev": 1.0,
+        "mpan": 0.0,
+        "mutel": 0.0,
+        "muter": 0.0,
+        "phasel": 0.0,
+        "phaser": 0.0,
+        "sbal": 0.0,
+        "sc_level": 1.0,
+        "slev": 1.0,
+        "softclip": 0.0,
+        "stereo_base": 0.0,
+        "stereo_phase": 0.0
+      }
+    },
+    "version": 1
+  }
+}

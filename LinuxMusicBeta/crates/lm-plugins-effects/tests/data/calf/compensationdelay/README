@@ -1,0 +1,31 @@
+Reference renders of Calf's CompensationDelay (the LADSPA build, veal.so), for tests/calf_compensation_delay.rs.
+
+Why the references differ from the port's settings: Calf's C++ has two defects that the port does not keep (see the
+unit's header). (1) Calf delays half its distance, so each reference is rendered at TWICE the distance the port is
+given (the port's `one_metre` is Calf's "Distance (m)=2"; `mixed_mid` is 4 m 71 cm 4 mm, twice 2 m 35 cm 7 mm; `hot_far`
+is 60 m, twice 30 m). Twice a distance gives Calf an index of trunc(2x) and a delay of ceil(trunc(2x)/2) frames, which
+is round(x) frames for these cases, the port's delay. (2) Calf always computes at 50 °C, so every case the port runs
+at 50 °C (`Temperature °C=50` in both), where Calf's speed and the port's agree. The `defaults` case is at Calf's
+default distance (0), so no delay and no temperature is involved.
+
+Inputs: made by the test itself (calf_compensation_delay.rs: `burst`, `hot`, `mixed`; the case table CASES).
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_compensation_delay write_references_inputs`
+writes <case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt.
+
+Renderer: tools/ladspa-ab/render.c, built with `cc -O2 -o render render.c` (it writes each control's default when the
+port is connected and puts the chosen values back, so the settings below are the ones applied). Every port is set
+explicitly, at Calf's metadata defaults (not the LADSPA wrapper's own defaults), then the case's changes. The unit has
+no tempo and no block-size state, so the renderer's 256-frame blocks do not change the result.
+
+Each file: 4800 frames of stereo f32 (38400 bytes); the four together 154 KB.
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+render <veal.so> CompensationDelay 48000 defaults.in.f32 defaults.f32 "Distance (mm)=0" "Distance (cm)=0" "Distance (m)=0" "Dry Amount=0.000244140625" "Wet Amount=1" "Temperature °C=20" "Bypass=0" "Input Gain=1" "Output Gain=1"
+render <veal.so> CompensationDelay 48000 one_metre.in.f32 one_metre.f32 "Distance (mm)=0" "Distance (cm)=0" "Dry Amount=0.000244140625" "Wet Amount=1" "Bypass=0" "Input Gain=1" "Output Gain=1" "Distance (m)=2" "Temperature °C=50"
+render <veal.so> CompensationDelay 48000 mixed_mid.in.f32 mixed_mid.f32 "Bypass=0" "Distance (m)=4" "Distance (cm)=71" "Distance (mm)=4" "Dry Amount=0.5" "Wet Amount=0.5" "Input Gain=2" "Output Gain=0.5" "Temperature °C=50"
+render <veal.so> CompensationDelay 48000 hot_far.in.f32 hot_far.f32 "Distance (mm)=0" "Distance (cm)=0" "Wet Amount=1" "Bypass=0" "Distance (m)=60" "Dry Amount=0.7" "Temperature °C=50" "Input Gain=4" "Output Gain=0.25"
+
+The physics test (`a_click_arrives_after_the_distance_at_the_temperature`) has no reference: it checks the port alone,
+against Calf's own speed of sound (1.85325 * 643.95 km/h at 0 °C, times sqrt((T + 273.15) / 273.15); 331.5 m/s at
+0 °C, not 331.3), for -20, 0, 20 and 40 °C.

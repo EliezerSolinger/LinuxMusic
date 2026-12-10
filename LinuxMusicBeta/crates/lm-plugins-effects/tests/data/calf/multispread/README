@@ -1,0 +1,28 @@
+Reference renders of Calf's MultiSpread (the LADSPA build, veal.so), for tests/calf_multi_spread.rs.
+
+Inputs: made by the test itself (calf_multi_spread.rs: make_input, the cases in CASES). They are not committed:
+`LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_multi_spread write_references_inputs` writes
+<case>.in.f32 (4800 frames, stereo, interleaved little-endian f32) and commands.txt, the renderer's command lines.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32 stereo at 48000 Hz,
+4800 frames (0.1 s), 38400 bytes. The six together: 230 KB.
+
+Renderer: tools/ladspa-ab/render.c. Binary: /private/tmp/claude-501/wt/ladspa-ab/render (built with
+cc -O2 -o render tools/ladspa-ab/render.c). Library: build/plugins/ladspa/veal.so.
+
+Every port is given explicitly, at the metadata.cpp defaults where a case does not set it (the LADSPA hints differ:
+Filters defaults to 1 there, Calf's metadata.cpp says 2). Units as Calf's: linear gains for Input and Output Gain and
+the four Intensity amounts, Filters a whole number, Mono 0 or 1, Intensity 0 to 1. Bypass is not given (the rack
+bypasses; the renderer's default 0 is Calf's).
+
+Defaults of metadata.cpp: "Input Gain=1" "Output Gain=1" "Mono=0" "Filters=2" "Intensity Sub=1" "Intensity Low=1"
+"Intensity Mid=1" "Intensity High=1" "Intensity=1"
+
+Commands (<veal.so> = /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so; the inputs are <case>.in.f32):
+
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 defaults.in.f32 defaults.f32 "Input Gain=1" "Output Gain=1" "Mono=0" "Filters=2" "Intensity Sub=1" "Intensity Low=1" "Intensity Mid=1" "Intensity High=1" "Intensity=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 sweep_spread.in.f32 sweep_spread.f32 "Input Gain=1" "Output Gain=1" "Mono=0" "Filters=4" "Intensity Sub=4" "Intensity Low=0.25" "Intensity Mid=2" "Intensity High=0.5" "Intensity=1"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 mono_in_partial.in.f32 mono_in_partial.f32 "Input Gain=1" "Output Gain=0.5" "Mono=1" "Filters=3" "Intensity Sub=1" "Intensity Low=8" "Intensity Mid=0.125" "Intensity High=1" "Intensity=0.5"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 hot_full.in.f32 hot_full.f32 "Input Gain=4" "Output Gain=0.25" "Mono=0" "Filters=16" "Intensity Sub=16" "Intensity Low=0.0625" "Intensity Mid=8" "Intensity High=2" "Intensity=0.8"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 low_intensity.in.f32 low_intensity.f32 "Input Gain=1" "Output Gain=1" "Mono=0" "Filters=1" "Intensity Sub=64" "Intensity Low=1" "Intensity Mid=1" "Intensity High=0.015625" "Intensity=0.2"
+  /private/tmp/claude-501/wt/ladspa-ab/render /Users/castrot1/Desktop/LinuxMusic/build/plugins/ladspa/veal.so MultiSpread 48000 fine_bands.in.f32 fine_bands.f32 "Input Gain=0.5" "Output Gain=1" "Mono=0" "Filters=8" "Intensity Sub=1" "Intensity Low=3" "Intensity Mid=0.3" "Intensity High=1" "Intensity=0.9"

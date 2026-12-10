@@ -66,6 +66,7 @@ fn every_effect_runs_on_a_mono_channel() {
             || d.id == "calf-ringmodulator"
             || d.id == "calf-flanger"
             || d.id == "calf-phaser"
+            || d.id == "calf-haasenhancer"
         {
             continue;
         }
@@ -112,6 +113,13 @@ fn the_stereo_knobs_rest_on_a_mono_channel() {
     let mono = render(ring, 1, &[("mod_phase", 0.5)]);
     assert!(worst(&mono[0], &one[0]) < SAME, "calf-ringmodulator: {}", worst(&mono[0], &one[0]));
     // Calf's flanger and phaser: their sides on a stereo phase at the defaults, at rest on one channel
+    // Calf's Haas enhancer: its default delays (2.05 and 2.12 ms) set the sides apart; one channel rests both
+    // balances at 0, and is then the stereo channel's fold with them there
+    let haas = lm_plugins_effects::ALL.iter().find(|d| d.id == "calf-haasenhancer").expect("calf-haasenhancer");
+    let st = render(haas, 2, &[("s_balance1", 0.0), ("s_balance2", 0.0)]);
+    let fold: Vec<f32> = st[0].iter().zip(&st[1]).map(|(l, r)| 0.5 * (l + r)).collect();
+    let mono = render(haas, 1, &[]);
+    assert!(worst(&mono[0], &fold) < SAME, "calf-haasenhancer: {}", worst(&mono[0], &fold));
     for (id, apart) in [("calf-flanger", 90.0), ("calf-phaser", 180.0)] {
         let d = lm_plugins_effects::ALL.iter().find(|d| d.id == id).expect(id);
         let one = render(d, 2, &[("stereo", 0.0)]);

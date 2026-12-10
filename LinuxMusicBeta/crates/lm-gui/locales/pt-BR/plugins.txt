@@ -726,3 +726,13 @@ Calf's multiband gate: four bands, each with its own expander, split by a crosso
 Calf's multiband limiter: four bands limited together with weights, lookahead and oversampling = Limitador multibanda do Calf: quatro bandas limitadas juntas com pesos, antecipação e sobreamostragem
 Calf's crusher: linear or logarithmic bit reduction and sample-rate reduction with an LFO = Crusher do Calf: redução de bits linear ou logarítmica e redução da taxa com um LFO
 Calf's exciter: harmonics of the highs above a scope frequency, with a ceiling = Exciter do Calf: harmônicos dos agudos acima de uma frequência, com teto
+Calf's bass enhancer: harmonics of the lows to make them heard on small speakers = Bass enhancer do Calf: harmônicos dos graves para serem ouvidos em caixas pequenas
+Calf's psychoacoustic clipper: its distortion shaped by the spectrum, hidden under the loud parts = Clipper psicoacústico do Calf: a distorção moldada pelo espectro, escondida sob as partes altas
+Calf's stereo tools: mid/side, mono sums and flips, per-side mute, phase, delay and balance, stereo base = Ferramentas estéreo do Calf: mid/side, somas mono e inversões, mute, fase, atraso e equilíbrio por lado, base estéreo
+Calf's Haas enhancer: a delayed copy of the middle pushed to each side, to spread a mono source = Haas enhancer do Calf: uma cópia atrasada do meio empurrada para cada lado, para abrir uma fonte mono
+Calf's multiband enhancer: four bands, each with a stereo base, harmonics and a solo = Enhancer multibanda do Calf: quatro bandas, cada uma com base estéreo, harmônicos e solo
+Calf's multi spread: splits the signal across the stereo field with filters per band = Multi spread do Calf: espalha o sinal no campo estéreo com filtros por banda
+Calf's filter: 6 to 36 dB/oct low-pass, high-pass, band-pass, band-reject or all-pass, gliding = Filtro do Calf: passa-baixas, passa-altas, passa-faixa, rejeita-faixa ou passa-tudo de 6 a 36 dB/oitava, deslizando
+Calf's emphasis: RIAA, CD, tape and FM pre-emphasis and de-emphasis curves = Ênfase do Calf: curvas de pré-ênfase e de-ênfase RIAA, CD, fita e FM
+Calf's compensation delay: delays by the time sound takes to cross a distance at a temperature = Atraso de compensação do Calf: atrasa pelo tempo que o som leva para cruzar uma distância a uma temperatura
+Calf's reverse delay: repeats that play backwards, synced to the tempo = Atraso reverso do Calf: repetições tocadas ao contrário, sincronizadas ao andamento

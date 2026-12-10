@@ -1,0 +1,15 @@
+{
+  "plugin:calf-filter": {
+    "defaults": {
+      "mode": "12db_oct_lowpass",
+      "params": {
+        "freq": 2000.0,
+        "inertia": 20.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "res": 0.707
+      }
+    },
+    "version": 1
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "plugin:calf-multibandenhancer": {
+    "defaults": {
+      "mode": "lr8",
+      "params": {
+        "base0": 0.0,
+        "base1": 0.0,
+        "base2": 0.0,
+        "base3": 0.0,
+        "blend0": 0.0,
+        "blend1": 0.0,
+        "blend2": 0.0,
+        "blend3": 0.0,
+        "drive0": 0.0,
+        "drive1": 0.0,
+        "drive2": 0.0,
+        "drive3": 0.0,
+        "freq0": 100.0,
+        "freq1": 750.0,
+        "freq2": 5000.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "solo0": 0.0,
+        "solo1": 0.0,
+        "solo2": 0.0,
+        "solo3": 0.0
+      }
+    },
+    "version": 1
+  }
+}

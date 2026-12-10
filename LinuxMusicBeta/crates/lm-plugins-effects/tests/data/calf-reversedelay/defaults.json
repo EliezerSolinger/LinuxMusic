@@ -1,0 +1,21 @@
+{
+  "plugin:calf-reversedelay": {
+    "defaults": {
+      "params": {
+        "amount": 0.0,
+        "bpm": 120.0,
+        "feedback": 0.5,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "reset": 0.0,
+        "subdiv": 4.0,
+        "sync": 0.0,
+        "time_l": 5.0,
+        "time_r": 5.0,
+        "width": 0.0,
+        "window": 0.5
+      }
+    },
+    "version": 1
+  }
+}
