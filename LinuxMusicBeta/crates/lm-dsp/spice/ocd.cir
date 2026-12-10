@@ -1,0 +1,72 @@
+* Fulltone OCD (version 3 values, the 2022 PCB Guitar Mania bill of materials of the pedal: R2 10k, R3 1M, R4 2k2, R9 39k,
+* C1 22n, C2 68n, C3 220p, DRIVE 1M, TONE 10k, VOLUME 500k; the pedal's schematic image is not machine readable, so the
+* stage wiring is reconstructed from the circuit analyses and these parts): the input buffer (2N5088 as a transconductance with
+* the base's input resistance), the first TL082 half as a non-inverting gain stage (gain leg 2k2 + 68n, feedback
+* 10k + DRIVE with 220p), a series 39k into the clipper, two diode-connected 2N7000/BS170 MOSFETs antiparallel to the
+* bias (a MOSFET as a diode: its knee at 2.1 V, 100 mV per decade, since the engine has no FET: IS 9.5e-24, N 1.68; a
+* square law above the knee that the 39k keeps the circuit away from), the second half as a non-inverting stage whose gain
+* leg holds the TONE branch (47n, 1k and the pot) and whose feedback is 22k, the HP/LP switch (LP: 1n across the 22k and the
+* branch at 1k; HP: no 1n, the branch at 500 ohms), the volume pot and the 2N5457 output follower (gm 3 mS).
+* Each op-amp: gm 1m into 100Meg with 53 pF (3 MHz gain-bandwidth) and a follower; the supply's rails (about 2.6 V + the
+* diode's drop about the bias) as a diode clamp behind 100 ohms, after each loop, not inside it
+VIN in 0 0
+VB vb 0 DC 4.5
+VHI vhi 0 DC 7.1
+VLO vlo 0 DC 1.9
+* input buffer
+C1 in b1 22n
+R2 b1 b 10k
+R1 b vb 1meg
+Rbe b 0 1meg
+Gq1 0 e b e 0.04
+R17 e 0 10k
+* first stage
+C10 e g 1u
+R3 g vb 1meg
+Gu1 0 p1 g um1 1m
+Rp1 p1 0 100meg
+Cp1 p1 0 53p
+Gb1 0 o1 p1 o1 10
+R4 um1 ym 2.2k
+C2 ym 0 68n
+R8 um1 fb 10k
+RDRIVE fb o1 1meg
+C3 um1 o1 220p
+Rr1 o1 q1 100
+Dh1 q1 vhi DRAIL
+Dl1 vlo q1 DRAIL
+* the clipper
+R9 q1 k 39k
+C6 k vb 220p
+D1 k vb DMOS
+D2 vb k DMOS
+* second stage
+C5 k h 100n
+R16 h vb 510k
+Gu2 0 p2 h um2 1m
+Rp2 p2 0 100meg
+Cp2 p2 0 53p
+Gb2 0 o2 p2 o2 10
+R11 um2 o2 22k
+C4 um2 o2 1n
+R6 um2 vb 18k
+C8 um2 tp 47n
+R14 tp tn 1k
+RTONE tn vb 5k
+Rr2 o2 q2 100
+Dh2 q2 vhi DRAIL
+Dl2 vlo q2 DRAIL
+* volume and output follower
+C7 q2 v2 1u
+RVOLH v2 vl 250k
+RVOLL vl vb 250k
+C9 vl b2 1u
+R18 b2 vb 510k
+Rbe2 b2 0 1meg
+Gq2 0 e2 b2 e2 0.003
+R30 e2 0 10k
+.model DMOS D(IS=9.5e-24 N=1.68)
+.model DRAIL D(IS=1e-14 N=1)
+*@ output out e2 0
+*@ output clip k 0
+*@ output tone o2 0

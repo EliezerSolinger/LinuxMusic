@@ -1,0 +1,14 @@
+{
+  "plugin:ocd": {
+    "defaults": {
+      "params": {
+        "drive": 0.5,
+        "engaged": 1.0,
+        "hp": 0.0,
+        "level": 0.5,
+        "tone": 0.5
+      }
+    },
+    "version": 1
+  }
+}
