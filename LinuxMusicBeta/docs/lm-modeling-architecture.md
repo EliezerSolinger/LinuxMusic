@@ -680,7 +680,7 @@ Output is `d/dt` of the flux linked, which depends on the string's motion in the
 aperture (spatial low-pass), the coil's inductance/resistance/capacitance with cable load (resonant peak 2-5 kHz for
 humbuckers, 4-8 kHz singles), and eddy/ferrous nonlinearity of the string moving non-linearly in the field. Refs:
 Horton & Moore, "Modeling the magnetic pickup of an electric guitar", Am. J. Phys. 77(2), 2009 [known]; Paiva,
-Pakarinen, Valimaki, "Reducing the computational complexity of a magnetic pickup model", Aalto/DAFx? [verify]; Pakarinen
+Paiva, Pakarinen, Välimäki, "Acoustics and Modeling of Pickups", JAES 60(10), 2012; Pakarinen
 & Yeh, "A review of digital techniques for modeling vacuum-tube guitar amplifiers", CMJ 33(2), 2009 [known] (the amp is
 OUT of scope); Implementation: spatial integral over the
 aperture of the string's transverse displacement slope (sampled at 2-3 points along the string via the waveguide's
