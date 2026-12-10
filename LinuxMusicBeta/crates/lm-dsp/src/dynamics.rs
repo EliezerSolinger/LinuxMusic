@@ -7,9 +7,10 @@ use crate::oversampling::{Downsampler, Upsampler};
 use crate::strip_units::{self, Real, StripUnits};
 use crate::tolerance::{OutputTransformer, TransformerCore};
 
-/// Levels in dBu, as on the desk, and in dBFS: 0 VU, the desk's nominal +4 dBu, is -18 dBFS RMS, the usual
-/// alignment
-pub const DBU_TO_DBFS: f32 = -22.0;
+/// Levels in dBu, as on the desk, and in dBFS RMS: the desk's one alignment, the gain stage's (`VOLTS_PER_UNIT`): 0 VU,
+/// +4 dBu, a sine of 1.228 V RMS, is a sample peak of -18 dBFS, that is -21.01 dBFS RMS (until 10/12 the dynamics held
+/// it at -18 dBFS RMS: 3 dB hotter than the stages around them)
+pub const DBU_TO_DBFS: f32 = -25.010_3;
 
 /// dB
 const SILENCE: f32 = -200.0;

@@ -1,13 +1,15 @@
 //! The channel strip's compressors that are the real units (`strip_units`): through the strip's own `ChannelCompressor`,
-//! a sine at the nominal level (+4 dBu RMS, -18 dBFS RMS) comes out where it went in at every setting (the make-up's
+//! a sine at the nominal level (+4 dBu RMS, -21 dBFS RMS, a sample peak of -18) comes out where it went in at every setting (the make-up's
 //! tables), a louder one is compressed, the meter shows the reduction, and the controls move the compression the
 //! way their names say.
 #![allow(clippy::print_stderr)]
 
-use lm_dsp::dynamics::{ChannelCompressor, CompressorModel, CompressorSettings, CompressorSpeed};
+use lm_dsp::dynamics::{ChannelCompressor, CompressorModel, CompressorSettings, CompressorSpeed, DBU_TO_DBFS};
 use lm_dsp::math::{log10, pow, sin};
 
 const RATE: f32 = 48000.0;
+/// dBFS RMS of +4 dBu, the desk's nominal
+const NOMINAL: f64 = 4.0 + DBU_TO_DBFS as f64;
 const REAL: [CompressorModel; 4] =
     [CompressorModel::Dbx160, CompressorModel::Urei1176, CompressorModel::La2a, CompressorModel::Fairchild670];
 
@@ -15,7 +17,7 @@ fn settings(model: CompressorModel, amount: f32, ratio: f32) -> CompressorSettin
     CompressorSettings { model, amount, ratio, speed: CompressorSpeed::Norm, release: 0.5, fast: false }
 }
 
-/// The gain (dB) and the meter after @p seconds of a sine at @p dbfs_rms (-18 is the desk's nominal)
+/// The gain (dB) and the meter after @p seconds of a sine at @p dbfs_rms (`NOMINAL` is the desk's)
 fn run(s: CompressorSettings, dbfs_rms: f64, seconds: f64) -> (f64, f32) {
     let mut c = ChannelCompressor::new(RATE);
     c.begin(s);
@@ -41,7 +43,7 @@ fn the_nominal_level_comes_out_where_it_went_in() {
         let seconds = if model == CompressorModel::La2a { 8.0 } else { 4.0 };
         for amount in [0.0, 0.15, 0.3, 0.5, 0.65, 0.8, 1.0] {
             for ratio in [0.2, 0.5, 0.8, 1.0] {
-                let (gain, _) = run(settings(model, amount, ratio), -18.0, seconds);
+                let (gain, _) = run(settings(model, amount, ratio), NOMINAL, seconds);
                 assert!(gain.abs() < 1.2, "{model:?} amount {amount} ratio {ratio}: {gain:.2} dB");
             }
         }
@@ -53,8 +55,8 @@ fn a_louder_signal_is_compressed_and_the_meter_shows_it() {
     for model in REAL {
         let seconds = if model == CompressorModel::La2a { 8.0 } else { 3.0 };
         let s = settings(model, 0.5, 0.6);
-        let (nominal, _) = run(s, -18.0, seconds);
-        let (loud, reduction) = run(s, -8.0, seconds);
+        let (nominal, _) = run(s, NOMINAL, seconds);
+        let (loud, reduction) = run(s, NOMINAL + 10.0, seconds);
         eprintln!(
             "{model:?}: 10 dB over nominal comes out {:.1} dB over, the meter {reduction:.1} dB",
             loud - nominal + 10.0
@@ -69,8 +71,8 @@ fn a_louder_signal_is_compressed_and_the_meter_shows_it() {
 fn more_comp_compresses_more() {
     for model in REAL {
         let seconds = if model == CompressorModel::La2a { 8.0 } else { 3.0 };
-        let (_, low) = run(settings(model, 0.2, 0.6), -18.0, seconds);
-        let (_, high) = run(settings(model, 0.8, 0.6), -18.0, seconds);
+        let (_, low) = run(settings(model, 0.2, 0.6), NOMINAL, seconds);
+        let (_, high) = run(settings(model, 0.8, 0.6), NOMINAL, seconds);
         eprintln!("{model:?}: the meter {low:.1} dB at COMP 0.2, {high:.1} dB at 0.8");
         assert!(high >= low, "{model:?}: {low} {high}");
     }
