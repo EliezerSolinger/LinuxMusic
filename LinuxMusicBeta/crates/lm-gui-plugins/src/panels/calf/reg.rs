@@ -65,6 +65,8 @@ pub enum Wk {
     },
     Value {
         param: &'static Param,
+        /// The live frame's index when the parameter is an output of the unit (a display value Calf computes)
+        idx: Option<usize>,
     },
     Toggle {
         param: &'static Param,

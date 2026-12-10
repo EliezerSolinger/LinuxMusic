@@ -1,0 +1,18 @@
+{
+  "plugin:calf-exciter": {
+    "defaults": {
+      "params": {
+        "amount": 1.0,
+        "blend": 0.0,
+        "ceil": 16000.0,
+        "ceil_active": 0.0,
+        "drive": 8.5,
+        "freq": 7500.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "listen": 0.0
+      }
+    },
+    "version": 1
+  }
+}

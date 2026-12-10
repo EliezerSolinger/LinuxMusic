@@ -1,0 +1,20 @@
+{
+  "plugin:calf-crusher": {
+    "defaults": {
+      "mode": "linear",
+      "params": {
+        "anti_aliasing": 0.5,
+        "bits": 4.0,
+        "dc": 1.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "lfo": 0.0,
+        "lforange": 20.0,
+        "lforate": 0.3,
+        "morph": 0.5,
+        "samples": 1.0
+      }
+    },
+    "version": 1
+  }
+}

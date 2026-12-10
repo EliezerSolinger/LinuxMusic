@@ -238,10 +238,17 @@ impl B {
             }
             "value" => {
                 if let Some(p) = self.param(n) {
-                    self.surface(l, Wk::Value { param: p }, "value", "", None, false, page);
-                    // the text follows the parameter: the surface reads it
-                    if let Some(Control { kind: Kind::Surface(s), .. }) = self.controls.last_mut() {
-                        s.reads = leak_slice(vec![p.key.as_str()]);
+                    if p.is_output() {
+                        // an output of the unit (a value Calf computes, such as a band's gain in dB): its text is
+                        // read from the live frame at the output's index, every block
+                        let idx = self.unit.frame_index(&p.key);
+                        self.surface(l, Wk::Value { param: p, idx }, "value", "", None, true, page);
+                    } else {
+                        self.surface(l, Wk::Value { param: p, idx: None }, "value", "", None, false, page);
+                        // the text follows the parameter: the surface reads it
+                        if let Some(Control { kind: Kind::Surface(s), .. }) = self.controls.last_mut() {
+                            s.reads = leak_slice(vec![p.key.as_str()]);
+                        }
                     }
                 }
             }

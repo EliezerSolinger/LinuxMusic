@@ -311,12 +311,15 @@ pub struct TapDistortion {
     prev_med: f32,
     prev_out: f32,
     resampler: Resampler,
+    /// Calf's `meter`: the largest oversampled value of the last sample's curve (`get_distortion_level`)
+    pub meter: f32,
     pub srate: u32,
 }
 
 impl Default for TapDistortion {
     fn default() -> Self {
         TapDistortion {
+            meter: 0.0,
             blend_old: -1.0,
             drive_old: -1.0,
             rdrive: 0.0,
@@ -387,6 +390,7 @@ impl TapDistortion {
         let (over, srct, pwrq) = (self.over, self.srct, self.pwrq);
         let (ap, an, kpa, kpb, kna, knb) = (self.ap, self.an, self.kpa, self.kpb, self.kna, self.knb);
         self.resampler.upsample(f64::from(input));
+        self.meter = 0.0;
         for o in 0..over {
             let proc = self.resampler.tmp[o] as f32;
             let med = if proc >= 0.0 {
@@ -397,6 +401,7 @@ impl TapDistortion {
             let proc = srct * (med - self.prev_med + self.prev_out);
             self.prev_med = m_clean(med);
             self.prev_out = m_clean(proc);
+            self.meter = self.meter.max(proc);
             self.resampler.tmp[o] = f64::from(proc);
         }
         self.resampler.downsample() as f32
@@ -1086,4 +1091,451 @@ pub fn wrap_around<const N: usize>(a: usize) -> usize {
 /// each truncated to an integer (the last point is there for the interpolation at the top of the table).
 pub fn sine_table(n: usize, multiplier: f64) -> Vec<i32> {
     (0..=n).map(|i| (multiplier * (((i as i32) * 2) as f64 * PI * (1.0 / n as f64)).sin()) as i32).collect()
+}
+
+/// The bands of Calf's `dsp::crossover` as the four-band units use it (`init(2, 4, sr)`)
+pub const CROSSOVER_BANDS: usize = 4;
+
+/// Calf's `dsp::crossover` (`audio_fx.cpp`) for two channels and four bands, as the Multiband Compressor and the
+/// Multiband Gate use it. The split frequencies are set one at a time, each clamped between its neighbours (the
+/// clamps read the values the other splits had at the time); the mode is 1 for LR4 (two sections per split, Q
+/// 0.707) and 2 for LR8 (four sections, Q 0.54 and 1.34). Each band is the low-pass of the split above it times the
+/// high-pass of the split below it, per channel; `out[channel][band]` holds the last sample's bands.
+#[derive(Clone, Copy, Debug)]
+pub struct Crossover {
+    /// The mode: 1 is LR4, 2 is LR8; -1 before the first setting
+    mode: i32,
+    srate: u32,
+    freq: [f32; CROSSOVER_BANDS],
+    /// [channel][split][section]: the low-pass of a band, and the high-pass of the band above a split
+    pub lp: [[[Biquad; 4]; CROSSOVER_BANDS]; 2],
+    pub hp: [[[Biquad; 4]; CROSSOVER_BANDS]; 2],
+    /// The output of each band, per channel
+    pub out: [[f32; CROSSOVER_BANDS]; 2],
+}
+
+impl Crossover {
+    /// Calf's constructor and `init(2, 4, sr)`: the splits at 1 Hz until they are set
+    pub fn new(srate: u32) -> Crossover {
+        Crossover {
+            mode: -1,
+            srate,
+            freq: [1.0; CROSSOVER_BANDS],
+            lp: [[[Biquad::default(); 4]; CROSSOVER_BANDS]; 2],
+            hp: [[[Biquad::default(); 4]; CROSSOVER_BANDS]; 2],
+            out: [[0.0; CROSSOVER_BANDS]; 2],
+        }
+    }
+
+    /// `set_filter(b, f, force)`: the split `b` at `f` (clamped), its filters set; returns the frequency it has
+    pub fn set_filter(&mut self, b: usize, f: f32, force: bool) -> f32 {
+        let mut f = f;
+        if b > 0 {
+            f = cmax(self.freq[b - 1] * 1.1, f);
+        }
+        if b + 2 < CROSSOVER_BANDS {
+            f = cmin(self.freq[b + 1] * 0.9, f);
+        }
+        f = cmax(10.0, cmin(20_000.0, f));
+        if self.freq[b] == f && !force {
+            return self.freq[b];
+        }
+        self.freq[b] = f;
+        let q = match self.mode {
+            1 => 0.707_106_812_373_096_5_f32,
+            2 => 0.54_f32,
+            _ => 0.5_f32,
+        };
+        let sr = self.srate as f32;
+        for c in 0..2 {
+            if c == 0 {
+                self.lp[c][b][0].set_lp_rbj(f, q, sr, 1.0);
+                self.hp[c][b][0].set_hp_rbj(f, q, sr, 1.0);
+            } else {
+                let (lp, hp) = (self.lp[c - 1][b][0], self.hp[c - 1][b][0]);
+                self.lp[c][b][0].copy_coeffs(&lp);
+                self.hp[c][b][0].copy_coeffs(&hp);
+            }
+            if self.mode > 1 {
+                if c == 0 {
+                    self.lp[c][b][1].set_lp_rbj(f, 1.34_f32, sr, 1.0);
+                    self.hp[c][b][1].set_hp_rbj(f, 1.34_f32, sr, 1.0);
+                } else {
+                    let (lp, hp) = (self.lp[c - 1][b][1], self.hp[c - 1][b][1]);
+                    self.lp[c][b][1].copy_coeffs(&lp);
+                    self.hp[c][b][1].copy_coeffs(&hp);
+                }
+                let (lp0, hp0) = (self.lp[c][b][0], self.hp[c][b][0]);
+                self.lp[c][b][2].copy_coeffs(&lp0);
+                self.hp[c][b][2].copy_coeffs(&hp0);
+                let (lp1, hp1) = (self.lp[c][b][1], self.hp[c][b][1]);
+                self.lp[c][b][3].copy_coeffs(&lp1);
+                self.hp[c][b][3].copy_coeffs(&hp1);
+            } else {
+                let (lp0, hp0) = (self.lp[c][b][0], self.hp[c][b][0]);
+                self.lp[c][b][1].copy_coeffs(&lp0);
+                self.hp[c][b][1].copy_coeffs(&hp0);
+            }
+        }
+        self.freq[b]
+    }
+
+    /// `set_mode(m)`: a new mode re-sets the three splits
+    pub fn set_mode(&mut self, m: i32) {
+        if self.mode == m {
+            return;
+        }
+        self.mode = m;
+        for i in 0..CROSSOVER_BANDS - 1 {
+            let f = self.freq[i];
+            self.set_filter(i, f, true);
+        }
+    }
+
+    /// `process`: splits one stereo sample into the bands (`out`)
+    pub fn process(&mut self, data: [f32; 2]) {
+        let count = if self.mode == 2 { 4 } else { 2 };
+        for c in 0..2 {
+            for b in 0..CROSSOVER_BANDS {
+                let mut o = data[c];
+                for f in 0..count {
+                    if b + 1 < CROSSOVER_BANDS {
+                        o = self.lp[c][b][f].process(f64::from(o)) as f32;
+                        self.lp[c][b][f].sanitize();
+                    }
+                    if b >= 1 {
+                        o = self.hp[c][b - 1][f].process(f64::from(o)) as f32;
+                        self.hp[c][b - 1][f].sanitize();
+                    }
+                }
+                self.out[c][b] = o;
+            }
+        }
+    }
+
+    /// The states to zero (a new run); the settings stay
+    pub fn clear_states(&mut self) {
+        for f in self.lp.iter_mut().flatten().flatten().chain(self.hp.iter_mut().flatten().flatten()) {
+            f.clear_state();
+        }
+    }
+}
+
+/// The stereo buffer length of Calf's `lookahead_limiter` for a rate, in floats, as the original sizes it (`srate *
+/// 0.1 s * channels`, plus a frame: the most a 100 ms attack can need, with margin)
+pub fn lookahead_capacity(srate: u32) -> usize {
+    ((srate as f32 * (100.0f32 / 1000.0f32) * 2.0f32) as i32 + 2) as usize
+}
+
+/// `denormal(float &)` of `audio_fx.h`: a value is added to and taken back from 1e-18 in double, then stored as float
+#[inline]
+fn denormal_f(x: f32) -> f32 {
+    let y = (f64::from(x) + 1e-18) as f32;
+    (f64::from(y) - 1e-18) as f32
+}
+
+/// Calf's `dsp::lookahead_limiter` (`audio_fx.h`, `audio_fx.cpp`; by Christian Holschuh and Markus Schmidt), line by
+/// line in its float and double steps: a stereo delay line of `attack` milliseconds (the buffer is sized at the rate
+/// it is given), a ring of the gain steps still to come (`nextpos`: where each takes effect, `nextdelta`: its step),
+/// and, with ASC, the memory of the peaks over the limit (their sum and count) for the release to walk toward the
+/// average level. With `use_multi` (the Multiband Limiter's strips), the limit at each position of the delay line is
+/// further multiplied by the coefficient the caller wrote there (`multi`, indexed by the same position), and the
+/// coefficient is 1 otherwise. `buffer` and the ring are allocated by [`LookaheadLimiter::new`] for the largest rate
+/// the unit will run at, so that a change of rate (the oversampling) does not allocate.
+///
+/// Departure: the buffer is never shorter than one stereo frame (the original would divide by zero for an attack
+/// shorter than a frame at its rate; none of the units' settings reach that).
+#[derive(Clone, Debug)]
+pub struct LookaheadLimiter {
+    pub limit: f32,
+    attack: f32,
+    release: f32,
+    pub weight: f32,
+    srate: u32,
+    /// The gain now (a coefficient the output is multiplied with), and the highest attenuation since it was last read
+    pub att: f32,
+    att_max: f32,
+    pos: i32,
+    buffer_size: i32,
+    delta: f32,
+    pub use_multi: bool,
+    auto_release: bool,
+    asc_active: bool,
+    buffer: Vec<f32>,
+    nextiter: i32,
+    nextlen: i32,
+    nextpos: Vec<i32>,
+    nextdelta: Vec<f32>,
+    asc: f32,
+    asc_c: i32,
+    asc_pos: i32,
+    asc_changed: bool,
+    asc_coeff: f32,
+    /// The buffer is being filled: the output is silent until the first cycle through it is done
+    sanitize: bool,
+}
+
+impl LookaheadLimiter {
+    /// A limiter whose buffers hold the largest rate it will run at (`max_srate`), as `set_sample_rate` needs them
+    pub fn new(max_srate: u32) -> LookaheadLimiter {
+        let cap = lookahead_capacity(max_srate);
+        LookaheadLimiter {
+            limit: 1.0,
+            attack: 0.005,
+            release: 0.0,
+            weight: 1.0,
+            srate: 0,
+            att: 1.0,
+            att_max: 1.0,
+            pos: 0,
+            buffer_size: 0,
+            delta: 0.0,
+            use_multi: false,
+            auto_release: false,
+            asc_active: false,
+            buffer: vec![0.0; cap],
+            nextiter: 0,
+            nextlen: 0,
+            nextpos: vec![-1; cap],
+            nextdelta: vec![0.0; cap],
+            asc: 0.0,
+            asc_c: 0,
+            asc_pos: -1,
+            asc_changed: false,
+            asc_coeff: 1.0,
+            sanitize: false,
+        }
+    }
+
+    /// `set_sample_rate`: the buffers for `srate`, cleared as a fresh allocation is, then `reset`
+    pub fn set_sample_rate(&mut self, srate: u32) {
+        self.srate = srate;
+        let n = lookahead_capacity(srate).min(self.buffer.len());
+        self.buffer[..n].fill(0.0);
+        self.nextdelta[..n].fill(0.0);
+        self.nextpos[..n].fill(-1);
+        self.reset();
+    }
+
+    /// `set_params(l, a, r, w, ar, arc)`: the limit (a linear factor), the attack and the release in milliseconds, the
+    /// weight, ASC on or off and the ASC level (the change takes effect at the next `reset`, as the original's)
+    pub fn set_params(&mut self, limit: f32, attack_ms: f32, release_ms: f32, weight: f32, asc: bool, asc_coeff: f32) {
+        self.limit = limit;
+        self.attack = attack_ms / 1000.0;
+        self.release = release_ms / 1000.0;
+        self.auto_release = asc;
+        self.asc_coeff = asc_coeff;
+        self.weight = weight;
+    }
+
+    /// The length of the delay line in floats (the stereo frames times two), as the attack and the rate give it
+    pub fn buffer_size(&self) -> i32 {
+        self.buffer_size
+    }
+
+    /// `reset`: the delay line is sized for the attack and cleared as it refills (the output is silent for a cycle),
+    /// the gain is 1 and the ring is empty
+    pub fn reset(&mut self) {
+        let bs = (self.srate as f32 * self.attack * 2.0) as i32;
+        self.buffer_size = (bs - bs % 2).max(2);
+        self.sanitize = true;
+        self.pos = 0;
+        self.nextpos[0] = -1;
+        self.nextlen = 0;
+        self.nextiter = 0;
+        self.delta = 0.0;
+        self.att = 1.0;
+        self.reset_asc();
+    }
+
+    /// `reset_asc`: the ASC memory starts again
+    pub fn reset_asc(&mut self) {
+        self.asc = 0.0;
+        self.asc_c = 0;
+        self.asc_pos = self.pos;
+        self.asc_changed = true;
+    }
+
+    /// The buffers cleared, for a reset of the sound (the panic command): the gain changes forgotten too
+    pub fn clear(&mut self) {
+        self.buffer.fill(0.0);
+        self.nextdelta.fill(0.0);
+        self.nextpos.fill(-1);
+        self.reset();
+    }
+
+    /// `get_rdelta(peak, limit, att, asc)`: the release step from the attenuation `att` (with ASC, toward the average
+    /// level of the peaks when that is the steeper way back). The original's peak and limit arguments are unused
+    fn get_rdelta(&mut self, att: f32, use_asc: bool) -> f32 {
+        let a_att = (self.limit * self.weight) / (self.asc_coeff * self.asc) * self.asc_c as f32;
+        let step = self.srate as f32 * self.release;
+        let mut rdelta = ((1.0 - f64::from(att)) / f64::from(step)) as f32;
+        if use_asc && self.auto_release && self.asc_c > 0 && a_att > att {
+            let delta = ((a_att - att) / step).max(rdelta / 10.0);
+            if delta < rdelta {
+                self.asc_active = true;
+                rdelta = delta;
+            }
+        }
+        rdelta
+    }
+
+    /// `process(left, right, multi_buffer)`: one sample of the stereo pair through the delay line, in place
+    #[inline]
+    pub fn process(&mut self, left: &mut f32, right: &mut f32, multi: &[f32]) {
+        let bs = self.buffer_size;
+        let ch = 2i32;
+        let p = self.pos as usize;
+        if self.sanitize {
+            self.buffer[p] = 0.0;
+            self.buffer[p + 1] = 0.0;
+        } else {
+            self.buffer[p] = *left;
+            self.buffer[p + 1] = *right;
+        }
+        let mc = if self.use_multi { multi[p] } else { 1.0 };
+        // the real limit at this position: the limit, the multiband coefficient, the weight
+        let lim = self.limit * mc * self.weight;
+        let peak = if left.abs() > right.abs() { left.abs() } else { right.abs() };
+        if self.auto_release && peak > lim {
+            self.asc += peak;
+            self.asc_c += 1;
+        }
+        if peak > lim || mc < 1.0 {
+            let att_needed = cmin(lim / peak, 1.0);
+            let rdelta = self.get_rdelta(att_needed, false);
+            let d = (lim / peak - self.att) / bs as f32 * ch as f32;
+            if d < self.delta {
+                // the more important step: all the stored ones are forgotten
+                self.nextpos[0] = self.pos;
+                self.nextpos[1] = -1;
+                self.nextdelta[0] = rdelta;
+                self.nextlen = 1;
+                self.nextiter = 0;
+                self.delta = d;
+            } else {
+                // walk the stored steps: is this peak more important than one of them?
+                let mut found = false;
+                let mut i = self.nextiter;
+                while i < self.nextiter + self.nextlen {
+                    let j = (i % bs) as usize;
+                    let np = self.nextpos[j] as usize;
+                    let mcj = if self.use_multi { multi[np] } else { 1.0 };
+                    let pk = if self.buffer[np].abs() > self.buffer[np + 1].abs() {
+                        self.buffer[np].abs()
+                    } else {
+                        self.buffer[np + 1].abs()
+                    };
+                    let steps = ((bs - self.nextpos[j] + self.pos) % bs) / ch;
+                    let d2 = (lim / peak - (self.limit * mcj * self.weight) / pk) / steps as f32;
+                    if d2 < self.nextdelta[j] {
+                        self.nextdelta[j] = d2;
+                        found = true;
+                        break;
+                    }
+                    i += 1;
+                }
+                if found {
+                    // throw away what comes after the important step, and add the release after this peak
+                    self.nextlen = i - self.nextiter + 1;
+                    self.nextpos[((self.nextiter + self.nextlen) % bs) as usize] = self.pos;
+                    self.nextdelta[((self.nextiter + self.nextlen) % bs) as usize] = rdelta;
+                    self.nextpos[((self.nextiter + self.nextlen + 1) % bs) as usize] = -1;
+                    self.nextlen += 1;
+                }
+            }
+        }
+
+        // the output is the sample that left the delay line, at the gain now
+        let r = ((self.pos + ch) % bs) as usize;
+        *left = self.buffer[r];
+        *right = self.buffer[r + 1];
+        let out_peak = if left.abs() > right.abs() { left.abs() } else { right.abs() };
+        let mc_out = if self.use_multi { multi[r] } else { 1.0 };
+        if self.pos == self.asc_pos && !self.asc_changed {
+            self.asc_pos = -1;
+        }
+        if self.auto_release && self.asc_pos == -1 && out_peak > self.limit * self.weight * mc_out {
+            self.asc -= out_peak;
+            self.asc_c -= 1;
+        }
+        self.att += self.delta;
+        *left *= self.att;
+        *right *= self.att;
+        if r as i32 == self.nextpos[self.nextiter as usize] {
+            // a stored position is reached: the gain walks to its own step (or, with ASC, to the release)
+            if self.auto_release {
+                self.delta = self.get_rdelta(self.att, true);
+                if self.nextlen > 1 {
+                    let np_i = self.nextpos[((self.nextiter + 1) % bs) as usize];
+                    let np = np_i as usize;
+                    let pk = if self.buffer[np].abs() > self.buffer[np + 1].abs() {
+                        self.buffer[np].abs()
+                    } else {
+                        self.buffer[np + 1].abs()
+                    };
+                    let mcn = if self.use_multi { multi[np] } else { 1.0 };
+                    let steps = ((bs + np_i - r as i32) % bs) / ch;
+                    let d = ((self.limit * mcn * self.weight) / pk - self.att) / steps as f32;
+                    if d < self.delta {
+                        self.delta = d;
+                    }
+                }
+            } else {
+                self.delta = self.nextdelta[self.nextiter as usize];
+                self.att = (self.limit * self.weight * mc_out) / out_peak;
+            }
+            self.nextlen -= 1;
+            self.nextpos[self.nextiter as usize] = -1;
+            self.nextiter = (self.nextiter + 1) % bs;
+        }
+
+        if self.att > 1.0 {
+            // the release is over: the gain is 1 and the ring is empty
+            self.att = 1.0;
+            self.delta = 0.0;
+            self.nextiter = 0;
+            self.nextlen = 0;
+            self.nextpos[0] = -1;
+        }
+        if self.sanitize {
+            *left = 0.0;
+            *right = 0.0;
+        }
+        // the gain never reaches 0 (the original's floor), and a gain near 1 or a step near 0 is taken as 1 or 0
+        if self.att <= 0.0 {
+            self.att = 0.000_000_000_000_1;
+            self.delta = (1.0 - self.att) / (self.srate as f32 * self.release);
+        }
+        if self.att != 1.0 && f64::from(1.0 - self.att) < 0.000_000_000_000_1 {
+            self.att = 1.0;
+        }
+        if self.delta != 0.0 && f64::from(self.delta.abs()) < 0.000_000_000_000_01 {
+            self.delta = 0.0;
+        }
+        *left = denormal_f(*left);
+        *right = denormal_f(*right);
+        self.att_max = if self.att < self.att_max { self.att } else { self.att_max };
+        self.pos = (self.pos + ch) % bs;
+        if self.sanitize && self.pos == 0 {
+            self.sanitize = false;
+        }
+        self.asc_changed = false;
+    }
+
+    /// `get_attenuation`: the highest attenuation since the last call (1 if none), then the meter starts again
+    pub fn get_attenuation(&mut self) -> f32 {
+        let a = self.att_max;
+        self.att_max = 1.0;
+        a
+    }
+
+    /// `get_asc`: whether the ASC release became active since the last call
+    pub fn get_asc(&mut self) -> bool {
+        if !self.asc_active {
+            return false;
+        }
+        self.asc_active = false;
+        true
+    }
 }

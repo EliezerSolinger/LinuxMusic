@@ -718,3 +718,11 @@ Calf's phaser: up to 12 stages swept by an LFO, with feedback and a stereo phase
 Calf's flanger: a swept short delay with feedback, the sides on a stereo phase = Flanger do Calf: um atraso curto varrido com realimentação, os lados em fase estéreo
 Calf's pulsator: sweeps each side's level with a wave, synced to the tempo if wanted = Pulsator do Calf: varre o nível de cada lado com uma onda, sincronizado ao andamento se quiser
 Calf's 8-band equalizer: passes, shelves and four bells, each on both sides, one side, mid or side = Equalizador de 8 bandas do Calf: filtros, prateleiras e quatro sinos, cada um nos dois lados, num lado, no mid ou no side
+Calf's 5-band equalizer: two shelves and three bells, each on both sides, one side, mid or side = Equalizador de 5 bandas do Calf: duas prateleiras e três sinos, cada um nos dois lados, num lado, no mid ou no side
+Calf's 12-band equalizer: passes, shelves and eight bells, each on both sides, one side, mid or side = Equalizador de 12 bandas do Calf: filtros, prateleiras e oito sinos, cada um nos dois lados, num lado, no mid ou no side
+Calf's 30-band graphic equalizer: Butterworth, Chebyshev or elliptic bands, linked or per side = Equalizador gráfico de 30 bandas do Calf: bandas Butterworth, Chebyshev ou elípticas, ligadas ou por lado
+Calf's mono compressor: threshold, ratio, knee, attack, release, makeup and mix = Compressor mono do Calf: limiar, razão, joelho, ataque, release, ganho e mistura
+Calf's multiband gate: four bands, each with its own expander, split by a crossover = Gate multibanda do Calf: quatro bandas, cada uma com seu expansor, divididas por um crossover
+Calf's multiband limiter: four bands limited together with weights, lookahead and oversampling = Limitador multibanda do Calf: quatro bandas limitadas juntas com pesos, antecipação e sobreamostragem
+Calf's crusher: linear or logarithmic bit reduction and sample-rate reduction with an LFO = Crusher do Calf: redução de bits linear ou logarítmica e redução da taxa com um LFO
+Calf's exciter: harmonics of the highs above a scope frequency, with a ceiling = Exciter do Calf: harmônicos dos agudos acima de uma frequência, com teto

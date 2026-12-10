@@ -789,9 +789,10 @@ pub fn texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
         Wk::Backdrop(Backdrop { texts, .. }) | Wk::Texts(texts) => {
             texts.iter().map(|x| t(x.x, x.y, x.px, x.text.clone(), x.color, x.centered)).collect()
         }
-        Wk::Value { param } => {
+        Wk::Value { param, idx } => {
             let px = layout::LABEL_PX * k;
-            vec![t(cx.w / 2.0, cx.h / 2.0 + 0.34 * px, px, param.to_string((cx.param)(&param.key)), 0xffffff, true)]
+            let v = if idx.is_some() { f64::from(live(cx, *idx)) } else { (cx.param)(&param.key) };
+            vec![t(cx.w / 2.0, cx.h / 2.0 + 0.34 * px, px, param.to_string(v), 0xffffff, true)]
         }
         Wk::Vu { idx, mode, position, .. } => {
             if *position == 0 {

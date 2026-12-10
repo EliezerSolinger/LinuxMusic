@@ -1,0 +1,14 @@
+Calf Crusher: the A/B references, made by Calf's own code.
+
+Renderer: tools/ladspa-ab/render.c (built with: cc -O2 -o render tools/ladspa-ab/render.c)
+Calf: build/plugins/ladspa/veal.so (the compiled Calf LADSPA library; <veal.so> below)
+Inputs: <name>.in.f32, written by the test (LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects
+--test calf_crusher write_references_inputs): interleaved stereo f32, 48 kHz, 6000 frames (0.125 s).
+Each line below renders the input of its case to <name>.f32 in this folder. Every port is set explicitly,
+at Calf's metadata defaults, then the case's changes. "Input Gain" and "Output Gain" are Calf's control ports
+(the meters of the same kind are outputs and are not set); "Mode" is the index of the choice (0 Linear, 1 Logarithmic).
+
+    render <veal.so> Crusher 48000 defaults.in.f32 defaults.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Bit Reduction=4" "Morph=0.5" "Mode=0" "DC=1" "Anti-Aliasing=0.5" "Sample Reduction=1" "LFO Active=0" "LFO Depth=20" "LFO Rate=0.3"
+    render <veal.so> Crusher 48000 log_full_wet.in.f32 log_full_wet.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Sample Reduction=1" "LFO Active=0" "LFO Depth=20" "LFO Rate=0.3" "Bit Reduction=6" "Morph=1" "Mode=1" "Anti-Aliasing=0.2" "DC=2"
+    render <veal.so> Crusher 48000 lfo_sample_reduction.in.f32 lfo_sample_reduction.f32 "Bypass=0" "Input Gain=1" "Output Gain=1" "Morph=0.5" "Mode=0" "DC=1" "Anti-Aliasing=0.5" "Sample Reduction=16" "LFO Active=1" "LFO Depth=40" "LFO Rate=10" "Bit Reduction=8"
+    render <veal.so> Crusher 48000 hot_linear.in.f32 hot_linear.f32 "Bypass=0" "Mode=0" "LFO Active=0" "LFO Depth=20" "LFO Rate=0.3" "Input Gain=2" "Output Gain=0.5" "DC=0.5" "Bit Reduction=3" "Morph=0.2" "Anti-Aliasing=1" "Sample Reduction=4"
