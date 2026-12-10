@@ -1043,7 +1043,10 @@ impl CorePort for LocalPort {
         self.session
             .registry()
             .descriptors()
-            .map(|d| lm_port::PluginInfo {
+            .map(|d| {
+                let ports =
+                    self.session.registry().defaults(d.id).ok().and_then(|s| self.session.registry().ports(d.id, &s));
+                lm_port::PluginInfo {
                 id: Arc::from(d.id),
                 name: Arc::from(d.name),
                 instrument: d.kind == lm_plugin::PluginKind::Instrument,
@@ -1054,13 +1057,12 @@ impl CorePort for LocalPort {
                 }),
                 third_party: false,
                 latency: 0,
-                sidechain: self
-                    .session
-                    .registry()
-                    .defaults(d.id)
-                    .ok()
-                    .and_then(|s| self.session.registry().ports(d.id, &s))
-                    .is_some_and(|p| !p.sidechains.is_empty()),
+                sidechain: ports.as_ref().is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
+                outputs: ports
+                    .filter(|_| d.kind == lm_plugin::PluginKind::Effect)
+                    .map(|p| p.outputs.iter().filter(|p| !p.midi && &*p.key != "main").map(|p| p.key.clone()).collect())
+                    .unwrap_or_default(),
+                }
             })
             .collect()
     }

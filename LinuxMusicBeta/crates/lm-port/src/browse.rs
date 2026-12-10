@@ -66,6 +66,10 @@ pub struct PluginInfo {
     /// It has a sidechain input port (with its default state): a send from another channel can feed it, with
     /// `port: "sidechain"` (arquitetura-nova.md item 3)
     pub sidechain: bool,
+    /// The keys of its extra output ports, in order (an effect with more outputs than its channel's, such as a
+    /// crossover's bands): each can be the source of a send of the channel that holds the insert (`source` and
+    /// `sourcePort` of the send). Empty for an instrument and for an effect that has only the channel's output
+    pub outputs: Vec<Arc<str>>,
 }
 
 /// A prepared preview: its sound is the engine's (I-7.3); its waveform comes by `CorePort::peaks` on `resource`

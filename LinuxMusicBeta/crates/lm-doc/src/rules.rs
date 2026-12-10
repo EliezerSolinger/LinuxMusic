@@ -16,21 +16,34 @@ use lm_state::{NodeId, PathStep, ROOT, SchemaRegistry, Value};
 use crate::edit::{Edit, param_path};
 use crate::schemas::{KIND_CHANNEL, KIND_PLUGIN, MASTER, PROJECT, plugin_type, types};
 
-/// An audio port of a plugin: a permanent key (like a parameter's, C5) and its number of channels
+/// A port of a plugin: a permanent key (like a parameter's, C5) and its number of channels. An audio port has 1 to 64
+/// channels; a MIDI port ([`Port::midi`]) has none (it carries the notes the track plays, not audio)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Port {
     pub key: Arc<str>,
     pub channels: u32,
+    /// A MIDI input: the notes of the tracks that play into the plugin's channel reach it (an effect that follows the
+    /// notes, such as Calf's Filterclavier). It is not an audio port: no send can feed it
+    pub midi: bool,
 }
 
 impl Port {
+    /// An audio port of `channels` channels
     pub fn new(key: &str, channels: u32) -> Self {
-        Self { key: Arc::from(key), channels }
+        Self { key: Arc::from(key), channels, midi: false }
+    }
+
+    /// A MIDI input port: no audio channels
+    pub fn midi(key: &str) -> Self {
+        Self { key: Arc::from(key), channels: 0, midi: true }
     }
 }
 
-/// The ports a plugin declares for a state (I-9.1): its outputs, the first being the main one, and the sidechain
-/// inputs a send can feed
+/// The ports a plugin declares for a state (I-9.1). An instrument: its outputs, the first being the main one. An
+/// effect works in place on its channel's channels (its main output, implicit), so its `outputs` are the **extra**
+/// outputs only (a crossover's bands): each can be the source of a send of the channel that holds the insert
+/// (`source`/`sourcePort`); a port an effect names `"main"` is the channel's own and is not an extra. `sidechains` are the audio inputs a send can feed, and the MIDI input
+/// ([`Port::midi`]) of an effect that follows the notes
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Ports {
     pub outputs: Vec<Port>,
@@ -440,12 +453,35 @@ fn check_routing(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
                     let plugin = insert.get("plugin").and_then(Value::as_text).unwrap_or("");
                     let state = insert.get("state").cloned().unwrap_or_default();
                     if let Some(ports) = e.ports(plugin, &state)
-                        && !ports.sidechains.iter().any(|p| &*p.key == port)
+                        && !ports.sidechains.iter().any(|p| &*p.key == port && !p.midi)
                     {
                         return Err(Error::new("doc.send.no_such_port").arg("to", to.to_string()).arg("port", port));
                     }
                 }
                 edges.entry(id).or_default().push(loc.parent);
+            }
+            // A send taken from an insert's extra output port: the insert is one of this channel's, and the port is
+            // one its plugin declares
+            if let Some(source) = ref_of(&send, "source") {
+                let bad = |what: &'static str| {
+                    Error::new("doc.send.bad_source").arg("source", source.to_string()).arg("problem", what)
+                };
+                let Some(loc) = e.loc(source) else { continue };
+                let is_insert =
+                    loc.parent == id && loc.container.len() == 1 && &*loc.container[0] == "inserts";
+                if !is_insert {
+                    return Err(bad("not_an_insert_of_the_channel"));
+                }
+                let port = send.get("sourcePort").and_then(Value::as_text).unwrap_or("");
+                if let Some(insert) = e.find(source) {
+                    let plugin = insert.get("plugin").and_then(Value::as_text).unwrap_or("");
+                    let state = insert.get("state").cloned().unwrap_or_default();
+                    if let Some(ports) = e.ports(plugin, &state)
+                        && !ports.outputs.iter().any(|p| &*p.key == port)
+                    {
+                        return Err(bad("no_such_output"));
+                    }
+                }
             }
         }
     }

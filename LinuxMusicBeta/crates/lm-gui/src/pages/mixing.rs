@@ -15,6 +15,7 @@
 //! 1 dB (Shift 3, Alt 0.1), Delete removes the channel, Enter or F2 renames it, Shift+Insert adds one.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 use gpui::{
     AnyElement, Bounds, Context, Div, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
@@ -936,6 +937,38 @@ impl MixingPage {
         self.apply("Sidechain", vec![op], cx);
     }
 
+    /// The send of an insert's extra output port to a channel, made or removed (a send of the channel that holds the
+    /// insert, with `source` and `sourcePort`). A loop is refused here and by the document (`doc.routing.cycle`)
+    fn toggle_output_send(&mut self, channel: NodeId, insert: NodeId, port: &str, to: NodeId, cx: &mut Context<Self>) {
+        let chs = channels(self.core.read(cx));
+        let Some(owner) = chs.iter().find(|c| c.id == channel) else { return };
+        let existing = owner
+            .sends
+            .iter()
+            .find(|s| s.to == to && s.source.as_ref().is_some_and(|(i, k)| *i == insert && &**k == port))
+            .map(|s| s.id);
+        let op = match existing {
+            Some(sid) => EditOp::Remove { id: Ref::Id(sid) },
+            None => {
+                if to == channel || leads_to(&chs, to, channel) {
+                    return;
+                }
+                EditOp::Insert {
+                    temp: 0,
+                    parent: Ref::Id(channel),
+                    list: "sends".into(),
+                    index: owner.sends.len(),
+                    node: Value::object([
+                        ("to", Value::text(to.to_string())),
+                        ("source", Value::text(insert.to_string())),
+                        ("sourcePort", Value::text(port)),
+                    ]),
+                }
+            }
+        };
+        self.apply("Send output", vec![op], cx);
+    }
+
     /// Remove unused channels: nothing outputs or sends to them, and no track's output goes to them
     fn remove_unused(&mut self, cx: &mut Context<Self>) {
         let root = self.core.read(cx).port().root().clone();
@@ -983,7 +1016,7 @@ impl MixingPage {
     /// The send button: the selected channel's send to this one, made or removed (Mixer::toggledSend)
     fn toggle_send(&mut self, to: NodeId, cx: &mut Context<Self>) {
         let Some(from) = self.selected.and_then(|s| self.channel(s, cx)) else { return };
-        match from.sends.iter().find(|s| s.to == to) {
+        match from.sends.iter().find(|s| s.to == to && s.source.is_none()) {
             Some(s) => self.apply("Send", vec![EditOp::Remove { id: Ref::Id(s.id) }], cx),
             None => {
                 let node = Value::object([("to", Value::text(to.to_string()))]);
@@ -1560,6 +1593,14 @@ fn separator() -> AnyElement {
     div().my(px(3.)).h(px(1.)).bg(c(THEME.line)).into_any_element()
 }
 
+/// The text of an extra output port's key: `band2` is "Band 2"; any other key is shown as it is
+fn output_label(key: &str) -> String {
+    match key.strip_prefix("band").and_then(|n| n.parse::<u32>().ok()) {
+        Some(n) => trf("Band {0}", &[&n]),
+        None => key.to_owned(),
+    }
+}
+
 fn caption_row(text: &'static str) -> AnyElement {
     div().px(px(10.)).text_size(px(10.)).text_color(c(THEME.text3)).child(tr(text)).into_any_element()
 }
@@ -1727,6 +1768,41 @@ impl MixingPage {
                     }
                     items.push(separator());
                 }
+                // The extra outputs of this insert (a crossover's bands): each can be sent to a channel (a send of this
+                // channel taken from the output port); the channels that would make a loop are left out
+                let outputs: Vec<Arc<str>> = owner
+                    .and_then(|c| c.inserts.iter().find(|i| i.id == ins))
+                    .and_then(|i| plugins.iter().find(|p| p.id == i.plugin))
+                    .map(|p| p.outputs.clone())
+                    .unwrap_or_default();
+                for port in outputs {
+                    let mut sub = Vec::new();
+                    for dest in chs.iter().filter(|d| d.id != ch && !leads_to(chs, d.id, ch)) {
+                        let to = dest.id;
+                        let on = owner.is_some_and(|c| {
+                            c.sends.iter().any(|s| {
+                                s.to == to && s.source.as_ref().is_some_and(|(i, k)| *i == ins && *k == port)
+                            })
+                        });
+                        let key = Arc::clone(&port);
+                        sub.push(
+                            menu_item(
+                                format!("menu-effect-out-{}-{}", port, to.number),
+                                format!("{}{}", if on { "✓ " } else { "" }, dest.name),
+                            )
+                            .on_click(cx.listener(move |p, _, _, cx| {
+                                p.menu = None;
+                                p.toggle_output_send(ch, ins, &key, to, cx);
+                            }))
+                            .into_any_element(),
+                        );
+                    }
+                    items.push(separator());
+                    // (a sub-menu of its own for each output: the list of channels is long)
+                    let key = lm_port::intern(&format!("out-{}-{}", ins.number, port));
+                    items.push(self.sub_row(key, trf("Send {0} to", &[&output_label(&port)]), sub, cx));
+                }
+                items.push(separator());
                 items.push(
                     menu_item("menu-effect-remove", tr("Remove this plugin"))
                         .on_click(cx.listener(move |p, _, _, cx| {

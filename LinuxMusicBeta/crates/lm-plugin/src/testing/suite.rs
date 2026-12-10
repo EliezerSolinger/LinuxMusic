@@ -79,9 +79,16 @@ impl Plugin {
         self.registry.complete(&self.id, state).unwrap_or_else(|e| panic!("complete: {e}"))
     }
 
+    /// An effect's extra stereo outputs (a crossover's bands) for a state
+    fn extras(&self, state: &Value) -> usize {
+        self.registry
+            .ports(&self.id, state)
+            .map_or(0, |ports| ports.outputs.iter().filter(|p| !p.midi && &*p.key != "main").count())
+    }
+
     fn channels(&self, state: &Value) -> usize {
         match self.kind {
-            PluginKind::Effect => 2,
+            PluginKind::Effect => 2 + 2 * self.extras(state),
             PluginKind::NoteEffect => 0,
             PluginKind::Instrument => {
                 let ports = self.registry.ports(&self.id, state).unwrap_or_else(|| panic!("no ports for {state:?}"));
@@ -104,7 +111,15 @@ impl Plugin {
         match self.kind {
             PluginKind::Instrument => Bench::instrument(p, spec(rate), self.channels(state), SEED)
                 .with_key_map(super::current_setup().key_map),
-            PluginKind::Effect => Bench::effect(p, spec(rate), 2, SEED, test_input),
+            PluginKind::Effect => {
+                // An effect with extra outputs (a crossover's bands) is laid out as the compiler lays it out
+                let extras = self.extras(state);
+                if extras > 0 {
+                    Bench::effect_split(p, spec(rate), 2, extras, SEED, test_input)
+                } else {
+                    Bench::effect(p, spec(rate), 2, SEED, test_input)
+                }
+            }
             PluginKind::NoteEffect => panic!("{}: a note effect is driven by a NoteBench", self.id),
         }
     }

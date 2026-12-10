@@ -141,6 +141,16 @@ struct Tail {
 // ---------------------------------------------------------------------------------------------------------------
 // The plan: the graph by keys, before indices and slots
 
+/// A MIDI track's notes, for the inserts that follow them ([`PluginShape::midi_in`])
+struct InsertNotes {
+    /// The desk channels the track's outputs go to
+    dests: Vec<NodeId>,
+    list: Vec<Arc<MidiItem>>,
+    keys: lm_render::LiveKeys,
+    /// The live routes of its instrument: (port, channel filter, fixed velocity)
+    routes: Vec<(PortIndex, Option<u8>, Option<u8>)>,
+}
+
 #[derive(Clone, Debug)]
 enum HPlan {
     Fixed(f32),
@@ -1420,6 +1430,9 @@ impl CompilerCore {
 
         // The tracks recorded after their effects (F-REC-011)
         let wet = crate::wet::wet_taps(root);
+        // The notes of each MIDI track, for the inserts that follow them (`PluginShape::midi_in`): the desk channels
+        // its outputs go to, its items, its live routes and key shaping
+        let mut insert_notes: Vec<InsertNotes> = Vec::new();
         // ---- Tracks
         for (ordinal, t) in tracks.iter().enumerate() {
             let Some(tid) = id_of(t) else { continue };
@@ -1467,6 +1480,9 @@ impl CompilerCore {
                     plan.feed(p, 0, out, gain, 0, out, false);
                 }
                 // Notes
+                let routes_from = plan.ports.len();
+                let mut notes_list: Vec<Arc<MidiItem>> = Vec::new();
+                let mut notes_keys = lm_render::LiveKeys::default();
                 if shape.notes {
                     let transpose = if flag(t, "transpose", true) { project_transpose } else { 0 };
                     // The keys, base key, base velocity and microtuner (F-IJN-017/019/021)
@@ -1479,6 +1495,8 @@ impl CompilerCore {
                             list.push(self.caches.midi(iid, item, &keys, &tempo)?);
                         }
                     }
+                    notes_list.clone_from(&list);
+                    notes_keys = keys.clone();
                     if !list.is_empty() {
                         plan.midi.push((p, list));
                     }
@@ -1514,6 +1532,17 @@ impl CompilerCore {
                             plan.ports.push((port, p, channel, fixed));
                         }
                     }
+                }
+                if shape.notes {
+                    // (what plays this instrument plays the inserts that follow the notes, on the channels its
+                    // outputs go to)
+                    let routes = plan.ports[routes_from..].iter().map(|(port, _, channel, fixed)| (*port, *channel, *fixed));
+                    insert_notes.push(InsertNotes {
+                        dests: items(t, "outputs").map(|o| dest_of(ref_of(o, "to"))).collect(),
+                        list: std::mem::take(&mut notes_list),
+                        keys: notes_keys.clone(),
+                        routes: routes.collect(),
+                    });
                 }
                 // The note effects (before the instrument): what the sources push for it goes through them in order;
                 // a bypassed one is not in the chain (and a chain that changes releases the notes: the renderer)
@@ -1830,6 +1859,26 @@ impl CompilerCore {
                 let (shape, latency) = this.decide(plan, k, wanted, iseed, PluginShape::effect(w));
                 let n = plan.add(PNode::processor(k, &shape, latency));
                 this.plugin_params(plan, n, p);
+                // An insert that follows the notes hears every MIDI track that plays into this channel
+                if shape.midi_in {
+                    let mut list: Vec<Arc<MidiItem>> = Vec::new();
+                    let mut keys = None;
+                    for t in insert_notes.iter().filter(|t| t.dests.contains(&c.id)) {
+                        list.extend(t.list.iter().cloned());
+                        for (port, channel, fixed) in &t.routes {
+                            plan.ports.push((*port, n, *channel, *fixed));
+                        }
+                        if keys.is_none() && t.keys != lm_render::LiveKeys::default() {
+                            keys = Some(t.keys.clone());
+                        }
+                    }
+                    if !list.is_empty() {
+                        plan.midi.push((n, list));
+                    }
+                    if let Some(keys) = keys {
+                        plan.live_keys.push((n, keys));
+                    }
+                }
                 // Low-latency monitoring (P-10): on an armed track's path, an insert with latency is left out
                 let low_latency = latency > 0 && low_latency_path.contains(&c.id);
                 if low_latency {
@@ -1840,7 +1889,8 @@ impl CompilerCore {
                     // The legacy EffectView's W/D: the insert's output at `wet`, the dry signal at `1 − wet`, summed
                     // in a node of their own; the PDC delays the dry side by the insert's latency
                     if let Some(wet) = p.get("wet").and_then(Value::as_real) {
-                        let out = shape.output_channels().max(1);
+                        // (the chain goes on from the main output; an effect's extra outputs are for sends)
+                        let out = shape.main_channels().max(1);
                         let mut mix = PNode::sum(NodeKey::InsertMix(pid), out);
                         mix.gain = Some(HPlan::Fixed(1.0));
                         let m = plan.add(mix);
@@ -1855,7 +1905,7 @@ impl CompilerCore {
                         plan.feed(prev.0, 0, prev.1, m, 0, out, false).gain = Some(wet_param(1, true));
                         *prev = (m, out);
                     } else {
-                        *prev = (n, shape.output_channels().max(1));
+                        *prev = (n, shape.main_channels().max(1));
                     }
                 }
                 Ok(())
@@ -2060,8 +2110,24 @@ impl CompilerCore {
             for send in items(ch, "sends") {
                 let Some(sid) = id_of(send) else { continue };
                 let Some(to) = ref_of(send, "to") else { continue };
-                let tap = if flag(send, "pre", false) { pre } else { post };
-                let tap_w = plan.nodes[tap].outputs.max(1).min(w.max(plan.nodes[tap].outputs));
+                // Taken from an insert's extra output port (a crossover's band): that port's channels of the insert's
+                // node, in place of the channel's signal. A muted channel (its own mute, or a solo elsewhere) is silent
+                // there as well, as its sends are; a bypassed insert has no node and no port
+                let (tap, tap_from, tap_w) = if let Some(src) = ref_of(send, "source") {
+                    if flag(ch, "mute", false) || keyed.contains(&cid) || solo_muted.contains(&cid) {
+                        continue;
+                    }
+                    let Some(&node) = plan.index.get(&NodeKey::Insert(src)) else { continue };
+                    let range = self
+                        .sidechain_shape(&plan, src)
+                        .and_then(|sh| sh.output_range(text(send, "sourcePort", "")))
+                        .filter(|(_, n)| *n > 0);
+                    let Some((start, n)) = range else { continue };
+                    (node, start, n)
+                } else {
+                    let tap = if flag(send, "pre", false) { pre } else { post };
+                    (tap, 0, plan.nodes[tap].outputs.max(1).min(w.max(plan.nodes[tap].outputs)))
+                };
                 let amount = real(send, "amount", 1.0) as f32;
                 // A slot, so a hand or a MIDI control moves it without a compilation (I-21.2)
                 let amount_param =
@@ -2079,13 +2145,13 @@ impl CompilerCore {
                     }
                     (d, start, n, true)
                 };
-                if plan.has_feed(tap, dest, 0, to_channel, sidechain) {
+                if plan.has_feed(tap, dest, tap_from, to_channel, sidechain) {
                     // The same route again: through its own summing node, so each has its own delay line
                     let hop = plan.add(PNode::sum(NodeKey::Hop(sid), tap_w));
-                    plan.feed(tap, 0, tap_w, hop, 0, tap_w, false).gain = Some(amount_param);
+                    plan.feed(tap, tap_from, tap_w, hop, 0, tap_w, false).gain = Some(amount_param);
                     plan.feed(hop, 0, tap_w, dest, to_channel, dest_w, sidechain);
                 } else {
-                    plan.feed(tap, 0, tap_w, dest, to_channel, dest_w, sidechain).gain = Some(amount_param);
+                    plan.feed(tap, tap_from, tap_w, dest, to_channel, dest_w, sidechain).gain = Some(amount_param);
                 }
             }
         }

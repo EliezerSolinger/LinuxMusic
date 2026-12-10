@@ -114,6 +114,21 @@ impl Bench {
         bench
     }
 
+    /// An effect with `extras` extra stereo outputs (a crossover's bands), as the compiler lays its node out: not in
+    /// place, `channels` inputs and `channels + 2 * extras` outputs, the main output's channels first. Render it with
+    /// [`Bench::render`]: every output channel comes back
+    pub fn effect_split(
+        processor: Box<dyn Processor>,
+        spec: ProcessSpec,
+        channels: usize,
+        extras: usize,
+        seed: u64,
+        input: InputFn,
+    ) -> Self {
+        let shape = BlockShape { inputs: channels, outputs: channels + 2 * extras, sidechain: 0, in_place: false };
+        Self::new(processor, spec, shape, seed, Some(input))
+    }
+
     fn new(
         processor: Box<dyn Processor>,
         spec: ProcessSpec,

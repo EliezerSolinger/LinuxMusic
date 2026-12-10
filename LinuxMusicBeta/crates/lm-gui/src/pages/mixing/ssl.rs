@@ -937,7 +937,7 @@ impl MixingPage {
         let peak = self.peaks.get(&id).copied().unwrap_or(-100.0);
         // the selected channel's route to this one (MixerView::updateMixerChannel), small, over the meter
         let selected = self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).filter(|s| s.id != id);
-        let send_from_selected = selected.and_then(|s| s.sends.iter().find(|x| x.to == id));
+        let send_from_selected = selected.and_then(|s| s.sends.iter().find(|x| x.to == id && x.source.is_none()));
         let receives = selected.is_some_and(|s| ch.output == Some(s.id) || ch.sends.iter().any(|x| x.to == s.id));
         let loops = selected.is_none_or(|s| super::leads_to(chs, id, s.id));
         let route = div()

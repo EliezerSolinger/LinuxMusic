@@ -603,7 +603,11 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(reference("to", &[KIND_CHANNEL, KIND_PLUGIN], OnRemove::RemoveOwner))
             .field(FieldSpec::new("port", FieldKind::Text).optional())
             .field(FieldSpec::real("amount", 0.0, 4.0, 1.0))
-            .field(FieldSpec::bool("pre", false)),
+            .field(FieldSpec::bool("pre", false))
+            // The send is taken from an extra output port (`sourcePort`) of one of the owner channel's inserts (a
+            // crossover's band), not from the channel's signal; `pre` then means nothing. Absent: the channel's
+            .field(reference("source", &[KIND_PLUGIN], OnRemove::RemoveOwner).optional())
+            .field(FieldSpec::new("sourcePort", FieldKind::Text).optional()),
         NodeSchema::new(ty::MIXER, 4)
             // The sound of the analog desk's VCAs (the faders' and the VCA compressors' gain cells, I-23.12).
             // Absent: off (a project from before it sounds as it did); a new project has it on

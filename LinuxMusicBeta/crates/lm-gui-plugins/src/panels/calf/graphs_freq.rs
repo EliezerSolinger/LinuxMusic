@@ -14,6 +14,7 @@ pub fn hook(unit: &str, param: &str) -> Option<GraphKind> {
         ("eq5" | "eq8" | "eq12", "ls_freq") => equalizer,
         ("filter", "freq") => filter,
         ("envelopefilter", "res") => envelope_filter,
+        ("filterclavier", "mode") => filterclavier,
         ("deesser", "f1_freq") => deesser,
         ("emphasis", _) => emphasis,
         ("transientdesigner", "hipass") => transient_band,
@@ -99,6 +100,28 @@ fn filter(cx: &SurfaceCx<'_>, d: &Wd) -> Scene {
     s.lines = freq_grid(256.0, 0.4);
     let sr = e.sr();
     let (bq, order) = filter_module(e.f("freq"), e.f("res"), e.choice("mode"), sr as f32, 1.0);
+    let data = s.response(256.0, 0.4, |f| cascade_gain(&bq, order, f, sr));
+    s.curve(data, GRAPH_DEFAULT);
+    s
+}
+
+/// The filterclavier: Calf draws the filter as it is now (the cutoff of the last note, the velocity's resonance and gain).
+/// The port's live frame carries them after the output parameters (cutoff, resonance, gain: the eleven values); without
+/// a frame the filter is drawn at the unit's start-up state, no note played (the note before the first, -1)
+fn filterclavier(cx: &SurfaceCx<'_>, d: &Wd) -> Scene {
+    let e = Env { cx, d };
+    let mut s = Scene::new(d);
+    s.lines = freq_grid(256.0, 0.4);
+    let sr = e.sr();
+    let live = cx.frame.get(8..11).filter(|v| v.iter().all(|x| x.is_finite() && *x > 0.0));
+    let (freq, res, gain) = match live {
+        Some(v) => (v[0], v[1], v[2]),
+        None => {
+            let note = -1.0 + f64::from(e.f("transpose")) - 69.0 + f64::from(e.f("detune")) / 100.0;
+            ((440.0 * 2.0f64.powf(note / 12.0)) as f32, 0.707, 1.0)
+        }
+    };
+    let (bq, order) = filter_module(freq, res, e.choice("mode"), sr as f32, gain);
     let data = s.response(256.0, 0.4, |f| cascade_gain(&bq, order, f, sr));
     s.curve(data, GRAPH_DEFAULT);
     s

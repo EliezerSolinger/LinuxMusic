@@ -796,6 +796,13 @@ impl Default for GainSmoothing {
 }
 
 impl GainSmoothing {
+    /// `set_now(value)`: the value and the target at once, no ramp
+    pub fn set_now(&mut self, value: f32) {
+        self.value = value;
+        self.old = value;
+        self.count = 0;
+    }
+
     /// `set_inertia(source)`: a new target starts a ramp from the value there is now
     pub fn set_inertia(&mut self, source: f32) {
         if source != self.old {
@@ -1096,17 +1103,21 @@ pub fn sine_table(n: usize, multiplier: f64) -> Vec<i32> {
 /// The bands of Calf's `dsp::crossover` as the four-band units use it (`init(2, 4, sr)`)
 pub const CROSSOVER_BANDS: usize = 4;
 
-/// Calf's `dsp::crossover` (`audio_fx.cpp`) for two channels and four bands, as the Multiband Compressor and the
-/// Multiband Gate use it. The split frequencies are set one at a time, each clamped between its neighbours (the
-/// clamps read the values the other splits had at the time); the mode is 1 for LR4 (two sections per split, Q
-/// 0.707) and 2 for LR8 (four sections, Q 0.54 and 1.34). Each band is the low-pass of the split above it times the
+/// Calf's `dsp::crossover` (`audio_fx.cpp`) for two channels and four bands (the Multiband Compressor and Gate), or two
+/// to four (the X-Over units: [`Crossover::with_bands`]). The split frequencies are set one at a time, each clamped between its neighbours (the
+/// clamps read the values the other splits had at the time); the mode is 0 for LR2 (one section per split, Q 0.5),
+/// 1 for LR4 (two sections, Q 0.707) and 2 for LR8 (four sections, Q 0.54 and 1.34). Each band is the low-pass of the split above it times the
 /// high-pass of the split below it, per channel; `out[channel][band]` holds the last sample's bands.
 #[derive(Clone, Copy, Debug)]
 pub struct Crossover {
     /// The mode: 1 is LR4, 2 is LR8; -1 before the first setting
     mode: i32,
     srate: u32,
+    /// The bands the crossover splits into (`init(2, bands, sr)`): 2 to 4
+    bands: usize,
     freq: [f32; CROSSOVER_BANDS],
+    /// Each band's level (`set_level`), a factor on the band's output; 1 until set
+    level: [f32; CROSSOVER_BANDS],
     /// [channel][split][section]: the low-pass of a band, and the high-pass of the band above a split
     pub lp: [[[Biquad; 4]; CROSSOVER_BANDS]; 2],
     pub hp: [[[Biquad; 4]; CROSSOVER_BANDS]; 2],
@@ -1117,10 +1128,17 @@ pub struct Crossover {
 impl Crossover {
     /// Calf's constructor and `init(2, 4, sr)`: the splits at 1 Hz until they are set
     pub fn new(srate: u32) -> Crossover {
+        Self::with_bands(srate, CROSSOVER_BANDS)
+    }
+
+    /// `init(2, bands, sr)` for 2 to 4 bands
+    pub fn with_bands(srate: u32, bands: usize) -> Crossover {
         Crossover {
             mode: -1,
             srate,
+            bands: bands.clamp(2, CROSSOVER_BANDS),
             freq: [1.0; CROSSOVER_BANDS],
+            level: [1.0; CROSSOVER_BANDS],
             lp: [[[Biquad::default(); 4]; CROSSOVER_BANDS]; 2],
             hp: [[[Biquad::default(); 4]; CROSSOVER_BANDS]; 2],
             out: [[0.0; CROSSOVER_BANDS]; 2],
@@ -1133,7 +1151,7 @@ impl Crossover {
         if b > 0 {
             f = cmax(self.freq[b - 1] * 1.1, f);
         }
-        if b + 2 < CROSSOVER_BANDS {
+        if b + 2 < self.bands {
             f = cmin(self.freq[b + 1] * 0.9, f);
         }
         f = cmax(10.0, cmin(20_000.0, f));
@@ -1186,20 +1204,30 @@ impl Crossover {
             return;
         }
         self.mode = m;
-        for i in 0..CROSSOVER_BANDS - 1 {
+        for i in 0..self.bands - 1 {
             let f = self.freq[i];
             self.set_filter(i, f, true);
         }
     }
 
+    /// `set_level(b, l)`: the factor on band `b`'s output
+    pub fn set_level(&mut self, b: usize, l: f32) {
+        self.level[b] = l;
+    }
+
     /// `process`: splits one stereo sample into the bands (`out`)
     pub fn process(&mut self, data: [f32; 2]) {
-        let count = if self.mode == 2 { 4 } else { 2 };
+        // `get_filter_count`: LR2 one section, LR4 two, LR8 four (the multiband units use LR4 and LR8 only)
+        let count = match self.mode {
+            2 => 4,
+            1 => 2,
+            _ => 1,
+        };
         for c in 0..2 {
-            for b in 0..CROSSOVER_BANDS {
+            for b in 0..self.bands {
                 let mut o = data[c];
                 for f in 0..count {
-                    if b + 1 < CROSSOVER_BANDS {
+                    if b + 1 < self.bands {
                         o = self.lp[c][b][f].process(f64::from(o)) as f32;
                         self.lp[c][b][f].sanitize();
                     }
@@ -1208,7 +1236,8 @@ impl Crossover {
                         self.hp[c][b - 1][f].sanitize();
                     }
                 }
-                self.out[c][b] = o;
+                // (the band's level: 1 for the units that never set it, which leaves the bits as they are)
+                self.out[c][b] = o * self.level[b];
             }
         }
     }
@@ -1816,6 +1845,13 @@ impl ExpInertia {
 
     pub fn length(&self) -> i32 {
         self.len
+    }
+
+    /// `set_now(value)`: the value and the target at once, no ramp
+    pub fn set_now(&mut self, value: f32) {
+        self.value = value;
+        self.old = value;
+        self.count = 0;
     }
 
     /// `set_inertia(source)`: a new target starts a ramp from the value there is now

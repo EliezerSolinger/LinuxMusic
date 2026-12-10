@@ -17,6 +17,20 @@
 //! from its own signal, as Calf's "sidechain off" does. Every pair of channels gets the same stereo key (a mono
 //! channel's key is read the same way, both sides).
 //!
+//! An effect can have **extra outputs** (a crossover's bands): it declares [`Effect::EXTRA_OUTPUTS`] and the
+//! descriptor's ports [`split_ports`] (one stereo port per output, `"band1"`, `"band2"`...). The channel's chain goes
+//! on from the effect's main output, which is what the algorithm leaves in the frames it is given; the extra outputs
+//! are written by [`Effect::process_split`] into the frames it is given for each, and each can be routed to another
+//! channel (a send of the channel that holds the insert, taken from the port: `source`/`sourcePort`). The extra
+//! outputs are the first pair's: a channel wider than two channels runs one copy per pair, but only the first pair's
+//! copy has outputs to give.
+//!
+//! An effect can follow the **notes** of the track that plays into its channel ([`Effect::MIDI`], and the descriptor's
+//! ports [`midi_ports`]): every MIDI track one of whose outputs goes to the channel that holds the insert (the tracks
+//! the insert hears, not the ones further up the chain) plays into it as it plays into its instrument, the notes reaching [`Effect::note_on`] and
+//! [`Effect::note_off`] at their sample (the piece is cut there), every pair getting the same notes. The track's note
+//! effects do not apply to it (they are the instrument's chain).
+//!
 //! A rebuilt effect adopts its predecessor's sound ([`Effect::adopt`]): delay lines, filter memories, envelopes go
 //! on where they were, with the new settings.
 
@@ -62,6 +76,16 @@ pub trait Effect: Send + 'static {
     /// ports (the compiler and the GUI see the port there), and it gets the key in [`Effect::process_keyed`]
     const SIDECHAIN: bool = false;
 
+    /// How many extra stereo outputs the effect has (a crossover's bands): it must then declare [`split_ports`] as its
+    /// descriptor's ports (as many ports as this), and gets the outputs in [`Effect::process_split`]. At most
+    /// [`MAX_EXTRA_OUTPUTS`]
+    const EXTRA_OUTPUTS: usize = 0;
+
+    /// Whether the effect follows the notes of the track that plays into its channel: it must then declare
+    /// [`midi_ports`] (or its own ports with a [`lm_plugin::Port::midi`]), and gets the notes in [`Effect::note_on`] and
+    /// [`Effect::note_off`]
+    const MIDI: bool = false;
+
     /// The parameters that only set the two sides apart, each with the value at which it does nothing: on a mono
     /// channel they stay there, whatever the state and the events say
     const MONO_REST: &'static [(usize, f32)] = &[];
@@ -82,6 +106,25 @@ pub trait Effect: Send + 'static {
     fn process_keyed(&mut self, frames: &mut [[f32; 2]], _key: Option<&[[f32; 2]]>) {
         self.process(frames);
     }
+
+    /// [`Effect::process`] for an effect with [`Effect::EXTRA_OUTPUTS`]: `frames` is the main output (the effect works
+    /// in place on it, as in `process`) and `outs` are the extra outputs, `EXTRA_OUTPUTS` of them, zeroed, each with room
+    /// for `GRID` frames of which the first `frames.len()` are the piece. The default leaves the extras silent. Never
+    /// allocates
+    fn process_split(&mut self, frames: &mut [[f32; 2]], _outs: &mut [[[f32; 2]; GRID]]) {
+        self.process(frames);
+    }
+
+    /// A note starts on the track that plays into the channel (only an effect with [`Effect::MIDI`] hears it).
+    /// `velocity` is 0 to 1; `key` 0 to 127
+    fn note_on(&mut self, _channel: u8, _key: u8, _velocity: f32) {}
+
+    /// The note on `key` ends
+    fn note_off(&mut self, _channel: u8, _key: u8, _velocity: f32) {}
+
+    /// Every sounding note goes to its release (stop, locate, a loop wrap): what the effect does for a note-off of the
+    /// note it follows
+    fn notes_released(&mut self) {}
 
     /// Forgets the sound (delay lines, filter memories, envelopes): the panic command
     fn reset(&mut self);
@@ -119,6 +162,9 @@ pub fn raise_peaks(peaks: &mut [f32; 2], frames: &[[f32; 2]]) {
     }
 }
 
+/// The most extra outputs an effect can have
+pub const MAX_EXTRA_OUTPUTS: usize = 8;
+
 /// The processor of an effect: one algorithm per pair of channels
 pub struct EffectProcessor<E: Effect> {
     pairs: Vec<E>,
@@ -128,6 +174,8 @@ pub struct EffectProcessor<E: Effect> {
     piece: [[f32; 2]; GRID],
     /// The key's frames of the piece
     key: [[f32; 2]; GRID],
+    /// The extra outputs' frames of the piece (the first `E::EXTRA_OUTPUTS` are used)
+    extra: Vec<[[f32; 2]; GRID]>,
 }
 
 impl<E: Effect> std::fmt::Debug for EffectProcessor<E> {
@@ -154,7 +202,15 @@ impl<E: Effect> EffectProcessor<E> {
             }
         }
         let latency = pairs[0].latency();
-        Ok(Box::new(Self { pairs, channels, latency, piece: [[0.0; 2]; GRID], key: [[0.0; 2]; GRID] }))
+        assert!(E::EXTRA_OUTPUTS <= MAX_EXTRA_OUTPUTS, "an effect has at most {MAX_EXTRA_OUTPUTS} extra outputs");
+        Ok(Box::new(Self {
+            pairs,
+            channels,
+            latency,
+            piece: [[0.0; 2]; GRID],
+            key: [[0.0; 2]; GRID],
+            extra: vec![[[0.0; 2]; GRID]; E::EXTRA_OUTPUTS],
+        }))
     }
 
     /// The algorithm of the first pair (tests)
@@ -185,23 +241,28 @@ impl<E: Effect> EffectProcessor<E> {
                 }
             }
         }
+        // On a node that is not in place (an effect with extra outputs) the signal is in the inputs and the outputs
+        // start silent; in place, the outputs hold the signal
+        let in_place = cx.buffers.is_in_place();
+        let extras_there = cx.buffers.outputs() >= channels + 2 * E::EXTRA_OUTPUTS;
         for (p, fx) in self.pairs.iter_mut().enumerate() {
             fx.transport(&transport);
             let (l, r) = (2 * p, (2 * p + 1).min(channels - 1));
             let piece = &mut self.piece[..n];
-            {
-                let left = &cx.buffers.in_out(l)[at..at + n];
-                for (frame, x) in piece.iter_mut().zip(left) {
-                    frame[0] = *x;
+            for (side, ch) in [(0, l), (1, r)] {
+                let from = if in_place { &cx.buffers.in_out(ch)[at..at + n] } else { &cx.buffers.input(ch)[at..at + n] };
+                for (frame, x) in piece.iter_mut().zip(from) {
+                    frame[side] = *x;
                 }
             }
-            {
-                let right = &cx.buffers.in_out(r)[at..at + n];
-                for (frame, x) in piece.iter_mut().zip(right) {
-                    frame[1] = *x;
+            if E::EXTRA_OUTPUTS > 0 {
+                for out in &mut self.extra {
+                    out[..n].fill([0.0; 2]);
                 }
+                fx.process_split(piece, &mut self.extra);
+            } else {
+                fx.process_keyed(piece, keyed.then(|| &self.key[..n]));
             }
-            fx.process_keyed(piece, keyed.then(|| &self.key[..n]));
             if r == l {
                 // a mono channel: one signal out, the mean of the sides
                 let left = &mut cx.buffers.in_out(l)[at..at + n];
@@ -213,11 +274,20 @@ impl<E: Effect> EffectProcessor<E> {
                 for (x, frame) in left.iter_mut().zip(piece.iter()) {
                     *x = frame[0];
                 }
-            }
-            if r != l {
                 let right = &mut cx.buffers.in_out(r)[at..at + n];
                 for (x, frame) in right.iter_mut().zip(piece.iter()) {
                     *x = frame[1];
+                }
+            }
+            // The extra outputs: the first pair's, after the channel's own, a stereo pair each
+            if E::EXTRA_OUTPUTS > 0 && p == 0 && extras_there {
+                for (k, out) in self.extra.iter().enumerate() {
+                    for side in 0..2 {
+                        let to = &mut cx.buffers.output(channels + 2 * k + side)[at..at + n];
+                        for (x, frame) in to.iter_mut().zip(&out[..n]) {
+                            *x = frame[side];
+                        }
+                    }
                 }
             }
         }
@@ -242,6 +312,21 @@ impl<E: Effect> EffectProcessor<E> {
             EventKind::AllSoundOff => {
                 for fx in &mut self.pairs {
                     fx.reset();
+                }
+            }
+            EventKind::NoteOn { channel, key, velocity, .. } if E::MIDI => {
+                for fx in &mut self.pairs {
+                    fx.note_on(channel, key, velocity);
+                }
+            }
+            EventKind::NoteOff { channel, key, velocity, .. } if E::MIDI => {
+                for fx in &mut self.pairs {
+                    fx.note_off(channel, key, velocity);
+                }
+            }
+            EventKind::AllNotesRelease if E::MIDI => {
+                for fx in &mut self.pairs {
+                    fx.notes_released();
                 }
             }
             _ => {}
@@ -328,6 +413,17 @@ pub fn no_ports(_: &Value) -> Ports {
 /// has one stereo sidechain input, `"sidechain"` (the key the mixer's sidechain menus send to)
 pub fn sidechain_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: vec![lm_plugin::Port::new("sidechain", 2)] }
+}
+
+/// The ports of an effect with extra outputs ([`Effect::EXTRA_OUTPUTS`] = `N`): the extras are stereo ports named
+/// `"band1"`..`"bandN"` (the main output is the channel's own and is not a port)
+pub fn split_ports<const N: usize>(_: &Value) -> Ports {
+    Ports { outputs: (1..=N).map(|i| lm_plugin::Port::new(&format!("band{i}"), 2)).collect(), sidechains: Vec::new() }
+}
+
+/// The ports of an effect that follows the notes ([`Effect::MIDI`]): one MIDI input, `"notes"`
+pub fn midi_ports(_: &Value) -> Ports {
+    Ports { outputs: Vec::new(), sidechains: vec![lm_plugin::Port::midi("notes")] }
 }
 
 /// An effect's parameters, in the order of its schema's `params`: their values now, and the values the last piece

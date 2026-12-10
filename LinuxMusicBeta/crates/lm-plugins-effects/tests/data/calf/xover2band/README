@@ -1,0 +1,21 @@
+Reference outputs of the Calf X-Over 2 Band (XOver2Band), veal.so, for tests/calf_xover2band.rs.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32, 4 channels a frame (the
+bands' outputs in the renderer's order: band 1 L, band 1 R, band 2 L...), 48000 Hz, 5256 frames (256 of silence, then 5000). The inputs are generated
+by the test itself (`write_references_inputs`: LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_xover2band
+write_references_inputs); they are not committed. They were written to <dir>, and the renderer was run from this folder
+with the commands below (<dir> is that folder; <veal.so> is build/plugins/ladspa/veal.so).
+
+Renderer: tools/ladspa-ab/render.c. Binary: /private/tmp/claude-501/wt/ladspa-ab/render (if it is missing:
+cc -O2 -o /private/tmp/claude-501/wt/ladspa-ab/render tools/ladspa-ab/render.c).
+
+Every control is given explicitly (the LADSPA hints differ from metadata.cpp for the transitions' defaults). Gains are
+linear, delays in ms, transitions in Hz. Filter Mode 0 is LR2, 1 is LR4, 2 is LR8. The renderer's bands are numbered 1 to
+N (the port's band outputs band1..bandN). Each input starts with 256 frames of silence: the original's first transition
+sits at 10 Hz for its first two blocks of 256 (a start-up defect the port does not have, see calf/xover.rs).
+
+Commands (each file is rendered from the input of the same name in <dir>):
+
+render <veal.so> XOver2Band 48000 <dir>/defaults.in.f32 defaults.f32 "Filter Mode=1" "Gain=1" "Transition 1=1000" "Gain 1=1" "Active 1=1" "Phase 1=0" "Delay 1=0" "Gain 2=1" "Active 2=1" "Phase 2=0" "Delay 2=0"
+render <veal.so> XOver2Band 48000 <dir>/lr8_delay_phase.in.f32 lr8_delay_phase.f32 "Filter Mode=2" "Gain=2" "Transition 1=3000" "Gain 1=0.5" "Active 1=1" "Phase 1=0" "Delay 1=0" "Gain 2=1" "Active 2=1" "Phase 2=1" "Delay 2=5"
+render <veal.so> XOver2Band 48000 <dir>/lr2_clicks_ring.in.f32 lr2_clicks_ring.f32 "Filter Mode=0" "Gain=1" "Transition 1=400" "Gain 1=1" "Active 1=1" "Phase 1=0" "Delay 1=20" "Gain 2=1.5" "Active 2=1" "Phase 2=0" "Delay 2=3.3"

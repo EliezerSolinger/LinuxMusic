@@ -1,0 +1,21 @@
+Reference outputs of the Calf X-Over 3 Band (XOver3Band), veal.so, for tests/calf_xover3band.rs.
+
+Each <case>.f32 is the original's output for the case's input: interleaved little-endian f32, 6 channels a frame (the
+bands' outputs in the renderer's order: band 1 L, band 1 R, band 2 L...), 48000 Hz, 3856 frames (256 of silence, then 3600). The inputs are generated
+by the test itself (`write_references_inputs`: LM_CALF_REFS_OUT=<dir> cargo test -p lm-plugins-effects --test calf_xover3band
+write_references_inputs); they are not committed. They were written to <dir>, and the renderer was run from this folder
+with the commands below (<dir> is that folder; <veal.so> is build/plugins/ladspa/veal.so).
+
+Renderer: tools/ladspa-ab/render.c. Binary: /private/tmp/claude-501/wt/ladspa-ab/render (if it is missing:
+cc -O2 -o /private/tmp/claude-501/wt/ladspa-ab/render tools/ladspa-ab/render.c).
+
+Every control is given explicitly (the LADSPA hints differ from metadata.cpp for the transitions' defaults). Gains are
+linear, delays in ms, transitions in Hz. Filter Mode 0 is LR2, 1 is LR4, 2 is LR8. The renderer's bands are numbered 1 to
+N (the port's band outputs band1..bandN). Each input starts with 256 frames of silence: the original's first transition
+sits at 10 Hz for its first two blocks of 256 (a start-up defect the port does not have, see calf/xover.rs).
+
+Commands (each file is rendered from the input of the same name in <dir>):
+
+render <veal.so> XOver3Band 48000 <dir>/defaults.in.f32 defaults.f32 "Filter Mode=1" "Gain=1" "Transition 1=150" "Transition 2=3000" "Gain 1=1" "Active 1=1" "Phase 1=0" "Delay 1=0" "Gain 2=1" "Active 2=1" "Phase 2=0" "Delay 2=0" "Gain 3=1" "Active 3=1" "Phase 3=0" "Delay 3=0"
+render <veal.so> XOver3Band 48000 <dir>/lr8_phase_levels.in.f32 lr8_phase_levels.f32 "Filter Mode=2" "Gain=0.5" "Transition 1=200" "Transition 2=2500" "Gain 1=1" "Active 1=1" "Phase 1=1" "Delay 1=0" "Gain 2=4" "Active 2=1" "Phase 2=0" "Delay 2=0" "Gain 3=1" "Active 3=1" "Phase 3=0" "Delay 3=2.5"
+render <veal.so> XOver3Band 48000 <dir>/lr2_hot_inactive.in.f32 lr2_hot_inactive.f32 "Filter Mode=0" "Gain=1" "Transition 1=150" "Transition 2=3000" "Gain 1=1" "Active 1=1" "Phase 1=0" "Delay 1=7.77" "Gain 2=1" "Active 2=0" "Phase 2=0" "Delay 2=0" "Gain 3=3" "Active 3=1" "Phase 3=0" "Delay 3=0"

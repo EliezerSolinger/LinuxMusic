@@ -1335,7 +1335,14 @@ impl CorePort for FakePort {
             category: Arc::from(demo::category(id)),
             third_party: false,
             latency: demo::latency(id),
-            sidechain: demo::ports(id, &Value::empty_object()).is_some_and(|p| !p.sidechains.is_empty()),
+            sidechain: demo::ports(id, &Value::empty_object()).is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
+            outputs: if *instrument {
+                Vec::new()
+            } else {
+                demo::ports(id, &Value::empty_object())
+                    .map(|p| p.outputs.iter().filter(|p| &*p.key != "main").map(|p| p.key.clone()).collect())
+                    .unwrap_or_default()
+            },
         })
         .chain(self.real_plugins.iter().map(|(id, instrument)| lm_port::PluginInfo {
             id: Arc::clone(id),
@@ -1346,6 +1353,7 @@ impl CorePort for FakePort {
             latency: 0,
             // the real plugins' ports are the core's (the LocalPort answers them); the fake does not run them
             sidechain: false,
+            outputs: Vec::new(),
         }))
         .collect()
     }

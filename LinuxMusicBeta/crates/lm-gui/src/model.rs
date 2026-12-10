@@ -304,6 +304,9 @@ pub struct SendView {
     pub pre: bool,
     /// the input of the plugin it feeds (`"sidechain"`), when it goes to an insert rather than a channel
     pub port: Option<Arc<str>>,
+    /// The insert (of the channel that owns the send) and its extra output port the send is taken from, when it is
+    /// the output of a plugin (a crossover's band) and not the channel's own signal
+    pub source: Option<(NodeId, Arc<str>)>,
 }
 
 #[derive(Clone, Debug)]
@@ -383,6 +386,7 @@ pub fn channels(root: &Value) -> Vec<ChannelView> {
                             amount: real(s, "amount", 1.0),
                             pre: flag(s, "pre"),
                             port: s.get("port").and_then(Value::as_shared_text).cloned(),
+                            source: ref_of(s, "source").zip(s.get("sourcePort").and_then(Value::as_shared_text).cloned()),
                         })
                     })
                     .collect(),

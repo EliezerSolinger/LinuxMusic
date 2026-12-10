@@ -17,10 +17,13 @@ use lm_state::{ParamSpec, Resource, Value};
 pub struct PluginShape {
     /// Channels of the main input: 0 for an instrument
     pub inputs: u16,
-    /// The output ports, the first being the main one. An insert uses only the main one
+    /// The output ports, the first being the main one: an insert's chain goes on from it only; the others of an
+    /// effect (a crossover's bands) can be the source of a send of its channel (`source`/`sourcePort`)
     pub outputs: Vec<Port>,
-    /// The sidechain input ports a send can feed (`"port"` of a send)
+    /// The sidechain input ports a send can feed (`"port"` of a send); audio only (the MIDI input is `midi_in`)
     pub sidechains: Vec<Port>,
+    /// An effect that follows the notes of the tracks that play into its channel (`Port::midi`)
+    pub midi_in: bool,
     /// It takes notes (an instrument): the track's MIDI items and live MIDI go to it
     pub notes: bool,
     /// A note effect: no audio, chained before the track's instrument (`PluginKind::NoteEffect`)
@@ -30,7 +33,7 @@ pub struct PluginShape {
 impl PluginShape {
     /// An instrument with these output ports
     pub fn instrument(outputs: Vec<Port>) -> Self {
-        Self { inputs: 0, outputs, sidechains: Vec::new(), notes: true, note_effect: false }
+        Self { inputs: 0, outputs, sidechains: Vec::new(), midi_in: false, notes: true, note_effect: false }
     }
 
     /// An effect working on `channels` channels in and out
@@ -39,6 +42,7 @@ impl PluginShape {
             inputs: channels,
             outputs: vec![Port::new("main", u32::from(channels))],
             sidechains: Vec::new(),
+            midi_in: false,
             notes: false,
             note_effect: false,
         }
@@ -46,7 +50,20 @@ impl PluginShape {
 
     /// A note effect: no audio at all
     pub fn note_effect() -> Self {
-        Self { inputs: 0, outputs: Vec::new(), sidechains: Vec::new(), notes: false, note_effect: true }
+        Self {
+            inputs: 0,
+            outputs: Vec::new(),
+            sidechains: Vec::new(),
+            midi_in: false,
+            notes: false,
+            note_effect: true,
+        }
+    }
+
+    /// The channels of the main output port (the first): where an insert's chain goes on from. An effect's main
+    /// output is as wide as its channel; the extra outputs come after it
+    pub fn main_channels(&self) -> u16 {
+        self.outputs.first().map_or(0, |p| clamp_channels(p.channels))
     }
 
     /// The channels of all the output ports together
@@ -108,10 +125,16 @@ impl PluginCatalog for lm_plugin::Registry {
         let mut shape = match kind {
             lm_plugin::PluginKind::Instrument => PluginShape::instrument(ports.outputs),
             // An effect works in place on all the channels of the channel it is inserted in
-            lm_plugin::PluginKind::Effect => PluginShape::effect(channels),
+            lm_plugin::PluginKind::Effect => {
+                let mut shape = PluginShape::effect(channels);
+                // (the extra outputs, if any, come after the main one; a port a plugin names "main" is the channel's)
+                shape.outputs.extend(ports.outputs.iter().filter(|p| !p.midi && &*p.key != "main").cloned());
+                shape
+            }
             lm_plugin::PluginKind::NoteEffect => PluginShape::note_effect(),
         };
-        shape.sidechains = ports.sidechains;
+        shape.midi_in = ports.sidechains.iter().any(|p| p.midi);
+        shape.sidechains = ports.sidechains.into_iter().filter(|p| !p.midi).collect();
         Some(shape)
     }
 

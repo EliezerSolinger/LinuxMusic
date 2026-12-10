@@ -1,0 +1,16 @@
+{
+  "plugin:calf-filterclavier": {
+    "defaults": {
+      "mode": "6db_oct_bandpass",
+      "params": {
+        "detune": 0.0,
+        "inertia": 20.0,
+        "level_in": 1.0,
+        "level_out": 1.0,
+        "maxres": 32.0,
+        "transpose": 0.0
+      }
+    },
+    "version": 1
+  }
+}

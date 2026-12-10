@@ -779,6 +779,64 @@ fn sends(cx: &mut TestAppContext) {
     assert!(!channel(&ws, cx, a).sends.iter().any(|s| s.to == b), "a second click removes it");
 }
 
+/// An insert's extra outputs (a crossover's bands): the insert's menu lists each with the channels it can go to; a
+/// click makes the send taken from the output port (of the channel that holds the insert), a second click removes it,
+/// and the channel's own send button does not touch it
+#[gpui::test]
+fn an_inserts_extra_output_is_sent_to_a_channel(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let normal: Vec<NodeId> = model::channels(&root(&ws, cx))
+        .iter()
+        .filter(|c| c.kind == ChannelKind::Normal)
+        .skip(1)
+        .take(2)
+        .map(|c| c.id)
+        .collect();
+    let (a, b) = (normal[0], normal[1]);
+    let node = Value::object([("plugin", Value::text("crossover")), ("state", Value::empty_object())]);
+    let op = lm_port::EditOp::Insert {
+        temp: 1,
+        parent: lm_port::Ref::Id(a),
+        list: "inserts".into(),
+        index: 0,
+        node,
+    };
+    core(&ws, cx).update(cx, |core, _| {
+        core.report(|pt| pt.apply(lm_port::Label::new("test"), vec![op]));
+    });
+    settle(cx);
+    let insert = channel(&ws, cx, a).inserts[0].id;
+    let p = center(cx, &format!("led-{}-0", a.number));
+    button_at(cx, p, MouseButton::Right, 1);
+    click(cx, &format!("menu-sub-out-{}-band1", insert.number));
+    click(cx, &format!("menu-effect-out-band1-{}", b.number));
+    let sends = |cx: &mut VisualTestContext| channel(&ws, cx, a).sends;
+    let made = sends(cx);
+    assert_eq!(made.len(), 1, "one send");
+    assert_eq!(made[0].to, b);
+    assert_eq!(made[0].source.as_ref().map(|(i, k)| (*i, k.to_string())), Some((insert, "band1".to_owned())));
+    // the other band is a send of its own; the same one again removes it
+    let p = center(cx, &format!("led-{}-0", a.number));
+    button_at(cx, p, MouseButton::Right, 1);
+    click(cx, &format!("menu-sub-out-{}-band2", insert.number));
+    click(cx, &format!("menu-effect-out-band2-{}", b.number));
+    assert_eq!(sends(cx).len(), 2, "a send for each band");
+    let p = center(cx, &format!("led-{}-0", a.number));
+    button_at(cx, p, MouseButton::Right, 1);
+    click(cx, &format!("menu-sub-out-{}-band1", insert.number));
+    click(cx, &format!("menu-effect-out-band1-{}", b.number));
+    let left = sends(cx);
+    assert_eq!(left.len(), 1, "the first band's send is gone");
+    assert_eq!(left[0].source.as_ref().map(|(_, k)| k.to_string()), Some("band2".to_owned()));
+    // the strip's send button makes the channel's own send, beside them
+    select_strip(&ws, cx, a);
+    click(cx, &format!("send-{}", b.number));
+    assert_eq!(sends(cx).iter().filter(|s| s.source.is_none()).count(), 1, "the channel's own send");
+    click(cx, &format!("send-{}", b.number));
+    assert_eq!(sends(cx).len(), 1, "and its removal leaves the band's");
+}
+
 /// ←/→ select; ↑/↓ the selected fader 1 dB, Shift 3 dB, Ctrl 0.1 dB (F-MIX-013); Alt+→ moves the channel; Delete
 /// removes it;
 /// Shift+Insert adds one

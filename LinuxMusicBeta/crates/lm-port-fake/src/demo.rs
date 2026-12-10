@@ -41,6 +41,8 @@ pub const PLUGINS: &[(&str, bool, &[Param])] = &[
     ("reverb", false, &[("size", 0.0, 1.0, 0.6), ("damping", 0.0, 1.0, 0.4), ("mix", 0.0, 1.0, 1.0)]),
     ("delay", false, &[("time", 0.01, 2.0, 0.375), ("feedback", 0.0, 0.95, 0.35), ("mix", 0.0, 1.0, 1.0)]),
     ("limiter", false, &[("ceiling", -12.0, 0.0, -0.3), ("release", 1.0, 1000.0, 50.0)]),
+    // An effect with extra outputs (the two bands of a crossover)
+    ("crossover", false, &[("freq", 20.0, 20000.0, 1000.0)]),
     // The note effects (Kind::NoteEffect): no audio, the same keys as lm-plugins-noteeffects
     (
         "arpeggiator",
@@ -235,6 +237,7 @@ pub fn ports(plugin: &str, state: &Value) -> Option<Ports> {
         "compressor" => {
             Some(Ports { outputs: vec![Port::new("main", 2)], sidechains: vec![Port::new("sidechain", 2)] })
         }
+        "crossover" => Some(Ports { outputs: vec![Port::new("band1", 2), Port::new("band2", 2)], sidechains: vec![] }),
         p if NOTE_EFFECTS.contains(&p) => Some(Ports { outputs: vec![], sidechains: vec![] }),
         p if PLUGINS.iter().any(|(id, ..)| *id == p) => {
             Some(Ports { outputs: vec![Port::new("main", 2)], sidechains: vec![] })

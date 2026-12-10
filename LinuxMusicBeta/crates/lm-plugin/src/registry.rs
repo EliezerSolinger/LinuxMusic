@@ -98,7 +98,7 @@ fn definition(id: &str, problem: &'static str) -> Error {
 }
 
 /// Checks the ports a plugin gives for a state: at least one output for an instrument, keys valid and unique,
-/// 1 to 64 channels each (the document's rule, M1)
+/// 1 to 64 channels each (the document's rule, M1); a MIDI port (an effect's only) has none
 pub fn check_ports(id: &str, kind: PluginKind, ports: &Ports) -> Result<()> {
     if kind == PluginKind::Instrument && ports.outputs.is_empty() {
         return Err(definition(id, "no_outputs"));
@@ -116,7 +116,12 @@ pub fn check_ports(id: &str, kind: PluginKind, ports: &Ports) -> Result<()> {
         if !seen.insert(key.to_owned()) {
             return Err(definition(id, "duplicate_port").arg("port", key));
         }
-        if !(1..=64).contains(&port.channels) {
+        // (an audio port has 1 to 64 channels; a MIDI port has none)
+        if port.midi {
+            if port.channels != 0 || kind != PluginKind::Effect {
+                return Err(definition(id, "port_channels").arg("port", key));
+            }
+        } else if !(1..=64).contains(&port.channels) {
             return Err(definition(id, "port_channels").arg("port", key));
         }
     }
