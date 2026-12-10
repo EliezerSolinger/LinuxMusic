@@ -58,6 +58,7 @@ pub mod stereomatrix;
 pub mod suboctave;
 pub mod tapeecho;
 pub mod tremolo;
+pub mod ts9pedal;
 pub mod valvewarmth;
 pub mod vinyllofi;
 pub mod vectorscope;
@@ -120,6 +121,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (suboctave::ID, || &suboctave::FACE),
     (tapeecho::ID, || &tapeecho::FACE),
     (tremolo::ID, || &tremolo::FACE),
+    (ts9pedal::ID, || &ts9pedal::FACE),
     (valvewarmth::ID, || &valvewarmth::FACE),
     (vinyllofi::ID, || &vinyllofi::FACE),
     (vectorscope::ID, || &vectorscope::FACE),

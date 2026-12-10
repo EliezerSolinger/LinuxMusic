@@ -411,11 +411,146 @@ fn plates_page() -> PanelSpec {
     page(PLATES_W, PLATES_H, draw_plates_page, vec![])
 }
 
+// ---- the pedals' page ------------------------------------------------------------------------------------------
+
+const PEDALS_W: f32 = 1120.0;
+const PEDALS_H: f32 = 636.0;
+
+/// The page's ten pedals, five to a row (neighbours in a row are a chain: each one's input cable meets the next's
+/// output): (the pedal, its x, its y)
+static PEDALS: std::sync::LazyLock<Vec<(kit::Pedal, f32, f32)>> = std::sync::LazyLock::new(|| {
+    use kit::{PedalFinish as F, PedalKind as K, PedalKnob, PedalSwitch};
+    let counter = std::cell::Cell::new(0usize);
+    let knobs = |names: &[&'static str]| -> &'static [PedalKnob] {
+        let list: Vec<PedalKnob> = names
+            .iter()
+            .map(|name| {
+                counter.set(counter.get() + 1);
+                let n = counter.get();
+                PedalKnob::new(key(n + 100, 20 + (n as u32 * 17) % 70), name, 0.01)
+            })
+            .collect();
+        Box::leak(list.into_boxed_slice())
+    };
+    let switches = |names: &[&'static str]| -> &'static [PedalSwitch] {
+        let list: Vec<PedalSwitch> = names
+            .iter()
+            .map(|name| {
+                counter.set(counter.get() + 1);
+                let n = counter.get();
+                PedalSwitch { param: key(n + 100, if n % 2 == 0 { 100 } else { 0 }), name }
+            })
+            .collect();
+        Box::leak(list.into_boxed_slice())
+    };
+    let black = 0x151517;
+    let cream = 0xd9d0b8;
+    let list = vec![
+        kit::Pedal::new(K::Standard, F::Powder(0x2f9a52), "TUBE DRIVER")
+            .sub("OVERDRIVE")
+            .knobs(KnobKind::Davies, black, 0xf2f0e8, knobs(&["Drive", "Tone", "Level"])),
+        kit::Pedal::new(K::Small, F::Hammertone(0x2c5f9e), "BLUE ROOM")
+            .sub("REVERB")
+            .knobs(KnobKind::Davies, cream, 0x1a1a1a, knobs(&["Mix", "Decay"]))
+            .switches(switches(&["Hi"])),
+        kit::Pedal::new(K::Mini, F::Sparkle(0xa82424), "FUZZ")
+            .sub("MINI")
+            .knobs(KnobKind::WhiteLine, black, 0xf4f2ea, knobs(&["Fuzz", "Vol"])),
+        kit::Pedal::new(K::Wide, F::Brushed, "BIG SUSTAIN")
+            .sub("SUSTAINER")
+            .ink(0x1d1d1f)
+            .knobs(KnobKind::WhiteLine, black, 0xf4f2ea, knobs(&["Vol", "Tone", "Sustain"]))
+            .switches(switches(&["Bass", "Mid"])),
+        kit::Pedal::new(K::Compact, F::Powder(0xe3bd22), "COMPACT OD")
+            .sub("OVERDRIVE")
+            .ink(0x1b1b1d)
+            .led(0x30e060)
+            .knobs(KnobKind::SilverRing, black, 0xf4f2ea, knobs(&["Tone", "Level", "Gain"])),
+        kit::Pedal::new(K::Standard, F::Sparkle(0x5b2a8e), "PURPLE FLAKE")
+            .sub("MODULATION")
+            .led(0x3a8cff)
+            .knobs(KnobKind::Davies, black, 0xf2f0e8, knobs(&["Rate", "Depth", "Mix", "Tone"])),
+        kit::Pedal::new(K::Small, F::Powder(0xe6dec6), "VINTAGE BOOST")
+            .sub("CLEAN BOOST")
+            .ink(0x222222)
+            .knobs(KnobKind::Knurled, 0xaeb2b6, 0x151515, knobs(&["Boost"])),
+        kit::Pedal::new(K::Compact, F::Powder(0x1f2023), "DARK COMP")
+            .sub("COMPRESSOR")
+            .knobs(KnobKind::SilverRing, black, 0xf4f2ea, knobs(&["Level", "Sens"])),
+        kit::Pedal::new(K::Mini, F::Hammertone(0x8d959b), "MICRO ECHO")
+            .sub("DELAY")
+            .ink(0x18181a)
+            .led(0x30e060)
+            .knobs(KnobKind::WhiteLine, black, 0xf4f2ea, knobs(&["Time", "Fdbk"]))
+            .switches(switches(&["Mod"])),
+        kit::Pedal::new(K::Standard, F::Hammertone(0xb8431f), "HOT STAGE")
+            .sub("DISTORTION")
+            .knobs(KnobKind::Davies, black, 0xf2f0e8, knobs(&["Dist", "Level"]))
+            .switches(switches(&["Clip", "Bright"])),
+    ];
+    list.into_iter()
+        .enumerate()
+        .map(|(i, p)| (p, (i % 5) as f32 * 190.0, 24.0 + (i / 5) as f32 * 302.0))
+        .collect()
+});
+
+fn draw_pedals_page(c: &mut Canvas, _cx: &SurfaceCx<'_>) {
+    let kinds = ["STANDARD", "SMALL", "MINI", "WIDE", "COMPACT", "STANDARD", "SMALL", "COMPACT", "MINI", "STANDARD"];
+    let finishes = [
+        "POWDER COAT",
+        "HAMMERTONE",
+        "SPARKLE",
+        "BRUSHED ALUMINIUM",
+        "POWDER COAT",
+        "SPARKLE",
+        "POWDER COAT",
+        "POWDER COAT",
+        "HAMMERTONE",
+        "HAMMERTONE",
+    ];
+    for (i, (pedal, x, y)) in PEDALS.iter().enumerate() {
+        let mut tray = Canvas::new(kit::PEDAL_SIZE.0, kit::PEDAL_SIZE.1, c.scale);
+        pedal.draw(&mut tray);
+        c.composite(&tray, *x, *y);
+        kit::text(c, x + 8.0, y + 284.0, &format!("{} / {}", kinds[i], finishes[i]), 4.4, DARK_INK, Align::Left);
+    }
+    kit::text(c, 972.0, 40.0, "PEDAL FORMAT", 5.0, DARK_INK, Align::Left);
+    for (i, line) in [
+        "ONE RACK COLUMN WIDE,",
+        "FOUR RACK UNITS HIGH",
+        "190 X 280 PX",
+        "",
+        "INPUT ON THE RIGHT,",
+        "OUTPUT ON THE LEFT:",
+        "THE CABLES MEET",
+        "BETWEEN NEIGHBOURS",
+        "",
+        "THE FOOTSWITCH IS",
+        "THE UNIT'S BYPASS",
+    ]
+    .iter()
+    .enumerate()
+    {
+        kit::text(c, 972.0, 60.0 + i as f32 * 9.0, line, 3.8, DARK_INK, Align::Left);
+    }
+}
+
+fn pedals_page() -> PanelSpec {
+    let controls = PEDALS.iter().flat_map(|(p, x, y)| p.controls(*x, *y)).collect();
+    page(PEDALS_W, PEDALS_H, draw_pedals_page, controls)
+}
+
 // ---- the whole catalogue ---------------------------------------------------------------------------------------
 
 /// The catalogue's pages: (their name, the page)
 pub fn pages() -> Vec<(&'static str, PanelSpec)> {
-    vec![("knobs", knobs_page()), ("faders", faders_page()), ("switches", switches_page()), ("plates", plates_page())]
+    vec![
+        ("knobs", knobs_page()),
+        ("faders", faders_page()),
+        ("switches", switches_page()),
+        ("plates", plates_page()),
+        ("pedals", pedals_page()),
+    ]
 }
 
 /// A page drawn at `scale` device pixels per pixel
@@ -455,7 +590,7 @@ mod tests {
             .map_or_else(|_| std::env::temp_dir().join("lm-rack-faces"), std::path::PathBuf::from);
         std::fs::create_dir_all(&dir).unwrap();
         let written = super::save_pictures(&dir);
-        assert_eq!(written.len(), 10);
+        assert_eq!(written.len(), 12);
         // every control of every page is inside its page and on a parameter the page names
         for (name, page) in super::pages() {
             for control in &page.controls {

@@ -20,6 +20,7 @@ pub mod analogwidgets;
 pub mod rackkit;
 pub mod rackkit_catalogue;
 pub mod rackkit_extra;
+pub mod rackkit_pedal;
 pub mod assets;
 pub mod graphs;
 pub mod gxwidgets;
@@ -126,6 +127,7 @@ pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
     match plugin {
         "la2a" => Some((643.0, 145.0)),
         "maletomp" => Some(panels::rack::maletomp::POWER),
+        "gx-ts9sim" => Some(panels::rack::ts9pedal::power()),
         _ => panels::calf::calf_power(plugin),
     }
 }
@@ -152,8 +154,17 @@ pub fn open_face<H: PortHost>(
     }))
 }
 
+/// Whether the plugin's rack face is a pedal on a pedalboard tray ([`rackkit::PEDAL_SIZE`]): the pedal is the unit in
+/// the rack, and the plugin's own panel (if it has one) is opened from the unit's ear instead of being the unit
+pub fn rack_pedal(plugin: &str) -> bool {
+    rack_face(plugin).is_some_and(|f| f.size == rackkit::PEDAL_SIZE)
+}
+
 /// The rack format of a plugin's panel
 pub fn rack_format(plugin: &str) -> Option<(u8, RackWidth)> {
+    if rack_pedal(plugin) {
+        return None;
+    }
     rack_format_of(panel_size(plugin)?)
 }
 
@@ -164,7 +175,7 @@ pub const DOCK_PANEL: (f32, f32) = (430.0, 430.0);
 /// Where the plugin's panel is shown; `None` for a plugin without one
 pub fn panel_place(plugin: &str) -> Option<PanelPlace> {
     let (w, h) = panel_size(plugin)?;
-    if rack_format_of((w, h)).is_some() {
+    if rack_format_of((w, h)).is_some() && !rack_pedal(plugin) {
         return Some(PanelPlace::RackUnit);
     }
     Some(if w <= RACK_PANEL.0 && h <= RACK_PANEL.1 {
@@ -246,9 +257,9 @@ mod rack_tests {
                 "dbx231" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" => Some((2, RackWidth::Full)),
                 "re201" => Some((4, RackWidth::Full)),
                 "memoryman" => Some((4, RackWidth::Half)),
-                // every Guitarix unit is one, of whatever size its legacy window asks
+                // every Guitarix unit is one, of whatever size its legacy window asks (or a pedal on its tray)
                 _ if id.starts_with("gx-") => {
-                    assert!(rack_format(id).is_some(), "{id}");
+                    assert!(rack_format(id).is_some() || rack_pedal(id), "{id}");
                     continue;
                 }
                 _ => None,

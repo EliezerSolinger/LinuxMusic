@@ -79,6 +79,9 @@ pub(crate) fn knob(c: &mut Canvas, k: RackKnob, center: (f32, f32), r: f32, angl
         KnobKind::Jog => jog(c, center, r, angle, body, mark),
         KnobKind::Collet => collet(c, center, r, angle, body, mark),
         KnobKind::Stepped => stepped(c, center, r, angle, body, mark, k.steps),
+        KnobKind::Davies => crate::rackkit_pedal::davies(c, center, r, angle, body, mark),
+        KnobKind::SilverRing => crate::rackkit_pedal::silver_ring(c, center, r, angle, body, mark),
+        KnobKind::WhiteLine => crate::rackkit_pedal::white_line(c, center, r, angle, body, mark),
         _ => {}
     }
 }

@@ -31,6 +31,10 @@ use crate::widgets::KnobStyle;
 pub use crate::rackkit_extra::{
     dot_matrix, needle_meter, neon, nixie, panel_lamp, peak_pair, stripe, tolex, tolex_strip, wood_cheeks,
 };
+// the pedal format (a stompbox on a pedalboard tray, one rack column wide): `rackkit_pedal`
+pub use crate::rackkit_pedal::{
+    JACK_Y as PEDAL_JACK_Y, PEDAL_SIZE, PEDAL_UNITS, Pedal, PedalFinish, PedalKind, PedalKnob, PedalLayout, PedalSwitch,
+};
 
 // ---- small tools ---------------------------------------------------------------------------------------------
 
@@ -440,6 +444,12 @@ pub enum KnobKind {
     Collet,
     /// A rotary switch's handle with its detents (`RackKnob::steps`) printed around it in the mark's color
     Stepped,
+    /// A pedal's small black knob: a skirt and a flat-topped cylinder with a pointer line (1900H-like)
+    Davies,
+    /// A compact pedal's black knob with a ring of spun silver round the top and a mark on the black
+    SilverRing,
+    /// A small-box pedal's black knurled knob with a long white line across its flat top
+    WhiteLine,
 }
 
 /// A knob of the kit: its kind, its diameter in pixels, its body's color and its mark's
@@ -920,6 +930,8 @@ pub enum SwitchKind {
     SquareButton,
     /// A rotary selector: a black pointer knob between two engraved positions, `0` and `1`
     Selector,
+    /// A pedal's mini toggle: a small chrome nut and bat, up is on
+    MiniToggle,
 }
 
 impl SwitchKind {
@@ -934,6 +946,7 @@ impl SwitchKind {
             SwitchKind::BatToggle => (22.0, 38.0),
             SwitchKind::SquareButton => (22.0, 22.0),
             SwitchKind::Selector => (40.0, 40.0),
+            SwitchKind::MiniToggle => (18.0, 26.0),
         }
     }
 
@@ -947,6 +960,7 @@ impl SwitchKind {
             SwitchKind::BatToggle => 5,
             SwitchKind::SquareButton => 6,
             SwitchKind::Selector => 7,
+            SwitchKind::MiniToggle => 8,
         }
     }
 
@@ -959,6 +973,7 @@ impl SwitchKind {
             5 => SwitchKind::BatToggle,
             6 => SwitchKind::SquareButton,
             7 => SwitchKind::Selector,
+            8 => SwitchKind::MiniToggle,
             _ => SwitchKind::Lever,
         }
     }
@@ -1021,6 +1036,7 @@ pub fn draw_switch(c: &mut Canvas, kind: SwitchKind, color: u32, on: bool) {
         SwitchKind::BatToggle => crate::rackkit_extra::bat_toggle(c, w, h, tint, on),
         SwitchKind::SquareButton => crate::rackkit_extra::square_button(c, w, h, tint, on),
         SwitchKind::Selector => crate::rackkit_extra::selector(c, w, h, tint, on),
+        SwitchKind::MiniToggle => crate::rackkit_pedal::mini_toggle(c, w, h, on),
     }
 }
 
@@ -1036,7 +1052,7 @@ fn switch_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
 /// nothing more); a lever goes to the half that is clicked
 fn switch_drag(cx: &SurfaceCx<'_>, _: usize, _: f32, y: f32) -> Vec<(&'static str, f64)> {
     let on = match SwitchKind::of(cx.tag >> 24) {
-        SwitchKind::Lever | SwitchKind::BatToggle => y < cx.h / 2.0,
+        SwitchKind::Lever | SwitchKind::BatToggle | SwitchKind::MiniToggle => y < cx.h / 2.0,
         _ => (cx.base)(cx.primary) < 0.5,
     };
     vec![(cx.primary, if on { 1.0 } else { 0.0 })]

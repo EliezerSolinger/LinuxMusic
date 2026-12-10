@@ -207,6 +207,42 @@ Mostradores (superfícies; canto superior esquerdo em x, y; a função recebe `c
 Se faltar no pacote algo que o seu aparelho precisa (um tipo de knob, de chave, de mostrador), **não mexa no
 `rackkit.rs`**: desenhe no seu próprio arquivo com o `Canvas` e descreva no relatório o que faltou.
 
+### Pedais (formato de pedal)
+
+Um pedal de efeito (stompbox) é um aparelho de **1/4 de largura e 4U de altura** (190 x 280 px, `kit::PEDAL_SIZE`):
+um suporte de pedalboard montado no rack, com o pedal em cima. Quatro unidades porque a caixa maior (a 125B) tem 192
+px e, com os trilhos, a sombra e o espaço dos cabos, 3U (210 px) ficaria apertado. Tudo está em `rackkit_pedal.rs`
+(`kit::Pedal`, `kit::PedalKind`, `kit::PedalFinish`, `kit::PedalKnob`, `kit::PedalSwitch`); a página `pedals` do
+catálogo mostra todos os tipos e acabamentos, em duas fileiras (vizinhos formam uma cadeia).
+
+- **O suporte**: trilhos em cima e embaixo (alumínio anodizado escuro, com os parafusos do rack), entre eles uma
+  superfície preta de pedalboard em tubos, a sombra suave do pedal. A entrada fica à **direita** e a saída à
+  **esquerda** (como nos pedais de verdade); cada lado tem um plugue com o seu pedaço de cabo, na mesma altura
+  (`kit::PEDAL_JACK_Y`) em todos os pedais: dois pedais lado a lado na fileira ficam ligados pelo cabo.
+- **Caixas** (`PedalKind`): `Small` 94x170 (1590B), `Standard` 104x192 (125B), `Compact` 100x176 (a forma moldada com a
+  placa inclinada e o pad de borracha na metade de baixo, que é o pedal; até 3 knobs), `Mini` 76x156 (caixa pequena e
+  fina), `Wide` 130x150 (a caixa larga de fuzz).
+- **Acabamentos** (`PedalFinish`): `Powder(cor)` pintura em pó lisa, `Hammertone(cor)`, `Sparkle(cor)` (flocos de
+  metal) e `Brushed` (alumínio nu escovado).
+- **Peças**: pedal de pé 3PDT (arruela, porca, capa cromada), LED de estado em engaste cromado (`.led(cor)`), jack de
+  alimentação DC na borda de cima, legendas "IN" e "OUT", mini chaves (`SwitchKind::MiniToggle`), e os knobs de pedal
+  (`KnobKind::Davies` preto com saia e linha branca, `KnobKind::SilverRing` preto com anel de prata girado e `KnobKind::WhiteLine`
+  preto serrilhado com linha branca; os knobs do resto do pacote servem também, `Knurled`, `Skirted`...).
+- **Como fazer o frontal de um pedal**: declare um `const PEDAL: Pedal` (tipo, acabamento, nome grande; `.sub("...")`,
+  `.ink(cor)`, `.led(cor)`, `.knobs(tipo_do_knob, corpo, marca, &[PedalKnob::new("param", "Nome", passo)])`,
+  `.switches(&[PedalSwitch { param, name }])`), um `draw_face` que chama `PEDAL.draw(c)` e
+  `PEDAL.panel(ID, draw_face)` como `FACE` (devolve o `PanelSpec` de 1/4 x 4U com o fundo e os controles já
+  posicionados; `PEDAL.layout()` dá a posição de cada peça se for preciso desenhar algo mais). Os knobs são
+  distribuídos sozinhos (1 ao centro, 2 em linha, 3 em triângulo, 4 em 2x2, 5 e 6 em duas fileiras; na caixa `Wide`
+  em fila); a legenda de cada um vai acima dele, as mini chaves (até 2) ficam ao lado do pedal de pé.
+  Veja `panels/rack/ts9pedal.rs`. Nome do pedal: inventado, nunca o de um fabricante.
+- **O pedal de pé é o bypass**: como o POWER do rack, o centro do pedal de pé é `PEDAL.power()` e o plugin o entrega em
+  `rack_power` (`lib.rs`: `"gx-ts9sim" => Some(panels::rack::ts9pedal::power())`); o rack põe o seu botão de bypass
+  sobre ele e a unidade bypassada aparece escurecida. O LED é desenhado aceso (a face não lê o estado do bypass).
+  Na forma `Compact` o pedal de pé é a placa, mas a área de clique é a mesma dos outros (28 x 40 px no centro dela).
+- Um plugin com frontal de pedal (`kit::PEDAL_SIZE`) é a unidade no rack mesmo que tenha um painel do tamanho de um
+  aparelho (`rack_pedal` em `lib.rs`); o painel completo abre pela orelha, como nos outros frontais.
+
 ## 5. Como trabalhar
 
 1. Leia este guia, o cabeçalho e as assinaturas de `rackkit.rs`, e os quatro modelos.
