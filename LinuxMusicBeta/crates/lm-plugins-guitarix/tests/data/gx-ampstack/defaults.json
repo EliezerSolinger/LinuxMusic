@@ -1,7 +1,6 @@
 {
   "plugin:gx-ampstack": {
     "defaults": {
-      "con_Level": 1.0,
       "params": {
         "amp2_stage1_Pregain": -6.0,
         "amp2_stage2_gain1": -6.0,
@@ -17,6 +16,7 @@
         "amp_wet_dry": 0.0,
         "antyfizz_on_off": 0.0,
         "bassbooster_Level": 10.0,
+        "con_Level": 1.0,
         "con_on_off": 1.0,
         "gxdistortion_drive": 0.3499999940395355,
         "gxdistortion_wet_dry": 100.0,
@@ -27,6 +27,6 @@
       },
       "tube_select": "12ax7"
     },
-    "version": 1
+    "version": 2
   }
 }

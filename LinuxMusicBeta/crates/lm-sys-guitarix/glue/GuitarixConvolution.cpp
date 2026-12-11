@@ -356,8 +356,10 @@ private:
 
 /**
  * Guitarix's ContrastConvolver (gx_internal_plugins.cpp), the amp head's presence: its impulse response shaped by the
- * presence level (a Faust filter over it), convolved at near 96 kHz, crossfaded with the dry signal by the level (its
- * DELT_PRESENCE_HACK). A new level shapes the response anew [main thread: update()].
+ * presence level, convolved at near 96 kHz, crossfaded with the dry signal by the level (its DELT_PRESENCE_HACK).
+ * The level's gain is the one Faust filter over the response (presence_level: L * 10^(-L/10)), which scales it and
+ * does not change its shape: so the response is shaped once, when the unit starts, and the level's gain is applied
+ * to the wet signal per call, gliding with the parameter (LinuxMusicBeta: no rebuild, no main-thread update).
  */
 class Contrast : public PluginDef
 {
@@ -376,28 +378,18 @@ public:
 		clear_state = [](PluginDef* plugin) { static_cast<Contrast*>(plugin)->m_convolver.clear(); };
 	}
 
-	static void update(PluginDef* plugin)
-	{
-		auto& self = *static_cast<Contrast*>(plugin);
-		if (self.m_rate != 0 && std::abs(self.m_sum - self.m_level) > 0.01f) { self.shape(false); }
-	}
-
 private:
-	static constexpr float NoSum = 1e10f;
+	//! Presence_level's gain for a level (its Faust filter: the response times L * 10^(-L/10))
+	static auto presenceGain(float level) -> float { return level * std::pow(10.f, -(0.1f * level)); }
 
-	//! The response shaped by the level, set up anew (@p configure) or updated
-	void shape(bool configure)
+	//! The response shaped by the level at the start (the level's gain is kept apart: m_irLevel)
+	void shape()
 	{
 		auto shaped = std::vector<float>(static_cast<std::size_t>(contrast_ir_desc.ir_count));
 		m_presence.compute(contrast_ir_desc.ir_count, contrast_ir_desc.ir_data, shaped.data());
 		const auto irRate = static_cast<unsigned int>(contrast_ir_desc.ir_sr);
-		if (configure)
-		{
-			m_convolver.configure(contrast_ir_desc.ir_count, shaped.data(), irRate, m_rate * m_factor,
-				m_block * m_factor);
-		}
-		else { m_convolver.update(contrast_ir_desc.ir_count, shaped.data(), irRate, m_rate * m_factor); }
-		m_sum = m_level;
+		m_convolver.configure(contrast_ir_desc.ir_count, shaped.data(), irRate, m_rate * m_factor, m_block * m_factor);
+		m_irLevel = m_level;
 	}
 
 	static void initialize(unsigned int rate, PluginDef* plugin)
@@ -411,7 +403,7 @@ private:
 		const auto room = static_cast<std::size_t>(self.m_resampler.max_out_count(256)) + 16;
 		self.m_wet.assign(room, 0.f);
 		self.m_dry.assign(room, 0.f);
-		self.shape(true);
+		self.shape();
 	}
 
 	static void process(int count, float* input, float* output, PluginDef* plugin)
@@ -426,7 +418,7 @@ private:
 		const auto mix = t * t * (3.0f - 2.0f * t);
 		const auto halfPi = 1.57079632679f;
 		const auto dryGain = std::cos(halfPi * mix);
-		const auto wetGain = std::sin(halfPi * mix) / 2;
+		const auto wetGain = std::sin(halfPi * mix) / 2 * presenceGain(self.m_level) / presenceGain(self.m_irLevel);
 		self.m_convolver.compute(upsampled, self.m_wet.data());
 		for (int i = 0; i < total; ++i) { self.m_wet[i] = self.m_dry[i] * dryGain + self.m_wet[i] * wetGain; }
 		self.m_resampler.down(self.m_wet.data(), output);
@@ -442,7 +434,8 @@ private:
 	}
 
 	float m_level = 1.f;
-	float m_sum = NoSum;
+	//! The level the response was shaped at (its gain is in it)
+	float m_irLevel = 1.f;
 	unsigned int m_rate = 0;
 	unsigned int m_factor = 1;
 	unsigned int m_block = 256;
@@ -489,11 +482,6 @@ auto makePreamp() -> PluginDef*
 auto makeContrast() -> PluginDef*
 {
 	return new Contrast;
-}
-
-void updateContrast(PluginDef* plugin)
-{
-	Contrast::update(plugin);
 }
 
 void updateCabinet(PluginDef* plugin)

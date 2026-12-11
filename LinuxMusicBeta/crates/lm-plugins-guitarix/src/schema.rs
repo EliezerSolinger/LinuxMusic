@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use lm_plugin::Ports;
-use lm_state::{FieldKind, FieldSpec, NodeSchema, ParamSpec, Scale, Value};
+use lm_base::Result;
+use lm_state::{FieldSpec, NodeSchema, PARAMS_KEY, ParamSpec, Scale, Value};
 use lm_sys_guitarix::{ParamDesc, UnitDesc, VarType};
 
 /// The plugin window's live frame: the unit's outputs (its meters), in the order of [`outputs`], as little-endian
@@ -25,13 +26,6 @@ pub struct Choice {
     pub default: &'static str,
 }
 
-/// A setting the unit reads only when it starts, a real field
-#[derive(Debug)]
-pub struct Real {
-    pub key: &'static str,
-    pub desc: usize,
-}
-
 /// How a unit's state maps onto it
 #[derive(Debug)]
 pub struct Plan {
@@ -43,11 +37,25 @@ pub struct Plan {
     /// Each parameter's place in the unit's
     pub param_desc: Vec<usize>,
     pub choices: Vec<Choice>,
-    pub reals: Vec<Real>,
     /// The outputs' places in the unit's parameters (the display frame's order)
     pub outputs: Vec<usize>,
     /// The fixed block the unit runs in, if its sound depends on the size of each call ([`fixed_block`])
     pub fixed: Option<u32>,
+    /// The unit's place in [`UnitDesc::params`] of a level whose gain comes last in the unit (the cabinet's and the
+    /// amp impulse's): the unit runs at 1 and the processor applies the gain per piece, outside the fixed block
+    pub gain_desc: Option<usize>,
+    /// The phaser's loop: its feedback and the settings the closed loop depends on (see `loop_stability`)
+    pub loop_descs: Option<LoopDescs>,
+}
+
+/// The places (in [`UnitDesc::params`]) of the phaser's feedback and of the settings its closed loop depends on
+#[derive(Clone, Copy, Debug)]
+pub struct LoopDescs {
+    pub feedback: usize,
+    pub width: usize,
+    pub min: usize,
+    pub max: usize,
+    pub notch: usize,
 }
 
 /// Guitarix's id of a parameter made a state key: every character other than an ASCII letter, a digit or `_` made
@@ -85,7 +93,6 @@ pub fn rebuilds(unit: &str) -> &'static [&'static str] {
     match unit {
         "cab" => &["cab.select"],
         "pre" => &["pre.select"],
-        "ampstack" => &["con.Level"],
         "smbPitchShift" => &["smbPitchShift.latency"],
         _ => &[],
     }
@@ -125,7 +132,6 @@ fn param_spec(key: &'static str, p: &ParamDesc) -> ParamSpec {
 fn make_plan(unit: &'static UnitDesc) -> Plan {
     let id = leak(plugin_id(&unit.id));
     let type_name = leak(lm_plugin::plugin_type(id));
-    let rebuild = rebuilds(&unit.id);
     let mut plan = Plan {
         unit,
         id,
@@ -133,10 +139,31 @@ fn make_plan(unit: &'static UnitDesc) -> Plan {
         params: Vec::new(),
         param_desc: Vec::new(),
         choices: Vec::new(),
-        reals: Vec::new(),
         outputs: Vec::new(),
         fixed: fixed_block(&unit.id),
+        gain_desc: None,
+        loop_descs: None,
     };
+    plan.gain_desc = match unit.id.as_str() {
+        "cab" => unit.params.iter().position(|p| p.id == "cab.Level"),
+        "pre" => unit.params.iter().position(|p| p.id == "pre.Level"),
+        _ => None,
+    };
+    if unit.id == "phaser" {
+        let at = |id: &str| unit.params.iter().position(|p| p.id == id);
+        plan.loop_descs = match (
+            at("phaser.feedback gain"),
+            at("phaser.Notch width"),
+            at("phaser.MinNotch1Freq"),
+            at("phaser.MaxNotch1Freq"),
+            at("phaser.NotchFreq"),
+        ) {
+            (Some(feedback), Some(width), Some(min), Some(max), Some(notch)) => {
+                Some(LoopDescs { feedback, width, min, max, notch })
+            }
+            _ => None,
+        };
+    }
     for (i, p) in unit.params.iter().enumerate() {
         if p.is_output() {
             plan.outputs.push(i);
@@ -156,9 +183,9 @@ fn make_plan(unit: &'static UnitDesc) -> Plan {
             let at = ((p.default - p.low).round().max(0.0) as usize).min(keys.len() - 1);
             let default = keys[at];
             plan.choices.push(Choice { key, desc: i, keys: Box::leak(keys.into_boxed_slice()), values, default });
-        } else if rebuild.contains(&p.id.as_str()) {
-            plan.reals.push(Real { key, desc: i });
         } else {
+            // (a setting the unit reads only at its start is a selector: [`rebuilds`])
+            assert!(!rebuilds(&unit.id).contains(&p.id.as_str()), "{}: {} is a selector", unit.id, p.id);
             plan.params.push(param_spec(key, p));
             plan.param_desc.push(i);
         }
@@ -179,21 +206,33 @@ pub fn plan(unit: &str) -> &'static Plan {
     made
 }
 
-/// The unit's schema (version 1)
+/// The unit's schema version: 2 for the amp head, whose presence level is a parameter (version 1 kept it as a field),
+/// 1 for the others
+pub fn version_of(unit: &str) -> u32 {
+    if unit == "ampstack" { 2 } else { 1 }
+}
+
+/// Version 1 of the amp head kept the presence level as a field of its own: version 2 carries it into the parameters,
+/// unchanged (absent: its default, 1)
+fn presence_level_param(state: Value) -> Result<Value> {
+    let level = state.get("con_Level").cloned().map_or_else(|| Value::real(1.0), Ok)?;
+    let params = state.get(PARAMS_KEY).cloned().unwrap_or_else(Value::empty_object).with("con_Level", level);
+    Ok(state.without("con_Level").with(PARAMS_KEY, params))
+}
+
+/// The unit's schema
 pub fn schemas(unit: &str) -> Vec<NodeSchema> {
     let plan = plan(unit);
-    let mut s = NodeSchema::new(plan.type_name, 1);
+    let version = version_of(unit);
+    let mut s = NodeSchema::new(plan.type_name, version);
+    if version == 2 {
+        s = s.upgrade(1, presence_level_param);
+    }
     for p in &plan.params {
         s = s.param(p.clone());
     }
     for c in &plan.choices {
         s = s.field(FieldSpec::choice(c.key, c.keys, c.default));
-    }
-    for r in &plan.reals {
-        let p = &plan.unit.params[r.desc];
-        let (min, max) = (f64::from(p.low), f64::from(p.up));
-        let def = Value::real(f64::from(p.default).clamp(min, max)).unwrap_or(Value::NULL);
-        s = s.field(FieldSpec::new(r.key, FieldKind::Real { min, max }).default(def));
     }
     vec![s]
 }
@@ -219,4 +258,30 @@ pub fn outputs(unit: &str) -> Vec<(&'static str, &'static str, f32, f32)> {
             (p.id.as_str(), p.name.as_str(), p.low, p.up)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Version 1's presence level moves into the parameters as it was saved (2.333 stays 2.333)
+    #[test]
+    fn presence_level_carried_unchanged() {
+        let v1 = Value::object([
+            ("con_Level", Value::real(2.333).unwrap()),
+            ("params", Value::object([("con_on_off", Value::real(1.0).unwrap())])),
+        ]);
+        let v2 = presence_level_param(v1).unwrap();
+        assert!(v2.get("con_Level").is_none(), "the field is gone");
+        let params = v2.get(PARAMS_KEY).unwrap();
+        assert_eq!(params.get("con_Level").and_then(Value::as_real), Some(2.333));
+        assert_eq!(params.get("con_on_off").and_then(Value::as_real), Some(1.0));
+    }
+
+    /// A version 1 node without the level gets its default
+    #[test]
+    fn presence_level_defaults_when_absent() {
+        let v2 = presence_level_param(Value::empty_object()).unwrap();
+        assert_eq!(v2.get(PARAMS_KEY).unwrap().get("con_Level").and_then(Value::as_real), Some(1.0));
+    }
 }

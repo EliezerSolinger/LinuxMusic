@@ -14,9 +14,10 @@
 //!   amp head, the Detune) run in blocks of that size through a FIFO, a latency of one block. Converted, every unit
 //!   runs in blocks of its size (32 frames for the others) as the 48 kHz signal comes.
 //! - **Parameters** take effect at the event's sample (at the start of the block that holds it, for a unit in
-//!   blocks). Logarithmic ones (frequencies, bandwidths) glide there in the log domain with a time constant of
-//!   [`GLIDE_MS`]: Guitarix's crossovers and peak filters, in direct form, released their state as a burst of up to
-//!   +56 dB when one jumped (a crossover from 20 Hz to 20 kHz).
+//!   blocks). Continuous ones glide there with a time constant of [`GLIDE_MS`]: logarithmic ones (frequencies,
+//!   bandwidths) in the log domain, the others linearly. Guitarix's crossovers and peak filters, in direct form,
+//!   released their state as a burst of up to +56 dB when one jumped (a crossover from 20 Hz to 20 kHz). Stepped ones
+//!   take effect at once.
 //! - **Fields** (selectors, and the settings read only at the start, [`crate::rebuilds`]): a new processor is built
 //!   with the new value, and takes over the old one's instances only to crossfade from them over
 //!   [`lm_plugin::instrument::CROSSFADE_MS`] (a module switched in Guitarix is cleared: a click; a cabinet's new
@@ -33,14 +34,25 @@ use lm_state::{Scale, Value};
 use lm_sys_guitarix::{Instance, MAX_BLOCK};
 use lm_sys_samplerate::{Quality, Resampler};
 
+use crate::loop_stability::Loop;
 use crate::schema::{DISPLAY_BYTES, Plan, plan};
 
 /// The rate every unit runs at
 pub const UNIT_RATE: u32 = 48_000;
 /// The glide of a logarithmic parameter: its time constant
-pub const GLIDE_MS: f64 = 5.0;
+pub const GLIDE_MS: f64 = 20.0;
+/// The glide of the phaser's loop settings: 100 ms. A departure: the switch between two loops that are each stable
+/// can diverge when it is fast (the measured jumps: 17 of 120 at 5 ms, 1 at 50 ms, none at 100 ms)
+pub const LOOP_GLIDE_MS: f64 = 100.0;
+/// The frames between two computations of the phaser's feedback limit while a loop setting moves. Only while one moves
+/// (at rest there is none), and warm-started from the last limit ([`Loop::feedback_limit_near`]): the check at every
+/// piece made the phaser's render 13 to 29 times its rest
+pub const LOOP_LIMIT_FRAMES: usize = 256;
 /// A unit's calls when nothing else asks for a size
 const UNIT_BLOCK: usize = GRID;
+/// The piece while a glide runs: the Faust filters take their coefficients once per piece, so a gliding parameter is
+/// followed in pieces of this size (its glide is the same in time, whatever the piece)
+pub const GLIDE_PIECE: usize = 8;
 
 /// A FIFO of a fixed block for a pair of channels: what comes in waits for the block to fill, what goes out is the
 /// last block's output (a latency of one block)
@@ -320,12 +332,15 @@ fn run(
     }
 }
 
-/// A logarithmic parameter gliding to its value
+/// A continuous parameter gliding to its value: in the log domain (logarithmic ones) or in the linear one
 #[derive(Clone, Copy, Debug)]
 struct Glide {
     param: usize,
     /// Where it is now (what the instances have)
     now: f64,
+    log: bool,
+    /// The factor the distance keeps per sample
+    keep: f64,
 }
 
 /// A Guitarix unit as a processor
@@ -342,9 +357,17 @@ pub struct GuitarixProcessor {
     params: Vec<f32>,
     glides: Vec<Glide>,
     /// The factor the distance in the log domain keeps per sample
-    glide_keep: f64,
     choices: Vec<f32>,
-    reals: Vec<f32>,
+    /// The gain of the fading groups (the level they had when they were replaced)
+    fading_gain: f32,
+    /// The phaser's largest stable feedback at the targets (1 for a unit without a loop)
+    feedback_limit: f32,
+    /// The frames since the feedback limit was last computed
+    loop_frames: usize,
+    /// The level's gains, one per frame of the unit's latency: the output at a frame takes the gain of the input frame
+    /// it came from (the gain moves with the sound, not ahead of it)
+    gain_line: Vec<f32>,
+    gain_at: usize,
     /// The outputs since the window last read them (a peak's highest, another's last)
     outputs: Vec<f32>,
     scratch_in: [Vec<f32>; 2],
@@ -370,7 +393,8 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         .iter()
         .map(|c| view.choice(c.key, |k| c.keys.iter().position(|x| *x == k)).map(|i| c.values[i]))
         .collect::<Result<Vec<f32>>>()?;
-    let reals = plan.reals.iter().map(|r| view.real(r.key).map(|v| v as f32)).collect::<Result<Vec<f32>>>()?;
+    let feedback_limit = feedback_limit_of(plan, |desc| target_of(plan, &params, desc), 1.0);
+    let limit = feedback_limit;
     let rate = cx.spec.sample_rate;
     let channels = usize::from(cx.channels).max(1);
     let block = plan.fixed.map_or(UNIT_BLOCK, |b| b as usize);
@@ -381,7 +405,7 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         let mut instances = Vec::with_capacity(count);
         for _ in 0..count {
             let mut instance = Instance::new(plan.unit.index)?;
-            apply(plan, &mut instance, &params, &choices, &reals);
+            apply(plan, &mut instance, &params, &choices, limit);
             instance.start(UNIT_RATE, plan.fixed.unwrap_or(MAX_BLOCK as u32))?;
             instances.push(instance);
         }
@@ -397,16 +421,21 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         };
         groups.push(Group { left, right, instances, path });
     }
+    let glide_keep = libm::exp(-1.0 / (GLIDE_MS / 1000.0 * f64::from(rate)));
+    let loop_keep = libm::exp(-1.0 / (LOOP_GLIDE_MS / 1000.0 * f64::from(rate)));
     let glides = plan
         .params
         .iter()
         .enumerate()
-        .filter(|(_, p)| p.scale == Scale::Log)
-        .map(|(i, _)| Glide { param: i, now: f64::from(params[i]) })
+        .filter(|(i, p)| p.scale != Scale::Stepped || is_loop(plan, *i))
+        .map(|(i, p)| {
+            let keep = if is_loop(plan, i) { loop_keep } else { glide_keep };
+            Glide { param: i, now: f64::from(params[i]), log: p.scale == Scale::Log, keep }
+        })
         .collect();
-    let glide_keep = libm::exp(-1.0 / (GLIDE_MS / 1000.0 * f64::from(rate)));
     let fade_len = ((CROSSFADE_MS / 1000.0) * rate as f32) as usize;
-    Ok(Box::new(GuitarixProcessor {
+    let delay = groups.first().map_or(0, Group::latency) as usize;
+    let mut processor = GuitarixProcessor {
         plan,
         rate,
         groups,
@@ -415,27 +444,74 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         fade_len,
         params,
         glides,
-        glide_keep,
         choices,
-        reals,
+        fading_gain: 1.0,
+        feedback_limit,
+        loop_frames: 0,
+        gain_line: Vec::new(),
+        gain_at: 0,
         outputs: vec![0.0; plan.outputs.len()],
         scratch_in: [vec![0.0; GRID], vec![0.0; GRID]],
         scratch_copy: [vec![0.0; GRID], vec![0.0; GRID]],
         scratch_out: [vec![0.0; GRID], vec![0.0; GRID]],
         scratch_fade: [vec![0.0; GRID], vec![0.0; GRID]],
-    }))
+    };
+    processor.gain_line = vec![processor.output_gain(); delay];
+    Ok(Box::new(processor))
+}
+
+/// A level's gain: Guitarix's `L * 10^(-L/10)` (the cabinet's and the amp impulse's filters' last multiply)
+fn level_gain(level: f64) -> f32 {
+    (level * libm::pow(10.0, -0.1 * level)) as f32
+}
+
+/// The value an instance's variable takes for a parameter: a gain level (see [`Plan::gain_desc`]) is always 1, and the
+/// phaser's feedback is at most its `limit` (the largest one its closed loop is stable at, [`feedback_limit_of`])
+fn instance_value(plan: &Plan, desc: usize, value: f32, limit: f32) -> f32 {
+    if plan.gain_desc == Some(desc) {
+        1.0
+    } else if plan.loop_descs.is_some_and(|l| l.feedback == desc) {
+        value.min(limit)
+    } else {
+        value
+    }
+}
+
+/// The largest feedback the phaser's closed loop is stable at, at the settings of `params` (the targets). 1 for a
+/// unit without a loop. See `loop_stability` for the departure from Guitarix this makes
+pub fn feedback_limit_of(plan: &Plan, value: impl Fn(usize) -> f64, prev: f32) -> f32 {
+    let Some(l) = plan.loop_descs else { return 1.0 };
+    let stability = Loop {
+        width: value(l.width),
+        min_hz: value(l.min),
+        max_hz: value(l.max),
+        notch: value(l.notch),
+        sample_rate: f64::from(UNIT_RATE),
+    };
+    stability.feedback_limit_near(1.0, f64::from(prev)) as f32
+}
+
+/// Whether a parameter (its index in the plan's parameters) is one of the phaser's loop settings: whole steps in Guitarix,
+/// but a switch of one of them takes the loop between two stable systems, whose transient can diverge (the switched
+/// instability, measured: the jumps between stable settings blew up), so they glide like the continuous ones
+fn is_loop(plan: &Plan, i: usize) -> bool {
+    let Some(l) = plan.loop_descs else { return false };
+    let desc = plan.param_desc[i];
+    [l.width, l.min, l.max, l.notch].contains(&desc)
+}
+
+/// A parameter's value by its place in [`UnitDesc::params`] (the target in `params`, as the build has it)
+fn target_of(plan: &Plan, params: &[f32], desc: usize) -> f64 {
+    plan.param_desc.iter().position(|&d| d == desc).map_or(0.0, |i| f64::from(params[i]))
 }
 
 /// Every value of the state to an instance's variables
-fn apply(plan: &Plan, instance: &mut Instance, params: &[f32], choices: &[f32], reals: &[f32]) {
+fn apply(plan: &Plan, instance: &mut Instance, params: &[f32], choices: &[f32], limit: f32) {
     for (&desc, &v) in plan.param_desc.iter().zip(params) {
-        instance.set(desc, v);
+        instance.set(desc, instance_value(plan, desc, v, limit));
     }
     for (c, &v) in plan.choices.iter().zip(choices) {
         instance.set(c.desc, v);
-    }
-    for (r, &v) in plan.reals.iter().zip(reals) {
-        instance.set(r.desc, v);
     }
 }
 
@@ -449,8 +525,18 @@ fn set_in(groups: &mut [Group], desc: usize, value: f32) {
 
 impl GuitarixProcessor {
     fn set_everywhere(&mut self, desc: usize, value: f32) {
+        let value = instance_value(self.plan, desc, value, self.feedback_limit);
         set_in(&mut self.groups, desc, value);
         set_in(&mut self.fading, desc, value);
+    }
+
+    /// The gain of the unit's level, outside its instances (1 for a unit without one): the level's gain over the gain
+    /// of 1, which the instances run at, at the level the parameter glides to
+    fn output_gain(&self) -> f32 {
+        let Some(desc) = self.plan.gain_desc else { return 1.0 };
+        let Some(i) = self.plan.param_desc.iter().position(|&d| d == desc) else { return 1.0 };
+        let level = self.glides.iter().find(|g| g.param == i).map_or(f64::from(self.params[i]), |g| g.now);
+        level_gain(level) / level_gain(1.0)
     }
 
     fn event(&mut self, kind: EventKind) {
@@ -466,28 +552,53 @@ impl GuitarixProcessor {
                 }
                 let value = value.clamp(spec.min as f32, spec.max as f32);
                 self.params[index] = value;
-                // (a logarithmic one glides there, piece by piece)
-                if spec.scale != Scale::Log {
+                // (a continuous one glides there, piece by piece; a stepped one changes at once, but the phaser's loop
+                // settings glide, see [`is_loop`])
+                if !self.glides.iter().any(|g| g.param == index) {
                     self.set_everywhere(desc, value);
                 }
+
             }
             EventKind::AllSoundOff => self.clear(),
             _ => {}
         }
     }
 
+    /// The phaser's feedback limit at the values the loop's parameters are at now (their glides'), and the feedback
+    /// the instances take again. Called while they glide: the limit follows the closed loop as it moves
+    fn update_loop(&mut self) {
+        let Some(l) = self.plan.loop_descs else { return };
+        let (plan, glides, params) = (self.plan, &self.glides, &self.params);
+        let now = |desc: usize| {
+            plan.param_desc
+                .iter()
+                .position(|&d| d == desc)
+                .map_or(0.0, |i| glides.iter().find(|g| g.param == i).map_or(f64::from(params[i]), |g| g.now))
+        };
+        self.feedback_limit = feedback_limit_of(plan, now, self.feedback_limit);
+        let fb = now(l.feedback) as f32;
+        self.set_everywhere(l.feedback, fb);
+    }
+
     /// The glides one piece of `n` samples on
     fn glide(&mut self, n: usize) {
-        let keep = self.glide_keep.powi(n as i32);
         for k in 0..self.glides.len() {
-            let Glide { param, now } = self.glides[k];
+            let Glide { param, now, log, keep } = self.glides[k];
+            let keep = keep.powi(n as i32);
             let target = f64::from(self.params[param]);
             if now == target {
                 continue;
             }
-            let ratio = now / target;
-            // In the log domain: the distance keeps `keep` of itself
-            let next = if ratio.ln().abs() < 1.0e-4 { target } else { target * libm::pow(ratio, keep) };
+            let next = if log {
+                // In the log domain: the distance keeps `keep` of itself
+                let ratio = now / target;
+                if ratio.ln().abs() < 1.0e-4 { target } else { target * libm::pow(ratio, keep) }
+            } else if (now - target).abs() < 1.0e-6 {
+                target
+            } else {
+                // In the linear domain (the same time constant)
+                target + (now - target) * keep
+            };
             self.glides[k].now = next;
             self.set_everywhere(self.plan.param_desc[param], next as f32);
         }
@@ -507,7 +618,27 @@ impl GuitarixProcessor {
     }
 
     fn run_piece(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
+        // the loop's limit every LOOP_LIMIT_FRAMES while a loop setting moves (it costs more than a piece)
+        if self.plan.loop_descs.is_some() && self.glides.iter().any(|g| g.now != f64::from(self.params[g.param])) {
+            self.loop_frames += n;
+            if self.loop_frames >= LOOP_LIMIT_FRAMES {
+                self.loop_frames = 0;
+                self.update_loop();
+            }
+        }
         self.glide(n);
+        let fading_gain = self.fading_gain;
+        // the level's gain of each frame of this piece, as it reaches the output (delayed by the unit's latency)
+        let mut gains = [self.output_gain(); GRID];
+        if !self.gain_line.is_empty() {
+            for g in gains.iter_mut().take(n) {
+                let delayed = self.gain_line[self.gain_at];
+                self.gain_line[self.gain_at] = *g;
+                self.gain_at = (self.gain_at + 1) % self.gain_line.len();
+                *g = delayed;
+            }
+        }
+        let gains = &gains[..n];
         let fading = self.fade_at < self.fade_len;
         let Self {
             groups, fading: old, scratch_in, scratch_copy, scratch_out, scratch_fade, fade_at, fade_len, ..
@@ -520,8 +651,20 @@ impl GuitarixProcessor {
                 scratch_copy[0][..n].copy_from_slice(&scratch_in[0][..n]);
                 scratch_copy[1][..n].copy_from_slice(&scratch_in[1][..n]);
                 o.process(scratch_copy, scratch_fade, n);
+                for c in scratch_fade.iter_mut() {
+                    for v in &mut c[..n] {
+                        *v *= fading_gain;
+                    }
+                }
             }
             g.process(scratch_in, scratch_out, n);
+            if self.plan.gain_desc.is_some() {
+                for c in scratch_out.iter_mut() {
+                    for (v, g) in c[..n].iter_mut().zip(gains) {
+                        *v *= g;
+                    }
+                }
+            }
             if fading {
                 for f in 0..n {
                     let t = ((*fade_at + f) as f32 / *fade_len as f32).min(1.0);
@@ -568,7 +711,9 @@ impl Processor for GuitarixProcessor {
                 self.event(events[e].kind);
                 e += 1;
             }
-            let grid = GRID - ((origin + at as u64) % GRID as u64) as usize;
+            let gliding = self.glides.iter().any(|g| g.now != f64::from(self.params[g.param]));
+            let cut = if gliding { GLIDE_PIECE } else { GRID };
+            let grid = cut - ((origin + at as u64) % cut as u64) as usize;
             let mut end = (at + grid).min(frames);
             if e < events.len() {
                 end = end.min(events[e].offset as usize).max(at + 1);
@@ -612,6 +757,7 @@ impl Processor for GuitarixProcessor {
         if !std::ptr::eq(old.plan, self.plan) || old.rate != self.rate || old.groups.len() != self.groups.len() {
             return Adopted::No;
         }
+        let old_gain = old.output_gain();
         if old.groups.iter().zip(&self.groups).any(|(a, b)| a.instances.len() != b.instances.len()) {
             return Adopted::No;
         }
@@ -619,15 +765,16 @@ impl Processor for GuitarixProcessor {
         for (new, prev) in self.glides.iter_mut().zip(&old.glides) {
             new.now = prev.now;
         }
-        if old.choices == self.choices && old.reals == self.reals {
+        if old.choices == self.choices {
             // The same fields: the old instances (their sound) go on with this state's values; this processor's
             // fresh ones go back with the old processor
             std::mem::swap(&mut self.groups, &mut old.groups);
             std::mem::swap(&mut self.fading, &mut old.fading);
             self.fade_at = old.fade_at;
+            self.fading_gain = old.fading_gain;
             for g in self.groups.iter_mut().chain(self.fading.iter_mut()) {
                 for i in &mut g.instances {
-                    apply(self.plan, i, &self.params, &self.choices, &self.reals);
+                    apply(self.plan, i, &self.params, &self.choices, self.feedback_limit);
                 }
             }
         } else {
@@ -635,8 +782,9 @@ impl Processor for GuitarixProcessor {
             // state's parameters (their own fields stay)
             std::mem::swap(&mut self.fading, &mut old.groups);
             self.fade_at = 0;
+            self.fading_gain = old_gain;
             for (&desc, &v) in self.plan.param_desc.iter().zip(&self.params) {
-                set_in(&mut self.fading, desc, v);
+                set_in(&mut self.fading, desc, instance_value(self.plan, desc, v, self.feedback_limit));
             }
         }
         for k in 0..self.glides.len() {

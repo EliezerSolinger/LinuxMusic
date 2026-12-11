@@ -89,12 +89,6 @@ public:
 	AmpHead(const AmpHead&) = delete;
 	auto operator=(const AmpHead&) -> AmpHead& = delete;
 
-	//! The presence's response, shaped anew if its level changed [main thread]
-	static void update(PluginDef* plugin)
-	{
-		for (auto& channel : static_cast<AmpHead*>(plugin)->m_channels) { updateContrast(channel.presence); }
-	}
-
 private:
 	struct Channel
 	{
@@ -300,11 +294,6 @@ private:
 auto makeAmpHead() -> PluginDef*
 {
 	return new AmpHead;
-}
-
-void updateAmpHead(PluginDef* plugin)
-{
-	AmpHead::update(plugin);
 }
 
 } // namespace lmms::guitarix

@@ -9,8 +9,9 @@
 //!   Guitarix's ranges and defaults. A slider is a parameter (logarithmic when Guitarix's is, whole steps when its
 //!   step is whole); a switch a stepped parameter of 0 to 1; a selector (a list of named values: the tonestacks, the
 //!   amps' tubes, the cabinets, a wah's model, a mode) a `Choice` field keyed by the values' Guitarix ids (U30).
-//!   The few settings the unit reads only when it starts (a cabinet's or an amp impulse's response, the amp head's
-//!   presence level, the Detune's latency setting) are fields too: changing one builds the unit anew ([`rebuilds`]).
+//!   The few settings the unit reads only when it starts (a cabinet's or an amp impulse's response, the Detune's
+//!   latency setting) are fields too: changing one builds the unit anew ([`rebuilds`]). The amp head's presence level
+//!   is a parameter (version 2: it was a field in version 1) and glides in the linear domain.
 //! - **Outputs** (Guitarix's meters: the amp head's levels, the compressors' and the graphic EQ's bands) are not
 //!   parameters: they are the plugin window's live frame ([`outputs`], [`DISPLAY_BYTES`]).
 //! - **Wet only:** the dry/wet mix is the host's (the legacy plugin mixed it itself, with the effect's W/D knob).
@@ -21,6 +22,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod loop_stability;
 pub mod processor;
 mod schema;
 
