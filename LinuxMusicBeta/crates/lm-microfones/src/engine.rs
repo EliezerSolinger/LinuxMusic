@@ -1,10 +1,18 @@
 //! The mic engine: arrivals (the direct path plus image sources) in, one mono mic signal out
-//! (docs/lm-modeling-architecture.md 2.9; microphone-simulation.md 5.3).
+//! (docs/lm-modeling-architecture.md 2.9; microphone-simulation.md 1.3, 5.3).
 //!
 //! The source is given already split in `N_BANDS` bands (the split is done once per source by the caller, shared
 //! by all its mics). Per arrival and band: gain = `arrival.gain * arrival.bands[b] * D(theta, b)` with the mic's
-//! signed pattern, delayed by `arrival.delay_s` (linear interpolation). The proximity filter acts on the direct
-//! arrival only (index 0), the doc's rule. On-axis EQ and electronics are later steps, so far this is flat.
+//! signed pattern, delayed by `arrival.delay_s` (linear interpolation).
+//!
+//! The near-field term is RELATIVE to the 5 m reference of the measured tables (microphone-simulation.md 1.3): the
+//! far-field table is dry and exact at 5 m; the gradient share `(1 - a) cos(theta)` also goes through the near-field
+//! add-on `Delta = G(r) - G(5 m)`, which is `(k_prox c)(1/r - 1/5 m) s / (s^2 + (w0/Q) s + w0^2)` with the capsule's
+//! roll-off `w0`, `Q` (so the boost is bounded by the capsule, not by a clamp). `a` per band comes from
+//! [`MicSetting::near_field_a`]. Images are far and get no near-field term. On-axis EQ and electronics come after.
+
+//! Panic-free on the audio thread: blocks longer than [`MAX_BLOCK`] are processed in pieces, a short band or tail
+//! signal reads as silence; the length checks are `debug_assert!` only.
 
 use crate::electronics::ElectronicsChain;
 use crate::filters::{MAX_SECTIONS, ResponseEq, table_db};
@@ -13,7 +21,7 @@ use crate::pattern::FirstOrder;
 use crate::proximity::{ProximityFilter, SPEED_OF_SOUND_M_S};
 use crate::{BAND_CENTERS_HZ, N_BANDS, SampleRate};
 
-/// Longest block the engine processes in one call.
+/// Longest block the engine processes in one internal piece (longer calls are split internally).
 pub const MAX_BLOCK: usize = 4096;
 /// Longest arrival delay in seconds the engine can hold (image sources up to ~170 m).
 pub const MAX_DELAY_S: f32 = 0.5;
@@ -43,12 +51,6 @@ impl Arrival {
 pub const DEFAULT_FULL_SCALE_SPL_DB: f32 = 120.0;
 /// Time the phantom gate takes to fade in or out, seconds (no click).
 const PHANTOM_RAMP_S: f32 = 0.02;
-
-/// The pattern the near-field term sees: the low-frequency `a` (mean of the two lowest bands), where proximity
-/// lives; the constant `a` of nominal settings.
-fn prox_pattern(s: &MicSetting) -> FirstOrder {
-    FirstOrder::new(0.5 * (s.pattern.a[0] + s.pattern.a[1]))
-}
 
 /// The diffuse-field target of a setting: its table, or `on_axis + 20 log10(W)` at the band centres with `W` the
 /// sphere average of the polar gains.
@@ -90,9 +92,16 @@ pub struct MicEngine {
     rings: Vec<f32>,
     ring_len: usize,
     write: usize,
+    /// The gradient-share near-field filter (`k_prox`, shared by the bands; the per-band weight is `near_a`).
     prox: ProximityFilter,
     prox_r: f32,
+    /// The near-field `a` per band of the active setting.
+    near_a: [f32; N_BANDS],
+    /// Direct arrival: the far-field table (dry), then the whole direct sum.
     direct: Vec<f32>,
+    /// Direct arrival, gradient share (before the near-field filter).
+    grad: Vec<f32>,
+    /// Images (arrivals after the first).
     rest: Vec<f32>,
     tail: Vec<f32>,
     /// (on-axis, diffuse) response per setting, fitted once in `new`.
@@ -107,12 +116,18 @@ fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
+/// `s[i]`, or silence past the end of a short signal.
+#[inline]
+fn sample(s: &[f32], i: usize) -> f32 {
+    s.get(i).copied().unwrap_or(0.0)
+}
+
 impl MicEngine {
     /// Build (allocates). The mic axis starts at +x.
     pub fn new(model: &'static MicModel, setting: u8, rate: SampleRate) -> Self {
         let ring_len = (rate.samples(MAX_DELAY_S) as usize + MAX_BLOCK + 2).next_power_of_two();
         let s = model.setting(setting);
-        let prox = ProximityFilter::new(prox_pattern(s), s.prox_k, 1.0, s.prox_lf_limit_db, rate);
+        let prox = ProximityFilter::new(s.prox_k, 1.0, s.rolloff_hz, s.rolloff_q, rate);
         let eqs = model
             .settings
             .iter()
@@ -133,7 +148,9 @@ impl MicEngine {
             write: 0,
             prox,
             prox_r: 1.0,
+            near_a: s.near_field_a(),
             direct: vec![0.0; MAX_BLOCK],
+            grad: vec![0.0; MAX_BLOCK],
             rest: vec![0.0; MAX_BLOCK],
             tail: vec![0.0; MAX_BLOCK],
             eqs,
@@ -212,6 +229,7 @@ impl MicEngine {
     pub fn set_setting(&mut self, setting: u8) {
         self.setting = setting;
         self.prox_r = 0.0;
+        self.near_a = self.setting().near_field_a();
     }
 
     /// Clear all state.
@@ -230,78 +248,115 @@ impl MicEngine {
         dot(self.axis, dir).clamp(-1.0, 1.0)
     }
 
+
     fn retune_prox(&mut self, r: f32) {
         if (r - self.prox_r).abs() > 1e-4 * r.max(1e-3) {
             let s = self.setting();
-            self.prox.retune(prox_pattern(s), s.prox_k, r, s.prox_lf_limit_db);
+            self.prox.retune(s.prox_k, r, s.rolloff_hz, s.rolloff_q);
             self.prox_r = r;
         }
     }
 
-    /// Combine `arrivals` of a source given as `N_BANDS` band signals (all `out.len()` long) into `out`
-    /// (overwritten). Arrival 0 is the direct path and gets the proximity filter. At most `MAX_BLOCK` frames;
-    /// longer blocks must be split by the caller. Allocation-free.
+    /// Combine `arrivals` of a source given as `N_BANDS` band signals into `out` (overwritten). Arrival 0 is the
+    /// direct path and gets the near-field term on its gradient share. Any length: blocks longer than [`MAX_BLOCK`]
+    /// are processed in pieces with the state carried across; a short band signal reads as silence. Allocation-free.
     pub fn process(&mut self, source_bands: &[&[f32]], arrivals: &[Arrival], out: &mut [f32]) {
         self.process_full(source_bands, arrivals, &[], out);
     }
 
-    /// Like [`Self::process`] plus a diffuse `tail` (the room's late field at this mic, mono, `out.len()` long or
-    /// empty): it goes through the setting's diffuse-field response, is added to the direct and image sound, and
-    /// the sum shares one set of electronics, as in a real capsule. Allocation-free.
+    /// Like [`Self::process`] plus a diffuse `tail` (the room's late field at this mic, mono; empty for none): it goes
+    /// through the setting's diffuse-field response, is added to the direct and image sound, and the sum shares one
+    /// set of electronics, as in a real capsule. Allocation-free and panic-free on the audio thread.
     pub fn process_full(&mut self, source_bands: &[&[f32]], arrivals: &[Arrival], tail: &[f32], out: &mut [f32]) {
-        let n = out.len();
-        assert!(n <= MAX_BLOCK, "block longer than MAX_BLOCK");
-        assert!(source_bands.len() == N_BANDS && source_bands.iter().all(|b| b.len() == n), "band signals");
-        assert!(tail.is_empty() || tail.len() == n, "tail length");
+        debug_assert!(source_bands.len() == N_BANDS, "one signal per band");
+        debug_assert!(source_bands.iter().all(|b| b.len() == out.len()), "band signals as long as the output");
+        debug_assert!(tail.is_empty() || tail.len() == out.len(), "tail as long as the output");
+        for (ci, chunk) in out.chunks_mut(MAX_BLOCK).enumerate() {
+            self.process_chunk(source_bands, arrivals, tail, ci * MAX_BLOCK, chunk);
+        }
+    }
+
+    /// One piece of at most `MAX_BLOCK` frames, starting at frame `off` of the inputs.
+    fn process_chunk(
+        &mut self,
+        source_bands: &[&[f32]],
+        arrivals: &[Arrival],
+        tail: &[f32],
+        off: usize,
+        out: &mut [f32],
+    ) {
+        let n = out.len().min(MAX_BLOCK);
+        let out = &mut out[..n];
         let mask = self.ring_len - 1;
-        // write the block into the rings
-        for (b, band) in source_bands.iter().enumerate() {
-            let ring = &mut self.rings[b * self.ring_len..(b + 1) * self.ring_len];
-            for (i, &x) in band.iter().enumerate() {
-                ring[(self.write + i) & mask] = x;
+        let ring_len = self.ring_len;
+        let rate_hz = self.rate.hz();
+        // write the block into the rings (a missing band or sample is silence)
+        let w = self.write;
+        for b in 0..N_BANDS {
+            let src: &[f32] = source_bands.get(b).copied().unwrap_or(&[]);
+            let ring = &mut self.rings[b * ring_len..(b + 1) * ring_len];
+            for i in 0..n {
+                ring[(w + i) & mask] = sample(src, off + i);
             }
         }
         if self.gate_closed() {
-            self.write = (self.write + n) & mask;
+            self.write = (w + n) & mask;
             out.fill(0.0);
             return;
         }
         self.direct[..n].fill(0.0);
+        self.grad[..n].fill(0.0);
         self.rest[..n].fill(0.0);
         let setting = *self.setting();
         for (k, arr) in arrivals.iter().enumerate() {
-            let theta = libm::acosf(self.cos_theta(arr.dir));
-            let pat = setting.band_gains(theta);
-            let delay = (arr.delay_s * self.rate.hz()).clamp(0.0, (self.ring_len - MAX_BLOCK - 2) as f32);
+            let cos = self.cos_theta(arr.dir);
+            let pat = setting.band_gains(libm::acosf(cos));
+            let delay = (arr.delay_s * rate_hz).clamp(0.0, (ring_len - MAX_BLOCK - 2) as f32);
             let d_int = delay as usize;
             let frac = delay - d_int as f32;
-            let dst = if k == 0 { &mut self.direct } else { &mut self.rest };
             for b in 0..N_BANDS {
-                let g = arr.gain * arr.bands[b] * pat[b];
-                if g == 0.0 {
+                let band_gain = arr.gain * arr.bands[b];
+                // direct: the far-field table gain (the measured 5 m response, pressure and gradient together) is dry;
+                // the gradient share (1 - a) cos(theta) also goes to the near-field add-on, which is zero at 5 m.
+                // Images: the full pattern, no near field.
+                let (g_dry, g_grad) = if k == 0 {
+                    let share = (1.0 - self.near_a[b]) * cos;
+                    (band_gain * pat[b], band_gain * share)
+                } else {
+                    (band_gain * pat[b], 0.0)
+                };
+                if g_dry == 0.0 && g_grad == 0.0 {
                     continue;
                 }
-                let ring = &self.rings[b * self.ring_len..(b + 1) * self.ring_len];
-                for (i, d) in dst[..n].iter_mut().enumerate() {
-                    let p = (self.write + i + self.ring_len - d_int) & mask;
+                let ring = &self.rings[b * ring_len..(b + 1) * ring_len];
+                for i in 0..n {
+                    let p = (w + i + ring_len - d_int) & mask;
                     let q = (p + mask) & mask; // one sample older
-                    *d += g * (ring[p] * (1.0 - frac) + ring[q] * frac);
+                    let x = ring[p] * (1.0 - frac) + ring[q] * frac;
+                    if k == 0 {
+                        self.direct[i] += g_dry * x;
+                        self.grad[i] += g_grad * x;
+                    } else {
+                        self.rest[i] += g_dry * x;
+                    }
                 }
             }
         }
-        self.write = (self.write + n) & mask;
+        self.write = (w + n) & mask;
         if let Some(first) = arrivals.first() {
             let r = (first.delay_s * SPEED_OF_SOUND_M_S).max(0.01);
             self.retune_prox(r);
         }
         for i in 0..n {
-            self.direct[i] = self.prox.tick(self.direct[i]) + self.rest[i];
+            self.direct[i] += self.prox.tick(self.grad[i]) + self.rest[i];
         }
         // direct + images through the on-axis response; the tail through the diffuse response
         let si = (self.setting as usize).min(self.eqs.len() - 1);
         self.eqs[si].0.process(&mut self.direct[..n]);
         if !tail.is_empty() {
-            self.tail[..n].copy_from_slice(tail);
+            for i in 0..n {
+                self.tail[i] = sample(tail, off + i);
+            }
             self.eqs[si].1.process(&mut self.tail[..n]);
             for i in 0..n {
                 self.direct[i] += self.tail[i];
@@ -313,20 +368,25 @@ impl MicEngine {
     }
 
     /// Free field, no room: one full-band source at `distance_m` and `theta` radians off the axis. Uses the
-    /// setting's nominal pattern `a_ref` (no band split), `1 / r`, the proximity filter, the on-axis response and
-    /// the electronics; no delay.
+    /// setting's nominal pattern `a_ref` (no band split): the far-field pattern `(a_ref + (1 - a_ref) cos(theta)) / r`
+    /// is dry, the gradient share's near-field add-on `(1 - a_ref) cos(theta) Delta / r` is added, then the on-axis
+    /// response and the electronics; no delay. Any length, panic-free.
     pub fn process_direct(&mut self, src: &[f32], distance_m: f32, theta: f32, out: &mut [f32]) {
-        assert_eq!(src.len(), out.len());
         if self.gate_closed() {
             out.fill(0.0);
             return;
         }
         let r = distance_m.max(0.01);
         let s = *self.setting();
-        let g = FirstOrder::new(s.a_ref).gain(theta) / r;
+        let a = s.a_ref.clamp(0.0, 1.0);
+        let cos = libm::cosf(theta);
+        // the far-field pattern a + (1 - a) cos(theta) is dry; the gradient share also goes to the near-field add-on
+        let dry_gain = (a + (1.0 - a) * cos) / r;
+        let grad_gain = (1.0 - a) * cos / r;
         self.retune_prox(r);
-        for (o, &x) in out.iter_mut().zip(src.iter()) {
-            *o = self.prox.tick(g * x);
+        for (i, o) in out.iter_mut().enumerate() {
+            let x = sample(src, i);
+            *o = dry_gain * x + self.prox.tick(grad_gain * x);
         }
         let si = (self.setting as usize).min(self.eqs.len() - 1);
         self.eqs[si].0.process(out);
@@ -420,6 +480,62 @@ mod tests {
         // arrival 0 is the direct one (proximity); put the front arrival first with a long distance so it is flat
         e.process(&bands, &[Arrival { delay_s: 10.0 / SPEED_OF_SOUND_M_S, gain: 0.0, ..front }, behind], &mut out);
         assert!(rms(&out) < 1e-5, "cardioid null at 180 degrees");
+    }
+
+    #[test]
+    fn long_blocks_are_processed_in_pieces_with_the_state_carried() {
+        // one call of 3 x MAX_BLOCK + 77 frames (before: an assert! panic on the audio thread) equals the same
+        // signal in two calls cut at an arbitrary frame
+        let n = 3 * MAX_BLOCK + 77;
+        let band = sine(1000.0, n);
+        let zero = vec![0.0; n];
+        let bands: [&[f32]; N_BANDS] = [&zero, &zero, &band, &zero, &zero, &zero];
+        let arr = [Arrival::direct(2.0, [1.0, 0.0, 0.0]), Arrival { delay_s: 0.01, gain: 0.3, dir: [-1.0, 0.0, 0.0], bands: [1.0; N_BANDS] }];
+        let mut whole = vec![0.0; n];
+        engine().process(&bands, &arr, &mut whole);
+        let cut = 5000;
+        let (z1, z2) = (&zero[..cut], &zero[cut..]);
+        let b1: [&[f32]; N_BANDS] = [z1, z1, &band[..cut], z1, z1, z1];
+        let b2: [&[f32]; N_BANDS] = [z2, z2, &band[cut..], z2, z2, z2];
+        let mut e = engine();
+        let mut p1 = vec![0.0; cut];
+        let mut p2 = vec![0.0; n - cut];
+        e.process(&b1, &arr, &mut p1);
+        e.process(&b2, &arr, &mut p2);
+        let max_err = whole[..cut].iter().zip(&p1).chain(whole[cut..].iter().zip(&p2)).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+        assert!(max_err < 1e-6, "pieces differ by {max_err}");
+        assert!(rms(&whole[n - 1000..]) > 0.1, "the tone is there at the end");
+    }
+
+    // debug builds assert the lengths (debug_assert!), so this release-only check runs with --release
+    #[cfg(not(debug_assertions))]
+    #[test]
+    fn a_missing_band_or_tail_reads_as_silence() {
+        // only the lengths the engine documents: band signals as long as the output, or missing (a short slice is
+        // release-build silence, debug builds assert); a tail may be empty
+        let n = 512;
+        let band = sine(1000.0, n);
+        let arr = [Arrival::direct(0.5, [1.0, 0.0, 0.0])];
+        let mut out = vec![1.0; n];
+        engine().process(&[&band[..0]; N_BANDS], &arr, &mut out);
+        assert!(out.iter().all(|v| v.is_finite()));
+        assert_eq!(out.len(), n);
+    }
+
+    #[test]
+    fn gradient_share_is_the_only_part_through_the_near_field() {
+        // at 90 degrees the cardioid hears its pressure share only: |H| = a at every distance and frequency, the
+        // near-field boost (up to 20 dB at 3 cm and 125 Hz on the gradient) must not reach it
+        for r in [0.03f32, 0.1, 0.3] {
+            for f in [125.0f32, 300.0, 1000.0] {
+                let mut e = engine();
+                let src: Vec<f32> = sine(f, 16_384).iter().map(|v| 0.05 * v).collect();
+                let mut out = vec![0.0; 16_384];
+                e.process_direct(&src, r, core::f32::consts::FRAC_PI_2, &mut out);
+                let got = rms(&out[8192..]) * r / rms(&src[8192..]);
+                assert!((got - 0.5).abs() < 0.01, "r {r} f {f}: {got} vs 0.5");
+            }
+        }
     }
 
     #[test]

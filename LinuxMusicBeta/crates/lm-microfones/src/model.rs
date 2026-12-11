@@ -1,7 +1,7 @@
 //! The data of a microphone model (microphone-simulation.md 5.2). All `'static`, `Copy`-free plain data so a mic
 //! is one `const` per model (`models/u87.rs` etc. come later).
 
-use crate::pattern::{BandPattern, FirstOrder};
+use crate::pattern::{BandPattern, FirstOrder, fit_first_order_a};
 use crate::{BAND_CENTERS_HZ, N_BANDS};
 
 /// The transducer family.
@@ -41,7 +41,9 @@ impl Powering {
 /// How much to trust a model: shown in the UI, honest provenance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DataQuality {
-    /// Fitted from the maker's datasheet curves.
+    /// Measured by someone else (an open measurement set), checked against its own data.
+    Measured,
+    /// Fitted from the maker's datasheet curves, checked against the datasheet.
     Datasheet,
     /// Nominal values of the class (pattern name, typical response).
     Nominal,
@@ -168,8 +170,10 @@ pub struct MicSetting {
     pub prox_data: &'static [ProxCurve],
     /// Multiplier of the near-field term: 1 for a pure gradient, about 0.1-0.3 for variable-D. **[guess]**
     pub prox_k: f32,
-    /// Maximum proximity boost in dB.
-    pub prox_lf_limit_db: f32,
+    /// The capsule's low-frequency roll-off of the gradient share: corner in Hz (second-order high-pass).
+    pub rolloff_hz: f32,
+    /// Quality of that roll-off (0.707 is Butterworth).
+    pub rolloff_q: f32,
     /// Capsule radius in mm (the prior for the HF narrowing).
     pub capsule_radius_mm: f32,
 }
@@ -186,7 +190,8 @@ impl MicSetting {
             diffuse: &[],
             prox_data: &[],
             prox_k: 1.0,
-            prox_lf_limit_db: 20.0,
+            rolloff_hz: 20.0,
+            rolloff_q: 0.707,
             capsule_radius_mm: 12.5,
         }
     }
@@ -201,6 +206,20 @@ impl MicSetting {
             };
         }
         out
+    }
+
+    /// The pressure share `a` per band that the near-field term sees (microphone-simulation.md 1.3): the first-order
+    /// least-squares fit of this setting's own polar table when it has one (the same table the direction uses), else
+    /// the band pattern. Clamped to `0..=1`.
+    pub fn near_field_a(&self) -> [f32; N_BANDS] {
+        let angles: [f32; 19] = core::array::from_fn(|i| (i as f32 * PolarTable::STEP_DEG).to_radians());
+        core::array::from_fn(|b| {
+            let a = match self.polar {
+                Some(t) => fit_first_order_a(&angles, &t.gain[b]).unwrap_or(self.pattern.a[b]),
+                None => self.pattern.a[b],
+            };
+            a.clamp(0.0, 1.0)
+        })
     }
 
     /// Frequency (Hz) above which a capsule of this radius is no longer small against the wavelength, `ka = 1`
@@ -229,8 +248,10 @@ pub struct MicModel {
     pub powering: Powering,
     /// The electronics.
     pub electronics: Electronics,
-    /// Provenance shown in the UI.
+    /// Provenance of the acoustic data (polar, on-axis, proximity).
     pub data_quality: DataQuality,
+    /// Provenance of the electronics figures (max SPL, sensitivity, self noise): `Nominal` until checked.
+    pub electronics_quality: DataQuality,
     /// Where the numbers come from.
     pub sources: &'static [&'static str],
 }
@@ -271,6 +292,7 @@ pub static IDEAL_CARDIOID: MicModel = MicModel {
     powering: Powering::None,
     electronics: ELECTRONICS_CLEAN,
     data_quality: DataQuality::Nominal,
+    electronics_quality: DataQuality::Nominal,
     sources: &["analytic first-order pattern"],
 };
 
@@ -318,6 +340,22 @@ mod tests {
         assert_eq!(IDEAL_CARDIOID.setting(9).name, "cardioid");
         // R = 12.5 mm: 4.37 kHz
         assert!((IDEAL_CARDIOID.setting(0).ka_one_hz() - 4367.0).abs() < 10.0);
-        assert_eq!(band_centers()[0], 125.0);
+        assert!((band_centers()[0] - 144.9).abs() < 1e-3);
+    }
+
+    #[test]
+    fn near_field_a_is_the_fit_of_the_polar_table() {
+        // a table of a first-order family gives back its `a`, band by band
+        static A: [f32; N_BANDS] = [0.3, 0.45, 0.5, 0.6, 0.2, 0.0];
+        let t = PolarTable::from_pattern(&BandPattern { a: A });
+        let mut s = MicSetting::nominal("x", 0.9);
+        s.polar = Some(Box::leak(Box::new(t)));
+        for (b, want) in A.iter().enumerate() {
+            assert!((s.near_field_a()[b] - want).abs() < 1e-4, "band {b}");
+        }
+        // without a table: the band pattern itself
+        s.polar = None;
+        s.pattern = BandPattern { a: [0.7; N_BANDS] };
+        assert_eq!(s.near_field_a(), [0.7; N_BANDS]);
     }
 }

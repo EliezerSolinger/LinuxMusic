@@ -35,5 +35,28 @@ pub use rate::SampleRate;
 /// Number of octave-ish bands of the per-band pattern tables (microphone-simulation.md 5.3: 4-6 bands).
 pub const N_BANDS: usize = 6;
 
-/// Band centre frequencies in Hz (125, 250-500, 1k, 2k, 4k, 8k+). **[guess]** edges to tune with the first data.
-pub const BAND_CENTERS_HZ: [f32; N_BANDS] = [125.0, 354.0, 1000.0, 2000.0, 4000.0, 8000.0];
+/// Band edges in Hz, the ONE source of the band definition: the Surrey generator (`examples/surrey_gen.rs`) takes
+/// its polar and diffuse bands from these, and the band splitter crosses over at the interior ones.
+pub const BAND_EDGES_HZ: [f32; N_BANDS + 1] = [100.0, 210.0, 595.0, 1414.0, 2828.0, 5657.0, 16000.0];
+
+/// Band centre frequencies in Hz: the geometric means of [`BAND_EDGES_HZ`] (the test `band_centres_are_the_geometric_means_of_the_edges`
+/// keeps them in step).
+pub const BAND_CENTERS_HZ: [f32; N_BANDS] = [144.9, 353.5, 917.2, 1999.7, 3999.7, 9513.8];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn band_centres_are_the_geometric_means_of_the_edges() {
+        for b in 0..N_BANDS {
+            let want = libm::sqrtf(BAND_EDGES_HZ[b] * BAND_EDGES_HZ[b + 1]);
+            assert!(
+                (BAND_CENTERS_HZ[b] / want - 1.0).abs() < 1e-3,
+                "band {b}: centre {} vs geometric mean {want}",
+                BAND_CENTERS_HZ[b]
+            );
+        }
+        assert!(BAND_EDGES_HZ.windows(2).all(|w| w[0] < w[1]), "edges ascend");
+    }
+}

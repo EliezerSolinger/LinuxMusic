@@ -4,6 +4,11 @@
 //! `H = a + (1 - a) cos(theta) (1 + k_prox / (j k r))`, `k = omega / c`. On axis the magnitude is
 //! `sqrt(1 + (k_prox (1 - a) / (k r))^2)`. `k_prox` in `0..=1` scales the near-field term (1 for a pure gradient
 //! such as a ribbon, small for variable-D designs).
+//!
+//! The gradient share has a physical low-frequency limit: the capsule's own mechanical roll-off, a second-order
+//! high-pass with a corner `f0` and quality `Q`. The gradient response is then
+//! `G(s) = (1 + k_prox c / (s r)) * s^2 / (s^2 + (w0/Q) s + w0^2)`, which is the doc's `1 + k_prox c/(s r)` exactly
+//! above the corner and falls to zero below it, so the boost is bounded by the mic, not by a clamp.
 
 use crate::SampleRate;
 use crate::pattern::FirstOrder;
@@ -38,59 +43,95 @@ pub fn corner_frequency_hz(r_m: f32) -> f32 {
     SPEED_OF_SOUND_M_S / (2.0 * PI * r_m)
 }
 
-/// A real-time first-order filter that realises the on-axis proximity boost.
-///
-/// `H(s) = 1 + g w_c / s` with `g = k_prox (1 - a)` and `w_c = c / r` is an integrator at low frequency, unbounded
-/// in theory; the doc asks to clamp the boost (+20..+25 dB), so the pole is placed where the DC gain equals the
-/// clamp: `H(s) = (s + g w_c) / (s + g w_c / L)`, `L = 10^(clamp_db / 20)`. Bilinear transform, coefficients
-/// designed in f64, state in f32. Retuning (a moved mic) keeps the state.
+/// The analog gradient response `G(j omega)` at angular frequency `omega` (rad/s): `(s^2 + wz s) / (s^2 + p1 s + p0)`
+/// with `wz = k_prox c / r`, `p1 = w0 / Q`, `p0 = w0^2`, `w0 = 2 pi f0`. Returns `(re, im)`, in f64.
+pub fn gradient_analog(k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32, omega: f64) -> (f64, f64) {
+    let (wz, w0, q) = (
+        f64::from(k_prox) * f64::from(SPEED_OF_SOUND_M_S) / f64::from(r_m.max(1e-3)),
+        2.0 * core::f64::consts::PI * f64::from(rolloff_hz.max(1.0)),
+        f64::from(rolloff_q.max(0.05)),
+    );
+    let (p1, p0) = (w0 / q, w0 * w0);
+    // numerator s^2 + wz s with s = j omega
+    let (nr, ni) = (-omega * omega, wz * omega);
+    let (dr, di) = (p0 - omega * omega, p1 * omega);
+    let den = dr * dr + di * di;
+    ((nr * dr + ni * di) / den, (ni * dr - nr * di) / den)
+}
+
+/// The reference distance of the measured tables: 5 m. The measured on-axis and polar data are the far field at this
+/// distance (they already contain the capsule's roll-off), so the near-field term is added RELATIVE to it.
+pub const NEAR_FIELD_REFERENCE_M: f32 = 5.0;
+
+/// The analog near-field add-on `Delta(s) = G(r) - G(5 m) = s (wz_r - wz_5) / (s^2 + (w0/Q) s + w0^2)` at angular
+/// frequency `omega`, as `(re, im)`. The engine adds `(1 - a) cos(theta) Delta` to the far-field table, so the table
+/// is exact at 5 m, the roll-off bounds the boost, and above the corner `Delta` is the doc's `(wz_r - wz_5) / s`.
+pub fn near_difference_analog(k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32, omega: f64) -> (f64, f64) {
+    let c = f64::from(SPEED_OF_SOUND_M_S) * f64::from(k_prox);
+    let c_diff = c * (1.0 / f64::from(r_m.max(1e-3)) - 1.0 / f64::from(NEAR_FIELD_REFERENCE_M));
+    let w0 = 2.0 * core::f64::consts::PI * f64::from(rolloff_hz.max(1.0));
+    let (p1, p0) = (w0 / f64::from(rolloff_q.max(0.05)), w0 * w0);
+    // numerator j omega c_diff, denominator (p0 - omega^2) + j p1 omega
+    let (nr, ni) = (0.0, c_diff * omega);
+    let (dr, di) = (p0 - omega * omega, p1 * omega);
+    let den = dr * dr + di * di;
+    ((nr * dr + ni * di) / den, (ni * dr - nr * di) / den)
+}
+
+/// The real-time near-field add-on of a first-order mic: the bilinear transform of [`near_difference_analog`], a
+/// band-pass biquad. The caller feeds `(1 - a) cos(theta)` times the source; the far-field table never goes through
+/// it. Designed in f64, state in f32 (transposed direct form II). Retuning (a moved mic) keeps the state.
 #[derive(Clone, Copy, Debug)]
 pub struct ProximityFilter {
-    b0: f32,
-    b1: f32,
+    b: [f32; 3],
     a1: f32,
-    z: f32,
-    // the analog parameters, kept for `magnitude_at` and `retune`
+    a2: f32,
+    z1: f32,
+    z2: f32,
     rate: SampleRate,
 }
 
 impl ProximityFilter {
-    /// Build for a source at `r_m` metres. `clamp_db` is the maximum boost (e.g. 20.0).
-    pub fn new(pattern: FirstOrder, k_prox: f32, r_m: f32, clamp_db: f32, rate: SampleRate) -> Self {
-        let mut f = Self { b0: 1.0, b1: 0.0, a1: 0.0, z: 0.0, rate };
-        f.retune(pattern, k_prox, r_m, clamp_db);
-        f
+    /// Build for a source at `r_m` metres, with the capsule's roll-off at `rolloff_hz` and quality `rolloff_q`; the
+    /// term is relative to [`NEAR_FIELD_REFERENCE_M`].
+    pub fn new(k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32, rate: SampleRate) -> Self {
+        let (b, a1, a2) = Self::design(rate, k_prox, r_m, rolloff_hz, rolloff_q);
+        Self { b, a1, a2, z1: 0.0, z2: 0.0, rate }
     }
 
-    /// Re-design for a new distance or pattern without clearing the state; allocation-free.
-    pub fn retune(&mut self, pattern: FirstOrder, k_prox: f32, r_m: f32, clamp_db: f32) {
-        let g = f64::from(k_prox) * (1.0 - f64::from(pattern.a));
-        let wc = f64::from(SPEED_OF_SOUND_M_S) / f64::from(r_m.max(1e-3));
-        let limit = libm::pow(10.0, f64::from(clamp_db) / 20.0).max(1.0);
-        let wz = g * wc; // zero
-        if wz <= 0.0 || limit <= 1.0 {
-            (self.b0, self.b1, self.a1) = (1.0, 0.0, 0.0);
-            return;
-        }
-        let wp = wz / limit; // pole
-        // bilinear, s = 2 fs (1 - z^-1) / (1 + z^-1)
-        let k = 2.0 * self.rate.hz_f64();
-        let a0 = k + wp;
-        self.b0 = ((k + wz) / a0) as f32;
-        self.b1 = ((wz - k) / a0) as f32;
-        self.a1 = ((wp - k) / a0) as f32;
+    /// Re-design for a new distance or capsule without clearing the state; allocation-free.
+    pub fn retune(&mut self, k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32) {
+        (self.b, self.a1, self.a2) = Self::design(self.rate, k_prox, r_m, rolloff_hz, rolloff_q);
+    }
+
+    fn design(rate: SampleRate, k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32) -> ([f32; 3], f32, f32) {
+        // s = 2 fs (1 - z^-1) / (1 + z^-1): c s / (s^2 + p1 s + p0), times (1 + z^-1)^2 gives c K (1 - z^-2) over the
+        // same denominator as the analog one
+        let kk = 2.0 * rate.hz_f64();
+        let c = f64::from(SPEED_OF_SOUND_M_S) * f64::from(k_prox.max(0.0));
+        let c_diff = c * (1.0 / f64::from(r_m.max(1e-3)) - 1.0 / f64::from(NEAR_FIELD_REFERENCE_M));
+        let w0 = 2.0 * core::f64::consts::PI * f64::from(rolloff_hz.max(1.0));
+        let p1 = w0 / f64::from(rolloff_q.max(0.05));
+        let p0 = w0 * w0;
+        let a0 = kk * kk + p1 * kk + p0;
+        let b = [c_diff * kk / a0, 0.0, -c_diff * kk / a0];
+        let a1 = (-2.0 * kk * kk + 2.0 * p0) / a0;
+        let a2 = (kk * kk - p1 * kk + p0) / a0;
+        ([b[0] as f32, b[1] as f32, b[2] as f32], a1 as f32, a2 as f32)
     }
 
     /// Clear the state.
     pub fn reset(&mut self) {
-        self.z = 0.0;
+        self.z1 = 0.0;
+        self.z2 = 0.0;
     }
 
     /// One sample.
     #[inline]
     pub fn tick(&mut self, x: f32) -> f32 {
-        let y = self.b0 * x + self.z;
-        self.z = self.b1 * x - self.a1 * y;
+        let y = self.b[0] * x + self.z1;
+        self.z1 = self.b[1] * x - self.a1 * y + self.z2;
+        self.z2 = self.b[2] * x - self.a2 * y;
         y
     }
 
@@ -101,14 +142,39 @@ impl ProximityFilter {
         }
     }
 
-    /// The digital filter's magnitude at `f_hz` (linear), from its coefficients.
-    pub fn magnitude_at(&self, f_hz: f32) -> f32 {
+    /// The digital filter's complex response `(re, im)` at `f_hz`, from its coefficients.
+    pub fn response_at(&self, f_hz: f32) -> (f32, f32) {
         let w = f64::from(2.0 * PI * f_hz) / self.rate.hz_f64();
         let (c1, s1) = (libm::cos(w), libm::sin(w));
-        // H = (b0 + b1 z^-1) / (1 + a1 z^-1), z^-1 = cos w - j sin w
-        let (nr, ni) = (f64::from(self.b0) + f64::from(self.b1) * c1, -f64::from(self.b1) * s1);
-        let (dr, di) = (1.0 + f64::from(self.a1) * c1, -f64::from(self.a1) * s1);
-        (libm::sqrt((nr * nr + ni * ni) / (dr * dr + di * di))) as f32
+        let (c2, s2) = (libm::cos(2.0 * w), libm::sin(2.0 * w));
+        let (b0, b1, b2) = (f64::from(self.b[0]), f64::from(self.b[1]), f64::from(self.b[2]));
+        let (a1, a2) = (f64::from(self.a1), f64::from(self.a2));
+        // H = (b0 + b1 z^-1 + b2 z^-2) / (1 + a1 z^-1 + a2 z^-2), z^-1 = cos w - j sin w
+        let (nr, ni) = (b0 + b1 * c1 + b2 * c2, -(b1 * s1 + b2 * s2));
+        let (dr, di) = (1.0 + a1 * c1 + a2 * c2, -(a1 * s1 + a2 * s2));
+        let den = dr * dr + di * di;
+        (((nr * dr + ni * di) / den) as f32, ((ni * dr - nr * di) / den) as f32)
+    }
+
+    /// The digital filter's magnitude at `f_hz` (linear).
+    pub fn magnitude_at(&self, f_hz: f32) -> f32 {
+        let (re, im) = self.response_at(f_hz);
+        libm::sqrtf(re * re + im * im)
+    }
+
+    /// The digital filter's phase at `f_hz` (radians, `atan2`).
+    pub fn phase_at(&self, f_hz: f32) -> f32 {
+        let (re, im) = self.response_at(f_hz);
+        libm::atan2f(im, re)
+    }
+
+    /// The analog add-on at the pre-warped frequency that the bilinear transform maps to `f_hz`: the exact reference
+    /// for the digital filter's magnitude AND phase. `(re, im)`.
+    pub fn analog_response_prewarped(k_prox: f32, r_m: f32, rolloff_hz: f32, rolloff_q: f32, rate: SampleRate, f_hz: f32) -> (f32, f32) {
+        let fs = rate.hz_f64();
+        let big_omega = 2.0 * fs * libm::tan(core::f64::consts::PI * f64::from(f_hz) / fs);
+        let (r, i) = near_difference_analog(k_prox, r_m, rolloff_hz, rolloff_q, big_omega);
+        (r as f32, i as f32)
     }
 }
 
@@ -130,7 +196,7 @@ mod tests {
 
     #[test]
     fn boost_versus_kr_matches_the_closed_form() {
-        // figure-8 (1 - a = 1): +3.01 dB at kr = 1, +10.83 at 0.3, +20.04 at 0.1; cardioid at 0.1: +14.15, at 0.3: +5.77 (the doc rounds these to 10.6 and 5)
+        // figure-8 (1 - a = 1): +3.01 dB at kr = 1, +10.83 at 0.3, +20.04 at 0.1; cardioid at 0.1: +14.15, at 0.3: +5.77
         let f8 = FirstOrder::FIGURE_8;
         let c = FirstOrder::CARDIOID;
         assert!((proximity_boost_db(f8, 1.0, 1.0) - 3.0103).abs() < 1e-3);
@@ -138,10 +204,8 @@ mod tests {
         assert!((proximity_boost_db(f8, 1.0, 0.1) - 20.043).abs() < 1e-3);
         assert!((proximity_boost_db(c, 1.0, 0.1) - 14.15).abs() < 0.05);
         assert!((proximity_boost_db(c, 1.0, 0.3) - 5.77).abs() < 0.01);
-        // omni: none; k_prox = 0: none
         assert_eq!(proximity_boost_db(FirstOrder::OMNI, 1.0, 0.1), 0.0);
         assert_eq!(proximity_boost_db(f8, 0.0, 0.1), 0.0);
-        // 6 dB per octave far below the corner
         let d = proximity_boost_db(f8, 1.0, 0.01) - proximity_boost_db(f8, 1.0, 0.02);
         assert!((d - 6.02).abs() < 0.01);
     }
@@ -154,43 +218,80 @@ mod tests {
         assert!((im + 1.0 / kr).abs() < 1e-4);
         let mag = libm::sqrtf(re * re + im * im);
         assert!((mag - proximity_magnitude(FirstOrder::FIGURE_8, 1.0, kr)).abs() < 1e-4);
-        // off axis: the near-field term follows cos(theta); at 90 degrees a figure-8 hears nothing
         let (re, im) = proximity_response(FirstOrder::FIGURE_8, 1.0, 0.0, 100.0, 0.1);
         assert!(re.abs() < 1e-6 && im.abs() < 1e-6);
-        // rear lobe of a hypercardioid keeps its sign
         let (re, _) = proximity_response(FirstOrder::HYPERCARDIOID, 1.0, -1.0, 1000.0, 1.0);
         assert!(re < 0.0);
     }
 
     #[test]
-    fn filter_matches_the_closed_form_in_the_unclamped_region() {
-        let rate = SampleRate::new(48_000.0);
-        for (p, r) in [(FirstOrder::FIGURE_8, 0.05), (FirstOrder::CARDIOID, 0.10), (FirstOrder::CARDIOID, 0.02)] {
-            let f = ProximityFilter::new(p, 1.0, r, 40.0, rate);
-            for fhz in [200.0f32, 400.0, 800.0, 1600.0, 3200.0, 6400.0] {
-                let kr = 2.0 * PI * fhz * r / SPEED_OF_SOUND_M_S;
-                let want = db(proximity_magnitude(p, 1.0, kr));
-                let got = db(f.magnitude_at(fhz));
-                assert!((want - got).abs() < 0.3, "a={} r={r} f={fhz}: {want} vs {got}", p.a);
+    fn gradient_is_the_doc_form_above_the_rolloff() {
+        // with the capsule corner at 20 Hz (Q 0.707) the gradient is 1 + k c/(j omega r) to well under 0.3 dB from 125 Hz up
+        for (k, r) in [(1.0f32, 0.03f32), (1.0, 0.10), (1.0, 0.30), (0.3, 0.05)] {
+            for f in [125.0f32, 250.0, 500.0, 2000.0] {
+                let omega = 2.0 * core::f64::consts::PI * f64::from(f);
+                let (gr, gi) = gradient_analog(k, r, 20.0, 0.707, omega);
+                let kr = omega * f64::from(r) / f64::from(SPEED_OF_SOUND_M_S);
+                let doc = (1.0 + (f64::from(k) / kr).powi(2)).sqrt();
+                let got = libm::hypot(gr, gi);
+                let err = 20.0 * (got / doc).log10().abs();
+                assert!(err < 0.3, "k {k} r {r} f {f}: {got} vs doc {doc} ({err:.3} dB)");
             }
         }
     }
 
     #[test]
-    fn filter_clamps_the_boost() {
+    fn filter_matches_the_analytic_gradient_in_magnitude_and_phase() {
+        // exact check: the bilinear transform maps the analog gradient at the pre-warped frequency
         let rate = SampleRate::new(48_000.0);
-        let f = ProximityFilter::new(FirstOrder::FIGURE_8, 1.0, 0.02, 20.0, rate);
-        assert!((db(f.magnitude_at(1.0)) - 20.0).abs() < 0.1);
-        assert!(db(f.magnitude_at(10.0)) <= 20.05);
-        // no gradient part: a plain pass-through
-        let mut p = ProximityFilter::new(FirstOrder::OMNI, 1.0, 0.05, 20.0, rate);
-        assert_eq!(p.tick(0.7), 0.7);
+        for (k, r, f0, q) in [(1.0f32, 0.05f32, 20.0f32, 0.707f32), (1.0, 0.10, 35.0, 0.5), (0.3, 0.02, 12.0, 1.0)] {
+            let f = ProximityFilter::new(k, r, f0, q, rate);
+            for fhz in [40.0f32, 100.0, 300.0, 800.0, 2000.0, 6000.0, 12_000.0] {
+                let (ar, ai) = ProximityFilter::analog_response_prewarped(k, r, f0, q, rate, fhz);
+                let (dr, di) = f.response_at(fhz);
+                let (want_mag, want_ph) = (libm::hypotf(ar, ai), libm::atan2f(ai, ar));
+                let (got_mag, got_ph) = (libm::hypotf(dr, di), libm::atan2f(di, dr));
+                assert!((want_mag - got_mag).abs() < 3e-3 * want_mag, "k={k} r={r} {fhz} Hz: mag {got_mag} vs {want_mag}");
+                // f32 coefficients near a 20 Hz corner: 5e-3 rad (0.3 deg) at 40 Hz, far better above
+                assert!(f64::from(got_ph - want_ph).abs() < 5e-3, "k={k} r={r} {fhz} Hz: phase {got_ph} vs {want_ph}");
+            }
+        }
+    }
+
+    #[test]
+    fn phase_and_magnitude_of_the_add_on_are_the_doc_term_above_the_corner() {
+        let rate = SampleRate::new(48_000.0);
+        // the add-on Delta = (wz_r - wz_5) / (j omega) far above the capsule corner: -90 degrees (the doc's -j term),
+        // magnitude (c (1/r - 1/5)) / omega
+        let f = ProximityFilter::new(1.0, 0.10, 20.0, 0.707, rate);
+        assert!((f64::from(f.phase_at(2000.0)) + core::f64::consts::FRAC_PI_2).abs() < 5f64.to_radians());
+        let c_diff = f64::from(SPEED_OF_SOUND_M_S) * (10.0 - 0.2);
+        let want = c_diff / (2.0 * core::f64::consts::PI * 1000.0);
+        assert!((f64::from(f.magnitude_at(1000.0)) / want - 1.0).abs() < 0.01, "{} vs {want}", f.magnitude_at(1000.0));
+        // below the capsule corner the add-on leads (the mass-controlled capsule): +90 degrees, magnitude -> 0
+        assert!((f64::from(f.phase_at(2.0)) - core::f64::consts::FRAC_PI_2).abs() < 10f64.to_radians(), "{}", f.phase_at(2.0));
+        assert!(f.magnitude_at(1.0) < 0.1 * f.magnitude_at(20.0), "{} vs {}", f.magnitude_at(1.0), f.magnitude_at(20.0));
+        // at the reference distance the add-on vanishes: the far-field table is exact there
+        let at_ref = ProximityFilter::new(1.0, NEAR_FIELD_REFERENCE_M, 20.0, 0.707, rate);
+        assert!(at_ref.magnitude_at(500.0) < 1e-6);
+    }
+
+    #[test]
+    fn the_add_on_is_bounded_by_the_capsule() {
+        let rate = SampleRate::new(48_000.0);
+        let f = ProximityFilter::new(1.0, 0.02, 20.0, 0.707, rate);
+        let peak = (1..2000).map(|k| f.magnitude_at(k as f32)).fold(0.0f32, f32::max);
+        // the doc's unbounded (wz_r - wz_5) / s would keep rising below 20 Hz; the capsule's corner turns it over,
+        // so the peak sits near the corner (c (1/r - 1/5) Q / omega0 = about 40 dB here)
+        assert!(db(peak) < 42.0 && db(peak) > 35.0, "peak {} dB", db(peak));
+        // no gradient share at all (k_prox = 0): nothing
+        assert!(ProximityFilter::new(0.0, 0.05, 20.0, 0.707, rate).magnitude_at(1000.0) < 1e-6);
     }
 
     #[test]
     fn time_domain_sine_gain_agrees_with_the_response() {
         let rate = SampleRate::new(48_000.0);
-        let mut f = ProximityFilter::new(FirstOrder::CARDIOID, 1.0, 0.05, 25.0, rate);
+        let mut f = ProximityFilter::new(1.0, 0.05, 20.0, 0.707, rate);
         let fhz = 500.0f32;
         let want = f.magnitude_at(fhz);
         let mut peak = 0.0f32;
@@ -203,7 +304,7 @@ mod tests {
         }
         assert!((peak - want).abs() < 0.01 * want, "{peak} vs {want}");
         f.reset();
-        f.retune(FirstOrder::CARDIOID, 1.0, 0.5, 25.0);
+        f.retune(1.0, 0.5, 20.0, 0.707);
         assert!(f.tick(0.0) == 0.0);
     }
 }

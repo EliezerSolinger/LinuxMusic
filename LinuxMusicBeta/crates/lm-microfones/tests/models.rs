@@ -1,8 +1,10 @@
 //! Per-model checks of the engine against the models' own data: polar tables, on-axis and diffuse responses,
 //! proximity, phantom gating, electronics THD.
 
+use lm_microfones::model::{ELECTRONICS_CLEAN, IDEAL_CARDIOID, MicKind, MicSetting};
+use lm_microfones::proximity::{ProximityFilter, near_difference_analog};
 use lm_microfones::models::{self, *};
-use lm_microfones::{Arrival, BAND_CENTERS_HZ, MicEngine, MicModel, N_BANDS, Powering, SampleRate};
+use lm_microfones::{Arrival, BAND_CENTERS_HZ, DataQuality, MicEngine, MicModel, N_BANDS, Powering, SampleRate};
 
 const FS: f32 = 48_000.0;
 
@@ -43,6 +45,150 @@ fn band_tone(e: &mut MicEngine, band: usize, theta_deg: f32, a: f32) -> Vec<f32>
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+
+/// The ideal cardioid with the nominal capsule roll-off (20 Hz, Q 0.707): the near-field gradient of the doc above it.
+static ROLL20_SETTING: MicSetting = MicSetting::nominal("cardioid", 0.5);
+static ROLL20: MicModel = MicModel {
+    id: "test-cardioid-roll20",
+    display_name: "Cardioid, nominal capsule roll-off",
+    maker: "test",
+    year: 0,
+    kind: MicKind::Condenser,
+    settings: &[ROLL20_SETTING],
+    powering: Powering::None,
+    electronics: ELECTRONICS_CLEAN,
+    data_quality: DataQuality::Nominal,
+    electronics_quality: DataQuality::Nominal,
+    sources: &[],
+};
+
+/// Steady-state magnitude of a free-field sine at `distance` and `theta`, through `process_direct`.
+fn direct_magnitude(e: &mut MicEngine, f: f32, distance: f32, theta_deg: f32) -> f32 {
+    e.reset();
+    let n = 72_000; // 1.5 s: the capsule's roll-off settles in tens of milliseconds
+    let src = sine(f, 0.05, n);
+    let mut out = vec![0.0; n];
+    e.process_direct(&src, distance, theta_deg.to_radians(), &mut out);
+    rms(&out[n - 24_000..]) * distance / rms(&src[n - 24_000..])
+}
+
+#[test]
+fn absolute_level_follows_the_doc_formula_on_and_off_axis() {
+    // The engine's free-field level is the far-field pattern a + (1 - a) cos(theta) (exact at 5 m, where the tables are
+    // measured) plus the gradient share through the near-field add-on Delta = G(r) - G(5 m), G the doc's gradient with
+    // the capsule's roll-off. Against the UNROLLED doc formula (no roll-off, Delta = (wz_r - wz_5)/(j omega)) the
+    // roll-off changes only the region below its corner; the deviation is printed.
+    let mut e = MicEngine::new(&ROLL20, 0, rate());
+    let (mut worst, mut worst_unrolled) = (0.0f32, 0.0f32);
+    for r in [0.03f32, 0.1, 0.3] {
+        for theta in [0.0f32, 45.0, 90.0, 135.0, 180.0] {
+            let t = theta.to_radians();
+            let share = 0.5 * libm::cosf(t);
+            for f in [125.0f32, 250.0, 500.0, 1000.0, 2000.0, 4000.0] {
+                let got = direct_magnitude(&mut e, f, r, theta);
+                let omega = 2.0 * core::f64::consts::PI * f64::from(f);
+                let (dr, di) = near_difference_analog(1.0, r, 20.0, 0.707, omega);
+                let want = libm::hypot(0.5 + f64::from(share) + f64::from(share) * dr, f64::from(share) * di) as f32;
+                let err = db(got / want).abs();
+                worst = worst.max(err);
+                assert!(err < 0.3, "r {r} theta {theta} f {f}: engine {got} analytic {want} ({err:.3} dB)");
+                let c_diff = 343.0 * (1.0 / r - 0.2);
+                let unrolled = libm::hypotf(0.5 + share, share * c_diff / (omega as f32));
+                let e = db(got / unrolled).abs();
+                // above 25 times the 20 Hz corner the capsule's phase lead is under 3 degrees and the unrolled doc formula
+                // holds to 0.3 dB (at 250 Hz the lead of 6 degrees gives 0.46 dB at 10 cm, which is printed below)
+                if f >= 500.0 {
+                    assert!(e < 0.3, "r {r} theta {theta} f {f}: {e:.3} dB from the unrolled doc formula");
+                }
+                if f >= 125.0 {
+                    worst_unrolled = worst_unrolled.max(e);
+                }
+            }
+        }
+    }
+    eprintln!(
+        "ideal cardioid, 20 Hz roll-off, 0.03..0.3 m, 0..180 deg, 125 Hz..4 kHz: worst {worst:.3} dB vs the analytic \
+         model; vs the unrolled doc formula (relative to 5 m) {worst_unrolled:.3} dB"
+    );
+}
+
+#[test]
+fn at_90_degrees_only_the_pressure_share_is_heard_with_the_default_roll_off() {
+    // the bug this guards: the near-field boost reached the pressure share of off-axis sound (0.570 vs 0.265 at 125 Hz, 10 cm)
+    let mut e = MicEngine::new(&IDEAL_CARDIOID, 0, rate());
+    let mut worst = 0.0f32;
+    for r in [0.03f32, 0.1, 0.3, 1.0] {
+        for f in [125.0f32, 250.0, 500.0, 1000.0, 2000.0, 4000.0] {
+            let got = direct_magnitude(&mut e, f, r, 90.0);
+            let err = db(got / 0.5).abs();
+            worst = worst.max(err);
+            assert!(err < 0.3, "r {r} f {f}: {got} vs a = 0.5 ({err:.3} dB)");
+        }
+    }
+    eprintln!("ideal cardioid, nominal roll-off, theta 90: worst {worst:.4} dB vs a = 0.5");
+}
+
+#[test]
+fn measured_models_follow_their_own_table_and_the_doc_formula_off_axis() {
+    // Per band, with G the table's gain, a its near-field fit, and the on-axis response: the engine must equal
+    // H = G + s D(f), s = (1 - a) cos(theta), G the table's gain (exact at 5 m), D the near-field add-on as designed
+    // (the analog Delta at the pre-warped frequency). Against the UNROLLED doc formula, D = (wz_r - wz_5) / (j omega),
+    // the capsule's roll-off changes it only below its corner; the deviation is reported per model below.
+    let rate = SampleRate::new(FS);
+    for (model, si) in [(&NEUMANN_U87_AI, 1usize), (&NEUMANN_U47_FET, 0), (&AKG_C414, 1), (&AKG_C414, 2)] {
+        let s = &model.settings[si];
+        let a = s.near_field_a();
+        let mut e = MicEngine::new(model, si as u8, rate);
+        let mut worst_design = [0.0f32; N_BANDS];
+        let mut worst_doc = [0.0f32; N_BANDS];
+        for r in [0.1f32, 0.3] {
+            for theta in [0.0f32, 45.0, 90.0, 135.0, 180.0] {
+                let t = theta.to_radians();
+                let g = s.band_gains(t);
+                for b in 0..N_BANDS {
+                    let f = BAND_CENTERS_HZ[b];
+                    let share = (1.0 - a[b]) * libm::cosf(t);
+                    let cdiff = s.prox_k * 343.0 * (1.0 / r - 0.2);
+                    let eq = if s.on_axis.is_empty() {
+                        1.0
+                    } else {
+                        let d = lm_microfones::filters::table_db(s.on_axis, f64::from(f))
+                            - lm_microfones::filters::table_db(s.on_axis, 1000.0);
+                        libm::powf(10.0, d as f32 / 20.0)
+                    };
+                    let (hr, hi) = ProximityFilter::analog_response_prewarped(s.prox_k, r, s.rolloff_hz, s.rolloff_q, rate, f);
+                    let (wr, wi) = (g[b] + share * hr, share * hi);
+                    let want_design = libm::hypotf(wr, wi) * eq;
+                    let want_doc = libm::hypotf(g[b], share * cdiff / (2.0 * core::f32::consts::PI * f)) * eq;
+                    let got = band_gain(&mut e, b, theta, r, f);
+                    worst_design[b] = worst_design[b].max(db(got / want_design).abs());
+                    worst_doc[b] = worst_doc[b].max(db(got / want_doc).abs());
+                }
+            }
+        }
+        eprintln!(
+            "{} {}: vs the design, worst per band (dB) {:.2?}; vs the unrolled doc formula {:.2?}",
+            model.id, s.name, worst_design, worst_doc
+        );
+        for b in 0..N_BANDS {
+            assert!(worst_design[b] < 0.5, "{} {} band {b}: {:.2} dB from the design", model.id, s.name, worst_design[b]);
+        }
+    }
+}
+
+/// Steady-state gain of one band tone at the band centre, `theta` off the axis at `r`, through the band path.
+fn band_gain(e: &mut MicEngine, band: usize, theta_deg: f32, r: f32, f: f32) -> f32 {
+    e.reset();
+    let n = 24_000;
+    let tone = sine(f, 0.05, n);
+    let zero = vec![0.0; n];
+    let t = theta_deg.to_radians();
+    let arr = [Arrival::direct(r, [libm::cosf(t), libm::sinf(t), 0.0])];
+    let bands: [&[f32]; N_BANDS] = core::array::from_fn(|b| if b == band { &tone[..] } else { &zero[..] });
+    let mut out = vec![0.0; n];
+    e.process(&bands, &arr, &mut out);
+    rms(&out[n - 8000..]) * r / rms(&tone[n - 8000..])
 }
 
 #[test]
@@ -152,11 +298,32 @@ fn diffuse_tail_follows_the_diffuse_table() {
     }
 }
 
+/// The bound on the near-field error against a model's measured 0.5 m / 1.25 m curves, dB, at 127, 200 and 320 Hz. The
+/// doc asks for 0.3 dB on the analytic filter. With the capsule roll-off fitted per setting (`examples/prox_fit.rs`),
+/// the measured worst errors are 0.29 to 1.22 dB; each bound is that worst error plus a margin, per setting. Before
+/// the roll-off model (the clamp) they were 0.47 to 1.97 dB.
+fn near_field_tolerance_db(model: &str, setting: &str) -> f32 {
+    match (model, setting) {
+        ("neumann-u87-ai", "omni") => 0.7,
+        ("neumann-u87-ai", "cardioid") => 0.4,
+        ("neumann-u87-ai", _) => 0.6,
+        ("neumann-u47-fet", _) => 0.5,
+        ("akg-c414", "omni") => 0.6,
+        ("akg-c414", "cardioid") => 0.4,
+        ("akg-c414", _) => 0.7,
+        ("shure-sm57", _) => 1.3,
+        ("electro-voice-re20", _) => 0.8,
+        ("royer-r121", _) => 1.2,
+        _ => 0.3,
+    }
+}
+
 #[test]
 fn proximity_grows_toward_low_frequencies_as_measured() {
     for model in models::all() {
         for (si, s) in model.settings.iter().enumerate() {
             let mut e = MicEngine::new(model, si as u8, rate());
+            let mut worst = 0.0f32;
             for pc in s.prox_data {
                 let mut at = |f: f32, r: f32| -> f32 {
                     e.reset();
@@ -171,8 +338,9 @@ fn proximity_grows_toward_low_frequencies_as_measured() {
                     let far = at(f, 5.0) - at(1000.0, 5.0);
                     let got = near - far;
                     let want = lm_microfones::filters::table_db(pc.points, f64::from(f)) as f32;
+                    worst = worst.max((got - want).abs());
                     assert!(
-                        (got - want).abs() < 3.0,
+                        (got - want).abs() < near_field_tolerance_db(model.id, s.name),
                         "{} {} r={} {f} Hz: engine {got} measured {want}",
                         model.id,
                         s.name,
@@ -180,6 +348,7 @@ fn proximity_grows_toward_low_frequencies_as_measured() {
                     );
                 }
             }
+            eprintln!("{} {}: worst near-field error vs the measured curves {worst:.2} dB", model.id, s.name);
         }
     }
     // the closed-form check on a pure gradient: the ribbon at 0.5 m against the near-field term of its own fit
@@ -193,16 +362,20 @@ fn proximity_grows_toward_low_frequencies_as_measured() {
     };
     let s = &ROYER_R121.settings[0];
     assert!(s.prox_k <= 1.0);
-    let g = s.prox_k * (1.0 - 0.5 * (s.pattern.a[0] + s.pattern.a[1]));
+    // the free-field path (`process_direct`) uses the nominal `a_ref` for its gradient share; the near/far ratio at
+    // 0.5 m against 5 m (where the add-on vanishes) is |1 + (1 - a) Delta(j omega)|, the analytic add-on of the capsule
+    let g = 1.0 - s.a_ref;
+    let mut worst = 0.0f32;
     for f in [100.0f32, 160.0, 250.0] {
-        let th = |r: f32| {
-            let kr = 2.0 * core::f32::consts::PI * f / 343.0 * r;
-            10.0 * libm::log10f(1.0 + g * g / (kr * kr))
-        };
+        let omega = 2.0 * core::f64::consts::PI * f64::from(f);
+        let (dr, di) = near_difference_analog(s.prox_k, 0.5, s.rolloff_hz, s.rolloff_q, omega);
+        let (re, im) = (1.0 + f64::from(g) * dr, f64::from(g) * di);
+        let want = (10.0 * (re * re + im * im).log10()) as f32;
         let got = at(f, 0.5) - at(f, 5.0);
-        let want = th(0.5) - th(5.0);
-        assert!((got - want).abs() < 0.4, "{f} Hz: engine {got} dB, closed form {want} dB");
+        worst = worst.max((got - want).abs());
+        assert!((got - want).abs() < 0.1, "{f} Hz: engine {got} dB, analytic {want} dB");
     }
+    eprintln!("ribbon 0.5 m vs 5 m, analytic add-on: worst {worst:.3} dB");
 }
 
 fn phantom_run(model: &'static MicModel, phantom: bool) -> (f32, f32) {
@@ -339,9 +512,26 @@ fn passive_mics_are_linear_at_1khz_and_squeeze_the_bass_at_extreme_levels() {
 fn nominal_model_says_so() {
     use lm_microfones::DataQuality;
     assert_eq!(NEUMANN_U47_TUBE.data_quality, DataQuality::Nominal);
+    assert_eq!(NEUMANN_U47_TUBE.electronics_quality, DataQuality::Nominal);
+    // the six Surrey models: the acoustic data is a measurement set (Measured); their electronics figures are from
+    // memory, so Nominal until checked against the datasheets (`models/mod.rs`); their sources say so
     for m in [&NEUMANN_U87_AI, &NEUMANN_U47_FET, &AKG_C414, &SHURE_SM57, &ELECTRO_VOICE_RE20, &ROYER_R121] {
-        assert_eq!(m.data_quality, DataQuality::Datasheet);
+        assert_eq!(m.data_quality, DataQuality::Measured, "{}", m.id);
+        assert_eq!(m.electronics_quality, DataQuality::Nominal, "{}", m.id);
         assert!(m.sources[0].contains("10.5281/zenodo.4633508"));
+        assert!(m.sources.iter().skip(1).any(|src| src.contains("as remembered")), "{} names its unchecked figures", m.id);
+    }
+    // the provenance of the generated data: the archive's size and SHA-256 are recorded, and an archive that is
+    // present (SURREY_ZIP names it) matches them
+    assert_eq!(models::surrey_data::SOURCE_ZIP_SHA256.len(), 64);
+    assert_eq!(models::surrey_data::SOURCE_ZIP_BYTES, 1_485_159_533);
+    assert!(models::surrey_data::GENERATOR_VERSION >= 2);
+    if let Ok(path) = std::env::var("SURREY_ZIP") {
+        let bytes = std::fs::metadata(&path).expect("SURREY_ZIP exists").len();
+        assert_eq!(bytes, models::surrey_data::SOURCE_ZIP_BYTES, "archive size");
+        let out = std::process::Command::new("shasum").args(["-a", "256"]).arg(&path).output().expect("shasum");
+        let sha = String::from_utf8_lossy(&out.stdout);
+        assert!(sha.starts_with(models::surrey_data::SOURCE_ZIP_SHA256), "archive SHA-256 {sha}");
     }
     assert_eq!(models::by_id("royer-r121").unwrap().display_name, "Royer R-121");
     assert_eq!(models::all().len(), 7);

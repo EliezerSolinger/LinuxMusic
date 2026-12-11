@@ -9,6 +9,12 @@
 
 use crate::model::{PolarTable, ResponsePoint};
 
+/// Source archive `Microphone_Impulse_Responses.zip` (Surrey, doi 10.5281/zenodo.4633508): size in bytes and SHA-256.
+pub const SOURCE_ZIP_BYTES: u64 = 1485159533;
+pub const SOURCE_ZIP_SHA256: &str = "54867941ca51bc256535ff8bd47ef80c3e13325f171c7f75ca776bc730781dd7";
+/// Version of `examples/surrey_gen.rs` that wrote this file (2: the band edges come from `BAND_EDGES_HZ`).
+pub const GENERATOR_VERSION: u32 = 2;
+
 /// NeumannU87AiOmni: 36 angles, three distances.
 pub mod u87_omni {
     use super::*;

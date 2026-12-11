@@ -90,7 +90,18 @@ Consequences:
   (lagging, `-j`) component that matters when summing two mics or mics with the room.
 - Real mics limit it: LF roll-off of the electronics/capsule (stiffness-controlled diaphragm, bass cut switches, high-pass) and
   the finite size of the capsule (the gradient is across a finite spacing: near-field correction in the sphere-diffraction case is more complex when r is a few times the capsule radius, **[unverified]**).
-  The simulation should clamp the boost (e.g. +20..+25 dB) and let the capsule model include its own LF roll-off.
+  **Model (as implemented, `crates/lm-microfones`):** the boost is bounded by the capsule, not by a clamp. The gradient
+  share goes through a second-order high-pass of the capsule (corner `f0`, quality `Q`, fitted per measured mic), so the
+  gradient is `G(s) = (1 + k c/(s r)) s^2 / (s^2 + (w0/Q) s + w0^2)`. Above the corner this is the doc's form exactly; below
+  it the gradient falls to zero instead of growing without bound. The measured tables are the far field at 5 m (they
+  already contain the capsule's roll-off), so the near field is added **relative to 5 m**: the engine adds
+  `(1 - a) cos(theta) Delta`, `Delta = G(r) - G(5 m) = (k c)(1/r - 1/5) s / (s^2 + (w0/Q) s + w0^2)`, a band-pass that is zero
+  at 5 m. The fit (`examples/prox_fit.rs`) uses the same model on each setting's 0.5 m and 1.25 m curves (80..500 Hz).
+  Fitted values (k, f0 Hz, Q): U87 omni 1.60/95.8/1.00, cardioid 1.20/106.9/0.71, figure-8 0.80/101.2/0.85; U47 FET
+  0.90/95.8/0.71; C414 omni 0.66/76.9/1.00, cardioid 0.78/95.8/0.85, hypercardioid 1.28/3.0/1.00, figure-8 1.20/3.0/1.00;
+  SM57 1.06/140.7/1.00; RE20 0.74/148.7/1.00; R-121 0.74/126.1/0.85. Tube (nominal, no data): k 0.8, f0 20 Hz, Q 0.707.
+  The earlier clamp (`H = (s + wz)/(s + wz/L)`, L = 20 dB) bent the response over a decade above its pole: 3 dB at 145 Hz and
+  10 cm on the U87, a 20 degree phase error there. It is gone.
 - **Variable-D / multi-port designs (EV RE20, Sennheiser MD421-style rear ports; Shure SM7B has a different structure):**
   rear ports at different distances make the back path tuned so that the gradient is less dependent on r: the proximity
   effect is reduced and the pattern is more constant with frequency. Model: reduce the `(1-a)` coefficient that multiplies
@@ -342,7 +353,7 @@ MicSetting {
   on_axis_response: biquad_list or magnitude table (free-field, 1 m)   // H0(f)
   diffuse_response: magnitude table (or computed from `polar` by sphere integration)  // power average
   prox_k: 0..1             // multiplier of (1-a) in the near-field term; ribbon/pure gradient = 1, Variable-D RE20 ~ 0.1-0.3 **[guess]**
-  prox_lf_limit_dB: clamp
+  rolloff_hz / rolloff_q: the capsule's LF roll-off of the gradient share (replaces the boost clamp)
   capsule_radius_mm        // for the baffle's near-field correction and the ka prior
 }
 ```
@@ -388,7 +399,19 @@ weighted least squares of biquads on log-frequency (5-8 sections); (5) proximity
 
 ### 5.7 Validation plan
 1. **Analytic unit tests:** omni, cardioid, fig-8 with a(f) = const: output polar for a plane wave at 24 angles equals `a + (1-a) cos theta` to < 0.1 dB; diffuse-field power equals `a^2 + (1-a)^2/3`; DI values of the table in 1.1.
-2. **Proximity tests:** a point source at r = 2 cm, 5 cm, 10 cm, 30 cm, 1 m: magnitude of the response vs `sqrt(1 + ((1-a)/kr)^2)` (< 0.3 dB in the unclamped region); phase of `-j` term; check the clamp.
+2. **Proximity tests:** a point source at r = 3 cm, 10 cm, 30 cm (theta 0 to 180 deg, 125 Hz to 4 kHz): engine against the
+   doc formula with the capsule roll-off, `< 0.3 dB` (measured: 0.20 dB worst, ideal cardioid, 20 Hz corner); above 250 Hz
+   the unrolled doc formula (relative to 5 m) holds to < 0.3 dB from 500 Hz up (the capsule's phase lead is 6 degrees at 250 Hz, 0.46 dB at 10 cm); the digital filter's magnitude and phase against the
+   analog add-on at the pre-warped frequency to 0.3 % and 5e-3 rad; the 90 deg pressure share is exact to 0.001 dB.
+   **Measured errors of the near field against each mic's own 0.5 m and 1.25 m curves** (worst over 127, 200, 320 Hz,
+   `cargo test -- --nocapture`; before the roll-off model in brackets): U87 cardioid 0.32 dB [1.72], U87 figure-8 0.50 [1.72],
+   U87 omni 0.59 [0.69], U47 FET 0.40 [1.26], C414 cardioid 0.29 [1.30], C414 hypercardioid 0.62 [1.02], C414 figure-8
+   0.63 [1.01], C414 omni 0.48 [0.47], SM57 1.22 [1.97], RE20 0.70 [1.10], R-121 1.06 [1.88]. The 0.3 dB target is met by
+   the U87 cardioid and C414 cardioid only; the dynamics and the ribbon stay above 1 dB, and the test bounds are those
+   figures plus a margin, per setting. The measured curves carry 1/3-octave smoothing and capsule behaviour that a
+   second-order roll-off does not model.
+   Measured against the table at 5 m (the polar and on-axis tests) the engine is exact to 0.001 (linear) and 0.5 dB
+   (9.5 kHz on-axis fit) respectively.
 3. **Datasheet check per model:** render swept-sine at the datasheet's angles/ distances; compare to the digitised curves (RMS error < 1.5 dB in 100 Hz-10 kHz is a reasonable target **[guess]**); plot polar at the datasheet's frequencies and overlay.
 4. **Open-data check:** compare against the Surrey dataset (CC BY 4.0) for the mics present (angle 0..355 at 0.5/1.25/5 m): measure our virtual mic's polar response and distance dependence vs the measured IRs (sanity check of the rear-lobe sign and the proximity at 0.5 m) **[list of mics not read; check the paper's table]**.
 5. **Room integration:** (i) a mic in the diffuse tail with white noise input gets level `W_m` relative to omni (< 0.3 dB); (ii) two coincident mics' tail correlation matches the theoretical pattern correlation; (iii) null tests: ORTF pair vs XY at a source on the median plane (levels equal, no time difference).

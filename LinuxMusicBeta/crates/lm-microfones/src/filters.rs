@@ -377,14 +377,11 @@ impl ResponseEq {
     }
 }
 
-/// Band edges between `BAND_CENTERS_HZ` (geometric means).
+/// The crossovers between the bands: the interior of [`crate::BAND_EDGES_HZ`] (the same edges the Surrey tables
+/// were computed on).
 pub fn band_edges() -> [f32; N_BANDS - 1] {
-    let c = crate::BAND_CENTERS_HZ;
-    let mut e = [0.0; N_BANDS - 1];
-    for i in 0..N_BANDS - 1 {
-        e[i] = libm::sqrtf(c[i] * c[i + 1]);
-    }
-    e
+    let e = crate::BAND_EDGES_HZ;
+    core::array::from_fn(|i| e[i + 1])
 }
 
 /// The band splitter, one per source, shared by every mic that hears it (microphone-simulation.md 5.3).
@@ -400,6 +397,8 @@ pub struct BandSplitter {
     ap: [[Biquad; N_BANDS - 2]; N_BANDS - 1],
     bands: Vec<Vec<f32>>,
     rest: Vec<f32>,
+    /// Frames of the last `split`.
+    len: usize,
 }
 
 impl BandSplitter {
@@ -420,7 +419,7 @@ impl BandSplitter {
                 ap[k][j - k - 1] = Biquad::new(BiquadCoefs::allpass(fs, f64::from(edges[j]).min(0.45 * fs), q));
             }
         }
-        Self { lp, hp, ap, bands: vec![vec![0.0; MAX_SPLIT]; N_BANDS], rest: vec![0.0; MAX_SPLIT] }
+        Self { lp, hp, ap, bands: vec![vec![0.0; MAX_SPLIT]; N_BANDS], rest: vec![0.0; MAX_SPLIT], len: 0 }
     }
 
     /// Clear the state.
@@ -432,11 +431,13 @@ impl BandSplitter {
         }
     }
 
-    /// Split `x` (at most [`MAX_SPLIT`] frames). Allocation-free.
+    /// Split `x` (at most [`MAX_SPLIT`] frames; longer input is cut to that length, debug builds assert). Allocation-free
+    /// and panic-free: this runs on the audio thread.
     pub fn split(&mut self, x: &[f32]) {
-        let n = x.len();
-        assert!(n <= MAX_SPLIT, "block longer than MAX_SPLIT");
-        self.rest[..n].copy_from_slice(x);
+        debug_assert!(x.len() <= MAX_SPLIT, "block longer than MAX_SPLIT");
+        let n = x.len().min(MAX_SPLIT);
+        self.len = n;
+        self.rest[..n].copy_from_slice(&x[..n]);
         for k in 0..N_BANDS - 1 {
             let n_ap = N_BANDS - 2 - k;
             for i in 0..n {
@@ -456,6 +457,7 @@ impl BandSplitter {
 
     /// The bands of the last `split` of `n` frames, in `BAND_CENTERS_HZ` order, ready for `MicEngine::process`.
     pub fn bands(&self, n: usize) -> [&[f32]; N_BANDS] {
+        let n = n.min(self.len);
         core::array::from_fn(|b| &self.bands[b][..n])
     }
 }

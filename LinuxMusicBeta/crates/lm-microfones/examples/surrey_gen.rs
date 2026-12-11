@@ -33,7 +33,9 @@ use std::process::Command;
 const NFFT: usize = 8192;
 const FS: f64 = 48_000.0;
 const N_BANDS: usize = lm_microfones::N_BANDS;
-const EDGES: [f64; N_BANDS + 1] = [100.0, 210.0, 595.0, 1414.0, 2828.0, 5657.0, 16000.0];
+const BAND_EDGES_HZ: [f32; N_BANDS + 1] = lm_microfones::BAND_EDGES_HZ;
+/// Version written into the generated file; bump when the output changes.
+const GENERATOR_VERSION: u32 = 2;
 const ANGLES: usize = 36; // 0, 10, ..., 350
 const DISTANCES: [(&str, f64); 3] = [("50cm", 0.5), ("125cm", 1.25), ("5m", 5.0)];
 
@@ -214,7 +216,8 @@ fn third_octave_db(power: &dyn Fn(usize) -> f64, fc: f64) -> f64 {
 }
 
 fn band_bins(b: usize) -> impl Iterator<Item = usize> {
-    (1..=NFFT / 2).filter(move |&k| bin_hz(k) >= EDGES[b] && bin_hz(k) < EDGES[b + 1])
+    let (lo, hi) = (f64::from(BAND_EDGES_HZ[b]), f64::from(BAND_EDGES_HZ[b + 1]));
+    (1..=NFFT / 2).filter(move |&k| bin_hz(k) >= lo && bin_hz(k) < hi)
 }
 
 struct SetResult {
@@ -423,6 +426,21 @@ fn main() {
 ",
     );
     out.push_str("use crate::model::{PolarTable, ResponsePoint};\n\n");
+    // provenance: the archive's size and SHA-256 (shasum, no extra crate), and this generator's version
+    let zip_bytes = fs::metadata(&zip).expect("zip").len();
+    let sha = String::from_utf8(Command::new("shasum").args(["-a", "256"]).arg(&zip).output().expect("shasum").stdout)
+        .expect("utf8")
+        .split_whitespace()
+        .next()
+        .expect("sha256")
+        .to_string();
+    let _ = writeln!(
+        out,
+        "/// Source archive `Microphone_Impulse_Responses.zip` (Surrey, doi 10.5281/zenodo.4633508): size in bytes and SHA-256.\n\
+pub const SOURCE_ZIP_BYTES: u64 = {zip_bytes};\npub const SOURCE_ZIP_SHA256: &str = \"{sha}\";\n\
+/// Version of `examples/surrey_gen.rs` that wrote this file (2: the band edges come from `BAND_EDGES_HZ`).\n\
+pub const GENERATOR_VERSION: u32 = {GENERATOR_VERSION};\n"
+    );
     for (name, prefix) in SETS {
         if !only.is_empty() && !only.iter().any(|o| o.as_str() == *name) {
             continue;
