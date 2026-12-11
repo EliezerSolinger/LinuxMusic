@@ -13,6 +13,7 @@ pub mod amplifikation;
 pub mod bassbooster;
 pub mod bassdrive;
 pub mod binauralpan;
+pub mod bd2;
 pub mod bitcrush;
 pub mod bodeshifter;
 pub mod capsamp;
@@ -21,6 +22,7 @@ pub mod chorus;
 pub mod chorusfamily;
 pub mod compressor;
 pub mod crossovereq;
+pub mod ce2;
 pub mod curvedynamics;
 pub mod deesser;
 pub mod delay;
@@ -28,7 +30,9 @@ pub mod delaylab;
 pub mod detaildyn;
 pub mod dispersion;
 pub mod doubler;
+pub mod dd3;
 pub mod dualfilter;
+pub mod dynacomp;
 pub mod dynamicsprocessor;
 pub mod dynstrip;
 pub mod echofamily;
@@ -45,6 +49,7 @@ pub mod graphiceqfamily;
 pub mod harmonicgen;
 pub mod hermesfilter;
 pub mod isolator;
+pub mod klon;
 pub mod lomm;
 pub mod maletomp;
 pub mod maximizer;
@@ -52,9 +57,11 @@ pub mod modulatorfamily;
 pub mod multitapecho;
 pub mod flangerfamily;
 pub mod noisegate;
+pub mod ocd;
 pub mod oscilloscope;
 pub mod parameqfamily;
 pub mod peaklimiter;
+pub mod phase90;
 pub mod phaselab;
 pub mod phaser;
 pub mod pitchfamily;
@@ -95,18 +102,24 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (ampandir::ID, || &ampandir::FACE),
     (amplifier::ID, || &amplifier::FACE),
     (amplifikation::ID, || &amplifikation::FACE),
+    (amplifikation::CLEAN_ID, || &amplifikation::CLEAN_FACE),
+    (amplifikation::LEAD_ID, || &amplifikation::LEAD_FACE),
+    (amplifikation::RHYTHM_ID, || &amplifikation::RHYTHM_FACE),
     (bassbooster::ID, || &bassbooster::FACE),
     (bassdrive::ID, || &bassdrive::FACE),
+    (bd2::ID, || &bd2::FACE),
     (binauralpan::ID, || &binauralpan::FACE),
     (bitcrush::ID, || &bitcrush::FACE),
     (bodeshifter::ID, || &bodeshifter::FACE),
     (capsamp::ID, || &capsamp::FACE),
     (capscab::ID, || &capscab::FACE),
+    (ce2::ID, || &ce2::FACE),
     (chorus::ID, || &chorus::FACE),
     (chorusfamily::ID, || &chorusfamily::FACE),
     (compressor::ID, || &compressor::FACE),
     (crossovereq::ID, || &crossovereq::FACE),
     (curvedynamics::ID, || &curvedynamics::FACE),
+    (dd3::ID, || &dd3::FACE),
     (deesser::ID, || &deesser::FACE),
     (delay::ID, || &delay::FACE),
     (delaylab::ID, || &delaylab::FACE),
@@ -114,6 +127,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (dispersion::ID, || &dispersion::FACE),
     (doubler::ID, || &doubler::FACE),
     (dualfilter::ID, || &dualfilter::FACE),
+    (dynacomp::ID, || &dynacomp::FACE),
     (dynamicsprocessor::ID, || &dynamicsprocessor::FACE),
     (dynstrip::ID, || &dynstrip::FACE),
     (echofamily::ID, || &echofamily::FACE),
@@ -130,6 +144,7 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (graphiceqfamily::ID, || &graphiceqfamily::FACE),
     (harmonicgen::ID, || &harmonicgen::FACE),
     (isolator::ID, || &isolator::FACE),
+    (klon::ID, || &klon::FACE),
     (lomm::ID, || &lomm::FACE),
     (maletomp::ID, || &maletomp::FACE),
     (maximizer::ID, || &maximizer::FACE),
@@ -137,9 +152,11 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (multitapecho::ID, || &multitapecho::FACE),
     (flangerfamily::ID, || &flangerfamily::FACE),
     (noisegate::ID, || &noisegate::FACE),
+    (ocd::ID, || &ocd::FACE),
     (oscilloscope::ID, || &oscilloscope::FACE),
     (parameqfamily::ID, || &parameqfamily::FACE),
     (peaklimiter::ID, || &peaklimiter::FACE),
+    (phase90::ID, || &phase90::FACE),
     (phaselab::ID, || &phaselab::FACE),
     (phaser::ID, || &phaser::FACE),
     (pitchfamily::ID, || &pitchfamily::FACE),

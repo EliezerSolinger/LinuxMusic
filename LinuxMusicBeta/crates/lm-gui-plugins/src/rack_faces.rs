@@ -12,6 +12,7 @@ fn params_of(plugin: &str) -> Vec<(&'static str, f64, f64, f64)> {
         .chain(lm_plugins_analog::ALL.iter())
         .copied()
         .chain([&lm_plugins_ampandir::DESCRIPTOR, &lm_plugins_amplifikation::DESCRIPTOR])
+        .chain(lm_plugins_amplifikation::PEDALS.iter().copied())
         .chain(lm_plugins_guitarix::ALL.iter().map(|(_, d)| *d));
     let d = all.into_iter().find(|d| d.id == plugin).unwrap_or_else(|| panic!("{plugin}: not a plugin of the program"));
     d.schema().params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect()

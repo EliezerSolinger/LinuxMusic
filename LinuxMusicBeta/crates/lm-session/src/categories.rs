@@ -215,6 +215,9 @@ pub(crate) const EFFECTS: &[Cat] = &[
                 ids: &[
                     "ampandir",
                     "amplifikation",
+                    "kuassa-clean",
+                    "kuassa-rhythm",
+                    "kuassa-lead",
                     "capsamp",
                     "gx-amp-tonestack",
                     "gx-ampmodul",
@@ -256,6 +259,13 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "gx-ts9sim",
                     "gx-wah",
                     "ts808",
+                    "klon",
+                    "ocd",
+                    "bd2",
+                    "ce2",
+                    "phase90",
+                    "dynacomp",
+                    "dd3",
                 ],
             },
             Sub {
@@ -592,7 +602,7 @@ pub fn origin_of(id: &str) -> Option<&'static str> {
         "chaososc",
     ];
     /// The classic units that sit in a family of their own (the pedals), not in the Analog classics folder
-    const CLASSIC_PEDALS: &[&str] = &["ts808"];
+    const CLASSIC_PEDALS: &[&str] = &["ts808", "klon", "ocd", "bd2", "ce2", "phase90", "dynacomp", "dd3"];
     if id.starts_with("calf-") {
         Some("calf")
     } else if id.starts_with("gx-") {
