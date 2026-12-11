@@ -99,6 +99,7 @@ const PNP_BF: f64 = 200.0;
 const PNP_BR: f64 = 4.0;
 const PNP_VAF: f64 = 100.0;
 const VT: f64 = 0.025_864_6;
+const INV_VT: f64 = 1.0 / VT;
 /// The silicon diodes (SPICE's 1N914 here): saturation current and emission times the thermal voltage
 const DIODE_IS: f64 = 2.52e-9;
 const DIODE_NVT: f64 = 1.752 * 0.025_864_6;
@@ -156,6 +157,8 @@ struct Nodal {
     vu: [f64; MAX_NODES],
     w: [[f64; MAX_NODES]; MAX_STATES],
     z: [[f64; MAX_NODES]; 3],
+    /// The response of each state's voltage (its two nodes' difference) to a unit injection at each of the three nodes
+    zd: [[f64; 3]; MAX_STATES],
     /// Each state's conductance and nodes
     caps: [(usize, usize, f64); MAX_STATES],
     states: usize,
@@ -172,6 +175,7 @@ impl Nodal {
             vu: [0.0; MAX_NODES],
             w: [[0.0; MAX_NODES]; MAX_STATES],
             z: [[0.0; MAX_NODES]; 3],
+            zd: [[0.0; 3]; MAX_STATES],
             caps: [(0, 0, 0.0); MAX_STATES],
             states: 0,
             s: [0.0; MAX_STATES],
@@ -283,6 +287,13 @@ impl Nodal {
                 }
             }
         }
+        self.zd = [[0.0; 3]; MAX_STATES];
+        for e in 0..states {
+            let (p, q, _) = self.caps[e];
+            for j in 0..3 {
+                self.zd[e][j] = self.z[j][p] - self.z[j][q];
+            }
+        }
         if states != self.states {
             self.s = [0.0; MAX_STATES];
         }
@@ -309,14 +320,50 @@ impl Nodal {
         v
     }
 
-    /// The states after a sample whose node voltages were @p v
+    /// A node's voltage for the no-injection voltages @p base and the injections' currents @p cs (signed)
     #[inline]
-    fn advance(&mut self, v: &[f64; MAX_NODES]) {
+    fn node(&self, base: &[f64; MAX_NODES], cs: [f64; 3], n: usize) -> f64 {
+        base[n] + self.z[0][n] * cs[0] + self.z[1][n] * cs[1] + self.z[2][n] * cs[2]
+    }
+
+    /// The states after a sample whose no-injection node voltages were @p base and injections @p cs
+    #[inline]
+    fn advance(&mut self, base: &[f64; MAX_NODES], cs: [f64; 3]) {
         for e in 0..self.states {
             let (p, q, g) = self.caps[e];
-            self.s[e] = 2.0 * g * (v[p] - v[q]) - self.s[e];
+            let zd = &self.zd[e];
+            let dv = (base[p] - base[q]) + zd[0] * cs[0] + zd[1] * cs[1] + zd[2] * cs[2];
+            self.s[e] = 2.0 * g * dv - self.s[e];
         }
     }
+}
+
+/// e^x to double precision's last digits (relative error under 1e-15), without a library call: x = k ln 2 + r with
+/// |r| <= ln 2 / 2, a Taylor polynomial of r and 2^k by the exponent's bits. @p x is within about +-700 (the callers
+/// clamp it)
+#[inline(always)]
+fn fexp(x: f64) -> f64 {
+    const LN2_HI: f64 = 6.931_471_803_691_238_2e-1;
+    const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+    let x = x.clamp(-700.0, 700.0);
+    let k = (x * std::f64::consts::LOG2_E).round();
+    let r = (x - k * LN2_HI) - k * LN2_LO;
+    // Estrin's scheme: the powers of r side by side, a shorter chain than Horner's
+    let r2 = r * r;
+    let r4 = r2 * r2;
+    let r8 = r4 * r4;
+    let p01 = 1.0 + r;
+    let p23 = 0.5 + r * (1.0 / 6.0);
+    let p45 = 1.0 / 24.0 + r * (1.0 / 120.0);
+    let p67 = 1.0 / 720.0 + r * (1.0 / 5_040.0);
+    let p89 = 1.0 / 40_320.0 + r * (1.0 / 362_880.0);
+    let p1011 = 1.0 / 3_628_800.0 + r * (1.0 / 39_916_800.0);
+    let p12 = 1.0 / 479_001_600.0;
+    let q0 = p01 + r2 * p23;
+    let q1 = p45 + r2 * p67;
+    let q2 = p89 + r2 * p1011;
+    let p = q0 + r4 * (q1 + r4 * q2) + r8 * r4 * p12;
+    f64::from_bits(((k as i64 + 1023) as u64) << 52) * p
 }
 
 /// The PNP's base current and collector current (A, into the nodes) for the emitter-base voltage @p v1 and the
@@ -324,13 +371,16 @@ impl Nodal {
 /// engine's): ([ib, ic], [[dib/dv1, dib/dv2], [dic/dv1, dic/dv2]])
 #[inline]
 fn pnp(v1: f64, v2: f64) -> ([f64; 2], [[f64; 2]; 2]) {
-    let e1 = crate::math::exp((v1 / VT).min(80.0));
-    let e2 = crate::math::exp((v2 / VT).min(80.0));
+    let e1 = fexp((v1 * INV_VT).min(80.0));
+    // (a collector junction reverse biased by more than a volt: its exponential is under 1e-17 and adds nothing a
+    // double could keep next to the currents it joins)
+    let u2 = v2 * INV_VT;
+    let e2 = if u2 < -40.0 { 0.0 } else { fexp(u2.min(80.0)) };
     let early = 1.0 - v2 / PNP_VAF;
     let transport = PNP_IS * (e1 - e2);
     let ibe = PNP_IS / PNP_BF * (e1 - 1.0);
     let ibc = PNP_IS / PNP_BR * (e2 - 1.0);
-    let (d1, d2) = (e1 / VT, e2 / VT);
+    let (d1, d2) = (e1 * INV_VT, e2 * INV_VT);
     (
         [ibe + ibc, transport * early - ibc],
         [
@@ -343,38 +393,86 @@ fn pnp(v1: f64, v2: f64) -> ([f64; 2], [[f64; 2]; 2]) {
 /// The gyrator transistor's emitter current and base current (A) at the base-emitter voltage @p v, and their slope
 #[inline]
 fn q7(v: f64) -> ([f64; 2], [f64; 2]) {
-    let e = crate::math::exp((v / VT).min(80.0));
+    let e = fexp((v * INV_VT).min(80.0));
     let ic = Q7_IS * (e - 1.0) * Q7_EARLY;
     let ib = Q7_IS / Q7_BF * (e - 1.0);
-    let d = Q7_IS * e / VT;
+    let d = Q7_IS * e * INV_VT;
     ([ic + ib, ib], [d * Q7_EARLY + d / Q7_BF, d / Q7_BF])
 }
 
 /// A soft clip: x / (1 + |x / v|^n)^(1/n)
 #[inline]
 fn clip(x: f64, v: f64, n: f64) -> f64 {
+    if n == 8.0 {
+        // (1 + p)^(-1/8) by three square roots
+        let q = x / v;
+        let q2 = q * q;
+        let q4 = q2 * q2;
+        let p = q4 * q4;
+        return x / (1.0 + p).sqrt().sqrt().sqrt();
+    }
     x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
 }
 
 /// A pair of silicon diodes each way across a node: current and conductance at @p v
 #[inline]
 fn diodes(v: f64) -> (f64, f64) {
-    let a = 2.0 * DIODE_NVT;
-    let e = crate::math::exp((v / a).clamp(-40.0, 40.0));
+    const A: f64 = 2.0 * DIODE_NVT;
+    const IS_A: f64 = DIODE_IS / A;
+    let e = fexp((v * (1.0 / A)).clamp(-40.0, 40.0));
     let em = 1.0 / e;
-    (DIODE_IS * (e - em), DIODE_IS / a * (e + em))
+    (DIODE_IS * (e - em), IS_A * (e + em))
+}
+
+/// Solves the 3 by 3 system @p j x = @p r by the cofactors (one division: a shorter chain than elimination's), unless the
+/// matrix is so near singular that the cancellation could show (then by elimination with pivoting)
+#[inline]
+fn solve3(j: [[f64; 3]; 3], r: [f64; 3]) -> [f64; 3] {
+    let c0 = [
+        j[1][1] * j[2][2] - j[1][2] * j[2][1],
+        j[1][2] * j[2][0] - j[1][0] * j[2][2],
+        j[1][0] * j[2][1] - j[1][1] * j[2][0],
+    ];
+    let det = j[0][0] * c0[0] + j[0][1] * c0[1] + j[0][2] * c0[2];
+    let row = |k: usize| j[k][0].abs() + j[k][1].abs() + j[k][2].abs();
+    if det.abs() <= 1e-9 * row(0) * row(1) * row(2) || !det.is_finite() {
+        return solve3_pivoted(j, r);
+    }
+    let inv = 1.0 / det;
+    let c1 = [
+        j[0][2] * j[2][1] - j[0][1] * j[2][2],
+        j[0][0] * j[2][2] - j[0][2] * j[2][0],
+        j[0][1] * j[2][0] - j[0][0] * j[2][1],
+    ];
+    let c2 = [
+        j[0][1] * j[1][2] - j[0][2] * j[1][1],
+        j[0][2] * j[1][0] - j[0][0] * j[1][2],
+        j[0][0] * j[1][1] - j[0][1] * j[1][0],
+    ];
+    [
+        (c0[0] * r[0] + c1[0] * r[1] + c2[0] * r[2]) * inv,
+        (c0[1] * r[0] + c1[1] * r[1] + c2[1] * r[2]) * inv,
+        (c0[2] * r[0] + c1[2] * r[1] + c2[2] * r[2]) * inv,
+    ]
 }
 
 /// Solves the 3 by 3 system @p j x = @p r (Gaussian elimination with pivoting)
 #[inline]
-fn solve3(mut j: [[f64; 3]; 3], mut r: [f64; 3]) -> [f64; 3] {
+fn solve3_pivoted(mut j: [[f64; 3]; 3], mut r: [f64; 3]) -> [f64; 3] {
+    let mut inv = [0.0; 3];
     for c in 0..3 {
-        let p = (c..3).max_by(|&a, &b| j[a][c].abs().total_cmp(&j[b][c].abs())).unwrap_or(c);
+        let mut p = c;
+        for k in c + 1..3 {
+            if j[k][c].abs() > j[p][c].abs() {
+                p = k;
+            }
+        }
         j.swap(p, c);
         r.swap(p, c);
         let d = if j[c][c].abs() < 1e-300 { 1e-300 } else { j[c][c] };
+        inv[c] = 1.0 / d;
         for k in c + 1..3 {
-            let f = j[k][c] / d;
+            let f = j[k][c] * inv[c];
             for m in c..3 {
                 j[k][m] -= f * j[c][m];
             }
@@ -387,10 +485,27 @@ fn solve3(mut j: [[f64; 3]; 3], mut r: [f64; 3]) -> [f64; 3] {
         for m in c + 1..3 {
             s -= j[c][m] * x[m];
         }
-        x[c] = s / if j[c][c].abs() < 1e-300 { 1e-300 } else { j[c][c] };
+        x[c] = s * inv[c];
     }
     x
 }
+
+/// The residuals, the Jacobian, the currents' deviations (the PNP's base and collector, the diodes') and their slopes at
+/// one point of Newton's iteration
+#[derive(Clone, Copy)]
+struct Eval {
+    f: [f64; 3],
+    j: [[f64; 3]; 3],
+    cur: [f64; 3],
+    slope: [[f64; 3]; 3],
+}
+
+/// The most a junction's voltage may change in one Newton step (V)
+const STEP_LIMIT: f64 = 0.12;
+/// A Newton step (sum of the unknowns' changes, V) under which the iteration is done
+/// The same for the gyrator transistor's base-emitter voltage (V)
+const SETTLED_Q7: f64 = 1e-5;
+const SETTLED: f64 = 3e-5;
 
 /// One of the two amplifiers with what is around it: a network, and the PNP's two junction voltages and the diodes'
 /// voltage as Newton's unknowns (the currents follow from them: the exponentials stay inside, where the steps can be
@@ -407,23 +522,38 @@ struct Stage {
     rest_i: [f64; 2],
     /// Last sample's unknowns: the emitter-base and collector-base voltages and the diodes' voltage
     x: [f64; 3],
+    /// The currents' deviations and slopes there
+    cur: [f64; 3],
+    slope: [[f64; 3]; 3],
 }
 
 impl Stage {
     fn new(net: Nodal, d: usize, o: usize, t: usize) -> Self {
         let rest = [VCC - V_BASE, V_OUT - V_BASE, 0.0];
         let (rest_i, _) = pnp(rest[0], rest[1]);
-        Self { net, d, o, t, rest, rest_i, x: rest }
+        let mut st = Self { net, d, o, t, rest, rest_i, x: rest, cur: [0.0; 3], slope: [[0.0; 3]; 3] };
+        st.anchor();
+        st
+    }
+
+    /// The currents and slopes at the unknowns' rest values (the unknowns' last point is the rest)
+    fn anchor(&mut self) {
+        self.x = self.rest;
+        let (i, di) = pnp(self.rest[0], self.rest[1]);
+        let g = if self.t != 0 { diodes(self.rest[2]).1 } else { 0.0 };
+        self.cur = [i[0] - self.rest_i[0], i[1] - self.rest_i[1], 0.0];
+        self.slope = [[di[0][0], di[0][1], 0.0], [di[1][0], di[1][1], 0.0], [0.0, 0.0, g]];
     }
 
     fn reset(&mut self) {
         self.net.reset();
-        self.x = self.rest;
+        self.anchor();
     }
 
-    /// Solved for the unknowns at this sample, the node voltages after (the states advance)
+    /// Solved for the unknowns at this sample (the states advance): the voltages with no injections and the injections'
+    /// currents, for [`Nodal::node`]
     #[inline]
-    fn run(&mut self, u: f64) -> [f64; MAX_NODES] {
+    fn run(&mut self, u: f64) -> ([f64; MAX_NODES], [f64; 3]) {
         let base = self.net.base(u);
         let (d, o, t) = (self.d, self.o, self.t);
         let diode = t != 0;
@@ -431,13 +561,17 @@ impl Stage {
         let rest = self.rest;
         // the currents' deviations for the unknowns, and the nodes' volts for the currents (a into the base node, c into
         // the collector, the diodes' current out of theirs)
-        let eval = |x: [f64; 3]| -> ([f64; 3], [[f64; 3]; 3]) {
+        // the currents and their slopes at the unknowns: the exponentials, the only costly part
+        let rest_i = self.rest_i;
+        let junctions = |x: [f64; 3]| -> ([f64; 3], [[f64; 3]; 3]) {
             let (i, di) = pnp(x[0], x[1]);
             let (id, g) = if diode { diodes(x[2]) } else { (0.0, 0.0) };
-            let (a, c) = (i[0] - self.rest_i[0], i[1] - self.rest_i[1]);
+            ([i[0] - rest_i[0], i[1] - rest_i[1], id], [[di[0][0], di[0][1], 0.0], [di[1][0], di[1][1], 0.0], [0.0, 0.0, g]])
+        };
+        // the residuals and the Jacobian at @p x for these currents and slopes
+        let assemble = |x: [f64; 3], cur: [f64; 3], slope: [[f64; 3]; 3]| -> Eval {
+            let (a, c, id) = (cur[0], cur[1], cur[2]);
             let volts = |n: usize| base[n] + z[0][n] * a + z[1][n] * c - z[2][n] * id;
-            // each current's slope by each unknown
-            let slope = [[di[0][0], di[0][1], 0.0], [di[1][0], di[1][1], 0.0], [0.0, 0.0, g]];
             let by = |n: usize| -> [f64; 3] {
                 let mut r = [0.0; 3];
                 for k in 0..3 {
@@ -454,52 +588,64 @@ impl Stage {
                 j[1][k] = f64::from(u8::from(k == 1)) - dov[k] + dd[k];
                 j[2][k] = if diode { f64::from(u8::from(k == 2)) - dt[k] } else { f64::from(u8::from(k == 2)) };
             }
-            (f, j)
+            Eval { f, j, cur, slope }
         };
         let norm = |r: [f64; 3]| r[0] * r[0] + r[1] * r[1] + r[2] * r[2];
+        // the start: last sample's unknowns with the currents and slopes it ended with, for this sample's drive: the
+        // first Newton step costs no exponential (a predictor by carrying the unknowns' motion on was tried: the
+        // junctions' exponentials make it land where Newton's method does not follow)
         let mut x = self.x;
-        let (mut f, mut j) = eval(x);
+        let mut at = assemble(x, self.cur, self.slope);
+        // (a point's currents are exact once found from the exponentials: only then may a small step end the iteration, so
+        // that the linear carrying of the currents never builds up from sample to sample)
+        let mut exact = false;
+        let mut cur = at.cur;
         for _ in 0..60 {
-            let n0 = norm(f);
-            if n0 < 1e-24 {
-                break;
-            }
-            let mut dx = solve3(j, f);
+            let n0 = norm(at.f);
+            let mut dx = solve3(at.j, at.f);
             // (a junction's step is limited as a simulator does: no more than a few thermal voltages at a time)
-            let big = dx.iter().fold(0.0f64, |m, v| m.max(v.abs()));
-            if big > 0.12 {
+            // (the collector junction's voltage swings by volts while it is reverse biased and no exponential feels it: only
+            // the others and a forward collector junction are held to the limit)
+            let reach = if x[1] < -1.0 { 1.0 } else { STEP_LIMIT };
+            let big = (dx[0].abs() / STEP_LIMIT).max(dx[1].abs() / reach).max(dx[2].abs() / STEP_LIMIT);
+            if big > 1.0 {
                 for v in &mut dx {
-                    *v *= 0.12 / big;
+                    *v /= big;
                 }
+            }
+            let delta = dx[0].abs() + dx[1].abs() + dx[2].abs();
+            if exact && delta < SETTLED {
+                // the step is so small that Newton's quadratic convergence leaves the error far under a microvolt: take
+                // it, with the currents moved along their slopes instead of being found again
+                x = [x[0] - dx[0], x[1] - dx[1], x[2] - dx[2]];
+                for (r, c) in cur.iter_mut().enumerate() {
+                    *c -= at.slope[r][0] * dx[0] + at.slope[r][1] * dx[1] + at.slope[r][2] * dx[2];
+                }
+                break;
             }
             let mut step = 1.0;
             let mut next = x;
-            let mut at = (f, j);
+            let mut tried = at;
             for _ in 0..8 {
                 next = [x[0] - step * dx[0], x[1] - step * dx[1], x[2] - step * dx[2]];
-                at = eval(next);
-                if norm(at.0) < n0 {
+                let (c, sl) = junctions(next);
+                tried = assemble(next, c, sl);
+                if norm(tried.f) < n0 {
                     break;
                 }
                 step *= 0.5;
             }
-            let delta = (next[0] - x[0]).abs() + (next[1] - x[1]).abs() + (next[2] - x[2]).abs();
             x = next;
-            (f, j) = at;
-            if delta < 1e-10 {
-                break;
-            }
+            at = tried;
+            exact = true;
+            cur = at.cur;
         }
+        self.cur = cur;
+        self.slope = at.slope;
         self.x = x;
-        let (i, _) = pnp(x[0], x[1]);
-        let id = if diode { diodes(x[2]).0 } else { 0.0 };
-        let (a, c) = (i[0] - self.rest_i[0], i[1] - self.rest_i[1]);
-        let mut v = base;
-        for (n, y) in v.iter_mut().enumerate().take(self.net.nodes) {
-            *y += z[0][n] * a + z[1][n] * c - z[2][n] * id;
-        }
-        self.net.advance(&v);
-        v
+        let cs = [cur[0], cur[1], -cur[2]];
+        self.net.advance(&base, cs);
+        (base, cs)
     }
 }
 
@@ -622,6 +768,11 @@ pub struct Bd2 {
     last: Nodal,
     /// The gyrator transistor's base-emitter voltage
     q7: f64,
+    /// The gyrator transistor's emitter and base currents at rest
+    q7_rest: (f64, f64),
+    /// Its currents' deviations from rest at that voltage, and their slopes
+    q7_cur: [f64; 2],
+    q7_di: [f64; 2],
     up: Upsampler<1>,
     down: Downsampler<1>,
     engaged: f32,
@@ -643,6 +794,9 @@ impl Bd2 {
             second: Stage::new(Nodal::new(rate, 13, B_IN), B_D, B_O, 0),
             last,
             q7: Q7_REST,
+            q7_rest: (q7(Q7_REST).0[0], q7(Q7_REST).0[1]),
+            q7_cur: [0.0; 2],
+            q7_di: q7(Q7_REST).1,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             engaged: 1.0,
@@ -670,55 +824,68 @@ impl Bd2 {
         self.second.reset();
         self.last.reset();
         self.q7 = Q7_REST;
+        self.q7_cur = [0.0; 2];
+        self.q7_di = q7(Q7_REST).1;
         self.up.reset();
         self.down.reset();
     }
 
     /// The last stage at this sample: the op-amp's network with the gyrator's transistor (Newton's method on its
-    /// base-emitter voltage), the states advanced; every node's voltage
+    /// base-emitter voltage), the states advanced; the output's voltage
     #[inline]
-    fn last_stage(&mut self, x: f64) -> [f64; MAX_NODES] {
+    fn last_stage(&mut self, x: f64) -> f64 {
         let base = self.last.base(x);
         let z = &self.last.z;
-        let (ie_q, ib_q) = (q7(Q7_REST).0[0], q7(Q7_REST).0[1]);
+        let (ie_q, ib_q) = self.q7_rest;
         // the base-emitter voltage's mismatch for the transistor's currents (injected into the emitter, out of the base)
-        let eval = |v: f64| {
-            let (i, di) = q7(v);
-            let (ie, ib) = (i[0] - ie_q, i[1] - ib_q);
+        // and its slope, for the currents (deviations from their rest) and their slopes at @p v
+        let assemble = |v: f64, cur: [f64; 2], di: [f64; 2]| {
+            let (ie, ib) = (cur[0], cur[1]);
             let vbe = Q7_REST + (base[C_B] + z[0][C_B] * ie - z[1][C_B] * ib) - (base[C_E] + z[0][C_E] * ie - z[1][C_E] * ib);
             let slope = (z[0][C_B] - z[0][C_E]) * di[0] - (z[1][C_B] - z[1][C_E]) * di[1];
             (v - vbe, 1.0 - slope)
         };
+        let junction = |v: f64| {
+            let (i, di) = q7(v);
+            ([i[0] - ie_q, i[1] - ib_q], di)
+        };
+        // from last sample's point with its currents: the first step costs no exponential
         let mut v = self.q7;
-        let (mut f, mut j) = eval(v);
+        let (mut cur, mut di) = (self.q7_cur, self.q7_di);
+        let (mut f, mut j) = assemble(v, cur, di);
+        let mut exact = false;
         for _ in 0..40 {
             let step = (f / j).clamp(-0.1, 0.1);
-            let mut next = v - step;
-            let mut at = eval(next);
-            let mut k = 0;
-            let mut scale = 1.0;
-            while at.0.abs() > f.abs() && k < 8 {
-                scale *= 0.5;
-                next = v - step * scale;
-                at = eval(next);
-                k += 1;
-            }
-            let moved = (next - v).abs();
-            v = next;
-            (f, j) = at;
-            if moved < 1e-12 {
+            if exact && step.abs() < SETTLED_Q7 {
+                // (see the amplifiers' stages: a small step from currents found by the exponential ends it)
+                v -= step;
+                cur = [cur[0] - di[0] * step, cur[1] - di[1] * step];
                 break;
             }
+            let mut next = v - step;
+            let mut at = junction(next);
+            let mut r = assemble(next, at.0, at.1);
+            let mut k = 0;
+            let mut scale = 1.0;
+            while r.0.abs() > f.abs() && k < 8 {
+                scale *= 0.5;
+                next = v - step * scale;
+                at = junction(next);
+                r = assemble(next, at.0, at.1);
+                k += 1;
+            }
+            v = next;
+            (cur, di) = at;
+            (f, j) = r;
+            exact = true;
         }
         self.q7 = v;
-        let (i, _) = q7(v);
-        let (ie, ib) = (i[0] - ie_q, i[1] - ib_q);
-        let mut all = base;
-        for (n, y) in all.iter_mut().enumerate().take(self.last.nodes) {
-            *y += z[0][n] * ie - z[1][n] * ib;
-        }
-        self.last.advance(&all);
-        all
+        self.q7_cur = cur;
+        self.q7_di = di;
+        let (ie, ib) = (cur[0], cur[1]);
+        let cs = [ie, -ib, 0.0];
+        self.last.advance(&base, cs);
+        self.last.node(&base, cs, C_OUT)
     }
 
     /// One sample of the pedal, in place (a sample of 1 is [`VOLTS_PER_UNIT`] volts)
@@ -730,11 +897,14 @@ impl Bd2 {
         let mut buffer = [0.0f32; 8];
         self.up.process(&mut buffer, *x);
         for sample in buffer.iter_mut().take(OVERSAMPLING) {
-            let a = self.first.run(f64::from(*sample) * VOLTS_PER_UNIT);
-            let b = self.second.run(a[A_G2]);
-            self.taps = [a[A_O], a[A_T], b[B_O]];
-            let c = self.last_stage(b[B_X]);
-            let out = clip(c[C_OUT], SWING, 8.0);
+            let (a, ac) = self.first.run(f64::from(*sample) * VOLTS_PER_UNIT);
+            let (b, bc) = self.second.run(self.first.net.node(&a, ac, A_G2));
+            self.taps = [
+                self.first.net.node(&a, ac, A_O),
+                self.first.net.node(&a, ac, A_T),
+                self.second.net.node(&b, bc, B_O),
+            ];
+            let out = clip(self.last_stage(self.second.net.node(&b, bc, B_X)), SWING, 8.0);
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
         let wet = self.down.process(&mut buffer);
