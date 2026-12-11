@@ -8,11 +8,30 @@
 //! It multiplies with the resonator's own excitation point (`StringParams::excite_pos`); a model that plucks
 //! with this comb sets the resonator's excitation point near the bridge.
 //!
+//! # The fingertip pad (`pad_width_m > 0`)
+//!
+//! A fingertip is not a point and not rigid, and the string slides off it. With a pad the prescribed pulse is
+//! replaced by a contact (the pick's drag-and-slip core, `pick::PickCore`) with three differences from a pick:
+//!
+//! * *Soft nonlinear flesh with damping.* The pad is a Hertz spring `F = k x^1.5` (`flesh_exponent`) with a
+//!   viscous term on the compression rate (`flesh_damping`), solved implicitly with the string's own read-back.
+//!   Its stiffness is two orders of magnitude below a plectrum's, so the force builds over a few milliseconds.
+//! * *Gradual release.* The string slides off the pad: the contact fades over `pad_release_s` (2 to 4 ms), where a
+//!   pick lets go in tens of microseconds to a millisecond.
+//! * *Distributed contact.* The pad touches `pad_width_m` of string (10 to 15 mm **[guess]**: the contact width of
+//!   an adult fingertip pad; no bass-specific source). A disturbance crosses the pad in `tau = w / c` (`c = 2 L f0`
+//!   the wave speed), so the force reaching the string is the contact force averaged over `tau`: a low-pass with
+//!   its first zero at `c / w` (about 6 kHz for the E string with a 12 mm pad). It is a running mean of the last
+//!   `tau` seconds of force (fractional length, no latency beyond `tau / 2`).
+//!
+//! The pad has no pluck comb (the resonator's excitation point is the position).
+//!
 //! Finger damping: `release` puts the finger back on the string for `release_s`, a viscous (dashpot) force
 //! `F = -g v` solved implicitly, which is passive for every `g`. The `pressure` control holds a lighter
 //! dashpot for the whole note (palm mute, finger vibrato pressure). Width gets longer for soft notes (a soft
 //! pluck is a slow finger).
 
+use super::pick::{PickCore, PickParams};
 use super::{admittance, lerp_curve, raised_cosine};
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
@@ -37,6 +56,25 @@ pub struct PluckParams {
     pub release_s: f32,
     /// Dashpot strength at `pressure = 1` for the whole note (palm mute).
     pub palm_mute: f32,
+    /// Width of string the fingertip pad touches, metres (0: a point and the prescribed pulse above; above 0 the
+    /// pad contact of the module docs, with the fields below).
+    pub pad_width_m: f32,
+    /// Scale length of the string, metres: the wave speed is `2 L f0` (used with `pad_width_m`).
+    pub scale_length_m: f32,
+    /// Flesh stiffness, N/m^exponent.
+    pub flesh_stiffness: f32,
+    /// Flesh force exponent (1: linear spring, 1.5: Hertz contact).
+    pub flesh_exponent: f32,
+    /// Flesh damping on the compression rate, N s/m.
+    pub flesh_damping: f32,
+    /// How far the pad drags the string before it slides off, metres.
+    pub pad_travel_m: f32,
+    /// Pad speed at velocity 0 and 1, m/s.
+    pub pad_speed: [f32; 2],
+    /// How long the string takes to slide off the pad, seconds.
+    pub pad_release_s: f32,
+    /// The pad takes this long to come into full contact (the flesh meeting the string), seconds.
+    pub pad_engage_s: f32,
 }
 
 impl Default for PluckParams {
@@ -49,9 +87,40 @@ impl Default for PluckParams {
             release_damping: 4.0,
             release_s: 0.06,
             palm_mute: 1.5,
+            pad_width_m: 0.0,
+            scale_length_m: 0.65,
+            flesh_stiffness: 1.0e5,
+            flesh_exponent: 1.5,
+            flesh_damping: 2.0,
+            pad_travel_m: 0.002,
+            pad_speed: [0.04, 0.2],
+            pad_release_s: 0.003,
+            pad_engage_s: 0.004,
         }
     }
 }
+
+impl PluckParams {
+    /// A fingertip: a pad of 12 mm of string, Hertz flesh with damping, the string sliding off over 3 ms. Swept
+    /// against the IDMT-SMT-Bass fingerstyle partial brightness and attack rise (`bass_precision_v0 --measure`); `string_impedance` and `scale_length_m` stay for the caller.
+    pub fn fingertip() -> Self {
+        Self { pad_width_m: 0.012, ..Self::default() }
+    }
+
+    /// The same constants for a string of impedance `z` (kg/s, `sqrt(T mu)`; see
+    /// `components::StringSet::impedance_at`).
+    pub fn with_impedance(self, z: f32) -> Self {
+        Self { string_impedance: z, ..self }
+    }
+
+    /// The same constants for a string of scale length `l` metres.
+    pub fn with_scale_length(self, l: f32) -> Self {
+        Self { scale_length_m: l, ..self }
+    }
+}
+
+/// Longest running mean of the pad's force, samples.
+const PAD_HIST: usize = 128;
 
 /// A note-on of the pluck.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,6 +142,14 @@ pub struct Pluck {
     // note
     amp_w: f64,
     width: f64,
+    /// The pad's contact (None: the prescribed pulse)
+    pad: Option<PickCore>,
+    /// Length of the pad's running mean, samples (fractional)
+    pad_taps: f64,
+    pad_hist: [f32; PAD_HIST],
+    pad_pos: usize,
+    /// Samples left of the smoothing tail after the contact ended
+    pad_tail: usize,
     delay: f64,
     norm: f64,
     age: f64,
@@ -93,6 +170,11 @@ impl Stage for Pluck {
             fs: rate.hz_f64(),
             amp_w: 0.0,
             width: 1e-3,
+            pad: Self::make_pad(p, rate),
+            pad_taps: 0.0,
+            pad_hist: [0.0; PAD_HIST],
+            pad_pos: 0,
+            pad_tail: 0,
             delay: 0.0,
             norm: 1.0,
             age: 0.0,
@@ -107,10 +189,20 @@ impl Stage for Pluck {
         self.p = *p;
         self.a = admittance(p.string_impedance);
         self.fs = rate.hz_f64();
+        match (&mut self.pad, p.pad_width_m > 0.0) {
+            (Some(_), true) => {
+                if let Some(c) = Self::make_pad(p, rate) {
+                    // keep a contact in progress: only its constants change
+                    self.pad = Some(c);
+                }
+            }
+            (_, false) => self.pad = None,
+            (None, true) => self.pad = Self::make_pad(p, rate),
+        }
     }
     fn is_quiet(&self) -> bool {
         // nothing left to play and no finger on the string: the force is zero from here on until a note
-        !self.pulse_on && self.damping() == 0.0
+        !self.pulse_on && self.pad_tail == 0 && self.damping() == 0.0
     }
 
     fn reset(&mut self) {
@@ -119,6 +211,11 @@ impl Stage for Pluck {
         self.pressure = 0.0;
         self.prev_wave = 0.0;
         self.age = 0.0;
+        if let Some(c) = &mut self.pad {
+            c.stop();
+        }
+        self.pad_hist = [0.0; PAD_HIST];
+        self.pad_tail = 0;
     }
 }
 
@@ -129,6 +226,28 @@ impl Pluck {
             g += f64::from(self.p.release_damping) * raised_cosine(self.rel_age, f64::from(self.p.release_s)).sqrt();
         }
         g
+    }
+}
+
+impl Pluck {
+    /// The pad contact of the constants `p`, if they ask for one.
+    fn make_pad(p: &PluckParams, rate: SampleRate) -> Option<PickCore> {
+        (p.pad_width_m > 0.0).then(|| {
+            let pp = PickParams {
+                stiffness: p.flesh_stiffness,
+                travel_m: p.pad_travel_m,
+                speed_min: p.pad_speed[0],
+                speed_max: p.pad_speed[1],
+                release_min_s: p.pad_release_s,
+                release_max_s: p.pad_release_s,
+                engage_s: p.pad_engage_s,
+                string_impedance: p.string_impedance,
+                ..PickParams::default()
+            };
+            let mut c = PickCore::new(&pp, rate);
+            c.set_flesh(f64::from(p.flesh_exponent), f64::from(p.flesh_damping));
+            c
+        })
     }
 }
 
@@ -145,6 +264,15 @@ impl Exciter for Pluck {
         self.amp_w = f64::from(self.p.peak_force_n) * f64::from(vel) * self.a * self.norm;
         self.age = 0.0;
         self.pulse_on = true;
+        if let Some(c) = &mut self.pad {
+            // the pad: the speed of the finger, the mean over the pad's crossing time (wave speed 2 L f0)
+            let speed = lerp_curve(vel, self.p.pad_speed[0], self.p.pad_speed[1], 1.0);
+            c.start(f64::from(speed), 1.0, f64::from(vel));
+            let wave_speed = 2.0 * f64::from(self.p.scale_length_m.max(0.05)) * hz;
+            self.pad_taps = (f64::from(self.p.pad_width_m) / wave_speed * self.fs).clamp(1.0, (PAD_HIST - 2) as f64);
+            self.pad_hist = [0.0; PAD_HIST];
+            self.pad_tail = 0;
+        }
         self.released = false;
         self.rel_age = 0.0;
         self.prev_wave = 0.0;
@@ -166,13 +294,40 @@ impl Exciter for Pluck {
 }
 
 impl Pluck {
+    /// One sample of the pad contact: its force against the string state, averaged over the pad's crossing
+    /// time (a running mean over `pad_taps` samples, the last fractional); wave units.
+    fn pad_step(&mut self, s: ContactState) -> f64 {
+        let Some(core) = &mut self.pad else { return 0.0 };
+        let a_eff = f64::from(s.coupling) * self.a;
+        let f = if core.is_active() { core.step(f64::from(s.free_velocity), a_eff) * self.a } else { 0.0 };
+        self.pad_pos = (self.pad_pos + 1) % PAD_HIST;
+        self.pad_hist[self.pad_pos] = f as f32;
+        let whole = self.pad_taps.floor() as usize;
+        let frac = self.pad_taps - whole as f64;
+        let mut sum = 0.0;
+        for k in 0..whole {
+            sum += f64::from(self.pad_hist[(self.pad_pos + PAD_HIST - k) % PAD_HIST]);
+        }
+        sum += frac * f64::from(self.pad_hist[(self.pad_pos + PAD_HIST - whole) % PAD_HIST]);
+        if core.is_active() {
+            self.pad_tail = self.pad_taps.ceil() as usize + 1;
+        } else if self.pad_tail > 0 {
+            self.pad_tail -= 1;
+        } else {
+            self.pulse_on = false;
+        }
+        sum / self.pad_taps
+    }
+
     /// The force of this sample against the string state `s` (see [`ContactState`]); wave units. The pulse is
     /// prescribed and does not look at the string; the finger's dashpot does: `F = -g v`, with `v = free + c F`
     /// the contact velocity after this force, so `F = -g free / (1 + c g)`, passive for every `g` and `c`.
     pub fn force_at(&mut self, s: ContactState) -> f32 {
         let dt = 1.0 / self.fs;
         let mut wave = 0.0;
-        if self.pulse_on {
+        if self.pulse_on && self.pad.is_some() {
+            wave = self.pad_step(s);
+        } else if self.pulse_on {
             let t = self.age;
             wave = self.amp_w * (raised_cosine(t, self.width) - raised_cosine(t - self.delay, self.width));
             self.age += dt;
@@ -264,6 +419,25 @@ mod tests {
         };
         let (free, damped) = (ring(false), ring(true));
         assert!(damped < 0.05 * free, "free {free} damped {damped}");
+    }
+
+    #[test]
+    fn fingertip_pad_is_softer_than_a_pick_and_ends() {
+        use crate::excite::{Pick, PickHit, PickParams};
+        let fs = SampleRate::new(FS);
+        let mut w = string(55.0, 0.09);
+        let mut f = Pluck::new(&PluckParams::fingertip().with_scale_length(0.8636).with_impedance(1.9), fs);
+        f.trigger(&PluckGesture { velocity: 0.7, position: 0.09, hz: 55.0 });
+        let (_, ff) = run(&mut f, &mut w, 9600);
+        let mut w = string(55.0, 0.09);
+        let mut p = Pick::new(&PickParams::bass_pick().with_impedance(1.9), fs);
+        p.trigger(&PickHit { velocity: 0.7, angle: 0.6 });
+        let (_, pf) = run(&mut p, &mut w, 9600);
+        assert!(ff.iter().all(|x| x.is_finite()) && ff.iter().any(|&x| x != 0.0));
+        let tilt = |x: &[f32]| dtft(x, 1500.0) / dtft(x, 100.0);
+        assert!(tilt(&ff) < 0.5 * tilt(&pf), "{} {}", tilt(&ff), tilt(&pf));
+        assert!(ff[9000..].iter().all(|&x| x == 0.0), "the pad lets go");
+        assert!(f.is_quiet());
     }
 
     #[test]

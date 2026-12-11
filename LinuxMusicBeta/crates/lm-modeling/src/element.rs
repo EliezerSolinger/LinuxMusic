@@ -83,6 +83,33 @@ impl<E: Exciter, R: Resonator> ElementBank<E, R> {
         Self { elements }
     }
 
+    /// Build one element per `(exciter, resonator)` parameter pair: each element has its own constants (per string
+    /// B, T60, impedance). Allocates.
+    pub fn with_params(per_element: &[(E::Params, R::Params)], rate: crate::SampleRate) -> Self {
+        let elements = per_element
+            .iter()
+            .map(|(pe, pr)| Element { exciter: E::new(pe, rate), resonator: R::new(pr, rate) })
+            .collect();
+        Self { elements }
+    }
+
+    /// Re-tune each element with its own parameter pair (no allocation). Pairs beyond the element count are
+    /// ignored, elements beyond the pairs are left alone.
+    pub fn retune_each(&mut self, per_element: &[(E::Params, R::Params)], rate: crate::SampleRate) {
+        for (e, (pe, pr)) in self.elements.iter_mut().zip(per_element) {
+            e.exciter.retune(pe, rate);
+            e.resonator.retune(pr, rate);
+        }
+    }
+
+    /// Re-tune one element alone. Out-of-range index: ignored.
+    pub fn retune_element(&mut self, index: usize, pe: &E::Params, pr: &R::Params, rate: crate::SampleRate) {
+        if let Some(e) = self.elements.get_mut(index) {
+            e.exciter.retune(pe, rate);
+            e.resonator.retune(pr, rate);
+        }
+    }
+
     /// Number of elements.
     pub fn len(&self) -> usize {
         self.elements.len()

@@ -156,6 +156,17 @@ lerp_impl!(StringSet {
 });
 
 impl StringSet {
+    /// Characteristic impedance `Z = sqrt(T mu)` (kg/s) of the string of this set that sounds `hz` on a scale of
+    /// `scale_m` metres, with the set's tension: `Z = T / (2 L f)` (Mersenne, `mu = T / (2 L f)^2`). It assumes an
+    /// equal-tension set (every string of a bass set is drawn to about the same tension, 40 to 45 lbf
+    /// **[assumption, D'Addario tension tables]**), so `tension_n` is the tension of each string; for the lowest
+    /// string (`hz` its pitch, `scale_m` the reference scale) it equals `sqrt(T mu)` of the set's own numbers.
+    /// Pass the value to the exciter that plays the string (`PluckParams::with_impedance`,
+    /// `PickParams::with_impedance`, the slap's thumb, hook and fret impedances).
+    pub fn impedance_at(&self, scale_m: f32, hz: f32) -> f32 {
+        self.tension_n / (2.0 * scale_m.max(1e-3) * hz.max(1.0))
+    }
+
     /// The set aged by `t` (0 = new, 1 = fully old) along its own [`AgeCurve`]. The age curve itself stays, so the
     /// result is a snapshot, not a new "new" end: apply it once to a freshly resolved set.
     pub fn aged(&self, t: f32) -> Self {
@@ -897,6 +908,15 @@ pub fn all_string_sets() -> [&'static Layer<StringSetO>; 8] {
 mod tests {
     use super::*;
     use crate::preset::Resolve;
+
+    #[test]
+    fn impedance_of_the_lowest_string_is_sqrt_t_mu() {
+        let s = ROUNDWOUND_NICKEL_045_105.resolve();
+        let z = s.impedance_at(0.8636, 41.2034);
+        let want = (f64::from(s.tension_n) * f64::from(s.linear_density_kg_m)).sqrt();
+        assert!((f64::from(z) - want).abs() / want < 0.01, "{z} vs {want}");
+        assert!(s.impedance_at(0.8636, 98.0) < z);
+    }
 
     #[test]
     fn every_string_set_resolves_and_obeys_mersenne_scale() {

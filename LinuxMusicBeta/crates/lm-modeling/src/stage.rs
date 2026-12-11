@@ -153,8 +153,33 @@ pub trait Exciter: Stage {
     fn force(&mut self, feedback: &Feedback) -> f32;
 }
 
+/// The fretting finger's end condition at the fret (docs 4.17): what the wave that arrives at the fretted end meets.
+/// Passive by construction: `gain <= 1`, a unity-DC-gain low-pass and a one-sided limiter never add energy.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FretContact {
+    /// Extra reflection magnitude per round trip on top of the string's own nut reflection, `0 ..= 1` (1 = none).
+    pub gain: f32,
+    /// Corner of the flesh/fret low-pass in Hz; at or above 0.45 of the rate it is bypassed.
+    pub cutoff_hz: f32,
+    /// Share of fret rattle (a one-sided limiter relative to the wave's own envelope), `0 ..= 1`.
+    pub buzz: f32,
+    /// Clearance of the string over the next frets, in the units of the string's displacement taps (the string
+    /// rattles only while its excursion there exceeds it): a neck-setup value (action, relief). `INFINITY` = never.
+    pub clearance: f32,
+}
+
+impl FretContact {
+    /// No fretting element: the string's own nut reflection exactly.
+    pub const OFF: FretContact = FretContact { gain: 1.0, cutoff_hz: f32::INFINITY, buzz: 0.0, clearance: f32::INFINITY };
+}
+
 /// Resonator: a string, bar, tine, membrane, tube. One sample at a time, one element each.
 pub trait Resonator: Stage {
+    /// The fretting finger's end condition (see [`FretContact`]), smoothed inside; control rate, never allocates.
+    /// The default has no fretted end.
+    fn set_fret_contact(&mut self, c: &FretContact) {
+        let _ = c;
+    }
     /// Hz-true pitch; internally computes delay lengths / modal frequencies.
     fn set_pitch(&mut self, hz: f32);
     /// Finger/felt/palm mute: 0 = free, 1 = fully damped.

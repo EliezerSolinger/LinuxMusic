@@ -268,6 +268,11 @@ pub struct MagneticPickup {
     circuit: PickupCircuit,
     preamp: Preamp,
     used: [bool; MAX_COILS],
+    /// The wiring network before the last glided control change, still running while it fades out.
+    fading: PickupCircuit,
+    used_fading: [bool; MAX_COILS],
+    fade_pos: u32,
+    fade_len: u32,
 }
 
 impl MagneticPickup {
@@ -293,6 +298,10 @@ impl MagneticPickup {
             circuit: PickupCircuit::new(r),
             preamp: Preamp::new(&p.preamp.unwrap_or(flat), &c.preamp, r),
             used: [false; MAX_COILS],
+            fading: PickupCircuit::new(r),
+            used_fading: [false; MAX_COILS],
+            fade_pos: 0,
+            fade_len: 0,
         };
         s.rebuild();
         s
@@ -313,10 +322,35 @@ impl MagneticPickup {
         }
     }
 
-    /// A control moved: re-solve the wiring (allocation-free).
+    /// A control moved: re-solve the wiring (allocation-free). The change is immediate: for a knob or switch moved
+    /// while playing use [`glide_controls`](Self::glide_controls).
     pub fn set_controls(&mut self, c: &MagneticControls) {
         self.controls = *c;
+        self.fade_len = 0;
         self.rebuild();
+    }
+
+    /// The controls now in force.
+    pub fn controls(&self) -> &MagneticControls {
+        &self.controls
+    }
+
+    /// A control moved while playing: the new wiring network takes over from the old one with a per-sample
+    /// crossfade over `ms` (both networks run during the fade, from the same coil signals), so a tone, volume or
+    /// selector move makes no click. Allocation-free. A second change during a fade starts from the network in
+    /// force at that moment (the fade in progress is cut short).
+    pub fn glide_controls(&mut self, c: &MagneticControls, ms: f32) {
+        let len = (f64::from(ms.max(0.0)) * self.rate.hz_f64() / 1000.0).round() as u32;
+        if len == 0 {
+            self.set_controls(c);
+            return;
+        }
+        self.fading = self.circuit.clone();
+        self.used_fading = self.used;
+        self.controls = *c;
+        self.rebuild();
+        self.fade_pos = 0;
+        self.fade_len = len;
     }
 
     /// The solved wiring network.
@@ -341,12 +375,14 @@ impl Stage for MagneticPickup {
         self.rate = rate;
         self.params = *p;
         self.bank.retune(p, rate);
+        self.fade_len = 0;
         self.rebuild();
     }
 
     fn reset(&mut self) {
         self.bank.reset();
         self.circuit.reset();
+        self.fade_len = 0;
         self.preamp.reset();
     }
 }
@@ -356,8 +392,21 @@ impl MagneticPickup {
     /// every coil). The output is the wiring network's voltage at the amplifier input.
     pub fn tick_with_hum(&mut self, string_motion: &[PickupInput], hum_v: f64) -> f32 {
         let mut emf = [0.0; MAX_COILS];
-        self.bank.tick_with_hum(string_motion, &self.used, hum_v, &mut emf);
+        let fading = self.fade_pos < self.fade_len;
+        let mut used = self.used;
+        if fading {
+            for (u, o) in used.iter_mut().zip(self.used_fading) {
+                *u |= o;
+            }
+        }
+        self.bank.tick_with_hum(string_motion, &used, hum_v, &mut emf);
         let mut y = flush64(self.circuit.process(&emf));
+        if fading {
+            let g = f64::from(self.fade_pos + 1) / f64::from(self.fade_len);
+            let old = flush64(self.fading.process(&emf));
+            y = old + g * (y - old);
+            self.fade_pos += 1;
+        }
         if self.params.preamp.is_some() {
             y = self.preamp.process(y);
         }

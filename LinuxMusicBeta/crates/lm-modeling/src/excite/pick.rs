@@ -60,6 +60,24 @@ impl Default for PickParams {
     }
 }
 
+impl PickParams {
+    /// A bass plectrum calibrated to the Precision rig's pickup: a drag of 0.8 mm at 0.06 to 0.4 m/s (the default
+    /// 2 mm at 0.15 to 1 m/s gives 1 to 3 V on the P pickup). Velocity 0.7 peaks near 0.6 V, 0.3 near 0.35 V and
+    /// 1.0 near 0.8 to 1 V: a pick is louder than a finger (about 0.22 V at 0.7). Targets are **[guess]**: a passive
+    /// bass pickup gives a few hundred millivolts, a pick a few dB to 8 dB more than a finger; no cited
+    /// measurement (see `examples/bass_precision_v0 --calibrate`). The drag is not made shorter than 0.8 mm: a
+    /// shorter drag lets go sooner and the pick turns bright (a snap), not just quieter.
+    pub fn bass_pick() -> Self {
+        Self { travel_m: 0.0008, speed_min: 0.06, speed_max: 0.4, ..Self::default() }
+    }
+
+    /// The same constants for a string of impedance `z` (kg/s, `sqrt(T mu)`; see
+    /// `components::StringSet::impedance_at`).
+    pub fn with_impedance(self, z: f32) -> Self {
+        Self { string_impedance: z, ..self }
+    }
+}
+
 /// A note-on of the pick.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PickHit {
@@ -77,6 +95,9 @@ pub(crate) struct PickCore {
     travel_now: f64,
     engage: f64,
     soft_travel: f64,
+    /// Force exponent of the contact (1: a linear spring) and damping on the compression rate, N s/m
+    exponent: f64,
+    damping: f64,
     a: f64,
     dt: f64,
     rel_min: f64,
@@ -99,6 +120,8 @@ impl PickCore {
             travel_now: 0.0,
             engage: 0.0,
             soft_travel: 0.35,
+            exponent: 1.0,
+            damping: 0.0,
             a: 1.0,
             dt: 0.0,
             rel_min: 0.0,
@@ -123,6 +146,11 @@ impl PickCore {
         self.dt = 1.0 / rate.hz_f64();
         self.rel_min = f64::from(p.release_min_s.max(0.0));
         self.rel_max = f64::from(p.release_max_s.max(p.release_min_s));
+    }
+    /// A nonlinear, damped contact (the fingertip's flesh): `F = k x^exponent + damping * (compression rate)`.
+    pub(crate) fn set_flesh(&mut self, exponent: f64, damping: f64) {
+        self.exponent = exponent.clamp(1.0, 3.0);
+        self.damping = damping.max(0.0);
     }
     pub(crate) fn start(&mut self, speed: f64, angle: f64, vel: f64) {
         self.travel_now = self.travel * (self.soft_travel + (1.0 - self.soft_travel) * vel.clamp(0.0, 1.0));
@@ -173,12 +201,51 @@ impl PickCore {
         };
         let kk = self.k * fade * engage;
         let d = self.yp - self.ys - dt * v_free;
-        let f = if kk > 0.0 && d > 0.0 { kk * d / (1.0 + kk * dt * a_eff) } else { 0.0 };
+        let f = if self.exponent == 1.0 && self.damping == 0.0 {
+            if kk > 0.0 && d > 0.0 { kk * d / (1.0 + kk * dt * a_eff) } else { 0.0 }
+        } else {
+            self.flesh_force(kk, fade, d, v_free, a_eff, released_now_speed(self.released_at, self.speed))
+        };
         self.ys += dt * (v_free + a_eff * f);
         if fade == 0.0 && self.released_at >= 0.0 {
             self.active = false;
         }
         f
+    }
+}
+
+/// The pad's approach speed: the finger moves until it has dragged its travel, then it rests.
+fn released_now_speed(released_at: f64, speed: f64) -> f64 {
+    if released_at < 0.0 { speed } else { 0.0 }
+}
+
+impl PickCore {
+    /// The implicit force of a Hertz contact with damping: `F = kk x^e + c (v_p - v_s)`, `x = d - dt a F` the gap
+    /// after the force and `v_s = v_free + a F` the string's velocity after it. Newton from `F = 0`; the left side
+    /// is concave and increasing in `F`, so the iterates climb to the root without overshooting. One-sided: no pull.
+    fn flesh_force(&self, kk: f64, fade: f64, d: f64, v_free: f64, a_eff: f64, v_p: f64) -> f64 {
+        if kk <= 0.0 {
+            return 0.0;
+        }
+        let (e, c, dt) = (self.exponent, self.damping * fade, self.dt);
+        let at = |f: f64| {
+            let x = (d - dt * a_eff * f).max(0.0);
+            let g = f - (kk * x.powf(e) + c * (v_p - v_free - a_eff * f));
+            let dg = 1.0 + if x > 0.0 { kk * e * x.powf(e - 1.0) * dt * a_eff } else { 0.0 } + c * a_eff;
+            (g, dg)
+        };
+        let mut f = 0.0;
+        for _ in 0..6 {
+            let (g, dg) = at(f);
+            if g.abs() < 1e-9 {
+                break;
+            }
+            f -= g / dg;
+            if f < 0.0 {
+                return 0.0;
+            }
+        }
+        f.max(0.0)
     }
 }
 

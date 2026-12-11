@@ -428,8 +428,8 @@ mod tests {
 
     #[test]
     fn fret_contact_is_passive() {
-        // a pluck throws energy into the string while the fret watches; once the pluck is over the string's
-        // energy never rises beyond the numerical slack of the one-sample coupling (10%), whatever the fret does
+        // a pluck throws energy into the string while the fret watches; once the pluck is over (its release takes some 500 samples: the string's peak energy is taken over the
+        // first 1000) the string's energy never rises beyond the numerical slack of the one-sample coupling (10%), whatever the fret does
         use super::super::pluck::{Pluck, PluckGesture, PluckParams};
         for &gap in &[0.0001f32, 0.0005] {
             let rate = SampleRate::new(FS);
@@ -446,9 +446,9 @@ mod tests {
                 let o = w.tick(fp + fc);
                 v = o.contact_velocity;
                 prev_p = fp;
-                if i == 400 {
-                    e0 = w.rail_energy();
-                } else if i > 400 {
+                if i > 100 && i <= 1000 {
+                    e0 = e0.max(w.rail_energy());
+                } else if i > 1000 {
                     emax = emax.max(w.rail_energy());
                 }
             }

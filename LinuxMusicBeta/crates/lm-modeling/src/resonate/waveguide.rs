@@ -142,7 +142,7 @@ impl Default for StringParams {
 /// The highest pitch a string is built for, as a fraction of the sample rate.
 pub const MAX_PITCH_RATIO: f64 = 1.0 / 16.0;
 
-pub use crate::stage::ContactState;
+pub use crate::stage::{ContactState, FretContact};
 
 /// The product of a loop design.
 #[derive(Clone, Copy, Debug)]
@@ -431,6 +431,75 @@ fn damper_nepers(f1: f64, damped_t60: f64) -> f64 {
     LN_1000 / (damped_t60.max(0.005) * f1)
 }
 
+/// The fretted end's state: a smoothed gain, a unity-DC one-pole low-pass (the finger's flesh and the fret) and a
+/// one-sided limiter (rattle). Bypassed exactly (bit for bit) while `on` is false.
+#[derive(Debug)]
+struct FretEnd {
+    on: bool,
+    g: f32,
+    a: f32,
+    buzz: f32,
+    gt: f32,
+    at: f32,
+    buzzt: f32,
+    clear: f32,
+    /// Displacement of the string a fret spacing from the fretted end (leaky integral of its velocity), tap units.
+    disp: f32,
+    y: f32,
+    /// Peak envelope of the wave arriving at the fret (decays over ~40 ms at 48 kHz).
+    env: f32,
+    /// Phase delay of the low-pass at the sounding pitch, samples (the loop is shortened by it).
+    delay: f64,
+}
+
+impl FretEnd {
+    fn new() -> Self {
+        Self { on: false, g: 1.0, a: 0.0, buzz: 0.0, gt: 1.0, at: 0.0, buzzt: 0.0, clear: f32::INFINITY, disp: 0.0, y: 0.0, env: 0.0, delay: 0.0 }
+    }
+
+    #[inline]
+    fn tick(&mut self, x: f32, vel: f32, pole: f32, gain: f32) -> f32 {
+        self.disp = flush(self.disp * pole + vel * gain);
+        self.env = (self.env * 0.9995).max(x.abs());
+        let env = self.env;
+        const K: f32 = 1.0 / 96.0;
+        self.g += (self.gt - self.g) * K;
+        self.a += (self.at - self.a) * K;
+        self.buzz += (self.buzzt - self.buzz) * K;
+        self.y = flush((1.0 - self.a) * x + self.a * self.y);
+        let mut v = self.y;
+        if self.buzz > 1e-4 {
+            // the string meets the fret on one side only: the peak beyond the gap is returned at a quarter
+            // (never more than arrived: passive), the gap shrinks with the rattle share
+            // only while the excursion at the next frets exceeds the clearance, and by how far it does
+            let e = self.disp;
+            let over = if e > self.clear { ((e - self.clear) / self.clear).min(1.0) } else { 0.0 };
+            // each hit on a fret also loses energy
+            v *= 1.0 - 0.6 * self.buzz * over;
+            let thr = env * (1.0 - 0.9 * self.buzz * over.min(1.0));
+            if v > thr {
+                v = thr + 0.25 * (v - thr);
+            }
+        }
+        let out = self.g * v;
+        if !self.on
+            && (self.g - 1.0).abs() < 1e-6
+            && self.a < 1e-6
+            && self.buzz < 1e-4
+        {
+            // settled back to bypass
+            self.g = 1.0;
+            self.a = 0.0;
+            self.buzz = 0.0;
+        }
+        out
+    }
+
+    fn settled_off(&self) -> bool {
+        !self.on && self.g == 1.0 && self.a == 0.0 && self.buzz == 0.0
+    }
+}
+
 /// A waveguide string, one element. See the module docs.
 #[derive(Debug)]
 pub struct Waveguide {
@@ -457,12 +526,15 @@ pub struct Waveguide {
     mot_pole: f32,
     mot_gain: f32,
     nut_gain: f32,
+    fret: FretEnd,
     bridge_gain: f32,
     exc_age_r: f64,
     exc_age_l: f64,
     pick_age_r: f64,
     pick_age_l: f64,
-    tap_frac: [f64; MAX_TAPS],
+    /// Tap positions, samples of the bridge-side rail from the bridge (the string's physical place: fixed while the
+    /// vibrating length changes, see `positions`).
+    tap_d: [f64; MAX_TAPS],
     tap_age_r: [f64; MAX_TAPS],
     tap_age_l: [f64; MAX_TAPS],
     tap_disp: [f32; MAX_TAPS],
@@ -489,6 +561,9 @@ pub struct Waveguide {
     tau_step: [f64; 2],
     /// Read delays of the rails at the target pitch.
     read_target: [f64; 2],
+    /// The rails' lengths at construction (the open string, samples): the physical scale of the excitation point,
+    /// the pickup and the taps, which are fixed on the string and do not move when the vibrating length changes.
+    ref_tau: [f64; 2],
 }
 
 /// Bends up to this many semitones (either way) from the designed pitch keep the loop's filters as designed; the
@@ -513,11 +588,16 @@ impl Waveguide {
 
     /// Sum of squares of the two rails (a measure of the energy in the string, for tests and voice management).
     pub fn rail_energy(&self) -> f64 {
-        let l = (self.tau_target[0] + self.tau_target[1]) as usize + 8;
+        // the samples each rail holds now (its current length), with the rails' energy gains
+        let (lr, ll) = (self.tau_now[0] as usize + 8, self.tau_now[1] as usize + 8);
         let mut e = 0.0f64;
-        for n in 0..l.min(self.right.max_delay()) {
-            let (a, b) = (f64::from(self.right.tap(n)), f64::from(self.left.tap(n)));
-            e += a * a + b * b;
+        for n in 0..lr.min(self.right.max_delay()) {
+            let a = f64::from(self.right.tap(n));
+            e += a * a;
+        }
+        for n in 0..ll.min(self.left.max_delay()) {
+            let b = f64::from(self.left.tap(n));
+            e += b * b;
         }
         e
     }
@@ -535,7 +615,8 @@ impl Waveguide {
     /// reads of the next tick are the rails one sample older, at one sample less of age, and nothing else
     /// touches them before the injection. No bookkeeping of past injections is needed.
     pub fn contact_state(&self) -> ContactState {
-        let free = self.right.read_linear(self.exc_age_r - 1.0) + self.left.read_linear(self.exc_age_l - 1.0);
+        let free = self.right.read_linear(self.exc_age_r - 1.0)
+            + self.left.read_linear(self.exc_age_l - 1.0);
         // same-sample read-back of a linear split: each rail gets half the force at (1-f, f); the read is the
         // same two taps, so a rail returns half of (1-f)^2 + f^2 of it
         let s = |d: f64| {
@@ -544,6 +625,11 @@ impl Waveguide {
         };
         let coupling = 0.5 * (s(self.exc_age_r) + s(self.exc_age_l));
         ContactState { free_velocity: free, coupling: coupling as f32 }
+    }
+
+    /// Displacement a fret spacing from the fretted end (tap units): what the rattle is gated by.
+    pub fn fret_excursion(&self) -> f32 {
+        self.fret.disp
     }
 
     /// Finger or fret termination at the nut end: reflection `-1 .. 0` (magnitude is the share of the wave
@@ -569,21 +655,69 @@ impl Waveguide {
         (tau, read)
     }
 
+    /// The excitation, pickup and tap ages. They sit at a fixed distance from the bridge (`ref_tau` scale: the
+    /// open string), so a fretted note (a shorter vibrating length) keeps the pickup at its physical place and the
+    /// injection point does not slide along the rails during a glide (which pumps energy into the string). The
+    /// length change is all on the nut side. The bridge-side rail's age is the distance from the bridge; the other
+    /// rail's age is the rest of its length.
     fn positions(&mut self) {
         let lr = self.tau_now[0];
         let ll = self.tau_now[1];
-        let lh = 0.5 * (lr + ll);
-        let clampx = |x: f64| x.clamp(3.0 / lh, 1.0 - 4.0 / lh);
-        let xe = clampx(f64::from(self.p.excite_pos));
-        let xp = clampx(f64::from(self.p.pickup_pos));
-        self.exc_age_r = lr * (1.0 - xe);
-        self.exc_age_l = ll * xe;
-        self.pick_age_r = lr * (1.0 - xp);
-        self.pick_age_l = ll * xp;
+        let hi = lr.min(ll) - 4.0;
+        let at = |d: f64| {
+            let d = d.clamp(3.0, hi);
+            (d, lr - d)
+        };
+        let scale = self.ref_tau[1];
+        let (le, re) = at(f64::from(self.p.excite_pos) * scale);
+        self.exc_age_l = le;
+        self.exc_age_r = re;
+        let (lp, rp) = at(f64::from(self.p.pickup_pos) * scale);
+        self.pick_age_l = lp;
+        self.pick_age_r = rp;
         for i in 0..self.tap_count {
-            let x = clampx(self.tap_frac[i]);
-            self.tap_age_r[i] = lr * (1.0 - x);
-            self.tap_age_l[i] = ll * x;
+            let (lt, rt) = at(self.tap_d[i]);
+            self.tap_age_l[i] = lt;
+            self.tap_age_r[i] = rt;
+        }
+    }
+
+    /// One sample of the re-termination glide: the rails' read delays and lengths step to the target. Called at the
+    /// end of every tick, so the state between two ticks (what the exciter's contact state is read from) is the
+    /// state of the next tick.
+    fn advance_glide(&mut self) {
+        if self.ramp == 0 {
+            return;
+        }
+        self.dr += self.dr_step;
+        self.dl += self.dl_step;
+        for i in 0..2 {
+            self.tau_now[i] += self.tau_step[i];
+        }
+        self.ramp -= 1;
+        if self.ramp == 0 {
+            self.dr = self.read_target[0];
+            self.dl = self.read_target[1];
+            self.tau_now = self.tau_target;
+        }
+        self.wr = read3_weights(self.dr);
+        self.wl = read3_weights(self.dl);
+        self.positions();
+    }
+
+    /// Velocity gain of a rail read whose delay changes by `step` samples per sample (a termination that moves: the
+    /// fret sliding). The rail holds a displacement shape that a moving end returns unchanged but stretched in time;
+    /// the read takes input time `n - D(n)`, which advances `1 - step` per output sample, so the velocity (the shape's
+    /// time derivative) is the stored one times `1 - step`: exactly, not an approximation. A bare time-varying delay
+    /// keeps the velocity and so pumps energy into the string as it lengthens (the wave's duration grows with its
+    /// height unchanged) and takes it out as it shortens; with this gain a receding fret costs the wave energy and an
+    /// advancing one gives it (the adiabatic rule, energy following frequency).
+    #[inline]
+    fn doppler(&self, step: f64) -> f32 {
+        if self.ramp == 0 {
+            1.0
+        } else {
+            (1.0 - step).clamp(0.0, 2.0) as f32
         }
     }
 
@@ -627,7 +761,10 @@ impl Waveguide {
 
     fn retermination_with(&mut self, hz: f32, glide_s: f32, force_design: bool) {
         let fs = self.fs;
-        let hz = f64::from(hz).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        let hz_set = f64::from(hz).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        // the fretted end's low-pass adds phase delay at the fundamental: the rails are shortened by it so the
+        // string sounds at the pitch asked for
+        let hz = (fs / (fs / hz_set - self.fret.delay).max(4.0)).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
         // within the bend range, in semitones
         let near = (hz / self.design_hz).log2().abs() * 12.0 <= BEND_RANGE;
         if force_design || !near {
@@ -660,7 +797,7 @@ impl Waveguide {
         let (t1, r1) = Self::loop_targets(fs, hz, &self.design);
         let tau = [self.design.tau_eff[0] + t1[0] - t0[0], self.design.tau_eff[1] + t1[1] - t0[1]];
         let read = [self.design.read_delay[0] + r1[0] - r0[0], self.design.read_delay[1] + r1[1] - r0[1]];
-        self.pitch = hz;
+        self.pitch = hz_set;
         self.mot_gain = (TWO_PI * hz / fs) as f32;
         self.mot_pole = libm::exp(-TWO_PI * hz / fs / 8.0) as f32;
         self.tap_pole = libm::exp(-TWO_PI * hz / fs / 16.0) as f32;
@@ -736,12 +873,13 @@ impl Stage for Waveguide {
             mot_pole: 0.0,
             mot_gain: 0.0,
             nut_gain: p.nut_reflection.clamp(-1.0, 0.0),
+            fret: FretEnd::new(),
             bridge_gain: p.bridge_reflection.clamp(-1.0, 0.0),
             exc_age_r: 0.0,
             exc_age_l: 0.0,
             pick_age_r: 0.0,
             pick_age_l: 0.0,
-            tap_frac: [0.0; MAX_TAPS],
+            tap_d: [0.0; MAX_TAPS],
             tap_age_r: [0.0; MAX_TAPS],
             tap_age_l: [0.0; MAX_TAPS],
             tap_disp: [0.0; MAX_TAPS],
@@ -759,6 +897,7 @@ impl Stage for Waveguide {
             tau_target: design.tau_eff,
             tau_step: [0.0; 2],
             read_target: design.read_delay,
+            ref_tau: design.tau_eff,
         };
         w.retermination(p.pitch_hz, 0.0);
         w
@@ -780,6 +919,7 @@ impl Stage for Waveguide {
         self.left.clear();
         self.disp.reset();
         self.loss.reset();
+        self.fret.y = 0.0;
         self.drive = 0.0;
         self.env = 0.0;
         self.mot = 0.0;
@@ -792,6 +932,7 @@ impl Stage for Waveguide {
         self.tau_now = self.tau_target;
         self.wr = read3_weights(self.dr);
         self.wl = read3_weights(self.dl);
+        self.positions();
     }
 
     /// Asleep-able once a whole loop delay (and more) has passed with every signal below the sleep level: the
@@ -816,6 +957,39 @@ impl Resonator for Waveguide {
         self.retermination(hz, glide);
     }
 
+    fn set_fret_contact(&mut self, c: &FretContact) {
+        let f = &mut self.fret;
+        let g = if c.gain.is_finite() { c.gain.clamp(0.0, 1.0) } else { 1.0 };
+        let nyq_part = 0.45 * self.fs as f32;
+        let a = if c.cutoff_hz.is_finite() && c.cutoff_hz < nyq_part {
+            libm::exp(-TWO_PI * f64::from(c.cutoff_hz.max(20.0)) / self.fs) as f32
+        } else {
+            0.0
+        };
+        let buzz = if c.buzz.is_finite() { c.buzz.clamp(0.0, 1.0) } else { 0.0 };
+        let off = g >= 1.0 && a == 0.0 && buzz == 0.0;
+        if !off && !f.on {
+            f.y = 0.0;
+        }
+        f.on = !off;
+        f.gt = g;
+        f.at = a;
+        f.buzzt = buzz;
+        f.clear = if c.clearance > 0.0 { c.clearance } else { f32::INFINITY };
+        let w = TWO_PI * self.pitch / self.fs;
+        let delay = if a > 0.0 {
+            let a = f64::from(a);
+            libm::atan2(a * libm::sin(w), 1.0 - a * libm::cos(w)) / w
+        } else {
+            0.0
+        };
+        if (delay - f.delay).abs() > 0.02 {
+            f.delay = delay;
+            let (hz, glide) = (self.pitch as f32, self.p.glide_s);
+            self.retermination(hz, glide);
+        }
+    }
+
     fn damp(&mut self, amount: f32) {
         self.damp = amount.clamp(0.0, 1.0);
         self.apply_damp_gain();
@@ -823,27 +997,20 @@ impl Resonator for Waveguide {
 
     fn tick(&mut self, force_in: f32) -> ResonatorOut {
         let force_in = if force_in.is_finite() { force_in } else { 0.0 };
-        if self.ramp > 0 {
-            self.dr += self.dr_step;
-            self.dl += self.dl_step;
-            for i in 0..2 {
-                self.tau_now[i] += self.tau_step[i];
-            }
-            self.ramp -= 1;
-            if self.ramp == 0 {
-                self.dr = self.read_target[0];
-                self.dl = self.read_target[1];
-                self.tau_now = self.tau_target;
-            }
-            self.wr = read3_weights(self.dr);
-            self.wl = read3_weights(self.dl);
-            // the excitation, pickup and tap ages follow the gliding rails
-            self.positions();
-        }
         // nut end: left rail out -> dispersion -> loss -> reflection -> right rail in
-        let b = self.left.read3_with(self.wl.0, &self.wl.1);
+        let b = self.doppler(self.dl_step) * self.left.read3_with(self.wl.0, &self.wl.1);
         let d = self.disp.tick(b);
         let lo = self.loss.tick(d);
+        let lo = if self.fret.settled_off() {
+            self.fret.y = lo;
+            lo
+        } else {
+            // string velocity a fret spacing (1/18 of the length) from the fretted end: where it clears the next frets
+            let lr = self.tau_now[0];
+            let d = (lr * (1.0 - 1.0 / 18.0)).clamp(3.0, lr.min(self.tau_now[1]) - 4.0);
+            let vel = self.right.read_linear(lr - d) + self.left.read_linear(d);
+            self.fret.tick(lo, vel, self.tap_pole, self.tap_gain)
+        };
         let c = flush(self.nut_gain * lo);
         if !c.is_finite() {
             self.reset();
@@ -851,7 +1018,7 @@ impl Resonator for Waveguide {
         }
         self.right.write(c);
         // bridge end
-        let a = self.right.read3_with(self.wr.0, &self.wr.1);
+        let a = self.doppler(self.dr_step) * self.right.read3_with(self.wr.0, &self.wr.1);
         let vl = flush(self.bridge_gain * a + self.drive);
         self.drive = 0.0;
         self.left.write(vl);
@@ -874,6 +1041,9 @@ impl Resonator for Waveguide {
         self.quiet_run = if loud { 0 } else { self.quiet_run.saturating_add(1) };
         let bridge_force = a - self.bridge_gain * a;
         self.env = (self.env * 0.9998).max(a.abs()).max(force_in.abs());
+        // the glide moves the rails for the next sample: it is applied after this sample's reads, so the contact
+        // state the exciter takes before the next tick (`contact_state`) is at the very ages that tick will use
+        self.advance_glide();
         ResonatorOut { bridge_force, contact_velocity: contact, motion: self.mot }
     }
 
@@ -888,12 +1058,11 @@ impl Resonator for Waveguide {
     fn set_taps(&mut self, positions_m: &[f32]) {
         let n = positions_m.len().min(MAX_TAPS);
         let len = f64::from(self.p.length_m).max(1e-3);
+        let scale = self.ref_tau[1] / len;
         for i in 0..n {
-            self.tap_frac[i] = (f64::from(positions_m[i]) / len).clamp(0.0, 1.0);
+            self.tap_d[i] = f64::from(positions_m[i]).max(0.0) * scale;
         }
         self.tap_count = n;
-        self.tap_disp = [0.0; MAX_TAPS];
-        self.tap_vel = [0.0; MAX_TAPS];
         self.positions();
     }
 

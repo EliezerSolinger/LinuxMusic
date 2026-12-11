@@ -131,9 +131,24 @@ where
 {
     /// Build (allocates); the `prepare` of the contract. `rate` is the host's native rate.
     pub fn new(p: &ChainParams<E, R, C, B, P, A>, rate: SampleRate) -> Self {
-        let n = p.elements;
+        Self::from_bank(p, ElementBank::new(p.elements, &p.exciter, &p.resonator, rate), rate)
+    }
+
+    /// Build with one `(exciter, resonator)` parameter pair per element (per string B, T60, string impedance);
+    /// the number of elements is `per_element.len()` (`p.elements`, `p.exciter` and `p.resonator` are not used).
+    /// Allocates.
+    pub fn with_elements(
+        p: &ChainParams<E, R, C, B, P, A>,
+        per_element: &[(E::Params, R::Params)],
+        rate: SampleRate,
+    ) -> Self {
+        Self::from_bank(p, ElementBank::with_params(per_element, rate), rate)
+    }
+
+    fn from_bank(p: &ChainParams<E, R, C, B, P, A>, bank: ElementBank<E, R>, rate: SampleRate) -> Self {
+        let n = bank.len();
         let mut s = Self {
-            bank: ElementBank::new(n, &p.exciter, &p.resonator, rate),
+            bank,
             coupling: C::new(&p.coupling, rate),
             body: B::new(&p.body, rate),
             pickup: P::new(&p.pickup, rate),
@@ -202,6 +217,24 @@ where
         self.publish_taps();
     }
 
+    /// [`retune`](Self::retune) with a parameter pair per element (the exciter and resonator blocks of `p` are not
+    /// used), allocation-free.
+    pub fn retune_elements(
+        &mut self,
+        p: &ChainParams<E, R, C, B, P, A>,
+        per_element: &[(E::Params, R::Params)],
+        rate: SampleRate,
+    ) {
+        self.rate_hz = rate.hz();
+        self.recount_quiet_frames();
+        self.bank.retune_each(per_element, rate);
+        self.coupling.retune(&p.coupling, rate);
+        self.body.retune(&p.body, rate);
+        self.pickup.retune(&p.pickup, rate);
+        self.acoustic.retune(&p.acoustic, rate);
+        self.publish_taps();
+    }
+
     /// Access to the element bank (tests, the plugin's special cases).
     pub fn bank_mut(&mut self) -> &mut ElementBank<E, R> {
         &mut self.bank
@@ -210,6 +243,20 @@ where
     /// The pickup stage (tests, the plugin's readouts).
     pub fn pickup(&self) -> &P {
         &self.pickup
+    }
+
+    /// The pickup stage, mutable: its controls (tone, volume, selector) change after build through the stage's own
+    /// methods (for the magnetic pickup, `MagneticPickup::glide_controls`, which glides per sample). Call this
+    /// from the control path between blocks; after a change that moves the pickup's taps, call
+    /// [`republish_taps`](Self::republish_taps).
+    pub fn pickup_mut(&mut self) -> &mut P {
+        &mut self.pickup
+    }
+
+    /// Hand the pickup's present tap positions to every resonator (after a control that changes them, such as a
+    /// selector move to another pickup).
+    pub fn republish_taps(&mut self) {
+        self.publish_taps();
     }
 
     fn render_piece(&mut self, pickup: &mut [f32], mics: &mut [[f32; MAX_MICS]]) {

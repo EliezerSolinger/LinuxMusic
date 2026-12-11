@@ -6,12 +6,14 @@
 //! plugin crate maps them), so models and the lab can drive it with plain numbers.
 
 pub mod articulation;
+pub mod fretting;
 pub mod mpe;
 pub mod pedal;
 
 pub use articulation::{
     Articulation, ArticulationMap, ArticulationSelector, ArticulationSet, AutoRules, NoteFacts, Resolution,
 };
+pub use fretting::{FretState, FrettingConfig, FrettingHand, Vibrato, VibratoKind};
 pub use mpe::{CHANNELS, Expr, Fingered, FingeringPolicy, IdentityRouter, NoteSlot, NoteTable, StringChannels};
 pub use pedal::Pedals;
 
