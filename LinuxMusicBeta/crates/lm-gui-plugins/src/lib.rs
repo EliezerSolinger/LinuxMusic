@@ -27,6 +27,7 @@ pub mod graphs;
 pub mod gxwidgets;
 pub mod host;
 pub mod i18n;
+pub mod instruments;
 pub mod panel;
 pub mod panels;
 pub mod raster;
