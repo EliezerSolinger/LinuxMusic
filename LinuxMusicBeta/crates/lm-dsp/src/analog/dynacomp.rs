@@ -175,6 +175,35 @@ fn output_rest(offset: f64) -> (f64, f64, f64) {
     (vo, R13 * ic * (1.0 + 1.0 / BF3904), ic)
 }
 
+/// 2^(j / 64)
+const EXP2_64: [f64; 64] = [1.0, 1.0108892860517005, 1.0218971486541166, 1.0330248790212284, 1.0442737824274138, 1.0556451783605572, 1.0671404006768237, 1.0787607977571199, 1.0905077326652577, 1.102382583307841, 1.1143867425958924, 1.1265216186082418, 1.1387886347566916, 1.1511892299529827, 1.1637248587775775, 1.1763969916502812, 1.189207115002721, 1.202156731452703, 1.215247359980469, 1.22848053610687, 1.241857812073484, 1.255380757024691, 1.2690509571917332, 1.2828700160787783, 1.2968395546510096, 1.3109612115247644, 1.3252366431597413, 1.339667524053303, 1.3542555469368927, 1.3690024229745905, 1.383909881963832, 1.3989796725383112, 1.4142135623730951, 1.42961333839197, 1.4451808069770467, 1.460917794180647, 1.4768261459394993, 1.4929077282912648, 1.5091644275934228, 1.5255981507445384, 1.5422108254079407, 1.559004400237837, 1.5759808451078865, 1.593142151342267, 1.6104903319492543, 1.6280274218573478, 1.645755478153965, 1.6636765803267364, 1.681792830507429, 1.7001063537185235, 1.718619298122478, 1.7373338352737062, 1.7562521603732995, 1.7753764925265212, 1.7947090750031072, 1.8142521755003989, 1.8340080864093424, 1.8539791250833855, 1.8741676341103, 1.8945759815869656, 1.9152065613971474, 1.9360617934922943, 1.9571441241754002, 1.978456026387951];
+
+/// exp (x) to a relative error under 1e-13 for |x| up to 700: 2^(n/64) from a table and a degree-4 series on the rest
+/// (the engine's libm exponential is several times slower, and the Newton's solves call it a dozen times a sample)
+#[inline]
+fn fast_exp(x: f64) -> f64 {
+    let x = x.clamp(-700.0, 700.0);
+    let n = (x * (64.0 / core::f64::consts::LN_2)).round();
+    let r = x - n * (core::f64::consts::LN_2 / 64.0);
+    let n = n as i64;
+    let p = 1.0 + r * (1.0 + r * (0.5 + r * (1.0 / 6.0 + r * (1.0 / 24.0))));
+    let scale = f64::from_bits((((n >> 6) + 1023) as u64) << 52);
+    scale * EXP2_64[(n & 63) as usize] * p
+}
+
+/// tanh (x) by the exponential (absolute error under 1e-15)
+#[inline]
+fn fast_tanh(x: f64) -> f64 {
+    let e = fast_exp(-2.0 * x.abs());
+    ((1.0 - e) / (1.0 + e)).copysign(x)
+}
+
+/// exp (u) for a small u (under 1e-3: the series' error under 1e-12)
+#[inline]
+fn exp_small(u: f64) -> f64 {
+    1.0 + u * (1.0 + u * (0.5 + u * (1.0 / 6.0 + u / 24.0)))
+}
+
 /// The solution of J x = f for a 3 x 3 (Cramer's rule)
 fn solve3(j: &[[f64; 3]; 3], f: &[f64; 3]) -> [f64; 3] {
     let det = |m: &[[f64; 3]; 3]| {
@@ -193,6 +222,142 @@ fn solve3(j: &[[f64; 3]; 3], f: &[f64; 3]) -> [f64; 3] {
     x
 }
 
+/// Nodes of the Iabc table
+const ABC_NODES: usize = 513;
+const ABC_MIN: f64 = 1e-9;
+const ABC_MAX: f64 = 5e-3;
+
+/// The loop V = I (Rs + R11) + Vbe(Q3) + Vabc written the other way round: C10's volts at log-spaced currents, with the
+/// slopes, so that Iabc for a voltage is a cubic Hermite interpolation (the relative error under 1e-8) and no logarithm
+#[derive(Debug)]
+struct AbcTable {
+    volts: Vec<f64>,
+    amps: Vec<f64>,
+    slope: Vec<f64>,
+    hint: usize,
+}
+
+impl AbcTable {
+    fn new() -> Self {
+        Self { volts: vec![0.0; ABC_NODES], amps: vec![0.0; ABC_NODES], slope: vec![0.0; ABC_NODES], hint: 0 }
+    }
+
+    fn build(&mut self, sens_total: f64) {
+        let ratio = crate::math::exp(crate::math::log(ABC_MAX / ABC_MIN) / (ABC_NODES - 1) as f64);
+        let mut i = ABC_MIN;
+        for k in 0..ABC_NODES {
+            if k == ABC_NODES - 1 {
+                i = ABC_MAX;
+            }
+            let vbe3 = VT * crate::math::log(i * BF3904 / (BF3904 + 1.0) / IS3904 + 1.0);
+            let vd = NVT_DIODE * crate::math::log(i / IS_DIODE + 1.0);
+            let vq = VT * crate::math::log(i / (1.0 + 2.0 / BF_NPN) / IS_NPN + 1.0);
+            self.volts[k] = i * sens_total + vbe3 + vd + vq;
+            self.amps[k] = i;
+            // dV/dI: the sensing resistance and the log terms' slopes (1 / I of them, almost: the +1 inside the log)
+            let dv = sens_total
+                + VT * BF3904 / (BF3904 + 1.0) / IS3904 / (i * BF3904 / (BF3904 + 1.0) / IS3904 + 1.0)
+                + NVT_DIODE / IS_DIODE / (i / IS_DIODE + 1.0)
+                + VT / (1.0 + 2.0 / BF_NPN) / IS_NPN / (i / (1.0 + 2.0 / BF_NPN) / IS_NPN + 1.0);
+            self.slope[k] = 1.0 / dv;
+            i *= ratio;
+        }
+        self.hint = 0;
+    }
+
+    /// Iabc for C10's volts @p v (the table's ends clamp)
+    #[inline]
+    fn current(&mut self, v: f64) -> f64 {
+        let last = ABC_NODES - 1;
+        if v <= self.volts[0] {
+            return self.amps[0];
+        }
+        if v >= self.volts[last] {
+            return self.amps[last];
+        }
+        let mut k = self.hint.min(last - 1);
+        while self.volts[k] > v {
+            k -= 1;
+        }
+        while self.volts[k + 1] <= v {
+            k += 1;
+        }
+        self.hint = k;
+        let h = self.volts[k + 1] - self.volts[k];
+        let t = (v - self.volts[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        (2.0 * t3 - 3.0 * t2 + 1.0) * self.amps[k]
+            + (t3 - 2.0 * t2 + t) * h * self.slope[k]
+            + (-2.0 * t3 + 3.0 * t2) * self.amps[k + 1]
+            + (t3 - t2) * h * self.slope[k + 1]
+    }
+}
+
+/// A peak detector's node as a table: the node's volts and the transistor's collector current for the current that the
+/// source side pushes at 0 V (the other way round, drive as a function of the volts, is explicit): a cubic Hermite
+/// interpolation, no exponential and no iteration
+#[derive(Debug)]
+struct DetectTable {
+    drive: Vec<f64>,
+    volts: Vec<f64>,
+    dvolts: Vec<f64>,
+    amps: Vec<f64>,
+    damps: Vec<f64>,
+}
+
+const DETECT_NODES: usize = 1024;
+const DETECT_LOW: f64 = -1.0;
+const DETECT_HIGH: f64 = 0.8;
+
+impl DetectTable {
+    fn new(r: f64, slope: f64) -> Self {
+        let mut t = Self { drive: vec![], volts: vec![], dvolts: vec![], amps: vec![], damps: vec![] };
+        for k in 0..DETECT_NODES {
+            let v = DETECT_LOW + (DETECT_HIGH - DETECT_LOW) * k as f64 / (DETECT_NODES - 1) as f64;
+            let ep = crate::math::exp(v / VT);
+            let ed = crate::math::exp(-v / NVT_DIODE);
+            let ib = IS3904 * (ep - 1.0) / BF3904;
+            let id = IS_DIODE * (ed - 1.0);
+            let drive = slope * v + v / r + ib - id;
+            let ddrive = slope + 1.0 / r + IS3904 * ep / VT / BF3904 + IS_DIODE * ed / NVT_DIODE;
+            t.drive.push(drive);
+            t.volts.push(v);
+            t.dvolts.push(1.0 / ddrive);
+            t.amps.push(IS3904 * (ep - 1.0));
+            t.damps.push(IS3904 * ep / VT / ddrive);
+        }
+        t
+    }
+
+    /// The node's volts and the collector current for @p drive, or `None` beyond the table
+    #[inline]
+    fn solve(&self, drive: f64, hint: &mut usize) -> Option<(f64, f64)> {
+        let last = DETECT_NODES - 1;
+        if drive <= self.drive[0] || drive >= self.drive[last] {
+            return None;
+        }
+        let mut k = (*hint).min(last - 1);
+        if self.drive[k] > drive || self.drive[k + 1] <= drive {
+            if k > 0 && self.drive[k - 1] <= drive && self.drive[k] > drive {
+                k -= 1;
+            } else if k + 2 <= last && self.drive[k + 1] <= drive && self.drive[k + 2] > drive {
+                k += 1;
+            } else {
+                k = self.drive.partition_point(|&v| v <= drive).saturating_sub(1).min(last - 1);
+            }
+        }
+        *hint = k;
+        let h = self.drive[k + 1] - self.drive[k];
+        let t = (drive - self.drive[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, (t3 - 2.0 * t2 + t) * h, -2.0 * t3 + 3.0 * t2, (t3 - t2) * h);
+        Some((
+            h00 * self.volts[k] + h10 * self.dvolts[k] + h01 * self.volts[k + 1] + h11 * self.dvolts[k + 1],
+            h00 * self.amps[k] + h10 * self.damps[k] + h01 * self.amps[k + 1] + h11 * self.damps[k + 1],
+        ))
+    }
+}
+
 /// A Dyna Comp, one channel
 #[derive(Debug)]
 pub struct DynaComp {
@@ -203,8 +368,17 @@ pub struct DynaComp {
     load: NetworkFilter,
     // Q1's emitter current at rest (A)
     ie1: f64,
+    // Q1's base-emitter volts at the last sample (the Newton's start)
+    detect_table: DetectTable,
+    detect_hint: usize,
+    vbe0: f64,
+    vbe1: f64,
+    vbe1_prev: f64,
+    prev3: [f64; 3],
+    prev5: f64,
     // the sensitivity branch: the pot and R11 (ohms), and Iabc (A) with its sample's delay
     sens_total: f64,
+    abc: AbcTable,
     iabc: f64,
     // C10's volts and the current (A) that went through it last sample
     v10: f64,
@@ -233,6 +407,7 @@ impl DynaComp {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
         let rate = sample_rate * OVERSAMPLING as f64;
+        let dt = 1.0 / rate;
         let mut input = NetworkFilter::new(rate);
         input.set(&input_network());
         let mut flat = NetworkFilter::new(rate);
@@ -248,7 +423,18 @@ impl DynaComp {
             lifted,
             load,
             ie1: q1_emitter_current(),
+            detect_table: DetectTable::new(R17, {
+                let g8 = companion(C8, dt);
+                g8 / (1.0 + R12 * g8)
+            }),
+            detect_hint: 0,
+            vbe0: VT * crate::math::log(q1_emitter_current() / (IS3904 * (1.0 + 1.0 / BF3904)) + 1.0),
+            vbe1: 0.0,
+            vbe1_prev: 0.0,
+            prev3: [0.0; 3],
+            prev5: 0.0,
             sens_total: 0.0,
+            abc: AbcTable::new(),
             iabc: 0.0,
             v10: VCC,
             i10_prev: 0.0,
@@ -279,6 +465,7 @@ impl DynaComp {
     pub fn set(&mut self, s: &DynaCompSettings) {
         if s.sensitivity != self.settings.sensitivity {
             self.sens_total = sensitivity_ohms(s.sensitivity) + R11;
+            self.abc.build(self.sens_total);
         }
         if s.output != self.settings.output {
             self.ratio = taper(s.output).clamp(1e-4, 1.0 - 1e-4);
@@ -298,7 +485,12 @@ impl DynaComp {
             let f = v10 - i * self.sens_total - vbe3 - vd - vq;
             // the slope of the log terms: V_T / I each (the diode's 1.752 of them)
             let df = -(self.sens_total + (VT * BF3904 / (BF3904 + 1.0) + NVT_DIODE + VT / (1.0 + 2.0 / BF_NPN)) / i);
-            i = (i - f / df).clamp(1e-9, 5e-3);
+            let next = (i - f / df).clamp(1e-9, 5e-3);
+            let moved = (next - i).abs();
+            i = next;
+            if moved < 1e-12 * i {
+                break;
+            }
         }
         i
     }
@@ -361,7 +553,7 @@ impl DynaComp {
             let df = -slope - 1.0 / r - IS3904 * ep / VT / BF3904 - IS_DIODE * ed / NVT_DIODE;
             let step = (f / df).clamp(-0.15, 0.15);
             v -= step;
-            if step.abs() < 1e-11 {
+            if step.abs() < 2e-5 {
                 break;
             }
         }
@@ -389,11 +581,13 @@ impl DynaComp {
             let h_load = -self.load.history() / SENSE;
             // (solved in Q1's Vbe, whose exponential is smooth through cutoff, where its current goes to nothing)
             let is1 = IS3904 * (1.0 + 1.0 / BF3904);
-            let vbe0 = VT * crate::math::log(self.ie1 / is1 + 1.0);
+            let vbe0 = self.vbe0;
             let rb = R6 / (BF3904 + 1.0);
-            let mut vbe = vbe0;
+            let mut vbe = if self.vbe1 > 0.0 { (2.0 * self.vbe1 - self.vbe1_prev).clamp(self.vbe1 - 0.05, self.vbe1 + 0.05) } else { vbe0 };
+            let mut x = 0.0;
+            let mut last = f64::INFINITY;
             for _ in 0..60 {
-                let x = crate::math::exp((vbe / VT).min(40.0));
+                x = fast_exp((vbe / VT).min(40.0));
                 let ie = is1 * (x - 1.0);
                 let dif = is1 * x / VT;
                 let e = base - (vbe - vbe0) - (ie - self.ie1) * rb;
@@ -401,34 +595,40 @@ impl DynaComp {
                 let df = dif * (1.0 + y_load * rb) + y_load;
                 let step = (f / df).clamp(-0.1, 0.1);
                 vbe -= step;
-                if step.abs() < 1e-13 {
+                last = step;
+                if step.abs() < 2e-5 {
                     break;
                 }
             }
-            let x = crate::math::exp((vbe / VT).min(40.0));
+            self.vbe1_prev = if self.vbe1 > 0.0 { self.vbe1 } else { vbe };
+            self.vbe1 = vbe;
+            // the exponential at the solution, from the last iteration's by the step (a third-order series)
+            let x = if last.abs() < 1e-3 && vbe < 40.0 * VT { x * exp_small(-last / VT) } else { crate::math::exp((vbe / VT).min(40.0)) };
             let e = base - (vbe - vbe0) - (is1 * (x - 1.0) - self.ie1) * rb;
             self.load.process(e);
             let vd = self.flat.process(e) - self.lifted.process(e);
             // Iabc from C10's volts (a sample behind), and the OTA's current into the output's node
-            self.iabc = self.abc_current(self.v10, self.iabc);
+            self.iabc = self.abc.current(self.v10);
             let tail = self.iabc * MIRROR_NPN;
-            let t = crate::math::tanh(vd / (2.0 * VT));
+            let t = fast_tanh(vd / (2.0 * VT));
             let iout = ALPHA * tail * MIRROR_PNP * 0.5 * ((1.0 - MIRROR_NPN) - (1.0 + MIRROR_NPN) * t);
             // the output's node (Q2's base vo and its emitter ve) with Q4's detector (the node vx4 behind C7): the three
             // nodes' currents, solved together, since Q4's base draws from Q2's emitter and Q2's base has only R8
             let hist4 = g4 * self.vo + self.i4;
             let const9 = -(g9 * self.vc9 + self.i9) / (1.0 + g9 * r9);
             let drive7 = g7 * (-self.vcap7) - self.i7;
-            let (mut vo, mut ve, mut vx4) = (self.vo, self.ve, self.vx4);
+            let (mut vo, mut ve, mut vx4) = (2.0 * self.vo - self.prev3[0], 2.0 * self.ve - self.prev3[1], 2.0 * self.vx4 - self.prev3[2]);
+            self.prev3 = [self.vo, self.ve, self.vx4];
             let mut ic2 = 0.0;
             let mut ic4 = 0.0;
+            let mut last = [f64::INFINITY; 3];
             for _ in 0..80 {
-                let e = crate::math::exp((vo - ve).min(0.95) / VT);
+                let e = fast_exp((vo - ve).min(0.95) / VT);
                 ic2 = IS3904 * (e - 1.0);
                 let dic = IS3904 * e / VT;
                 let (die, ie) = (dic * (1.0 + 1.0 / BF3904), ic2 * (1.0 + 1.0 / BF3904));
-                let e4 = crate::math::exp((vx4 / VT).min(0.95 / VT));
-                let ed = crate::math::exp((-vx4 / NVT_DIODE).clamp(-60.0, 40.0));
+                let e4 = fast_exp((vx4 / VT).min(0.95 / VT));
+                let ed = fast_exp((-vx4 / NVT_DIODE).clamp(-60.0, 40.0));
                 ic4 = IS3904 * (e4 - 1.0);
                 let i7 = g7 * (ve - vx4) + drive7;
                 let f = [
@@ -446,9 +646,18 @@ impl DynaComp {
                 vo -= d[0];
                 ve -= d[1];
                 vx4 -= d[2];
-                if d[0].abs() < 1e-10 && d[1].abs() < 1e-10 && d[2].abs() < 1e-10 {
+                last = d;
+                if d[0].abs() < 2e-5 && d[1].abs() < 2e-5 && d[2].abs() < 2e-5 {
                     break;
                 }
+            }
+            // Q2's and Q4's currents at the solution, from the last iteration's by the step
+            if last[0].abs() < 1e-3 && last[1].abs() < 1e-3 && last[2].abs() < 1e-3 && vx4 < 0.9 && vo - ve < 0.9 {
+                ic2 = (ic2 + IS3904) * exp_small((last[1] - last[0]) / VT) - IS3904;
+                ic4 = (ic4 + IS3904) * exp_small(-last[2] / VT) - IS3904;
+            } else {
+                ic2 = IS3904 * (crate::math::exp((vo - ve).min(0.95) / VT) - 1.0);
+                ic4 = IS3904 * (crate::math::exp((vx4 / VT).min(0.95 / VT)) - 1.0);
             }
             self.i4 = g4 * (vo - self.vo) - self.i4;
             self.vo = vo;
@@ -465,7 +674,11 @@ impl DynaComp {
             // vc2 = (s + k8 vx) / (1 + k8); i8 = (VCC - vc2 - R12 ic2) / R12 (slope gc8 / (1 + k8) in vx)
             let i8_at0 = (VCC - s / (1.0 + k8) - R12 * ic2) / R12;
             let slope8 = g8 / (1.0 + k8);
-            let (vx5, ic5) = Self::detect(self.vx5, R17, i8_at0, slope8);
+            let (vx5, ic5) = match self.detect_table.solve(i8_at0, &mut self.detect_hint) {
+                Some(found) => found,
+                None => Self::detect(2.0 * self.vx5 - self.prev5, R17, i8_at0, slope8),
+            };
+            self.prev5 = self.vx5;
             let vc2 = (s + k8 * vx5) / (1.0 + k8);
             self.i8 = (VCC - vc2 - R12 * ic2) / R12;
             self.vcap8 = vc2 - vx5;
