@@ -1,10 +1,9 @@
 # Handoff: LADSPA ports, reviews and loose ends (state on 2026-12-10, evening)
 
-**UPDATE 11/12: everything below up to "Then" is COMMITTED and PUSHED** (017de5659-era: lm-modeling stack; engine
-hardening; the LADSPA units). Open now: MIDI learn on momentary/action buttons (I-21 gap; agent running),
-guitarix `con_Level` knob without a schema param (agent running), the other session's
-`lm-plugins-amplifikation/tests/pedals.rs` defines contract_tests! three times in one file (multiple global
-allocators — theirs to fix: one test file per pedal), xpressive's 6 known failures, and the "Later" list.
+**UPDATE 11/12: everything here is COMMITTED and PUSHED** — the LADSPA wave, engine hardening, lm-modeling; then
+MIDI learn on momentary/action buttons (button mode carried by the learn), exact resets, Guitarix glides (20 ms,
+phaser feedback inside its Schur–Cohn limit, presence level a real param). Still open: the other session's
+`lm-plugins-amplifikation/tests/pedals.rs` (three contract_tests! in one file → multiple global allocators — theirs to fix: one test file per pedal), xpressive's 6 known failures, and the "Later" list.
 
 Read this first if the work is picked up in a new session (or after the usage limit). Everything below is
 UNCOMMITTED in the working tree on `master` unless said otherwise. Nothing of this wave is pushed yet.
