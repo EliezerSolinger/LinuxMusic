@@ -2,6 +2,9 @@
 //! force; a mounting resonance (the saddle and bridge slot), the element's capacitance into the preamp's input
 //! impedance (a high-pass at `1/(2 pi R C)`, solved as a network), and the onboard EQ (bass shelf, the "quack"
 //! notch, treble roll-off).
+//!
+//! The piezo reads each string's bridge force ([`PickupInput::bridge_force`]) and nothing else: it does not look at
+//! the taps, the velocity or the horizontal motion, which a magnetic pickup needs (a bridge force has no position).
 
 use super::biquad::Biquad;
 use super::magnetic::MAX_STRINGS;
@@ -161,7 +164,7 @@ impl Pickup for PiezoPickup {
         let mut y = self.net.process(f);
         y = self.lp.process(self.notch.process(self.bass.process(y)));
         if y.is_finite() {
-            y as f32
+            crate::numeric::silence_floor(y as f32)
         } else {
             self.reset();
             0.0

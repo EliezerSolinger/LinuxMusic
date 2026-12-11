@@ -14,4 +14,4 @@ pub use dispersion::{Dispersion, DispersionFit};
 pub use eks::Eks;
 pub use loss::{LossFilter, LossFit, T60Curve};
 pub use modal::{MAX_MODES, ModalBank, ModalParams, ModeSpec};
-pub use waveguide::{LoopDesign, StringParams, Waveguide, design_loop};
+pub use waveguide::{DesignTable, LoopDesign, StringParams, TuningGrid, Waveguide, design_loop, design_loop_biquad};

@@ -26,6 +26,8 @@
 use super::admittance;
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
+use super::contact_from;
+use crate::stage::ContactState;
 use crate::stage::{ContinuousControl, Exciter, Feedback, Stage};
 
 /// Constants of the bow and its rosin.
@@ -97,17 +99,17 @@ impl Bow {
     }
 
     /// The friction force on the string in newton for the given free string velocity, bow speed and normal
-    /// force. Returns `(F, stuck)`.
-    pub fn solve(&self, v_free: f64, vb: f64, n: f64) -> (f64, bool) {
+    /// force, the contact admittance being `a_eff` (`coupling * a`, see `ContactState`). Returns `(F, stuck)`.
+    pub fn solve(&self, v_free: f64, vb: f64, n: f64, a_eff: f64) -> (f64, bool) {
         let d0 = v_free - vb;
         let ms = f64::from(self.p.mu_static);
-        if d0.abs() <= self.a * ms * n {
-            return (-d0 / self.a, true);
+        if d0.abs() <= a_eff * ms * n {
+            return (-d0 / a_eff, true);
         }
         let ad0 = d0.abs();
         let v0 = f64::from(self.p.v0).max(1e-6);
         let dmu = f64::from(self.p.mu_static - self.p.mu_dynamic);
-        let an = self.a * n;
+        let an = a_eff * n;
         let mut d = ad0;
         for _ in 0..12 {
             let m = self.m(d);
@@ -191,6 +193,14 @@ impl Exciter for Bow {
         self.pressure = if c.pressure.is_finite() { f64::from(c.pressure.clamp(0.0, 1.0)) } else { 0.0 };
     }
     fn force(&mut self, fb: &Feedback) -> f32 {
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl Bow {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
         if !self.active {
             return 0.0;
         }
@@ -209,8 +219,8 @@ impl Exciter for Bow {
         let e = 0.5 * (1.0 - libm::cos(core::f64::consts::PI * self.env));
         let vb = self.speed * e;
         let n = self.force * (1.0 + self.pressure) * e;
-        let v_free = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
-        let (f, stuck) = self.solve(v_free, vb, n);
+        let a_eff = f64::from(s.coupling) * self.a;
+        let (f, stuck) = self.solve(f64::from(s.free_velocity), vb, n, a_eff);
         self.sticking = stuck;
         self.prev_wave = is_finite_or_zero((f * self.a) as f32);
         self.prev_wave
@@ -234,7 +244,7 @@ mod tests {
         let mut stuck = 0usize;
         let total = 48_000;
         for i in 0..total {
-            let f = e.force(&Feedback { contact_velocity: v });
+            let f = e.force(&Feedback { contact_velocity: v, ..Default::default() });
             let o = w.tick(f);
             v = o.contact_velocity;
             if i >= total / 2 {
@@ -303,16 +313,16 @@ mod tests {
     fn solver_conserves_the_branches() {
         let e = Bow::new(&BowParams::default(), SampleRate::new(FS));
         // stick when the string can be held
-        let (f, stuck) = e.solve(0.1, 0.12, 1.0);
+        let (f, stuck) = e.solve(0.1, 0.12, 1.0, e.a);
         assert!(stuck && f > 0.0);
         // slip: the force has the sign that drags the string toward the bow and a magnitude at most mu_s N
         for &v_free in &[-3.0f64, -2.0, 2.5, 4.0] {
-            let (f, stuck) = e.solve(v_free, 0.2, 1.0);
+            let (f, stuck) = e.solve(v_free, 0.2, 1.0, e.a);
             assert!(!stuck);
             assert!(f.abs() <= 0.8 + 1e-9);
             assert_eq!(f.signum(), -(v_free - 0.2).signum());
             // new relative velocity keeps the sign (never over-corrected)
-            let d_new = v_free - 0.2 + 0.5 / 0.3 * f;
+            let d_new = v_free - 0.2 + e.a * f;
             assert!(d_new * (v_free - 0.2) > 0.0);
         }
     }

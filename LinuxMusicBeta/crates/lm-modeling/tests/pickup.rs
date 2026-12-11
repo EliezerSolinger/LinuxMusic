@@ -1,7 +1,10 @@
 //! The pickup stages' measurements (docs/pickup-simulation.md 6.5, items 1 to 4 and the piezo).
 
 use core::f64::consts::PI;
-use lm_modeling::pickup::presets::{PAF_COIL, STRAT_SINGLE, les_paul_params, single_coil, strat_params};
+use lm_modeling::components::STRAT_SINGLE;
+use lm_modeling::pickup::adapter::coil_electrical;
+use lm_modeling::pickup::presets::{les_paul_params, single_coil, strat_params};
+use lm_modeling::Resolve;
 use lm_modeling::pickup::{
     CoilBank, CoilElectrical, CoilMode, ElectrostaticParams, ElectrostaticPickup, Load, MAX_COILS, MAX_STRINGS,
     MagneticControls, MagneticParams, MagneticPickup, PickupCircuit, PiezoEq, PiezoMount, PiezoParams, PiezoPickup,
@@ -35,7 +38,7 @@ fn bank_params(coil: lm_modeling::pickup::MagneticCoil) -> MagneticParams {
 }
 
 fn one_string_coil(pos: f32, aperture: f32, gap: f32) -> lm_modeling::pickup::MagneticCoil {
-    let mut c = single_coil(1, pos, STRAT_SINGLE, gap, gap);
+    let mut c = single_coil(1, pos, coil_electrical(&STRAT_SINGLE.try_resolve().expect("resolves"), 0.0), gap, gap);
     c.aperture_m = aperture;
     c.magnet_gain = 1.0;
     c.pol_h = 0.0;
@@ -173,7 +176,7 @@ fn strat_circuit(switch: u8, volume: f32, tone: f32) -> PickupCircuit {
     let mut pol = [1.0; MAX_COILS];
     for c in 0..p.n_coils as usize {
         el[c] = p.coils[c].electrical;
-        pol[c] = p.coils[c].polarity;
+        pol[c] = p.coils[c].string_sign();
     }
     let ctl = WiringControls { switch, volume: [volume; 4], tone: [tone; 4], mode_override: [None; 4] };
     let mut c = PickupCircuit::new(FS);
@@ -220,7 +223,7 @@ fn les_paul_volume_at_seven_loses_treble() {
     let mut pol = [1.0; MAX_COILS];
     for c in 0..4 {
         el[c] = p.coils[c].electrical;
-        pol[c] = p.coils[c].polarity;
+        pol[c] = p.coils[c].string_sign();
     }
     let at = |vol: f32| {
         let ctl = WiringControls { switch: 2, volume: [vol; 4], tone: [1.0; 4], mode_override: [None; 4] };
@@ -258,7 +261,7 @@ fn humbucker_series_parallel_split() {
     let mut pol = [1.0; MAX_COILS];
     for c in 0..4 {
         el[c] = p.coils[c].electrical;
-        pol[c] = p.coils[c].polarity;
+        pol[c] = p.coils[c].string_sign();
     }
     let run = |mode: Option<CoilMode>| {
         let mut ctl = WiringControls { switch: 2, ..WiringControls::default() }; // bridge only
@@ -403,7 +406,7 @@ fn tine_even_harmonics_grow_with_voicing() {
 fn full_stage_series_over_split_level_through_the_stage() {
     // a real run: the Les Paul bridge humbucker, series vs split, same string motion
     let p = les_paul_params();
-    let mut level = |mode: Option<CoilMode>| {
+    let level = |mode: Option<CoilMode>| {
         let mut c = MagneticControls::default();
         c.wiring.switch = 2;
         c.wiring.mode_override[0] = mode;
@@ -440,5 +443,4 @@ fn full_stage_series_over_split_level_through_the_stage() {
     println!("geometry predicts series/split {want_series:.2} dB, parallel/split {want_parallel:.2} dB");
     assert!((db(series / split) - want_series).abs() < 1.0);
     assert!((db(parallel / split) - want_parallel).abs() < 1.0);
-    let _ = PAF_COIL;
 }

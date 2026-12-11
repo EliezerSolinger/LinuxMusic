@@ -112,6 +112,6 @@ impl Pickup for TinePickup {
         }
         let emf = -f64::from(self.p.magnet_gain) * sum;
         let y = self.circuit.process(&[emf, 0.0, 0.0, 0.0]);
-        is_finite_or_zero(y as f32)
+        crate::numeric::silence_floor(is_finite_or_zero(y as f32))
     }
 }

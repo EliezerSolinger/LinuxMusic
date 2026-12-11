@@ -7,7 +7,7 @@ use crate::rate::{MAX_MICS, MAX_ZONES, SampleRate};
 use core::fmt::Debug;
 
 /// MPE / aftertouch continuous input of a sounding note.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ContinuousControl {
     /// Pressure, `0..=1`.
     pub pressure: f32,
@@ -17,11 +17,37 @@ pub struct ContinuousControl {
     pub bend_semitones: f32,
 }
 
+impl Default for ContinuousControl {
+    /// The neutral position of every control: no pressure, no bend, timbre in the middle (CC74 at 64 is 0.5).
+    fn default() -> Self {
+        Self { pressure: 0.0, timbre: 0.5, bend_semitones: 0.0 }
+    }
+}
+
+/// The contact point of a resonator, for an exciter whose force depends on the string's motion there. Exact for
+/// the waveguide (see `resonate::waveguide`): the contact equation of the exciter is
+/// `v = free_velocity + coupling * F` with `F` its wave-unit force of this sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ContactState {
+    /// Contact velocity without this sample's force, wave units.
+    pub free_velocity: f32,
+    /// Change of the contact velocity per unit of this sample's wave-unit force: 1 on an integer sample, below 1 at
+    /// a fractional contact point (a linear split of the force between two samples only returns part of it).
+    pub coupling: f32,
+}
+
 /// What the resonator hands back to an exciter whose force depends on it (bow, hammer-string contact).
+///
+/// `contact_velocity` is the resonator's velocity at the contact point. With `coupling: None` (a resonator without
+/// an exact contact, see [`Resonator::exact_contact`]) it is the read-back after the previous force, and the exciter
+/// takes the nominal coupling and removes its own previous force itself. With `coupling: Some(c)` it is the exact
+/// free velocity of this sample (before the exciter's force) and `c` the coupling: no bookkeeping, no lag.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Feedback {
-    /// Resonator velocity at the contact point.
+    /// Resonator velocity at the contact point (see the type's notes).
     pub contact_velocity: f32,
+    /// The exact coupling, when the resonator gives its contact state.
+    pub coupling: Option<f32>,
 }
 
 /// One sample of a resonator's output.
@@ -50,13 +76,23 @@ pub struct TapReading {
     pub displacement: [f32; MAX_TAPS],
     /// Vertical velocity in m/s at each requested position (optional: 0 when the resonator does not give it).
     pub velocity: [f32; MAX_TAPS],
-    /// Horizontal (across the pole) displacement in metres at the first tap, for polarisation (0 if single-polarisation).
+    /// Horizontal (across the pole) displacement in metres at each requested position, the second polarisation.
+    /// Zero when the resonator is single-polarisation (all of them are then 0).
+    pub displacement_h: [f32; MAX_TAPS],
+    /// Horizontal displacement at the first tap only. Kept for resonators written before `displacement_h`; new code
+    /// reads `displacement_h`. Zero when the resonator is single-polarisation.
     pub motion_h: f32,
 }
 
 impl Default for TapReading {
     fn default() -> Self {
-        Self { count: 0, displacement: [0.0; MAX_TAPS], velocity: [0.0; MAX_TAPS], motion_h: 0.0 }
+        Self {
+            count: 0,
+            displacement: [0.0; MAX_TAPS],
+            velocity: [0.0; MAX_TAPS],
+            displacement_h: [0.0; MAX_TAPS],
+            motion_h: 0.0,
+        }
     }
 }
 
@@ -71,14 +107,17 @@ pub struct PickupInput {
     pub velocity: f32,
     /// Force on the bridge (piezo under-saddle).
     pub bridge_force: f32,
-    /// Horizontal motion (polarisation), metres; 0 when the resonator is single-polarisation.
+    /// Horizontal motion (polarisation) at the element's first tap, metres; 0 when the resonator is
+    /// single-polarisation. Used only when `tap_count` is 0 (then it stands for the horizontal motion everywhere).
     pub motion_h: f32,
     /// How many `taps` are valid; 0 means the resonator gave none and `motion` stands for all of them.
     pub tap_count: u8,
-    /// Displacement in metres at the positions the pickup published ([`Pickup::tap_positions`]).
+    /// Vertical displacement in metres at the positions the pickup published ([`Pickup::tap_positions`]).
     pub taps: [f32; MAX_TAPS],
-    /// Velocity at the same positions (optional).
+    /// Vertical velocity at the same positions (optional, 0 when not given).
     pub tap_velocity: [f32; MAX_TAPS],
+    /// Horizontal displacement in metres at the same positions; 0 when the resonator is single-polarisation.
+    pub taps_h: [f32; MAX_TAPS],
 }
 
 /// The common part of every stage.
@@ -91,6 +130,13 @@ pub trait Stage: Send + Debug + 'static {
     fn retune(&mut self, p: &Self::Params, rate: SampleRate);
     /// Silence the state (voice stolen, transport stop). No allocation.
     fn reset(&mut self);
+    /// True when the state is below the silence level ([`crate::chain::SLEEP_LEVEL`]) and nothing but an event can
+    /// make it louder: the chain may then stop computing this stage's element until the next event, and `reset`
+    /// changes nothing audible. The default is `false`: a stage that does not say never lets its element sleep.
+    /// Must not allocate.
+    fn is_quiet(&self) -> bool {
+        false
+    }
 }
 
 /// Excitation: produces force into the resonator for one element.
@@ -126,6 +172,21 @@ pub trait Resonator: Stage {
     /// `out.count == 0`. Must not allocate.
     fn read_taps(&self, out: &mut TapReading) {
         out.count = 0;
+    }
+    /// The exact contact state at the excitation point for the next sample's force, when the resonator has one
+    /// (the waveguide does). The chain passes it to the exciter as [`Feedback`] with `coupling: Some(..)`. The
+    /// default is `None`: the exciter then works from the read-back, as before.
+    fn exact_contact(&self) -> Option<ContactState> {
+        None
+    }
+    /// Take the prebuilt design data of `fresh` (a resonator of the same kind built off the audio thread for new
+    /// parameters) and leave this one's old data in it, so the old data is dropped off the audio thread with
+    /// `fresh`. A retune of the new parameters follows. The default has nothing to take.
+    fn swap_design(&mut self, fresh: &mut Self)
+    where
+        Self: Sized,
+    {
+        let _ = fresh;
     }
 }
 

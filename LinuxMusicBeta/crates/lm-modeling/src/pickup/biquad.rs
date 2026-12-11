@@ -1,5 +1,6 @@
 //! A small f64 biquad (RBJ cookbook, transposed direct form II) for the pickups' EQ and mount resonances.
 
+use crate::numeric::flush64;
 use core::f64::consts::PI;
 
 /// One second-order section.
@@ -99,12 +100,9 @@ impl Biquad {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
-        if self.z1.abs() < 1e-30 {
-            self.z1 = 0.0;
-        }
-        if self.z2.abs() < 1e-30 {
-            self.z2 = 0.0;
-        }
+        // the denormal guard of both states (a decaying tail must not sit in the subnormal range)
+        self.z1 = flush64(self.z1);
+        self.z2 = flush64(self.z2);
         y
     }
 

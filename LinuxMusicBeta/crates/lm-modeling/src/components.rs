@@ -10,6 +10,8 @@
 //! String tension follows `T = mu * (2 L f)^2` (Mersenne), so a tension in this file is always consistent with its
 //! linear density, the scale length and the pitch of the string it describes.
 
+use crate::pickup::circuit::WiringSchematic;
+use crate::pickup::presets::{JAZZ_WIRING, LES_PAUL_WIRING, NO_WIRING, PRECISION_WIRING, STRAT_WIRING};
 use crate::preset::Layer;
 
 /// Interpolation of two resolved blocks of the same kind: the mechanism of the "few user controls"
@@ -372,65 +374,108 @@ crate::preset! {
         capacitance_pf: f32 = 120.0,
         /// Magnetic aperture along the string (width of the sensed segment), mm.
         aperture_mm: f32 = 6.0,
+        /// Distance between the two coils' centres along the string, mm (0 for one coil; a humbucker's two coils
+        /// side by side). For a split coil, the halves' stagger.
+        coil_spacing_mm: f32 = 0.0,
+        /// Strings each coil reads: 0 = every coil reads every string (humbucker); n = coil `j` reads strings
+        /// `j*n .. (j+1)*n` (a split coil: 2 on a 4-string bass).
+        strings_per_coil: u8 = 0,
+        /// Rest gap string to pole on the bass side (string 0), mm.
+        gap_bass_mm: f32 = 3.0,
+        /// Rest gap string to pole on the treble side (last string), mm.
+        gap_treble_mm: f32 = 3.0,
+        /// Effective pole radius, mm.
+        pole_radius_mm: f32 = 1.6,
     }
 }
 
 lerp_impl!(PickupDef {
-    lin: [dcr_ohm, inductance_h, capacitance_pf, aperture_mm],
+    lin: [dcr_ohm, inductance_h, capacitance_pf, aperture_mm, coil_spacing_mm, gap_bass_mm, gap_treble_mm, pole_radius_mm],
     log: [],
     step: [kind, wiring, coils, magnet],
     sub: []
 });
 
-/// Base of the magnetic examples: electrical figures **[guess]** until a variant names its own.
+/// The one table of the magnetic pickups' electrical values. **Totals**: a multi-coil pickup's DCR, inductance and
+/// capacitance are those of the whole pickup as connected in its standard wiring (series humbucking), so a
+/// humbucker's two coils are split from them by the adapter (`pickup::adapter`). Every value carries its source:
+/// **[src]** a manufacturer or published figure (docs/pickup-simulation.md 1.6), **[verify]** a typical figure to
+/// be checked against a spec sheet or a measurement, **[guess]** a placeholder.
 pub static MAGNETIC_BASE: Layer<PickupDefO> = Layer::root("magnetic-base", PickupDefO::NONE);
 
-/// Fender Precision split-coil (two coils in series, humbucking, Alnico V): DCR about 10 kOhm
-/// **[verify: Fender Original Precision Bass Pickup spec sheet]**; inductance **[guess]** 4.6 H (not published).
+/// Fender Precision split-coil (two halves, series humbucking, Alnico V): the pair's DCR 10.5 kOhm and inductance
+/// 5.9 H **[src]** (Fender product page for the Pure Vintage '62 set, figures as reported in pickup-simulation 1.6).
+/// Each half reads its own two strings (E-A and D-G) at its own position along the string: the halves are staggered
+/// **[guess]** 10 mm; the aperture of a half along the string 12 mm **[guess]**; winding capacitance 150 pF **[guess]**.
 pub static PRECISION_SPLIT_COIL: Layer<PickupDefO> = Layer::over(
     "precision-split-coil",
     &MAGNETIC_BASE,
     PickupDefO {
         wiring: Some(CoilWiring::SeriesHumbucking),
         coils: Some(2),
-        dcr_ohm: Some(10_000.0),
-        inductance_h: Some(4.6),
+        magnet: Some(Magnet::Alnico5),
+        dcr_ohm: Some(10_500.0),
+        inductance_h: Some(5.9),
         capacitance_pf: Some(150.0),
-        aperture_mm: Some(55.0),
+        aperture_mm: Some(12.0),
+        coil_spacing_mm: Some(10.0),
+        strings_per_coil: Some(2),
+        gap_bass_mm: Some(3.0),
+        gap_treble_mm: Some(3.0),
         ..PickupDefO::NONE
     },
 );
 
-/// Jazz Bass bridge single coil: DCR about 7 kOhm **[verify: Fender / Seymour Duncan Vintage Jazz spec sheets]**,
-/// inductance **[guess]** 2.9 H.
+/// Jazz Bass bridge single coil, Alnico II: DCR 7.5 kOhm, inductance 3.35 H **[src]** (Fender Jazz Bass '62 style
+/// set, pickup-simulation 1.6). Aperture 14 mm, capacitance 110 pF **[guess]**.
 pub static JAZZ_BRIDGE_SINGLE: Layer<PickupDefO> = Layer::over(
     "jazz-bridge-single",
     &MAGNETIC_BASE,
     PickupDefO {
-        dcr_ohm: Some(7_000.0),
-        inductance_h: Some(2.9),
+        magnet: Some(Magnet::Alnico2),
+        dcr_ohm: Some(7_500.0),
+        inductance_h: Some(3.35),
         capacitance_pf: Some(110.0),
         aperture_mm: Some(14.0),
         ..PickupDefO::NONE
     },
 );
 
-/// Strat single coil, Alnico V staggered: DCR about 5.8 kOhm **[verify: Fender Vintage Noiseless/Custom Shop
-/// spec sheets list 5.6-6.0 kOhm]**, inductance 2.2 H **[verify]**.
-pub static STRAT_SINGLE: Layer<PickupDefO> = Layer::over(
-    "strat-single",
+/// Jazz Bass neck single coil, Alnico II: DCR 7.25 kOhm, inductance 3.2 H **[src]** (same set as the bridge).
+/// Aperture 14 mm, capacitance 110 pF **[guess]**.
+pub static JAZZ_NECK_SINGLE: Layer<PickupDefO> = Layer::over(
+    "jazz-neck-single",
     &MAGNETIC_BASE,
     PickupDefO {
-        dcr_ohm: Some(5_800.0),
-        inductance_h: Some(2.2),
-        capacitance_pf: Some(100.0),
-        aperture_mm: Some(6.0),
+        magnet: Some(Magnet::Alnico2),
+        dcr_ohm: Some(7_250.0),
+        inductance_h: Some(3.2),
+        capacitance_pf: Some(110.0),
+        aperture_mm: Some(14.0),
         ..PickupDefO::NONE
     },
 );
 
-/// PAF-style humbucker, Alnico II/V, two coils in series: DCR about 7.7 kOhm **[verify: Seymour Duncan SH-1 '59 /
-/// Gibson '57 Classic spec sheets]**, inductance about 4.5 H **[verify]**.
+/// Strat single coil, Alnico V staggered: DCR 5.9 kOhm and inductance 2.4 H **[verify]**, the middle of the typical
+/// vintage range 5.6-6.2 kOhm and 2.2-2.6 H (pickup-simulation 1.6; no published set in our sources). Aperture 6 mm,
+/// capacitance 90 pF, staggered poles 3.2 mm (bass) and 2.2 mm (treble) **[guess]**.
+pub static STRAT_SINGLE: Layer<PickupDefO> = Layer::over(
+    "strat-single",
+    &MAGNETIC_BASE,
+    PickupDefO {
+        dcr_ohm: Some(5_900.0),
+        inductance_h: Some(2.4),
+        capacitance_pf: Some(90.0),
+        aperture_mm: Some(6.0),
+        gap_bass_mm: Some(3.2),
+        gap_treble_mm: Some(2.2),
+        ..PickupDefO::NONE
+    },
+);
+
+/// PAF-style humbucker, Alnico II, two coils in series: pair DCR about 7.7 kOhm and inductance about 4.5 H
+/// **[verify: Seymour Duncan SH-1 '59 / Gibson '57 Classic spec sheets]**; coils 19 mm apart (pickup-simulation 1.7
+/// **[verify]**), aperture 14 mm **[guess]**.
 pub static PAF: Layer<PickupDefO> = Layer::over(
     "paf",
     &MAGNETIC_BASE,
@@ -442,6 +487,9 @@ pub static PAF: Layer<PickupDefO> = Layer::over(
         inductance_h: Some(4.5),
         capacitance_pf: Some(130.0),
         aperture_mm: Some(14.0),
+        coil_spacing_mm: Some(19.0),
+        gap_bass_mm: Some(3.0),
+        gap_treble_mm: Some(2.5),
         ..PickupDefO::NONE
     },
 );
@@ -459,6 +507,7 @@ pub static PIEZO_UNDERSADDLE: Layer<PickupDefO> = Layer::over(
         inductance_h: Some(0.0),
         capacitance_pf: Some(1500.0),
         aperture_mm: Some(2.0),
+        ..PickupDefO::NONE
     },
 );
 
@@ -466,7 +515,7 @@ pub static PIEZO_UNDERSADDLE: Layer<PickupDefO> = Layer::over(
 pub const MAX_PICKUPS: usize = 4;
 
 /// A pickup placed on the string: position as a fraction of the scale length measured from the bridge.
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct PickupAt {
     /// The pickup layer.
     pub pickup: &'static Layer<PickupDefO>,
@@ -483,32 +532,63 @@ pub struct PickupSetup {
     pub pickups: &'static [PickupAt],
 }
 
+/// A setup with the wiring its pickups are connected by: the unit `k` of `wiring` is the pickup `k` of `setup`.
+/// This is what `pickup::adapter::magnetic_params` turns into the magnetic stage's constants, so a rig fully
+/// specifies an instrument's pickups.
+#[derive(Debug)]
+pub struct PickupRig {
+    /// The placed pickups.
+    pub setup: &'static PickupSetup,
+    /// Their selector, pots and tones (`pickup::presets`).
+    pub wiring: &'static WiringSchematic,
+}
+
 /// No pickups (acoustic models).
 pub static NO_PICKUPS: PickupSetup = PickupSetup { name: "none", pickups: &[] };
+pub static NO_RIG: PickupRig = PickupRig { setup: &NO_PICKUPS, wiring: &NO_WIRING };
 
 /// Precision: one split coil about 0.2 of the scale length from the bridge **[guess: nominal Fender layout,
 /// measure on a drawing]**.
 pub static PRECISION_SETUP: PickupSetup =
     PickupSetup { name: "precision", pickups: &[PickupAt { pickup: &PRECISION_SPLIT_COIL, position: 0.2 }] };
+/// The Precision's pickup and its wiring.
+pub static PRECISION_RIG: PickupRig = PickupRig { setup: &PRECISION_SETUP, wiring: &PRECISION_WIRING };
 
 /// Jazz: bridge and neck single coils, about 0.09 and 0.25 of the scale length **[guess: nominal layout]**.
 pub static JAZZ_SETUP: PickupSetup = PickupSetup {
     name: "jazz",
     pickups: &[
         PickupAt { pickup: &JAZZ_BRIDGE_SINGLE, position: 0.09 },
-        PickupAt { pickup: &JAZZ_BRIDGE_SINGLE, position: 0.25 },
+        PickupAt { pickup: &JAZZ_NECK_SINGLE, position: 0.25 },
     ],
 };
+/// The Jazz Bass's pickups and their wiring.
+pub static JAZZ_RIG: PickupRig = PickupRig { setup: &JAZZ_SETUP, wiring: &JAZZ_WIRING };
 
-/// Strat: bridge, middle, neck single coils, about 0.075, 0.15, 0.25 **[verify against Fender drawings]**.
+/// Strat: bridge, middle, neck single coils at 55, 110 and 160 mm from the saddle on a 648 mm scale
+/// (0.085, 0.17, 0.247 of the scale) **[verify: pickup-simulation 5.1, from the standard Strat layout]**.
 pub static STRAT_SETUP: PickupSetup = PickupSetup {
     name: "strat",
     pickups: &[
-        PickupAt { pickup: &STRAT_SINGLE, position: 0.075 },
-        PickupAt { pickup: &STRAT_SINGLE, position: 0.15 },
-        PickupAt { pickup: &STRAT_SINGLE, position: 0.25 },
+        PickupAt { pickup: &STRAT_SINGLE, position: 0.085 },
+        PickupAt { pickup: &STRAT_SINGLE, position: 0.17 },
+        PickupAt { pickup: &STRAT_SINGLE, position: 0.247 },
     ],
 };
+/// The Stratocaster's pickups and their wiring.
+pub static STRAT_RIG: PickupRig = PickupRig { setup: &STRAT_SETUP, wiring: &STRAT_WIRING };
+
+/// Les Paul: bridge and neck humbuckers, centres at 0.0859 and 0.2453 of the 24.75 inch scale (54 and 154 mm from
+/// the saddle) **[verify: standard Les Paul layout]**.
+pub static LES_PAUL_SETUP: PickupSetup = PickupSetup {
+    name: "les-paul",
+    pickups: &[
+        PickupAt { pickup: &PAF, position: 0.0859 },
+        PickupAt { pickup: &PAF, position: 0.2453 },
+    ],
+};
+/// The Les Paul's pickups and their wiring.
+pub static LES_PAUL_RIG: PickupRig = PickupRig { setup: &LES_PAUL_SETUP, wiring: &LES_PAUL_WIRING };
 
 // ---------------------------------------------------------------------------------------------------------------
 // Bodies and woods
@@ -890,7 +970,7 @@ mod tests {
     fn pickups_resolve_with_published_class_values() {
         let p = PRECISION_SPLIT_COIL.resolve();
         assert_eq!((p.coils, p.wiring), (2, CoilWiring::SeriesHumbucking));
-        assert!((p.dcr_ohm - 10_000.0).abs() < 1.0);
+        assert!((p.dcr_ohm - 10_500.0).abs() < 1.0 && (p.inductance_h - 5.9).abs() < 1e-6);
         let s = STRAT_SINGLE.resolve();
         assert!(s.dcr_ohm > 5_000.0 && s.dcr_ohm < 6_500.0 && s.inductance_h > 1.5 && s.inductance_h < 3.0);
         let paf = PAF.resolve();

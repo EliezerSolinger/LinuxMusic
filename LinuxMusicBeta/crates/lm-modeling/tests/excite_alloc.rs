@@ -14,7 +14,7 @@ fn play<E: Exciter>(e: &mut E, w: &mut Waveguide, g: &E::Gesture) {
         e.control(&ContinuousControl { pressure: 0.5, timbre: 0.5, bend_semitones: 0.0 });
         let mut v = 0.0;
         for i in 0..4000 {
-            let f = e.force(&Feedback { contact_velocity: v });
+            let f = e.force(&Feedback { contact_velocity: v, ..Default::default() });
             v = w.tick(f).contact_velocity;
             if i == 2000 {
                 e.release(0.4);

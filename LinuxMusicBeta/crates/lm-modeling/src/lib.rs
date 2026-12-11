@@ -132,6 +132,13 @@ pub trait Model: Send + 'static {
     const MICS: usize = 0;
     /// Build the chain (allocates; off the audio thread).
     fn build(rate: SampleRate, controls: &Controls) -> Self::Chain;
+    /// Build the chain on the project's tuning grid (A4, temperament, stretch): a string model passes it to its
+    /// strings' `StringParams::tuning`, so the design table has a node on every key the instrument plays. The
+    /// default ignores the grid (models without string designs).
+    fn build_tuned(rate: SampleRate, controls: &Controls, tuning: &resonate::TuningGrid) -> Self::Chain {
+        let _ = tuning;
+        Self::build(rate, controls)
+    }
     /// A new router (allocates; off the audio thread).
     fn router(controls: &Controls) -> Self::Router;
     /// The exciter gesture of a note-on.

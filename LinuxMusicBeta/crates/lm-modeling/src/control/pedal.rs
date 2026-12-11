@@ -4,14 +4,22 @@
 //! Keys are `0..=127`, so the held and the sostenuto-captured sets are `u128` bit sets and nothing allocates.
 
 /// The three pedals and the keys they care about.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pedals {
     sustain: f32,
     sostenuto: f32,
     una_corda: f32,
-    held: u128,
+    /// How many notes hold each key down. Two notes on one key (two channels) count twice: the key is up only when
+    /// both are.
+    held: [u8; 128],
     /// Keys held when the sostenuto went down: they keep ringing until it comes up.
     captured: u128,
+}
+
+impl Default for Pedals {
+    fn default() -> Self {
+        Self { sustain: 0.0, sostenuto: 0.0, una_corda: 0.0, held: [0; 128], captured: 0 }
+    }
 }
 
 fn unit(v: u8) -> f32 {
@@ -38,7 +46,7 @@ impl Pedals {
                 self.sostenuto = unit(value);
                 let down = self.sostenuto >= 0.5;
                 if down && !was_down {
-                    self.captured = self.held;
+                    self.captured = self.held_keys();
                 } else if !down {
                     self.captured = 0;
                 }
@@ -49,19 +57,26 @@ impl Pedals {
         true
     }
 
-    /// A key went down.
+    /// A note on the key started.
     pub fn note_on(&mut self, key: u8) {
-        self.held |= 1u128 << (key & 127);
+        let n = &mut self.held[usize::from(key & 127)];
+        *n = n.saturating_add(1);
     }
 
-    /// A key came up.
+    /// A note on the key ended.
     pub fn note_off(&mut self, key: u8) {
-        self.held &= !(1u128 << (key & 127));
+        let n = &mut self.held[usize::from(key & 127)];
+        *n = n.saturating_sub(1);
     }
 
-    /// Whether the key is held down (by the player's finger).
+    /// Whether the key is held down (by at least one note).
     pub fn is_held(&self, key: u8) -> bool {
-        self.held & (1u128 << (key & 127)) != 0
+        self.held[usize::from(key & 127)] > 0
+    }
+
+    /// The keys held down, as a bit set.
+    fn held_keys(&self) -> u128 {
+        self.held.iter().enumerate().fold(0, |bits, (k, n)| if *n > 0 { bits | (1u128 << k) } else { bits })
     }
 
     /// Sustain pedal position, `0..=1`.
@@ -136,6 +151,21 @@ mod tests {
         assert_eq!(p.damper_amount(64), 1.0, "played after it: damped");
         p.control_change(66, 0);
         assert_eq!(p.damper_amount(60), 1.0);
+    }
+
+    #[test]
+    fn two_notes_on_one_key_hold_it_until_both_are_up() {
+        let mut p = Pedals::new();
+        p.note_on(60);
+        p.note_on(60);
+        p.note_off(60);
+        assert!(p.is_held(60), "one of the two notes still holds the key");
+        assert_eq!(p.damper_amount(60), 0.0);
+        p.note_off(60);
+        assert!(!p.is_held(60));
+        assert_eq!(p.damper_amount(60), 1.0);
+        p.note_off(60);
+        assert_eq!(p.damper_amount(60), 1.0, "an extra off never goes negative");
     }
 
     #[test]

@@ -18,11 +18,12 @@ pub static TEST_MODEL: ModelPreset = ModelPreset {
     year: 1960,
     blurb: "Plumbing test model, not an instrument.",
     strings: Pick::Use(&ROUNDWOUND_NICKEL_045_105),
-    pickups: Pick::Use(&PRECISION_SETUP),
+    pickups: Pick::Use(&PRECISION_RIG),
     body: Pick::Use(&BODY_SOLID_ALDER_BASS),
     neck: Pick::Use(&NECK_MAPLE_BASS_34_20),
     bridge: Pick::Use(&BRIDGE_FENDER_BASS_STEEL),
     controls: Some(ControlSpec::ELECTRIC),
+    revision: 2,
     ..ModelPreset::root("test.model", "Test model", Family::Bass)
 };
 
@@ -30,6 +31,7 @@ pub static TEST_MODEL: ModelPreset = ModelPreset {
 pub static TEST_MODEL_FLAT: ModelPreset = ModelPreset {
     strings: Pick::Use(&FLATWOUND_SS),
     strings_old: Pick::Use(&ROUNDWOUND_NICKEL_DEAD),
+    revision: 2,
     ..ModelPreset::over("test.model-flat", "Test model, flatwounds", &TEST_MODEL)
 };
 
@@ -75,7 +77,7 @@ pub fn phrase(rate_hz: f32) -> Phrase<Hit> {
 /// Resolve, tune, build and render the golden phrase at 48 kHz.
 pub fn render_golden(model: &'static ModelPreset, controls: &Controls) -> Vec<f32> {
     let rate = SampleRate::new(48_000.0);
-    let tuned = model.resolve().tuned(controls);
+    let tuned = model.try_resolve().expect("the test model resolves").tuned(controls);
     let mut chain = build(&tuned, rate);
     assert_eq!(chain.elements(), 1);
     render_phrase(&mut chain, &phrase(48_000.0), 128)

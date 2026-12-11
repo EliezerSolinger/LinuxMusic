@@ -347,11 +347,11 @@ tone/volume (~ 10). ~ 300 flops per sample for 6 strings -> ~ 14 Mflops/s per vo
 ### 5.1 Instrument-by-instrument data to collect (status)
 | Instrument | Pickup(s) | Data available now | Gap |
 |---|---|---|---|
-| Baixo LM Precision | split-coil P (alnico 5): 10.5 kOhm / 5.9 H **[src]** | R, L, magnet from Fender; positions not collected | measure coil offset along string and distance from bridge (Fender routing drawings / PDFs; ~ 4 inches from the bridge saddle? **[verify]**) |
+| Baixo LM Precision | split-coil P (alnico 5): 10.5 kOhm / 5.9 H **[src]** (the pair; each half 5.25 kOhm / 2.95 H) | R, L, magnet from Fender; the stagger of the halves (10 mm), aperture (12 mm), position (0.2 of the scale, 34 in) are **[guess]** | measure the halves' offset along the string and the distance from the bridge (Fender routing drawings; ~ 4 inches from the saddle? **[verify]**); the pots' values are from the rules of 1.5 (500k, 22 nF) **[guess]** |
 | Jazz Bass | 2 single coils: neck 7.25k/3.2 H, bridge 7.5k/3.35 H, alnico 2 **[src]** | R, L, magnets | positions (bridge pickup ~ 1.75"? neck ~ 4"? from bridge **[verify]**) |
 | StingRay | 1 humbucker + active 3-band | none (no source in this pass) | spec from Music Man (pickup DC R, magnet ceramic/alnico, preamp curve), pickup position |
 | Siodoni 2-string bass | unknown (probably custom single coil or piezo) | none | ask the user which pickup; treat as a Jazz-like single coil until measured **[guess]** |
-| Strat | 3 single coils | typical R/L **[verify]**; EGFxSet gives 5 pickup combinations for fitting **[src]** | positions along the string ~ 55-60 / ~ 110 / ~ 160 mm from the saddle for bridge/mid/neck **[verify; from standard Strat layout, confirm with a ruler on a drawing]** |
+| Strat | 3 single coils | R 5.9 kOhm / L 2.4 H, the middle of the typical range **[verify]**; EGFxSet gives 5 pickup combinations for fitting **[src]** | positions 55 / 110 / 160 mm from the saddle for bridge/mid/neck (the setup's 0.085 / 0.17 / 0.247 of a 648 mm scale) **[verify; from standard Strat layout, confirm with a ruler on a drawing]** |
 | Tele | bridge + neck single coils | typical R/L **[verify]** | positions, steel plate effect |
 | Les Paul | 2 PAF-type humbuckers | R, L typical **[verify]** | positions on 24.75" scale |
 | ES-335 | 2 humbuckers | same as PAF **[verify]** | semi-hollow: some body coupling to strings, handled by the body stage |
@@ -388,7 +388,9 @@ tone/volume (~ 10). ~ 300 flops per sample for 6 strings -> ~ 14 Mflops/s per vo
 
 ## 6. Recommended design for the `Pickup` stages
 
-### 6.1 Interface gap to fix first
+### 6.1 Interface gap (done)
+Taps exist: `Pickup::tap_positions()` and `PickupInput::taps`, `taps_h`, `tap_velocity`, `bridge_force`, `motion_h` (`stage.rs`;
+`tests/taps.rs`). The text below is the original proposal, kept for the reasoning.
 `ResonatorOut { bridge_force, contact_velocity, motion }` and `PickupInput { element, motion, velocity }` (read from
 `crates/lm-modeling/src/stage.rs`) are enough for a vertical-only magnetic pickup at **one point**, but not for:
 - an *aperture* or *humbucker* (needs motion at several positions: `Resonator` has to expose `motion_at(x)` or a small array
@@ -400,6 +402,25 @@ requested by the pickup; the Pickup publishes `tap_positions()`; the Resonator's
 change only on pickup selection (not per sample).
 
 ### 6.2 Data model (Params, `Copy`, plain data; presets as Rust consts)
+As built (the sketch below is the first proposal):
+- One table of electrical values: `components.rs` (`PRECISION_SPLIT_COIL`, `JAZZ_BRIDGE_SINGLE`, `JAZZ_NECK_SINGLE`,
+  `STRAT_SINGLE`, `PAF`, each with its source tag). The values are the pickup's totals (a humbucker's pair as connected).
+  The per-model `PAF_COIL`/`PRECISION_HALF`/`JAZZ_NECK` copies of earlier code are gone.
+- `PickupDef` carries the geometry the stage needs: `coil_spacing_mm`, `strings_per_coil` (a split coil reads its own
+  strings), `gap_bass_mm`/`gap_treble_mm`, `pole_radius_mm`, `aperture_mm`.
+- `PickupSetup` (the placed pickups, fractions of the scale from the bridge) plus its wiring is a `PickupRig`
+  (`components.rs`); a model that names a rig fully specifies its pickups and their wiring.
+- `pickup/adapter.rs` turns a rig into `MagneticParams` (`magnetic_params`): coils in metres (`fraction * scale_length`,
+  the unit conversion happens only there), halves of a humbucker (`coil_electrical`: DCR/2, `L/(2+2k)`, terminal
+  capacitance kept), winding and magnet signs (a humbucker's second coil reversed), per-string weights, and the output
+  calibration (`magnet_gain` from the magnet, `REF_STRING_VELOCITY_M_S` and `REF_PICKUP_OUTPUT_V`, both **[guess]**).
+- Digital level: pickup output is in volts; 1 V is 0 dBFS (`adapter::FULL_SCALE_V`, `volts_to_dbfs`).
+- Each coil has a `polarity` (winding sense) and a `magnet_sign`; the string sign (`string_sign()`, their product) goes
+  into the wiring network, a uniform hum is induced per coil with the magnet sign only, so a reversed winding cancels it
+  (`MagneticPickup::tick_with_hum`).
+- Wiring: `pickup/presets.rs` holds the schematics (Precision: one split coil, 500k volume, 500k tone with 22 nF, one
+  position; Strat; Les Paul; Jazz). `NO_WIRING` for acoustic models.
+Original sketch:
 ```rust
 pub struct MagneticCoil {
     pub pos_from_bridge_m: f32,   // centre of the coil's window along the string (m)
@@ -429,7 +450,7 @@ pub struct TinePickup { pub offset: f32, pub nonlin: ..., pub coil: ... }       
   their wiring (Strat 5 positions, Tele 2, PRECISION single). Blend (Jazz) = continuous gain between pickups.
 - User controls (few): selector, volume, tone, (StingRay: bass, treble), (Rhodes: voicing/"bark"), (Wurlitzer: "bark"/gap), (piezo:
   tone, blend with mic).
-- Presets over presets: `PRECISION_SPLIT_COIL`, `JAZZ_BRIDGE_SINGLE`, `STINGRAY_HUMBUCKER`, `STRAT_SINGLE`, `TELE_BRIDGE`, `PAF`, etc.
+- Presets over presets (as built: the components' layers and rigs): `PRECISION_SPLIT_COIL`, `JAZZ_BRIDGE_SINGLE`, `STINGRAY_HUMBUCKER`, `STRAT_SINGLE`, `TELE_BRIDGE`, `PAF`, etc.
   as already listed in section 5 of the architecture doc, plus `JAZZMASTER_WIDE`, `LIPSTICK`, `DIMARZIO_EVOLUTION`,
   `RHODES_TINE`, `WURLY_REED`, `CLAV_D6_{A,B}`, `CP80_PIEZO`.
 
@@ -489,7 +510,14 @@ none; no `Vec` after `new`; params via `retune` with smoothing; `taps` arrays fi
 1. Read the PDFs of Paiva JAES 2012, Remaggi DAFx-12, Gabrielli 2013, Pfeifle DAFx-17, Falaize 2016 and Novak DAFx-18 for equations
    and coefficients (this pass only reached abstracts or summaries).
 2. Collect measured R/L/C and positions for Strat, Tele, PAF, Jazzmaster, lipstick, DiMarzio Evolution, StingRay (manufacturer pages or
-   an LCR measurement by the user on their real instruments).
+   an LCR measurement by the user on their real instruments). Still open: the Strat's 5.9 kOhm / 2.4 H and the PAF's
+   7.7 kOhm / 4.5 H are **[verify]** (midpoints of typical ranges, no spec sheet in our sources).
 3. StingRay preamp EQ curves and the Wurlitzer 200A bias voltage/gap (schematics).
-4. Decide the interface change in 6.1 (taps, `bridge_force` and `motion_h` in `PickupInput`) with the resonator owner.
+4. The interface change of 6.1 is in place (`stage.rs`); the resonator side fills the taps.
 5. Correct the section 4.12 citation in the architecture doc.
+6. The Precision's stagger (10 mm), aperture (12 mm), winding capacitance (150 pF) and the pots (500k, 500k, 22 nF) are
+   **[guess]**; the two reference numbers of the output calibration (0.1 m/s, 0.2 V) are **[guess]** and should be checked
+   against a recording of a passive bass on a typical pluck (the level of a dataset pluck, the IDMT-SMT-Bass DI files).
+7. The stiff poles of a network (a 1 ohm pot leg, sub-nanosecond time constants) ring at about 1e-21 for seconds under the
+   bilinear transform; the stages' output silence floor (`numeric::SILENCE_FLOOR`, 1 pV) hides it. The filter itself is
+   in `lm_dsp::analog::network`; a pole-zero check there would remove the ringing at the source.

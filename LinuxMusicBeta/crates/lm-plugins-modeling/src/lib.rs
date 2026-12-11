@@ -141,7 +141,7 @@ impl ElementSynth for TestSynth {
     fn set_param(&mut self, i: usize, v: f32) {
         each!(self, m => m.set_param(i, v))
     }
-    fn note_on(&mut self, n: &ElementNote) {
+    fn note_on(&mut self, n: &ElementNote) -> bool {
         each!(self, m => m.note_on(n))
     }
     fn note_off(&mut self, id: NoteId, v: f32) {

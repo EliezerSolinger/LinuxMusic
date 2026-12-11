@@ -28,7 +28,8 @@
 //! Cost of a retune: the design is one loss fit, one dispersion fit and a few trigonometric sweeps over at most 20
 //! partials, about 0.2 ms: done at note start, not per sample.
 
-use super::dispersion::{self, Dispersion, DispersionFit, MAX_FIT_PARTIALS};
+use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
+use std::sync::{Arc, Mutex, Weak};
 use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
 use crate::numeric::flush;
 use crate::rate::SampleRate;
@@ -37,6 +38,52 @@ use lm_dsp::fractional_delay::{
     FractionalDelay, allpass1_phase_delay, read3_delay_for_phase_delay, read3_gain, read3_phase_delay, read3_weights,
 };
 
+/// The pitch of every key of a project: A4, a temperament (cents from equal temperament per pitch class) and a
+/// stretch (cents added per octave from A4), as the model receives them. Plain `Copy` data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TuningGrid {
+    /// Pitch of key 69 (A4), Hz.
+    pub a4_hz: f32,
+    /// Offset of each pitch class (C = 0 .. B = 11) from equal temperament, cents; A's own offset is removed so A4
+    /// stays at `a4_hz`.
+    pub cents: [f32; 12],
+    /// Cents added per octave away from A4 (piano stretch; negative below A4 flattens it).
+    pub stretch_cents_per_octave: f32,
+}
+
+impl TuningGrid {
+    /// Equal temperament on A4 = 440 Hz.
+    pub const EQUAL: TuningGrid = TuningGrid { a4_hz: 440.0, cents: [0.0; 12], stretch_cents_per_octave: 0.0 };
+
+    /// Equal temperament on another A4.
+    pub const fn equal(a4_hz: f32) -> TuningGrid {
+        TuningGrid { a4_hz, cents: [0.0; 12], stretch_cents_per_octave: 0.0 }
+    }
+
+    /// Pitch of MIDI key `key` (69 = A4), Hz.
+    pub fn key_hz(&self, key: i32) -> f64 {
+        let semis = f64::from(key - 69);
+        let pc = key.rem_euclid(12) as usize;
+        let cents = semis * 100.0
+            + f64::from(self.cents[pc] - self.cents[9])
+            + f64::from(self.stretch_cents_per_octave) * semis / 12.0;
+        f64::from(self.a4_hz) * libm::pow(2.0, cents / 1200.0)
+    }
+
+    /// The key whose pitch is nearest `hz` (ratio), and that pitch.
+    pub fn nearest_key(&self, hz: f64) -> (i32, f64) {
+        let k0 = libm::round(69.0 + 12.0 * libm::log2(hz / f64::from(self.a4_hz))) as i32;
+        let mut best = (k0, self.key_hz(k0));
+        for k in k0 - 3..=k0 + 3 {
+            let h = self.key_hz(k);
+            if libm::fabs(libm::log(hz / h)) < libm::fabs(libm::log(hz / best.1)) {
+                best = (k, h);
+            }
+        }
+        best
+    }
+}
+
 /// Parameters of a string (waveguide or EKS). Hz, seconds and fractions only.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StringParams {
@@ -44,7 +91,9 @@ pub struct StringParams {
     pub pitch_hz: f32,
     /// Inharmonicity coefficient `B` (0 = harmonic).
     pub inharmonicity: f32,
-    /// Dispersion allpass sections (0 = none; see `dispersion::choose_sections`).
+    /// Dispersion allpass sections: for the EKS first-order sections (0 = none; see `dispersion::choose_sections`);
+    /// for the waveguide 0 = none and anything else turns the second-order design on: it takes the fewest sections
+    /// that reach [`BIQUAD_TOL_CENTS`], [`WAVEGUIDE_MAX_SECTIONS`] at most (2 to 12 for bass and piano strings).
     pub sections: u8,
     /// Decay time against frequency.
     pub t60: T60Curve,
@@ -65,6 +114,9 @@ pub struct StringParams {
     /// Vibrating length in metres (scale length or fretted length): only turns the pickup's tap positions in
     /// metres from the bridge into fractions of the string.
     pub length_m: f32,
+    /// The pitch grid of the project (A4, temperament, stretch): the waveguide's design table has a node on every
+    /// key of it, so a note-on at a key lands on a node.
+    pub tuning: TuningGrid,
 }
 
 impl Default for StringParams {
@@ -82,6 +134,7 @@ impl Default for StringParams {
             min_pitch_hz: 20.0,
             glide_s: 0.005,
             length_m: 0.65,
+            tuning: TuningGrid::EQUAL,
         }
     }
 }
@@ -89,11 +142,15 @@ impl Default for StringParams {
 /// The highest pitch a string is built for, as a fraction of the sample rate.
 pub const MAX_PITCH_RATIO: f64 = 1.0 / 16.0;
 
+pub use crate::stage::ContactState;
+
 /// The product of a loop design.
 #[derive(Clone, Copy, Debug)]
 pub struct LoopDesign {
-    /// Dispersion cascade.
+    /// First-order dispersion cascade (the EKS; empty in a waveguide design).
     pub dispersion: DispersionFit,
+    /// Second-order dispersion cascade (the waveguide; empty in an EKS design).
+    pub biquad: BiquadFit,
     /// Loss filter.
     pub loss: LossFit,
     /// Effective delay (samples) of each line, `read-after-write` semantics; the lines sum to the pure delay.
@@ -108,12 +165,39 @@ pub struct LoopDesign {
     pub tau_filters: f64,
 }
 
-/// Design the loop of a string at the sounding fundamental `f1` (Hz) at rate `fs`.
+/// Most second-order sections a waveguide string's dispersion may take.
+pub const WAVEGUIDE_MAX_SECTIONS: usize = 16;
+
+/// Worst partial error in cents a waveguide's second-order dispersion design aims for (partials 2 to 20).
+pub const BIQUAD_TOL_CENTS: f64 = 0.25;
+
+/// Which dispersion cascade a loop design uses.
+#[derive(Clone, Copy)]
+enum Kind {
+    /// Identical first-order sections: this many (the EKS).
+    First(usize),
+    /// Second-order sections: at most this many (the waveguide).
+    Second(usize),
+}
+
+/// Design the loop of an EKS string (first-order dispersion cascade of `sections` sections) at the sounding
+/// fundamental `f1` (Hz) at rate `fs`.
 ///
 /// `offsets[i]` is how many samples later than its read argument line `i` is effectively read (1 for a line
 /// read before it is written in the tick, 0 after): one entry for a single-loop (EKS) string, two for the
 /// waveguide's rails.
 pub fn design_loop(fs: f64, f1: f64, b: f64, sections: usize, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
+    design_loop_kind(fs, f1, b, Kind::First(sections), curve, offsets)
+}
+
+/// As [`design_loop`] with a second-order dispersion cascade of at most `max_sections` sections
+/// (`BIQUAD_TOL_CENTS`): the waveguide's design. Build-time work (tens of milliseconds): the waveguide makes these
+/// in a [`DesignTable`], never at note-on.
+pub fn design_loop_biquad(fs: f64, f1: f64, b: f64, max_sections: usize, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
+    design_loop_kind(fs, f1, b, Kind::Second(max_sections.min(MAX_BIQUADS)), curve, offsets)
+}
+
+fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
     let lines = offsets.len().clamp(1, 2);
     let w1 = TWO_PI * f1 / fs;
     let p1 = fs / f1;
@@ -127,18 +211,26 @@ pub fn design_loop(fs: f64, f1: f64, b: f64, sections: usize, curve: &T60Curve, 
             break;
         }
         w[k - 1] = TWO_PI * f / fs;
-        gains[k - 1] = loss::period_gain(f1, curve.at(f));
+        // a partial loses its per-pass gain once per trip of its energy round the loop, which takes the loop's group
+        // delay at the partial, `2 pi / (dw/dk)`: shorter than the fundamental's period for a stiff string (the
+        // higher partials travel faster), so a per-period gain would shorten their decay by the same ratio
+        let kf = k as f64;
+        let dw_dk = w1 / libm::sqrt(1.0 + b) * (1.0 + 2.0 * b * kf * kf) / libm::sqrt(1.0 + b * kf * kf);
+        let trip_hz = fs * dw_dk / TWO_PI;
+        gains[k - 1] = loss::period_gain(trip_hz, curve.at(f));
         n = k;
     }
     let p_max = loss::max_pole_for_delay(w1, 0.125 * p1);
-    let mut disp = DispersionFit { a: 0.0, sections, rms_cents: 0.0, max_cents: 0.0 };
+    let first_sections = if let Kind::First(s) = kind { s } else { 0 };
+    let mut disp = DispersionFit { a: 0.0, sections: first_sections, rms_cents: 0.0, max_cents: 0.0 };
+    let mut bq = BiquadFit::NONE;
     let mut loss_fit = LossFit { g: 0.999, p: [0.0, 0.0], rms_rel_err: 0.0 };
     let mut read = [1.0f64; 2];
     let mut tau_eff = [p1 / lines as f64; 2];
     for i in 0..lines {
         read[i] = (tau_eff[i] - offsets[i]).max(1.0);
     }
-    for _pass in 0..3 {
+    for pass in 0..3 {
         // loss with the interpolation gain compensated
         let mut targets = [(0.0f64, 0.0f64); MAX_FIT_PARTIALS];
         for k in 0..n {
@@ -163,17 +255,175 @@ pub fn design_loop(fs: f64, f1: f64, b: f64, sections: usize, curve: &T60Curve, 
             }
             other[k] = t;
         }
-        disp = dispersion::fit(sections, &w[..n], &other[..n]);
+        let tau_ap1 = match kind {
+            Kind::First(sections) => {
+                disp = dispersion::fit(sections, &w[..n], &other[..n]);
+                dispersion::cascade_phase_delay(disp.a, disp.sections, w1)
+            }
+            Kind::Second(max) => {
+                // the first pass designs; the later ones only follow the other filters' small changes
+                bq = if pass == 0 || bq.sections == 0 {
+                    dispersion::fit_biquads(max, BIQUAD_TOL_CENTS, &w[..n], &other[..n])
+                } else {
+                    dispersion::refit_biquads(&bq, &w[..n], &other[..n])
+                };
+                bq.delay0
+            }
+        };
         let tau_loss1 = loss_fit.phase_delay(w1);
-        let tau_ap1 = dispersion::cascade_phase_delay(disp.a, disp.sections, w1);
         let l_target = (p1 - tau_loss1 - tau_ap1).max(2.0 * lines as f64 + 2.0);
         for i in 0..lines {
             tau_eff[i] = l_target / lines as f64;
             read[i] = read3_delay_for_phase_delay((tau_eff[i] - offsets[i]).max(1.0), w1);
         }
     }
-    let tau_filters = loss_fit.phase_delay(w1) + disp.sections as f64 * allpass1_phase_delay(disp.a, w1);
-    LoopDesign { dispersion: disp, loss: loss_fit, tau_eff, read_delay: read, lines, period: p1, tau_filters }
+    let tau_disp = match kind {
+        Kind::First(_) => disp.sections as f64 * allpass1_phase_delay(disp.a, w1),
+        Kind::Second(_) => bq.phase_delay(w1),
+    };
+    let tau_filters = loss_fit.phase_delay(w1) + tau_disp;
+    LoopDesign { dispersion: disp, biquad: bq, loss: loss_fit, tau_eff, read_delay: read, lines, period: p1, tau_filters }
+}
+
+/// Loop designs of a waveguide string for every key it can be asked for, made once at build time: a node on every
+/// key of the project's [`TuningGrid`] (A4, temperament, stretch) from the string's lowest pitch up to its highest,
+/// so a note-on at a key is a table lookup of its own design (a design takes 1 to 150 ms and ~80 KB of stack: never
+/// at note-on). A pitch between keys (a bend, a microtone) takes the nearest node (at most half a semitone off; the
+/// tuning is exact, the partials follow the design a little less closely: about 1 cent at partial 8 at half a
+/// semitone). Shared between strings of the same parameters ([`DesignTable::for_params`]); built off the audio
+/// thread.
+#[derive(Debug)]
+pub struct DesignTable {
+    fs: f64,
+    key: TableKey,
+    /// Key of the first node.
+    first: i32,
+    nodes: Vec<LoopDesign>,
+}
+
+/// What a table's designs depend on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TableKey {
+    fs: f64,
+    inharmonicity: f32,
+    sections: u8,
+    t60: T60Curve,
+    min_pitch_hz: f32,
+    tuning: TuningGrid,
+    top_hz: f64,
+}
+
+impl DesignTable {
+    fn key_of(fs: f64, p: &StringParams) -> TableKey {
+        let lo = f64::from(p.min_pitch_hz).max(1.0);
+        let top = (fs * MAX_PITCH_RATIO).min((f64::from(p.pitch_hz) * 4.0).max(2.0 * lo));
+        TableKey {
+            fs,
+            inharmonicity: p.inharmonicity,
+            sections: p.sections,
+            t60: p.t60,
+            min_pitch_hz: p.min_pitch_hz,
+            tuning: p.tuning,
+            top_hz: top,
+        }
+    }
+
+    /// Build the table of a string's parameters at rate `fs`: the designs for every key of `p.tuning` from
+    /// `min_pitch_hz` to four times `pitch_hz` (or the highest pitch a string takes). Slow (seconds for a stiff
+    /// string, on all cores): build time only.
+    pub fn build(fs: f64, p: &StringParams) -> DesignTable {
+        let key = Self::key_of(fs, p);
+        let t = p.tuning;
+        let lo = f64::from(p.min_pitch_hz).max(1.0);
+        let cap = fs * MAX_PITCH_RATIO;
+        // one key below the lowest pitch and one above the highest, so the nearest node of any pitch in range exists
+        let first = t.nearest_key(lo).0 - 1;
+        let mut last = t.nearest_key(key.top_hz.max(lo)).0 + 1;
+        while t.key_hz(last) > cap && last > first {
+            last -= 1;
+        }
+        let count = (last - first + 1) as usize;
+        let design = |i: usize| {
+            design_loop_biquad(
+                fs,
+                t.key_hz(first + i as i32).min(cap),
+                f64::from(p.inharmonicity),
+                waveguide_sections(p),
+                &p.t60,
+                &[0.0, 1.0],
+            )
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(count);
+        let mut slots: Vec<Option<LoopDesign>> = vec![None; count];
+        std::thread::scope(|sc| {
+            let chunk = count.div_ceil(threads.max(1));
+            for (ti, part) in slots.chunks_mut(chunk).enumerate() {
+                let design = &design;
+                sc.spawn(move || {
+                    for (j, slot) in part.iter_mut().enumerate() {
+                        *slot = Some(design(ti * chunk + j));
+                    }
+                });
+            }
+        });
+        let nodes = slots.into_iter().map(|d| d.expect("every node designed")).collect();
+        DesignTable { fs, key, first, nodes }
+    }
+
+    /// The shared table of these parameters: an existing one if another string holds it, else built now. Allocates
+    /// and may take a lock and build for a long time: call it at build time, never from the audio thread.
+    pub fn for_params(fs: f64, p: &StringParams) -> Arc<DesignTable> {
+        static CACHE: Mutex<Vec<(TableKey, Weak<DesignTable>)>> = Mutex::new(Vec::new());
+        let key = Self::key_of(fs, p);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        cache.retain(|(_, w)| w.strong_count() > 0);
+        if let Some(t) = cache.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
+            return t;
+        }
+        let t = Arc::new(Self::build(fs, p));
+        cache.push((key, Arc::downgrade(&t)));
+        t
+    }
+
+    /// True when this table was built for these parameters at this rate (the designs still apply).
+    pub fn matches(&self, fs: f64, p: &StringParams) -> bool {
+        let k = Self::key_of(fs, p);
+        self.fs == fs
+            && self.key.inharmonicity == k.inharmonicity
+            && self.key.sections == k.sections
+            && self.key.t60 == k.t60
+            && self.key.min_pitch_hz == k.min_pitch_hz
+            && self.key.tuning == k.tuning
+    }
+
+    /// The design of the node nearest `hz` and that node's pitch, or `None` outside the table's range (the
+    /// caller then designs, which is slow).
+    pub fn nearest(&self, hz: f64) -> Option<(&LoopDesign, f64)> {
+        if !(hz > 0.0) {
+            return None;
+        }
+        let (k, node_hz) = self.key.tuning.nearest_key(hz);
+        let i = k - self.first;
+        if i < 0 || i as usize >= self.nodes.len() {
+            return None;
+        }
+        Some((&self.nodes[i as usize], node_hz.min(self.fs * MAX_PITCH_RATIO)))
+    }
+
+    /// Number of nodes.
+    pub fn len(&self) -> usize {
+        self.nodes.len()
+    }
+
+    /// True when the table has no node (never, for a built one).
+    pub fn is_empty(&self) -> bool {
+        self.nodes.is_empty()
+    }
+}
+
+/// The section budget of a waveguide's design: none, or [`WAVEGUIDE_MAX_SECTIONS`].
+fn waveguide_sections(p: &StringParams) -> usize {
+    if p.sections == 0 { 0 } else { WAVEGUIDE_MAX_SECTIONS }
 }
 
 /// Per-round-trip loss the damper adds at full `damp(1)`: nepers per period of the fundamental.
@@ -197,7 +447,7 @@ pub struct Waveguide {
     ramp: u32,
     wr: (usize, [f32; 4]),
     wl: (usize, [f32; 4]),
-    disp: Dispersion,
+    disp: BiquadDispersion,
     loss: LossFilter,
     base_g: f32,
     damp: f32,
@@ -220,7 +470,30 @@ pub struct Waveguide {
     tap_count: usize,
     tap_pole: f32,
     tap_gain: f32,
+    /// Consecutive ticks in which every signal of the loop and the outputs stayed below the sleep level.
+    quiet_run: usize,
+    /// The run that proves the rails (the whole delay, plus the filters' short memory) are silent.
+    quiet_need: usize,
+    /// Pitch the loop filters (loss, dispersion) were designed at; bends within [`BEND_RANGE`] keep them.
+    design_hz: f64,
+    /// Loop designs made at run time so far: only the fallbacks (a pitch outside the table, parameters changed by
+    /// `retune` without a new table). Note-ons and bends look the design up and make none.
+    design_calls: u32,
+    /// The designs for every pitch of this string (shared; see [`DesignTable`]).
+    table: Arc<DesignTable>,
+    /// False once `retune` changed the filter parameters without a new table: designs are then made at run time.
+    table_ok: bool,
+    /// Current rail lengths in samples (glide with the bends) and their targets and per-sample steps.
+    tau_now: [f64; 2],
+    tau_target: [f64; 2],
+    tau_step: [f64; 2],
+    /// Read delays of the rails at the target pitch.
+    read_target: [f64; 2],
 }
+
+/// Bends up to this many semitones (either way) from the designed pitch keep the loop's filters as designed; the
+/// rail lengths and reads move with the pitch, the filter phases are evaluated at the new pitch.
+const BEND_RANGE: f64 = 2.0;
 
 impl Waveguide {
     /// The loop design in use (fit quality, delays).
@@ -240,7 +513,7 @@ impl Waveguide {
 
     /// Sum of squares of the two rails (a measure of the energy in the string, for tests and voice management).
     pub fn rail_energy(&self) -> f64 {
-        let l = (self.design.tau_eff[0] + self.design.tau_eff[1]) as usize + 8;
+        let l = (self.tau_target[0] + self.tau_target[1]) as usize + 8;
         let mut e = 0.0f64;
         for n in 0..l.min(self.right.max_delay()) {
             let (a, b) = (f64::from(self.right.tap(n)), f64::from(self.left.tap(n)));
@@ -252,9 +525,25 @@ impl Waveguide {
     /// Velocity of the string at a fraction `x` of its length from the bridge.
     pub fn velocity_at(&self, x: f32) -> f32 {
         let x = f64::from(x).clamp(0.0, 1.0);
-        let lr = self.design.tau_eff[0];
-        let ll = self.design.tau_eff[1];
+        let lr = self.tau_now[0];
+        let ll = self.tau_now[1];
         self.right.read_linear(lr * (1.0 - x)) + self.left.read_linear(ll * x)
+    }
+
+    /// The contact point's state for the exciter's force of the next [`tick`](Stage::tick). Computed from the
+    /// rails as they stand (after the last tick, after any retune), so it is exact for that tick: the contact
+    /// reads of the next tick are the rails one sample older, at one sample less of age, and nothing else
+    /// touches them before the injection. No bookkeeping of past injections is needed.
+    pub fn contact_state(&self) -> ContactState {
+        let free = self.right.read_linear(self.exc_age_r - 1.0) + self.left.read_linear(self.exc_age_l - 1.0);
+        // same-sample read-back of a linear split: each rail gets half the force at (1-f, f); the read is the
+        // same two taps, so a rail returns half of (1-f)^2 + f^2 of it
+        let s = |d: f64| {
+            let f = d - d.floor();
+            (1.0 - f) * (1.0 - f) + f * f
+        };
+        let coupling = 0.5 * (s(self.exc_age_r) + s(self.exc_age_l));
+        ContactState { free_velocity: free, coupling: coupling as f32 }
     }
 
     /// Finger or fret termination at the nut end: reflection `-1 .. 0` (magnitude is the share of the wave
@@ -263,9 +552,26 @@ impl Waveguide {
         self.nut_gain = r.clamp(-1.0, 0.0);
     }
 
+    /// Rail lengths and targets of a pitch from the loop's filters (the phase condition of `design_loop`, solved
+    /// with the filters as they stand: the loss and dispersion phases at `hz`, no fit). `(tau, read)`.
+    fn loop_targets(fs: f64, hz: f64, d: &LoopDesign) -> ([f64; 2], [f64; 2]) {
+        let w1 = TWO_PI * hz / fs;
+        let p1 = fs / hz;
+        let offsets = [0.0, 1.0];
+        let tau_filters = d.loss.phase_delay(w1) + d.biquad.phase_delay(w1);
+        let l_target = (p1 - tau_filters).max(2.0 * d.lines as f64 + 2.0);
+        let mut tau = [0.0f64; 2];
+        let mut read = [1.0f64; 2];
+        for i in 0..2 {
+            tau[i] = l_target / d.lines.max(1) as f64;
+            read[i] = read3_delay_for_phase_delay((tau[i] - offsets[i]).max(1.0), w1);
+        }
+        (tau, read)
+    }
+
     fn positions(&mut self) {
-        let lr = self.design.tau_eff[0];
-        let ll = self.design.tau_eff[1];
+        let lr = self.tau_now[0];
+        let ll = self.tau_now[1];
         let lh = 0.5 * (lr + ll);
         let clampx = |x: f64| x.clamp(3.0 / lh, 1.0 - 4.0 / lh);
         let xe = clampx(f64::from(self.p.excite_pos));
@@ -287,34 +593,100 @@ impl Waveguide {
         self.loss.set_gain_target(g as f32);
     }
 
-    /// Re-terminate at `hz` with an explicit glide time (seconds); 0 jumps.
+    /// Re-terminate at `hz` with an explicit glide time (seconds); 0 jumps. A bend within [`BEND_RANGE`] of the
+    /// designed pitch makes no design: see [`set_pitch`](Resonator::set_pitch).
     pub fn retermination(&mut self, hz: f32, glide_s: f32) {
+        self.retermination_with(hz, glide_s, false);
+    }
+
+    /// Take the table of `fresh` (a string of the same kind built off the audio thread for the new parameters) and
+    /// leave this string's old table in it, to be dropped off the audio thread with `fresh`. Follow with `retune`
+    /// of the new parameters, which then designs nothing.
+    pub fn swap_design(&mut self, fresh: &mut Waveguide) {
+        std::mem::swap(&mut self.table, &mut fresh.table);
+    }
+
+    /// The design table in use.
+    pub fn table(&self) -> &Arc<DesignTable> {
+        &self.table
+    }
+
+    /// Retune to new parameters with their prebuilt table (`DesignTable::for_params`, made off the audio thread):
+    /// no design, no allocation. Returns the old table so the caller drops it off the audio thread.
+    pub fn retune_with_table(&mut self, p: &StringParams, table: Arc<DesignTable>) -> Arc<DesignTable> {
+        let old = std::mem::replace(&mut self.table, table);
+        self.retune(p, SampleRate::new(self.fs as f32));
+        old
+    }
+
+    /// Number of loop designs made at run time so far: only fallbacks (a pitch outside the table; parameters
+    /// changed by `retune` without a new table). Note-ons, bends and re-terminations within the table make none.
+    pub fn design_calls(&self) -> u32 {
+        self.design_calls
+    }
+
+    fn retermination_with(&mut self, hz: f32, glide_s: f32, force_design: bool) {
         let fs = self.fs;
         let hz = f64::from(hz).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        // within the bend range, in semitones
+        let near = (hz / self.design_hz).log2().abs() * 12.0 <= BEND_RANGE;
+        if force_design || !near {
+            let from_table = if self.table_ok { self.table.nearest(hz) } else { None };
+            let (d, at) = match from_table {
+                Some((d, node_hz)) => (*d, node_hz),
+                None => {
+                    // outside the table, or its parameters are gone: the slow path, counted
+                    self.design_calls = self.design_calls.wrapping_add(1);
+                    let d = design_loop_biquad(
+                        fs,
+                        hz,
+                        f64::from(self.p.inharmonicity),
+                        waveguide_sections(&self.p),
+                        &self.p.t60,
+                        &[0.0, 1.0],
+                    );
+                    (d, hz)
+                }
+            };
+            self.disp.set(&d.biquad);
+            self.loss.set(&d.loss, fs);
+            self.base_g = d.loss.g as f32;
+            self.design = d;
+            self.design_hz = at;
+        }
+        // the design's own lengths and reads at its pitch, moved by the pitch-dependent part of the phase condition:
+        // at the designed pitch this is the design exactly (a note-on sounds as designed), and a bend starts with no jump
+        let (t0, r0) = Self::loop_targets(fs, self.design_hz, &self.design);
+        let (t1, r1) = Self::loop_targets(fs, hz, &self.design);
+        let tau = [self.design.tau_eff[0] + t1[0] - t0[0], self.design.tau_eff[1] + t1[1] - t0[1]];
+        let read = [self.design.read_delay[0] + r1[0] - r0[0], self.design.read_delay[1] + r1[1] - r0[1]];
         self.pitch = hz;
-        let d =
-            design_loop(fs, hz, f64::from(self.p.inharmonicity), self.p.sections as usize, &self.p.t60, &[0.0, 1.0]);
-        self.disp.set(&d.dispersion);
-        self.loss.set(&d.loss, fs);
-        self.base_g = d.loss.g as f32;
-        self.design = d;
         self.mot_gain = (TWO_PI * hz / fs) as f32;
         self.mot_pole = libm::exp(-TWO_PI * hz / fs / 8.0) as f32;
         self.tap_pole = libm::exp(-TWO_PI * hz / fs / 16.0) as f32;
         self.apply_damp_gain();
-        self.positions();
+        self.tau_target = tau;
+        self.read_target = read;
+        self.quiet_run = 0;
+        self.quiet_need = 2 * (tau[0] + tau[1]) as usize + 64;
         let glide = (f64::from(glide_s) * fs) as u32;
         if self.env > 1e-5 && glide > 1 {
+            let g = f64::from(glide);
             self.ramp = glide;
-            self.dr_step = (d.read_delay[0] - self.dr) / f64::from(glide);
-            self.dl_step = (d.read_delay[1] - self.dl) / f64::from(glide);
+            self.dr_step = (read[0] - self.dr) / g;
+            self.dl_step = (read[1] - self.dl) / g;
+            for i in 0..2 {
+                self.tau_step[i] = (tau[i] - self.tau_now[i]) / g;
+            }
         } else {
             self.ramp = 0;
-            self.dr = d.read_delay[0];
-            self.dl = d.read_delay[1];
+            self.dr = read[0];
+            self.dl = read[1];
+            self.tau_now = tau;
             self.wr = read3_weights(self.dr);
             self.wl = read3_weights(self.dl);
         }
+        self.positions();
     }
 }
 
@@ -325,14 +697,21 @@ impl Stage for Waveguide {
         let fs = rate.hz_f64();
         let min = f64::from(p.min_pitch_hz).max(1.0);
         let cap = (fs / min) as usize / 2 + 16;
-        let design = design_loop(
-            fs,
-            f64::from(p.pitch_hz),
-            f64::from(p.inharmonicity),
-            p.sections as usize,
-            &p.t60,
-            &[0.0, 1.0],
-        );
+        let table = DesignTable::for_params(fs, p);
+        let (design, design_hz) = match table.nearest(f64::from(p.pitch_hz)) {
+            Some((d, node_hz)) => (*d, node_hz),
+            None => (
+                design_loop_biquad(
+                    fs,
+                    f64::from(p.pitch_hz),
+                    f64::from(p.inharmonicity),
+                    waveguide_sections(p),
+                    &p.t60,
+                    &[0.0, 1.0],
+                ),
+                f64::from(p.pitch_hz),
+            ),
+        };
         let mut w = Self {
             fs,
             p: *p,
@@ -347,7 +726,7 @@ impl Stage for Waveguide {
             ramp: 0,
             wr: read3_weights(1.0),
             wl: read3_weights(1.0),
-            disp: Dispersion::new(&design.dispersion),
+            disp: BiquadDispersion::new(&design.biquad),
             loss: LossFilter::new(&design.loss, fs),
             base_g: design.loss.g as f32,
             damp: 0.0,
@@ -370,6 +749,16 @@ impl Stage for Waveguide {
             tap_count: 0,
             tap_pole: 0.0,
             tap_gain: (1.0 / fs) as f32,
+            quiet_run: 0,
+            quiet_need: 0,
+            design_hz,
+            design_calls: 0,
+            table,
+            table_ok: true,
+            tau_now: design.tau_eff,
+            tau_target: design.tau_eff,
+            tau_step: [0.0; 2],
+            read_target: design.read_delay,
         };
         w.retermination(p.pitch_hz, 0.0);
         w
@@ -380,7 +769,10 @@ impl Stage for Waveguide {
         self.nut_gain = p.nut_reflection.clamp(-1.0, 0.0);
         self.bridge_gain = p.bridge_reflection.clamp(-1.0, 0.0);
         let glide = p.glide_s;
-        self.retermination(self.pitch as f32, glide);
+        // new parameters change the filters: the design comes from the table when it was built for them; if not, a
+        // full design at run time (counted): the model should hand over a new table first (`retune_with_table`)
+        self.table_ok = self.table.matches(self.fs, p);
+        self.retermination_with(self.pitch as f32, glide, true);
     }
 
     fn reset(&mut self) {
@@ -394,14 +786,31 @@ impl Stage for Waveguide {
         self.tap_disp = [0.0; MAX_TAPS];
         self.tap_vel = [0.0; MAX_TAPS];
         self.ramp = 0;
-        self.dr = self.design.read_delay[0];
-        self.dl = self.design.read_delay[1];
+        self.quiet_run = 0;
+        self.dr = self.read_target[0];
+        self.dl = self.read_target[1];
+        self.tau_now = self.tau_target;
         self.wr = read3_weights(self.dr);
         self.wl = read3_weights(self.dl);
+    }
+
+    /// Asleep-able once a whole loop delay (and more) has passed with every signal below the sleep level: the
+    /// rails then hold nothing above it, and the filters, which remember only a few samples, hold nothing either.
+    /// A note wakes it (any new force, or the chain's `reset`, which starts a clean run).
+    fn is_quiet(&self) -> bool {
+        self.quiet_run >= self.quiet_need && self.drive == 0.0 && self.ramp == 0
     }
 }
 
 impl Resonator for Waveguide {
+    fn swap_design(&mut self, fresh: &mut Self) {
+        Waveguide::swap_design(self, fresh);
+    }
+
+    fn exact_contact(&self) -> Option<ContactState> {
+        Some(self.contact_state())
+    }
+
     fn set_pitch(&mut self, hz: f32) {
         let glide = self.p.glide_s;
         self.retermination(hz, glide);
@@ -417,17 +826,25 @@ impl Resonator for Waveguide {
         if self.ramp > 0 {
             self.dr += self.dr_step;
             self.dl += self.dl_step;
+            for i in 0..2 {
+                self.tau_now[i] += self.tau_step[i];
+            }
             self.ramp -= 1;
             if self.ramp == 0 {
-                self.dr = self.design.read_delay[0];
-                self.dl = self.design.read_delay[1];
+                self.dr = self.read_target[0];
+                self.dl = self.read_target[1];
+                self.tau_now = self.tau_target;
             }
             self.wr = read3_weights(self.dr);
             self.wl = read3_weights(self.dl);
+            // the excitation, pickup and tap ages follow the gliding rails
+            self.positions();
         }
         // nut end: left rail out -> dispersion -> loss -> reflection -> right rail in
         let b = self.left.read3_with(self.wl.0, &self.wl.1);
-        let c = flush(self.nut_gain * self.loss.tick(self.disp.tick(b)));
+        let d = self.disp.tick(b);
+        let lo = self.loss.tick(d);
+        let c = flush(self.nut_gain * lo);
         if !c.is_finite() {
             self.reset();
             return ResonatorOut::default();
@@ -446,11 +863,15 @@ impl Resonator for Waveguide {
         let contact = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
         let pick_v = self.right.read_linear(self.pick_age_r) + self.left.read_linear(self.pick_age_l);
         self.mot = flush(self.mot * self.mot_pole + pick_v * self.mot_gain);
+        let level = crate::chain::SLEEP_LEVEL;
+        let mut loud = [b, d, lo, a, force_in, contact, pick_v, self.mot].iter().any(|v| v.abs() >= level);
         for i in 0..self.tap_count {
             let v = self.right.read_linear(self.tap_age_r[i]) + self.left.read_linear(self.tap_age_l[i]);
             self.tap_vel[i] = v;
             self.tap_disp[i] = flush(self.tap_disp[i] * self.tap_pole + v * self.tap_gain);
+            loud |= v.abs() >= level || self.tap_disp[i].abs() >= level;
         }
+        self.quiet_run = if loud { 0 } else { self.quiet_run.saturating_add(1) };
         let bridge_force = a - self.bridge_gain * a;
         self.env = (self.env * 0.9998).max(a.abs()).max(force_in.abs());
         ResonatorOut { bridge_force, contact_velocity: contact, motion: self.mot }
@@ -476,9 +897,11 @@ impl Resonator for Waveguide {
         self.positions();
     }
 
+    /// Single polarisation: the horizontal displacement and motion are zero (the string moves in one plane).
     fn read_taps(&self, out: &mut TapReading) {
         out.count = self.tap_count as u8;
         out.displacement = self.tap_disp;
+        out.displacement_h = [0.0; MAX_TAPS];
         out.velocity = self.tap_vel;
         out.motion_h = 0.0;
     }
@@ -528,6 +951,188 @@ mod tests {
         assert_eq!(w.tick(0.0), ResonatorOut::default());
     }
 
+    /// Worst error of the contact read-back against the exact identity `read = free + coupling * F`, over a
+    /// force sequence at a fractional contact position; also the worst error of the nominal identity
+    /// `read = free + F` (what the exciters assumed before the contact state).
+    fn read_back_errors(excite_pos: f32, hz: f32) -> (f32, f32) {
+        let p = StringParams { pitch_hz: hz, excite_pos, ..StringParams::default() };
+        let mut w = Waveguide::new(&p, SampleRate::new(48000.0));
+        w.set_pitch(hz);
+        let (mut exact, mut nominal) = (0.0f32, 0.0f32);
+        for i in 0..6000 {
+            // a pulse train with a wide spectrum, then free ringing
+            let f = if i < 2000 { 0.7 * libm::sinf(0.37 * i as f32) * (-(i as f32) / 400.0).exp() } else { 0.0 };
+            let s = w.contact_state();
+            let out = w.tick(f);
+            let read = out.contact_velocity;
+            exact = exact.max((read - (s.free_velocity + s.coupling * f)).abs());
+            nominal = nominal.max((read - (s.free_velocity + f)).abs());
+        }
+        (exact, nominal)
+    }
+
+    #[test]
+    fn contact_read_back_is_the_exact_sum_of_the_rails_after_the_force() {
+        for &x in &[0.1f32, 0.2, 0.2137, 0.25, 0.3333, 0.5, 0.71] {
+            for &hz in &[98.0f32, 261.6, 440.0] {
+                let (exact, nominal) = read_back_errors(x, hz);
+                assert!(exact < 1e-5, "x {x} hz {hz}: exact identity off by {exact}");
+                // the nominal identity is off at fractional positions: that is the error the exciters had
+                if (x * 1.0).fract() > 0.05 {
+                    assert!(nominal > 1e-3, "x {x} hz {hz}: nominal identity not off ({nominal})");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn coupling_is_one_on_integer_samples_and_half_at_half_samples() {
+        let p = StringParams { pitch_hz: 110.0, excite_pos: 0.2, ..StringParams::default() };
+        let w = Waveguide::new(&p, SampleRate::new(48000.0));
+        let s = w.contact_state();
+        assert!(s.coupling > 0.5 && s.coupling <= 1.0);
+        // a string whose contact rails both sit on whole samples couples fully
+        let (fr, fl) = (w.exc_age_r.fract(), w.exc_age_l.fract());
+        let c = 0.5 * (((1.0 - fr) * (1.0 - fr) + fr * fr) + ((1.0 - fl) * (1.0 - fl) + fl * fl));
+        assert!((c as f32 - s.coupling).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_passive_contact_never_adds_energy_at_fractional_positions() {
+        // a dashpot on the contact, F = -g v with v = free + c F: its power F v = -g free^2 / (1 + c g)^2 is never
+        // positive, whatever c (checked on the exact read-back, per sample)
+        for &x in &[0.2137f32, 0.3333, 0.5] {
+            let p = StringParams { pitch_hz: 110.0, excite_pos: x, ..StringParams::default() };
+            let mut w = Waveguide::new(&p, SampleRate::new(48000.0));
+            let _ = pluck(&mut w, 1);
+            let g = 2.0f64;
+            for _ in 0..4000 {
+                let s = w.contact_state();
+                let f = -g * f64::from(s.free_velocity) / (1.0 + f64::from(s.coupling) * g);
+                let out = w.tick(f as f32);
+                let v_post = f64::from(out.contact_velocity);
+                assert!(f * v_post <= 1e-6, "x {x}: dashpot power {}", f * v_post);
+            }
+            // the tap sum is not the loop's whole energy (the loss filter's state is not in it), so the damping is
+            // checked on the rails' level: the dashpot has taken the string down
+            assert!(w.rail_energy() < 1e-3, "x {x}: the dashpot did not damp: {}", w.rail_energy());
+        }
+    }
+
+    #[test]
+    fn a_plucked_damped_string_sleeps_and_wakes_like_a_fresh_one() {
+        let p = StringParams::default();
+        let mut a = Waveguide::new(&p, SampleRate::new(48000.0));
+        a.damp(1.0);
+        let _ = pluck(&mut a, 1);
+        let mut n = 0;
+        while !a.is_quiet() {
+            a.tick(0.0);
+            n += 1;
+            assert!(n < 200_000, "the string never slept");
+        }
+        // asleep means the outputs are below the level too
+        assert!(a.tick(0.0).bridge_force.abs() < crate::chain::SLEEP_LEVEL);
+        // the chain resets a sleeping element; a new note on it must match the same note on a fresh string
+        a.reset();
+        let mut fresh = Waveguide::new(&p, SampleRate::new(48000.0));
+        fresh.damp(1.0);
+        // a never-slept string has settled its gain glide and holds nothing: the same state the reset gives
+        for _ in 0..2000 {
+            fresh.tick(0.0);
+        }
+        let (x, y) = (pluck(&mut a, 3000), pluck(&mut fresh, 3000));
+        for (i, (u, v)) in x.iter().zip(&y).enumerate() {
+            assert!((u - v).abs() < 1e-6, "sample {i}: woken {u} vs fresh {v}");
+        }
+    }
+
+    /// Frequency of the strongest partial of `x` within `hz +- 2`, to a few hundredths of a hertz.
+    fn peak_hz(x: &[f32], hz: f64) -> f64 {
+        let fs = 48000.0;
+        let best = |f: f64| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (i, &v) in x.iter().enumerate() {
+                let ph = core::f64::consts::TAU * f * i as f64 / fs;
+                re += f64::from(v) * libm::cos(ph);
+                im -= f64::from(v) * libm::sin(ph);
+            }
+            re * re + im * im
+        };
+        let mut f = hz - 2.0;
+        let (mut bf, mut bm) = (f, -1.0);
+        while f <= hz + 2.0 {
+            let m = best(f);
+            if m > bm {
+                bm = m;
+                bf = f;
+            }
+            f += 0.02;
+        }
+        bf
+    }
+
+    #[test]
+    fn a_bend_within_two_semitones_makes_no_design_and_follows_the_pitch() {
+        let fs = 48000.0;
+        for &note in &[110.0f32, 147.0, 196.0, 220.0, 262.0, 330.0] {
+            let p = StringParams { pitch_hz: note, ..StringParams::default() };
+            let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+            let base = w.design_calls();
+            // a bend sweep of +-1.5 semitones, a message every 64 samples (the chain's bend rate)
+            let mut t = 0usize;
+            for k in 0..200 {
+                let st = 1.5 * libm::sinf(k as f32 * 0.1);
+                w.set_pitch(note * libm::powf(2.0, st / 12.0));
+                for _ in 0..64 {
+                    w.tick(0.0);
+                    t += 1;
+                }
+            }
+            assert_eq!(w.design_calls(), base, "note {note}: a bend made a design");
+            assert!(t > 0);
+        }
+    }
+
+    #[test]
+    fn a_bend_follows_the_pitch_within_a_cent_and_does_not_click() {
+        let fs = 48000.0;
+        let note = 220.0f32;
+        let target = f64::from(note) * libm::pow(2.0, 1.5 / 12.0);
+        let p = StringParams { pitch_hz: note, ..StringParams::default() };
+        // reference: the same string, same pluck, not bent: its steps over the same window
+        let mut steady = Waveguide::new(&p, SampleRate::new(fs as f32));
+        let _ = pluck(&mut steady, 6000);
+        let ref_out: Vec<f32> = (0..63 * 64).map(|_| steady.tick(0.0).bridge_force).collect();
+        let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+        let mut out = pluck(&mut w, 6000);
+        // the bend: up 1.5 semitones over 4000 samples in messages of 64, then hold
+        let mut bend_out = Vec::new();
+        for k in 0..63 {
+            w.set_pitch((f64::from(note) * libm::pow(2.0, 1.5 * (k as f64 + 1.0) / 63.0 / 12.0)) as f32);
+            for _ in 0..64 {
+                bend_out.push(w.tick(0.0).bridge_force);
+            }
+        }
+        out.extend(bend_out.iter().copied());
+        for _ in 0..16384 {
+            out.push(w.tick(0.0).bridge_force);
+        }
+        assert_eq!(w.design_calls(), 0, "the bend made a design");
+        // pitch: the held tail (the last 16384 samples) against the target
+        let tail = &out[out.len() - 16384..];
+        let f = peak_hz(tail, target);
+        let cents = 1200.0 * libm::log2(f / target);
+        println!("BEND pitch {f:.3} Hz target {target:.3} Hz error {cents:.3} cents");
+        assert!(cents.abs() < 1.0, "pitch {f} Hz vs target {target} Hz: {cents} cents");
+        // no click: the largest sample step during the bend is comparable to the steady string's
+        let step = |x: &[f32]| x.windows(2).map(|w| (w[1] - w[0]).abs()).fold(0.0f32, f32::max);
+        let steady_step = step(&ref_out);
+        let bend_step = step(&bend_out);
+        println!("BEND step {bend_step:.5} unbent {steady_step:.5} ratio {:.3}", bend_step / steady_step);
+        assert!(bend_step < 1.5 * steady_step, "bend step {bend_step} vs unbent {steady_step}");
+    }
+
     #[test]
     fn nan_input_resets_the_string() {
         let mut w = Waveguide::new(&StringParams::default(), SampleRate::new(48000.0));
@@ -536,5 +1141,187 @@ mod tests {
             let o = w.tick(0.0);
             assert!(o.bridge_force.is_finite() && o.motion.is_finite());
         }
+    }
+
+    fn stiff_params(hz: f32, b: f32, sections: u8) -> StringParams {
+        StringParams {
+            pitch_hz: hz,
+            inharmonicity: b,
+            sections,
+            min_pitch_hz: 40.0,
+            excite_pos: 0.13,
+            t60: T60Curve::two_point(100.0, 6.0, 4000.0, 3.0),
+            ..StringParams::default()
+        }
+    }
+
+    #[test]
+    fn note_on_looks_the_design_up_and_makes_none() {
+        let fs = 48000.0;
+        let p = stiff_params(110.0, 3e-4, 8);
+        let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+        assert!(w.table().len() > 10);
+        assert_eq!(w.design_calls(), 0, "building the string made a run-time design");
+        // notes across the table, between its nodes and far apart (re-terminations: legato, fret changes)
+        for &hz in &[41.0f32, 55.0, 73.4, 98.0, 110.0, 123.5, 155.6, 196.0, 247.3, 311.1, 392.0, 440.0] {
+            w.set_pitch(hz);
+            assert!((w.pitch_hz() - f64::from(hz)).abs() < 1e-9);
+            for _ in 0..8 {
+                w.tick(0.0);
+            }
+        }
+        assert_eq!(w.design_calls(), 0, "a note-on made a design");
+        // outside the table (above four times the built pitch) the slow path runs, and is counted
+        w.set_pitch(1500.0);
+        assert_eq!(w.design_calls(), 1);
+        w.set_pitch(110.0);
+        // the same parameters share one table
+        let w2 = Waveguide::new(&p, SampleRate::new(fs as f32));
+        assert!(Arc::ptr_eq(w.table(), w2.table()));
+        // a retune with a new table makes no design either, and hands back the old table
+        let p2 = stiff_params(110.0, 5e-4, 8);
+        let t2 = DesignTable::for_params(fs, &p2);
+        let calls = w.design_calls();
+        let old = w.retune_with_table(&p2, t2);
+        assert!(old.matches(fs, &p));
+        w.set_pitch(220.0);
+        assert_eq!(w.design_calls(), calls, "a retune with a table made a design");
+    }
+
+    /// Frequency of the partial of `x` near `hz`: Hann-windowed DFT scan, then parabolic refinement.
+    fn partial_hz(x: &[f32], hz: f64) -> f64 {
+        let fs = 48000.0;
+        let n = x.len() as f64;
+        let mag = |f: f64| {
+            let (mut re, mut im) = (0.0f64, 0.0f64);
+            for (i, &v) in x.iter().enumerate() {
+                let w = 0.5 - 0.5 * libm::cos(TWO_PI * i as f64 / n);
+                let ph = TWO_PI * f * i as f64 / fs;
+                re += w * f64::from(v) * libm::cos(ph);
+                im -= w * f64::from(v) * libm::sin(ph);
+            }
+            re * re + im * im
+        };
+        let step = 0.02;
+        let (mut bf, mut bm) = (hz, -1.0);
+        let mut f = hz * 0.99;
+        while f <= hz * 1.01 {
+            let m = mag(f);
+            if m > bm {
+                bm = m;
+                bf = f;
+            }
+            f += step * hz.max(100.0) / 100.0;
+        }
+        // golden-section polish
+        let (mut lo, mut hi) = (bf - step * hz.max(100.0) / 100.0, bf + step * hz.max(100.0) / 100.0);
+        for _ in 0..30 {
+            let (a, b) = (lo + 0.382 * (hi - lo), lo + 0.618 * (hi - lo));
+            if mag(a) > mag(b) {
+                hi = b;
+            } else {
+                lo = a;
+            }
+        }
+        0.5 * (lo + hi)
+    }
+
+    #[test]
+    fn a_rendered_string_has_the_inharmonic_partials_of_its_design() {
+        let fs = 48000.0;
+        for &(hz, b, k) in &[(110.0f32, 3e-4f32, 8u8), (82.4, 5e-4, 8), (220.0, 2e-4, 8)] {
+            let p = stiff_params(hz, b, k);
+            let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+            let design = *w.design();
+            let out = pluck(&mut w, 1 + 65536);
+            let x = &out[2000..];
+            let f1 = f64::from(hz);
+            // the measured fundamental sets the reference: partial j is j f sqrt(1 + B j^2)/sqrt(1 + B)
+            let mut worst = 0.0f64;
+            for j in 1..=8usize {
+                let want = f1 * dispersion::partial_ratio(j, f64::from(b));
+                let got = partial_hz(x, want);
+                let c = 1200.0 * libm::log2(got / want);
+                println!("  partial {j}: {c:.3} c");
+                worst = worst.max(c.abs());
+            }
+            println!(
+                "rendered {hz} Hz B {b:.0e}: {} sections, design worst {:.3} c, rendered worst (partials 1..8) {worst:.3} c",
+                design.biquad.sections, design.biquad.max_cents
+            );
+            assert!(design.biquad.sections > 0 && design.biquad.max_cents <= 0.3, "{:?}", design.biquad);
+            assert!(worst <= design.biquad.max_cents + 0.2, "{hz} Hz: rendered {worst} c, design {}", design.biquad.max_cents);
+        }
+    }
+
+    #[test]
+    fn the_table_sits_on_the_projects_tuning_grid() {
+        let fs = 48000.0;
+        // a 432 Hz project with a stretch and a temperament: every key of it is a node, not just those of A = 440
+        let mut tuning = TuningGrid::equal(432.0);
+        tuning.stretch_cents_per_octave = 2.0;
+        tuning.cents[4] = -13.7; // E, a just third
+        let p = StringParams { tuning, ..stiff_params(216.0, 3e-4, 8) };
+        let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+        assert_eq!(w.design_calls(), 0);
+        for key in 36..=80 {
+            let hz = tuning.key_hz(key);
+            let (_, at) = w.table().nearest(hz).expect("in the table");
+            assert!((at / hz - 1.0).abs() < 1e-9, "key {key}: node {at} for {hz}");
+            w.set_pitch(hz as f32);
+        }
+        assert_eq!(w.design_calls(), 0, "a key of the grid made a design");
+        // the design at a key is that key's own: its period is the key's
+        let (d, at) = w.table().nearest(tuning.key_hz(57)).unwrap();
+        assert!((d.period - fs / at).abs() < 1e-9);
+        // a table for another grid is another table
+        let q = StringParams { tuning: TuningGrid::EQUAL, ..p };
+        assert!(!w.table().matches(fs, &q));
+        // a pitch between keys takes the nearest node and still tunes exactly
+        let hz = 0.5 * (tuning.key_hz(60) + tuning.key_hz(61));
+        w.set_pitch(hz as f32);
+        assert!((w.pitch_hz() / f64::from(hz as f32) - 1.0).abs() < 1e-9);
+        assert_eq!(w.design_calls(), 0);
+    }
+
+    #[test]
+    fn a_note_on_at_a_432_hz_a4_hits_its_node_exactly_with_no_fallback() {
+        let fs = 48000.0;
+        let tuning = TuningGrid::equal(432.0);
+        let p = StringParams { tuning, ..stiff_params(216.0, 3e-4, 8) };
+        let mut w = Waveguide::new(&p, SampleRate::new(fs as f32));
+        for key in [57, 64, 69, 76] {
+            let hz = crate::control::key_hz_in(&tuning, key as u8);
+            let (_, node) = w.table().nearest(f64::from(hz)).expect("in the table");
+            assert_eq!(node as f32, hz, "key {key}: the node is the key's pitch");
+            w.set_pitch(hz);
+            assert_eq!(w.pitch_hz() as f32, hz);
+        }
+        assert_eq!(crate::control::key_hz_in(&tuning, 69), 432.0);
+        assert_eq!(w.design_calls(), 0, "a note-on fell back to a design");
+        // on the 440 grid the same string would put A4 between nodes (432 is 32 cents flat of 440)
+        let other = DesignTable::for_params(fs, &StringParams { tuning: TuningGrid::EQUAL, ..p });
+        let (_, n) = other.nearest(432.0).unwrap();
+        assert!((n - 432.0).abs() > 1.0);
+    }
+
+    #[test]
+    fn a_string_takes_the_prebuilt_table_of_a_fresh_one_and_hands_back_its_own() {
+        let fs = 48000.0;
+        let rate = SampleRate::new(fs as f32);
+        let p1 = stiff_params(110.0, 3e-4, 8);
+        let p2 = stiff_params(110.0, 6e-4, 8);
+        let mut running = Waveguide::new(&p1, rate);
+        let mut fresh = Waveguide::new(&p2, rate); // built off the audio thread
+        let _ = pluck(&mut running, 100);
+        running.swap_design(&mut fresh);
+        assert!(fresh.table().matches(fs, &p1), "the old table went back in the fresh string");
+        running.retune(&p2, rate);
+        running.set_pitch(146.8);
+        assert_eq!(running.design_calls(), 0, "the retune with the swapped table made a design");
+        assert!(running.table().matches(fs, &p2));
+        // and the string rings on at the new design's partials
+        let out = pluck(&mut running, 30000);
+        assert!(out.iter().all(|v| v.is_finite()));
     }
 }

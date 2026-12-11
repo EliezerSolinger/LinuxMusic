@@ -30,8 +30,14 @@ pub trait Overrides: Copy + Debug + Send + Sync + 'static {
 pub trait Resolve {
     /// The flat block.
     type Out: Copy;
-    /// Resolve; panics only if the chain is deeper than [`MAX_DEPTH`] (a bug caught by the preset tests).
-    fn resolve(&'static self) -> Self::Out;
+    /// Resolve. Fails (never panics) when the chain is too deep or a component is malformed: the build path of a
+    /// plugin turns the error into a failed load.
+    fn try_resolve(&'static self) -> Result<Self::Out, PresetError>;
+    /// Resolve, panicking on error. For tests only: production code uses [`Resolve::try_resolve`].
+    #[cfg(test)]
+    fn resolve(&'static self) -> Self::Out {
+        self.try_resolve().expect("preset resolves")
+    }
 }
 
 /// Why a resolution failed.
@@ -39,6 +45,8 @@ pub trait Resolve {
 pub enum PresetError {
     /// The `base` chain is longer than [`MAX_DEPTH`] (or loops).
     TooDeep,
+    /// A pickup setup has more pickups than [`MAX_PICKUPS`](crate::components::MAX_PICKUPS): refused, not truncated.
+    TooManyPickups,
 }
 
 /// A layer of overrides over a parent. `None` fields inherit.
@@ -76,9 +84,12 @@ impl<O: Overrides> Layer<O> {
         }
         Some(n)
     }
+}
 
-    /// Resolve base-first over the root defaults.
-    pub fn try_resolve(&'static self) -> Result<O::Out, PresetError> {
+impl<O: Overrides> Resolve for Layer<O> {
+    type Out = O::Out;
+    /// Resolves base-first over the root defaults.
+    fn try_resolve(&'static self) -> Result<O::Out, PresetError> {
         let depth = self.depth().ok_or(PresetError::TooDeep)?;
         let mut chain: [Option<&'static Layer<O>>; MAX_DEPTH] = [None; MAX_DEPTH];
         let mut cur = self;
@@ -93,13 +104,6 @@ impl<O: Overrides> Layer<O> {
             layer.set.apply(&mut out);
         }
         Ok(out)
-    }
-}
-
-impl<O: Overrides> Resolve for Layer<O> {
-    type Out = O::Out;
-    fn resolve(&'static self) -> O::Out {
-        self.try_resolve().expect("preset chain deeper than MAX_DEPTH")
     }
 }
 
@@ -121,7 +125,7 @@ impl<O: Overrides> Resolve for Layer<O> {
 ///
 /// static BASE: Layer<StringsO> = Layer::root("base", StringsO { gauge_mm: Some(0.9), ..StringsO::NONE });
 /// static FLAT: Layer<StringsO> = Layer::over("flat", &BASE, StringsO { wound: Some(true), ..StringsO::NONE });
-/// let s = FLAT.resolve();
+/// let s = FLAT.try_resolve().unwrap();
 /// assert_eq!((s.gauge_mm, s.wound), (0.9, true));
 /// ```
 ///

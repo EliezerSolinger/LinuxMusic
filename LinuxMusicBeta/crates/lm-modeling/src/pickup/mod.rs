@@ -17,6 +17,7 @@
 //! Positions are metres from the bridge, displacements metres, everything in Hz-true units. Nothing in `tick`
 //! allocates; `retune` (a control moved) does not either.
 
+pub mod adapter;
 pub mod biquad;
 pub mod circuit;
 pub mod electrostatic;
@@ -27,6 +28,7 @@ pub mod preamp;
 pub mod presets;
 pub mod tine;
 
+pub use adapter::{AdaptError, FULL_SCALE_V, magnetic_params, magnetic_params_with, volts_to_dbfs};
 pub use circuit::{
     Bleed, CoilElectrical, CoilMode, Load, MAX_BRANCHES, MAX_COILS, MAX_POSITIONS, MAX_TONES, MAX_UNITS, MAX_VOLUMES,
     PickupCircuit, PotSpec, SwitchPosition, Taper, ToneSpec, UnitHookup, UnitSpec, WiringControls, WiringSchematic,

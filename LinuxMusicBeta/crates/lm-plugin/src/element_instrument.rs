@@ -32,7 +32,9 @@ use lm_state::ParamSpec;
 use crate::instrument::Glide;
 use crate::state::StateView;
 
-/// Notes followed at once (a note beyond this is not started; its off is ignored)
+/// Notes followed at once: the host's limit, and the limit every model's synth must hold too (a model takes this
+/// constant, so the two never disagree). A note beyond it is not started; its off is ignored and it is counted in
+/// [`ElementInstrument::dropped`].
 pub const MAX_LIVE: usize = 512;
 
 /// A note starting
@@ -95,8 +97,10 @@ pub trait ElementSynth: Send + 'static {
 
     /// A parameter changed (a general control, a level)
     fn set_param(&mut self, index: usize, value: f32);
-    /// A note starts. The model routes it to an element (its router), picks the articulation and excites
-    fn note_on(&mut self, note: &ElementNote);
+    /// A note starts. The model routes it to an element (its router), picks the articulation and excites. Returns
+    /// `false` when the synth has no room for it: the host then does not follow the note (its off is not forwarded)
+    /// and counts it as dropped
+    fn note_on(&mut self, note: &ElementNote) -> bool;
     /// A note ends
     fn note_off(&mut self, id: NoteId, velocity: f32);
     /// A note expression: `Tuning` is semitones added to the note's pitch, `Pressure` and `Timbre` are 0 to 1 (timbre
@@ -210,13 +214,17 @@ impl<M: ElementSynth> ElementInstrument<M> {
         if self.live.contains(&id) {
             return;
         }
-        if self.live.len() == self.live.capacity() {
+        if self.live.len() >= MAX_LIVE {
             self.dropped += 1;
             return;
         }
         let velocity = if velocity.is_finite() { velocity.clamp(0.0, 1.0) } else { 0.0 };
         self.live.push(id);
-        self.synth.note_on(&ElementNote { id, channel, key: key.min(127), velocity });
+        if !self.synth.note_on(&ElementNote { id, channel, key: key.min(127), velocity }) {
+            self.live.pop();
+            self.dropped += 1;
+            return;
+        }
         if let Some(i) = self.early_offs.iter().position(|n| *n == id) {
             self.early_offs.swap_remove(i);
             self.note_off(id, 0.0);
@@ -362,13 +370,15 @@ mod tests {
     struct Mock {
         heard: Vec<Heard>,
         held: usize,
+        /// How many notes it has room for at once; a note beyond is refused
+        room: usize,
         frame: u64,
         generation: u32,
     }
 
     impl Mock {
         fn new() -> Self {
-            Mock { heard: Vec::with_capacity(4096), held: 0, frame: 0, generation: 0 }
+            Mock { heard: Vec::with_capacity(4096), held: 0, room: usize::MAX, frame: 0, generation: 0 }
         }
     }
 
@@ -377,9 +387,13 @@ mod tests {
         fn set_param(&mut self, i: usize, v: f32) {
             self.heard.push(Heard::Param(i, v));
         }
-        fn note_on(&mut self, n: &ElementNote) {
+        fn note_on(&mut self, n: &ElementNote) -> bool {
+            if self.held >= self.room {
+                return false;
+            }
             self.held += 1;
             self.heard.push(Heard::On(n.id.0, n.key, n.velocity));
+            true
         }
         fn note_off(&mut self, id: NoteId, _: f32) {
             self.held -= 1;
@@ -486,6 +500,28 @@ mod tests {
                 Heard::Off(7),
             ]
         );
+    }
+
+    #[test]
+    fn a_note_the_synth_has_no_room_for_is_dropped_and_its_off_is_not_forwarded() {
+        let mut inst = make();
+        inst.synth_mut().room = 2;
+        let mut b = bench(inst);
+        let events = [note_on(0, 1, 60, 1.0), note_on(0, 2, 62, 1.0), note_on(0, 3, 64, 1.0), note_off(20, 3, 64)];
+        b.render(64, 32, &events, true);
+        let h: Vec<_> = heard(&mut b).into_iter().filter(|x| !matches!(x, Heard::Param(..))).collect();
+        assert!(!h.iter().any(|x| matches!(x, Heard::On(3, ..) | Heard::Off(3))), "refused, never followed");
+        let i = b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Mock>>().unwrap();
+        assert_eq!((i.dropped(), i.live_notes()), (1, 2));
+    }
+
+    #[test]
+    fn the_host_holds_at_most_max_live_notes_and_counts_the_rest() {
+        let mut b = bench(make());
+        let events: Vec<_> = (1..=MAX_LIVE as u32 + 1).map(|id| note_on(0, id, 60, 1.0)).collect();
+        b.render(64, 64, &events, true);
+        let i = b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Mock>>().unwrap();
+        assert_eq!((i.live_notes(), i.dropped()), (MAX_LIVE, 1));
     }
 
     #[test]

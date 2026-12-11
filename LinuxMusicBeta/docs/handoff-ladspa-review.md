@@ -116,3 +116,34 @@ Slicer test fixed (key map put the level keys on the whole sample).
   choices; host-side crossfade when a choice field rebuilds a unit; bench draws choice selectors at their value;
   bench binaries for instrument faces; lm-modeling: waveguide `exc_age` contact fix, dispersion allpass, sleep
   gating in Chain; pedal faces for the next classics (Klon etc.) when the other session reports them.
+
+## lm-modeling: phase 1 reinforcement + phase 2 (Baixo LM, Precision) — started 11/12
+User: "reforça a fase 1 com uma base sólida e consistente e faça a fase 2". An audit (read-only, 47 findings +
+M1–M13 missing for a Precision) drove these waves (Haiku agents, disjoint files):
+- DONE (uncommitted): sleep gating in Chain (`Stage::is_quiet`, SLEEP_LEVEL 1e-6, 100 ms; tests/sleep.rs) and
+  PickupInput taps with both polarisations + bridge force (tests/taps.rs).
+- In flight: waveguide.rs contact read-back (exc_age) + waveguide `is_quiet` + `displacement_h` + cheap pitch bends
+  (no design_loop per bend message); dispersion.rs allpass cascade (≤1 cent for bass/piano partials);
+  lm-microfones fixes (proximity term × cosθ — off-axis was ~6 dB too loud; absolute-level tests; band centres from
+  the generator; no asserts on the audio path; DataQuality Nominal; CPU per mic); pickups unification (one data
+  table with sources, components→stage adapter, scale-fraction→metres, smooth pole contact, split-coil humbucking
+  polarity, Precision vol/tone network, output calibration, flush); presets/control (bend on any channel, one
+  MAX_NOTES with drop count, data_quality reset on variations, PresetError for too many pickups, try_resolve in
+  build, per-key pedal count, timbre default 0.5, router hook + channel→string map).
+- Next wave (after those): lab/test honesty (FDTD stiff string 20 partials ≤0.1 cent, convergence order, resonators
+  tests asserting Some, tolerances, bass_notes test that can't fail), the lm-modeling ↔ lm-modeling-lab dev-dep
+  cycle (move cents_error/t60 to a shared place), docs in sync (architecture §1 layout, "no code yet"), then
+  phase 2: fretting/string choice router for bass, fret/finger terminations, noise, articulations (pop, harmonic,
+  palm mute), the Precision ModelPreset, Baixo LM plugin (descriptor/schema/defaults), per-model golden + metrics
+  vs IDMT-SMT-Bass, the face with the vector drawing.
+- Phase 2 prep in flight: docs/baixo-lm-precision.md (research), docs/baixo-lm-reference-measurements.md +
+  crates/lm-modeling-lab/data/idmt_bass_measurements.json (IDMT-SMT-Bass analysis), the Precision vector drawing
+  (crates/lm-gui-plugins/src/instruments/precision_bass.rs + bench bin).
+- 11/12 later: DONE (uncommitted) — presets/control fixes (per-channel bend, MAX_LIVE shared + drop count,
+  Nominal variations, TooManyPickups, try_resolve, per-key pedal, timbre 0.5, FingeringPolicy + StringChannels);
+  exact contact (stage.rs ContactState, Feedback.coupling, Resonator::exact_contact; exciters via contact_from;
+  waveguide is_quiet; cheap bends ±2 st without redesign); IDMT measurements (docs/baixo-lm-reference-measurements.md,
+  lab data json); Precision research doc. In flight: pickups unification (owns pickup/*, components.rs — the
+  failing pickup/golden tests are its mid-change), microfones fixes, 2nd-order dispersion (Sonnet), Precision
+  drawing pass 3 (Sonnet, crates/lm-gui-plugins/src/instruments/precision_bass.rs), bass_audition example
+  (crates/lm-plugins-modeling/examples/bass_audition.rs → ~/Desktop/baixo-lm-audicao/).

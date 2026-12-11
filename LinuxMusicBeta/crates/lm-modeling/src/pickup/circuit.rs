@@ -12,6 +12,7 @@
 //! (superposition): the output is the sum of the filters' outputs. A series pair is one source (summed EMFs,
 //! `L1 + L2 + 2kM`, `R1 + R2`), a parallel pair is two. No allocation anywhere.
 
+use crate::numeric::flush64;
 use lm_dsp::analog::network::{MAX_PARTS, MAX_STATES, Network, NetworkFilter, Part};
 
 /// Most coils across all pickups of an instrument.
@@ -497,7 +498,7 @@ impl PickupCircuit {
             }
             y += f.process(e);
         }
-        y
+        flush64(y)
     }
 
     /// The analog response magnitude at `f` for the same EMF on every coil (each with its string-signal sign):

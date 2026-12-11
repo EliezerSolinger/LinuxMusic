@@ -3,6 +3,7 @@
 //! through the input resistance, a first-order high-pass at `1 / (2 pi R_in (C0 + C_stray))`. The `1 / (1 - y)`
 //! map is anti-aliased with first-order ADAA (its antiderivative is `-ln(1 - y)`), clipped at `y = 0.9`.
 
+use crate::numeric::flush64;
 use crate::rate::SampleRate;
 use crate::stage::{Pickup, PickupInput, Stage};
 
@@ -119,10 +120,10 @@ impl Pickup for ElectrostaticPickup {
         let x = sum;
         let y = self.hp_b * (x - self.hp_x1) + self.hp_a * self.hp_y1;
         self.hp_x1 = x;
-        self.hp_y1 = if y.abs() < 1e-30 { 0.0 } else { y };
+        self.hp_y1 = flush64(y);
         let out = self.gain * y;
         if out.is_finite() {
-            out as f32
+            crate::numeric::silence_floor(out as f32)
         } else {
             self.reset();
             0.0

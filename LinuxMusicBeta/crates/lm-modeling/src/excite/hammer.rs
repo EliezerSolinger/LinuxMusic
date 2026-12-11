@@ -23,6 +23,8 @@
 use super::{admittance, lerp_curve};
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
+use super::contact_from;
+use crate::stage::ContactState;
 use crate::stage::{ContinuousControl, Exciter, Feedback, Stage};
 
 /// Constants of a hammer or mallet.
@@ -197,13 +199,14 @@ impl HammerCore {
         self.k *= s;
     }
 
-    /// One sample: the mean contact force in newton over the substeps, given the string's free velocity.
-    pub(crate) fn step(&mut self, v_free: f64) -> f64 {
+    /// One sample: the mean contact force in newton over the substeps, given the string's free velocity and the
+    /// admittance `a_eff` of the contact (newton to string velocity: `coupling * a`, see `ContactState`).
+    pub(crate) fn step(&mut self, v_free: f64, a_eff: f64) -> f64 {
         if !self.active {
             return 0.0;
         }
         let dt = self.dt;
-        let c = dt / self.m + self.a;
+        let c = dt / self.m + a_eff;
         let decay = libm::exp(-dt / self.tau);
         let mut sum = 0.0;
         for _ in 0..self.sub {
@@ -317,12 +320,20 @@ impl Exciter for Hammer {
     }
 
     fn force(&mut self, fb: &Feedback) -> f32 {
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl Hammer {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
         if !self.core.is_active() {
             self.prev_wave = 0.0;
             return 0.0;
         }
-        let v_free = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
-        let f = self.core.step(v_free);
+        let a_eff = f64::from(s.coupling) * self.a;
+        let f = self.core.step(f64::from(s.free_velocity), a_eff);
         self.prev_wave = is_finite_or_zero((f * self.a) as f32);
         self.prev_wave
     }
@@ -399,7 +410,7 @@ mod tests {
         let mut v = 0.0;
         let mut max_out = 0.0f64;
         for _ in 0..4800 {
-            let f = e.force(&Feedback { contact_velocity: v });
+            let f = e.force(&Feedback { contact_velocity: v, ..Default::default() });
             let o = w.tick(f);
             v = o.contact_velocity;
             assert!(o.bridge_force.is_finite());
@@ -408,6 +419,43 @@ mod tests {
         let eh = 0.5 * m * e.core.vh * e.core.vh;
         assert!(eh < e0);
         assert!(max_out < 20.0, "{max_out}");
+    }
+
+    #[test]
+    fn contact_state_removes_the_read_back_error_of_the_hammer() {
+        // The chain's path gives the hammer the string velocity after the previous force and subtracts that force
+        // at the nominal admittance; the read-back carries it at `coupling * a`, so at a fractional contact point
+        // the hammer's free velocity is off by (1 - coupling) a F. The contact state gives it exactly.
+        let rate = SampleRate::new(FS);
+        let p = HammerParams::grand_c4();
+        for &x in &[0.2137f32, 0.3333, 0.5] {
+            let mut w1 = string(261.6, x);
+            let mut e1 = Hammer::new(&p, rate);
+            e1.trigger(&HammerHit { velocity: 0.8 });
+            let (mut v, mut err_before, mut peak_free, mut f1) = (0.0f32, 0.0f32, 0.0f32, Vec::new());
+            for _ in 0..4800 {
+                let s = w1.contact_state();
+                let fb = Feedback { contact_velocity: v, ..Default::default() };
+                let free_used = fb.contact_velocity - e1.prev_wave;
+                err_before = err_before.max((free_used - s.free_velocity).abs());
+                peak_free = peak_free.max(s.free_velocity.abs());
+                let f = e1.force(&fb);
+                v = w1.tick(f).contact_velocity;
+                f1.push(f);
+            }
+            let mut w2 = string(261.6, x);
+            let mut e2 = Hammer::new(&p, rate);
+            e2.trigger(&HammerHit { velocity: 0.8 });
+            let (_, f2) = run_contact(&mut e2, &mut w2, 4800);
+            let peak = f2.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            let force_err = f1.iter().zip(&f2).fold(0.0f32, |m, (a, b)| m.max((a - b).abs())) / peak;
+            println!("hammer x {x}: free-velocity error before {:.3e} ({:.2}% of peak), force error {:.2}%",
+                err_before, 100.0 * err_before / peak_free.max(1e-9), 100.0 * force_err);
+            assert!(err_before > 1e-3 * peak_free, "x {x}: the nominal path was not off");
+            assert!(force_err > 1e-3, "x {x}: the two paths gave the same force");
+            // the exact path's contact is still a hammer's contact
+            assert!(e2.contact_time_s() > 0.001 && e2.contact_time_s() < 0.004, "{}", e2.contact_time_s());
+        }
     }
 
     #[test]

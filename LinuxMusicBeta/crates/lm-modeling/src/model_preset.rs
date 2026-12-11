@@ -15,9 +15,11 @@
 //! * The model chain is at most [`MAX_DEPTH`](crate::preset::MAX_DEPTH) long; deeper is an error.
 
 use crate::components::{
-    BodyDef, BodyDefO, BridgeDef, BridgeDefO, HammerDef, HammerDefO, Lerp, MAX_PICKUPS, NO_PICKUPS, NeckDef, NeckDefO,
-    PickupDef, PickupDefO, PickupSetup, StringSet, StringSetO, mix,
+    BodyDef, BodyDefO, BridgeDef, BridgeDefO, HammerDef, HammerDefO, Lerp, MAX_PICKUPS, NO_RIG, NeckDef, NeckDefO,
+    PickupDef, PickupDefO, PickupRig, StringSet, StringSetO, mix,
 };
+use crate::pickup::circuit::WiringSchematic;
+use crate::pickup::presets::NO_WIRING;
 use crate::preset::{Layer, MAX_DEPTH, Overrides, PresetError, Resolve, Resolved};
 use crate::{Controls, Family};
 
@@ -157,8 +159,8 @@ pub struct ModelPreset {
     /// Optional "old" strings as their own preset: when present the strings control interpolates between the two
     /// presets instead of along the set's age curve.
     pub strings_old: Pick<Layer<StringSetO>>,
-    /// Pickups placed on the string.
-    pub pickups: Pick<PickupSetup>,
+    /// Pickups placed on the string, with the wiring that connects them (selector, pots, tone caps).
+    pub pickups: Pick<PickupRig>,
     /// Body.
     pub body: Pick<Layer<BodyDefO>>,
     /// Neck and frets.
@@ -184,7 +186,8 @@ impl ModelPreset {
             blurb: base.blurb,
             family: base.family,
             revision: 1,
-            data_quality: base.data_quality,
+            // a variation changes the numbers it changes: it is nominal until it says otherwise
+            data_quality: DataQuality::Nominal,
             base: Some(base),
             strings: Pick::Inherit,
             strings_old: Pick::Inherit,
@@ -249,9 +252,13 @@ impl ModelPreset {
         }
         Ok((out, depth))
     }
+}
 
-    /// Resolve to a flat block.
-    pub fn try_resolve(&'static self) -> Result<ModelParams, PresetError> {
+impl Resolve for ModelPreset {
+    type Out = ModelParams;
+
+    /// Resolve to a flat block. Fails on a chain that is too deep, or on more pickups than a setup can hold.
+    fn try_resolve(&'static self) -> Result<ModelParams, PresetError> {
         let (chain, depth) = self.chain()?;
         let models = || chain[..depth].iter().flatten().copied();
         fn first<T: 'static>(
@@ -260,6 +267,13 @@ impl ModelPreset {
         ) -> Option<&'static T> {
             models.find_map(|m| f(m).get())
         }
+        // the slot's layer resolved, or the component's root defaults when no model of the chain picks one
+        fn slot<O: Overrides>(layer: Option<&'static Layer<O>>) -> Result<O::Out, PresetError> {
+            match layer {
+                Some(l) => l.try_resolve(),
+                None => Ok(<O::Out as Resolved>::ROOT),
+            }
+        }
 
         // Overrides accumulate base-first: later (more derived) layers win.
         let mut ov = ModelOverrides::NONE;
@@ -267,41 +281,42 @@ impl ModelPreset {
             merge(&mut ov, &m.overrides);
         }
 
-        let mut strings = first(models(), |m| m.strings).map_or(<StringSet as Resolved>::ROOT, |l| l.resolve());
+        let mut strings = slot(first(models(), |m| m.strings))?;
         ov.strings.apply(&mut strings);
-        let strings_old = first(models(), |m| m.strings_old).map(|l| {
-            let mut s = l.resolve();
-            ov.strings.apply(&mut s);
-            s
-        });
+        let strings_old = match first(models(), |m| m.strings_old) {
+            Some(l) => {
+                let mut s = l.try_resolve()?;
+                ov.strings.apply(&mut s);
+                Some(s)
+            }
+            None => None,
+        };
 
-        let setup = first(models(), |m| m.pickups).unwrap_or(&NO_PICKUPS);
+        let rig = first(models(), |m| m.pickups).unwrap_or(&NO_RIG);
+        let setup = rig.setup;
+        if setup.pickups.len() > MAX_PICKUPS {
+            return Err(PresetError::TooManyPickups);
+        }
         let mut pickups = ResolvedPickups::EMPTY;
-        for (i, p) in setup.pickups.iter().take(MAX_PICKUPS).enumerate() {
+        pickups.wiring = *rig.wiring;
+        for (i, p) in setup.pickups.iter().enumerate() {
             let mut def = p.pickup.try_resolve()?;
             ov.pickup.apply(&mut def);
             pickups.items[i] = PlacedPickup { def, position: p.position };
             pickups.count = i + 1;
         }
 
-        let mut body = first(models(), |m| m.body).map_or(<BodyDef as Resolved>::ROOT, |l| l.resolve());
+        let mut body = slot(first(models(), |m| m.body))?;
         ov.body.apply(&mut body);
-        let mut neck = first(models(), |m| m.neck).map_or(<NeckDef as Resolved>::ROOT, |l| l.resolve());
+        let mut neck = slot(first(models(), |m| m.neck))?;
         ov.neck.apply(&mut neck);
-        let mut hammer = first(models(), |m| m.hammer).map_or(<HammerDef as Resolved>::ROOT, |l| l.resolve());
+        let mut hammer = slot(first(models(), |m| m.hammer))?;
         ov.hammer.apply(&mut hammer);
-        let mut bridge = first(models(), |m| m.bridge).map_or(<BridgeDef as Resolved>::ROOT, |l| l.resolve());
+        let mut bridge = slot(first(models(), |m| m.bridge))?;
         ov.bridge.apply(&mut bridge);
         let controls = models().find_map(|m| m.controls).unwrap_or(ControlSpec::ELECTRIC);
 
         Ok(ModelParams { revision: self.revision, strings, strings_old, pickups, body, neck, hammer, bridge, controls })
-    }
-}
-
-impl Resolve for ModelPreset {
-    type Out = ModelParams;
-    fn resolve(&'static self) -> ModelParams {
-        self.try_resolve().expect("model chain deeper than MAX_DEPTH")
     }
 }
 
@@ -335,11 +350,17 @@ pub struct ResolvedPickups {
     pub count: usize,
     /// The slots (unused ones hold defaults).
     pub items: [PlacedPickup; MAX_PICKUPS],
+    /// The wiring the used pickups are connected by (unit `k` is pickup `k`).
+    pub wiring: WiringSchematic,
 }
 
 impl ResolvedPickups {
     const EMPTY: Self =
-        Self { count: 0, items: [PlacedPickup { def: <PickupDef as Resolved>::ROOT, position: 0.0 }; MAX_PICKUPS] };
+        Self {
+            count: 0,
+            items: [PlacedPickup { def: <PickupDef as Resolved>::ROOT, position: 0.0 }; MAX_PICKUPS],
+            wiring: NO_WIRING,
+        };
 
     /// The used pickups.
     pub fn used(&self) -> &[PlacedPickup] {
@@ -450,7 +471,7 @@ mod tests {
         maker: "test",
         year: 1960,
         strings: Pick::Use(&ROUNDWOUND_NICKEL_045_105),
-        pickups: Pick::Use(&PRECISION_SETUP),
+        pickups: Pick::Use(&PRECISION_RIG),
         body: Pick::Use(&BODY_SOLID_ALDER_BASS),
         neck: Pick::Use(&NECK_MAPLE_BASS_34_20),
         bridge: Pick::Use(&BRIDGE_FENDER_BASS_STEEL),
@@ -475,7 +496,7 @@ mod tests {
         ..ModelPreset::over("bass.test-flat-old", "Test bass, flat, tweaked", &FLAT)
     };
     static JAZZ: ModelPreset = ModelPreset {
-        pickups: Pick::Use(&JAZZ_SETUP),
+        pickups: Pick::Use(&JAZZ_RIG),
         strings_old: Pick::Use(&ROUNDWOUND_NICKEL_DEAD),
         controls: Some(ControlSpec { tone: false, ..ControlSpec::ELECTRIC }),
         ..ModelPreset::over("bass.test-jazz", "Test jazz", &BASS)
@@ -619,7 +640,7 @@ mod tests {
         assert_eq!(s.tuned(&Controls { pickup: 0.0, ..Controls::default() }).pickup_gain[0], 1.0);
         // three pickups (Strat): the middle one peaks at 0.5
         static STRAT: ModelPreset =
-            ModelPreset { pickups: Pick::Use(&STRAT_SETUP), ..ModelPreset::over("bass.strat", "strat", &BASS) };
+            ModelPreset { pickups: Pick::Use(&STRAT_RIG), ..ModelPreset::over("bass.strat", "strat", &BASS) };
         let t = STRAT.resolve().tuned(&Controls { pickup: 0.5, ..Controls::default() });
         assert_eq!(t.pickup_gain[..3], [0.0, 1.0, 0.0]);
     }
@@ -641,6 +662,57 @@ mod tests {
         let d1 = p.tuned(&Controls { distance: 1.0, ..Controls::default() }).mic_distance_m;
         assert_eq!(d0, d1);
         assert!((d0 - mix(s.distance_near_m, s.distance_far_m, 0.3)).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_variation_is_nominal_unless_it_says_otherwise() {
+        static MEASURED: ModelPreset = ModelPreset {
+            data_quality: DataQuality::MeasurementBased,
+            ..ModelPreset::root("bass.measured", "measured", Family::Bass)
+        };
+        // swapping the strings changes the numbers: the base's provenance claim does not come along
+        static SWAPPED: ModelPreset = ModelPreset {
+            strings: Pick::Use(&FLATWOUND_SS),
+            ..ModelPreset::over("bass.swapped", "swapped", &MEASURED)
+        };
+        static KEPT: ModelPreset =
+            ModelPreset { data_quality: DataQuality::Analysis, ..ModelPreset::over("bass.kept", "kept", &MEASURED) };
+        assert_eq!(MEASURED.data_quality, DataQuality::MeasurementBased);
+        assert_eq!(SWAPPED.data_quality, DataQuality::Nominal);
+        assert_eq!(KEPT.data_quality, DataQuality::Analysis, "a variation that sets it keeps what it sets");
+    }
+
+    #[test]
+    fn more_pickups_than_a_setup_holds_is_an_error_not_a_truncation() {
+        static FULL_SET: [PickupAt; MAX_PICKUPS] =
+            [PickupAt { pickup: &PRECISION_SPLIT_COIL, position: 0.2 }; MAX_PICKUPS];
+        static TOO_MANY: [PickupAt; MAX_PICKUPS + 1] =
+            [PickupAt { pickup: &PRECISION_SPLIT_COIL, position: 0.2 }; MAX_PICKUPS + 1];
+        static FOUR_SET: PickupSetup = PickupSetup { name: "four", pickups: &FULL_SET };
+        static FIVE_SET: PickupSetup = PickupSetup { name: "five", pickups: &TOO_MANY };
+        static FOUR: PickupRig = PickupRig { setup: &FOUR_SET, wiring: &NO_WIRING };
+        static FIVE: PickupRig = PickupRig { setup: &FIVE_SET, wiring: &NO_WIRING };
+        static OK: ModelPreset =
+            ModelPreset { pickups: Pick::Use(&FOUR), ..ModelPreset::over("bass.four", "four", &BASS) };
+        static BAD: ModelPreset =
+            ModelPreset { pickups: Pick::Use(&FIVE), ..ModelPreset::over("bass.five", "five", &BASS) };
+        assert_eq!(OK.try_resolve().unwrap().pickups.count, MAX_PICKUPS);
+        assert_eq!(BAD.try_resolve(), Err(PresetError::TooManyPickups));
+    }
+
+    #[test]
+    fn a_bad_preset_is_an_error_from_the_build_path_not_a_panic() {
+        static M1: ModelPreset = ModelPreset::root("m1", "m1", Family::Bass);
+        static M2: ModelPreset = ModelPreset::over("m2", "m2", &M1);
+        static M3: ModelPreset = ModelPreset::over("m3", "m3", &M2);
+        static M4: ModelPreset = ModelPreset::over("m4", "m4", &M3);
+        static M5: ModelPreset = ModelPreset::over("m5", "m5", &M4);
+        static M6: ModelPreset = ModelPreset::over("m6", "m6", &M5);
+        static M7: ModelPreset = ModelPreset::over("m7", "m7", &M6);
+        static M8: ModelPreset = ModelPreset::over("m8", "m8", &M7);
+        static M9: ModelPreset = ModelPreset::over("m9", "m9", &M8);
+        let built = M9.try_resolve().map(|p| p.revision);
+        assert_eq!(built, Err(PresetError::TooDeep), "the load fails with an error");
     }
 
     #[test]

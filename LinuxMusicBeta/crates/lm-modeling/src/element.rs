@@ -111,6 +111,14 @@ impl<E: Exciter, R: Resonator> ElementBank<E, R> {
         }
     }
 
+    /// Take the prebuilt resonator designs of `fresh`, a bank built off the audio thread for new parameters (the
+    /// old ones stay in it, to be dropped off the audio thread). Follow with [`retune`](Self::retune).
+    pub fn swap_designs(&mut self, fresh: &mut Self) {
+        for (a, b) in self.elements.iter_mut().zip(fresh.elements.iter_mut()) {
+            a.resonator.swap_design(&mut b.resonator);
+        }
+    }
+
     /// Silence every element.
     pub fn reset(&mut self) {
         for e in &mut self.elements {

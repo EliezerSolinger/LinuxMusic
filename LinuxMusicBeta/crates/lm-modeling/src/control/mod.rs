@@ -12,11 +12,20 @@ pub mod pedal;
 pub use articulation::{
     Articulation, ArticulationMap, ArticulationSelector, ArticulationSet, AutoRules, NoteFacts, Resolution,
 };
-pub use mpe::{Expr, IdentityRouter, NoteSlot, NoteTable};
+pub use mpe::{CHANNELS, Expr, Fingered, FingeringPolicy, IdentityRouter, NoteSlot, NoteTable, StringChannels};
 pub use pedal::Pedals;
 
-/// The pitch of a key in Hz: equal temperament, A4 = 440 Hz at key 69.
+pub use crate::resonate::TuningGrid;
+
+/// The pitch of a key in Hz on the default grid: equal temperament, A4 = 440 Hz at key 69.
 #[inline]
 pub fn key_hz(key: u8) -> f32 {
-    440.0 * libm::exp2f((f32::from(key) - 69.0) / 12.0)
+    key_hz_in(&TuningGrid::EQUAL, key)
+}
+
+/// The pitch of a key in Hz on the project's tuning grid (A4, temperament, stretch): the same grid the waveguide's
+/// design table is built on, so a note-on lands on a node.
+#[inline]
+pub fn key_hz_in(grid: &TuningGrid, key: u8) -> f32 {
+    grid.key_hz(i32::from(key)) as f32
 }

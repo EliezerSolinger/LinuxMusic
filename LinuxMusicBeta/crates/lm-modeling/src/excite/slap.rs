@@ -20,6 +20,8 @@ use super::pick::{PickCore, PickParams};
 use super::{admittance, lerp_curve};
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
+use super::contact_from;
+use crate::stage::ContactState;
 use crate::stage::{ContinuousControl, Exciter, Feedback, Stage};
 
 /// Constants of the string-fret contact.
@@ -106,8 +108,8 @@ impl FretCore {
     }
 
     /// One sample: mean contact force in newton (pushing the string away from the fret), given the string's
-    /// velocity without this force.
-    pub(crate) fn step(&mut self, v_free: f64) -> f64 {
+    /// velocity without this force and the contact admittance `a_eff` (`coupling * a`, see `ContactState`).
+    pub(crate) fn step(&mut self, v_free: f64, a_eff: f64) -> f64 {
         let dt = self.dt;
         let leak = dt / LEAK_S;
         let mut sum = 0.0;
@@ -117,14 +119,14 @@ impl FretCore {
             let mut f = 0.0;
             if pen0 > 0.0 {
                 for _ in 0..8 {
-                    let pen = pen0 - dt * self.a * f;
+                    let pen = pen0 - dt * a_eff * f;
                     if pen <= 0.0 {
                         break;
                     }
                     let pw = libm::pow(pen, self.p);
                     let fel = self.k * damp * pw;
                     let r = f - fel;
-                    let rp = 1.0 + self.k * damp * self.p * pw / pen * dt * self.a;
+                    let rp = 1.0 + self.k * damp * self.p * pw / pen * dt * a_eff;
                     let step = r / rp;
                     f -= step;
                     if step.abs() < 1e-9 * (1.0 + f.abs()) {
@@ -133,7 +135,7 @@ impl FretCore {
                 }
                 f = f.max(0.0);
             }
-            let v_s = v_free + self.a * f;
+            let v_s = v_free + a_eff * f;
             self.y += dt * v_s - leak * self.y;
             let pen = -self.y - self.gap;
             if pen > self.max_pen {
@@ -199,8 +201,16 @@ impl Exciter for FretContact {
     fn release(&mut self, _velocity: f32) {}
     fn control(&mut self, _c: &ContinuousControl) {}
     fn force(&mut self, fb: &Feedback) -> f32 {
-        let v_free = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
-        let f = self.core.step(v_free);
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl FretContact {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
+        let a_eff = f64::from(s.coupling) * self.a;
+        let f = self.core.step(f64::from(s.free_velocity), a_eff);
         self.prev_wave = is_finite_or_zero((f * self.a) as f32);
         self.prev_wave
     }
@@ -328,12 +338,23 @@ impl Exciter for Slap {
     fn release(&mut self, _velocity: f32) {}
     fn control(&mut self, _c: &ContinuousControl) {}
     fn force(&mut self, fb: &Feedback) -> f32 {
-        let v0 = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl Slap {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units. The player
+    /// (thumb or hook) and the fret both act on the string at the contact point: the fret sees the string with the
+    /// player's force already on it, `c` times its wave, as the read-back does.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
+        let c = f64::from(s.coupling);
+        let a_eff = c * self.a;
+        let v0 = f64::from(s.free_velocity);
         // the player (thumb toward the fret = negative direction; hook pulls away = positive)
-        let f_player = if self.pop { self.hook.step(v0) } else { -self.thumb.step(-v0) };
+        let f_player = if self.pop { self.hook.step(v0, a_eff) } else { -self.thumb.step(-v0, a_eff) };
         let w_player = self.a * f_player;
-        // the fret sees the string with the player's force already on it
-        let f_fret = self.fret.step(v0 + w_player);
+        let f_fret = self.fret.step(v0 + c * w_player, a_eff);
         let w = w_player + self.a * f_fret;
         self.prev_wave = is_finite_or_zero(w as f32);
         self.prev_wave
@@ -420,8 +441,8 @@ mod tests {
             let mut e0 = 0.0f64;
             let mut emax = 0.0f64;
             for i in 0..96_000 {
-                let fp = pl.force(&Feedback { contact_velocity: v });
-                let fc = c.force(&Feedback { contact_velocity: v - prev_p });
+                let fp = pl.force(&Feedback { contact_velocity: v, ..Default::default() });
+                let fc = c.force(&Feedback { contact_velocity: v - prev_p, ..Default::default() });
                 let o = w.tick(fp + fc);
                 v = o.contact_velocity;
                 prev_p = fp;

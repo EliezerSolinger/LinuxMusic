@@ -6,11 +6,32 @@
 //! its small-signal slope at the reference gap is 1 (so `magnet_gain` is in volts per m/s at that gap), and it
 //! has a closed-form antiderivative, which is what first-order ADAA needs. Raising the pole (smaller gap) raises
 //! the level and the even harmonics, as on a real instrument.
+//!
+//! **Contact.** A string cannot go through its pole. The height is floored by a smooth soft-max instead of a hard
+//! clamp: `h(x) = h_min + d softplus((gap - x - h_min) / d)`, with a softness `d`. Its slope `sigma = -dh/dx` is the
+//! logistic function of the same argument: 1 for a free string (exponentially close, so the rest point is the plain
+//! map), 0 once the string is stuck against the pole. The flux the coil sees is `phi(h) sigma` (less the rest offset),
+//! which is C-infinity: no kink where a hard clamp would have one, and that kink is where a clamped map aliased. The
+//! antiderivative stays exact and closed-form, because the flux is the x-derivative of `sqrt(h^2 + r^2) - h`:
+//! `d/dx (sqrt(h^2+r^2) - h) = -phi(h) dh/dx = phi(h) sigma`. Nothing is integrated numerically.
 
+use crate::numeric::flush64;
 use libm::sqrt;
 
 /// The reference gap at which `magnet_gain` is the small-signal gain (3 mm: a typical set-up). **[guess]**
 pub const REF_GAP_M: f64 = 0.003;
+
+/// Lowest height the soft contact allows, as a fraction of the rest gap.
+const H_MIN_FRAC: f64 = 0.05;
+/// Softness of the contact (the width of the transition between free string and stuck string), as a fraction of
+/// the rest gap. Smaller is a sharper contact; this one spans about 0.15 mm on a 3 mm gap. **[guess]**
+const SOFT_FRAC: f64 = 0.05;
+
+/// `ln(1 + e^z)`, stable for any `z`.
+#[inline]
+fn softplus(z: f64) -> f64 {
+    if z > 0.0 { z + libm::log1p(libm::exp(-z)) } else { libm::log1p(libm::exp(z)) }
+}
 
 /// A pole at one gap.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -18,8 +39,16 @@ pub struct PoleMap {
     gap: f64,
     r2: f64,
     norm: f64,
-    phi0: f64,
     h_min: f64,
+    soft: f64,
+    /// Rest height (the soft contact's value at `x = 0`).
+    h0: f64,
+    /// `sqrt(h0^2 + r^2) - h0`, the potential at rest.
+    big0: f64,
+    /// The flux offset that makes the flux zero at rest.
+    phi0: f64,
+    /// The pull's slope at rest, `r^2 / (h0^2 + r^2)^(3/2)`.
+    s_rest: f64,
 }
 
 impl PoleMap {
@@ -27,9 +56,23 @@ impl PoleMap {
     pub fn new(gap_m: f64, radius_m: f64) -> Self {
         let gap = gap_m.max(1e-4);
         let r2 = (radius_m * radius_m).max(1e-10);
-        let slope_ref = r2 / libm::pow(REF_GAP_M * REF_GAP_M + r2, 1.5);
-        let mut p = Self { gap, r2, norm: 1.0 / slope_ref, phi0: 0.0, h_min: 0.05 * gap };
-        p.phi0 = p.phi(gap);
+        let slope_ref = r2 / ((REF_GAP_M * REF_GAP_M + r2) * sqrt(REF_GAP_M * REF_GAP_M + r2));
+        let mut p = Self {
+            gap,
+            r2,
+            norm: 1.0 / slope_ref,
+            h_min: H_MIN_FRAC * gap,
+            soft: SOFT_FRAC * gap,
+            h0: gap,
+            big0: 0.0,
+            phi0: 0.0,
+            s_rest: 1.0,
+        };
+        let (h0, sigma0) = p.height(0.0);
+        p.h0 = h0;
+        p.big0 = p.big(h0);
+        p.phi0 = p.phi(h0) * sigma0;
+        p.s_rest = p.stiffness(h0);
         p
     }
 
@@ -44,39 +87,53 @@ impl PoleMap {
     }
 
     #[inline]
-    fn height(&self, x: f64) -> f64 {
-        (self.gap - x).max(self.h_min)
+    fn big(&self, h: f64) -> f64 {
+        sqrt(h * h + self.r2) - h
     }
 
-    /// The flux change for displacement `x` (metres, towards the pole positive), in metres at unit slope.
+    /// The height under the soft contact and its slope `sigma = -dh/dx` (1 free, 0 stuck).
+    #[inline]
+    fn height(&self, x: f64) -> (f64, f64) {
+        let z = (self.gap - x - self.h_min) / self.soft;
+        (self.h_min + self.soft * softplus(z), 1.0 / (1.0 + libm::exp(-z)))
+    }
+
+    /// `r^2 / (h^2 + r^2)^(3/2)`, with one square root.
+    #[inline]
+    fn stiffness(&self, h: f64) -> f64 {
+        let q = h * h + self.r2;
+        self.r2 / (q * sqrt(q))
+    }
+
+    /// The flux change for displacement `x` (metres, towards the pole positive), in metres at unit slope. Zero at
+    /// rest, C-infinity everywhere (see the module note on the contact).
     #[inline]
     pub fn flux(&self, x: f64) -> f64 {
-        self.norm * (self.phi(self.height(x)) - self.phi0)
+        let (h, sigma) = self.height(x);
+        self.norm * (self.phi(h) * sigma - self.phi0)
     }
 
-    /// The antiderivative of [`PoleMap::flux`] in `x`.
+    /// The antiderivative of [`PoleMap::flux`] in `x`, exact: `norm (big(h(x)) - big(h0)) - norm phi0 x`.
     #[inline]
     pub fn antiderivative(&self, x: f64) -> f64 {
-        let h = self.height(x);
-        let h0 = self.gap;
-        let big = |h: f64| sqrt(h * h + self.r2) - h;
-        self.norm * ((big(h) - big(h0)) - self.phi0 * (self.gap - h))
+        let (h, _) = self.height(x);
+        self.norm * ((self.big(h) - self.big0) - self.phi0 * x)
     }
 
     /// The flux change of a horizontal offset `y` (across the pole axis) at vertical displacement `x`: second order
     /// in `y` (the string leaves the axis), zero at `y = 0`.
     #[inline]
     pub fn lateral(&self, x: f64, y: f64) -> f64 {
-        let h = self.height(x);
-        self.norm * (h / sqrt(h * h + self.r2) - h / sqrt(h * h + self.r2 + y * y))
+        let (h, _) = self.height(x);
+        let q = h * h + self.r2;
+        self.norm * (h / sqrt(q) - h / sqrt(q + y * y))
     }
 
     /// The pull slope relative to rest: `S(h)/S(gap) - 1` (0 at rest, positive when the string is nearer the pole).
     #[inline]
     pub fn pull_ratio(&self, x: f64) -> f64 {
-        let h = self.height(x);
-        let s = |h: f64| self.r2 / libm::pow(h * h + self.r2, 1.5);
-        s(h) / s(self.gap) - 1.0
+        let (h, _) = self.height(x);
+        self.stiffness(h) / self.s_rest - 1.0
     }
 }
 
@@ -101,7 +158,8 @@ impl Adaa {
         let dx = x - self.x1;
         let y = if dx.abs() > 1e-10 { (f - self.f1) / dx } else { pole.flux(0.5 * (x + self.x1)) };
         self.x1 = x;
-        self.f1 = f;
+        // the stored antiderivative is a recursive state: no subnormal values
+        self.f1 = flush64(f);
         y
     }
 }
@@ -118,6 +176,14 @@ mod tests {
     }
 
     #[test]
+    fn flux_is_zero_at_rest() {
+        for gap in [0.002, 0.003, 0.008] {
+            let p = PoleMap::new(gap, 0.0016);
+            assert!(p.flux(0.0).abs() < 1e-12, "gap {gap}: {}", p.flux(0.0));
+        }
+    }
+
+    #[test]
     fn antiderivative_matches_the_integral() {
         let p = PoleMap::new(0.004, 0.0024);
         let (a, b) = (0.0, 0.0015);
@@ -128,5 +194,65 @@ mod tests {
             s += p.flux(x) * (b - a) / n as f64;
         }
         assert!((p.antiderivative(b) - p.antiderivative(a) - s).abs() < 1e-9 * 100.0);
+    }
+
+    #[test]
+    fn antiderivative_is_exact_through_the_contact() {
+        // driven well into the soft contact (x beyond gap - h_min): the flux is still the x-derivative of the
+        // antiderivative, to the accuracy of a central difference
+        let p = PoleMap::new(0.003, 0.0016);
+        let eps = 1e-9;
+        for i in 0..200 {
+            let x = 0.002 + 0.0015 * f64::from(i) / 200.0 * 2.0; // 2.0 mm .. 3.5 mm: crosses the contact at ~2.85 mm
+            let d = (p.antiderivative(x + eps) - p.antiderivative(x - eps)) / (2.0 * eps);
+            let f = p.flux(x);
+            assert!((d - f).abs() < 1e-4 * (1.0 + f.abs()), "x {x}: dF/dx {d} vs flux {f}");
+        }
+    }
+
+    #[test]
+    fn the_contact_stops_the_flux_and_has_no_kink() {
+        let p = PoleMap::new(0.003, 0.0016);
+        let slope = |x: f64| (p.flux(x + 1e-9) - p.flux(x - 1e-9)) / 2e-9;
+        // the flux follows a free string and goes flat once the string is stuck on the pole
+        let free = slope(0.001);
+        // eight transition widths past the contact point (gap - h_min - 8 d = 4.05 mm), the string is held
+        let stuck = slope(0.00405);
+        assert!(stuck.abs() < 0.02 * free.abs(), "stuck slope {stuck} vs free {free}");
+        // no kink: the slope itself is continuous across the contact (a hard clamp jumps it)
+        let n = 50_000;
+        let mut prev_slope = slope(0.0);
+        let mut worst: f64 = 0.0;
+        let step = 0.0045 / n as f64;
+        for i in 1..=n {
+            let x = step * i as f64;
+            let s = slope(x);
+            assert!(s.is_finite());
+            worst = worst.max((s - prev_slope).abs());
+            prev_slope = s;
+        }
+        // the slope changes by at most a small fraction of its free value per step
+        assert!(worst < 0.5 * free.abs(), "largest slope change {worst} per step, free slope {free}");
+    }
+
+    #[test]
+    fn pull_ratio_matches_the_direct_formula_away_from_the_contact() {
+        // the cached rest stiffness and the square-root form equal the plain `r^2 / (h^2 + r^2)^(3/2)` ratio; the soft
+        // height differs from the linear one by its exponential tail, which is below 1e-6 up to 0.8 mm from the rest point
+        let (gap, r) = (0.003, 0.0016);
+        let p = PoleMap::new(gap, r);
+        let s = |h: f64| r * r / (h * h + r * r).powf(1.5);
+        for x in [-0.001, -0.0004, 0.0004, 0.0008] {
+            let direct = s(gap - x) / s(gap) - 1.0;
+            assert!((p.pull_ratio(x) - direct).abs() < 1e-6, "x {x}: {} vs {direct}", p.pull_ratio(x));
+        }
+    }
+
+    #[test]
+    fn pull_ratio_is_zero_at_rest_and_grows_towards_the_pole() {
+        let p = PoleMap::new(0.003, 0.0016);
+        assert!(p.pull_ratio(0.0).abs() < 1e-12);
+        assert!(p.pull_ratio(0.001) > 0.0);
+        assert!(p.pull_ratio(-0.001) < 0.0);
     }
 }

@@ -11,6 +11,12 @@ pub struct Track {
 }
 
 pub fn track(x: &[f32], fs: f64, f_guess: f64, win: usize) -> Track {
+    track_stages(x, fs, f_guess, win, 2)
+}
+
+/// As [`track`] with `stages` cascaded boxcars: the far sidelobes of the low-pass fall `6 * stages` dB per octave, so
+/// a partial 80 dB under its neighbours can be followed down a 40 dB decay.
+pub fn track_stages(x: &[f32], fs: f64, f_guess: f64, win: usize, stages: usize) -> Track {
     let n = x.len();
     let w = 2.0 * PI * f_guess / fs;
     let mut re = vec![0.0f64; n];
@@ -36,8 +42,11 @@ pub fn track(x: &[f32], fs: f64, f_guess: f64, win: usize) -> Track {
         }
         out
     };
-    let re = boxcar(&boxcar(&re));
-    let im = boxcar(&boxcar(&im));
+    let (mut re, mut im) = (re, im);
+    for _ in 0..stages {
+        re = boxcar(&re);
+        im = boxcar(&im);
+    }
     let mut env = vec![0.0; n];
     let mut phase = vec![0.0; n];
     let mut prev = 0.0f64;
@@ -86,7 +95,12 @@ pub fn measure_freq(x: &[f32], fs: f64, f_guess: f64, win: usize, a: usize, b: u
 
 /// T60 of the partial near `f` from its envelope, from sample `a` on, down to `floor_db`.
 pub fn measure_t60(x: &[f32], fs: f64, f: f64, win: usize, a: usize, floor_db: f64) -> Option<f64> {
-    let t = track(x, fs, f, win);
+    measure_t60_stages(x, fs, f, win, a, floor_db, 2)
+}
+
+/// As [`measure_t60`] with a low-pass of `stages` boxcars of `win` samples (4 for a weak partial between strong ones).
+pub fn measure_t60_stages(x: &[f32], fs: f64, f: f64, win: usize, a: usize, floor_db: f64, stages: usize) -> Option<f64> {
+    let t = track_stages(x, fs, f, win, stages);
     let mut end = x.len() - win;
     // stop at the noise floor of the smoothing (envelope below 1e-7 of the start)
     let start = t.env[a];

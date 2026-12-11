@@ -17,6 +17,8 @@
 use super::{admittance, lerp_curve, raised_cosine};
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
+use super::contact_from;
+use crate::stage::ContactState;
 use crate::stage::{ContinuousControl, Exciter, Feedback, Stage};
 
 /// Constants of a pick.
@@ -138,7 +140,9 @@ impl PickCore {
     pub(crate) fn is_active(&self) -> bool {
         self.active
     }
-    pub(crate) fn step(&mut self, v_free: f64) -> f64 {
+    /// One sample against the string's free velocity `v_free`; `a_eff` is the contact's admittance (`coupling *
+    /// a`, see `ContactState`): the string's displacement under the hook integrates the velocity after this force.
+    pub(crate) fn step(&mut self, v_free: f64, a_eff: f64) -> f64 {
         if !self.active {
             return 0.0;
         }
@@ -169,8 +173,8 @@ impl PickCore {
         };
         let kk = self.k * fade * engage;
         let d = self.yp - self.ys - dt * v_free;
-        let f = if kk > 0.0 && d > 0.0 { kk * d / (1.0 + kk * dt * self.a) } else { 0.0 };
-        self.ys += dt * (v_free + self.a * f);
+        let f = if kk > 0.0 && d > 0.0 { kk * d / (1.0 + kk * dt * a_eff) } else { 0.0 };
+        self.ys += dt * (v_free + a_eff * f);
         if fade == 0.0 && self.released_at >= 0.0 {
             self.active = false;
         }
@@ -213,12 +217,20 @@ impl Exciter for Pick {
     fn release(&mut self, _velocity: f32) {}
     fn control(&mut self, _c: &ContinuousControl) {}
     fn force(&mut self, fb: &Feedback) -> f32 {
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl Pick {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
         if !self.core.is_active() {
             self.prev_wave = 0.0;
             return 0.0;
         }
-        let v_free = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
-        let f = self.core.step(v_free);
+        let a_eff = f64::from(s.coupling) * self.a;
+        let f = self.core.step(f64::from(s.free_velocity), a_eff);
         self.prev_wave = is_finite_or_zero((f * self.a) as f32);
         self.prev_wave
     }

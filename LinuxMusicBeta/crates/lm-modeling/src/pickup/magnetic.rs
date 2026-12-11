@@ -5,7 +5,7 @@
 use super::circuit::{CoilElectrical, Load, MAX_COILS, PickupCircuit, WiringControls, WiringSchematic};
 use super::pole::{Adaa, PoleMap};
 use super::preamp::{ActivePreamp, Preamp, PreampControls};
-use crate::numeric::is_finite_or_zero;
+use crate::numeric::{flush64, is_finite_or_zero, silence_floor};
 use crate::rate::SampleRate;
 use crate::stage::{MAX_TAPS, Pickup, PickupInput, Stage};
 
@@ -27,8 +27,13 @@ pub struct MagneticCoil {
     pub pos_from_bridge_m: f32,
     /// Effective window width along the string, metres.
     pub aperture_m: f32,
-    /// Sign of its string signal in the standard series wiring.
+    /// Winding sense, +1 or -1. The coil's EMF (from the string and from any external field) is multiplied by it
+    /// once, in the wiring network ([`super::circuit::PickupCircuit`]); a unit's hookup may reverse it again.
     pub polarity: f32,
+    /// Magnet orientation, +1 or -1: the sign of the string's flux change in this coil. A humbucker's second coil
+    /// has the reverse magnet and the reverse winding, so the string's signal adds (both signs flip) while a
+    /// uniform external field, which only sees the winding, cancels.
+    pub magnet_sign: f32,
     /// Weight of each string (split coils, pole stagger, neighbour leakage).
     pub strings: [f32; MAX_STRINGS],
     /// Rest gap string to pole on string 0 (the bass side), metres.
@@ -49,11 +54,18 @@ pub struct MagneticCoil {
 }
 
 impl MagneticCoil {
+    /// The sign of this coil's string signal in the network: the winding sense times the magnet orientation. A
+    /// humbucker's two coils have the same string sign (their signals add) and opposite winding senses (hum cancels).
+    pub fn string_sign(&self) -> f32 {
+        self.polarity * self.magnet_sign
+    }
+
     /// A placeholder coil (silent): fill in what you use.
     pub const NONE: Self = Self {
         pos_from_bridge_m: 0.1,
         aperture_m: 0.006,
         polarity: 1.0,
+        magnet_sign: 1.0,
         strings: [0.0; MAX_STRINGS],
         gap_bass_m: 0.003,
         gap_treble_m: 0.003,
@@ -174,8 +186,21 @@ impl CoilBank {
         self.pull.get(element).copied().unwrap_or(0.0)
     }
 
-    /// One sample: each used coil's EMF in volts (the others stay 0). Allocation-free.
+    /// One sample: each used coil's EMF in volts (the others stay 0) without the string sign (winding times magnet),
+    /// which the wiring network applies. Allocation-free.
     pub fn tick(&mut self, input: &[PickupInput], used: &[bool; MAX_COILS], out: &mut [f64; MAX_COILS]) {
+        self.tick_with_hum(input, used, 0.0, out);
+    }
+
+    /// As [`CoilBank::tick`], with a uniform external field: `hum_v` is the EMF it induces in a coil of winding
+    /// sense +1 (a hum field, the same for every coil; a humbucker's reversed winding cancels it).
+    pub fn tick_with_hum(
+        &mut self,
+        input: &[PickupInput],
+        used: &[bool; MAX_COILS],
+        hum_v: f64,
+        out: &mut [f64; MAX_COILS],
+    ) {
         *out = [0.0; MAX_COILS];
         let fs = self.rate;
         let mut pull = [0.0f64; MAX_STRINGS];
@@ -191,34 +216,40 @@ impl CoilBank {
                 if w == 0.0 {
                     continue;
                 }
-                // displacement averaged across the aperture (the taps), or the single motion
-                let x = if inp.tap_count as usize >= (c + 1) * TAPS_PER_COIL {
-                    let mut a = 0.0;
+                // the vertical and horizontal displacements averaged across the aperture (the coil's taps, Gauss
+                // weights), or the element's single motion where the resonator gave no taps
+                let tapped = inp.tap_count as usize >= (c + 1) * TAPS_PER_COIL;
+                let (x, y) = if tapped {
+                    let (mut a, mut b) = (0.0, 0.0);
                     for q in 0..TAPS_PER_COIL {
-                        a += GAUSS_W[q] * f64::from(inp.taps[c * TAPS_PER_COIL + q]);
+                        let at = c * TAPS_PER_COIL + q;
+                        a += GAUSS_W[q] * f64::from(inp.taps[at]);
+                        b += GAUSS_W[q] * f64::from(inp.taps_h[at]);
                     }
-                    a
+                    (a, b)
                 } else {
-                    f64::from(inp.motion)
+                    (f64::from(inp.motion), f64::from(inp.motion_h))
                 };
                 let pole = &self.poles[c][s];
-                let y = f64::from(inp.motion_h);
                 let lat = if coil.pol_h > 0.0 { f64::from(coil.pol_h) * pole.lateral(x, y) } else { 0.0 };
                 if self.fresh[c] {
                     self.adaa[c][s].start(pole, x);
-                    self.prev_flux[c][s] = pole.flux(x);
-                    self.prev_lat[c][s] = lat;
+                    self.prev_flux[c][s] = flush64(pole.flux(x));
+                    self.prev_lat[c][s] = flush64(lat);
                 }
                 let flux = self.adaa[c][s].step(pole, x);
                 sum += w * fs * ((flux - self.prev_flux[c][s]) + (lat - self.prev_lat[c][s]));
-                self.prev_flux[c][s] = flux;
-                self.prev_lat[c][s] = lat;
+                self.prev_flux[c][s] = flush64(flux);
+                self.prev_lat[c][s] = flush64(lat);
                 if coil.pull_n != 0.0 {
                     pull[s] += w * f64::from(coil.pull_n) * pole.pull_ratio(x);
                 }
             }
             self.fresh[c] = false;
-            out[c] = f64::from(coil.polarity) * f64::from(coil.magnet_gain) * sum;
+            // the string's signal leaves here without the winding sense; the network multiplies every coil by its
+            // string sign (winding times magnet), so the hum is given the magnet sign alone and comes out with the
+            // winding sense only: a uniform field cancels in a reversed winding
+            out[c] = flush64(f64::from(coil.magnet_gain) * sum + f64::from(coil.magnet_sign) * hum_v);
         }
         for (d, s) in self.pull.iter_mut().zip(pull) {
             *d = is_finite_or_zero(s as f32);
@@ -273,7 +304,7 @@ impl MagneticPickup {
         let mut pol = [1.0f32; MAX_COILS];
         for c in 0..MAX_COILS {
             el[c] = p.coils[c].electrical;
-            pol[c] = p.coils[c].polarity;
+            pol[c] = p.coils[c].string_sign();
         }
         self.circuit.set(&el, &pol, &p.wiring, &self.controls.wiring, &p.load);
         self.used = self.circuit.coils_used();
@@ -320,20 +351,28 @@ impl Stage for MagneticPickup {
     }
 }
 
-impl Pickup for MagneticPickup {
-    fn tick(&mut self, string_motion: &[PickupInput]) -> f32 {
+impl MagneticPickup {
+    /// One sample with a uniform external field: `hum_v` volts induced in a coil of winding sense +1 (the same in
+    /// every coil). The output is the wiring network's voltage at the amplifier input.
+    pub fn tick_with_hum(&mut self, string_motion: &[PickupInput], hum_v: f64) -> f32 {
         let mut emf = [0.0; MAX_COILS];
-        self.bank.tick(string_motion, &self.used, &mut emf);
-        let mut y = self.circuit.process(&emf);
+        self.bank.tick_with_hum(string_motion, &self.used, hum_v, &mut emf);
+        let mut y = flush64(self.circuit.process(&emf));
         if self.params.preamp.is_some() {
             y = self.preamp.process(y);
         }
         if y.is_finite() {
-            y as f32
+            silence_floor(y as f32)
         } else {
             self.reset();
             0.0
         }
+    }
+}
+
+impl Pickup for MagneticPickup {
+    fn tick(&mut self, string_motion: &[PickupInput]) -> f32 {
+        self.tick_with_hum(string_motion, 0.0)
     }
 
     fn tap_positions(&self) -> &[f32] {

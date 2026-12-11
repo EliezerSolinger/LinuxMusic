@@ -4,7 +4,7 @@
 mod common;
 
 use assert_no_alloc::{AllocDisabler, assert_no_alloc};
-use common::{measure_freq, measure_t60};
+use common::{measure_freq, measure_t60, measure_t60_stages};
 use lm_modeling::resonate::dispersion::{b_from_ratio, partial_ratio};
 use lm_modeling::resonate::modal::{ModalBank, ModalParams, ModeSpec};
 use lm_modeling::resonate::{Eks, StringParams, T60Curve, Waveguide};
@@ -135,12 +135,19 @@ fn waveguide_t60_per_partial_matches_the_target() {
                 if want < 0.04 {
                     continue;
                 }
-                let got = match measure_t60(&x, fs, f, win, 2 * win, -40.0) {
+                // narrow-band tracking: heterodyne to DC and a four-stage low-pass (boxcars of two periods of the
+                // fundamental, nulls on the neighbouring partials, far sidelobes 24 dB/octave). A partial can sit 80 dB
+                // under its neighbours (the 0.13 pluck leaves partial 8 weak and its neighbours strong); a two-stage
+                // smoother's leakage then flattens the -40 dB tail of the decay.
+                let got = match measure_t60_stages(&x, fs, f, win, 4 * win, -40.0, 4) {
                     Some(g) => g,
                     None => continue,
                 };
                 let e = (got - want).abs() / want;
                 worst = worst.max(e);
+                if kk == 9 && f1 == 220.0 {
+                    eprintln!("fs {fs} f1 220 partial 9: T60 {got:.3} vs {want:.3}");
+                }
                 assert!(
                     e < if kk <= 10 { 0.12 } else { 0.30 },
                     "fs {fs} f1 {f1} partial {kk} ({f:.0} Hz): T60 {got:.3} vs {want:.3}"

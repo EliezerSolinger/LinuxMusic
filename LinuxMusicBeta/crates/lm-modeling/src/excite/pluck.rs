@@ -16,6 +16,8 @@
 use super::{admittance, lerp_curve, raised_cosine};
 use crate::numeric::is_finite_or_zero;
 use crate::rate::SampleRate;
+use super::contact_from;
+use crate::stage::ContactState;
 use crate::stage::{ContinuousControl, Exciter, Feedback, Stage};
 
 /// Constants of a finger pluck.
@@ -106,6 +108,11 @@ impl Stage for Pluck {
         self.a = admittance(p.string_impedance);
         self.fs = rate.hz_f64();
     }
+    fn is_quiet(&self) -> bool {
+        // nothing left to play and no finger on the string: the force is zero from here on until a note
+        !self.pulse_on && self.damping() == 0.0
+    }
+
     fn reset(&mut self) {
         self.pulse_on = false;
         self.released = false;
@@ -153,6 +160,16 @@ impl Exciter for Pluck {
     }
 
     fn force(&mut self, fb: &Feedback) -> f32 {
+        let s = contact_from(fb, self.prev_wave);
+        self.force_at(s)
+    }
+}
+
+impl Pluck {
+    /// The force of this sample against the string state `s` (see [`ContactState`]); wave units. The pulse is
+    /// prescribed and does not look at the string; the finger's dashpot does: `F = -g v`, with `v = free + c F`
+    /// the contact velocity after this force, so `F = -g free / (1 + c g)`, passive for every `g` and `c`.
+    pub fn force_at(&mut self, s: ContactState) -> f32 {
         let dt = 1.0 / self.fs;
         let mut wave = 0.0;
         if self.pulse_on {
@@ -165,9 +182,8 @@ impl Exciter for Pluck {
         } else {
             let g = self.damping();
             if g > 0.0 {
-                // implicit dashpot on the string velocity without our previous force
-                let v_free = f64::from(fb.contact_velocity) - f64::from(self.prev_wave);
-                wave = -g * v_free / (1.0 + g);
+                let c = f64::from(s.coupling);
+                wave = -g * f64::from(s.free_velocity) / (1.0 + c * g);
             }
         }
         if self.released {
@@ -185,6 +201,7 @@ impl Exciter for Pluck {
 mod tests {
     use super::super::harness::*;
     use super::*;
+    use crate::stage::Resonator;
 
     fn pulse(p: &PluckParams, g: &PluckGesture, n: usize) -> Vec<f32> {
         let mut e = Pluck::new(p, SampleRate::new(FS));
@@ -262,7 +279,7 @@ mod tests {
         for _ in 0..100 {
             e.force(&Feedback::default());
         }
-        let f = e.force(&Feedback { contact_velocity: 2.0 });
+        let f = e.force(&Feedback { contact_velocity: 2.0, ..Default::default() });
         assert!(f < 0.0 && f > -2.0 && (2.0 + f).abs() < 2.0, "{f}");
     }
 }

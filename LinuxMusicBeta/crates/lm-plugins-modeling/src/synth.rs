@@ -6,16 +6,18 @@
 
 use std::marker::PhantomData;
 
-use lm_modeling::control::{ArticulationSelector, Expr, NoteFacts, NoteTable, Pedals, key_hz};
+use lm_modeling::control::{
+    ArticulationSelector, CHANNELS, Expr, NoteFacts, NoteTable, Pedals, StringChannels, TuningGrid, key_hz, key_hz_in,
+};
 use lm_modeling::{
     ChainOps, ChainOut, Controls, GestureHint, GestureInput, MAX_BLOCK, MAX_MICS, Model, NoteId as MNoteId, Placement,
     ReleaseAction, RouteCtx, Router, SampleRate,
 };
-use lm_plugin::element_instrument::{ElementNote, ElementOut, ElementSynth};
+use lm_plugin::element_instrument::{ElementNote, ElementOut, ElementSynth, MAX_LIVE};
 use lm_render::{Expression, NoteId};
 
-/// Notes followed at once
-pub const MAX_NOTES: usize = 256;
+/// Notes followed at once: the host's limit ([`MAX_LIVE`]), so a note the host accepts always has room here
+pub const MAX_NOTES: usize = MAX_LIVE;
 
 /// The parameters every model instrument has, in index order: the general controls (section 3.4) and the output level
 pub mod p {
@@ -46,6 +48,8 @@ pub struct ModelSynth<M: Model> {
     pedals: Pedals,
     notes: NoteTable,
     controls: Controls,
+    /// The project's tuning grid: the pitch of every key, and what the strings' design tables are built on
+    tuning: TuningGrid,
     rate: SampleRate,
     gain: f32,
     time_s: f64,
@@ -54,8 +58,11 @@ pub struct ModelSynth<M: Model> {
     pending: u128,
     /// The key each element last sounded, for the pedals
     element_key: [u8; 128],
-    /// Pitch bend of the channel (not MPE), semitones
-    bend: f32,
+    /// Pitch bend of each channel (not MPE), semitones: a channel's bend bends the notes started on it, and channel 0
+    /// (the master) bends every note
+    bend: [f32; CHANNELS],
+    /// The string each channel names, when the controller is a string controller
+    strings: Option<StringChannels>,
     pickup: [f32; MAX_BLOCK],
     mics: [[f32; MAX_MICS]; MAX_BLOCK],
     _model: PhantomData<M>,
@@ -71,8 +78,21 @@ impl<M: Model> ModelSynth<M> {
     /// Builds the chain and the router (allocates: off the audio thread). `keyswitch_base` is the first keyswitch
     /// key, `articulation_cc` the CC lane
     pub fn new(rate: SampleRate, controls: Controls, keyswitch_base: u8, articulation_cc: u8) -> Self {
+        Self::new_tuned(rate, controls, TuningGrid::EQUAL, keyswitch_base, articulation_cc)
+    }
+
+    /// As [`new`](Self::new) on the project's tuning grid (A4, temperament, stretch): the notes' pitches come from it
+    /// and the chain is built on it ([`Model::build_tuned`]), so every key is a node of the strings' design tables.
+    pub fn new_tuned(
+        rate: SampleRate,
+        controls: Controls,
+        tuning: TuningGrid,
+        keyswitch_base: u8,
+        articulation_cc: u8,
+    ) -> Self {
         Self {
-            chain: M::build(rate, &controls),
+            chain: M::build_tuned(rate, &controls, &tuning),
+            tuning,
             router: M::router(&controls),
             selector: ArticulationSelector::new(M::ARTICULATIONS, keyswitch_base, articulation_cc),
             pedals: Pedals::new(),
@@ -84,7 +104,8 @@ impl<M: Model> ModelSynth<M> {
             last_on_s: f64::NEG_INFINITY,
             pending: 0,
             element_key: [0; 128],
-            bend: 0.0,
+            bend: [0.0; CHANNELS],
+            strings: None,
             pickup: [0.0; MAX_BLOCK],
             mics: [[0.0; MAX_MICS]; MAX_BLOCK],
             _model: PhantomData,
@@ -122,13 +143,30 @@ impl<M: Model> ModelSynth<M> {
         self.selector.set_cc(cc);
     }
 
-    fn bends(&self) -> f32 {
-        if M::PEDALS { 0.0 } else { self.bend }
+    /// Sets (or clears) the channel-to-string map of a string controller. A channel it names puts its notes on that
+    /// string; the router still places the fret.
+    pub fn set_string_channels(&mut self, map: Option<StringChannels>) {
+        self.strings = map;
     }
 
-    /// A note's pitch with its own bend and the channel's
-    fn hz_of(&self, base_hz: f32, note_bend: f32) -> f32 {
-        base_hz * libm::exp2f((note_bend + self.bends()) / 12.0)
+    /// The pitch of a sounding note, Hz, with its own bend and the bend of its channel
+    pub fn sounding_hz(&self, id: NoteId) -> Option<f32> {
+        self.notes.get(MNoteId(id.0)).map(|s| self.hz_of(s.base_hz, s.control.bend_semitones, s.channel))
+    }
+
+    /// The channel bend a note on `channel` takes, semitones: the master's on every note, a member's on the notes
+    /// started on its own channel. None of it on a model that has pedals instead of bends (pianos)
+    fn channel_bend(&self, channel: u8) -> f32 {
+        if M::PEDALS {
+            return 0.0;
+        }
+        let own = if channel == 0 { 0.0 } else { self.bend[usize::from(channel) % CHANNELS] };
+        self.bend[0] + own
+    }
+
+    /// A note's pitch with its own bend and its channel's, Hz
+    fn hz_of(&self, base_hz: f32, note_bend: f32, channel: u8) -> f32 {
+        base_hz * libm::exp2f((note_bend + self.channel_bend(channel)) / 12.0)
     }
 
     /// Ends the note of a slot: the router says what to do with the element
@@ -169,11 +207,10 @@ impl<M: Model> ModelSynth<M> {
     }
 
     fn pitch_all(&mut self) {
-        let bend = self.bends();
         for i in 0..self.notes.len() {
             let Some(s) = self.notes.iter().nth(i).copied() else { break };
-            self.chain
-                .set_pitch(usize::from(s.element), s.base_hz * libm::exp2f((s.control.bend_semitones + bend) / 12.0));
+            let hz = self.hz_of(s.base_hz, s.control.bend_semitones, s.channel);
+            self.chain.set_pitch(usize::from(s.element), hz);
         }
     }
 }
@@ -197,10 +234,10 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
         M::retune(&mut self.chain, self.rate, &self.controls);
     }
 
-    fn note_on(&mut self, note: &ElementNote) {
+    fn note_on(&mut self, note: &ElementNote) -> bool {
         if self.selector.key_switch(note.key) {
             // A keyswitch is not played, and its note-off finds no note
-            return;
+            return true;
         }
         let facts = NoteFacts {
             key: note.key,
@@ -215,27 +252,37 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
             since_last_note_s: (self.time_s - self.last_on_s).min(1.0e6) as f32,
         };
         self.last_on_s = self.time_s;
-        let Some(Placement { element, fret, gesture_hint }) = self.router.route(note.key, note.velocity, &ctx) else {
-            return;
+        let Some(routed) = self.router.route(note.key, note.velocity, &ctx) else {
+            // out of the instrument's range: nothing sounds, and the note's off finds nothing
+            return true;
         };
+        // a string controller's channel names the string; the router keeps the fret
+        let element = self
+            .strings
+            .and_then(|m| m.element_of(note.channel))
+            .filter(|e| usize::from(*e) < M::ELEMENTS)
+            .unwrap_or(routed.element);
         let placement = Placement {
             element,
-            fret,
-            gesture_hint: if res.hint == GestureHint::Strike { gesture_hint } else { res.hint },
+            fret: routed.fret,
+            gesture_hint: if res.hint == GestureHint::Strike { routed.gesture_hint } else { res.hint },
         };
-        // The new note takes the element: the old one on it is cut (the string is re-terminated, not stolen)
-        if let Some(old) = self.notes.on_element(element).map(|s| s.id) {
-            self.notes.remove(old);
+        // The new note takes the element: the old one on it is cut (the string is re-terminated, not stolen). The
+        // cut note's finger is gone from its key, so its key stops counting it (its own off finds no note then)
+        if let Some(old) = self.notes.on_element(element).copied() {
+            self.notes.remove(old.id);
+            self.pedals.note_off(old.key);
         }
-        let base_hz = key_hz(note.key);
-        if !self.notes.insert(MNoteId(note.id.0), element, note.key, base_hz) {
-            return;
+        let base_hz = key_hz_in(&self.tuning, note.key);
+        if !self.notes.insert(MNoteId(note.id.0), note.channel, element, note.key, base_hz) {
+            // no room: the host does not follow the note
+            return false;
         }
         self.pedals.note_on(note.key);
         self.element_key[usize::from(element & 127)] = note.key;
         self.pending &= !(1u128 << (element & 127));
         let control = self.notes.get(MNoteId(note.id.0)).map(|s| s.control).unwrap_or_default();
-        let hz = self.hz_of(base_hz, control.bend_semitones);
+        let hz = self.hz_of(base_hz, control.bend_semitones, note.channel);
         let el = usize::from(element);
         self.chain.damp(el, 0.0);
         self.chain.control(el, &control);
@@ -253,6 +300,7 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
             });
             self.chain.note_on(el, hz, &g);
         }
+        true
     }
 
     fn note_off(&mut self, id: NoteId, velocity: f32) {
@@ -275,7 +323,7 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
             if e == Expr::Bend
                 && let Some(s) = self.notes.get(MNoteId(id.0))
             {
-                let hz = self.hz_of(s.base_hz, control.bend_semitones);
+                let hz = self.hz_of(s.base_hz, control.bend_semitones, s.channel);
                 self.chain.set_pitch(el, hz);
             }
         }
@@ -292,10 +340,11 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
                     self.follow_pedals();
                 }
             }
-            // A bend of the channel's own (a plain, non-MPE channel): every note, on a model that bends
-            0xE0 if bytes[0] & 0x0F == 0 => {
+            // A channel's own bend (a plain, non-MPE channel; an MPE member's arrives as the note's expression)
+            0xE0 => {
+                let channel = usize::from(bytes[0] & 0x0F);
                 let v = (i32::from(bytes[2] & 0x7F) << 7) | i32::from(bytes[1] & 0x7F);
-                self.bend = ((v - 8192) as f32 / 8192.0).clamp(-1.0, 1.0) * GLOBAL_BEND_RANGE;
+                self.bend[channel] = ((v - 8192) as f32 / 8192.0).clamp(-1.0, 1.0) * GLOBAL_BEND_RANGE;
                 self.pitch_all();
             }
             _ => {}
@@ -314,7 +363,7 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
         self.pedals.reset();
         self.selector.reset_notes();
         self.pending = 0;
-        self.bend = 0.0;
+        self.bend = [0.0; CHANNELS];
     }
 
     fn render(&mut self, out: &mut ElementOut<'_, '_>) {
@@ -357,6 +406,10 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
 
     fn adopt(&mut self, old: &mut Self) {
         std::mem::swap(&mut self.chain, &mut old.chain);
+        // `old.chain` is now the chain just built off the audio thread from the new state, with the resonators' design
+        // tables for the new parameters (and tuning); the running chain takes them and hands its old ones back in
+        // it, to be dropped with the retired instrument on the control thread
+        self.chain.adopt_designs(&mut old.chain);
         std::mem::swap(&mut self.router, &mut old.router);
         std::mem::swap(&mut self.pedals, &mut old.pedals);
         std::mem::swap(&mut self.notes, &mut old.notes);
@@ -366,5 +419,100 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
         self.time_s = old.time_s;
         self.last_on_s = old.last_on_s;
         M::retune(&mut self.chain, self.rate, &self.controls);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testmodel::{FIRST_KEY, MicsModel, SineModel};
+    use lm_modeling::control::{StringChannels, TuningGrid, key_hz};
+
+    fn on(id: u32, channel: u8, key: u8) -> ElementNote {
+        ElementNote { id: NoteId(id), channel, key, velocity: 0.8 }
+    }
+
+    fn sine() -> ModelSynth<SineModel> {
+        ModelSynth::new(SampleRate::new(48_000.0), Controls::default(), 24, 32)
+    }
+
+    fn bend_bytes(channel: u8, value: u16) -> [u8; 3] {
+        [0xE0 | channel, (value & 0x7F) as u8, (value >> 7) as u8]
+    }
+
+    #[test]
+    fn the_synth_and_the_host_share_one_note_limit() {
+        assert_eq!(MAX_NOTES, MAX_LIVE, "a note the host accepts must fit the table too");
+    }
+
+    #[test]
+    fn a_channels_bend_bends_the_notes_on_that_channel_only() {
+        let mut m = sine();
+        assert!(m.note_on(&on(1, 1, 60)));
+        assert!(m.note_on(&on(2, 0, 62)));
+        // channel 2 (index 1), a full bend up: two semitones (the bend range)
+        m.midi(bend_bytes(1, 16383));
+        let up = key_hz(60) * libm::exp2f(2.0 / 12.0);
+        assert!((m.sounding_hz(NoteId(1)).unwrap() - up).abs() < 0.01, "channel 2's note bends");
+        assert!((m.sounding_hz(NoteId(2)).unwrap() - key_hz(62)).abs() < 0.01, "channel 1's note does not");
+    }
+
+    #[test]
+    fn notes_sound_at_the_pitches_of_the_projects_tuning_grid() {
+        // A4 = 432 Hz, with a stretch: key 69 is exactly 432 Hz, and the others follow the same grid the strings'
+        // design tables are built on
+        let mut tuning = TuningGrid::equal(432.0);
+        tuning.stretch_cents_per_octave = 3.0;
+        let mut m = ModelSynth::<SineModel>::new_tuned(SampleRate::new(48_000.0), Controls::default(), tuning, 24, 32);
+        assert!(m.note_on(&on(1, 0, 69)));
+        assert!(m.note_on(&on(2, 0, 81)));
+        assert_eq!(m.sounding_hz(NoteId(1)).unwrap(), 432.0);
+        let want = tuning.key_hz(81) as f32;
+        assert_eq!(m.sounding_hz(NoteId(2)).unwrap(), want);
+        assert!(want > 864.0, "the stretch lifts the octave above A4");
+        // the default grid is the old equal temperament on 440
+        assert_eq!(key_hz(69), 440.0);
+        assert_eq!(key_hz(60), 261.625_58);
+    }
+
+    #[test]
+    fn the_master_channel_bends_every_note() {
+        let mut m = sine();
+        assert!(m.note_on(&on(1, 0, 60)));
+        assert!(m.note_on(&on(2, 3, 62)));
+        m.midi(bend_bytes(0, 0));
+        assert!((m.sounding_hz(NoteId(1)).unwrap() - key_hz(60) * libm::exp2f(-2.0 / 12.0)).abs() < 0.01);
+        assert!((m.sounding_hz(NoteId(2)).unwrap() - key_hz(62) * libm::exp2f(-2.0 / 12.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_cut_note_releases_its_key_and_the_other_key_holder_keeps_it() {
+        // MicsModel has pedals: the key count matters. Two notes on one key land on one element (the second cuts
+        // the first); the second's off must leave the key up.
+        let mut m = ModelSynth::<MicsModel>::new(SampleRate::new(48_000.0), Controls::default(), 24, 32);
+        assert!(m.note_on(&on(1, 0, 60)));
+        assert!(m.note_on(&on(2, 0, 60)));
+        m.note_off(NoteId(2), 0.0);
+        assert!(!m.pedals().is_held(60), "both notes are gone: the key is up");
+        m.note_off(NoteId(1), 0.0);
+        assert!(!m.pedals().is_held(60));
+    }
+
+    #[test]
+    fn a_string_channel_names_the_string_and_the_router_keeps_the_fret() {
+        let mut m = sine();
+        m.set_string_channels(StringChannels::from_pairs(&[(3, 7)]));
+        assert!(m.note_on(&on(1, 3, 60)));
+        assert!(m.note_on(&on(2, 0, 62)));
+        assert_eq!(m.notes().get(MNoteId(1)).unwrap().element, 7, "channel 4 is string 7");
+        assert_eq!(m.notes().get(MNoteId(2)).unwrap().element, (62 - FIRST_KEY), "unnamed: the key");
+    }
+
+    #[test]
+    fn a_string_channel_past_the_last_element_is_not_taken() {
+        let mut m = sine();
+        m.set_string_channels(StringChannels::from_pairs(&[(3, 250)]));
+        assert!(m.note_on(&on(1, 3, 60)));
+        assert_eq!(m.notes().get(MNoteId(1)).unwrap().element, 60 - FIRST_KEY);
     }
 }
