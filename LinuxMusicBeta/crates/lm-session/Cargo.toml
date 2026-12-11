@@ -56,5 +56,6 @@ blake3.workspace = true
 rustix = { workspace = true, features = ["system"] }
 
 [dev-dependencies]
+lm-plugin = { workspace = true, features = ["testing"] }
 lm-smf.workspace = true
 assert_no_alloc.workspace = true
