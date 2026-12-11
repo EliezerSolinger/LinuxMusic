@@ -171,12 +171,85 @@ impl State {
     }
 }
 
-/// The rail clamp's output for an amplifier output @p x: the diodes' current through the 100 ohms, by Newton
+/// An odd, increasing function y(x) that is known the other way round, x(y) with its slope (both explicit): tabulated at
+/// uniform y as a cubic Hermite interpolation (relative error under 1e-7) so that evaluating it takes no exponential and
+/// no iteration. Past the table's last node `eval` answers `None` and the caller solves it the long way
+#[derive(Debug)]
+struct Curve {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    /// dy/dx at the nodes
+    slope: Vec<f64>,
+}
+
+const CURVE_NODES: usize = 1024;
+
+impl Curve {
+    /// @p inverse gives x and dx/dy for a y; the table runs from 0 to @p y_max
+    fn new(y_max: f64, inverse: impl Fn(f64) -> (f64, f64)) -> Self {
+        let mut c = Self { x: Vec::new(), y: Vec::new(), slope: Vec::new() };
+        for k in 0..CURVE_NODES {
+            let y = y_max * k as f64 / (CURVE_NODES - 1) as f64;
+            let (x, dx) = inverse(y);
+            c.x.push(x);
+            c.y.push(y);
+            c.slope.push(1.0 / dx);
+        }
+        c
+    }
+
+    #[inline]
+    fn eval(&self, x: f64, hint: &mut usize) -> Option<f64> {
+        let a = x.abs();
+        let last = CURVE_NODES - 1;
+        if a >= self.x[last] {
+            return None;
+        }
+        let mut k = (*hint).min(last - 1);
+        if self.x[k] > a || self.x[k + 1] <= a {
+            if k > 0 && self.x[k - 1] <= a && self.x[k] > a {
+                k -= 1;
+            } else if k + 2 <= last && self.x[k + 1] <= a && self.x[k + 2] > a {
+                k += 1;
+            } else {
+                k = self.x.partition_point(|&v| v <= a).saturating_sub(1).min(last - 1);
+            }
+        }
+        *hint = k;
+        let h = self.x[k + 1] - self.x[k];
+        let t = (a - self.x[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * self.y[k]
+            + (t3 - 2.0 * t2 + t) * h * self.slope[k]
+            + (-2.0 * t3 + 3.0 * t2) * self.y[k + 1]
+            + (t3 - t2) * h * self.slope[k + 1];
+        Some(y.copysign(x))
+    }
+}
+
+/// The rail clamp's table: the amplifier's output behind the 100 ohms for the clamp's voltage y (its diodes' current)
+fn rail_curve() -> Curve {
+    Curve::new(3.6, |y| {
+        let eh = crate::math::exp((y - RAIL_V) / RAIL_NVT);
+        let el = crate::math::exp((-RAIL_V - y) / RAIL_NVT);
+        (y + RAIL_R * RAIL_IS * (eh - el), 1.0 + RAIL_R * RAIL_IS / RAIL_NVT * (eh + el))
+    })
+}
+
+/// The rail clamp's output for an amplifier output @p x: the diodes' current through the 100 ohms, by the table, or by
+/// Newton beyond it
 #[inline]
-fn rail(x: f64) -> f64 {
+fn rail(curve: &Curve, hint: &mut usize, x: f64) -> f64 {
     if x.abs() < 1.0 {
         return x;
     }
+    if let Some(y) = curve.eval(x, hint) {
+        return y;
+    }
+    rail_newton(x)
+}
+
+fn rail_newton(x: f64) -> f64 {
     let mut y = x.clamp(-RAIL_V, RAIL_V);
     for _ in 0..40 {
         let eh = crate::math::exp(((y - RAIL_V) / RAIL_NVT).clamp(-60.0, 60.0));
@@ -213,6 +286,15 @@ pub struct Ocd {
     ic6: f64,
     vc5: f64,
     i5: f64,
+    /// The clipper's node's table (volts for the current its capacitors and resistors leave to the MOSFETs), the rails'
+    /// and the tables' last segments
+    clip_curve: Curve,
+    rail_curve: Curve,
+    hints: [usize; 3],
+    /// The clipper's conductances: the capacitors' (trapezoid), the coupling's branch and the node's total
+    gc6: f64,
+    gc5: f64,
+    gb: f64,
     up: Upsampler<1>,
     down: Downsampler<1>,
     engaged: f32,
@@ -230,8 +312,22 @@ impl Ocd {
         node.set(&coupling_network());
         let mut leg = NetworkFilter::new(rate);
         leg.set(&leg_network());
+        let gc6 = 2.0 * C6 * rate;
+        let gc5 = 2.0 * C5 * rate;
+        let gb = gc5 / (1.0 + gc5 * R16);
+        let total = 1.0 / R9 + gc6 + gb;
         let mut o = Self {
             rate,
+            clip_curve: Curve::new(2.4, |v| {
+                let e = v / MOS_NVT;
+                let (ep, em) = (crate::math::exp(e), crate::math::exp(-e));
+                (total * v + MOS_IS * (ep - em), total + MOS_IS / MOS_NVT * (ep + em))
+            }),
+            rail_curve: rail_curve(),
+            hints: [0; 3],
+            gc6,
+            gc5,
+            gb,
             input,
             node,
             leg,
@@ -306,15 +402,14 @@ impl Ocd {
     /// MOSFET pair, by Newton from the last voltage
     #[inline]
     fn clip(&mut self, vq: f64) -> f64 {
-        let gc6 = 2.0 * C6 * self.rate;
-        let gc5 = 2.0 * C5 * self.rate;
+        let (gc6, gc5, gb) = (self.gc6, self.gc5, self.gb);
         // the coupling's branch: i = gb vk - hist
-        let gb = gc5 / (1.0 + gc5 * R16);
         let hist = (gc5 * self.vc5 + self.i5) / (1.0 + gc5 * R16);
         let g9 = 1.0 / R9;
         let constant = vq * g9 + gc6 * self.k + self.ic6 + hist;
-        let mut v = self.k;
-        for _ in 0..30 {
+        let tabulated = self.clip_curve.eval(constant, &mut self.hints[2]);
+        let mut v = tabulated.unwrap_or(self.k);
+        for _ in 0..if tabulated.is_some() { 0 } else { 30 } {
             let e = (v / MOS_NVT).clamp(-60.0, 60.0);
             let ep = crate::math::exp(e);
             let em = 1.0 / ep;
@@ -349,10 +444,10 @@ impl Ocd {
             let ig = self.leg.process(vg) / R4;
             let v = self.feedback_voltage(ig);
             self.pole_state += self.pole * (vg + v - self.pole_state);
-            let vq = rail(self.pole_state);
+            let vq = rail(&self.rail_curve, &mut self.hints[0], self.pole_state);
             let h = self.clip(vq);
             let tone = self.tone_state.run(&self.tone, h);
-            let tone = rail(tone);
+            let tone = rail(&self.rail_curve, &mut self.hints[1], tone);
             let out = self.volume.process(tone) * JFET_FOLLOWER;
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
