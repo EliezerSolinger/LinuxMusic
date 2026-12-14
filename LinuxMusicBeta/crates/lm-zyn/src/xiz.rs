@@ -80,6 +80,13 @@ impl<'a> N<'a> {
     }
 }
 
+/// The original (2.4.4) weights the LEFT channel with `PPanning` (higher pans left); the engines here pan the
+/// conventional way (higher is right). Every stored panning is mirrored so a preset keeps its stereo image: 0 stays
+/// random, 64 stays the centre, the others become `128 - P` (1..127)
+pub fn mirror_pan(p: u8) -> u8 {
+    if p == 0 { 0 } else { (128 - p as i32).clamp(1, 127) as u8 }
+}
+
 fn read_env(n: Option<N>, e: &mut EnvelopeParams) {
     let Some(n) = n else { return };
     e.freemode = n.flag("free_mode", e.freemode);
@@ -231,7 +238,7 @@ pub struct Customs {
 fn read_global_common(n: N, g: &mut Global) {
     if let Some(a) = n.branch("AMPLITUDE_PARAMETERS") {
         g.volume = a.u8("volume", g.volume);
-        g.panning = a.u8("panning", g.panning);
+        g.panning = mirror_pan(a.u8("panning", 128 - g.panning));
         g.amp_vel_sense = a.u8("velocity_sensing", g.amp_vel_sense);
         g.punch_strength = a.u8("punch_strength", g.punch_strength);
         g.punch_time = a.u8("punch_time", g.punch_time);
@@ -291,7 +298,7 @@ fn read_add(n: N, customs: &mut Customs) -> AddParams {
             customs.add.push((v, false, c));
         }
         if let Some(am) = vn.branch("AMPLITUDE_PARAMETERS") {
-            a.panning = am.u8("panning", a.panning);
+            a.panning = mirror_pan(am.u8("panning", 128 - a.panning));
             a.volume = am.u8("volume", a.volume);
             a.volume_minus = am.flag("volume_minus", a.volume_minus);
             a.amp_vel_sense = am.u8("velocity_sensing", a.amp_vel_sense);
@@ -369,7 +376,7 @@ fn read_sub(n: N) -> SubParams {
     if let Some(a) = n.branch("AMPLITUDE_PARAMETERS") {
         p.stereo = a.flag("stereo", p.stereo);
         p.volume = a.u8("volume", p.volume);
-        p.panning = a.u8("panning", p.panning);
+        p.panning = mirror_pan(a.u8("panning", 128 - p.panning));
         p.amp_vel_sense = a.u8("velocity_sensing", p.amp_vel_sense);
         read_env(a.branch("AMPLITUDE_ENVELOPE"), &mut p.amp_env);
     }
@@ -445,6 +452,39 @@ fn read_pad(n: N, customs: &mut Customs) -> PadParams {
     p
 }
 
+/// Reads the part's three insert effects (`INSTRUMENT_EFFECTS`) of a `zyn-json` document. Parameters absent from the
+/// file are 0, as the original's loader sets every parameter to 0 before reading
+pub fn read_effects(doc: &Value) -> Vec<crate::fx::EffectParams> {
+    use crate::fx::EffectParams;
+    let mut out = Vec::new();
+    let Some(inst) = N(doc.get("root").unwrap_or(&Value::Null)).branch("INSTRUMENT") else { return out };
+    let Some(effs) = inst.branch("INSTRUMENT_EFFECTS") else { return out };
+    for i in 0..3 {
+        let mut p = EffectParams::default();
+        if let Some(slot) = effs.branch_id("INSTRUMENT_EFFECT", i) {
+            p.route = slot.u8("route", 0);
+            p.bypass = slot.flag("bypass", false);
+            if let Some(e) = slot.branch("EFFECT") {
+                p.kind = e.u8("type", 0);
+                p.preset = e.u8("preset", 0);
+                if let Some(ps) = e.branch("EFFECT_PARAMETERS") {
+                    for n in 0..64 {
+                        if let Some(pn) = ps.branch_id("par_no", n) {
+                            p.par[n] = pn.u8("par", 0);
+                        }
+                    }
+                    if p.kind == 8 {
+                        p.filter = crate::fx::dynfilter_filter(p.preset);
+                        read_filter(ps.branch("FILTER"), &mut p.filter);
+                    }
+                }
+            }
+        }
+        out.push(p);
+    }
+    out
+}
+
 /// Reads the instrument of a `zyn-json` document (the output of `xiz2json`), and the custom base functions found
 pub fn read_instrument(doc: &Value) -> Option<(Instrument, Customs)> {
     let root = N(doc.get("root")?);
@@ -486,6 +526,18 @@ pub fn read_instrument(doc: &Value) -> Option<(Instrument, Customs)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pan_mirror() {
+        assert_eq!(mirror_pan(0), 0);
+        assert_eq!(mirror_pan(64), 64);
+        assert_eq!(mirror_pan(1), 127);
+        assert_eq!(mirror_pan(127), 1);
+        assert_eq!(mirror_pan(100), 28);
+        for p in 1..=127u8 {
+            assert!((1..=127).contains(&mirror_pan(p)));
+        }
+    }
 
     #[test]
     fn reads_a_small_tree() {

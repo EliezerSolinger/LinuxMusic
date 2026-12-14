@@ -431,3 +431,105 @@ fn engines_peaks() {
         eprintln!("engine {which}: peak {peak} rms {}", rms(&l));
     }
 }
+
+#[test]
+fn stored_panning_keeps_the_original_stereo_image() {
+    // 2.4.4 weights the LEFT channel with the stored value: 100 is left of centre (and 28 right of it)
+    let doc = |pan: u32, gpan: u32| {
+        serde_json::json!({"root": {"children": [{"tag": "INSTRUMENT", "children": [
+            {"tag": "INSTRUMENT_KIT", "children": [
+                {"tag": "INSTRUMENT_KIT_ITEM", "id": "0", "children": [
+                    {"name": "enabled", "tag": "par_bool", "value": "yes"},
+                    {"name": "add_enabled", "tag": "par_bool", "value": "yes"},
+                    {"tag": "ADD_SYNTH_PARAMETERS", "children": [
+                        {"tag": "AMPLITUDE_PARAMETERS", "children": [{"name": "panning", "tag": "par", "value": gpan.to_string()}]},
+                        {"tag": "VOICE", "id": "0", "children": [
+                            {"name": "enabled", "tag": "par_bool", "value": "yes"},
+                            {"tag": "AMPLITUDE_PARAMETERS", "children": [{"name": "panning", "tag": "par", "value": pan.to_string()}]}]}]}]}]}]}]}})
+    };
+    let side = |pan: u32, gpan: u32| {
+        let (ins, c) = read_instrument(&doc(pan, gpan)).unwrap();
+        let b = build(&ins, &c);
+        let (l, r) = render(&b, 69, 1.0, 20_000, 256);
+        (rms(&l[4000..]), rms(&r[4000..]))
+    };
+    let (l, r) = side(100, 64);
+    assert!(l > 2.0 * r, "voice pan 100: left {l} right {r}");
+    let (l, r) = side(28, 64);
+    assert!(r > 2.0 * l, "voice pan 28: left {l} right {r}");
+    let (l, r) = side(64, 100);
+    assert!(l > 2.0 * r, "global pan 100: left {l} right {r}");
+    let (l, r) = side(64, 64);
+    assert!((l / r - 1.0).abs() < 0.01, "centre stays centre");
+    // the original's arithmetic, for the voice: left x P/128, right x (1 - P/128)
+    let (l, r) = side(100, 64);
+    assert!((l / r - (100.0 / 28.0)).abs() < 0.2 * 100.0 / 28.0, "ratio {}", l / r);
+}
+
+/// Energy below 19 kHz not within five bins of a multiple of `f0`, relative to the energy that is, in dB (the halfband's
+/// transition band, 19 to 29 kHz at the doubled rate, is left out: what folds into 19-24 kHz is only attenuated there)
+fn inharmonic_db(x: &[f32], f0: f32) -> f32 {
+    let n = 16_384;
+    let bh = |i: usize| {
+        let a = 2.0 * core::f32::consts::PI * i as f32 / n as f32;
+        0.35875 - 0.48829 * a.cos() + 0.14128 * (2.0 * a).cos() - 0.01168 * (3.0 * a).cos()
+    };
+    let w: Vec<f32> = (0..n).map(|i| x[i] * bh(i)).collect();
+    let mut fft = RealFft::new(n);
+    let mut sp = vec![Complex::ZERO; n / 2 + 1];
+    fft.forward(&w, &mut sp);
+    let bin = |f: f32| f / SR * n as f32;
+    let mut fund = 0.0f64;
+    let mut other = 0.0f64;
+    for (k, c) in sp.iter().enumerate().skip(2).take_while(|(k, _)| *k as f32 / n as f32 * SR < 19_000.0) {
+        let e = (c.re * c.re + c.im * c.im) as f64;
+        let h = (k as f32 / bin(f0)).round();
+        let dist = (k as f32 - h * bin(f0)).abs();
+        if h >= 1.0 && dist <= 5.0 {
+            fund += e;
+        } else if dist > 5.0 {
+            other += e;
+        }
+    }
+    10.0 * ((other / fund) as f32).log10().max(-200.0)
+}
+
+#[test]
+fn strong_fm_on_a_high_note_does_not_alias_when_oversampled() {
+    // frequency modulation (4) integrates the modulator, whose tiny DC drifts the carrier's pitch: its spectrum is not
+    // a harmonic series to measure against, so the floor is checked on phase modulation (3) and mode 4 only for
+    // finiteness and block invariance
+    for mode in [3u8, 4] {
+        let mk = |os: bool| {
+            let mut p = AddParams::default();
+            p.fm_oversample = os;
+            p.voices[0].volume = 0; // the modulator: silent in the mix, its output modulates voice 1
+            p.voices[1].enabled = true;
+            p.voices[1].fm_enabled = mode;
+            p.voices[1].fm_voice = 0;
+            p.voices[1].fm_volume = 118;
+            p.voices[1].fm_volume_damp = 64;
+            p.global.filter.category = 0; // analog low pass, wide open: passes everything
+            p.global.filter.freq = 127;
+            p.global.filter.q = 0;
+            Instrument { name: "fm".into(), kit_mode: 0, items: vec![KitItem { enabled: true, add: Some(p), ..KitItem::default() }] }
+        };
+        let key = 88u8; // 1.3 kHz: strong FM sidebands run far past 24 kHz
+        let f0 = hz(key);
+        let plain = build(&mk(false), &Customs::default());
+        let over = build(&mk(true), &Customs::default());
+        let (a, _) = render(&plain, key, 1.0, 40_000, 256);
+        let (b, _) = render(&over, key, 1.0, 40_000, 256);
+        let (da, db) = (inharmonic_db(&a[8000..], f0), inharmonic_db(&b[8000..], f0));
+        eprintln!("FM mode {mode}: inharmonic energy {da:.1} dB at the base rate, {db:.1} dB oversampled");
+        assert!(b.iter().all(|v| v.is_finite()));
+        if mode == 3 {
+            assert!(db < -60.0, "mode {mode}: aliased energy {db} dB");
+            assert!(db < da - 40.0, "oversampling must help: {da} -> {db}");
+        }
+        // and the oversampled voice is still block-size invariant
+        let c = render(&over, key, 1.0, 10_000, 100);
+        let d = render(&over, key, 1.0, 10_000, 441);
+        assert!(c == d);
+    }
+}

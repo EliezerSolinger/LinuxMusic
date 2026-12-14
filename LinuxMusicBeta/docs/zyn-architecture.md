@@ -384,3 +384,54 @@ steeper below, flatter above, SUB likewise); **bit-identical renders for blocks 
 LFOs, resonance, punch, delays, voice and global filters of the three categories); a note's end and release without
 jumps; start without a click; no allocation in start/render/release; no inharmonic energy on a high saw; four real
 presets (two basses, FM brass, choir pad) finite, non-silent, RMS 0.03-0.13, peak below 0.65.
+
+## 10. Follow-ups of Z2 and the effects (Z3)
+
+**Pan mirroring (decision 2026-12-14).** 2.4.4 weights the left channel with the stored panning (confirmed in
+`ADnote.cpp`). The engines pan the conventional way (higher is right), and `xiz::read_instrument` maps every stored
+panning of the engines (global, per voice, SUB, PAD) to `128 - P` (0 stays random, 64 stays centre), so a converted
+preset keeps its stereo image (test: voice 100 renders left, 28 right, global 100 left, ratio L/R = 100/28). SUB's
+original uses `P/127` rather than `P/128`: a difference of under 1% of the gain. **The effects' pan needs no
+mirroring**: `Effect::setpanning` uses `cos(t pi/2)` for the left and `cos((1-t) pi/2)` for the right, so higher is
+already right there; the effects' pans are stored and used as they are.
+
+**FM oversampling.** Phase- and frequency-modulated voices (modes 3 and 4) run at 2x the rate and come back through
+a 47-tap Kaiser halfband decimator (70 dB stopband, passband to 19 kHz; `halfband.rs`), switch
+`AddParams::fm_oversample` (default on). Morph and ring modulation are not oversampled (an amplitude blend and a
+product of two band-limited tables). The modulating voice's output, at the base rate, reaches the carrier two
+samples late and by a 4-point Hermite curve at the half-way points (linear interpolation put a -25 dB error into a
+strong modulation). Measured on a 1.3 kHz carrier with a modulation index of about 13: energy off the harmonic
+series below 19 kHz goes from +2.1 dB (base rate) to -73 dB relative to the harmonic energy. The decimator's
+transition band (19 to 29 kHz at the doubled rate) is the one place where what folds back is only attenuated, so
+the measurement stops at 19 kHz. Frequency modulation (mode 4) integrates its modulator, and the integral's tiny DC
+drifts the carrier off the harmonic series, so the floor is measured on phase modulation; mode 4 is checked
+for finiteness and block invariance.
+
+## 11. Z3 status: the effects (`fx/`)
+
+All eight effects of the original are in (`EffectParams::from_preset` carries the original's preset tables, 59 of
+them, and the integers of `changepar` are the stored parameters; `xiz::read_effects` reads the three insert slots
+of a converted preset): reverb (Freeverb tunings, the three types, the 50-voice `Unison` detuner of the bandwidth type,
+sample-rate adjusted), echo, chorus, phaser (normal and analog JFET model, barber pole), alienwah, distortion, EQ
+(8 bands), dynamic filter (any filter category), and `EffectChain` (the part's three inserts with the original's
+routing 0 to the next, 1 to the output, 2 both: the wet part to the next slot and the dry to the output).
+
+What is different from the original, each a defect fixed:
+* **Block-size invariance**: LFOs, filter targets and interpolation moved from per-buffer to a 16-sample grid
+  counted by the effect (the dynamic filter's second smoothing stage and the reverb's `Unison` period (it was
+  `buffersize/4 + 1`) too). Every test renders in blocks of 1, 16, 32, 100, 441 and 1024 and compares bit for bit,
+  for all 59 presets.
+* **Parameters glide**: volume, pan, cross-over, feedback, damping, depth, width, delay, phase, drive, level, the
+  reverb's comb feedbacks and damping, the EQ's gain (`AnalogFilter` now smooths its gain target too) all move on a
+  10 ms one-pole on the grid; the echo keeps its own sample-wise delay glide; the filters smooth themselves.
+* **Distortion aliasing**: the waveshaper runs at 2x (halfband interpolator and decimator, the filters of the
+  original around it): a 3.1 kHz sine into the arctangent drops from -29 dB to -61 dB of off-harmonic energy.
+* **Denormals** flushed in every feedback path; the effects' LFO triangle (strict comparisons: -4 at phase 0) fixed;
+  the phaser's analog high-pass state (a local zeroed every buffer in the original) kept between calls; the
+  alienwah's delay (samples of a 44.1 kHz) scaled to the sample rate.
+* **Kept as is**: the reverb's right-channel comb and all-pass offset starts at the second right line (`i > REV_COMBS`),
+  the chorus reads one sample further back than its delay, the flange mode that sets the delay to 0.
+* **No allocation while running** (tested under `assert_no_alloc`, including live `set_par`). Parameters that change
+  a size (reverb type, room size and initial delay, alienwah delay, the EQ's stages) are *structural*:
+  `Effect::set_par` answers `false` and the owner builds a new `Effect` (the framework's adopt crossfade); the rest take
+  effect live.

@@ -12,6 +12,7 @@ use libm::{expf, logf, powf};
 
 use crate::envelope::Envelope;
 use crate::filter::Filter;
+use crate::halfband::Decimator;
 use crate::lfo::Lfo;
 use crate::note::{Controls, Gl, TICK, noise_at, pan_gains, read_cubic};
 use crate::oscil::OscilGen;
@@ -174,6 +175,8 @@ struct Voice {
     pos: Vec<f64>,
     pos_fm: Vec<f64>,
     fm_old: Vec<f32>,
+    fm_hist: Vec<[f32; 3]>,
+    dec: Vec<Decimator>,
     amp_env: Option<Envelope>,
     amp_lfo: Option<Lfo>,
     freq_env: Option<Envelope>,
@@ -248,6 +251,8 @@ impl AddNote {
                     pos: vec![0.0; u],
                     pos_fm: vec![0.0; u],
                     fm_old: vec![0.0; u],
+                    fm_hist: vec![[0.0; 3]; u],
+                    dec: vec![Decimator::new(); u],
                     amp_env: None,
                     amp_lfo: None,
                     freq_env: None,
@@ -362,6 +367,8 @@ impl AddNote {
                 v.pos[k] = start as f64;
                 start = (r.next_f32() * vp.unison_phase_randomness as f32 / 127.0 * (OSCIL_SIZE - 1) as f32) as i64;
                 v.fm_old[k] = 0.0;
+                v.fm_hist[k] = [0.0; 3];
+                v.dec[k].clear();
             }
             if v.fm != Fm::None && v.fm_voice < 0 {
                 let fstart = tables.tables[nv][1].start(key, v.fm_variant) as i64;
@@ -647,36 +654,54 @@ impl AddNote {
                         }
                         Fm::Phase | Fm::Freq => {
                             let mut pfm = v.pos_fm[k];
-                            let spfm = v.speed_fm[k];
                             let mut fmold = v.fm_old[k];
                             let size = OSCIL_SIZE as f32;
+                            let os = p.fm_oversample;
+                            // oversampled: two sub-samples per output sample, half the step each
+                            let (sub, scale) = if os { (2usize, 0.5f64) } else { (1, 1.0) };
+                            let (spc, spm) = (sp * scale, v.speed_fm[k] * scale);
+                            let norm_f = size / 262_144.0 * 44_100.0 / (self.sr * sub as f32);
+                            let mut hist = v.fm_hist[k];
                             for (i, s) in tw.iter_mut().enumerate() {
-                                let modv = if fm_voice >= 0 {
-                                    self.voice_out[fm_voice as usize * TICK + i]
-                                } else {
-                                    let m = read_cubic(t_fm, pfm);
-                                    pfm += spfm;
-                                    if pfm >= OSCIL_SIZE as f64 {
-                                        pfm -= OSCIL_SIZE as f64;
+                                let mut y = [0.0f32; 2];
+                                for (j, yy) in y.iter_mut().enumerate().take(sub) {
+                                    let modv = if fm_voice >= 0 {
+                                        let cur = self.voice_out[fm_voice as usize * TICK + i];
+                                        if os {
+                                            // the modulating voice runs at the base rate: its samples two steps late and the
+                                            // half-way ones by a 4-point Hermite curve (a linear one would put a -25 dB
+                                            // error into a strong modulation)
+                                            if j == 0 { hist[1] } else { lm_dsp::math::hermite(hist[0], hist[1], hist[2], cur, 0.5) }
+                                        } else {
+                                            cur
+                                        }
+                                    } else {
+                                        let m = read_cubic(t_fm, pfm);
+                                        pfm += spm;
+                                        if pfm >= OSCIL_SIZE as f64 {
+                                            pfm -= OSCIL_SIZE as f64;
+                                        }
+                                        m
+                                    };
+                                    let m = modv * amp_at(i);
+                                    let off = if fm == Fm::Freq {
+                                        fmold = (fmold + m * norm_f).rem_euclid(size);
+                                        fmold
+                                    } else {
+                                        m * (size / 262_144.0)
+                                    };
+                                    *yy = read_cubic(t_main, (pos + off as f64).rem_euclid(OSCIL_SIZE as f64));
+                                    pos += spc;
+                                    if pos >= OSCIL_SIZE as f64 {
+                                        pos -= OSCIL_SIZE as f64;
                                     }
-                                    m
-                                };
-                                let m = modv * amp_at(i);
-                                // the offset, in table points; the original's normalisation: independent of the
-                                // table length and of the sample rate
-                                let off = if fm == Fm::Freq {
-                                    let norm = size / 262_144.0 * 44_100.0 / self.sr;
-                                    fmold = (fmold + m * norm).rem_euclid(size);
-                                    fmold
-                                } else {
-                                    m * (size / 262_144.0)
-                                };
-                                *s = read_cubic(t_main, (pos + off as f64).rem_euclid(OSCIL_SIZE as f64));
-                                pos += sp;
-                                if pos >= OSCIL_SIZE as f64 {
-                                    pos -= OSCIL_SIZE as f64;
                                 }
+                                if fm_voice >= 0 {
+                                    hist = [hist[1], hist[2], self.voice_out[fm_voice as usize * TICK + i]];
+                                }
+                                *s = if os { v.dec[k].push2(y[0], y[1]) } else { y[0] };
                             }
+                            v.fm_hist[k] = hist;
                             v.pos_fm[k] = pfm;
                             v.fm_old[k] = fmold;
                         }

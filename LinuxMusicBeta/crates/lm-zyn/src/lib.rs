@@ -21,6 +21,7 @@
 pub mod analog_filter;
 pub mod envelope;
 pub mod filter;
+pub mod fx;
 pub mod formant_filter;
 pub mod lfo;
 pub mod oscil;
@@ -29,6 +30,7 @@ pub mod rng;
 pub mod sv_filter;
 pub mod unison;
 pub mod add;
+pub mod halfband;
 pub mod kit;
 pub mod note;
 pub mod pad;

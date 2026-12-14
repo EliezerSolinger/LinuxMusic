@@ -222,13 +222,16 @@ pub struct AddParams {
     pub global: Global,
     pub resonance: Resonance,
     pub voices: [AddVoice; NUM_VOICES],
+    /// Phase and frequency modulated voices run at twice the sample rate (a halfband decimator brings them back):
+    /// the sidebands of strong FM fold back otherwise. Not in the original; on by default
+    pub fm_oversample: bool,
 }
 
 impl Default for AddParams {
     fn default() -> Self {
         let mut voices: [AddVoice; NUM_VOICES] = core::array::from_fn(|_| AddVoice::default());
         voices[0].enabled = true;
-        Self { global: Global::default(), resonance: Resonance::default(), voices }
+        Self { global: Global::default(), resonance: Resonance::default(), voices, fm_oversample: true }
     }
 }
 

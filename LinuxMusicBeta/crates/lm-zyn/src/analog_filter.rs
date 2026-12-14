@@ -35,6 +35,7 @@ pub struct AnalogFilter {
     q_target: f32,
     /// Linear gain of the shelf and peak types
     gain: f32,
+    gain_tgt: f32,
     pub outgain: f32,
     order: u8,
     c: [f32; 3],
@@ -56,6 +57,7 @@ impl AnalogFilter {
             freq_target: freq.max(0.1),
             q_target: q,
             gain: 1.0,
+            gain_tgt: 1.0,
             outgain: 1.0,
             order: 2,
             c: [0.0; 3],
@@ -86,6 +88,11 @@ impl AnalogFilter {
         self.compute();
     }
 
+    /// The number of extra stages now
+    pub fn stages_now(&self) -> usize {
+        self.stages
+    }
+
     pub fn set_stages(&mut self, stages: usize) {
         self.stages = stages.min(MAX_FILTER_STAGES - 1);
         self.cleanup();
@@ -94,8 +101,11 @@ impl AnalogFilter {
 
     /// The gain of the peak and shelf types, dB
     pub fn set_gain_db(&mut self, db: f32) {
-        self.gain = crate::db_to_rap(db);
-        self.compute();
+        self.gain_tgt = crate::db_to_rap(db);
+        if self.first {
+            self.gain = self.gain_tgt;
+            self.compute();
+        }
     }
 
     /// Where the filter goes (smoothed); the first call sets it at once
@@ -133,6 +143,15 @@ impl AnalogFilter {
             self.q += (self.q_target - self.q) * self.smooth_k;
             if (self.q - self.q_target).abs() < 1.0e-4 {
                 self.q = self.q_target;
+            }
+            changed = true;
+        }
+        if self.gain != self.gain_tgt {
+            let lr = libm::logf(self.gain_tgt / self.gain);
+            if lr.abs() < 1.0e-3 {
+                self.gain = self.gain_tgt;
+            } else {
+                self.gain *= libm::expf(lr * self.smooth_k);
             }
             changed = true;
         }
