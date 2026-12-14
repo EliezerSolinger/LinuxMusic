@@ -5,6 +5,7 @@
 //! bounded by `MAX_HORIZON * CAND_CAP * CAND_CAP` edge evaluations.
 
 use crate::core::Counters;
+use crate::core::humanize::Humaniser;
 use crate::family::{ActionSink, CAND_CAP, Family, RAW_CAND_CAP, Step};
 use crate::score::{ScoreNote, Window};
 use crate::time::SampleTime;
@@ -23,6 +24,9 @@ pub const GUARD_MS: f32 = 250.0;
 
 /// The horizon: the notes this long after a decided note are looked at, in milliseconds (section 3.2).
 pub const HORIZON_MS: f32 = 1000.0;
+
+/// The look-behind of a seek, and the rest that makes the next move free (section 3.3, the seek rule), milliseconds.
+pub const REST_MS: f32 = 2000.0;
 
 /// Simultaneous notes within this many milliseconds form one step (the chord window).
 pub const CHORD_WINDOW_MS: f32 = 15.0;
@@ -111,11 +115,13 @@ impl<'a> Notes<'a> {
 ///
 /// The beam: a step keeps its `CAND_CAP` cheapest candidates, by (cost, position in the family's order). A later step
 /// whose candidates are empty ends the horizon there; the path is decided on what is before it.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn decide<F: Family>(
     setup: &F::Setup,
     habits: &F::Habits,
     st: &mut F::State,
     snap: &F::Snapshot,
+    hum: &Humaniser,
     horizon: &[Step],
     sink: Option<&mut ActionSink<'_, F::Action>>,
     counters: &mut Counters,
@@ -196,11 +202,11 @@ pub(crate) fn decide<F: Family>(
     counters.record(edges);
 
     let chosen = cands[0][path[0]];
-    F::advance(setup, st, &horizon[0], &chosen);
     if let Some(sink) = sink {
         let next = (steps > 1).then(|| (&horizon[1], &cands[1][path[1]]));
-        F::realise(setup, habits, &horizon[0], &chosen, next, snap, sink);
+        F::realise(setup, habits, st, &horizon[0], &chosen, next, snap, hum, sink);
     }
+    F::advance(setup, st, &horizon[0], &chosen);
     Some(chosen)
 }
 
@@ -208,7 +214,7 @@ pub(crate) fn decide<F: Family>(
 mod tests {
     use super::*;
     use crate::core::Performer;
-    use crate::core::profile::{EXATO, Profile};
+    use crate::core::profile::{Amount, EXATO, Ornaments, Profile};
     use crate::core::rng::splitmix64;
     use crate::family::{ActionSink, CAND_CAP, Cost, Family, Step};
     use crate::score::ScoreNote;
@@ -281,10 +287,12 @@ mod tests {
         fn realise(
             _: &u8,
             _: &(),
+            _: &mut u32,
             step: &Step,
             c: &ToyCand,
             _: Option<(&Step, &ToyCand)>,
             _: &(),
+            _: &Humaniser,
             sink: &mut ActionSink<'_, u8>,
         ) {
             sink.push(step.start, 0, step.note_ref(0), c.v);
@@ -334,7 +342,7 @@ mod tests {
             let k = 2 + (seed % 3) as u8;
             let starts: Vec<f32> = (0..n).map(|i| i as f32 * 0.9 + (seed % 7) as f32 * 0.01).collect();
             let notes = toy_notes(&starts);
-            let mut p = Performer::<Toy>::new(k, EXATO, 44100.0);
+            let mut p = Performer::<Toy>::new(k, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
             let acts = run(&mut p, &notes, &(), 1 << 20);
             let got = acts.first().expect("the first note is decided").kind;
             let want = brute_first(&notes, k, ms_to_samples(HORIZON_MS, 44100.0));
@@ -348,7 +356,10 @@ mod tests {
         let near = toy_notes(&[0.0, 0.5]);
         let mut with_far = toy_notes(&[0.0, 0.5, 4.0]);
         with_far[2].key = 60;
-        let (mut a, mut b) = (Performer::<Toy>::new(3, EXATO, 44100.0), Performer::<Toy>::new(3, EXATO, 44100.0));
+        let (mut a, mut b) = (
+            Performer::<Toy>::new(3, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1),
+            Performer::<Toy>::new(3, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1),
+        );
         let one = run(&mut a, &near, &(), 1 << 20);
         let two = run(&mut b, &with_far, &(), 1 << 20);
         assert_eq!(one[0], two[0]);
@@ -359,8 +370,10 @@ mod tests {
     #[test]
     fn a_decision_is_a_pure_function_of_the_window() {
         let notes = seeded_phrase(9, 24, 33, 52, 22050);
-        let a = run(&mut Performer::<Toy>::new(4, EXATO, 44100.0), &notes, &(), 512);
-        let b = run(&mut Performer::<Toy>::new(4, EXATO, 44100.0), &notes, &(), 512);
+        let a =
+            run(&mut Performer::<Toy>::new(4, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1), &notes, &(), 512);
+        let b =
+            run(&mut Performer::<Toy>::new(4, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1), &notes, &(), 512);
         assert_eq!(a, b);
     }
 
@@ -369,7 +382,7 @@ mod tests {
         // dense: 32 steps in one horizon, 8 candidates each
         let starts: Vec<f32> = (0..40).map(|i| i as f32 * 0.05).collect();
         let notes = toy_notes(&starts);
-        let mut p = Performer::<Toy>::new(CAND_CAP as u8, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(CAND_CAP as u8, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         run(&mut p, &notes, &(), 256);
         let c = p.counters();
         let per_decision = ((MAX_HORIZON - 1) * CAND_CAP * CAND_CAP) as u32;
@@ -384,7 +397,7 @@ mod tests {
         // a phrase of 300 notes in one window: every note is decided, the queue holds 256 at most, the rest is refused
         let starts: Vec<f32> = (0..300).map(|i| i as f32 * 4.0).collect();
         let notes = toy_notes(&starts);
-        let mut p = Performer::<Toy>::new(1, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(1, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         let w = window(&notes);
         // one decision per block (the queue is not drained): a block that decided all 300 would be over its budget
         for i in 0..300i64 {
@@ -397,7 +410,7 @@ mod tests {
     #[test]
     fn nothing_allocates_in_a_decision() {
         let notes = seeded_phrase(4, 40, 40, 60, 22050);
-        let mut p = Performer::<Toy>::new(CAND_CAP as u8, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(CAND_CAP as u8, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         // the window and the performer exist before the trap is armed; the feed itself allocates nothing
         let mut from: SampleTime = 0;
         while from <= notes.last().map_or(0, |n| n.start) {
@@ -411,7 +424,7 @@ mod tests {
     #[test]
     fn a_seek_replays_the_look_behind_silently_and_within_the_block_budget() {
         let notes = seeded_phrase(12, 30, 40, 60, 22050);
-        let mut p = Performer::<Toy>::new(4, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(4, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         // the window starts after the first half: the notes before it are the look-behind of a new generation
         let split = notes.len() / 2;
         let behind = &notes[..split];
@@ -440,7 +453,7 @@ mod tests {
     #[test]
     fn a_jump_drops_the_queue_of_the_old_generation() {
         let notes = toy_notes(&[0.0, 1.0, 2.0]);
-        let mut p = Performer::<Toy>::new(2, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(2, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         let w0 = window(&notes);
         p.feed(&w0, 22050 * 10, &());
         assert!(p.queued() > 0);
@@ -456,7 +469,7 @@ mod tests {
     #[test]
     fn profiles_change_only_what_is_decided_later() {
         let notes = toy_notes(&[0.0, 1.0]);
-        let mut p = Performer::<Toy>::new(2, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(2, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         p.set_profile(*Profile::system(crate::core::profile::ProfileId::AoVivo));
         assert_eq!(p.profile().id, crate::core::profile::ProfileId::AoVivo);
         let _ = run(&mut p, &notes, &(), 512);
@@ -465,7 +478,7 @@ mod tests {
     #[test]
     fn a_live_note_is_a_horizon_of_one() {
         // the toy family's live note: the committed value is the best node cost of the candidates
-        let mut p = Performer::<Toy>::new(4, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(4, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         assert!(p.live_note_on(40, 0.8, 1000, &()));
         let got = p.pop_due(SampleTime::MAX).expect("one action").kind;
         let want = (0..4u8).min_by(|&a, &b| node(1000, a).partial_cmp(&node(1000, b)).unwrap()).unwrap();
@@ -477,9 +490,9 @@ mod tests {
     #[test]
     fn note_refs_of_a_timeline_are_kept_and_live_notes_have_none() {
         let notes = toy_notes(&[0.0]);
-        let mut p = Performer::<Toy>::new(2, EXATO, 44100.0);
+        let mut p = Performer::<Toy>::new(2, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         let _ = run(&mut p, &notes, &(), 512);
-        let mut q = Performer::<Toy>::new(2, EXATO, 44100.0);
+        let mut q = Performer::<Toy>::new(2, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
         q.live_note_on(40, 0.8, 0, &());
         assert_eq!(q.pop_due(SampleTime::MAX).unwrap().note, None);
         assert_eq!(NoteRef(1), notes[0].id);

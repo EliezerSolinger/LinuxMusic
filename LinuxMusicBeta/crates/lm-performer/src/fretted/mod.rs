@@ -4,9 +4,12 @@
 
 pub mod action;
 pub mod bass;
+pub mod body;
 pub mod chord;
 pub mod cost;
+pub mod snapshot;
 pub mod strum;
+pub mod technique;
 
 /// The most strings a setup can have: the string sets are `u32` masks. A setup with more open strings is cut to this
 /// many (the extra ones are ignored), in every build: the masks never shift by 32 or more.

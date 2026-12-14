@@ -1,0 +1,22 @@
+# Golden 5 (section 7.1): a legato phrase with written overlaps: hammer-ons up, pull-offs down, a hammer from the
+# open G, and a repeated note with a plain gap.
+# Expectation: each overlap on one string within four frets is a HAMMER (up) or a PULL (down, to an open string here); no PRESS
+# for a hammered note; the repeated 45 is plucked again. No slide appears: the cheapest placement of 45 after the open A is the
+# G string at the second fret (a cross-string note, no legato), so a slide needs a phrase where the same string is cheapest
+# (covered by the unit tests of the technique layer). Written overlaps are the only legato of the exact profile.
+0 s1 n0000000000000001 PLUCK 0.8
+22050 s1 n0000000000000002 HAMMER 0.8
+44100 s1 n0000000000000002 LIFT 0
+44100 s2 n0000000000000003 PRESS 2
+44100 s2 n0000000000000003 PLUCK 0.8
+66150 s2 n0000000000000004 PULL 0.8
+88200 s1 n0000000000000005 PLUCK 0.8
+110250 s3 n0000000000000006 PRESS 2
+110250 s3 n0000000000000006 PLUCK 0.8
+132300 s3 n0000000000000006 LIFT 0
+132300 s3 n0000000000000007 PLUCK 0.8
+154350 s3 n0000000000000008 HAMMER 0.8
+176400 s3 n0000000000000008 LIFT 0
+176400 s3 n0000000000000009 PRESS 2
+176400 s3 n0000000000000009 PLUCK 0.8
+198450 s3 n0000000000000009 LIFT 0

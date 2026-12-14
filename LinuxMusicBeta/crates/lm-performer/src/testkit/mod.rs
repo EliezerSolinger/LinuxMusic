@@ -188,7 +188,7 @@ fn unit_of(d: &Dice, id: NoteRef, sub: u8) -> f64 {
 }
 
 /// A seeded phrase of `count` notes between the keys `lo` and `hi`: a stepwise line (steps of up to seven semitones),
-/// rhythms of quarters, eighths and sixteenths, and a fifth of the notes written overlapping (a legato). The same seed
+/// rhythms of quarters, eighths and sixteenths, and a fifth of the notes written overlapping by half their length (a legato). The same seed
 /// always gives the same phrase; the dice are the performer's own counter-based ones on a stream of their own.
 pub fn seeded_phrase(seed: u64, count: usize, lo: u8, hi: u8, beat_len: u32) -> Vec<ScoreNote> {
     let d = Dice::new(seed);
@@ -201,7 +201,7 @@ pub fn seeded_phrase(seed: u64, count: usize, lo: u8, hi: u8, beat_len: u32) -> 
         key = (key + step).clamp(i32::from(lo), i32::from(hi));
         let len = [0.25f32, 0.5, 1.0][(d.bits(id, Stream::Phrase, 2, 0) % 3) as usize];
         let overlap = unit_of(&d, id, 3) < 0.2;
-        spec.push((t, key as u8, if overlap { len * 1.25 } else { len }));
+        spec.push((t, key as u8, if overlap { len * 1.5 } else { len }));
         t += len;
     }
     notes_from_beats(&spec, beat_len)

@@ -1,9 +1,9 @@
 //! The family-independent core: the performer `Performer<F>` (the public step API), the rolling-horizon planner
-//! ([`horizon`]), the counter-based dice of the humaniser ([`rng`]) and the musician profiles ([`profile`]).
-//!
-//! The humaniser (`humanize`, section 4.8) and the snapshot helpers of the families come with later steps (P4, P6).
+//! ([`horizon`]), the humaniser ([`humanize`], section 4.8), the counter-based dice ([`rng`]) and the musician profiles
+//! ([`profile`]).
 
 pub mod horizon;
+pub mod humanize;
 pub mod profile;
 pub mod rng;
 
@@ -11,13 +11,15 @@ use std::fmt;
 
 use crate::action::{Action, ActionQueue};
 use crate::core::horizon::{
-    CHORD_WINDOW_MS, DECISIONS_PER_BLOCK_WARN, GUARD_MS, HORIZON_MS, MAX_HORIZON, MAX_WARM_PER_BLOCK, Notes, decide,
+    CHORD_WINDOW_MS, DECISIONS_PER_BLOCK_WARN, GUARD_MS, HORIZON_MS, MAX_HORIZON, MAX_WARM_PER_BLOCK, Notes, REST_MS,
+    decide,
 };
-use crate::core::profile::Profile;
+use crate::core::humanize::Humaniser;
+use crate::core::profile::{Amount, Ornaments, Profile};
 use crate::family::{ActionSink, CAND_CAP, Family, QUEUE_CAP, Step};
 use crate::score::{ScoreNote, Window};
 use crate::time::{SampleTime, ms_to_samples};
-use crate::vocab::NoteRef;
+use crate::vocab::{Articulation, NoteRef};
 
 /// The work and the health of the planner, for telemetry and the tests (section 3.4). Counts only; they never change a
 /// decision. Saturating.
@@ -66,15 +68,21 @@ fn unplayable_of<F: Family>(chosen: Option<&F::Cand>) -> u32 {
 pub struct Performer<F: Family> {
     setup: F::Setup,
     habits: F::Habits,
-    profile: Profile,
+    base: Profile,
+    amount: Amount,
+    hum: Humaniser,
+    seed: u64,
+    sample_rate: f32,
     state: F::State,
     queue: ActionQueue<F::Action, QUEUE_CAP>,
     generation: Option<u32>,
     committed: Option<SampleTime>,
+    committed_end: Option<SampleTime>,
     warming: bool,
     guard: SampleTime,
     span: SampleTime,
     chord: SampleTime,
+    rest: SampleTime,
     group: u32,
     last_live: Option<SampleTime>,
     counters: Counters,
@@ -90,37 +98,82 @@ impl<F: Family> fmt::Debug for Performer<F> {
 }
 
 impl<F: Family> Performer<F> {
-    /// A performer for `setup`, playing with `profile`, at `sample_rate` Hz (the guard, the horizon and the chord window
-    /// are milliseconds in the design and samples here).
-    pub fn new(setup: F::Setup, profile: Profile, sample_rate: f32) -> Self {
+    /// A performer for `setup`, playing `profile` (a system profile, unscaled) at `amount` with `ornaments`, at
+    /// `sample_rate` Hz, with the project `seed` for the humaniser's dice. The guard, the horizon, the chord window and the
+    /// rest are milliseconds in the design and samples here.
+    pub fn new(
+        setup: F::Setup,
+        profile: Profile,
+        amount: Amount,
+        ornaments: Ornaments,
+        sample_rate: f32,
+        seed: u64,
+    ) -> Self {
         assert!(F::MAX_CAND >= 1 && F::MAX_CAND <= CAND_CAP, "a family keeps 1 to CAND_CAP candidates per step");
+        let hum = Humaniser::new(seed, profile.scaled(amount.value()), ornaments, amount.value(), sample_rate);
         Self {
             setup,
-            habits: F::habits(&profile),
-            profile,
+            habits: F::habits(hum.profile()),
+            base: profile,
+            amount,
+            hum,
+            seed,
+            sample_rate,
             state: F::State::default(),
             queue: ActionQueue::new(),
             generation: None,
             committed: None,
+            committed_end: None,
             warming: false,
             guard: ms_to_samples(GUARD_MS, sample_rate),
             span: ms_to_samples(HORIZON_MS, sample_rate),
             chord: ms_to_samples(CHORD_WINDOW_MS, sample_rate),
+            rest: ms_to_samples(REST_MS, sample_rate),
             group: 0,
             last_live: None,
             counters: Counters::default(),
         }
     }
 
-    /// The profile now in force (it applies to the notes not yet decided).
+    /// The profile in force (the system profile, unscaled).
     pub fn profile(&self) -> &Profile {
-        &self.profile
+        &self.base
+    }
+
+    /// The amount in force.
+    pub fn amount(&self) -> Amount {
+        self.amount
     }
 
     /// Change the profile. Only the notes decided from now on see it (section 3.2: a lag of at most the guard).
     pub fn set_profile(&mut self, profile: Profile) {
-        self.habits = F::habits(&profile);
-        self.profile = profile;
+        self.rebuild(profile, self.amount, self.hum.ornaments());
+    }
+
+    /// Change the humanising amount (the same rule as [`Performer::set_profile`]).
+    pub fn set_amount(&mut self, amount: Amount) {
+        self.rebuild(self.base, amount, self.hum.ornaments());
+    }
+
+    /// Change the ornaments choice (ghost fills; off by default). The same rule as [`Performer::set_profile`].
+    pub fn set_ornaments(&mut self, ornaments: Ornaments) {
+        self.rebuild(self.base, self.amount, ornaments);
+    }
+
+    /// Ask for a plucking technique (pick, or fingerstyle) from here on.
+    pub fn set_technique(&mut self, t: Articulation) {
+        self.hum.set_technique(t);
+    }
+
+    fn rebuild(&mut self, profile: Profile, amount: Amount, ornaments: Ornaments) {
+        let technique = self.hum.technique();
+        let mut hum =
+            Humaniser::new(self.seed, profile.scaled(amount.value()), ornaments, amount.value(), self.sample_rate);
+        hum.set_technique(technique);
+        self.habits = F::habits(hum.profile());
+        self.hum = hum;
+        self.base = profile;
+        self.amount = amount;
     }
 
     /// The committed hand state (read-only).
@@ -183,14 +236,18 @@ impl<F: Family> Performer<F> {
                 break;
             }
             let n = notes.fill_horizon(idx, self.chord, self.span, &mut horizon);
+            // the seek rule: a rest of the look-behind (or nothing decided before) makes the first move free
+            horizon[0].rest = self.committed_end.is_none_or(|e| first.start - e >= self.rest);
             let committed_at = first.notes()[first.count - 1].start;
-            let Performer { setup, habits, state, queue, counters, .. } = self;
+            let committed_end = first.end;
+            let Performer { setup, habits, state, queue, counters, hum, .. } = self;
             let mut sink = ActionSink::new(queue);
             let target = if silent { None } else { Some(&mut sink) };
-            let chosen = decide::<F>(setup, habits, state, snap, &horizon[..n], target, counters);
+            let chosen = decide::<F>(setup, habits, state, snap, hum, &horizon[..n], target, counters);
             counters.unplayable = counters.unplayable.saturating_add(unplayable_of::<F>(chosen.as_ref()));
             counters.refused = counters.refused.saturating_add(sink.refused());
             self.committed = Some(committed_at);
+            self.committed_end = Some(self.committed_end.map_or(committed_end, |e| e.max(committed_end)));
             if silent {
                 self.counters.warm = self.counters.warm.saturating_add(1);
             } else {
@@ -208,7 +265,8 @@ impl<F: Family> Performer<F> {
 
     /// A live note (no written length, no lookahead): decided at once on the causal path, a horizon of one step, against
     /// the same hand state as the timeline notes (section 4.7). The chord window of the live notes is the one of
-    /// `Fingering` (a note within it of the last live note joins its group and may not take the group's strings).
+    /// `Fingering` (a note within it of the last live note joins its group and may not take the group's strings). A live
+    /// note after a rest of the look-behind moves the hand for free, as a timeline note does.
     /// Returns whether the note was played.
     pub fn live_note_on(&mut self, key: u8, velocity: f32, now: SampleTime, snap: &F::Snapshot) -> bool {
         let within = self.last_live.is_some_and(|t| now - t <= self.chord);
@@ -218,6 +276,7 @@ impl<F: Family> Performer<F> {
         self.last_live = Some(now);
         let mut step = Step { start: now, end: now, beat_len: 1, first: true, live: true, count: 1, ..Step::default() };
         step.forbidden = self.group;
+        step.rest = self.committed_end.is_some_and(|e| now - e >= self.rest);
         step.notes[0] = ScoreNote {
             id: NoteRef(0),
             lap: 0,
@@ -231,10 +290,12 @@ impl<F: Family> Performer<F> {
             bar_beats: 4,
             bend: Default::default(),
         };
-        let Performer { setup, habits, state, queue, counters, .. } = self;
+        let Performer { setup, habits, state, queue, counters, hum, .. } = self;
         let mut sink = ActionSink::new(queue);
-        let chosen = decide::<F>(setup, habits, state, snap, std::slice::from_ref(&step), Some(&mut sink), counters);
+        let chosen =
+            decide::<F>(setup, habits, state, snap, hum, std::slice::from_ref(&step), Some(&mut sink), counters);
         counters.refused = counters.refused.saturating_add(sink.refused());
+        self.committed_end = Some(now);
         match chosen {
             Some(c) => {
                 self.counters.unplayable = self.counters.unplayable.saturating_add(F::unplayable(&c));
@@ -255,6 +316,7 @@ impl<F: Family> Performer<F> {
         self.queue.clear();
         self.state = F::State::default();
         self.committed = None;
+        self.committed_end = None;
         self.warming = true;
         self.group = 0;
         self.last_live = None;

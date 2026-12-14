@@ -5,6 +5,7 @@
 //! costs, and writes its actions into an [`ActionSink`]. Costs are `f32`, lower is preferred, and must be finite.
 
 use crate::action::{Action, ActionQueue};
+use crate::core::humanize::Humaniser;
 use crate::core::profile::Profile;
 use crate::score::ScoreNote;
 use crate::time::SampleTime;
@@ -45,6 +46,9 @@ pub struct Step {
     pub live: bool,
     /// Strings a live chord group took in the chord window: a note may not take them (the causal chord rule).
     pub forbidden: u32,
+    /// The first step follows a rest of at least the look-behind (or nothing was decided before it): the hand's move to it
+    /// is free and the strings are silent (section 3.3, the seek rule). Set by the core on the first step only.
+    pub rest: bool,
 }
 
 impl Step {
@@ -151,15 +155,20 @@ pub trait Family: Sized + 'static {
         0
     }
 
-    /// Turn a committed candidate into timed actions. `next` is the candidate of the following step on the best path,
-    /// when the horizon has one (the family may look at it, as a technique does).
+    /// Turn a committed candidate into timed actions. `st` is the state BEFORE the candidate (the previous note's
+    /// technique is read from it) and may be updated for the next decision (the technique's own state, e.g. the
+    /// finger alternation). `next` is the candidate of the following step on the best path, when the horizon has one.
+    /// The humaniser draws the deviations; it is pure and keyed by the notes.
+    #[allow(clippy::too_many_arguments)]
     fn realise(
         setup: &Self::Setup,
         habits: &Self::Habits,
+        st: &mut Self::State,
         step: &Step,
         c: &Self::Cand,
         next: Option<(&Step, &Self::Cand)>,
         snap: &Self::Snapshot,
+        hum: &Humaniser,
         sink: &mut ActionSink<'_, Self::Action>,
     );
 }

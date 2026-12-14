@@ -14,6 +14,11 @@ pub const fn splitmix64(x: u64) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A uniform number in `[0, 1)` from the top 53 bits of a draw.
+pub fn unit_of_bits(bits: u64) -> f64 {
+    (bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+}
+
 /// What a draw is for. Each purpose has its own stream, so the timing of a note does not move when its velocity
 /// dice change.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
