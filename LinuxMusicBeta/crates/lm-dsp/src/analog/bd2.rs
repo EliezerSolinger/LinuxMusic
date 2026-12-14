@@ -390,6 +390,62 @@ fn pnp(v1: f64, v2: f64) -> ([f64; 2], [[f64; 2]; 2]) {
     )
 }
 
+/// An increasing function y(x) known the other way round, x(y) with its slope (both explicit): tabulated at uniform y as
+/// a cubic Hermite interpolation (relative error under 1e-8) so that evaluating it takes no exponential and no
+/// iteration. Outside the nodes `eval` answers `None` and the caller solves it the long way. Each segment k, between
+/// the nodes k and k + 1, is [x, y, h * slope, h * slope at the next node, 1 / h, y at the next node] (h in x)
+#[derive(Debug)]
+struct Curve {
+    seg: Vec<[f64; 6]>,
+}
+
+impl Curve {
+    /// @p inverse gives x and dx/dy for a y; the table has @p nodes + 1 nodes, from @p y0 to @p y1
+    fn new(y0: f64, y1: f64, nodes: usize, inverse: impl Fn(f64) -> (f64, f64)) -> Self {
+        let at: Vec<[f64; 3]> = (0..=nodes)
+            .map(|k| {
+                let y = y0 + (y1 - y0) * k as f64 / nodes as f64;
+                let (x, dx) = inverse(y);
+                [x, y, 1.0 / dx]
+            })
+            .collect();
+        let mut seg: Vec<[f64; 6]> = (0..nodes)
+            .map(|k| {
+                let (p, q) = (at[k], at[k + 1]);
+                let h = q[0] - p[0];
+                [p[0], p[1], h * p[2], h * q[2], 1.0 / h, q[1]]
+            })
+            .collect();
+        // (the last node, a segment of no width that is never inside)
+        let l = at[nodes];
+        seg.push([l[0], l[1], 0.0, 0.0, 0.0, l[1]]);
+        assert!(seg.windows(2).all(|w| w[1][0] > w[0][0]));
+        Self { seg }
+    }
+
+    /// y(x) by the table, from the segment the last call (@p hint) or its neighbours found
+    #[inline]
+    fn eval(&self, x: f64, hint: &mut usize) -> Option<f64> {
+        let n = &self.seg;
+        let last = n.len() - 1;
+        if !(x >= n[0][0] && x < n[last][0]) {
+            return None;
+        }
+        let mut k = (*hint).min(last - 1);
+        if n[k][0] > x {
+            k = if k > 0 && n[k - 1][0] <= x { k - 1 } else { n.partition_point(|p| p[0] <= x) - 1 };
+        } else if n[k + 1][0] <= x {
+            k = if k + 2 <= last && n[k + 2][0] > x { k + 1 } else { n.partition_point(|p| p[0] <= x) - 1 };
+        }
+        *hint = k;
+        let s = &n[k];
+        let t = (x - s[0]) * s[4];
+        let t2 = t * t;
+        let t3 = t2 * t;
+        Some((2.0 * t3 - 3.0 * t2 + 1.0) * s[1] + (3.0 * t2 - 2.0 * t3) * s[5] + (t3 - 2.0 * t2 + t) * s[2] + (t3 - t2) * s[3])
+    }
+}
+
 /// The gyrator transistor's emitter current and base current (A) at the base-emitter voltage @p v, and their slope
 #[inline]
 fn q7(v: f64) -> ([f64; 2], [f64; 2]) {
@@ -773,6 +829,14 @@ pub struct Bd2 {
     /// Its currents' deviations from rest at that voltage, and their slopes
     q7_cur: [f64; 2],
     q7_di: [f64; 2],
+    /// The gyrator transistor's equation as a scalar one. Its currents are linear in e = e^(v / VT) (ie = IS (e - 1)
+    /// (early + 1 / BF), ib = IS (e - 1) / BF), so that the base-emitter voltage's equation, v = Q7_REST + (the network's
+    /// voltages with no currents) + M (e - e_rest), is `v - M e = K`, K the one number of the sample: the table is the
+    /// explicit inverse K(v), the voltage by lookup
+    q7_table: Option<Curve>,
+    q7_m: f64,
+    q7_e_rest: f64,
+    q7_hint: usize,
     up: Upsampler<1>,
     down: Downsampler<1>,
     engaged: f32,
@@ -797,6 +861,10 @@ impl Bd2 {
             q7_rest: (q7(Q7_REST).0[0], q7(Q7_REST).0[1]),
             q7_cur: [0.0; 2],
             q7_di: q7(Q7_REST).1,
+            q7_table: None,
+            q7_m: 0.0,
+            q7_e_rest: 0.0,
+            q7_hint: 0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             engaged: 1.0,
@@ -805,7 +873,26 @@ impl Bd2 {
             taps: [0.0; 3],
         };
         b.set(&Bd2Settings::default());
+        b.prepare_q7();
         b
+    }
+
+    /// The gyrator's table (its network is fixed: once)
+    fn prepare_q7(&mut self) {
+        let z = &self.last.z;
+        let m = (z[0][C_B] - z[0][C_E]) * Q7_IS * (Q7_EARLY + 1.0 / Q7_BF) - (z[1][C_B] - z[1][C_E]) * Q7_IS / Q7_BF;
+        let e_rest = fexp((Q7_REST * INV_VT).min(80.0));
+        self.q7_m = m;
+        self.q7_e_rest = e_rest;
+        self.q7_table = None;
+        // a table of K(v) = v - M e exists where it is monotone: M under zero (the transistor's own feedback is
+        // negative), over the voltages the transistor can reach
+        if m < -1e-30 {
+            self.q7_table = Some(Curve::new(Q7_REST - 0.06, Q7_REST + 0.06, 600, |v| {
+                let e = crate::math::exp(v * INV_VT);
+                (v - m * e, 1.0 - m * e * INV_VT)
+            }));
+        }
     }
 
     /// The knobs (call at block rate: a pot's change solves small matrices)
@@ -830,11 +917,27 @@ impl Bd2 {
         self.down.reset();
     }
 
-    /// The last stage at this sample: the op-amp's network with the gyrator's transistor (Newton's method on its
-    /// base-emitter voltage), the states advanced; the output's voltage
+    /// The last stage at this sample: the op-amp's network with the gyrator's transistor (by the table of its scalar
+    /// equation, or beyond the table by Newton's method on its base-emitter voltage), the states advanced; the output's
+    /// voltage
     #[inline]
     fn last_stage(&mut self, x: f64) -> f64 {
         let base = self.last.base(x);
+        // by the table: K, then the voltage, then the currents from the equation's own M (e - e_rest) = v - Q7_REST - dbase
+        if let Some(table) = &self.q7_table {
+            let dbase = base[C_B] - base[C_E];
+            if let Some(v) = table.eval(Q7_REST + dbase - self.q7_m * self.q7_e_rest, &mut self.q7_hint) {
+                let ed = (v - Q7_REST - dbase) / self.q7_m;
+                let cur = [Q7_IS * (Q7_EARLY + 1.0 / Q7_BF) * ed, Q7_IS / Q7_BF * ed];
+                let d = Q7_IS * (self.q7_e_rest + ed) * INV_VT;
+                self.q7 = v;
+                self.q7_cur = cur;
+                self.q7_di = [d * Q7_EARLY + d / Q7_BF, d / Q7_BF];
+                let cs = [cur[0], -cur[1], 0.0];
+                self.last.advance(&base, cs);
+                return self.last.node(&base, cs, C_OUT);
+            }
+        }
         let z = &self.last.z;
         let (ie_q, ib_q) = self.q7_rest;
         // the base-emitter voltage's mismatch for the transistor's currents (injected into the emitter, out of the base)
@@ -909,5 +1012,33 @@ impl Bd2 {
         }
         let wet = self.down.process(&mut buffer);
         *x = dry + (wet - dry) * self.engaged;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The gyrator's table against Newton's method on its base-emitter voltage, sample by sample
+    #[test]
+    fn gyrator_table_matches_newton() {
+        for (amp, freq) in [(0.01, 1000.0), (0.3, 60.0), (1.0, 1000.0), (1.0, 8000.0), (3.0, 200.0)] {
+            let mut a = Bd2::new(48000.0);
+            let mut b = Bd2::new(48000.0);
+            b.q7_table = None;
+            let (mut worst, mut peak) = (0.0f64, 0.0f64);
+            let (mut lo, mut hi) = (f64::MAX, f64::MIN);
+            for n in 0..48000 {
+                let v = (amp * crate::math::sin(2.0 * std::f64::consts::PI * freq * n as f64 / 48000.0)) as f32;
+                let (mut x, mut y) = (v, v);
+                a.process(&mut x);
+                b.process(&mut y);
+                worst = worst.max(f64::from((x - y).abs()));
+                peak = peak.max(f64::from(y.abs()));
+                lo = lo.min(a.q7);
+                hi = hi.max(a.q7);
+            }
+            assert!(worst < 1e-6 * peak.max(1e-3), "amp {amp} {freq} Hz: worst difference {worst:e} of {peak}, v from {lo} to {hi}");
+        }
     }
 }
