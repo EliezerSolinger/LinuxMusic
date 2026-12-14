@@ -155,7 +155,9 @@ fn every_choice_changes_the_sound_as_it_should() {
     };
     // strings: flatwound is darker; old strings lose their highs sooner
     let (b, flat) = differs("strings", "flatwound", 45);
-    assert!(bands(&flat, 4_800)[6] < bands(&b, 4_800)[6], "flatwounds are darker");
+    // the highs as a whole (bands 5 to 7, power sum): one band alone moves with where a partial falls in it
+    let highs = |x: &[f32]| 10.0 * bands(x, 4_800)[5..].iter().map(|d| 10f64.powf(d / 10.0)).sum::<f64>().log10();
+    assert!(highs(&flat) < highs(&b), "flatwounds are darker");
     let (b, old) = differs("string_age", "old", 45);
     assert!(db(rms(&old[48_000..60_000])) != db(rms(&b[48_000..60_000])), "age changes the decay");
     let (_, used) = differs("string_age", "used", 45);
@@ -264,7 +266,7 @@ fn the_default_model_has_a_golden_render() {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 1, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 2, &x, 48_000.0) {
         panic!("{m}");
     }
 }

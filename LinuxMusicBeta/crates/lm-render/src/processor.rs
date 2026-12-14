@@ -10,6 +10,8 @@ use std::fmt;
 use lm_time::TimeSignature;
 
 use crate::event::{Event, NoteOut};
+use crate::ids::NoteId;
+use crate::lookahead::{NoteKey, Upcoming};
 use crate::rng::Rng;
 
 /// A sound processor: an instrument, an insert, the desk rack, or one of the host's own (`crate::builtin`).
@@ -41,6 +43,15 @@ pub trait Processor: Send {
     /// [`PluginRequest::LatencyChanged`] and a recompilation (U23)
     fn latency(&self) -> u32 {
         0
+    }
+
+    /// Whether the processor wants to see the notes of the track's MIDI items before their time (a performer that
+    /// plans fingering and phrasing). Read once when the processor is built, like [`Processor::latency`]: `None`
+    /// means no window is made and no work is done for it. The engine shows the window in
+    /// [`ProcessContext::upcoming`] while the transport plays; it is not given when a note effect comes before the
+    /// instrument (those notes are not the items' notes), nor for live input. See [`crate::lookahead`]
+    fn lookahead(&self) -> Option<crate::lookahead::LookaheadSpec> {
+        None
     }
 
     /// Takes over the live state of the processor it replaces (voices, tails), when it is the same plugin and the
@@ -375,6 +386,12 @@ pub struct ProcessContext<'b> {
     pub host: &'b mut HostOutbox,
     /// Live data for the plugin's window (F2, I-9.5)
     pub display: Option<&'b mut DisplayWriter>,
+    /// The notes the track's items play next and just played, for a processor that asked for them
+    /// ([`Processor::lookahead`]); `None` for the others, while the transport is stopped, and in the preview
+    pub upcoming: Option<&'b Upcoming<'b>>,
+    /// The note-ons of this block that come from the track's items, with the note each one is (empty for a
+    /// processor without a lookahead). A note-on of `events` that is not listed is live input
+    pub origins: &'b [(NoteId, NoteKey)],
 }
 
 /// What a note effect gets for one call (see [`Processor::process_notes`])
@@ -515,7 +532,8 @@ mod tests {
 
     #[test]
     fn split_and_pairs() {
-        let layout = BufferLayout { inputs: 2, outputs: 2, sidechain: 1, sidechain_fed: true, in_place: false, stride: 4 };
+        let layout =
+            BufferLayout { inputs: 2, outputs: 2, sidechain: 1, sidechain_fed: true, in_place: false, stride: 4 };
         let mut data = vec![0.0f32; layout.len()];
         data[layout.input_offset(1)] = 1.0;
         data[layout.sidechain_offset(0)] = 7.0;

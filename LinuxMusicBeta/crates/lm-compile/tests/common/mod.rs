@@ -296,8 +296,54 @@ pub static NFX: Descriptor = Descriptor {
     tests: TestHints::new(),
 };
 
+/// What `looker` saw while the transport played: per block, (a window came, notes ahead in it, note-ons of the block,
+/// of them with an origin)
+pub static LOOKED: std::sync::Mutex<Vec<(bool, usize, usize, usize)>> = std::sync::Mutex::new(Vec::new());
+
+/// `looker`: an instrument that asks for the lookahead and writes down what it is shown
+struct Looker;
+
+impl Processor for Looker {
+    fn process(&mut self, cx: &mut ProcessContext<'_>) {
+        if !cx.transport.playing {
+            return;
+        }
+        let ons = cx.events.iter().filter(|e| matches!(e.kind, EventKind::NoteOn { .. })).count();
+        let mut seen = LOOKED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen.push((cx.upcoming.is_some(), cx.upcoming.map_or(0, |u| u.ahead.len()), ons, cx.origins.len()));
+    }
+
+    fn lookahead(&self) -> Option<lm_render::LookaheadSpec> {
+        Some(lm_render::LookaheadSpec::DEFAULT)
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+fn looker_build(_: &Value, _: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    Ok(Box::new(Looker))
+}
+
+pub static LOOKER_PLUGIN: Descriptor = Descriptor {
+    id: "looker",
+    name: "test.looker",
+    kind: PluginKind::Instrument,
+    schemas: probe_schemas_looker,
+    ports: dc_ports,
+    velocity: Velocity::Ignored,
+    display: None,
+    build: looker_build,
+    tests: TestHints::new(),
+};
+
+fn probe_schemas_looker() -> Vec<NodeSchema> {
+    vec![NodeSchema::new("plugin:looker", 1)]
+}
+
 pub fn plugins() -> Arc<Registry> {
-    Registry::new(&[&DC, &KIT, &DELAY, &DUCK, &PROBE_PLUGIN, &NFX]).expect("registry")
+    Registry::new(&[&DC, &KIT, &DELAY, &DUCK, &PROBE_PLUGIN, &NFX, &LOOKER_PLUGIN]).expect("registry")
 }
 
 pub fn schemas(plugins: &Registry) -> Arc<SchemaRegistry> {

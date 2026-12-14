@@ -563,6 +563,8 @@ fn frames_of(heads: &str, sync: &str, params: &[(&str, f64)], level: f32, blocks
             rng: &mut rng,
             host: &mut host,
             display: Some(&mut writer),
+            upcoming: None,
+            origins: &[],
         };
         processor.process(&mut cx);
         let f = reader.read();

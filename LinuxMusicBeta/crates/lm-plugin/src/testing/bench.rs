@@ -4,8 +4,8 @@
 //! under the allocation trap when asked.
 
 use lm_render::{
-    Adopted, BlockShape, Buffers, Event, EventKind, HostOutbox, NoteContext, NoteOut, ProcessContext, ProcessSpec,
-    Processor, Rng, TransportInfo,
+    Adopted, BlockShape, Buffers, Event, EventKind, HostOutbox, NoteContext, NoteId, NoteKey, NoteOut, ProcessContext,
+    ProcessSpec, Processor, Rng, TransportInfo, UpMidi, UpNote, Upcoming,
 };
 use lm_time::TimeSignature;
 
@@ -20,6 +20,18 @@ impl Timed {
     pub fn new(at: u64, kind: EventKind) -> Self {
         Self { at, kind }
     }
+}
+
+/// A lookahead window the bench hands the processor with every block (until replaced or cleared), and the origins of
+/// its note-ons: what the engine would make from the track's items
+#[derive(Clone, Debug, Default)]
+pub struct BenchWindow {
+    pub behind: Vec<UpNote>,
+    pub ahead: Vec<UpNote>,
+    pub midi: Vec<UpMidi>,
+    pub generation: u32,
+    pub truncated: bool,
+    pub origins: Vec<(NoteId, NoteKey)>,
 }
 
 /// The input an effect hears: a deterministic test signal, per absolute sample and channel
@@ -47,6 +59,7 @@ pub struct Bench {
     key: Option<InputFn>,
     /// The keys of the notes played, mapped (an instrument that sounds on some keys only: a drum kit)
     key_map: Option<fn(u8) -> u8>,
+    window: Option<BenchWindow>,
 }
 
 impl std::fmt::Debug for Bench {
@@ -79,6 +92,12 @@ impl Bench {
         self.tick_base += (self.frame - self.tick_from) as f64 * per;
         self.tick_from = self.frame;
         self.bpm = bpm;
+    }
+
+    /// The lookahead window every following block carries (`None`: the processor gets none, as a stopped
+    /// transport or a processor that did not ask)
+    pub fn set_window(&mut self, window: Option<BenchWindow>) {
+        self.window = window;
     }
 
     /// Whether the transport plays (from the next block on)
@@ -154,6 +173,7 @@ impl Bench {
             input,
             key: None,
             key_map: None,
+            window: None,
         }
     }
 
@@ -247,7 +267,17 @@ impl Bench {
                 frame: start,
             };
             {
-                let Self { processor, data, events, rng, outbox, shape, key, .. } = self;
+                let Self { processor, data, events, rng, outbox, shape, key, window, .. } = self;
+                let upcoming = window.as_ref().map(|w| Upcoming {
+                    block_start: position,
+                    behind: &w.behind,
+                    ahead: &w.ahead,
+                    midi: &w.midi,
+                    generation: w.generation,
+                    lap: 0,
+                    truncated: w.truncated,
+                });
+                let origins = window.as_ref().map_or(&[][..], |w| &w.origins[..]);
                 let buffers = Buffers::from_block(data, stride, n, *shape);
                 let buffers = if key.is_none() { buffers.with_sidechain_unfed() } else { buffers };
                 let mut cx = ProcessContext {
@@ -258,6 +288,8 @@ impl Bench {
                     rng,
                     host: outbox,
                     display: None,
+                    upcoming: upcoming.as_ref(),
+                    origins,
                 };
                 trapped(trap, || processor.process(&mut cx));
             }

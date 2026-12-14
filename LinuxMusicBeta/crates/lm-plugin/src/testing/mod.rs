@@ -16,7 +16,7 @@ mod material;
 mod suite;
 
 pub use assert_no_alloc::{AllocDisabler, assert_no_alloc, permit_alloc};
-pub use bench::{Bench, InputFn, NoteBench, Timed, in_host_order};
+pub use bench::{Bench, BenchWindow, InputFn, NoteBench, Timed, in_host_order};
 pub use material::*;
 pub use suite::*;
 

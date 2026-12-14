@@ -119,6 +119,7 @@ lm-smf = { path = "crates/lm-smf" }
 lm-osc = { path = "crates/lm-osc" }
 lm-sys-guitarix = { path = "crates/lm-sys-guitarix" }
 lm-plugins-guitarix = { path = "crates/lm-plugins-guitarix" }
+lm-performer = { path = "crates/lm-performer" }
 
 [profile.dev]
 # Audio code is unusable without some optimisation. Disk is limited on the development machine: line tables are

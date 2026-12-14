@@ -42,11 +42,11 @@ pub struct FretParams {
 }
 
 impl FretParams {
-    /// The fret of a string of impedance `string_impedance` (`sqrt(T mu)`, kg/s): a gap of 1.2 mm, a Hunt-Crossley
+    /// The fret of a string of impedance `string_impedance` (`sqrt(T mu)`, kg/s): a gap of 1.7 mm (it was 1.2: at that gap a hard slap on a high fret buzzed away its own sustain, so a harder slap was quieter), a Hunt-Crossley
     /// contact of `K = 1e10` (peak penetration under 1 micron at 48 kHz; the earlier 1e7 sank 25 to 74 microns). There is no `Default`: a flat impedance guessed for every string made slaps sound alike
     /// across the neck, so the caller names the string (`StringSet::impedance_at`).
     pub fn for_string(string_impedance: f32) -> Self {
-        Self { gap_m: 0.0012, stiffness: 1.0e10, exponent: 1.5, damping: 0.5, string_impedance, oversample: 2 }
+        Self { gap_m: 0.0017, stiffness: 1.0e10, exponent: 1.5, damping: 0.5, string_impedance, oversample: 2 }
     }
 }
 

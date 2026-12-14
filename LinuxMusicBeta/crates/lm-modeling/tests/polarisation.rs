@@ -1,10 +1,14 @@
 //! Two string polarisations, string age, false beats, dead spots (docs/baixo-lm-study-ends-aging.md).
-//! The first test pins the single-polarisation waveguide bit for bit against a hash taken before the polarisations
-//! existed: everything new is off by default and must not change one sample.
+//! The first test holds the single-polarisation waveguide to a stored render (`golden/polarisation_head_ref.f32`, taken
+//! before the grid-independent excitation kernel replaced the two-tap linear split of the pluck and the contact) within
+//! a small normalised residual; everything new is off by default and must give the same string as the plain one, bit
+//! for bit.
 
 use lm_modeling::resonate::{AgeLaw, FLEISCHER_STYLE_EXAMPLE, PolarisationParams, StringParams, T60Curve, TuningGrid, Waveguide};
 use lm_modeling::stage::{FretContact, Resonator, Stage, TapReading};
 use lm_modeling::SampleRate;
+
+const RESIDUAL: f64 = 0.2;
 
 fn fnv(bits: &mut u64, x: f32) {
     for b in x.to_bits().to_le_bytes() {
@@ -14,10 +18,10 @@ fn fnv(bits: &mut u64, x: f32) {
 }
 
 /// A render with a pluck, taps, a fret contact with buzz, a bend and a damp: every path the polarisations touch.
-fn legacy_render(p: &StringParams) -> u64 {
+fn legacy_samples(p: &StringParams) -> Vec<f32> {
     let mut w = Waveguide::new(p, SampleRate::new(48_000.0));
     w.set_taps(&[0.1, 0.3]);
-    let mut h = 0xcbf29ce484222325u64;
+    let mut h: Vec<f32> = Vec::new();
     let mut tr = TapReading::default();
     for n in 0..48_000 {
         if n == 6000 {
@@ -31,12 +35,20 @@ fn legacy_render(p: &StringParams) -> u64 {
         }
         let o = w.tick(if n == 0 { 1.0 } else if n == 20_000 { 0.5 } else { 0.0 });
         w.read_taps(&mut tr);
-        fnv(&mut h, o.bridge_force);
-        fnv(&mut h, o.contact_velocity);
-        fnv(&mut h, o.motion);
-        fnv(&mut h, tr.displacement[0]);
-        fnv(&mut h, tr.velocity[1]);
-        fnv(&mut h, tr.displacement_h[0]);
+        h.push(o.bridge_force);
+        h.push(o.contact_velocity);
+        h.push(o.motion);
+        h.push(tr.displacement[0]);
+        h.push(tr.velocity[1]);
+        h.push(tr.displacement_h[0]);
+    }
+    h
+}
+
+fn legacy_render(p: &StringParams) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for x in legacy_samples(p) {
+        fnv(&mut h, x);
     }
     h
 }
@@ -55,9 +67,27 @@ fn base() -> StringParams {
 }
 
 #[test]
-fn single_polarisation_render_is_bit_identical_to_before() {
-    // taken on the code before the polarisations, the age and the dead spots existed
-    assert_eq!(legacy_render(&base()), 0xdc9e3450a4f193a0);
+fn single_polarisation_render_stays_within_a_residual_of_the_stored_one() {
+    // the render of the code before the polarisations, the age and the dead spots existed, and before the excitation
+    // point became a band-limited kernel (the pluck and the contact then took a two-tap linear split, whose same-sample
+    // return swung with the sample grid): the kernel changes every sample a little, so the render is held to it by its
+    // energy-normalised residual (the notes, the fret contact's buzz, the bend and the damp are all in it)
+    let reference: Vec<f32> = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/polarisation_head_ref.f32"))
+        .expect("reference")
+        .chunks_exact(4)
+        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+        .collect();
+    let now = legacy_samples(&base());
+    assert_eq!(now.len(), reference.len());
+    let (mut num, mut den) = (0.0f64, 0.0f64);
+    for (a, b) in now.iter().zip(&reference) {
+        num += f64::from(a - b).powi(2);
+        den += f64::from(*b).powi(2);
+    }
+    let residual = (num / den).sqrt();
+    println!("residual against the stored render: {residual:.4}");
+    assert!(residual < RESIDUAL, "the render moved {residual} (normalised) from the stored one");
+    let pinned = legacy_render(&base());
     // the new fields at their defaults are the same string
     let p = StringParams {
         polarisation: PolarisationParams::OFF,
@@ -66,9 +96,9 @@ fn single_polarisation_render_is_bit_identical_to_before() {
         dead_spots: None,
         ..base()
     };
-    assert_eq!(legacy_render(&p), 0xdc9e3450a4f193a0);
+    assert_eq!(legacy_render(&p), pinned);
     // an age law with age 0 changes nothing either (pitch ratio exactly 1, no beats, no loss)
-    assert_eq!(legacy_render(&base().aged(0.0, &AgeLaw::USED_BASS)), 0xdc9e3450a4f193a0);
+    assert_eq!(legacy_render(&base().aged(0.0, &AgeLaw::USED_BASS)), pinned);
 }
 
 const FS: f64 = 48_000.0;
@@ -355,7 +385,7 @@ fn a_flatwound_variation_and_age_come_from_one_string_set_call() {
     let flat = FLATWOUND_SS.try_resolve().unwrap();
     let b = base();
     // the reference set at age 0 is the base string, bit for bit
-    assert_eq!(legacy_render(&round.string_params(&b, &round, 0.0)), 0xdc9e3450a4f193a0);
+    assert_eq!(legacy_render(&round.string_params(&b, &round, 0.0)), legacy_render(&b));
     // flats: the highs lose far more decay than the lows, the lows a little, inharmonicity is scaled
     let f = flat.string_params(&b, &round, 0.0);
     let hi = f.t60.at(3000.0) / b.t60.at(3000.0);

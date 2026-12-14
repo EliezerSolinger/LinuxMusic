@@ -271,12 +271,6 @@ impl Exciter for Voice {
     fn force(&mut self, fb: &Feedback) -> f32 {
         // every sub-exciter runs every sample (their dashpots and pulses keep time); only the active one's force
         // reaches the string, plus the finger dashpot of a released previous note
-        // The contacts (fingertip, pick, thumb, hook) are solved as if the string answered at the point as the
-        // continuous string does (coupling 1): the string's own coupling is the interpolation of a force between two
-        // samples, which depends on where the point falls in the sample grid and so on the sample rate, and a
-        // stick-slip contact built on it plucks louder or softer at another rate (two decibels). The force is
-        // injected as before, so the impulse the string gets is the same
-        let fb = &Feedback { coupling: fb.coupling.map(|_| 1.0), ..*fb };
         let f = self.finger.force(fb);
         let p = self.pick.force(fb);
         let s = self.slap.force(fb);
@@ -374,39 +368,6 @@ fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
     }
 }
 
-/// Candidates of the excitation point's search, each side of the nominal one
-const POINT_STEPS: i32 = 12;
-/// The search's step, in samples of the string's one-way length
-const POINT_STEP_SAMPLES: f32 = 0.1;
-
-/// The excitation point of a string, moved by at most about a sample and a quarter (a fraction of a percent of the
-/// string) to where the contact's coupling peaks. The exciters touch the string through a contact solved against its
-/// read-back, and the read-back at a point between two samples is an interpolation: the contact's coupling (how much
-/// of a force returns as velocity at the point) swings between about 0.55 and 0.78 with the point's position inside
-/// the sample grid, and the sound of a plucked note (its level, to two decibels) swings with it. The grid changes
-/// with the sample rate, so the same instrument would play louder or softer at another rate; at the point where the
-/// coupling peaks the level is the same at every rate. Allocation-free once the string is built
-fn tuned_excite_pos(w: &mut Waveguide, p: &StringParams, rate: SampleRate) -> f32 {
-    let one_way = rate.hz() / (2.0 * p.pitch_hz.max(1.0));
-    let step = POINT_STEP_SAMPLES / one_way;
-    let mut best = (f32::NEG_INFINITY, p.excite_pos);
-    for i in -POINT_STEPS..=POINT_STEPS {
-        let pos = p.excite_pos + i as f32 * step;
-        if !(0.02..=0.5).contains(&pos) {
-            continue;
-        }
-        w.retune(&StringParams { excite_pos: pos, ..*p }, rate);
-        let c = w.exact_contact().map_or(1.0, |c| c.coupling);
-        // (strictly better only: the candidate nearest the nominal point wins a tie, the scan runs outward in order
-        // of distance below)
-        if c > best.0 + 1.0e-4 || ((c - best.0).abs() <= 1.0e-4 && (pos - p.excite_pos).abs() < (best.1 - p.excite_pos).abs()) {
-            best = (c, pos);
-        }
-    }
-    w.retune(&StringParams { excite_pos: best.1, ..*p }, rate);
-    best.1
-}
-
 /// Wave-unit force on a string per volt of the feedback path's output. The path's gains (0.3, 0.9) are those of the
 /// loop as a whole; this converts the pickup's volts to the strings' force units, set so that the gentle mode gives
 /// about 1.5 dB of extra sustain on a sustained note and the strong one blooms (about 14 dB) without the output
@@ -483,11 +444,6 @@ impl PrecisionChain {
         };
         let mut chain = BassChain::with_elements(&cp, &per, rate);
         keep_tables(&mut chain, build, rate);
-        for s in 0..STRINGS {
-            if let Some(el) = chain.bank_mut().get_mut(s) {
-                params[s].excite_pos = tuned_excite_pos(&mut el.resonator, &params[s], rate);
-            }
-        }
         let tap_src = chain.pickup().tap_positions();
         let tap_count = tap_src.len().min(MAX_TAPS);
         let mut taps = [0.0; MAX_TAPS];
@@ -599,7 +555,7 @@ impl PrecisionChain {
             for s in 0..STRINGS {
                 self.params[s].excite_pos = style.pluck_position;
                 if let Some(el) = self.chain.bank_mut().get_mut(s) {
-                    self.params[s].excite_pos = tuned_excite_pos(&mut el.resonator, &self.params[s], self.rate);
+                    el.resonator.retune(&self.params[s], self.rate);
                 }
             }
         }
@@ -627,15 +583,14 @@ impl PrecisionChain {
         &mut self.chain.bank_mut().get_mut(s).expect("element").exciter.noise
     }
 
-    fn set_taps_for_fret(&mut self, s: usize, fret: u8) {
-        // the pickup stays where it is while the fretted string is shorter: its fraction of the string grows
-        let k = libm::exp2f(f32::from(fret) / 12.0);
-        let mut scaled = [0.0f32; MAX_TAPS];
-        for (d, t) in scaled.iter_mut().zip(&self.taps[..self.tap_count]) {
-            *d = t * k;
-        }
+    fn set_taps_for_fret(&mut self, s: usize) {
+        // the pickup stays where it is while the fretted string is shorter: the taps are metres from the bridge and
+        // the waveguide keeps them at that place (a shorter vibrating length is all on the nut side). They were once
+        // multiplied by the fret's length ratio, which moved the pickup toward the nut and, from the 15th fret up,
+        // past the end of the vibrating string, where the waveguide parked it four samples from the fret: a distance
+        // that is a different place on the string at every sample rate
         if let Some(el) = self.chain.bank_mut().get_mut(s) {
-            el.resonator.set_taps(&scaled[..self.tap_count]);
+            el.resonator.set_taps(&self.taps[..self.tap_count]);
         }
     }
 
@@ -681,7 +636,7 @@ impl ChainOps for PrecisionChain {
         cfg.firmness = self.pressure_for(s);
         cfg.vibrato = self.style.vibrato;
         self.hands[s].set_config(cfg);
-        self.set_taps_for_fret(s, g.fret);
+        self.set_taps_for_fret(s);
         let (gesture, palm) = match g.technique {
             Technique::Muted if ghost => (Gesture::Silent, 1.0),
             Technique::Muted => {

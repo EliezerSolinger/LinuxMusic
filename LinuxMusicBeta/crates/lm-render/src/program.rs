@@ -378,6 +378,8 @@ pub struct MidiItem {
     key: u64,
     events: Box<[ItemEvent]>,
     notes: Box<[(u32, i64)]>,
+    /// Parallel to `notes`: the expressions each note has (`lookahead::BEND_*` flags)
+    note_bend: Box<[u8]>,
 }
 
 impl MidiItem {
@@ -395,6 +397,7 @@ impl MidiItem {
         let mut notes: Vec<(u32, i64)> = Vec::with_capacity(events.len() / 2);
         let mut seen: std::collections::HashSet<u32> = std::collections::HashSet::with_capacity(events.len() / 2);
         let mut open: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
+        let mut bends: Vec<u8> = Vec::with_capacity(events.len() / 2);
         for e in &events {
             match e.kind {
                 ItemEventKind::NoteOn { n, .. } => {
@@ -403,6 +406,7 @@ impl MidiItem {
                     }
                     open.insert(n, notes.len());
                     notes.push((n, i64::MAX));
+                    bends.push(0);
                 }
                 ItemEventKind::NoteOff { n } => {
                     let Some(i) = open.remove(&n) else {
@@ -410,11 +414,29 @@ impl MidiItem {
                     };
                     notes[i].1 = e.tick;
                 }
-                ItemEventKind::Midi { .. } | ItemEventKind::Expression { .. } => {}
+                ItemEventKind::Expression { n, expression, .. } => {
+                    if let Some(&i) = open.get(&n) {
+                        bends[i] |= match expression {
+                            crate::event::Expression::Tuning => crate::lookahead::BEND_TUNING,
+                            crate::event::Expression::Pressure => crate::lookahead::BEND_PRESSURE,
+                            crate::event::Expression::Timbre => crate::lookahead::BEND_TIMBRE,
+                            crate::event::Expression::Pan => 0,
+                        };
+                    }
+                }
+                ItemEventKind::Midi { .. } => {}
             }
         }
-        notes.sort_unstable_by_key(|(n, _)| *n);
-        Ok(Self { key, events: events.into_boxed_slice(), notes: notes.into_boxed_slice() })
+        let mut order: Vec<usize> = (0..notes.len()).collect();
+        order.sort_unstable_by_key(|&i| notes[i].0);
+        let note_bend: Vec<u8> = order.iter().map(|&i| bends[i]).collect();
+        let notes: Vec<(u32, i64)> = order.iter().map(|&i| notes[i]).collect();
+        Ok(Self {
+            key,
+            events: events.into_boxed_slice(),
+            notes: notes.into_boxed_slice(),
+            note_bend: note_bend.into_boxed_slice(),
+        })
     }
 
     pub fn key(&self) -> u64 {
@@ -428,6 +450,12 @@ impl MidiItem {
     /// The tick where note `n` ends, if the item has it
     pub(crate) fn note_end(&self, n: u32) -> Option<i64> {
         self.notes.binary_search_by_key(&n, |(m, _)| *m).ok().map(|i| self.notes[i].1)
+    }
+
+    /// Where note `n` ends (a tick; `i64::MAX` if it stays open) and the expressions it has, if the item has it
+    pub(crate) fn note_info(&self, n: u32) -> Option<(i64, u8)> {
+        let i = self.notes.binary_search_by_key(&n, |(m, _)| *m).ok()?;
+        Some((self.notes[i].1, self.note_bend[i]))
     }
 
     /// The events whose tick is in `ticks`
@@ -586,6 +614,8 @@ pub(crate) struct NodeIo {
     pub(crate) layout: BufferLayout,
     pub(crate) buffer: Box<[f32]>,
     pub(crate) events: EventList,
+    /// The lookahead window, for a node that asked for one (`Processor::lookahead`)
+    pub(crate) look: Option<Box<crate::lookahead::LookStore>>,
 }
 
 #[derive(Debug)]
@@ -809,6 +839,10 @@ pub struct Program {
     pub(crate) streams: Box<[(u32, u32)]>,
     /// The modulators (decisoes-autonomas, 26/11, item 1)
     pub(crate) modulators: Box<[PModulator]>,
+    /// The nodes that have a lookahead window (program indices)
+    pub(crate) look_nodes: Box<[u32]>,
+    /// The nodes that asked for a window and did not get it: a note effect comes before them
+    pub(crate) look_refused: Box<[NodeIndex]>,
 }
 
 impl Program {
@@ -851,6 +885,18 @@ impl Program {
         self.bindings.iter().map(|b| (ParamSlot(b.slot), b.initial))
     }
 
+    /// The lookahead the node got, if it asked and may have it (a note effect before an instrument takes it away)
+    pub fn lookahead_of(&self, node: NodeIndex) -> Option<crate::lookahead::LookaheadSpec> {
+        let i = self.node_of(node)?;
+        self.nodes[i as usize].io.as_ref()?.look.as_ref().map(|l| l.spec())
+    }
+
+    /// The nodes that asked for a lookahead and were refused because a note effect comes before them (the panel
+    /// shows it; the instrument plays causally)
+    pub fn lookahead_refused(&self) -> &[NodeIndex] {
+        &self.look_refused
+    }
+
     pub(crate) fn node_of(&self, node: NodeIndex) -> Option<u32> {
         let i = *self.node_map.get(node.slot())?;
         (i != NONE && self.nodes[i as usize].desc.node.generation == node.generation).then_some(i)
@@ -885,6 +931,7 @@ pub struct ProgramBuilder {
     mods: Vec<ModulatorSpec>,
     mod_params: Vec<(ParamSlot, usize, usize, ParamInfo, Option<Curve>)>,
     chains: Vec<(NodeIndex, Vec<NodeIndex>)>,
+    look: Vec<(NodeIndex, crate::lookahead::LookaheadSpec)>,
 }
 
 /// The most parameters of one processor that are given a declared range
@@ -926,6 +973,7 @@ impl ProgramBuilder {
             mods: Vec::new(),
             mod_params: Vec::new(),
             chains: Vec::new(),
+            look: Vec::new(),
         }
     }
 
@@ -1010,6 +1058,15 @@ impl ProgramBuilder {
     /// The MIDI items whose notes play `node`'s processor
     pub fn midi_items(&mut self, node: NodeIndex, items: Vec<Arc<MidiItem>>) -> &mut Self {
         self.midi.push((node, items));
+        self
+    }
+
+    /// The window of upcoming notes `node`'s processor asked for. Refused (and listed in
+    /// [`Program::lookahead_refused`]) when the node has a note effect chained before it: the items' notes would not
+    /// be the ones it plays
+    pub fn lookahead(&mut self, node: NodeIndex, spec: crate::lookahead::LookaheadSpec) -> &mut Self {
+        self.look.retain(|(n, _)| *n != node);
+        self.look.push((node, spec));
         self
     }
 
@@ -1576,6 +1633,22 @@ impl ProgramBuilder {
             sidechain_fed[f.to as usize] = true;
         }
 
+        // Lookahead windows: for the nodes that asked, unless a note effect comes before them
+        let mut look_specs: Vec<Option<crate::lookahead::LookaheadSpec>> = vec![None; n];
+        let mut look_refused = Vec::new();
+        for &(node, spec) in &self.look {
+            let i = find(node)? as usize;
+            if pnodes[i].desc.kind != NodeKind::Processor {
+                return Err(node_arg(invalid("render.program.lookahead_on_sum"), node));
+            }
+            if pnodes[i].chain != NONE {
+                look_refused.push(node);
+            } else {
+                look_specs[i] = Some(spec);
+            }
+        }
+        let look_nodes: Vec<u32> = (0..n as u32).filter(|i| look_specs[*i as usize].is_some()).collect();
+
         // Memory: one block and one event list per node
         for (i, p) in pnodes.iter_mut().enumerate() {
             let d = &p.desc;
@@ -1591,7 +1664,17 @@ impl ProgramBuilder {
             let mut list = EventList::with_capacity(events);
             let limits = std::mem::take(&mut node_limits[i]);
             list.set_limits(limits.into_boxed_slice());
-            p.io = Some(Box::new(NodeIo { layout, buffer: vec![0.0; layout.len()].into_boxed_slice(), events: list }));
+            let look = look_specs[i].map(|spec| {
+                let items = midi.iter().find(|m: &&MidiSource| m.node == i as u32).map_or(0, |m| m.items.len());
+                // (the origins of one pass: a block can hold as many note-ons as the node's event list has room for)
+                Box::new(crate::lookahead::LookStore::new(spec, items, max_block.min(1024)))
+            });
+            p.io = Some(Box::new(NodeIo {
+                layout,
+                buffer: vec![0.0; layout.len()].into_boxed_slice(),
+                events: list,
+                look,
+            }));
         }
 
         Ok(Box::new(Program {
@@ -1625,6 +1708,8 @@ impl ProgramBuilder {
             chains: chains.into_boxed_slice(),
             streams: streams.into_boxed_slice(),
             modulators: pmods.into_boxed_slice(),
+            look_nodes: look_nodes.into_boxed_slice(),
+            look_refused: look_refused.into_boxed_slice(),
         }))
     }
 }

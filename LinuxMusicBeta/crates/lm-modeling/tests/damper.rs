@@ -111,7 +111,9 @@ fn the_top_notes_have_no_damper_and_ring_on() {
     let ring = fall_time(&free, 0.5, 10.0);
     let damped = fall_time(&release_damped(60, 3.0, 0.5), 0.5, 10.0);
     eprintln!("top key 96 rings: -10 dB in {ring:.3} s; damped key 60: {damped:.3} s");
-    assert!(ring > 1.0, "the top note rings on: {ring:.3} s");
+    // a T60 of 4 s falls 10 dB in 4 / 6 = 0.67 s: the bound is that less a margin. (It was 1 s while the loop design
+    // of a high string at 48 kHz decayed too slowly, a T60 above 6 s; see `design_loop_kind`.)
+    assert!(ring > 0.5, "the top note rings on: {ring:.3} s");
     assert!(ring > 5.0 * damped, "and much longer than a damped note: {ring:.3} vs {damped:.3} s");
 }
 

@@ -315,6 +315,8 @@ pub fn render(
                 rng: &mut rng,
                 host: &mut host,
                 display: None,
+                upcoming: None,
+                origins: &[],
             };
             processor.process(&mut cx);
         }

@@ -73,6 +73,8 @@ impl Runner {
                 rng: &mut self.rng,
                 host: &mut self.host,
                 display: None,
+                upcoming: None,
+                origins: &[],
             };
             p.process(&mut cx);
         };

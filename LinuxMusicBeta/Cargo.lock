@@ -3700,6 +3700,7 @@ dependencies = [
  "lm-dsp",
  "lm-microfones",
  "lm-modeling-lab",
+ "lm-performer",
 ]
 
 [[package]]
@@ -3715,6 +3716,10 @@ dependencies = [
 
 [[package]]
 name = "lm-osc"
+version = "0.1.0"
+
+[[package]]
+name = "lm-performer"
 version = "0.1.0"
 
 [[package]]

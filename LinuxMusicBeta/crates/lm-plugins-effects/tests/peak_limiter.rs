@@ -598,6 +598,8 @@ fn frames_of(params: &[(&str, f64)], left: &[f32], right: &[f32]) -> Vec<[f32; 4
             rng: &mut rng,
             host: &mut host,
             display: Some(&mut writer),
+            upcoming: None,
+            origins: &[],
         };
         processor.process(&mut cx);
         let f = reader.read();

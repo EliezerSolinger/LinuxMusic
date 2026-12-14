@@ -392,6 +392,12 @@ pub struct Renderer {
     midi_out_lost: u32,
     /// The offset in this pass of the first modulation grid step after the first (host parameters read it)
     mod_first_grid: usize,
+    /// The lookahead's clock (see `lookahead`): a counter bumped when the playhead jumps, the loop wraps since then,
+    /// the samples they add to the timeline, and whether a jump is waiting to be counted
+    look_epoch: u32,
+    look_lap: u32,
+    look_shift: i64,
+    look_dirty: bool,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -500,6 +506,10 @@ impl Renderer {
             pass_off: 0,
             midi_out_lost: 0,
             mod_first_grid: 0,
+            look_epoch: 0,
+            look_lap: 0,
+            look_shift: 0,
+            look_dirty: true,
         }
     }
 
@@ -583,7 +593,7 @@ impl Renderer {
                 // The device says that much time passed: the playhead keeps with it, so the take stays on the grid
                 self.transport.position += i64::from(capture_lost);
                 self.release_item_notes();
-                self.jump = true;
+                self.jumped();
             }
         }
 
@@ -624,6 +634,9 @@ impl Renderer {
                     self.transport.position = a;
                     self.release_item_notes();
                     self.jump = true;
+                    // (the lookahead's time goes on through the wrap: a new lap, the same generation)
+                    self.look_lap = self.look_lap.saturating_add(1);
+                    self.look_shift += b - a;
                 }
             }
             if let Some(c) = self.counting.as_mut() {
@@ -632,7 +645,7 @@ impl Renderer {
                     // The count-in is over: the music starts at the next sample, where it was asked to
                     self.counting = None;
                     self.transport.playing = true;
-                    self.jump = true;
+                    self.jumped();
                 }
             }
         }
@@ -841,6 +854,7 @@ impl Renderer {
             }
         }
         self.jump = true;
+        self.carry_lookahead(old);
 
         // U25: notes whose node or item note is gone (or now ended) get their note-off now
         let tick = self.program.tempo.tick_at(self.transport.position);
@@ -1009,7 +1023,7 @@ impl Renderer {
                         Some(c) => self.counting = Some(c),
                         None => {
                             self.transport.playing = true;
-                            self.jump = true;
+                            self.jumped();
                         }
                     }
                 }
@@ -1022,13 +1036,13 @@ impl Renderer {
                 {
                     self.transport.position = back;
                     self.release_item_notes();
-                    self.jump = true;
+                    self.jumped();
                 }
                 self.unlatch();
                 if self.transport.playing {
                     self.transport.playing = false;
                     self.release_item_notes();
-                    self.jump = true;
+                    self.jumped();
                 }
             }
             Command::Locate { sample } => {
@@ -1038,7 +1052,7 @@ impl Renderer {
                     self.transport.position = sample;
                     self.release_item_notes();
                     self.unlatch();
-                    self.jump = true;
+                    self.jumped();
                 }
             }
             Command::Record { on } => self.transport.armed = on,
@@ -1156,6 +1170,80 @@ impl Renderer {
             }
         }
         self.metronome.click = None;
+    }
+
+    /// A new program is in: each node's window keeps counting where the old program's left off, and its generation
+    /// changes when its items or the tempo are not the old ones (an edit); a changed loop is a jump
+    fn carry_lookahead(&mut self, old: &Program) {
+        if self.program.look_nodes.is_empty() {
+            return;
+        }
+        if self.program.transport.loop_range != old.transport.loop_range {
+            self.look_dirty = true;
+        }
+        let tempo_changed = self.program.tempo != old.tempo;
+        for k in 0..self.program.look_nodes.len() {
+            let i = self.program.look_nodes[k] as usize;
+            let node = self.program.nodes[i].desc.node;
+            let mut local = 0;
+            if let Some(oi) = old.node_of(node)
+                && let Some(prev) = old.nodes[oi as usize].io.as_ref().and_then(|io| io.look.as_ref())
+            {
+                let before = old.midi.iter().find(|m| m.node == oi).map(|m| &m.items);
+                let after = self.program.midi.iter().find(|m| m.node == i as u32).map(|m| &m.items);
+                let same = match (before, after) {
+                    (None, None) => true,
+                    (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Arc::ptr_eq(x, y)),
+                    _ => false,
+                };
+                local = prev.local.wrapping_add(u32::from(!same || tempo_changed));
+            }
+            if let Some(l) = self.program.nodes[i].io.as_mut().and_then(|io| io.look.as_mut()) {
+                l.local = local;
+            }
+        }
+    }
+
+    /// Makes each asking node's window for the pass that starts now (none while the transport is stopped)
+    fn fill_lookahead(&mut self) {
+        if self.look_dirty {
+            self.look_dirty = false;
+            self.look_epoch = self.look_epoch.wrapping_add(1);
+            self.look_lap = 0;
+            self.look_shift = 0;
+        }
+        let playing = self.transport.playing;
+        for k in 0..self.program.look_nodes.len() {
+            let i = self.program.look_nodes[k];
+            let Some(mut store) = self.program.nodes[i as usize].io.as_mut().and_then(|io| io.look.take()) else {
+                continue;
+            };
+            if playing {
+                let items: &[Arc<crate::program::MidiItem>] = match self.program.midi.iter().find(|m| m.node == i) {
+                    Some(m) => &m.items,
+                    None => &[],
+                };
+                let clock = crate::lookahead::Clock {
+                    tempo: &self.program.tempo,
+                    position: self.transport.position,
+                    loop_range: self.program.transport.loop_range,
+                    lap: self.look_lap,
+                    shift: self.look_shift,
+                    epoch: self.look_epoch,
+                };
+                crate::lookahead::fill(&mut store, items, &clock);
+            }
+            if let Some(io) = self.program.nodes[i as usize].io.as_mut() {
+                io.look = Some(store);
+            }
+        }
+    }
+
+    /// The playhead jumped (a seek, a stop or a play, a count-in's end): the engine's output is discontinuous and a
+    /// lookahead window's generation changes. A loop wrap does not call this
+    fn jumped(&mut self) {
+        self.jump = true;
+        self.look_dirty = true;
     }
 
     fn release_item_notes(&mut self) {
@@ -1618,6 +1706,9 @@ impl Renderer {
         for node in self.program.nodes.iter_mut() {
             if let Some(io) = node.io.as_mut() {
                 io.events.clear();
+                if let Some(l) = io.look.as_mut() {
+                    l.begin_pass();
+                }
             }
         }
         // Note-offs and releases owed from installs, stops, locates and wraps
@@ -1647,6 +1738,9 @@ impl Renderer {
             }
         }
         self.render_previews(n, &info);
+        if !self.program.look_nodes.is_empty() {
+            self.fill_lookahead();
+        }
 
         for level in 0..self.program.levels.len() {
             let count = self.program.levels[level].len();
@@ -1994,11 +2088,7 @@ impl Renderer {
         self.mod_first_grid = g1;
         // The offset of step `k` from the pass's start (negative for the lead step)
         let rel_of = |k: usize| -> i64 {
-            if lead {
-                if k == 0 { -back } else { (first + (k - 1) * grid) as i64 }
-            } else {
-                (k * grid) as i64
-            }
+            if lead { if k == 0 { -back } else { (first + (k - 1) * grid) as i64 } } else { (k * grid) as i64 }
         };
         let mut steps = 0;
         while rel_of(steps) < n as i64 {
@@ -2021,11 +2111,7 @@ impl Renderer {
                     if let Some(curve) = &b.curve {
                         let s = b.slot as usize;
                         if !self.slot_state[s].hand(self.params.touched_at(s), frame0) {
-                            *v = if b.discrete {
-                                curve.step_at(pos0 + rel)
-                            } else {
-                                curve.value_at(pos0 + rel)
-                            };
+                            *v = if b.discrete { curve.step_at(pos0 + rel) } else { curve.value_at(pos0 + rel) };
                         }
                     }
                 }
@@ -2149,7 +2235,13 @@ impl Renderer {
                         crate::program::ItemEventKind::NoteOn { n: num, channel, key, velocity } => {
                             match self.notes.start(NoteSource::Item { item, n: num }, channel, key, node_index) {
                                 Some(note) => {
-                                    self.push_event(node, offset, EventKind::NoteOn { note, channel, key, velocity })
+                                    self.push_event(node, offset, EventKind::NoteOn { note, channel, key, velocity });
+                                    let lap = self.look_lap;
+                                    if let Some(l) =
+                                        self.program.nodes[node as usize].io.as_mut().and_then(|io| io.look.as_mut())
+                                    {
+                                        l.origin(note, crate::lookahead::NoteKey { item, n: num, lap });
+                                    }
                                 }
                                 None => self.dropped[2] = self.dropped[2].saturating_add(1),
                             }
@@ -3010,7 +3102,14 @@ impl Renderer {
                         s.events.push(0, EventKind::NoteOff { note: NoteId(1), channel: 0, key: *key, velocity: 0.0 });
                     }
                     let events = s.events.finish();
-                    let layout = BufferLayout { inputs: 0, outputs: 2, sidechain: 0, sidechain_fed: false, in_place: false, stride: max };
+                    let layout = BufferLayout {
+                        inputs: 0,
+                        outputs: 2,
+                        sidechain: 0,
+                        sidechain_fed: false,
+                        in_place: false,
+                        stride: max,
+                    };
                     let rng = &mut s.rng;
                     let outbox = &mut s.outbox;
                     let buffer = &mut s.buffer;
@@ -3023,6 +3122,8 @@ impl Renderer {
                             rng,
                             host: outbox,
                             display: None,
+                            upcoming: None,
+                            origins: &[],
                         };
                         processor.process(&mut cx);
                     }));

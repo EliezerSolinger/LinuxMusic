@@ -448,7 +448,7 @@ mod tests {
     use lm_modeling::control::{StringChannels, TuningGrid, key_hz};
 
     fn on(id: u32, channel: u8, key: u8) -> ElementNote {
-        ElementNote { id: NoteId(id), channel, key, velocity: 0.8 }
+        ElementNote { id: NoteId(id), channel, key, velocity: 0.8, origin: None }
     }
 
     fn sine() -> ModelSynth<SineModel> {

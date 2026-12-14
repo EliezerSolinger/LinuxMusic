@@ -1,0 +1,27 @@
+//! LM Performer: the performance interpreter of the physically modelled instruments
+//! (`docs/lm-performer-architecture.md`).
+//!
+//! Written notes go in, physical gestures come out: the performer decides which string and fret a note sounds on,
+//! which technique it gets (legato, slide, muting, ghost, finger or stroke), and when, with a fixed-seed humaniser.
+//! It outputs plain numbers in musical-physical units; the instrument model turns them into sound.
+//!
+//! Rules of this crate, binding on every module:
+//!
+//! * a leaf: no host types, no DSP, no other crate of ours;
+//! * nothing allocates after construction (fixed arrays, bounded queues, counter-based dice with no sequential state);
+//! * deterministic: the same notes, setup, profile, amount and seed give the same plan, bit for bit.
+
+pub mod action;
+pub mod core;
+pub mod fretted;
+pub mod score;
+pub mod testkit;
+pub mod time;
+pub mod vocab;
+
+pub use action::{Action, ActionQueue, QueueFull};
+pub use crate::core::profile::{Amount, Profile, ProfileId};
+pub use crate::core::rng::{Dice, Stream};
+pub use score::{ExprSummary, ScoreMidi, ScoreNote, Window};
+pub use time::{SampleTime, TempoView};
+pub use vocab::{Articulation, Curve, Directive, Direction, Finger, NoteRef, PedalMove, Ramp};

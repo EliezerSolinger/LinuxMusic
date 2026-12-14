@@ -108,6 +108,8 @@ fn an_lv2_plugin_out_of_process() {
                 rng: &mut rng,
                 host: &mut host,
                 display: None,
+                upcoming: None,
+                origins: &[],
             };
             proxy.process(&mut cx);
         });

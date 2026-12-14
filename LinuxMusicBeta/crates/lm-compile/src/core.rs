@@ -48,9 +48,10 @@ use lm_base::{Error, Result};
 use lm_doc::schemas::{KIND_CHANNEL, KIND_PLUGIN, MASTER};
 use lm_render::modulation::{MOD_DEFAULTS, MOD_KEYS, MOD_PARAMS, ModKind, ModTarget, ModulatorSpec};
 use lm_render::{
-    AudioItem, AutomationMode, ChannelMix, CountIn, Curve, Feed, HostParam, Install, Limits, Metronome, MidiItem,
-    MidiOutRoute, NodeCore, NodeDesc, NodeIndex, OutputRoute, ParamInfo, ParamRange, ParamSlot, PortIndex, PortRoute,
-    ProcessSpec, ProgramBuilder, ProgramGen, RangeScale, Rate, Relocate, Returned, Rng, Strip, TransportSettings,
+    AudioItem, AutomationMode, ChannelMix, CountIn, Curve, Feed, HostParam, Install, Limits, LookaheadSpec, Metronome,
+    MidiItem, MidiOutRoute, NodeCore, NodeDesc, NodeIndex, OutputRoute, ParamInfo, ParamRange, ParamSlot, PortIndex,
+    PortRoute, ProcessSpec, ProgramBuilder, ProgramGen, RangeScale, Rate, Relocate, Returned, Rng, Strip,
+    TransportSettings,
 };
 use lm_state::{NodeId, ParamSpec, Scale, SchemaRegistry, Value};
 use lm_time::TempoMap;
@@ -107,6 +108,8 @@ struct ReadyCore {
     shape: PluginShape,
     core: Box<NodeCore>,
     latency: u32,
+    /// What the built processor asked to see of the track's notes (`Processor::lookahead`)
+    lookahead: Option<LookaheadSpec>,
 }
 
 impl std::fmt::Debug for ReadyCore {
@@ -304,6 +307,9 @@ struct Plan {
     streams: Vec<StreamRegistration>,
     stretches: Vec<crate::stretch::StretchPlan>,
     low_latency_bypassed: Vec<NodeKey>,
+    /// The window of upcoming notes each built processor asked for (`Processor::lookahead`), by node. The program
+    /// builder takes it away from a node with a note effect before it
+    lookahead: HashMap<NodeKey, Option<LookaheadSpec>>,
     /// The modulators of the project (decisoes-autonomas, 26/11, item 1)
     mods: Vec<PMod>,
 }
@@ -518,7 +524,8 @@ impl CompilerCore {
             if proc.requested.as_ref().is_some_and(|(t, _, _)| *t == ticket.0) {
                 let (t, build, shape) = proc.requested.take().expect("checked");
                 let latency = core.processor_mut().latency();
-                proc.ready = Some(ReadyCore { ticket: t, build, shape, core, latency });
+                let lookahead = core.processor_mut().lookahead();
+                proc.ready = Some(ReadyCore { ticket: t, build, shape, core, latency, lookahead });
                 return true;
             }
         }
@@ -866,6 +873,12 @@ impl CompilerCore {
         for (n, effects) in &plan.chains {
             b.note_chain(index_of[*n], effects.iter().map(|e| index_of[*e]).collect());
         }
+        // The lookahead of the instruments that asked (the builder refuses it behind a note effect)
+        for (key, spec) in &plan.lookahead {
+            if let (Some(spec), Some(&n)) = (spec, plan.index.get(key)) {
+                b.lookahead(index_of[n], *spec);
+            }
+        }
         for (n, chans) in std::mem::take(&mut plan.inputs) {
             b.input(index_of[n], chans);
         }
@@ -943,7 +956,13 @@ impl CompilerCore {
             if pp.use_ready {
                 let r = proc.ready.take().expect("planned with a ready core");
                 proc.renew = false;
-                let installed = InstalledProcessor { node: pp.key, build: r.build, shape: r.shape, latency: r.latency };
+                let installed = InstalledProcessor {
+                    node: pp.key,
+                    build: r.build,
+                    shape: r.shape,
+                    latency: r.latency,
+                    lookahead: r.lookahead,
+                };
                 match proc.installed.replace(installed) {
                     Some(old) => {
                         // The old one may go on in a tail (U32); a note effect has none planned (no sound to leave)
@@ -1171,14 +1190,17 @@ impl CompilerCore {
                         let in_place = PNode::processor(key, &old.shape, 0).in_place;
                         plan.new_tails.push((serial, key, old.shape.clone(), in_place, old.latency));
                     }
+                    plan.lookahead.insert(key, r.lookahead);
                     (r.shape.clone(), r.latency)
                 } else if let Some(i) = installed.filter(|i| !renew && i.build.same_processor(build)) {
+                    plan.lookahead.insert(key, i.lookahead);
                     (i.shape.clone(), i.latency)
                 } else {
                     pp.request = !requested.is_some_and(|(_, b, _)| b.same_processor(build));
                     match installed {
                         Some(i) => {
                             pp.replacing = true;
+                            plan.lookahead.insert(key, i.lookahead);
                             (i.shape.clone(), i.latency)
                         }
                         None => {
@@ -1536,7 +1558,8 @@ impl CompilerCore {
                 if shape.notes {
                     // (what plays this instrument plays the inserts that follow the notes, on the channels its
                     // outputs go to)
-                    let routes = plan.ports[routes_from..].iter().map(|(port, _, channel, fixed)| (*port, *channel, *fixed));
+                    let routes =
+                        plan.ports[routes_from..].iter().map(|(port, _, channel, fixed)| (*port, *channel, *fixed));
                     insert_notes.push(InsertNotes {
                         dests: items(t, "outputs").map(|o| dest_of(ref_of(o, "to"))).collect(),
                         list: std::mem::take(&mut notes_list),

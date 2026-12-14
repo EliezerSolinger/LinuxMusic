@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 libm.workspace = true
 lm-dsp.workspace = true
+lm-performer.workspace = true
 lm-microfones = { path = "../lm-microfones" }
 
 [dev-dependencies]

@@ -1,0 +1,642 @@
+//! The engine's lookahead (docs/lm-performer-architecture.md 5.6): the window of upcoming notes an instrument that
+//! asked for one sees, built from the track's MIDI items and the tempo map. Every render call runs under the
+//! allocation trap, with the window on
+#![cfg(not(loom))]
+
+mod common;
+
+use std::any::Any;
+use std::ops::Range;
+use std::sync::{Arc, Mutex};
+
+use common::*;
+use lm_render::*;
+use lm_time::{Bpm, Ppq, TempoMap, TempoPoint, TimeSignature};
+
+#[cfg(debug_assertions)]
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
+
+// ---------------------------------------------------------------------------------------------------------------
+// The spy: an instrument that writes down every window it is shown, into storage allocated up front
+
+struct Rec {
+    position: i64,
+    block_start: i64,
+    generation: u32,
+    lap: u32,
+    truncated: bool,
+    behind: Range<usize>,
+    ahead: Range<usize>,
+    midi: Range<usize>,
+}
+
+struct On {
+    at: i64,
+    id: NoteId,
+    key: u8,
+    origin: Option<NoteKey>,
+}
+
+struct Log {
+    blocks: Vec<Rec>,
+    notes: Vec<UpNote>,
+    midis: Vec<UpMidi>,
+    ons: Vec<On>,
+    /// Blocks that came without a window
+    windowless: usize,
+    /// Blocks that came with origins although they had no window
+    origins_without_window: usize,
+}
+
+impl Log {
+    fn new() -> Arc<Mutex<Log>> {
+        let log = Arc::new(Mutex::new(Log {
+            blocks: Vec::with_capacity(20_000),
+            notes: Vec::with_capacity(1_500_000),
+            midis: Vec::with_capacity(100_000),
+            ons: Vec::with_capacity(20_000),
+            windowless: 0,
+            origins_without_window: 0,
+        }));
+        // (some platforms allocate a mutex's lock on first use: not under the trap)
+        drop(log.lock().unwrap());
+        log
+    }
+
+    fn ahead(&self, r: &Rec) -> &[UpNote] {
+        &self.notes[r.ahead.clone()]
+    }
+
+    fn behind(&self, r: &Rec) -> &[UpNote] {
+        &self.notes[r.behind.clone()]
+    }
+}
+
+struct Spy {
+    log: Arc<Mutex<Log>>,
+    spec: Option<LookaheadSpec>,
+}
+
+impl Processor for Spy {
+    fn process(&mut self, cx: &mut ProcessContext<'_>) {
+        let mut log = self.log.lock().unwrap();
+        let log = &mut *log;
+        match cx.upcoming {
+            Some(u) => {
+                let b = log.notes.len();
+                log.notes.extend_from_slice(u.behind);
+                let a = log.notes.len();
+                log.notes.extend_from_slice(u.ahead);
+                let m = log.midis.len();
+                log.midis.extend_from_slice(u.midi);
+                log.blocks.push(Rec {
+                    position: cx.transport.position,
+                    block_start: u.block_start,
+                    generation: u.generation,
+                    lap: u.lap,
+                    truncated: u.truncated,
+                    behind: b..a,
+                    ahead: a..log.notes.len(),
+                    midi: m..log.midis.len(),
+                });
+            }
+            None => {
+                log.windowless += 1;
+                if !cx.origins.is_empty() {
+                    log.origins_without_window += 1;
+                }
+            }
+        }
+        for e in cx.events {
+            if let EventKind::NoteOn { note, key, .. } = e.kind {
+                let origin = cx.origins.iter().find(|(id, _)| *id == note).map(|(_, k)| *k);
+                log.ons.push(On { at: cx.transport.position + i64::from(e.offset), id: note, key, origin });
+            }
+        }
+    }
+
+    fn lookahead(&self) -> Option<LookaheadSpec> {
+        self.spec
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Material
+
+/// A tiny deterministic generator (the tests must not depend on a crate for it)
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self, below: u64) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        (self.0 >> 33) % below
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct N {
+    item: u64,
+    n: u32,
+    on: i64,
+    off: i64,
+    key: u8,
+    velocity: f32,
+}
+
+fn make_item(item: u64, seed: u64, count: u32, step: i64) -> (Arc<MidiItem>, Vec<N>) {
+    let mut rng = Lcg(seed);
+    let mut notes = Vec::new();
+    let mut events = Vec::new();
+    for k in 0..count {
+        let on = i64::from(k) * step + rng.next(step as u64) as i64;
+        let off = on + 60 + rng.next(900) as i64;
+        let key = 30 + rng.next(60) as u8;
+        let velocity = 0.2 + rng.next(70) as f32 / 100.0;
+        events.push(ItemEvent { tick: on, kind: ItemEventKind::NoteOn { n: k, channel: 0, key, velocity } });
+        events.push(ItemEvent { tick: off, kind: ItemEventKind::NoteOff { n: k } });
+        notes.push(N { item, n: k, on, off, key, velocity });
+    }
+    (Arc::new(MidiItem::new(item, events).expect("item")), notes)
+}
+
+fn ramp_tempo() -> TempoMap {
+    let bpm = |b| Bpm::from_integer(b).expect("bpm");
+    TempoMap::new(
+        RATE,
+        Ppq::DEFAULT,
+        &[
+            TempoPoint::new(0, bpm(120), TimeSignature::COMMON).linear(),
+            TempoPoint::new(3840, bpm(60), TimeSignature::COMMON),
+            TempoPoint::new(7680, bpm(90), TimeSignature::COMMON),
+        ],
+    )
+    .expect("map")
+}
+
+const SPEC: LookaheadSpec = LookaheadSpec { ahead_ms: 1_500, behind_ms: 2_000, max_notes: 512, max_midi: 64 };
+
+fn program(
+    generation: u64,
+    items: &[Arc<MidiItem>],
+    tempo: TempoMap,
+    loop_range: Option<(i64, i64)>,
+    look: Option<LookaheadSpec>,
+) -> Box<Program> {
+    let mut b = ProgramBuilder::new(ProgramGen(generation), spec(), &limits(0), tempo);
+    let m = master(&mut b);
+    let inst = n(1);
+    b.node(NodeDesc::processor(inst, 0, 2));
+    b.feed(Feed::new(inst, m, 2));
+    b.midi_items(inst, items.to_vec());
+    b.port(PortRoute { port: PortIndex(0), channel: None, node: inst, fixed_velocity: None });
+    if let Some(s) = look {
+        b.lookahead(inst, s);
+    }
+    b.transport(TransportSettings { loop_range, ..Default::default() });
+    b.build().expect("program")
+}
+
+fn rig(
+    items: &[Arc<MidiItem>],
+    tempo: TempoMap,
+    loop_range: Option<(i64, i64)>,
+    look: Option<LookaheadSpec>,
+) -> (EngineControl, Dummy, Arc<Mutex<Log>>) {
+    let (mut control, dummy) = make(0);
+    let log = Log::new();
+    let mut i = Install::new(program(1, items, tempo, loop_range, look));
+    i.add(n(1), core(Spy { log: log.clone(), spec: look }));
+    install(&mut control, i);
+    (control, dummy, log)
+}
+
+fn play(control: &mut EngineControl) {
+    control.commands().send(Command::Play).expect("play");
+}
+
+/// What the window must hold for a block starting at `start` on a loop-less timeline: the notes by brute force
+fn expect(notes: &[N], tempo: &TempoMap, from: i64, to: i64, lap: u32) -> Vec<(u64, u32, u32, i64, u32, u8, f32)> {
+    let mut v: Vec<(u64, u32, u32, i64, u32, u8, f32)> = notes
+        .iter()
+        .filter_map(|x| {
+            let s = tempo.sample_at(x.on);
+            (from <= s && s < to).then(|| {
+                let len = (tempo.sample_at(x.off) - s) as u32;
+                (x.item, x.n, lap, s, len, x.key, x.velocity)
+            })
+        })
+        .collect();
+    v.sort_by_key(|t| (t.3, t.5, t.0, t.1));
+    v
+}
+
+fn as_tuple(u: &UpNote) -> (u64, u32, u32, i64, u32, u8, f32) {
+    (u.origin.item, u.origin.n, u.origin.lap, u.start, u.len, u.key, u.velocity)
+}
+
+fn summary(list: &[UpNote]) -> Vec<(u64, u32, u32, i64, u32, u8, f32)> {
+    list.iter().map(as_tuple).collect()
+}
+
+fn ms(x: i64) -> i64 {
+    x * i64::from(RATE) / 1000
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.1 the window equals the items' notes, by brute force
+
+#[test]
+fn the_window_holds_the_items_notes_in_the_stretch_for_constant_and_ramping_tempos() {
+    for (name, tempo_of) in [("constant", (|| tempo(120)) as fn() -> TempoMap), ("ramp", ramp_tempo)] {
+        let (a, mut notes) = make_item(7, 11, 90, 240);
+        // A second item on the same track, overlapping the first
+        let (b, more) = make_item(9, 5, 60, 310);
+        notes.extend(more);
+        let t = tempo_of();
+        let (mut control, mut dummy, log) = rig(&[a, b], t.clone(), None, Some(SPEC));
+        play(&mut control);
+        render(&mut dummy, 6 * RATE as usize, 256);
+        let log = log.lock().unwrap();
+        assert!(log.blocks.len() > 100);
+        assert_eq!(log.windowless, 0);
+        let (ahead_s, behind_s) = (ms(1_500), ms(2_000));
+        for r in &log.blocks {
+            assert_eq!(r.block_start, r.position, "{name}: no loop, the timeline");
+            let want = expect(&notes, &t, r.block_start, r.block_start + ahead_s, 0);
+            assert_eq!(summary(log.ahead(r)), want, "{name}: ahead at {}", r.block_start);
+            let want = expect(&notes, &t, r.block_start - behind_s, r.block_start, 0);
+            assert_eq!(summary(log.behind(r)), want, "{name}: behind at {}", r.block_start);
+            assert!(!r.truncated);
+        }
+        // Sorted by start, then key
+        for r in &log.blocks {
+            assert!(log.ahead(r).windows(2).all(|w| (w[0].start, w[0].key) <= (w[1].start, w[1].key)));
+        }
+    }
+}
+
+#[test]
+fn a_note_carries_its_place_in_the_bar_and_its_expressions() {
+    // 4/4 at 120 BPM: a beat is 24000 samples; a note at tick 1200 is on beat 2 (0-based 1) and a quarter in
+    let events = vec![
+        ItemEvent { tick: 1200, kind: ItemEventKind::NoteOn { n: 0, channel: 3, key: 40, velocity: 0.5 } },
+        ItemEvent {
+            tick: 1200,
+            kind: ItemEventKind::Expression { n: 0, expression: Expression::Tuning, value: 1.0, until: 1300 },
+        },
+        ItemEvent {
+            tick: 1300,
+            kind: ItemEventKind::Expression { n: 0, expression: Expression::Timbre, value: 0.7, until: 1300 },
+        },
+        ItemEvent { tick: 1500, kind: ItemEventKind::NoteOff { n: 0 } },
+        ItemEvent { tick: 2500, kind: ItemEventKind::NoteOn { n: 1, channel: 0, key: 41, velocity: 0.5 } },
+        ItemEvent { tick: 1400, kind: ItemEventKind::Midi { bytes: [0xB0, 1, 99] } },
+    ];
+    let item = Arc::new(MidiItem::new(3, events).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(SPEC));
+    play(&mut control);
+    render(&mut dummy, 256, 256);
+    let log = log.lock().unwrap();
+    let r = &log.blocks[0];
+    let up = log.ahead(r);
+    assert_eq!(up.len(), 2);
+    assert_eq!((up[0].channel, up[0].key), (3, 40));
+    assert_eq!(up[0].start, 1200 * 25);
+    assert_eq!(up[0].len, 300 * 25);
+    assert!((up[0].beat_pos - 1.25).abs() < 1e-6, "{}", up[0].beat_pos);
+    assert_eq!((up[0].beat_len, up[0].bar_beats), (24_000, 4));
+    assert_eq!(up[0].bend, BEND_TUNING | BEND_TIMBRE);
+    // An open note (no note-off) is open
+    assert_eq!(up[1].len, u32::MAX);
+    assert_eq!(up[1].bend, 0);
+    // The controller of the item, with its time
+    assert_eq!(log.midis[r.midi.clone()], [UpMidi { at: 1400 * 25, bytes: [0xB0, 1, 99] }]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.2 block-size invariance
+
+#[test]
+fn what_the_window_shows_does_not_depend_on_the_block_size() {
+    let (a, mut notes) = make_item(7, 21, 120, 200);
+    let (b, more) = make_item(8, 22, 70, 330);
+    notes.extend(more);
+    let t = ramp_tempo();
+    let total = 8 * RATE as usize;
+    for size in [32usize, 64, 100, 256, 512, 1024] {
+        let (mut control, mut dummy, log) = rig(&[a.clone(), b.clone()], t.clone(), None, Some(SPEC));
+        play(&mut control);
+        render(&mut dummy, total, size);
+        let log = log.lock().unwrap();
+        // The first window in which each note appeared (by origin): its block start
+        let mut first: std::collections::BTreeMap<(u64, u32), (i64, i64)> = Default::default();
+        for r in &log.blocks {
+            for u in log.ahead(r) {
+                first.entry((u.origin.item, u.origin.n)).or_insert((r.block_start, u.start));
+            }
+        }
+        let last_block = log.blocks.last().expect("blocks").block_start;
+        let ahead = ms(1_500);
+        // Every note that starts before the last window's end was seen, and no other
+        let want: Vec<(u64, u32)> = {
+            let mut v: Vec<_> = notes
+                .iter()
+                .filter(|x| t.sample_at(x.on) < last_block + ahead)
+                .map(|x| (x.item, x.n))
+                .collect();
+            v.sort();
+            v
+        };
+        let got: Vec<(u64, u32)> = first.keys().copied().collect();
+        assert_eq!(got, want, "block {size}");
+        // It was there at least `ahead - block` before its start
+        for (&(i, k), &(seen_at, start)) in &first {
+            assert!(
+                start - seen_at >= ahead.min(start) - size as i64,
+                "block {size}: note {i}/{k} at {start} first seen at {seen_at}"
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.3 loop wrap
+
+#[test]
+fn the_window_goes_on_through_a_loop_wrap_without_changing_generation() {
+    // 120 BPM, 25 samples a tick; the loop is 1 s (1920 ticks) long
+    let (a, b_) = (0i64, 48_000i64);
+    let mut ev = Vec::new();
+    let notes: [(u32, i64, i64); 5] = [(0, 0, 240), (1, 480, 700), (2, 960, 2000), (3, 1500, 1600), (4, 2400, 2500)];
+    for (n, on, off) in notes {
+        ev.push(ItemEvent { tick: on, kind: ItemEventKind::NoteOn { n, channel: 0, key: 40 + n as u8, velocity: 0.5 } });
+        ev.push(ItemEvent { tick: off, kind: ItemEventKind::NoteOff { n } });
+    }
+    let item = Arc::new(MidiItem::new(5, ev).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), Some((a, b_)), Some(SPEC));
+    play(&mut control);
+    render(&mut dummy, 4 * RATE as usize + 1000, 300);
+    let log = log.lock().unwrap();
+    let first_gen = log.blocks[0].generation;
+    let mut prev_end = None;
+    for r in &log.blocks {
+        assert_eq!(r.generation, first_gen, "no wrap changes it");
+        // The block's time is continuous: the position plus the laps
+        assert_eq!(r.block_start, r.position + i64::from(r.lap) * (b_ - a));
+        if let Some(e) = prev_end {
+            assert!(r.block_start >= e, "time never goes back");
+        }
+        prev_end = Some(r.block_start);
+        // Inside the loop, notes of lap k (tick < 1920) at start + k * 48000; the note at 2400 is outside: never
+        let mut want: Vec<(u64, u32, u32, i64, u32)> = Vec::new();
+        for k in 0..6u32 {
+            for (n, on, off) in notes {
+                if on >= 1920 {
+                    continue;
+                }
+                let s = on * 25 + i64::from(k) * 48_000;
+                let end = (off * 25).min(48_000) + i64::from(k) * 48_000;
+                if r.block_start <= s && s < r.block_start + ms(1_500) {
+                    want.push((5, n, k, s, (end - s) as u32));
+                }
+            }
+        }
+        want.sort_by_key(|t| (t.3, t.1));
+        let got: Vec<_> =
+            log.ahead(r).iter().map(|u| (u.origin.item, u.origin.n, u.origin.lap, u.start, u.len)).collect();
+        assert_eq!(got, want, "at {} lap {}", r.block_start, r.lap);
+    }
+    // The blocks cover several laps, and the same note is the same (item, n) on each, the lap told apart
+    assert!(log.blocks.iter().any(|r| r.lap >= 3));
+    let w = log.blocks.iter().find(|r| r.position < 2_000 && r.lap == 0).expect("first");
+    let up = log.ahead(w);
+    let lap0: Vec<_> = up.iter().filter(|u| u.origin.lap == 0).collect();
+    let lap1: Vec<_> = up.iter().filter(|u| u.origin.lap == 1).collect();
+    assert!(!lap0.is_empty() && !lap1.is_empty());
+    for u in &lap1 {
+        let same = lap0.iter().find(|x| x.origin.n == u.origin.n).expect("the same note a lap earlier");
+        assert_eq!(u.origin.item, same.origin.item);
+        assert_eq!(u.start - same.start, 48_000);
+    }
+    // The notes that play carry their lap in their origin
+    for on in &log.ons {
+        let o = on.origin.expect("an item's note");
+        assert!(on.at >= 0 && on.at < 48_000, "timeline position {} of lap {}", on.at, o.lap);
+    }
+    let laps: std::collections::BTreeSet<u32> = log.ons.iter().filter_map(|o| o.origin).map(|o| o.lap).collect();
+    assert!(laps.len() >= 4, "{laps:?}");
+}
+
+#[test]
+fn the_behind_window_reaches_back_across_a_wrap() {
+    // A loop of 1 s with one note at its end (tick 1700 = sample 42500): after the wrap it is behind, lap - 1
+    let ev = vec![
+        ItemEvent { tick: 1700, kind: ItemEventKind::NoteOn { n: 0, channel: 0, key: 50, velocity: 0.5 } },
+        ItemEvent { tick: 1800, kind: ItemEventKind::NoteOff { n: 0 } },
+    ];
+    let item = Arc::new(MidiItem::new(5, ev).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), Some((0, 48_000)), Some(SPEC));
+    play(&mut control);
+    render(&mut dummy, 60_000, 256);
+    let log = log.lock().unwrap();
+    let r = log.blocks.iter().find(|r| r.lap == 1 && r.position >= 1000).expect("a block after the wrap");
+    let behind = log.behind(r);
+    let note = behind.iter().find(|u| u.origin.lap == 0).expect("the note of the lap before");
+    assert_eq!(note.start, 42_500);
+    assert!(note.start < r.block_start);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.4 generation: seek, stop and play, edits
+
+#[test]
+fn a_seek_a_stop_and_play_and_an_edit_change_the_generation_but_an_unrelated_install_does_not() {
+    let (a, _) = make_item(7, 3, 40, 480);
+    let t = tempo(120);
+    let (mut control, mut dummy, log) = rig(&[a.clone()], t.clone(), None, Some(SPEC));
+    let gens = |log: &Arc<Mutex<Log>>| -> Vec<u32> { log.lock().unwrap().blocks.iter().map(|r| r.generation).collect() };
+    play(&mut control);
+    render(&mut dummy, 4096, 256);
+    let g0 = *gens(&log).last().unwrap();
+    assert!(gens(&log).iter().all(|g| *g == g0), "playing on changes nothing");
+    let seen = gens(&log).len();
+
+    // A seek while playing
+    control.commands().send(Command::Locate { sample: 20_000 }).expect("locate");
+    render(&mut dummy, 4096, 256);
+    let g1 = gens(&log)[seen];
+    assert_ne!(g1, g0, "a seek is a new generation");
+    assert!(gens(&log)[seen..].iter().all(|g| *g == g1));
+    let seen = gens(&log).len();
+
+    // Stop: no window; then play again from where it is
+    control.commands().send(Command::Stop).expect("stop");
+    let before = log.lock().unwrap().windowless;
+    render(&mut dummy, 1024, 256);
+    assert_eq!(log.lock().unwrap().windowless, before + 4, "stopped: no window");
+    play(&mut control);
+    render(&mut dummy, 2048, 256);
+    let g2 = gens(&log)[seen];
+    assert_ne!(g2, g1, "stop and play");
+    let seen = gens(&log).len();
+
+    // An install that changes nothing of the track (the same items, the same tempo)
+    let i = Install::new(program(2, &[a.clone()], t.clone(), None, Some(SPEC)));
+    install(&mut control, i);
+    render(&mut dummy, 2048, 256);
+    assert_eq!(gens(&log)[seen], g2, "an unrelated edit keeps the generation");
+    let seen = gens(&log).len();
+
+    // The item edited: the same key, another note list
+    let (edited, _) = make_item(7, 4, 40, 480);
+    let i = Install::new(program(3, &[edited.clone()], t.clone(), None, Some(SPEC)));
+    install(&mut control, i);
+    render(&mut dummy, 2048, 256);
+    let g3 = gens(&log)[seen];
+    assert_ne!(g3, g2, "an edit of the items");
+    assert!(gens(&log)[seen..].iter().all(|g| *g == g3));
+    let seen = gens(&log).len();
+
+    // A tempo change
+    let i = Install::new(program(4, &[edited], tempo(90), None, Some(SPEC)));
+    install(&mut control, i);
+    render(&mut dummy, 2048, 256);
+    assert_ne!(gens(&log)[seen], g3, "a tempo change");
+
+    // The note edited elsewhere keeps its key: the item's key is what names it
+    let log = log.lock().unwrap();
+    let keys: std::collections::BTreeSet<(u64, u32)> =
+        log.blocks.iter().flat_map(|r| log.ahead(r)).map(|u| (u.origin.item, u.origin.n)).collect();
+    assert!(keys.iter().all(|(i, _)| *i == 7));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.5 note effects take the window away (the compiler's rule lives in the builder; lm-compile tests it too)
+
+#[test]
+fn a_note_effect_before_the_instrument_takes_the_lookahead_away() {
+    let (a, _) = make_item(7, 3, 10, 480);
+    for chained in [false, true] {
+        let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+        let m = master(&mut b);
+        let (inst, fx) = (n(1), n(2));
+        b.node(NodeDesc::processor(inst, 0, 2));
+        b.feed(Feed::new(inst, m, 2));
+        b.midi_items(inst, vec![a.clone()]);
+        if chained {
+            b.node(NodeDesc::note_effect(fx));
+            b.note_chain(inst, vec![fx]);
+        }
+        b.lookahead(inst, SPEC);
+        let p = b.build().expect("program");
+        assert_eq!(p.lookahead_of(inst).is_some(), !chained);
+        let want: Vec<NodeIndex> = if chained { vec![inst] } else { vec![] };
+        assert_eq!(p.lookahead_refused(), &want[..]);
+    }
+}
+
+#[test]
+fn a_chained_instrument_gets_no_window_and_no_origins_in_the_render() {
+    let (a, _) = make_item(7, 3, 10, 240);
+    let (mut control, mut dummy) = make(0);
+    let log = Log::new();
+    let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+    let m = master(&mut b);
+    let (inst, fx) = (n(1), n(2));
+    b.node(NodeDesc::processor(inst, 0, 2));
+    b.feed(Feed::new(inst, m, 2));
+    b.midi_items(inst, vec![a]);
+    b.node(NodeDesc::note_effect(fx));
+    b.note_chain(inst, vec![fx]);
+    b.lookahead(inst, SPEC);
+    let mut i = Install::new(b.build().expect("program"));
+    i.add(inst, core(Spy { log: log.clone(), spec: Some(SPEC) }));
+    install(&mut control, i);
+    play(&mut control);
+    render(&mut dummy, 24_000, 256);
+    let log = log.lock().unwrap();
+    assert!(log.blocks.is_empty());
+    assert!(log.windowless > 50);
+    assert!(!log.ons.is_empty());
+    assert!(log.ons.iter().all(|o| o.origin.is_none()));
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.6 truncation
+
+#[test]
+fn more_notes_than_the_window_holds_are_cut_at_the_end_and_flagged() {
+    // 600 notes, 5 ticks apart: 125 samples each, 576 inside the first 1.5 s
+    let (a, notes) = make_item(7, 9, 600, 5);
+    let spec = LookaheadSpec { max_notes: 256, ..SPEC };
+    let t = tempo(120);
+    let (mut control, mut dummy, log) = rig(&[a], t.clone(), None, Some(spec));
+    play(&mut control);
+    render(&mut dummy, 512, 256);
+    let log = log.lock().unwrap();
+    let r = &log.blocks[0];
+    assert!(r.truncated);
+    assert_eq!(log.ahead(r).len(), 256);
+    // The earliest 256 by time
+    let want = expect(&notes, &t, 0, ms(1_500), 0);
+    assert_eq!(summary(log.ahead(r)), want[..256]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.8 the ones that did not ask pay nothing and see nothing
+
+#[test]
+fn a_processor_that_did_not_ask_gets_no_window_and_no_origins() {
+    let (a, _) = make_item(7, 3, 20, 240);
+    let (mut control, mut dummy, log) = rig(&[a], tempo(120), None, None);
+    let p = program(1, &[], tempo(120), None, None);
+    assert!(p.lookahead_of(n(1)).is_none());
+    play(&mut control);
+    render(&mut dummy, 48_000, 256);
+    let log = log.lock().unwrap();
+    assert!(log.blocks.is_empty());
+    assert!(log.windowless > 100);
+    assert_eq!(log.origins_without_window, 0);
+    assert!(!log.ons.is_empty(), "the notes still play");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 5.6.9 origins pair the items' note-ons, never a live note
+
+#[test]
+fn origins_pair_every_item_note_on_and_no_live_note() {
+    let (a, notes) = make_item(7, 3, 30, 240);
+    let (mut control, mut dummy, log) = rig(&[a], tempo(120), None, Some(SPEC));
+    play(&mut control);
+    // A live note in the middle
+    render(&mut dummy, 6_000, 256);
+    let t = dummy.host_time();
+    control.commands().send(Command::Midi { port: PortIndex(0), at: t, bytes: [0x90, 100, 90] }).expect("midi");
+    render(&mut dummy, 48_000, 256);
+    let log = log.lock().unwrap();
+    let (live, item): (Vec<_>, Vec<_>) = log.ons.iter().partition(|o| o.key == 100);
+    assert_eq!(live.len(), 1);
+    assert!(live[0].origin.is_none(), "a live note has no origin");
+    assert!(item.iter().all(|o| o.origin.is_some()));
+    // Each played note is the item's note named by its origin, at its sample
+    let t = tempo(120);
+    let mut count = 0;
+    for o in &item {
+        let k = o.origin.unwrap();
+        let src = notes.iter().find(|x| (x.item, x.n) == (k.item, k.n)).expect("a note of the item");
+        assert_eq!(o.at, t.sample_at(src.on));
+        assert_eq!(o.key, src.key);
+        count += 1;
+    }
+    assert_eq!(count, notes.iter().filter(|x| t.sample_at(x.on) < 6_000 + 48_000).count());
+    // Distinct engine ids
+    let mut ids: Vec<u32> = log.ons.iter().map(|o| o.id.0).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    assert_eq!(ids.len(), log.ons.len());
+}

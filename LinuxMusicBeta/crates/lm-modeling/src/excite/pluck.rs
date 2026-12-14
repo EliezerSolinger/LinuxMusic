@@ -24,6 +24,13 @@
 //!   its first zero at `c / w` (about 6 kHz for the E string with a 12 mm pad). It is a running mean of the last
 //!   `tau` seconds of force (fractional length, no latency beyond `tau / 2`).
 //!
+//! # Departure from Chadefaux et al. 2012
+//!
+//! They find a louder pluck lasts longer. The default sticking time is the same at every velocity (15 ms): a pull
+//! of time `T` removes the harmonic `f` where `f T` is whole (its spectrum is a sinc), so a time that grew with the
+//! velocity swept those zeros across the partials of the low strings and a harder pluck of some notes was quieter
+//! than a softer one. Constant time: the zeros sit at fixed notes and the level grows with the travel.
+//!
 //! The pad has no pluck comb (the resonator's excitation point is the position).
 //!
 //! Finger damping: `release` puts the finger back on the string for `release_s`, a viscous (dashpot) force
@@ -72,9 +79,12 @@ pub struct PluckParams {
     /// Share of `pad_travel_m` dragged at velocity 0 (the travel grows with the velocity).
     pub pad_soft_travel: f32,
     /// Sticking time of the pad (the string and the finger move together) at velocity 0 and at velocity 1, seconds.
-    /// The finger's speed is `travel / time`. A louder pluck sticks *longer* (Chadefaux et al. 2012: "the higher
-    /// the loudness, the longer the plucking"), which is what makes a finger dark: a long pull has little energy
-    /// above a few hundred hertz.
+    /// The finger's speed is `travel / time`. Chadefaux et al. 2012 find a louder pluck sticks longer; the default
+    /// does not follow it (the same time at both ends, as the pick's): a pull of a time `T` takes a harmonic `f` out
+    /// of the note where `f T` is a whole number (the pull's spectrum is a sinc), so a time that grows with the
+    /// velocity sweeps those zeros across the notes and a harder pluck of an E string or an A was quieter than a
+    /// softer one. With one time the zeros sit at fixed notes and the level only grows with the travel, which does
+    /// grow with the velocity.
     pub pad_stick_s: [f32; 2],
     /// How long the string takes to slide off the pad, seconds.
     pub pad_release_s: f32,
@@ -99,7 +109,7 @@ impl Default for PluckParams {
             flesh_damping: 0.5,
             pad_travel_m: 0.003,
             pad_soft_travel: 0.2,
-            pad_stick_s: [0.012, 0.030],
+            pad_stick_s: [0.015, 0.015],
             pad_release_s: 0.002,
             pad_engage_s: 0.004,
         }
@@ -455,17 +465,18 @@ mod tests {
     }
 
     #[test]
-    fn louder_fingertip_plucks_stick_longer() {
-        // Chadefaux et al. 2012: the higher the loudness, the longer the plucking
+    fn the_fingertip_sticks_the_same_time_at_every_velocity_and_pulls_farther_when_louder() {
+        // one sticking time (see `pad_stick_s`): the length of the force does not move with the velocity, its size does
         let p = PluckParams::fingertip().with_scale_length(0.8636).with_impedance(1.9);
         let len = |vel: f32| {
             let f = tip_force(&p, vel, 9600);
             let peak = f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
-            f.iter().rposition(|v| v.abs() > 1e-6 * peak).unwrap_or(0) as f32 / FS
+            (f.iter().rposition(|v| v.abs() > 1e-6 * peak).unwrap_or(0) as f32 / FS, peak)
         };
-        let (soft, hard) = (len(0.2), len(1.0));
-        assert!(hard > 1.5 * soft, "soft {soft} s, hard {hard} s");
-        assert!(hard > 0.02 && soft > 0.008, "sticking is tens of ms: {soft} {hard}");
+        let ((soft, f_soft), (hard, f_hard)) = (len(0.2), len(1.0));
+        assert!(hard > 0.008 && soft > 0.008, "sticking is tens of ms: {soft} {hard}");
+        assert!((hard - soft).abs() < 0.25 * hard, "the same time: {soft} s soft, {hard} s hard");
+        assert!(f_hard > 1.5 * f_soft, "the travel grows with the velocity: {f_soft} {f_hard}");
     }
 
     #[test]

@@ -222,6 +222,8 @@ pub struct InstalledProcessor {
     pub build: Build,
     pub shape: PluginShape,
     pub latency: u32,
+    /// The window of upcoming notes the processor asked for when it was built
+    pub lookahead: Option<lm_render::LookaheadSpec>,
 }
 
 /// A tail node (U32)

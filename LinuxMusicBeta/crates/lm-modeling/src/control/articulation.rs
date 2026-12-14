@@ -14,67 +14,18 @@
 
 use crate::element::GestureHint;
 
-/// What a note is played with.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Articulation {
-    /// Plucked with the fingers.
-    Fingerstyle,
-    /// Plucked with a pick.
-    Pick,
-    /// Palm muted.
-    PalmMute,
-    /// Slapped (bass).
-    Slap,
-    /// Popped (bass).
-    Pop,
-    /// Natural harmonic.
-    Harmonic,
-    /// Hammer-on: legato up.
-    HammerOn,
-    /// Pull-off: legato down.
-    PullOff,
-    /// Slide: legato, the pitch glides.
-    Slide,
-    /// Ghost / dead note.
-    Muted,
-    /// Bowed.
-    Bow,
-    /// Tremolo.
-    Tremolo,
-    /// Roll.
-    Roll,
+/// What a note is played with: the vocabulary moved to `lm-performer::vocab` (the dependency runs model -> performer),
+/// re-exported here under its old path.
+pub use lm_performer::vocab::Articulation;
+
+/// The gesture of an articulation, a model concern: the exciter's hint for the explicit choice.
+pub trait ArticulationHint {
+    /// The gesture a note of this articulation gets when chosen explicitly.
+    fn hint(self) -> GestureHint;
 }
 
-impl Articulation {
-    /// Every articulation, in declaration order.
-    pub const ALL: [Articulation; 13] = [
-        Articulation::Fingerstyle,
-        Articulation::Pick,
-        Articulation::PalmMute,
-        Articulation::Slap,
-        Articulation::Pop,
-        Articulation::Harmonic,
-        Articulation::HammerOn,
-        Articulation::PullOff,
-        Articulation::Slide,
-        Articulation::Muted,
-        Articulation::Bow,
-        Articulation::Tremolo,
-        Articulation::Roll,
-    ];
-
-    /// The bit of this articulation in an [`ArticulationSet`].
-    pub const fn bit(self) -> u32 {
-        1 << self as u32
-    }
-
-    /// The small integer a model's router reads in [`crate::RouteCtx::articulation`].
-    pub const fn index(self) -> u8 {
-        self as u8
-    }
-
-    /// The gesture a note of this articulation gets when chosen explicitly.
-    pub const fn hint(self) -> GestureHint {
+impl ArticulationHint for Articulation {
+    fn hint(self) -> GestureHint {
         match self {
             Articulation::HammerOn | Articulation::PullOff | Articulation::Slide => GestureHint::Legato,
             Articulation::Muted => GestureHint::Muted,

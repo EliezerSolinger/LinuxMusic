@@ -106,3 +106,6 @@ Rounds 1–2 decisions: interpreter only (notes → physical gestures); its own 
 modelled instruments; lookahead from the timeline in playback (engine gives a window of upcoming notes ≈1–2 s), causal
 live; profiles (Iniciante/Estúdio/Ao vivo/Exato) + amount, fixed seed. Bass decisions: string/fret, hammer-on/pull-off,
 slides, muting and ghost fills, finger alternation and pick direction. Bowed strings come after the performer.
+- USER (14/12): when the running agents finish (contact rate fix, lm-performer P1, engine lookahead P7), launch an AUDIT
+  (read-only review of everything built in this wave: lm-performer, the engine lookahead, the contact fix, the
+  Baixo LM plugin and the new lm-modeling pieces) before going on.

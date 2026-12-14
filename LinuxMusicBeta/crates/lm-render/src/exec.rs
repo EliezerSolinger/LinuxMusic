@@ -102,8 +102,10 @@ pub(crate) fn run_job(job: &mut Job, watch: &AtomicU32) {
     }
     let started = std::time::Instant::now();
     watch.store(job.slot + 1, Ordering::Relaxed);
-    let NodeIo { buffer, events, .. } = &mut *job.io;
+    let NodeIo { buffer, events, look, .. } = &mut *job.io;
     let core = &mut *job.core;
+    let window = look.as_ref().and_then(|l| l.view());
+    let origins = look.as_ref().map_or(&[][..], |l| l.origins());
     let result = catching(AssertUnwindSafe(|| {
         let mut cx = ProcessContext {
             frames,
@@ -113,6 +115,8 @@ pub(crate) fn run_job(job: &mut Job, watch: &AtomicU32) {
             rng: &mut core.rng,
             host: &mut core.outbox,
             display: core.display.as_mut(),
+            upcoming: window.as_ref(),
+            origins,
         };
         core.processor.process(&mut cx);
     }));

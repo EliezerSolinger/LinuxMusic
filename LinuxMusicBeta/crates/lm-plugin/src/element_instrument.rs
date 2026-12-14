@@ -26,7 +26,10 @@ use std::any::Any;
 use std::fmt;
 
 use lm_base::{Error, Result};
-use lm_render::{Adopted, ChannelsMut, EventKind, Expression, NoteId, ProcessContext, ProcessSpec, Processor};
+use lm_render::{
+    Adopted, ChannelsMut, EventKind, Expression, LookaheadSpec, NoteId, NoteKey, ProcessContext, ProcessSpec,
+    Processor, Upcoming,
+};
 use lm_state::ParamSpec;
 
 use crate::instrument::Glide;
@@ -48,6 +51,9 @@ pub struct ElementNote {
     pub key: u8,
     /// 0 to 1, linear (U28)
     pub velocity: f32,
+    /// Which note of the track's items this is (item, number, lap), or `None` for a live note. The note is in the
+    /// window of [`ElementSynth::upcoming`] under the same key when the synth asked for a lookahead
+    pub origin: Option<NoteKey>,
 }
 
 /// The output channels of one piece of a block. The channels are the plugin's ports' channels in order (the first
@@ -95,6 +101,19 @@ pub trait ElementSynth: Send + 'static {
     /// The synth's own parameters: indices `0..PARAMS` of the plugin's parameters
     const PARAMS: usize;
 
+    /// What the synth wants to see of the track's notes before their time (a performer that plans fingering and
+    /// phrasing), asked once when the processor is built. `None` (the default): no window, no cost. See
+    /// [`ElementSynth::upcoming`] and `lm_render::lookahead`
+    const LOOKAHEAD: Option<LookaheadSpec> = None;
+
+    /// The window of the track's notes for the block about to be processed: the notes that began just before it
+    /// (`behind`) and those that begin from its start on (`ahead`), by origin key. Called once per block, **before**
+    /// the block's events, while the transport plays and the track's notes reach the synth unchanged (never when a
+    /// note effect comes before it). `generation` changes when the music jumped or was edited: what was planned
+    /// before is void. A synth that did not ask ([`ElementSynth::LOOKAHEAD`]) is never called
+    fn upcoming(&mut self, window: &Upcoming<'_>) {
+        let _ = window;
+    }
     /// A parameter changed (a general control, a level)
     fn set_param(&mut self, index: usize, value: f32);
     /// A note starts. The model routes it to an element (its router), picks the articulation and excites. Returns
@@ -210,7 +229,7 @@ impl<M: ElementSynth> ElementInstrument<M> {
         }
     }
 
-    fn note_on(&mut self, id: NoteId, channel: u8, key: u8, velocity: f32) {
+    fn note_on(&mut self, id: NoteId, channel: u8, key: u8, velocity: f32, origin: Option<NoteKey>) {
         if self.live.contains(&id) {
             return;
         }
@@ -220,7 +239,7 @@ impl<M: ElementSynth> ElementInstrument<M> {
         }
         let velocity = if velocity.is_finite() { velocity.clamp(0.0, 1.0) } else { 0.0 };
         self.live.push(id);
-        if !self.synth.note_on(&ElementNote { id, channel, key: key.min(127), velocity }) {
+        if !self.synth.note_on(&ElementNote { id, channel, key: key.min(127), velocity, origin }) {
             self.live.pop();
             self.dropped += 1;
             return;
@@ -245,9 +264,12 @@ impl<M: ElementSynth> ElementInstrument<M> {
         }
     }
 
-    fn event(&mut self, kind: EventKind) {
+    fn event(&mut self, kind: EventKind, origins: &[(NoteId, NoteKey)]) {
         match kind {
-            EventKind::NoteOn { note, channel, key, velocity } => self.note_on(note, channel, key, velocity),
+            EventKind::NoteOn { note, channel, key, velocity } => {
+                let origin = origins.iter().find(|(id, _)| *id == note).map(|(_, k)| *k);
+                self.note_on(note, channel, key, velocity, origin)
+            }
             EventKind::NoteOff { note, velocity, .. } => self.note_off(note, velocity),
             EventKind::Param { index, value } => self.set_param(index, value),
             EventKind::Midi { bytes } => match bytes[0] & 0xF0 {
@@ -283,9 +305,13 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
     fn process(&mut self, cx: &mut ProcessContext<'_>) {
         let frames = cx.frames;
         let events = cx.events;
+        let origins = cx.origins;
+        if let Some(window) = cx.upcoming {
+            self.synth.upcoming(window);
+        }
         if cx.buffers.outputs() == 0 {
             for e in events {
-                self.event(e.kind);
+                self.event(e.kind, origins);
             }
             return;
         }
@@ -294,7 +320,7 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
         let (mut at, mut e) = (0usize, 0usize);
         while at < frames {
             while e < events.len() && (events[e].offset as usize) <= at {
-                self.event(events[e].kind);
+                self.event(events[e].kind, origins);
                 e += 1;
             }
             let mut end = frames;
@@ -311,8 +337,12 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
             self.glide.start();
         }
         for ev in &events[e..] {
-            self.event(ev.kind);
+            self.event(ev.kind, origins);
         }
+    }
+
+    fn lookahead(&self) -> Option<LookaheadSpec> {
+        M::LOOKAHEAD
     }
 
     fn reset(&mut self) {
@@ -350,7 +380,7 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::{Bench, Timed, note_off, note_on};
+    use crate::testing::{Bench, BenchWindow, Timed, note_off, note_on};
     use lm_state::{NodeSchema, ParamSpec, Value};
 
     /// What the mock synth heard, in order
@@ -462,6 +492,85 @@ mod tests {
 
     fn heard(b: &mut Bench) -> Vec<Heard> {
         b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Mock>>().unwrap().synth().heard.clone()
+    }
+
+    /// A synth that asks for the lookahead and writes down the windows and the origins it is given
+    struct Looking {
+        log: Vec<String>,
+    }
+
+    impl ElementSynth for Looking {
+        const PARAMS: usize = 1;
+        const LOOKAHEAD: Option<LookaheadSpec> =
+            Some(LookaheadSpec { ahead_ms: 1000, behind_ms: 500, max_notes: 8, max_midi: 4 });
+        fn upcoming(&mut self, w: &Upcoming<'_>) {
+            self.log.push(format!("window ahead={} behind={} gen={}", w.ahead.len(), w.behind.len(), w.generation));
+        }
+        fn set_param(&mut self, _: usize, _: f32) {}
+        fn note_on(&mut self, n: &ElementNote) -> bool {
+            self.log.push(format!("on {} {:?}", n.id.0, n.origin.map(|k| (k.item, k.n, k.lap))));
+            true
+        }
+        fn note_off(&mut self, _: NoteId, _: f32) {}
+        fn expression(&mut self, _: NoteId, _: Expression, _: f32, _: u32) {}
+        fn midi(&mut self, _: [u8; 3]) {}
+        fn release_all(&mut self) {}
+        fn sound_off(&mut self) {}
+        fn render(&mut self, _: &mut ElementOut<'_, '_>) {}
+        fn adopt(&mut self, _: &mut Self) {}
+    }
+
+    fn up_note(item: u64, n: u32, start: i64) -> lm_render::UpNote {
+        lm_render::UpNote {
+            origin: NoteKey { item, n, lap: 0 },
+            start,
+            len: 100,
+            channel: 0,
+            key: 40,
+            velocity: 0.5,
+            beat_pos: 0.0,
+            beat_len: 24_000,
+            bar_beats: 4,
+            bend: 0,
+        }
+    }
+
+    #[test]
+    fn a_synth_that_asked_gets_the_window_before_the_events_and_the_origin_of_the_notes_from_the_items() {
+        let state = state();
+        let view = StateView::new(&state);
+        let looking = ElementInstrument::new(
+            Looking { log: Vec::new() },
+            &view,
+            &schema().params,
+            &ProcessSpec { sample_rate: RATE, max_block: 1024 },
+        )
+        .expect("build");
+        assert_eq!(looking.lookahead(), Looking::LOOKAHEAD);
+        let mut b = Bench::instrument(Box::new(looking), ProcessSpec { sample_rate: RATE, max_block: 1024 }, 3, 1);
+        // The track's note 7 (id 1) and a live note (id 2) in the same block
+        b.set_window(Some(BenchWindow {
+            ahead: vec![up_note(5, 7, 0), up_note(5, 8, 24_000)],
+            generation: 9,
+            origins: vec![(NoteId(1), NoteKey { item: 5, n: 7, lap: 2 })],
+            ..BenchWindow::default()
+        }));
+        // (the recording synth formats strings: no allocation trap)
+        b.render(128, 128, &[note_on(10, 1, 60, 0.8), note_on(20, 2, 61, 0.8)], false);
+        let log =
+            b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Looking>>().unwrap().synth().log.clone();
+        assert_eq!(log, ["window ahead=2 behind=0 gen=9", "on 1 Some((5, 7, 2))", "on 2 None"]);
+        // No window (stopped): the synth is not called for one, and the notes are live
+        b.set_window(None);
+        b.render(128, 128, &[note_on(138, 3, 62, 0.8)], false);
+        let log =
+            b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Looking>>().unwrap().synth().log.clone();
+        assert_eq!(&log[3..], ["on 3 None"]);
+    }
+
+    #[test]
+    fn a_synth_that_did_not_ask_has_no_lookahead() {
+        assert_eq!(make().lookahead(), None);
     }
 
     #[test]

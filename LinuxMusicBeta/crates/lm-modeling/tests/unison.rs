@@ -86,15 +86,24 @@ fn mistuned_strings_beat_at_the_mistuning_frequency() {
     // a 50 ms boxcar nulls the 880 Hz ripple of the 440 Hz band; the beat (2.5 Hz) passes
     let t = common::track(&x, f64::from(FS), 440.0, 2400);
     // the envelope of the 440 Hz band oscillates at the beat: count its crossings of its mean
-    let env = &t.env[FS as usize / 2..];
-    let mean = env.iter().sum::<f64>() / env.len() as f64;
+    // the log of the envelope less its straight decay (a decaying envelope crosses its plain mean too seldom)
+    let env: Vec<f64> = t.env[FS as usize / 2..].iter().map(|v| v.max(1e-30).ln()).collect();
+    let n = env.len() as f64;
+    let (mt, me) = ((n - 1.0) / 2.0, env.iter().sum::<f64>() / n);
+    let (mut sxy, mut sxx) = (0.0, 0.0);
+    for (i, v) in env.iter().enumerate() {
+        sxy += (i as f64 - mt) * (v - me);
+        sxx += (i as f64 - mt) * (i as f64 - mt);
+    }
+    let slope = sxy / sxx;
+    let detrended: Vec<f64> = env.iter().enumerate().map(|(i, v)| v - me - slope * (i as f64 - mt)).collect();
     let mut crossings = 0usize;
-    for w in env.windows(2) {
-        if (w[0] - mean) * (w[1] - mean) < 0.0 {
+    for w in detrended.windows(2) {
+        if w[0] * w[1] < 0.0 {
             crossings += 1;
         }
     }
-    let beat = crossings as f64 / 2.0 / (env.len() as f64 / f64::from(FS));
+    let beat = crossings as f64 / 2.0 / (detrended.len() as f64 / f64::from(FS));
     assert!((beat - expect).abs() < 0.15 * expect, "beat {beat:.2} Hz, expected {expect:.2} Hz");
     eprintln!("beat {beat:.3} Hz (expected {expect:.3})");
 

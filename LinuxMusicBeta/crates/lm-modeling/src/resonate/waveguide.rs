@@ -249,19 +249,27 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
     for pass in 0..3 {
         // loss with the interpolation gain compensated
         let mut targets = [(0.0f64, 0.0f64); MAX_FIT_PARTIALS];
+        let mut m = 0;
         for k in 0..n {
             let mut interp_nepers = 0.0;
             for i in 0..lines {
                 interp_nepers -= libm::log(read3_gain(read[i], w[k]).max(1e-3));
             }
-            // what is left for the loss filter once the interpolators' own HF loss is paid; where they already
-            // lose more than the target, keep a fraction of it (a fit chasing a lossless target would drag the
-            // low partials' decay out with it)
+            // what is left for the loss filter once the interpolators' own HF loss is paid. A partial the
+            // interpolators alone already lose about as much as its target (a high partial at a low rate, where it
+            // sits at a good fraction of the sample rate) cannot be helped by the filter, which only adds loss, and
+            // fitting it (to a loss near zero, weighted by the inverse of that loss) drags the decay of the low
+            // partials out with it, differently at each rate (a 311 Hz string had a T60 of 3.2 s at 44.1 kHz and
+            // 1.5 s at 96 kHz from one curve); it is left out of the fit and decays at the interpolators' loss
             let want = -libm::log(gains[k]);
-            let left = (want - interp_nepers).max(0.15 * want);
-            targets[k] = (w[k], libm::exp(-left));
+            let left = want - interp_nepers;
+            if k > 0 && left < 0.3 * want {
+                continue;
+            }
+            targets[m] = (w[k], libm::exp(-left.max(0.15 * want)));
+            m += 1;
         }
-        loss_fit = loss::fit_loss(&targets[..n], p_max);
+        loss_fit = loss::fit_loss(&targets[..m], p_max);
         // everything but the pure delay and the dispersion, per partial
         let mut other = [0.0f64; MAX_FIT_PARTIALS];
         for k in 0..n {
@@ -559,6 +567,9 @@ pub struct Waveguide {
     bridge_gain: f32,
     exc_age_r: f64,
     exc_age_l: f64,
+    /// The excitation point's band-limited kernels on each rail (see [`PointKernel`]).
+    exc_kr: PointKernel,
+    exc_kl: PointKernel,
     pick_age_r: f64,
     pick_age_l: f64,
     /// Tap positions, samples of the bridge-side rail from the bridge (the string's physical place: fixed while the
@@ -607,6 +618,114 @@ pub struct Waveguide {
     /// The fretted end's neck absorber (dead spots) and the fret it is set for.
     absorber: EndAbsorber,
     fret_n: u8,
+}
+
+/// Taps of the excitation point's kernel.
+const KERNEL_TAPS: usize = 8;
+/// Taps before the point's sample (the kernel covers ages `floor(d) - 3 ..= floor(d) + 4`).
+const KERNEL_BEFORE: usize = 3;
+/// Phases of the kernel table over one sample of position (linear between them).
+const KERNEL_PHASES: usize = 512;
+/// Bandwidth of the point kernel, as a fraction of the Nyquist frequency. A force injected and read back through the
+/// same band-limited kernel returns `bandwidth` of itself in the same sample (the sum of the squares of the weights),
+/// the same at every fractional position: unlike the two-tap linear split, whose return swings between a half and
+/// one with the point's place in the grid.
+const KERNEL_BANDWIDTH: f64 = 0.8;
+/// Kaiser shape of the kernel's window.
+const KERNEL_BETA: f64 = 4.0;
+/// Least distance of the excitation point from either rail's end, samples (kernel reach and a sample of read-ahead).
+const EXC_MARGIN: f64 = 5.0;
+
+fn bessel_i0(x: f64) -> f64 {
+    let (mut sum, mut term) = (1.0, 1.0);
+    for k in 1..40 {
+        let h = x / (2.0 * k as f64);
+        term *= h * h;
+        sum += term;
+    }
+    sum
+}
+
+/// The kernel weights of every phase (`phase / KERNEL_PHASES` of a sample), made once: a Kaiser-windowed sinc of
+/// `KERNEL_BANDWIDTH`, normalised to a sum of exactly 1 (a constant field reads and injects at unit gain).
+fn kernel_table() -> &'static [[f32; KERNEL_TAPS]; KERNEL_PHASES + 1] {
+    static TABLE: std::sync::OnceLock<Box<[[f32; KERNEL_TAPS]; KERNEL_PHASES + 1]>> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = Box::new([[0.0f32; KERNEL_TAPS]; KERNEL_PHASES + 1]);
+        let half = KERNEL_TAPS as f64 / 2.0;
+        for (p, row) in t.iter_mut().enumerate() {
+            let f = p as f64 / KERNEL_PHASES as f64;
+            let mut w = [0.0f64; KERNEL_TAPS];
+            for (k, wk) in w.iter_mut().enumerate() {
+                let x = k as f64 - KERNEL_BEFORE as f64 - f;
+                let sinc = if x == 0.0 {
+                    1.0
+                } else {
+                    libm::sin(core::f64::consts::PI * KERNEL_BANDWIDTH * x) / (core::f64::consts::PI * KERNEL_BANDWIDTH * x)
+                };
+                let r = (x / half).abs().min(1.0);
+                *wk = KERNEL_BANDWIDTH * sinc * bessel_i0(KERNEL_BETA * libm::sqrt(1.0 - r * r)) / bessel_i0(KERNEL_BETA);
+            }
+            let sum: f64 = w.iter().sum();
+            for (o, wk) in row.iter_mut().zip(w) {
+                *o = (wk / sum) as f32;
+            }
+        }
+        t
+    })
+}
+
+/// A point of a rail between two samples, as a band-limited kernel: the weights of the eight samples around it. The
+/// same weights inject a force (the point's share of it into each sample) and read the field back, so the same-sample
+/// admittance of the point (`power`, the sum of the squares) does not depend on where the point falls between the
+/// samples, and the contact the exciters solve against it is the same at every sample rate.
+#[derive(Clone, Copy, Debug)]
+struct PointKernel {
+    /// Age of the first tap, samples.
+    base: usize,
+    w: [f32; KERNEL_TAPS],
+}
+
+impl PointKernel {
+    /// The kernel of the point `age` samples old (`age >= KERNEL_BEFORE + 1`).
+    fn at(age: f64) -> Self {
+        let age = age.max(KERNEL_BEFORE as f64 + 1.0);
+        let i = age as usize;
+        let x = (age - i as f64) * KERNEL_PHASES as f64;
+        let p = (x as usize).min(KERNEL_PHASES - 1);
+        let t = (x - p as f64) as f32;
+        let tab = kernel_table();
+        let mut w = [0.0f32; KERNEL_TAPS];
+        for k in 0..KERNEL_TAPS {
+            w[k] = tab[p][k] + (tab[p + 1][k] - tab[p][k]) * t;
+        }
+        Self { base: i - KERNEL_BEFORE, w }
+    }
+
+    /// Sum of the squares of the weights.
+    fn power(&self) -> f32 {
+        self.w.iter().map(|v| v * v).sum()
+    }
+
+    /// The field at the point `ahead` samples later than the rail now stands (the rail's samples are that much older
+    /// by then).
+    #[inline]
+    fn read(&self, rail: &FractionalDelay, ahead: usize) -> f32 {
+        let b = self.base - ahead;
+        let mut acc = 0.0;
+        for (k, w) in self.w.iter().enumerate() {
+            acc += w * rail.tap(b + k);
+        }
+        acc
+    }
+
+    /// Inject `x` through the kernel.
+    #[inline]
+    fn add(&self, rail: &mut FractionalDelay, x: f32) {
+        for (k, w) in self.w.iter().enumerate() {
+            rail.add_at((self.base + k) as f64, x * w);
+        }
+    }
 }
 
 /// The most the second plane's rails may differ from the first's, samples (the injection ages keep clear of the
@@ -672,22 +791,19 @@ impl Waveguide {
     /// reads of the next tick are the rails one sample older, at one sample less of age, and nothing else
     /// touches them before the injection. No bookkeeping of past injections is needed.
     pub fn contact_state(&self) -> ContactState {
-        let mut free = self.right.read_linear(self.exc_age_r - 1.0)
-            + self.left.read_linear(self.exc_age_l - 1.0);
+        let (kr, kl) = (&self.exc_kr, &self.exc_kl);
+        let mut free = kr.read(&self.right, 1) + kl.read(&self.left, 1);
         if let (Some(pl), true) = (self.pol.as_deref(), self.pol_on) {
             // the pluck's force splits between the planes, the contact reads the same mix back
-            let fh = pl.right.read_linear(self.exc_age_r - 1.0) + pl.left.read_linear(self.exc_age_l - 1.0);
+            let fh = kr.read(&pl.right, 1) + kl.read(&pl.left, 1);
             free = self.pluck.0 * free + self.pluck.1 * fh;
         }
-        // same-sample read-back of a linear split: each rail gets half the force at (1-f, f); the read is the
-        // same two taps, so a rail returns half of (1-f)^2 + f^2 of it
-        let s = |d: f64| {
-            let f = d - d.floor();
-            (1.0 - f) * (1.0 - f) + f * f
-        };
-        // with two planes the read-back is the same: the force splits cos, sin and the contact reads cos, sin
-        let coupling = 0.5 * (s(self.exc_age_r) + s(self.exc_age_l));
-        ContactState { free_velocity: free, coupling: coupling as f32 }
+        // same-sample read-back: each rail gets half the force through its kernel and the contact reads the same
+        // kernel back, so a rail returns half of the kernel's sum of squares of it. The kernel is band-limited, so
+        // that sum is the same (the kernel's bandwidth) wherever the point falls in the sample grid. With two planes
+        // the read-back is the same: the force splits cos, sin and the contact reads cos, sin
+        let coupling = 0.5 * (kr.power() + kl.power());
+        ContactState { free_velocity: free, coupling }
     }
 
     /// Displacement a fret spacing from the fretted end (tap units): what the rattle is gated by.
@@ -732,9 +848,14 @@ impl Waveguide {
             (d, lr - d)
         };
         let scale = self.ref_tau[1];
-        let (le, re) = at(f64::from(self.p.excite_pos) * scale);
+        // the excitation kernel reaches three samples either side of the point and one more, and one more again for
+        // the read of the next sample: the point keeps that clear of both rail ends
+        let d = (f64::from(self.p.excite_pos) * scale).clamp(EXC_MARGIN, (lr.min(ll) - EXC_MARGIN - 2.0).max(EXC_MARGIN));
+        let (le, re) = (d, lr - d);
         self.exc_age_l = le;
         self.exc_age_r = re;
+        self.exc_kl = PointKernel::at(le);
+        self.exc_kr = PointKernel::at(re);
         let (lp, rp) = at(f64::from(self.p.pickup_pos) * scale);
         self.pick_age_l = lp;
         self.pick_age_r = rp;
@@ -1061,6 +1182,8 @@ impl Stage for Waveguide {
             bridge_gain: p.bridge_reflection.clamp(-1.0, 0.0),
             exc_age_r: 0.0,
             exc_age_l: 0.0,
+            exc_kr: PointKernel::at(4.0),
+            exc_kl: PointKernel::at(4.0),
             pick_age_r: 0.0,
             pick_age_l: 0.0,
             tap_d: [0.0; MAX_TAPS],
@@ -1261,23 +1384,24 @@ impl Resonator for Waveguide {
         }
         // excitation, then what the contact and the pickup see
         let contact;
+        let (kr, kl) = (self.exc_kr, self.exc_kl);
         if two && let Some(pl) = self.pol.as_deref_mut() {
             if force_in != 0.0 {
                 let (fv, fh) = (self.pluck.0 * force_in, self.pluck.1 * force_in);
-                self.right.add_at(self.exc_age_r, 0.5 * fv);
-                self.left.add_at(self.exc_age_l, 0.5 * fv);
-                pl.right.add_at(self.exc_age_r, 0.5 * fh);
-                pl.left.add_at(self.exc_age_l, 0.5 * fh);
+                kr.add(&mut self.right, 0.5 * fv);
+                kl.add(&mut self.left, 0.5 * fv);
+                kr.add(&mut pl.right, 0.5 * fh);
+                kl.add(&mut pl.left, 0.5 * fh);
             }
-            let cv = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
-            let ch = pl.right.read_linear(self.exc_age_r) + pl.left.read_linear(self.exc_age_l);
+            let cv = kr.read(&self.right, 0) + kl.read(&self.left, 0);
+            let ch = kr.read(&pl.right, 0) + kl.read(&pl.left, 0);
             contact = self.pluck.0 * cv + self.pluck.1 * ch;
         } else {
             if force_in != 0.0 {
-                self.right.add_at(self.exc_age_r, 0.5 * force_in);
-                self.left.add_at(self.exc_age_l, 0.5 * force_in);
+                kr.add(&mut self.right, 0.5 * force_in);
+                kl.add(&mut self.left, 0.5 * force_in);
             }
-            contact = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
+            contact = kr.read(&self.right, 0) + kl.read(&self.left, 0);
         }
         let mut pick_v = self.right.read_linear(self.pick_age_r) + self.left.read_linear(self.pick_age_l);
         if two && let Some(pl) = self.pol.as_deref() {
@@ -1439,15 +1563,21 @@ mod tests {
     }
 
     #[test]
-    fn coupling_is_one_on_integer_samples_and_half_at_half_samples() {
-        let p = StringParams { pitch_hz: 110.0, excite_pos: 0.2, ..StringParams::default() };
-        let w = Waveguide::new(&p, SampleRate::new(48000.0));
-        let s = w.contact_state();
-        assert!(s.coupling > 0.5 && s.coupling <= 1.0);
-        // a string whose contact rails both sit on whole samples couples fully
-        let (fr, fl) = (w.exc_age_r.fract(), w.exc_age_l.fract());
-        let c = 0.5 * (((1.0 - fr) * (1.0 - fr) + fr * fr) + ((1.0 - fl) * (1.0 - fl) + fl * fl));
-        assert!((c as f32 - s.coupling).abs() < 1e-6);
+    fn coupling_is_constant_wherever_the_point_falls_in_the_grid() {
+        // the band-limited kernel returns the same share of a force in the same sample at every fractional position
+        // (the two-tap linear split swung between 0.5 and 1), and the state's coupling is exactly that return
+        for hz in [41.2f32, 55.0, 110.0, 196.0, 392.0] {
+            for fs in [44_100.0f32, 48_000.0, 96_000.0, 192_000.0] {
+                for pos in [0.08f32, 0.13, 0.2, 0.237] {
+                    let p = StringParams { pitch_hz: hz, excite_pos: pos, ..StringParams::default() };
+                    let w = Waveguide::new(&p, SampleRate::new(fs));
+                    let c = w.contact_state().coupling;
+                    assert!((c - 0.708).abs() < 0.005, "{hz} Hz at {fs}: coupling {c}");
+                    let k = PointKernel::at(w.exc_age_r);
+                    assert!((k.w.iter().sum::<f32>() - 1.0).abs() < 1e-6);
+                }
+            }
+        }
     }
 
     #[test]

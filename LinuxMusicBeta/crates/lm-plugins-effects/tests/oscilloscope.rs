@@ -95,6 +95,8 @@ impl Rig {
                 rng: &mut self.rng,
                 host: &mut self.host,
                 display: Some(&mut self.writer),
+                upcoming: None,
+                origins: &[],
             };
             self.processor.process(&mut cx);
         }

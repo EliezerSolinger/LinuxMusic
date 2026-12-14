@@ -95,6 +95,8 @@ fn a_mono_plugin_on_a_stereo_channel_runs_as_two_instances() {
         rng: &mut rng,
         host: &mut host,
         display: None,
+        upcoming: None,
+        origins: &[],
     };
     p.process(&mut pcx);
     assert!(data[..frames].iter().all(|x| *x == 0.5), "the left channel through the first instance");

@@ -21,7 +21,8 @@ pub use tremolo::{TremoloBridge, TremoloConfig, TremoloString};
 pub mod piano_pedals;
 
 pub use articulation::{
-    Articulation, ArticulationMap, ArticulationSelector, ArticulationSet, AutoRules, NoteFacts, Resolution,
+    Articulation, ArticulationHint, ArticulationMap, ArticulationSelector, ArticulationSet, AutoRules, NoteFacts,
+    Resolution,
 };
 pub use damper::{Damper, DamperParams, has_damper};
 pub use piano_pedals::{DamperRack, PianoPedals};
