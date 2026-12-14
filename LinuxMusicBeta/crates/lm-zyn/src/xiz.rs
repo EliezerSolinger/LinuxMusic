@@ -487,14 +487,28 @@ pub fn read_effects(doc: &Value) -> Vec<crate::fx::EffectParams> {
 
 /// Reads the instrument of a `zyn-json` document (the output of `xiz2json`), and the custom base functions found
 pub fn read_instrument(doc: &Value) -> Option<(Instrument, Customs)> {
+    let (ins, per_item) = read_instrument_items(doc)?;
+    let mut all = Customs::default();
+    for c in per_item {
+        all.add.extend(c.add);
+        if c.pad.is_some() {
+            all.pad = c.pad;
+        }
+    }
+    Some((ins, all))
+}
+
+/// Like [`read_instrument`], with the custom base functions of each kit item apart (they belong to their item)
+pub fn read_instrument_items(doc: &Value) -> Option<(Instrument, Vec<Customs>)> {
     let root = N(doc.get("root")?);
     let inst = root.branch("INSTRUMENT")?;
-    let mut customs = Customs::default();
+    let mut per_item: Vec<Customs> = Vec::new();
     let mut ins = Instrument { name: inst.branch("INFO").map(|i| i.text("name")).unwrap_or_default(), kit_mode: 0, items: vec![] };
     let kit = inst.branch("INSTRUMENT_KIT")?;
     ins.kit_mode = kit.u8("kit_mode", 0);
     for i in 0..NUM_KIT_ITEMS {
         let Some(it) = kit.branch_id("INSTRUMENT_KIT_ITEM", i) else { break };
+        let mut customs = Customs::default();
         let mut item = KitItem {
             enabled: it.flag("enabled", i == 0),
             name: it.text("name"),
@@ -519,8 +533,9 @@ pub fn read_instrument(doc: &Value) -> Option<(Instrument, Customs)> {
             }
         }
         ins.items.push(item);
+        per_item.push(customs);
     }
-    Some((ins, customs))
+    Some((ins, per_item))
 }
 
 #[cfg(test)]

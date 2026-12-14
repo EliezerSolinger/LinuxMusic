@@ -18,6 +18,9 @@
 //!   fixed grid, as lm-plugin's instrument does);
 //! * subnormals flushed and non-finite values cleared in every recursive state.
 
+#[macro_use]
+mod macros;
+
 pub mod analog_filter;
 pub mod envelope;
 pub mod filter;

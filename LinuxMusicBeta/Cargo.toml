@@ -85,6 +85,8 @@ lm-plugins-effects = { path = "crates/lm-plugins-effects" }
 lm-sampler = { path = "crates/lm-sampler" }
 lm-plugins-sampler = { path = "crates/lm-plugins-sampler" }
 lm-plugins-instruments = { path = "crates/lm-plugins-instruments" }
+lm-zyn = { path = "crates/lm-zyn" }
+lm-plugins-zyn = { path = "crates/lm-plugins-zyn" }
 lm-plugins-stk = { path = "crates/lm-plugins-stk" }
 lm-plugins-noteeffects = { path = "crates/lm-plugins-noteeffects" }
 lm-sys-fpu = { path = "crates/lm-sys-fpu" }

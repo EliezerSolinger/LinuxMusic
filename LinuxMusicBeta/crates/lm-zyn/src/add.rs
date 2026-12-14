@@ -160,7 +160,7 @@ enum Fm {
     Freq,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Voice {
     on: bool,
     noise: bool,
@@ -206,7 +206,7 @@ struct Voice {
 }
 
 /// An ADDsynth note, pre-sized for an [`AddParams`]
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct AddNote {
     sr: f32,
     dt: f32,
@@ -836,3 +836,7 @@ impl AddNote {
         }
     }
 }
+
+clone_fields!(Voice { on, noise, fm, fm_voice, osc_src, fm_src, variant, fm_variant, unison, pos, pos_fm, fm_old, fm_hist, dec, amp_env, amp_lfo, freq_env, freq_lfo, filter_l, filter_r, filter_env, filter_lfo, fm_freq_env, fm_amp_env, filter_center, filter_tracking, filter_q, volume, panning, old_amp, new_amp, fm_old_amp, fm_new_amp, fm_volume, delay_ticks, speed, speed_fm, played, ending });
+
+clone_fields!(AddNote { sr, dt, active, stereo, key, basefreq, gl, voices, unison_wave, voice_out, rng, fade_len, ending, bw_mult, time_s, noise_seed });

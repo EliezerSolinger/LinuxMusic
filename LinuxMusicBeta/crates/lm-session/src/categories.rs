@@ -446,6 +446,7 @@ pub(crate) const INSTRUMENTS: &[Cat] = &[
                 name: "Wavetable, additive and formula",
                 ids: &["bitinvader", "cmtphasemod", "organic", "watsyn", "xpressive"],
             },
+            Sub { key: "additive-subtractive-and-pad", name: "Additive, subtractive and PAD", ids: &["zyn"] },
             Sub { key: "organs-and-keys", name: "Organs and keys", ids: &["cmtorgan"] },
             Sub { key: "chaos", name: "Chaos", ids: &["chaososc"] },
         ],

@@ -435,3 +435,58 @@ What is different from the original, each a defect fixed:
   a size (reverb type, room size and initial delay, alienwah delay, the EQ's stages) are *structural*:
   `Effect::set_par` answers `false` and the owner builds a new `Effect` (the framework's adopt crossfade); the rest take
   effect live.
+
+## 12. Z5a status: the plugin without the face (`crates/lm-plugins-zyn`)
+
+**Registration.** `zyn` is an instrument plugin (`Velocity::Timbre`, `OWN_ENVELOPES`, 32 voices) registered in
+`lm_session::internal_descriptors`, in the browser under *Synths > Additive, subtractive and PAD* with its
+description, named "ZynAddSubFX" in `lm-gui`'s name table (the user's choice) and translated in `pt-BR/plugins.txt`; `lm_port::envelopes` lists
+it among the instruments with envelopes of their own.
+
+**State (`plugin:zyn`, version 1, 2 with the instrument functions).** Root fields: `name`, `kit_mode`
+(`off`/`multi`/`single`), `velocity_sense`, `velocity_offset`, `items` (up to 16 `plugin:zyn.item`: `enabled`,
+`name`, `muted`, `min_key`, `max_key`, and `add`/`sub`/`pad` engines or null), `effects` (three
+`plugin:zyn.effect`: `kind`, `preset`, `route`, `bypass`, `par` (64 integers), `filter`), `macros`, and the instrument
+functions' (`voiceMode` poly/mono/legato, glide, pitch, bend range, the optional sound shaping). Nested node types
+(`env`, `lfo`, `filter`, `resonance`, `oscil`, `global`, `voice`, `add`, `sub`, `profile`, `quality`, `pad`)
+carry every number of `lm-zyn`'s typed parameters with the original's 0..127 meaning; a few families are `Choice`
+fields (kit mode, effect kind, filter category, PAD mode, FM mode, voice kind, LFO shape, macro curve), the rest of the
+named families stay integers the face will name. One table per type (`tree.rs`) makes the schema, both conversions and
+the path reflection, so they cannot disagree. The default state is the original's default instrument (one sine voice)
+and weighs 650 KB of JSON (every envelope of the eight voices is written): compacting is a later step with an upgrade.
+Custom base functions (`custom_base`, cos/sin pairs) are stored in the oscillator.
+**Parameters (automatable):** `volume` (0..127, 96), `pan` (64), `macro_1..8` (0..1, 0.5), `filter_cutoff` (octaves),
+`filter_q`, `bandwidth`, `fm_amount`, `modwheel` (multipliers), then the instrument functions'. The controllers are
+the program's own MIDI mapping (any CC onto any of these); bend, sustain, all-notes-off are the framework's.
+
+**Macros.** `macros[n].targets` are `(path, from, to, curve)`: a path such as `items.0.add.global.filter.freq` or
+`items.0.add.voices.2.amp_env.a_dt` names a parameter of the built patch; the macro at its neutral 0.5 leaves the patch
+as authored, anywhere else it moves the target by `(to - from) * (curve(m) - curve(0.5))`, clamped to the field's
+range. Applied live on the audio thread without allocating (values live in the `Built` the voices read each control
+step: envelopes' times act on the next note, filters and levels at once). Targets that change a wave table (oscillator
+harmonics, resonance, PAD) are not live; a path that does not exist is ignored at build.
+
+**Build and change.** `build` decodes the tree, builds every item apart (so each item's custom base functions belong to
+it), clamps a PAD that would take more than 96 MB (lowers its sample size), and makes the processor: the host's build
+operation is the loading state, and the old sound plays until the new one is complete. A changed state is adopted by
+the framework (notes crossfade through `ghost` voices copied with an allocation-free `clone_from`: `lm-zyn`'s note
+types implement `Clone` by copying field by field into the existing buffers).
+
+**Effects crossfade (`processor.rs`).** The part's three inserts run after the voices in `ZynProcessor`. A change
+of effects is handled at adoption: identical effects, or the same kinds with only live parameters different, move
+the old chain over (tails kept, the parameters glide); anything structural (another kind, the reverb's type, room size
+or initial delay, the alienwah's delay, the EQ's stages, the dynamic filter's filter) builds a new chain whose *input*
+fades in over 60 ms, while the old chain becomes a ghost whose input fades out over the same time and which goes on
+running, its tail at its natural decay, until it is quiet (under -90 dB for 100 ms; at the latest 10 s after its input
+closed, when it fades out over 60 ms). At most two ghosts: a third displaces the oldest, which fades out over 60 ms.
+The dry signal is shared by the input gains (their sum is 1), so it is neither doubled nor dipped. Nothing is
+allocated or freed on the audio thread (chains move with `Option::take`; finished ghosts are parked until their
+processor is dropped off-thread).
+
+**Tests.** The generated contract suite (block sizes, adopt for every field, random states, parameter sweeps and
+glide, sample rates, 30-minute tuning, ports, the allocation trap, frozen defaults, a v1 fixture) passes; `tests/zyn.rs`
+adds goldens (the default and three converted presets: bass, choir pad, flute) with a hash and a 16-band spectral
+fingerprint (re-bless with `LM_BLESS=1`), five converted presets playing under the trap at a sane level, a key-split
+preset (two items, muting one silences exactly its keys), macros (neutral, moves, bad path, live under the trap),
+mono/legato/poly and the glide, the crossfade of a structural effect change (no click, the tail fades over the 60 ms),
+three changes in a row, and a live effect parameter.

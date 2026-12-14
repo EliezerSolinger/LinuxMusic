@@ -69,7 +69,7 @@ pub fn pan_gains(p: f32) -> (f32, f32) {
 }
 
 /// The global section of an ADD or PAD note
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Gl {
     pub freq_env: Envelope,
     pub freq_lfo: Lfo,
@@ -174,3 +174,5 @@ pub fn engine_base_freq(freq: f32, fixed: bool, et: u8, midinote: u8) -> f32 {
 pub fn _m(x: f32) -> f32 {
     expf(powf(x, 1.0))
 }
+
+clone_fields!(Gl { freq_env, freq_lfo, amp_env, amp_lfo, filter_env, filter_lfo, filter_l, filter_r, volume, panning, filter_center, filter_q, filter_tracking, punch, old_amp, new_amp, detune, pitch });

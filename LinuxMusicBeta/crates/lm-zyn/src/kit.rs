@@ -33,7 +33,7 @@ use crate::xiz::Customs;
 #[derive(Clone, Debug)]
 pub struct BuiltItem {
     pub item: KitItem,
-    pub add_tables: Option<AddTables>,
+    pub add_tables: Option<Arc<AddTables>>,
     pub pad_bank: Option<Arc<PadBank>>,
 }
 
@@ -62,7 +62,7 @@ impl Built {
         let mut items = Vec::with_capacity(ins.items.len());
         for item in &ins.items {
             let add_tables = item.add.as_ref().map(|a| {
-                let t = build_tables(a, &customs.add, sample_rate, rng.next_u32(), key_hz);
+                let t = Arc::new(build_tables(a, &customs.add, sample_rate, rng.next_u32(), key_hz));
                 done += 1;
                 progress(done, total);
                 t
@@ -84,7 +84,7 @@ impl Built {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct ItemNote {
     add: Option<AddNote>,
     sub: Option<SubNote>,
@@ -93,7 +93,7 @@ struct ItemNote {
 }
 
 /// One sounding note of the whole instrument
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Note {
     items: Vec<ItemNote>,
     phase: usize,
@@ -251,3 +251,7 @@ impl Note {
         let _ = self.time_s;
     }
 }
+
+clone_fields!(ItemNote { add, sub, pad, on });
+
+clone_fields!(Note { items, phase, active, start_freq, time_s });

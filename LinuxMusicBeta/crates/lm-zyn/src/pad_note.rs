@@ -7,7 +7,7 @@ use crate::params::PadParams;
 use crate::rng::Rng;
 use crate::util::{fade_in, fixed_freq};
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PadNote {
     sr: f32,
     dt: f32,
@@ -130,3 +130,5 @@ impl PadNote {
         }
     }
 }
+
+clone_fields!(PadNote { sr, dt, active, ending, stereo, gl, nsample, pos_l, pos_r, basefreq, start_freq, played, fade_len });

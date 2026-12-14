@@ -33,7 +33,7 @@ impl Default for UnisonParams {
 }
 
 /// The sub-voices of one voice of one note
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct UnisonVoices {
     size: usize,
     base_rap: Vec<f32>,
@@ -476,3 +476,5 @@ mod tests {
         }
     }
 }
+
+clone_fields!(UnisonVoices { size, base_rap, rap, invert, position, step, amplitude, stereo_spread });

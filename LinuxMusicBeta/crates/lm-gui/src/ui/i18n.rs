@@ -153,6 +153,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("maletomp", "Maletomp"),
     ("modeling-test", "Modeling test"),
     ("baixo-lm", "Baixo LM"),
+    ("zyn", "ZynAddSubFX"),
     ("vinyllofi", "Vinyl and Lo-Fi"),
     ("harmonicgen", "Harmonic Generator"),
     ("filterlab", "Filter Lab"),

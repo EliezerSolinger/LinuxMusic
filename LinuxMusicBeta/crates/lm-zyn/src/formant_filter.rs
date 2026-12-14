@@ -19,7 +19,7 @@ struct Formant {
     q: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct FormantFilter {
     sr: f32,
     num: usize,
@@ -280,3 +280,5 @@ mod tests {
         }
     }
 }
+
+clone_fields!(FormantFilter { sr, num, filters, par, current, target, old_amp, sequence, sequencesize, slowness, vowelclearness, sequencestretch, qfactor, outgain, first, phase, scratch_in, scratch_out });

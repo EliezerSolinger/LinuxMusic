@@ -158,6 +158,7 @@ pub fn internal_descriptors() -> Vec<&'static lm_plugin::Descriptor> {
         &lm_plugins_opulenz::DESCRIPTOR,
         &lm_plugins_stk::DESCRIPTOR,
         &lm_plugins_sampler::DESCRIPTOR,
+        &lm_plugins_zyn::DESCRIPTOR,
     ];
     all.extend(lm_plugins_guitarix::ALL.iter().map(|(_, d)| *d));
     all.extend(lm_plugins_effects::ALL.iter().copied());

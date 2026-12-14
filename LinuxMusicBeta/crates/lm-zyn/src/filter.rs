@@ -134,7 +134,7 @@ impl Default for FilterParams {
 }
 
 /// The filter an engine holds
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum Filter {
     Analog(AnalogFilter),
     Sv(SvFilter),
@@ -202,6 +202,25 @@ impl Filter {
             Filter::Analog(f) => f.cleanup(),
             Filter::Sv(f) => f.cleanup(),
             Filter::Formant(f) => f.cleanup(),
+        }
+    }
+}
+
+impl Clone for Filter {
+    fn clone(&self) -> Self {
+        match self {
+            Filter::Analog(f) => Filter::Analog(f.clone()),
+            Filter::Sv(f) => Filter::Sv(f.clone()),
+            Filter::Formant(f) => Filter::Formant(f.clone()),
+        }
+    }
+
+    /// Copies into the existing filter without allocating when both are of the same kind (the formant filter's
+    /// buffers are reused)
+    fn clone_from(&mut self, source: &Self) {
+        match (&mut *self, source) {
+            (Filter::Formant(a), Filter::Formant(b)) => a.clone_from(b),
+            (a, b) => *a = b.clone(),
         }
     }
 }

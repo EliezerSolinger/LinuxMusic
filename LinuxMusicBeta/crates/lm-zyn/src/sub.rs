@@ -31,7 +31,7 @@ struct Bp {
     bw: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct SubNote {
     sr: f32,
     dt: f32,
@@ -385,3 +385,5 @@ impl SubNote {
         self.played += n;
     }
 }
+
+clone_fields!(SubNote { sr, dt, active, ending, stereo, numstages, numharm, basefreq, start_freq, volume, panning, old_amp, new_amp, overtone_freq, overtone_rolloff, lf, rf, amp_env, freq_env, bw_env, gfilter_l, gfilter_r, gfilter_env, gf_center, gf_q, gf_tracking, rng, played, fade_len, punch, last_ratio, noise_seed });

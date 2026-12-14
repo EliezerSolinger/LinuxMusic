@@ -10,6 +10,7 @@ use lm_plugins_instruments::{
 };
 use lm_plugins_sid::SidSynth;
 use lm_plugins_tripleoscillator::TripleOscillator;
+use lm_plugins_zyn::synth::ZynSynth;
 use lm_port::envelopes::own_envelopes;
 
 fn agree<S: Synth>(id: &str) {
@@ -32,4 +33,5 @@ fn the_engine_and_the_window_agree_on_who_has_envelopes_of_their_own() {
     agree::<Vibed>("vibed");
     agree::<Sfxr>("sfxr");
     agree::<Xpressive>("xpressive");
+    agree::<ZynSynth>("zyn");
 }

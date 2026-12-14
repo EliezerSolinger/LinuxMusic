@@ -10,9 +10,9 @@
 //! applies the shaping while it is in use, and the window shows the section with a note ([`ShapingView`]).
 
 /// The instruments (by plugin id) whose own envelopes make the generic section redundant
-pub const OWN_ENVELOPES: [&str; 13] = [
+pub const OWN_ENVELOPES: [&str; 14] = [
     "monstro", "sid", "freeboy", "nes", "kicker", "vibed", "mallets", "sfxr", "xpressive", "lb302", "opulenz", "chaososc",
-    "baixo-lm",
+    "baixo-lm", "zyn",
 ];
 
 /// The sampler's formats whose file brings its own envelopes (SoundFont, SFZ, GIG, PAT)
