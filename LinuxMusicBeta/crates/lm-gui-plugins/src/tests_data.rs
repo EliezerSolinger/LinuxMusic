@@ -65,7 +65,12 @@ fn every_text_has_its_translation() {
 }
 
 /// Writes each panel at its defaults as a PNG (`LM_PANEL_SNAPSHOTS=<folder>`), to compare by eye with a screenshot of
-/// the legacy; the backgrounds in SVG are left out (GPUI draws them)
+/// the legacy; the backgrounds in SVG are left out (GPUI draws them).
+///
+/// With `LM_PANEL_LAYERS=1` it writes instead, per panel, the live controls alone on a transparent canvas, twice
+/// (`<id>.default@<s>x.png` and `<id>.extreme@<s>x.png`: knobs alternately at max and min, switches on, faders and
+/// surfaces likewise), the background asset as it is (`<id>.bg.svg` or `.png`) and `<id>.meta` (size and fill), so
+/// `tools/assemble-panels.sh` can lay the SVG art under the controls with ImageMagick. `LM_PANEL_ONLY=a,b` filters.
 #[test]
 fn snapshots() {
     let Ok(dir) = std::env::var("LM_PANEL_SNAPSHOTS") else { return };
@@ -77,23 +82,48 @@ fn snapshots() {
         .chain(lm_plugins_analog::ALL.iter().copied())
         .map(|d| d.schema())
         .collect();
+    let layers = std::env::var("LM_PANEL_LAYERS").is_ok();
+    let only = std::env::var("LM_PANEL_ONLY").ok().filter(|o| !o.is_empty());
     for (id, spec) in panels::ALL {
+        if only.as_ref().is_some_and(|o| !o.split(',').any(|x| x == *id)) {
+            continue;
+        }
         let spec = spec();
         let Some(schema) = schemas.iter().find(|s| s.type_name == format!("plugin:{id}")) else { continue };
-        for scale in [1.0f32, 2.0] {
-            let mut c = crate::raster::Canvas::new(spec.size.0, spec.size.1, scale);
-            c.fill_rect(0.0, 0.0, spec.size.0, spec.size.1, crate::raster::Rgba::hex(spec.fill));
-            if let Some(bg) = spec.background.filter(|b| !b.is_svg()) {
-                c.pixmap(crate::assets::image(bg), 0.0, 0.0, false);
+        if layers {
+            if let Some(bg) = spec.background_of(0) {
+                let ext = if bg.is_svg() { "svg" } else { "png" };
+                let _ = std::fs::write(format!("{dir}/{id}.bg.{ext}"), bg.bytes);
             }
+            let _ = std::fs::write(
+                format!("{dir}/{id}.meta"),
+                format!("{} {} {:06x}\n", spec.size.0, spec.size.1, spec.fill),
+            );
+        }
+        for (scale, extreme) in [(1.0f32, false), (2.0, false), (1.0, true), (2.0, true)] {
+            if extreme && !layers {
+                continue;
+            }
+            let mut c = crate::raster::Canvas::new(spec.size.0, spec.size.1, scale);
+            if !layers {
+                c.fill_rect(0.0, 0.0, spec.size.0, spec.size.1, crate::raster::Rgba::hex(spec.fill));
+                if let Some(bg) = spec.background.filter(|b| !b.is_svg()) {
+                    c.pixmap(crate::assets::image(bg), 0.0, 0.0, false);
+                }
+            }
+            // the extreme set: knobs alternate max / min (by the control's order), switches are on
+            let mut nth = 0usize;
             for ctl in spec.controls.iter().filter(|c| c.in_view(0) && c.when.is_none_or(|(_, on)| on)) {
+                nth += 1;
+                let hi = extreme && nth % 2 == 1;
                 let (w, h) = ctl.size();
                 let mut one = crate::raster::Canvas::new(w, h, scale);
                 match &ctl.kind {
                     Kind::Knob(k) if k.choices.is_some() => {
                         let n = k.choices.map_or(1, |c| c.len()) as f64 - 1.0;
                         let r = Range { min: 0.0, max: n, step: 1.0, center: 0.0, log: false };
-                        crate::widgets::draw_knob(&mut one, &k.style, r.angle(0.0), r.angle(0.0), true);
+                        let v = if extreme { if hi { n } else { (n / 2.0).floor() } } else { 0.0 };
+                        crate::widgets::draw_knob(&mut one, &k.style, r.angle(v), r.angle(0.0), true);
                     }
                     Kind::Knob(k) if k.int_field => {
                         let f = schema.find_field(k.param).unwrap();
@@ -101,7 +131,10 @@ fn snapshots() {
                             lm_port::FieldKind::Int { min, max } => (min as f64, max as f64),
                             _ => (0.0, 1.0),
                         };
-                        let def = f.default.as_ref().and_then(|d| d.as_int()).unwrap_or(0) as f64;
+                        let mut def = f.default.as_ref().and_then(|d| d.as_int()).unwrap_or(0) as f64;
+                        if extreme {
+                            def = if hi { max } else { min };
+                        }
                         let r = Range { min, max, step: 1.0, center: min, log: false };
                         crate::widgets::draw_knob(&mut one, &k.style, r.angle(def), r.angle(r.center), true);
                     }
@@ -114,10 +147,11 @@ fn snapshots() {
                             center: k.center.unwrap_or(p.min),
                             log: false,
                         };
-                        crate::widgets::draw_knob(&mut one, &k.style, r.angle(p.def), r.angle(r.center), true);
+                        let v = if extreme { if hi { p.max } else { p.min } } else { p.def };
+                        crate::widgets::draw_knob(&mut one, &k.style, r.angle(v), r.angle(r.center), true);
                     }
                     Kind::Button(b) => {
-                        let on = match b.bind {
+                        let on = extreme || match b.bind {
                             Bind::Choice { field, key } => {
                                 schema
                                     .find_field(field)
@@ -152,10 +186,16 @@ fn snapshots() {
                     }
                     Kind::Fader(f) => {
                         let p = schema.find_param(f.param).unwrap();
-                        crate::widgets::draw_fader(&mut one, f, p.def, p.min, p.max, None);
+                        let v = if extreme { if hi { p.max } else { p.min } } else { p.def };
+                        crate::widgets::draw_fader(&mut one, f, v, p.min, p.max, None);
                     }
                     Kind::Surface(sf) => {
-                        let param = |k: &str| schema.find_param(k).map_or(0.0, |p| p.def);
+                        let param = |k: &str| {
+                            schema.find_param(k).map_or(0.0, |p| {
+                                let odd = k.bytes().map(usize::from).sum::<usize>() % 2 == 1;
+                                if extreme { if odd { p.max } else { p.min } } else { p.def }
+                            })
+                        };
                         let range = |k: &str| schema.find_param(k).map_or((0.0, 1.0), |p| (p.min, p.max));
                         let field = |k: &str| schema.find_field(k).and_then(|f| f.default.clone()).unwrap_or_default();
                         let sc = crate::spec::SurfaceCx {
@@ -180,10 +220,13 @@ fn snapshots() {
                         };
                         (sf.draw)(&mut one, &sc);
                     }
-                    Kind::Toggle(t) => (t.draw)(&mut one, false),
+                    Kind::Toggle(t) => (t.draw)(&mut one, extreme),
                     Kind::Slider(s) => {
                         let ph = crate::assets::image(s.handle).height() as f32;
-                        let top = ((s.a + s.b) / 2.0 - ph / 2.0).trunc() - ctl.y;
+                        let p = schema.find_param(s.param).unwrap();
+                        let v = if extreme { if hi { p.max } else { p.min } } else { p.def };
+                        let t = if p.max > p.min { ((v - p.min) / (p.max - p.min)) as f32 } else { 0.0 };
+                        let top = (s.a + (s.b - s.a) * t - ph / 2.0).trunc() - ctl.y;
                         one.pixmap(crate::assets::image(s.handle), 0.0, top, false);
                     }
                     Kind::Readout(_) | Kind::TextEdit(_) | Kind::List(_) => {}
@@ -199,7 +242,11 @@ fn snapshots() {
                 }
                 c.composite(&one, ctl.x, ctl.y);
             }
-            let path = format!("{dir}/{id}@{scale}x.png");
+            let path = if layers {
+                format!("{dir}/{id}.{}@{scale}x.png", if extreme { "extreme" } else { "default" })
+            } else {
+                format!("{dir}/{id}@{scale}x.png")
+            };
             c.save_png(&path);
         }
     }

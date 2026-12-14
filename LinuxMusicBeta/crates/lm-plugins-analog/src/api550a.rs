@@ -1,5 +1,5 @@
-//! API 550A (`lm_dsp::analog::api550`, the shared body in `api550_plugin`): three bands (low, mid, high), five frequencies each, the low and high peak or shelf, a band-pass switch; gains in the panel's steps
-//! (0, 2, 4, 6, 9, 12 dB, boost or cut) and IN. State version 1: the panel's controls (`lowFrequency` ... `in`), fields
+//! API 550A (`lm_dsp::analog::api550`, the shared body in `api550_plugin`): three bands (low, mid, high), seven frequencies each, the low and high peak or shelf, a band-pass switch; gains in the panel's steps
+//! (0, 2, 4, 6, 9, 12 dB, boost or cut) and IN. State version 2 (version 1 had five frequencies a band: `api550_plugin::upgrade_a_1` maps them): the panel's controls (`lowFrequency` ... `in`), fields
 //! `unit` (the instance's unit, drawn when it is inserted) and `reference` (the reference unit instead; off).
 
 use lm_base::Result;

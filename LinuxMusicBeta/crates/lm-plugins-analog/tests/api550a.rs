@@ -71,7 +71,7 @@ fn boost_cut_steps_and_out() {
     let freq = "midFrequency";
     let gain = "midGain";
     let at = |g: f64, extra: &[(&str, f64)]| {
-        let mut p = vec![(freq, 1.0), (gain, g)];
+        let mut p = vec![(freq, 3.0), (gain, g)];
         p.extend_from_slice(extra);
         db(peak(state(&p), 1, -20.0)[0], -20.0)
     };

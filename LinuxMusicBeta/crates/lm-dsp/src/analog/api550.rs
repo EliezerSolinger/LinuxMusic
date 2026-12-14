@@ -14,8 +14,8 @@
 //! (the amplifier a transconductance with its pole, diode clamps at the rails). Not for the audio thread.
 //!
 //! What is read and what is reconstructed (docs/analogicos.md): the topology, the frequency tables and the step gains are
-//! API's / the manuals' (the 550A's from the UAD emulation manual, which prints API's table; the 550B's from API's
-//! data sheet); API's drawing is not published readable, so the part values (R, L, C, inductor Q) are ours, chosen to give
+//! API's / the manuals' (the 550A's gains from the UAD emulation manual, its frequencies from API's own page and photo of the
+//! panel, seven positions a band; the 550B's from API's data sheet); API's drawing is not published readable, so the part values (R, L, C, inductor Q) are ours, chosen to give
 //! the published behaviour (12 dB, Q narrowing with gain), and the shelves' corners are a deduction.
 //!
 //! Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak.
@@ -64,9 +64,9 @@ pub struct BandSpec {
 }
 
 const BANDS_A: [BandSpec; 3] = [
-    BandSpec { name: "low", frequencies: &[50.0, 100.0, 200.0, 300.0, 400.0], shelf: Shelf::Low },
-    BandSpec { name: "mid", frequencies: &[400.0, 800.0, 1500.0, 3000.0, 5000.0], shelf: Shelf::None },
-    BandSpec { name: "high", frequencies: &[5000.0, 7000.0, 10000.0, 12500.0, 15000.0], shelf: Shelf::High },
+    BandSpec { name: "low", frequencies: &[30.0, 40.0, 50.0, 100.0, 200.0, 300.0, 400.0], shelf: Shelf::Low },
+    BandSpec { name: "mid", frequencies: &[200.0, 400.0, 600.0, 800.0, 1500.0, 3000.0, 5000.0], shelf: Shelf::None },
+    BandSpec { name: "high", frequencies: &[2500.0, 5000.0, 7000.0, 10000.0, 12500.0, 15000.0, 20000.0], shelf: Shelf::High },
 ];
 const BANDS_B: [BandSpec; 4] = [
     BandSpec { name: "low", frequencies: &[30.0, 40.0, 50.0, 100.0, 200.0, 300.0, 400.0], shelf: Shelf::Low },

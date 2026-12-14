@@ -59,7 +59,7 @@ fn equations_match_circuit_every_position() {
 /// The bands together share the amplifier: the combinations (boosts and cuts at once) too
 #[test]
 fn equations_match_circuit_combinations() {
-    let a = settings(&[(1, 5, false), (2, -3, false), (2, 4, true)]);
+    let a = settings(&[(3, 5, false), (4, -3, false), (3, 4, true)]);
     assert!(worst(Model::A, &a, "A mixed") < 0.5);
     let b = settings(&[(3, 5, true), (3, 3, false), (4, -4, false), (4, 5, false)]);
     assert!(worst(Model::B, &b, "B mixed") < 0.5);
@@ -146,7 +146,7 @@ fn proportional_q() {
     let u = unit(Model::A);
     // the 800 Hz mid
     let q_of = |step: i8| {
-        let s = settings(&[(0, 0, false), (1, step, false)]);
+        let s = settings(&[(0, 0, false), (3, step, false)]);
         let peak = u.response_db(&s, 800.0);
         let half = peak / 2.0;
         let mut lo = 800.0;
@@ -325,7 +325,7 @@ fn alignment() {
 fn units_differ_a_little() {
     let reference = unit(Model::A);
     let other = Api550::new(Model::A, 48000.0, Some(12345), 1);
-    let s = settings(&[(0, 0, false), (2, 5, false)]);
+    let s = settings(&[(0, 0, false), (4, 5, false)]);
     let a = reference.response_db(&s, 1500.0);
     let b = other.response_db(&s, 1500.0);
     eprintln!("reference {a:.2} dB, unit {b:.2} dB at 1.5 kHz");

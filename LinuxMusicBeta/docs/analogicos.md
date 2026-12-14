@@ -555,7 +555,7 @@ próximo.
       (PROCESS: harmônicos da banda acima de 3 kHz), IN/OUT, I/O METER; COUPLE (o canal 2 segue o 1, redução
       comum). SC EXT/SC MON desenhados mas parados (sem side chain). Plugin `mdx1400`, painel 1U da vista frontal
 - [x] API 550A (3 bandas) e 550B (4 bandas) (14/12): ids `api550a` e `api550b`, um motor (`analog::api550`) e dois plugins.
-  Parâmetros do painel: por banda `…Frequency` (índice da chave, 0 a 4 na 550A, 0 a 6 na 550B), `…Gain` (dB nos passos do
+  Parâmetros do painel: por banda `…Frequency` (índice da chave, 0 a 6 nas duas), `…Gain` (dB nos passos do
   painel: 0, ±2, ±4, ±6, ±9, ±12; um valor no meio vai para o passo mais próximo) e, na primeira e na última banda,
   `lowShelf`/`highShelf` (PEAK/SHELF); a 550A tem ainda `bandPass` (o filtro passa-faixa de 50 Hz a 15 kHz); `in`
   (IN/OUT, liga; fora = fio). 550A: `lowFrequency` `lowGain` `lowShelf`, `midFrequency` `midGain`, `highFrequency`
@@ -568,10 +568,14 @@ próximo.
       frequências (grave 30, 40, 50, 100, 200, 300, 400 Hz; médio-grave 75, 150, 180, 240, 500, 700 Hz, 1 kHz; médio-agudo
       800, 1,5k, 3k, 5k, 8k, 10k, 12,5k; agudo 2,5k, 5k, 7k, 10k, 12,5k, 15k, 20 kHz), a entrada 18,5 kΩ, a saída abaixo de
       75 Ω, o clipping em +30 dBu a ±16 V, a resposta +0/-0,3 dB de 30 Hz a 20 kHz, o ruído < -98 dBu (20 Hz a 20 kHz) e a
-      distorção máxima 0,07 % a +18 dBu. As frequências da 550A (grave 50, 100, 200, 300, 400 Hz; médio 400, 800, 1,5k, 3k,
-      5 kHz; agudo 5k, 7k, 10k, 12,5k, 15 kHz) e os passos de ganho (2, 4, 6, 9, 12 dB) são da tabela do manual do plugin
-      da UAD (que reproduz a unidade; a única fonte com a tabela inteira que se achou, lida por um resumo de busca, a
-      página recusou o acesso): o folheto da API só diz "cinco passos de reforço" e "15 pontos". O ESQUEMA DA API NÃO
+      distorção máxima 0,07 % a +18 dBu. As frequências da 550A (CORRIGIDAS em 14/12: sete posições por banda, e não cinco) são as impressas no painel, na
+      fotografia do fabricante (apiaudio.com, página da 550A, `api550a_apiaudio.jpg`): grave 30, 40, 50, 100, 200, 300,
+      400 Hz; médio 0,2, 0,4, 0,6, 0,8, 1,5, 3, 5 kHz; agudo 2,5, 5, 7, 10, 12,5, 15, 20 kHz. A versão anterior vinha
+      de um resumo de busca da tabela do manual do plugin da UAD, que trazia só cinco por banda (50 a 400; 400 a 5k; 5k a
+      15k): estava errada. Os índices 0 a 4 antigos viram, por `upgrade_a_1` (estado versão 1 para 2), grave 2 a 6, médio
+      1, 3, 4, 5, 6, agudo 1 a 5; o padrão passou a grave 3 (100 Hz), médio 4 (1,5 kHz), agudo 3 (10 kHz). Os passos de
+      ganho (2, 4, 6, 9, 12 dB) estão no painel da fotografia e conferem com a tabela da UAD: o folheto da API só diz
+      "cinco passos de reforço" e "15 pontos". O ESQUEMA DA API NÃO
       SE ACHOU (não é publicado legível): a topologia é a da descrição (um 2520 inversor, cada banda um ramo LC
       comutado, em paralelo com o resistor de entrada para reforçar e com o de realimentação para cortar); os valores
       das peças são dedução nossa. Também nossos: o resistor de referência R de 1 kΩ, o ramo de pico L = 3R/ω₀ e C =
@@ -581,7 +585,7 @@ próximo.
       balanceada de 18,5 kΩ e o transformador de entrada/saída do console (o "2510" é um amplificador do console, não parte
       do módulo 550) não estão: o módulo 550 não tem transformador, e a entrada é de tensão.
     - Circuito: `spice/api550a.cir` e `spice/api550b.cir` (geradas por um script; refs ngspice em `spice/refs/`, casos
-      `api550a` (grave 100 Hz pico +12 dB: -126 dB abaixo do pico, 11,9 V) e `api550b` (médio-agudo 3 kHz -12 dB com o agudo 10 kHz
+      `api550a` (grave 100 Hz pico +12 dB: -124 dB abaixo do pico, 11,9 V) e `api550b` (médio-agudo 3 kHz -12 dB com o agudo 10 kHz
       +6 dB, as duas bandas no mesmo amplificador: -95 dB abaixo do pico, 0,77 V) em `spice_ab.rs`). O 2520 em dois estágios: um
       de 5 mS em 20 kΩ cujos diodos antiparalelos (IS 3e-10) tiram o ganho de laço com o nível (a distorção "gentil
       sob esforço" que a API descreve), outro de 100 MΩ com o polo de 3 MHz; diodos no limite de ±16 V.

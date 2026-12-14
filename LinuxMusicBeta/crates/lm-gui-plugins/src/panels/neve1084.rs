@@ -29,9 +29,9 @@ const MID: f32 = 182.0;
 const LOW: f32 = 237.0;
 const FILTER: f32 = 295.0;
 const GAIN: f32 = 60.0;
-const HIQ: f32 = 149.0;
-const STRIP: f32 = 336.0;
-const FLIP: f32 = 364.0;
+const HIQ: f32 = 151.5;
+const STRIP: f32 = 334.0;
+const FLIP: f32 = 353.0;
 
 /// The filter knob's stops: (angle, high-pass step, low-pass step); the OFF at the bottom, the high-pass's four to its
 /// left, the low-pass's five to its right
@@ -57,7 +57,7 @@ fn filter_angle(cx: &SurfaceCx<'_>) -> f32 {
 fn draw_filter(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let a = filter_angle(cx);
     neve73::draw_ring(c, (FILTER_BOX / 2.0, FILTER_BOX / 2.0), 17.0, neve73::BLUE, Some(a), true);
-    neve73::draw_cap(c, (FILTER_BOX / 2.0, FILTER_BOX / 2.0), 12.0, a, true);
+    neve73::draw_cap_tinted(c, (FILTER_BOX / 2.0, FILTER_BOX / 2.0), 12.0, a, true, Some(neve73::CAP_BLUE));
 }
 
 fn filter_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {

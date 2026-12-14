@@ -1,0 +1,16 @@
+{
+  "params": {
+    "bandPass": 1.0,
+    "highFrequency": 4.0,
+    "highGain": 6.0,
+    "highShelf": 0.0,
+    "in": 1.0,
+    "lowFrequency": 0.0,
+    "lowGain": -4.0,
+    "lowShelf": 1.0,
+    "midFrequency": 1.0,
+    "midGain": 12.0
+  },
+  "reference": false,
+  "unit": 77
+}

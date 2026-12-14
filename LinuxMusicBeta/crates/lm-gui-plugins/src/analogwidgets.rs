@@ -66,6 +66,12 @@ pub enum AnalogKnob {
     ApiLarge,
     /// Their frequency selector: the same, smaller
     ApiSmall,
+    /// The 550A/550B's concentric control, outer part: the white winged pointer knob with its blue ring (the GAIN).
+    /// Its box is wider than the knob (drawn at the box's left) so that the box's centre is on the wing and not under
+    /// the inner disc's box (the topmost control under a point wins the click)
+    ApiConcGain,
+    /// The same control's inner part: the grey disc (the FREQUENCY), a dark pointer line on it
+    ApiConcFreq,
     /// The Neve 1073/1084's EQ gain knob (grey, fluted; zero at the bottom, 240 degrees of travel), the coloured
     /// frequency rings under it (the low shelf's four steps, the mid's six, the 1084's high shelf's three) and the
     /// 1073's high-pass wing knob (five steps)
@@ -107,6 +113,8 @@ impl AnalogKnob {
             }
             AnalogKnob::ApiLarge => (40.0, 40.0),
             AnalogKnob::ApiSmall => (30.0, 30.0),
+            AnalogKnob::ApiConcGain => (66.0, 40.0),
+            AnalogKnob::ApiConcFreq => (22.0, 22.0),
             AnalogKnob::Neve73Cap => (26.0, 26.0),
             // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
@@ -296,35 +304,40 @@ fn knurled(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled:
     c.fill_circle(dot.0, dot.1, 2.4, &Paint::Solid(color));
 }
 
-/// A silver pointer knob (the API 2500+'s): a round body with a tapered pointer out of it toward `angle`, a flat cap of
-/// `cap` colour inside
-fn silver_pointer(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, enabled: bool) {
+/// The API 2500+'s fluted silver knob: a grey-silver skirt with a pointer fin toward `angle` and a centre cap of
+/// `cap` (the big knobs a black insert, THRESH and VARIABLE a pale blue one, the output knobs coloured caps)
+fn api_fluted(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, cap_frac: f32, enabled: bool) {
     let (cx, cy) = center;
     shadow(c, cx, cy, r, 0.8);
     let dim = if enabled { 1.0 } else { 0.7 };
     let shade = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
     let paint = Paint::Radial {
-        cx: cx - r * 0.4,
-        cy: cy - r * 0.5,
+        cx: cx - r * 0.35,
+        cy: cy - r * 0.45,
         radius: r * 2.0,
-        stops: vec![(0.0, shade(236.0)), (0.5, shade(168.0)), (1.0, shade(92.0))],
+        stops: vec![(0.0, shade(232.0)), (0.5, shade(176.0)), (1.0, shade(104.0))],
     };
-    // The pointer: a wedge from the body's rim to a blunt tip beyond it
-    let tip = polar(center, angle, r * 1.32);
-    let wedge = [
-        polar(tip, angle - 90.0, r * 0.16),
-        polar(tip, angle + 90.0, r * 0.16),
-        polar(center, angle + 38.0, r * 0.98),
-        polar(center, angle - 38.0, r * 0.98),
+    // the fin: a broad wedge from the skirt to a blunt tip beyond it
+    let tip = polar(center, angle, r * 1.28);
+    let fin = [
+        polar(tip, angle - 90.0, r * 0.26),
+        polar(tip, angle + 90.0, r * 0.26),
+        polar(center, angle + 52.0, r * 0.98),
+        polar(center, angle - 52.0, r * 0.98),
     ];
-    c.fill_polygon(&wedge, &paint);
+    c.fill_polygon(&fin, &paint);
     c.fill_circle(cx, cy, r, &paint);
-    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 120));
-    // The cap, a step inside
-    let inner = r * 0.74;
-    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(40.0)));
-    let lift = |v: u8| ((f32::from(v) * 1.35).min(255.0) as u8);
-    let top = Rgba::rgb(lift((cap.r * 255.0) as u8), lift((cap.g * 255.0) as u8), lift((cap.b * 255.0) as u8));
+    // the flutes: faint ribs round the skirt
+    for i in 0..12 {
+        let a = i as f32 * 30.0 + 15.0;
+        c.line(polar(center, a, r * 0.78), polar(center, a, r * 0.97), 0.5, Cap::Flat, &Paint::Solid(Rgba::alpha(60, 60, 64, 70)));
+    }
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 130));
+    // the cap, a step inside
+    let inner = r * cap_frac;
+    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(48.0)));
+    let lift = |v: f32| (v * 1.3).min(1.0);
+    let top = Rgba { r: lift(cap.r), g: lift(cap.g), b: lift(cap.b), a: 1.0 };
     c.fill_circle(
         cx,
         cy,
@@ -468,6 +481,123 @@ fn capped(c: &mut Canvas, center: (f32, f32), radius: f32, cap: Rgba, angle: f32
     );
     let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf4f2ec) };
     c.line(polar(center, angle, r * 0.15), polar(center, angle, r * 0.92), 1.4, Cap::Round, &Paint::Solid(color));
+}
+
+/// A Neve 33609 knob as on the unit: a grey ribbed collar, a darker blue skirt and a light blue cap with a small white
+/// pointer line (the recovery knobs: the same blue cap on a grey skirt)
+fn neve_knob(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool, grey_skirt: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, 10.5, 0.8);
+    c.fill_circle(cx, cy, 10.5, &Paint::Solid(Rgba::rgb(104, 108, 114)));
+    for k in 0..36 {
+        let a = angle + k as f32 * 10.0;
+        let (p, q) = (polar(center, a, 8.6), polar(center, a, 10.3));
+        c.line(p, q, 0.8, Cap::Flat, &Paint::Solid(Rgba::rgb(66, 69, 74)));
+    }
+    let skirt = if grey_skirt { Rgba::rgb(140, 144, 150) } else { Rgba::rgb(52, 90, 146) };
+    c.fill_circle(cx, cy, 8.4, &Paint::Solid(skirt));
+    let cap_r = if grey_skirt { 6.8 } else { 6.2 };
+    c.fill_circle(
+        cx,
+        cy,
+        cap_r,
+        &Paint::Radial {
+            cx: cx - 2.0,
+            cy: cy - 2.6,
+            radius: cap_r * 1.9,
+            stops: vec![(0.0, Rgba::rgb(138, 184, 232)), (0.5, Rgba::rgb(106, 155, 209)), (1.0, Rgba::rgb(74, 118, 176))],
+        },
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::rgb(255, 255, 255) };
+    c.line(polar(center, angle, 1.0), polar(center, angle, 9.6), 1.2, Cap::Round, &Paint::Solid(color));
+}
+
+/// The API 500-series EQ knob as photographed: a pale grey body with a four-lobed skirt and a tapered pointer wing
+/// (white-grey), a blue ring round a flat grey centre disc
+fn api_knob(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius * 0.9, 0.8);
+    let a = if enabled { 1.0 } else { 0.6 };
+    let body = Rgba { a, ..Rgba::rgb(214, 216, 220) };
+    let blue = Rgba { a, ..Rgba::rgb(46, 92, 190) };
+    // the pointer wing: a tapered fin from the body out to the scale
+    let tip = polar(center, angle, radius * 1.02);
+    let (l, r) = (polar(center, angle - 90.0, radius * 0.34), polar(center, angle + 90.0, radius * 0.34));
+    let (tl, tr) = (polar(tip, angle - 90.0, radius * 0.07), polar(tip, angle + 90.0, radius * 0.07));
+    c.fill_polygon(&[l, tl, tr, r], &Paint::Solid(body));
+    // the body, with three lower lobes
+    c.fill_circle(cx, cy, radius * 0.78, &Paint::Solid(body));
+    for k in [90.0, 180.0, 270.0] {
+        let p = polar(center, angle + k, radius * 0.62);
+        c.fill_circle(p.0, p.1, radius * 0.32, &Paint::Solid(body));
+    }
+    c.fill_circle(cx, cy, radius * 0.58, &Paint::Solid(blue));
+    c.fill_circle(cx, cy, radius * 0.46, &Paint::Solid(Rgba { a, ..Rgba::rgb(190, 194, 198) }));
+    // a blue accent on the wing's root
+    let q = polar(center, angle, radius * 0.66);
+    c.fill_circle(q.0, q.1, radius * 0.17, &Paint::Solid(blue));
+}
+
+/// The 550's concentric control: the knob's centre in the gain box's own coordinates, the wing's radius
+pub const CONC_GAIN_CENTER: (f32, f32) = (20.0, 20.0);
+pub const CONC_R: f32 = 17.5;
+
+/// The grey disc inside the blue ring (the frequency selector), with a dark pointer line at `angle` if given
+fn api_conc_disc(c: &mut Canvas, center: (f32, f32), radius: f32, angle: Option<f32>, enabled: bool) {
+    let (cx, cy) = center;
+    let a = if enabled { 1.0 } else { 0.6 };
+    let r = radius * 0.52;
+    c.fill_circle(cx, cy, r + 0.6, &Paint::Solid(Rgba { a, ..Rgba::rgb(36, 64, 140) }));
+    c.fill_circle(
+        cx,
+        cy,
+        r,
+        &Paint::Radial {
+            cx: cx - r * 0.3,
+            cy: cy - r * 0.35,
+            radius: r * 1.6,
+            stops: vec![(0.0, Rgba { a, ..Rgba::rgb(204, 208, 210) }), (1.0, Rgba { a, ..Rgba::rgb(150, 154, 158) })],
+        },
+    );
+    if let Some(angle) = angle {
+        c.line(polar(center, angle, r * 0.25), polar(center, angle, r * 0.92), 1.3, Cap::Round, &Paint::Solid(Rgba { a, ..Rgba::rgb(40, 44, 52) }));
+    }
+}
+
+/// The gain part of the 550's concentric control: a white body with a long pointer fin at `angle`, a blue cloverleaf
+/// ring on its back side and the grey disc in the middle
+fn api_conc_gain(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius * 0.9, 0.8);
+    let a = if enabled { 1.0 } else { 0.6 };
+    let body = Rgba { a, ..Rgba::rgb(236, 236, 232) };
+    let edge = Rgba { a, ..Rgba::rgb(150, 152, 154) };
+    let blue = Rgba { a, ..Rgba::rgb(44, 88, 186) };
+    // the fin: long, tapering to a blunt tip
+    let tip = polar(center, angle, radius * 1.08);
+    let (l, r) = (polar(center, angle - 90.0, radius * 0.40), polar(center, angle + 90.0, radius * 0.40));
+    let (tl, tr) = (polar(tip, angle - 90.0, radius * 0.09), polar(tip, angle + 90.0, radius * 0.09));
+    c.fill_polygon(&[l, tl, tr, r], &Paint::Solid(edge));
+    let (l2, r2) = (polar(center, angle - 90.0, radius * 0.36), polar(center, angle + 90.0, radius * 0.36));
+    let (tl2, tr2) = (polar(tip, angle - 90.0, radius * 0.05), polar(tip, angle + 90.0, radius * 0.05));
+    c.fill_polygon(&[l2, tl2, tr2, r2], &Paint::Solid(body));
+    // the body: a disc and three back lobes
+    c.fill_circle(cx, cy, radius * 0.84, &Paint::Solid(edge));
+    c.fill_circle(cx, cy, radius * 0.8, &Paint::Solid(body));
+    for k in [120.0, 180.0, 240.0] {
+        let p = polar(center, angle + k, radius * 0.66);
+        c.fill_circle(p.0, p.1, radius * 0.3, &Paint::Solid(edge));
+        c.fill_circle(p.0, p.1, radius * 0.27, &Paint::Solid(body));
+    }
+    // the blue ring with its lobes on the back, a lobe of it on the fin's root
+    c.fill_circle(cx, cy, radius * 0.64, &Paint::Solid(blue));
+    for k in [130.0, 180.0, 230.0] {
+        let p = polar(center, angle + k, radius * 0.62);
+        c.fill_circle(p.0, p.1, radius * 0.17, &Paint::Solid(blue));
+    }
+    let q = polar(center, angle, radius * 0.66);
+    c.fill_circle(q.0, q.1, radius * 0.12, &Paint::Solid(blue));
+    api_conc_disc(c, center, radius, None, enabled);
 }
 
 /// The digits as strokes (a box 1 wide and 1 high, y down): each a list of polylines
@@ -705,17 +835,19 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::EhxDark => capped(c, center, 21.0, Rgba::rgb(36, 40, 56), angle as f32, enabled),
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
-        AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
-        AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::ApiLarge => api_knob(c, center, 16.5, angle as f32, enabled),
+        AnalogKnob::ApiSmall => api_knob(c, center, 12.0, angle as f32, enabled),
+        AnalogKnob::ApiConcGain => api_conc_gain(c, (CONC_GAIN_CENTER.0, CONC_GAIN_CENTER.1), CONC_R, angle as f32, enabled),
+        AnalogKnob::ApiConcFreq => api_conc_disc(c, center, CONC_R, Some(angle as f32), enabled),
         AnalogKnob::Api2500Big => {
             // Seven positions: the travel's seven stops, 35 degrees apart about the top
             let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
-            silver_pointer(c, center, 12.0, -105.0 + 35.0 * stop, Rgba::rgb(22, 22, 24), enabled)
+            api_fluted(c, center, 12.5, -105.0 + 35.0 * stop, Rgba::rgb(14, 14, 16), 0.68, enabled)
         }
-        AnalogKnob::Api2500Small => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(98, 98, 100), enabled),
-        AnalogKnob::Api2500Thresh => silver_pointer(c, center, 9.5, -(angle as f32), Rgba::rgb(98, 98, 100), enabled),
-        AnalogKnob::Api2500Red => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(226, 40, 28), enabled),
-        AnalogKnob::Api2500Blue => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(30, 110, 235), enabled),
+        AnalogKnob::Api2500Small => api_fluted(c, center, 10.0, angle as f32, Rgba::rgb(138, 160, 200), 0.62, enabled),
+        AnalogKnob::Api2500Thresh => api_fluted(c, center, 10.0, -(angle as f32), Rgba::rgb(138, 160, 200), 0.62, enabled),
+        AnalogKnob::Api2500Red => api_fluted(c, center, 9.5, angle as f32, Rgba::rgb(0xd8, 0x32, 0x3a), 0.68, enabled),
+        AnalogKnob::Api2500Blue => api_fluted(c, center, 9.5, angle as f32, Rgba::rgb(0x2f, 0x6f, 0xd6), 0.68, enabled),
         AnalogKnob::Neve73Cap => {
             crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
         }
@@ -751,7 +883,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
                 AnalogKnob::NeveGain => 75.0,
                 _ => 63.0,
             };
-            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
+            neve_knob(c, center, angle as f32 / 135.0 * half, enabled, knob == AnalogKnob::NeveRecovery)
         }
         AnalogKnob::Trim => {
             let (cx, cy) = center;
@@ -800,6 +932,12 @@ pub fn draw_needle(c: &mut Canvas, pivot: (f32, f32), angle: f32, from: f32, to:
     let (p, q) = (polar(pivot, angle, from), polar(pivot, angle, to));
     c.line((p.0 + 1.3, p.1 + 1.8), (q.0 + 1.3, q.1 + 1.8), 1.0, Cap::Round, &Paint::Solid(Rgba::alpha(60, 45, 20, 70)));
     c.line(p, q, 0.9, Cap::Round, &Paint::Solid(Rgba::rgb(20, 20, 22)));
+}
+
+/// A needle for a black meter face: white, with a faint shadow
+pub fn draw_needle_white(c: &mut Canvas, pivot: (f32, f32), angle: f32, from: f32, to: f32) {
+    let (p, q) = (polar(pivot, angle, from), polar(pivot, angle, to));
+    c.line(p, q, 0.9, Cap::Round, &Paint::Solid(Rgba::rgb(250, 250, 248)));
 }
 
 /// A VU meter's movement (ANSI C16.5: 99 % of the way in 300 ms, overshooting by about 1 %): its needle's deflection

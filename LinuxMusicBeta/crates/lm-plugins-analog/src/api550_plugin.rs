@@ -33,12 +33,12 @@ const fn switch(key: &'static str, def: f64) -> Param {
 
 /// The 550A's: low, mid, high; band-pass; in
 pub const PARAMS_A: [Param; 10] = [
-    freq("lowFrequency", 4.0, 1.0),
+    freq("lowFrequency", 6.0, 3.0),
     gain("lowGain"),
     switch("lowShelf", 0.0),
-    freq("midFrequency", 4.0, 2.0),
+    freq("midFrequency", 6.0, 4.0),
     gain("midGain"),
-    freq("highFrequency", 4.0, 2.0),
+    freq("highFrequency", 6.0, 3.0),
     gain("highGain"),
     switch("highShelf", 0.0),
     switch("bandPass", 0.0),
@@ -68,11 +68,31 @@ pub fn params(model: Model) -> &'static [Param] {
 }
 
 pub fn schemas(model: Model, type_name: &'static str) -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new(type_name, 1);
+    let mut s = match model {
+        // the 550A's switches had five positions a band in version 1; the panel has seven
+        Model::A => NodeSchema::new(type_name, 2).upgrade(1, upgrade_a_1),
+        Model::B => NodeSchema::new(type_name, 1),
+    };
     for (key, min, max, def, scale) in params(model) {
         s = s.param(ParamSpec::new(key, *min, *max, *def).scale(*scale));
     }
     vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false))]
+}
+
+/// Version 1 of the 550A had five frequency positions a band (low 50 to 400 Hz, mid 400 Hz to 5 kHz, high 5 to 15 kHz); the
+/// panel has seven (30 to 400 Hz, 200 Hz to 5 kHz, 2.5 to 20 kHz): each old position moves to the new index of the same
+/// frequency
+pub fn upgrade_a_1(state: Value) -> Result<Value> {
+    const MOVES: [(&str, [u8; 5]); 3] =
+        [("lowFrequency", [2, 3, 4, 5, 6]), ("midFrequency", [1, 3, 4, 5, 6]), ("highFrequency", [1, 2, 3, 4, 5])];
+    let Some(params) = state.get("params") else { return Ok(state) };
+    let mut params = params.clone();
+    for (key, to) in MOVES {
+        let Some(old) = params.get(key).and_then(|v| v.as_real().or_else(|| v.as_int().map(|i| i as f64))) else { continue };
+        let new = f64::from(to[(old.round().max(0.0) as usize).min(4)]);
+        params = params.with(key, Value::real(new)?);
+    }
+    Ok(state.with("params", params))
 }
 
 /// A gain in dB snapped to the panel's nearest step: -5 to 5 (the sign the direction, the size the [`STEPS_DB`] entry)
@@ -228,4 +248,27 @@ pub fn build(model: Model, state: &Value, cx: &BuildContext<'_>) -> Result<Box<d
     let mut p = Api550Processor { model, units, channels, knobs, unit };
     p.apply();
     Ok(Box::new(p))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A state saved with five positions a band moves each switch to the same frequency among the seven
+    #[test]
+    fn version_1_positions_keep_their_frequencies() {
+        let old: [[f64; 5]; 3] = [
+            [50.0, 100.0, 200.0, 300.0, 400.0],
+            [400.0, 800.0, 1500.0, 3000.0, 5000.0],
+            [5000.0, 7000.0, 10000.0, 12500.0, 15000.0],
+        ];
+        for (b, key) in ["lowFrequency", "midFrequency", "highFrequency"].iter().enumerate() {
+            for (i, f) in old[b].iter().enumerate() {
+                let params = Value::empty_object().with(key, Value::real(i as f64).unwrap());
+                let up = upgrade_a_1(Value::empty_object().with("params", params)).unwrap();
+                let k = up.get("params").unwrap().get(key).unwrap().as_real().unwrap() as usize;
+                assert_eq!(Model::A.bands()[b].frequencies[k], *f, "{key} {i}");
+            }
+        }
+    }
 }
