@@ -883,6 +883,16 @@ fn pultec_meq5(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+#[gpui::test]
+fn api550a(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::api550a::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn api550b(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::api550b::DESCRIPTOR);
+}
+
 fn dbx231(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::dbx231::DESCRIPTOR);
 }

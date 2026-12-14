@@ -667,6 +667,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::EhxDark => capped(c, center, 21.0, Rgba::rgb(36, 40, 56), angle as f32, enabled),
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
+        AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright

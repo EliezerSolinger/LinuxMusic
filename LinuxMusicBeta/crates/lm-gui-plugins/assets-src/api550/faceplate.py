@@ -12,13 +12,14 @@ was used or traced: the layout is built from the manufacturer's text above, and 
 the legends' arrangement are the author's reading of the module (the API blue, black knobs), not measured from a
 picture. The "API" and the model names are engraved text in a plain typeface, not the maker's logo artwork.
 
-Rack size: the rack grid is four columns of 190 px by whole units of 70 px; one 500-series slot is 1.5 in wide
-(1/12.7 of a 19 in rack) which the grid cannot show, so the module takes ONE column (Quarter, 190 px) and 9 units
-(630 px): 3.3:1, the module's own 5.25:1.5 = 3.5:1 within 5 %. The artwork is the module scaled to that box (it is
-a bigger drawing of the module, not at the rack's scale).
+Rack size: a 500-series module is tall and narrow (1.5 in x 5.25 in), which the rack's grid (four 190 px columns,
+70 px units) cannot show; the user's decision is to lay it out horizontally, as a person would on a wide short panel:
+the bands run left to right on a Full-width 2U panel (760 x 140 px), both modules the same size. The artwork is the
+module's controls re-arranged on that plate (a horizontal layout, not the module's own proportions).
 
 What moves is drawn live by the panel (panels/api550.rs, analogwidgets.rs): the knobs, the SHELF levers, the
 band-pass lever and the IN button. The places here are shared with it (they are repeated in the panel's file).
+The real knobs are concentric (frequency and gain on one shaft); here each band has a separate FREQ knob and GAIN knob.
 
 Run from this folder: python3 faceplate.py (writes ../../assets/api550a/ and api550b/).
 """
@@ -29,12 +30,14 @@ import os
 import subprocess
 import tempfile
 
-W, H, S = 190, 630, 2
+W, H, S = 760, 140, 2
 SANS = "/System/Library/Fonts/Helvetica.ttc"
 INK = "#eef1f3"
 
-FREQ_X, GAIN_X, MID_X = 46.0, 142.0, 96.0
-KNOB_DY = 64.0  # the knobs' centre below the band's top
+CY = 72.0  # the knobs' centre line
+FREQ_DX, GAIN_DX, MID_DX = -41.0, 41.0, -1.0  # from the band's centre
+# per model: the first band's left edge, the band's width, the centres of the band-pass lever and the IN button
+LAYOUT = {"a": (110.0, 160.0, 640.0, 700.0), "b": (100.0, 152.0, None, 738.0)}
 
 # name, unit, frequency labels
 BANDS = {
@@ -50,8 +53,6 @@ BANDS = {
         ("HF", "kHz", ["2.5", "5", "7", "10", "12.5", "15", "20"], True),
     ],
 }
-TOP = {"a": 80.0, "b": 70.0}
-PITCH = {"a": 150.0, "b": 126.0}
 # the gain knob's 13 positions (-12 to 12 in steps of 2; 8 and 10 are both the 9 dB step)
 GAIN_LABELS = {2: "2", 4: "4", 6: "6", 8: "9", 12: "12", 0: "0"}
 
@@ -90,9 +91,9 @@ def freq_scale(center, labels):
     n = len(labels) - 1
     for k, label in enumerate(labels):
         a = -135.0 + 270.0 * k / n
-        out += tick(center, a, 17.0, 20.5, 0.8)
-        x, y = at(center, a, 27.0)
-        out += text(x, y + 1.8, label, 5.2)
+        out += tick(center, a, 14.5, 17.5, 0.8)
+        x, y = at(center, a, 24.0)
+        out += text(x, y + 1.8, label, 5.0)
     return out
 
 
@@ -101,45 +102,42 @@ def gain_scale(center):
     for k in range(13):
         v = -12 + 2 * k
         a = -135.0 + 270.0 * k / 12.0
-        out += tick(center, a, 21.0, 24.5 if abs(v) % 4 == 0 or v in (0,) else 23.5, 0.8)
+        out += tick(center, a, 19.0, 22.5 if abs(v) % 4 == 0 or v == 0 else 21.5, 0.8)
         label = GAIN_LABELS.get(abs(v))
         if label is not None and abs(v) != 10:
-            x, y = at(center, a, 31.0)
+            x, y = at(center, a, 28.0)
             out += text(x, y + 1.8, label, 5.0)
     # cut at the left, boost at the right
-    out += text(center[0] - 24, center[1] + 40.0, "CUT", 4.2, kerning=0.3)
-    out += text(center[0] + 24, center[1] + 40.0, "BOOST", 4.2, kerning=0.3)
+    out += text(center[0] - 21, center[1] + 38.0, "CUT", 4.2, kerning=0.3)
+    out += text(center[0] + 21, center[1] + 38.0, "BOOST", 4.2, kerning=0.3)
     return out
 
 
 def face(model):
     out = f"fill '#00000030'\nstroke none\nrectangle 0,{s(H - 2)} {s(W)},{s(H)}\nfill '#ffffff22'\nrectangle 0,0 {s(W)},{s(1.2)}\n"
-    out += f"fill '#00000040'\nrectangle 0,0 {s(1.2)},{s(H)}\nfill '#ffffff18'\nrectangle {s(W - 1.2)},0 {s(W)},{s(H)}\n"
     for xy in [(14, 14), (W - 14, 14), (14, H - 14), (W - 14, H - 14)]:
         out += screw(*xy)
+    x0, bw, bp_x, in_x = LAYOUT[model]
     # the maker's block
-    out += text(W / 2, 46, "API", 26, kerning=3.0)
-    out += text(W / 2, 62, "550A" if model == "a" else "550B", 9, kerning=1.2)
-    out += f"stroke '{INK}'\nstroke-width {s(0.6)}\nline {s(30)},{s(66 if model == 'a' else 64)} {s(W - 30)},{s(66 if model == 'a' else 64)}\n"
-    top, pitch = TOP[model], PITCH[model]
+    out += text(60, 62, "API", 24, kerning=3.0)
+    out += text(60, 82, "550A" if model == "a" else "550B", 9, kerning=1.2)
+    out += text(60, 94, "3 BAND EQUALIZER" if model == "a" else "4 BAND EQUALIZER", 3.8, kerning=0.3)
     for i, (name, unit, labels, shelf) in enumerate(BANDS[model]):
-        y0 = top + i * pitch
-        cy = y0 + KNOB_DY
-        out += text(W / 2, y0 + 8, name, 6.5, kerning=1.0)
-        out += f"stroke '{INK}'\nstroke-width {s(0.5)}\nline {s(14)},{s(y0 + 12)} {s(W - 14)},{s(y0 + 12)}\n"
-        out += freq_scale((FREQ_X, cy), labels)
-        out += text(FREQ_X, cy + 40.0, "FREQ " + unit, 4.2, kerning=0.3)
-        out += gain_scale((GAIN_X, cy))
+        bx = x0 + i * bw
+        c = bx + bw / 2
+        out += f"stroke '#ffffff30'\nstroke-width {s(0.6)}\nline {s(bx)},{s(24)} {s(bx)},{s(H - 22)}\n"
+        out += text(c, 20, name, 6.5, kerning=1.0)
+        out += freq_scale((c + FREQ_DX, CY), labels)
+        out += text(c + FREQ_DX, CY + 38.0, "FREQ " + unit, 4.2, kerning=0.3)
+        out += gain_scale((c + GAIN_DX, CY))
         if shelf:
-            out += text(MID_X, cy - 21.0, "SHELF", 4.0, kerning=0.2)
-            out += text(MID_X, cy + 29.0, "PEAK", 4.0, kerning=0.2)
-    bottom = top + len(BANDS[model]) * pitch
-    out += f"stroke '{INK}'\nstroke-width {s(0.6)}\nline {s(14)},{s(bottom - 6)} {s(W - 14)},{s(bottom - 6)}\n"
-    if model == "a":
-        out += text(58, 560.0 - 22.0, "BAND PASS", 4.4, kerning=0.3)
-        out += text(134, 560.0 - 22.0, "IN", 5.0, kerning=0.3)
-    else:
-        out += text(W / 2, 584.0, "IN", 5.0, kerning=0.3)
+            out += text(c + MID_DX, CY - 21.0, "SHELF", 4.0, kerning=0.2)
+            out += text(c + MID_DX, CY + 29.0, "PEAK", 4.0, kerning=0.2)
+    end = x0 + len(BANDS[model]) * bw
+    out += f"stroke '#ffffff30'\nstroke-width {s(0.6)}\nline {s(end)},{s(24)} {s(end)},{s(H - 22)}\n"
+    if bp_x:
+        out += text(bp_x, CY - 21.0, "BAND PASS", 4.4, kerning=0.3)
+    out += text(in_x, CY - 21.0, "IN", 5.0, kerning=0.3)
     return out
 
 

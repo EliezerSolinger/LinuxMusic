@@ -1,9 +1,10 @@
-//! API 550A and 550B (lm-plugins-analog `api550a`, `api550b`): the 500-series modules as they are, one slot wide and
-//! three rack units tall in the real thing; here one column of the rack grid (190 px) by nine units (630 px), the
-//! module's 3.5:1 within 5 % (the artwork: `assets-src/api550/faceplate.py`). Each band a FREQ selector (a stepped knob,
-//! the labels printed round it) and a GAIN knob (-12 to +12 dB in steps of 2: the plugin snaps to the module's 0, 2, 4,
-//! 6, 9, 12; 8 and 10 are both the 9 dB step); the first and last band a SHELF/PEAK lever; the 550A a BAND PASS lever;
-//! the IN button (lit when the EQ is in the circuit). No meter and no back: the module has neither.
+//! API 550A and 550B (lm-plugins-analog `api550a`, `api550b`): the 500-series modules (one slot wide and three rack
+//! units tall in the real thing) laid out horizontally on a Full-width 2U rack panel, as a person would (the artwork:
+//! `assets-src/api550/faceplate.py`): the bands run left to right. Each band a FREQ selector (a stepped knob, the
+//! labels printed round it) and a GAIN knob (-12 to +12 dB in steps of 2: the plugin snaps to the module's 0, 2, 4, 6,
+//! 9, 12; 8 and 10 are both the 9 dB step); the first and last band a SHELF/PEAK lever; the 550A a BAND PASS lever;
+//! the IN button (lit when the EQ is in the circuit). The real knobs are concentric; these are separate. No meter and
+//! no back: the module has neither.
 
 use std::sync::LazyLock;
 
@@ -23,10 +24,10 @@ static FRONT_B: Asset = asset!("api550b/front.svg");
 pub static ASSETS: &[&Asset] = &[&FRONT_A, &FRONT_B];
 
 // the artwork's places (faceplate.py's)
-const FREQ_X: f32 = 46.0;
-const GAIN_X: f32 = 142.0;
-const MID_X: f32 = 96.0;
-const KNOB_DY: f32 = 64.0;
+const CY: f32 = 72.0;
+const FREQ_DX: f32 = -41.0;
+const GAIN_DX: f32 = 41.0;
+const MID_DX: f32 = -1.0;
 const TOGGLE: (f32, f32) = (20.0, 30.0);
 const BUTTON: (f32, f32) = (30.0, 22.0);
 
@@ -60,34 +61,32 @@ fn draw_in(c: &mut Canvas, on: bool) {
     c.fill_circle(w / 2.0, h - 4.5, 1.8, &Paint::Solid(lamp));
 }
 
-fn panel(
-    id: &'static str,
-    front: &'static Asset,
-    top: f32,
-    pitch: f32,
-    bands: &[Band],
-    band_pass: bool,
-) -> PanelSpec {
+/// The first band's left edge and the bands' width, the band-pass lever's x, the IN button's x
+type Layout = (f32, f32, Option<f32>, f32);
+const LAYOUT_A: Layout = (110.0, 160.0, Some(640.0), 700.0);
+const LAYOUT_B: Layout = (100.0, 152.0, None, 738.0);
+
+fn panel(id: &'static str, front: &'static Asset, layout: Layout, bands: &[Band]) -> PanelSpec {
+    let (x0, bw, band_pass, in_x) = layout;
     let mut controls = Vec::new();
-    for (i, (name, freq, positions, gain, shelf)) in bands.iter().enumerate() {
-        let cy = top + i as f32 * pitch + KNOB_DY;
+    for (i, (name, freq, _, gain, shelf)) in bands.iter().enumerate() {
+        let c = x0 + i as f32 * bw + bw / 2.0;
         let (fw, fh) = AnalogKnob::ApiSmall.size();
         controls.push(knob(
             freq,
-            FREQ_X - fw / 2.0,
-            cy - fh / 2.0,
+            c + FREQ_DX - fw / 2.0,
+            CY - fh / 2.0,
             KnobStyle::Analog(AnalogKnob::ApiSmall),
             1.0,
             lm_port::intern(&format!("{name} frequency")),
             lm_port::intern(&format!("{name} frequency:")),
             "",
         ));
-        let _ = positions;
         let (gw, gh) = AnalogKnob::ApiLarge.size();
         controls.push(knob(
             gain,
-            GAIN_X - gw / 2.0,
-            cy - gh / 2.0,
+            c + GAIN_DX - gw / 2.0,
+            CY - gh / 2.0,
             KnobStyle::Analog(AnalogKnob::ApiLarge),
             2.0,
             lm_port::intern(&format!("{name} gain")),
@@ -98,8 +97,8 @@ fn panel(
             controls.push(toggle(
                 Bind::Switch { param: shelf },
                 shelf,
-                MID_X - TOGGLE.0 / 2.0,
-                cy - TOGGLE.1 / 2.0,
+                c + MID_DX - TOGGLE.0 / 2.0,
+                CY - TOGGLE.1 / 2.0,
                 TOGGLE.0,
                 TOGGLE.1,
                 draw_lever,
@@ -107,24 +106,23 @@ fn panel(
             ));
         }
     }
-    if band_pass {
+    if let Some(x) = band_pass {
         controls.push(toggle(
             Bind::Switch { param: "bandPass" },
             "bandPass",
-            58.0 - TOGGLE.0 / 2.0,
-            560.0 - TOGGLE.1 / 2.0,
+            x - TOGGLE.0 / 2.0,
+            CY - TOGGLE.1 / 2.0,
             TOGGLE.0,
             TOGGLE.1,
             draw_lever,
             "Band pass",
         ));
     }
-    let (x, y) = if band_pass { (134.0, 560.0) } else { (95.0, 602.0) };
     controls.push(toggle(
         Bind::Switch { param: "in" },
         "in",
-        x - BUTTON.0 / 2.0,
-        y - BUTTON.1 / 2.0,
+        in_x - BUTTON.0 / 2.0,
+        CY - BUTTON.1 / 2.0,
         BUTTON.0,
         BUTTON.1,
         draw_in,
@@ -132,7 +130,7 @@ fn panel(
     ));
     PanelSpec {
         plugin: id,
-        size: rack_size(9, RackWidth::Quarter),
+        size: rack_size(2, RackWidth::Full),
         background: Some(front),
         view_backgrounds: &[],
         fill: 0x34526f,
@@ -142,5 +140,5 @@ fn panel(
     }
 }
 
-pub static PANEL_A: LazyLock<PanelSpec> = LazyLock::new(|| panel(ID_A, &FRONT_A, 80.0, 150.0, &BANDS_A, true));
-pub static PANEL_B: LazyLock<PanelSpec> = LazyLock::new(|| panel(ID_B, &FRONT_B, 70.0, 126.0, &BANDS_B, false));
+pub static PANEL_A: LazyLock<PanelSpec> = LazyLock::new(|| panel(ID_A, &FRONT_A, LAYOUT_A, &BANDS_A));
+pub static PANEL_B: LazyLock<PanelSpec> = LazyLock::new(|| panel(ID_B, &FRONT_B, LAYOUT_B, &BANDS_B));

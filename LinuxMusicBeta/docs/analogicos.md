@@ -584,6 +584,19 @@ próximo.
       frequência), passa-faixa (-16 dB a 20 Hz, -3 dB a 50 Hz e a 15 kHz), THD 0,034 % a +18 dBu (circuito 0,036 %; limite da
       folha 0,07 %), 40 V na entrada segura a 19,7 V, ruído -98,0 dBu, alinhamento +4 dBu = -18 dBFS.
     - Custo: 0,33 % de um núcleo parado, 0,70 % com todas as bandas ligadas, estéreo a 48 kHz (`tests/api550_bench.rs`).
+    - Face: `panels/api550.rs`, arte em `assets-src/api550/faceplate.py` (vetor, ImageMagick). O módulo real é alto e
+      estreito (1,5 pol x 5,25 pol, uma vaga da série 500); por decisão do usuário ele é desenhado na horizontal, como
+      uma pessoa o poria num painel largo e baixo: Full x 2U (760 x 140 px), as duas unidades do mesmo tamanho, as bandas
+      da esquerda para a direita. Por banda um seletor de FREQ (botão com as frequências impressas em volta, posições
+      uniformes) e um botão GAIN (13 posições de -12 a +12 em passos de 2; o plugin arredonda para 0, 2, 4, 6, 9, 12,
+      então 8 e 10 dão ambos 9 dB: a unidade real tem 11 posições); alavanca SHELF/PEAK nas bandas de baixo e de cima,
+      alavanca BAND PASS (só na 550A) e botão IN com lâmpada. Sem medidor e sem verso (o módulo não tem). Fontes:
+      apiaudio.com (páginas da 550A e 550B: dimensões, frequências, controles). NENHUMA fotografia de licença livre da
+      frente do módulo se achou (no Commons só fotos de rack de longe, sem licença confirmada), então nada foi copiado
+      nem traçado: a cor da placa (azul API), as capas pretas dos botões e a disposição das legendas são leitura nossa,
+      não medida. Não igualado: os botões reais são CONCÊNTRICOS (frequência e ganho no mesmo eixo); aqui são dois botões
+      separados por banda (decisão do usuário; cada escala fica legível); a cor e o tipo dos botões e a lâmpada do IN não
+      foram conferidos com uma foto. "API" e os nomes são texto gravado, não o logotipo.
     - Não igualado: a THD do circuito sobe mais depressa que a do limite estático (1,2 % a 12 V na saída contra 0,43 %; 3,6 contra
       1,3 a 14 V; 6,2 contra 3,1 a 16 V), porque no circuito vem do ganho de laço e depende da frequência; o nível fica a 0,1 dB
       até 16 V; acima o circuito satura mais cedo e mais mole (1,2 dB a 30 V). A corcova da prateleira, a entrada bridging de
