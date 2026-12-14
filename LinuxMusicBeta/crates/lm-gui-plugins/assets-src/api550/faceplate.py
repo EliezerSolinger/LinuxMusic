@@ -33,6 +33,7 @@ import tempfile
 W, H, S = 760, 140, 2
 SANS = "/System/Library/Fonts/Helvetica.ttc"
 INK = "#eef1f3"
+BLUE = "#3aa0e0"
 
 CY = 72.0  # the knobs' centre line
 FREQ_DX, GAIN_DX, MID_DX = -41.0, 41.0, -1.0  # from the band's centre
@@ -61,10 +62,10 @@ def s(v):
     return v * S
 
 
-def text(x, y, t, size, fill=INK, anchor="middle", kerning=0.0):
+def text(x, y, t, size, fill=INK, anchor="middle", kerning=0.0, bold=0.22):
     t = t.replace("'", "\\'")
     return (
-        f"push graphic-context\nfont '{SANS}'\nfont-size {s(size)}\nfill '{fill}'\nstroke none\n"
+        f"push graphic-context\nfont '{SANS}'\nfont-size {s(size)}\nfill '{fill}'\nstroke '{fill}'\nstroke-width {s(bold)}\n"
         f"text-anchor {anchor}\nkerning {s(kerning)}\ntext {s(x)},{s(y)} '{t}'\npop graphic-context\n"
     )
 
@@ -74,16 +75,24 @@ def at(center, angle, r):
     return center[0] + r * math.sin(a), center[1] - r * math.cos(a)
 
 
-def screw(x, y, r=4.0):
-    out = f"fill '#a4a9ad'\nstroke '#2a2d30'\nstroke-width {s(0.5)}\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
-    out += f"fill '#d8dbdd'\nstroke none\ncircle {s(x - 1)},{s(y - 1)} {s(x - 1 + r * 0.45)},{s(y - 1)}\n"
-    out += f"stroke '#3a3d3f'\nstroke-width {s(0.9)}\nline {s(x - r * 0.7)},{s(y + 0.4)} {s(x + r * 0.7)},{s(y - 0.4)}\n"
+def hole(x, y, r=5.0):
+    out = f"fill '#050506'\nstroke '#34363a'\nstroke-width {s(0.9)}\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
     return out
 
 
-def tick(center, angle, r0, r1, width=0.7):
+def glyph(kind, x, y):
+    """A tiny shelf (step) or peak (bump) curve, 10 wide, centred at x,y"""
+    if kind == "shelf":
+        pts = [(-5, 2), (-1.5, 2), (0, 0.2), (1.5, -2), (5, -2)]
+    else:
+        pts = [(-5, 2), (-2.5, 2), (-1.2, 0), (0, -2), (1.2, 0), (2.5, 2), (5, 2)]
+    d = " ".join(f"{s(x + px)},{s(y + py)}" for px, py in pts)
+    return f"fill none\nstroke '{INK}'\nstroke-width {s(0.8)}\nstroke-linejoin round\npolyline {d}\n"
+
+
+def tick(center, angle, r0, r1, width=0.7, ink=INK):
     p, q = at(center, angle, r0), at(center, angle, r1)
-    return f"stroke '{INK}'\nstroke-width {s(width)}\nline {s(p[0])},{s(p[1])} {s(q[0])},{s(q[1])}\n"
+    return f"stroke '{ink}'\nstroke-width {s(width)}\nline {s(p[0])},{s(p[1])} {s(q[0])},{s(q[1])}\n"
 
 
 def freq_scale(center, labels):
@@ -91,9 +100,9 @@ def freq_scale(center, labels):
     n = len(labels) - 1
     for k, label in enumerate(labels):
         a = -135.0 + 270.0 * k / n
-        out += tick(center, a, 14.5, 17.5, 0.8)
-        x, y = at(center, a, 24.0)
-        out += text(x, y + 1.8, label, 5.0)
+        out += tick(center, a, 14.5, 17.5, 0.8, BLUE)
+        x, y = at(center, a, 24.5)
+        out += text(x, y + 2.1, label, 5.8, fill=BLUE)
     return out
 
 
@@ -105,39 +114,40 @@ def gain_scale(center):
         out += tick(center, a, 19.0, 22.5 if abs(v) % 4 == 0 or v == 0 else 21.5, 0.8)
         label = GAIN_LABELS.get(abs(v))
         if label is not None and abs(v) != 10:
-            x, y = at(center, a, 28.0)
-            out += text(x, y + 1.8, label, 5.0)
+            x, y = at(center, a, 29.0)
+            out += text(x, y + 2.1, label, 5.8)
     # cut at the left, boost at the right
-    out += text(center[0] - 21, center[1] + 38.0, "CUT", 4.2, kerning=0.3)
-    out += text(center[0] + 21, center[1] + 38.0, "BOOST", 4.2, kerning=0.3)
+    out += text(center[0] - 6, center[1] - 25.0, "-", 7.0)
+    out += text(center[0] + 6, center[1] - 25.0, "+", 7.0)
     return out
 
 
 def face(model):
-    out = f"fill '#00000030'\nstroke none\nrectangle 0,{s(H - 2)} {s(W)},{s(H)}\nfill '#ffffff22'\nrectangle 0,0 {s(W)},{s(1.2)}\n"
-    for xy in [(14, 14), (W - 14, 14), (14, H - 14), (W - 14, H - 14)]:
-        out += screw(*xy)
+    out = f"fill '#00000030'\nstroke none\nrectangle 0,{s(H - 2)} {s(W)},{s(H)}\nfill '#ffffff12'\nrectangle 0,0 {s(W)},{s(1.2)}\n"
+    out += hole(14, CY) + hole(W - 14, CY)
     x0, bw, bp_x, in_x = LAYOUT[model]
-    # the maker's block
-    out += text(60, 62, "API", 24, kerning=3.0)
-    out += text(60, 82, "550A" if model == "a" else "550B", 9, kerning=1.2)
-    out += text(60, 94, "3 BAND EQUALIZER" if model == "a" else "4 BAND EQUALIZER", 3.8, kerning=0.3)
+    # the maker's block: small blue "API" text and the model number in blue
+    out += text(60, 52, "API", 15, fill=BLUE, kerning=2.0)
+    out += text(60, 84, "550A" if model == "a" else "550b", 11, fill=BLUE, kerning=0.6)
     for i, (name, unit, labels, shelf) in enumerate(BANDS[model]):
         bx = x0 + i * bw
         c = bx + bw / 2
-        out += f"stroke '#ffffff30'\nstroke-width {s(0.6)}\nline {s(bx)},{s(24)} {s(bx)},{s(H - 22)}\n"
-        out += text(c, 20, name, 6.5, kerning=1.0)
+        out += text(c, 20, name, 7.0, kerning=1.0)
         out += freq_scale((c + FREQ_DX, CY), labels)
-        out += text(c + FREQ_DX, CY + 38.0, "FREQ " + unit, 4.2, kerning=0.3)
+        out += text(c + FREQ_DX, CY + 38.0, unit, 4.8, fill=BLUE, kerning=0.3)
         out += gain_scale((c + GAIN_DX, CY))
         if shelf:
-            out += text(c + MID_DX, CY - 21.0, "SHELF", 4.0, kerning=0.2)
-            out += text(c + MID_DX, CY + 29.0, "PEAK", 4.0, kerning=0.2)
-    end = x0 + len(BANDS[model]) * bw
-    out += f"stroke '#ffffff30'\nstroke-width {s(0.6)}\nline {s(end)},{s(24)} {s(end)},{s(H - 22)}\n"
+            tag = "LF" if i == 0 else "HF"
+            if model == "a":
+                out += glyph("shelf", c + MID_DX, CY + 14.0)
+                out += text(c + MID_DX, CY + 25.0, tag, 4.8, kerning=0.3)
+            else:
+                out += glyph("shelf", c + MID_DX, CY - 22.0)
+                out += glyph("peak", c + MID_DX, CY + 21.0)
+                out += text(c + MID_DX, CY + 33.0, tag, 4.8, kerning=0.3)
     if bp_x:
-        out += text(bp_x, CY - 21.0, "BAND PASS", 4.4, kerning=0.3)
-    out += text(in_x, CY - 21.0, "IN", 5.0, kerning=0.3)
+        out += text(bp_x, CY + 24.0, "FLTR", 5.4, kerning=0.3)
+    out += text(in_x, CY + 29.0 if model == "a" else CY + 33.0, "IN", 6.0, kerning=0.3)
     return out
 
 
@@ -151,7 +161,7 @@ def render(model):
         with open(draw, "w") as f:
             f.write(face(model))
         subprocess.run(
-            ["magick", "-size", f"{W * S}x{H * S}", "gradient:#3a5f86-#2b4a6b", "-draw", f"@{draw}",
+            ["magick", "-size", f"{W * S}x{H * S}", "gradient:#171719-#0d0d0f", "-draw", f"@{draw}",
              "-strip", "-define", "png:compression-level=9", png],
             check=True,
         )
