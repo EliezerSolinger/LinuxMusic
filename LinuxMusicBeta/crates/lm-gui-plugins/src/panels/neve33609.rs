@@ -13,7 +13,7 @@ use std::sync::LazyLock;
 use crate::analogwidgets::{self, AnalogKnob};
 use crate::asset;
 use crate::assets::Asset;
-use crate::raster::{Canvas, Paint, Rgba};
+use crate::raster::{Cap, Canvas, Paint, Rgba};
 use crate::spec::{PanelSpec, SurfText, SurfTextsFn, SurfaceCx, SurfaceHandle, SurfaceSpec, knob, surface};
 use crate::widgets::KnobStyle;
 use crate::{RackWidth, rack_size};
@@ -38,10 +38,10 @@ const COMPRESS_IN_X: f32 = 423.0;
 const SWITCHES: [(f32, f32, f32, f32); 2] = [(447.0, 23.0, 482.0, 57.0), (447.0, 79.0, 482.0, 117.0)];
 /// The meters' faces (x0, y0, x1, y1) and needle pivots
 const METERS: [((f32, f32, f32, f32), (f32, f32)); 2] =
-    [((502.0, 23.0, 567.0, 60.0), (534.5, 62.0)), ((582.0, 62.0, 647.0, 99.0), (614.5, 101.0))];
+    [((499.0, 20.0, 566.0, 68.0), (532.5, 70.0)), ((581.0, 60.0, 648.0, 108.0), (614.5, 110.0))];
 /// The scale's tick angles for 0, 4, 8, 12, 16 and 20 dB (degrees from upright), and its tick radii
 const GR_ANGLES: [f32; 6] = [-57.0, -28.0, 0.0, 20.0, 36.0, 49.0];
-const NEEDLE_TO: f32 = 30.5;
+const NEEDLE_TO: f32 = 34.0;
 
 /// A channel's parameter keys: (limit threshold, limit recovery, limit in, attack, threshold, recovery, gain, ratio,
 /// compress in)
@@ -77,27 +77,23 @@ fn draw_meter(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let a = angle(db);
     // The needle comes out from under the face's lower edge
     let from = (pivot.1 - cx.h + 0.5) / a.to_radians().cos().max(0.2);
-    analogwidgets::draw_needle(c, pivot, a, from, NEEDLE_TO);
+    analogwidgets::draw_needle_white(c, pivot, a, from, NEEDLE_TO);
     let band = [(0.0, 0.0), (cx.w * 0.42, 0.0), (cx.w * 0.18, cx.h), (0.0, cx.h)];
-    c.fill_polygon(&band, &Paint::Solid(Rgba::alpha(255, 255, 255, 14)));
+    c.fill_polygon(&band, &Paint::Solid(Rgba::alpha(255, 255, 255, 10)));
 }
 
-/// A rocker (an in/out or fast/slow switch): a black pill, its lever up (1) or down (0)
+/// A small toggle lever (an in/out or fast/slow switch): a black bushing and lever with a white tip, up (1) or down (0)
 fn draw_rocker(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let up = (cx.param)(cx.primary) >= 0.5;
     let (w, h) = (cx.w, cx.h);
-    let (x0, x1) = (w / 2.0 - 4.0, w / 2.0 + 4.0);
-    c.fill_rect(x0 - 0.8, 1.0, 9.6, h - 2.0, Rgba::rgb(8, 8, 9));
-    c.fill_circle(w / 2.0, 5.0, 4.8, &Paint::Solid(Rgba::rgb(8, 8, 9)));
-    c.fill_circle(w / 2.0, h - 5.0, 4.8, &Paint::Solid(Rgba::rgb(8, 8, 9)));
-    // The lever: the half that is pressed in is dark, the half that stands out catches the light
-    let (top, bottom) = if up { (1.2, h / 2.0 + 0.5) } else { (h / 2.0 - 0.5, h - 1.2) };
-    let (y0, y1) = (top, bottom);
-    c.fill_rect(x0, y0 + 3.0, x1 - x0, (y1 - y0 - 6.0).max(1.0), Rgba::rgb(88, 90, 94));
-    let cap = if up { (w / 2.0, y0 + 3.4) } else { (w / 2.0, y1 - 3.4) };
-    c.fill_circle(cap.0, cap.1, 4.0, &Paint::Solid(Rgba::rgb(88, 90, 94)));
-    let edge = if up { y0 + 1.0 } else { y1 - 2.0 };
-    c.fill_rect(x0 + 1.0, edge, x1 - x0 - 2.0, 1.0, Rgba::alpha(255, 255, 255, 60));
+    let mid = (w / 2.0, h / 2.0);
+    // The bushing and its slot in the plate
+    c.fill_rect(mid.0 - 4.0, mid.1 - 3.0, 8.0, 6.0, Rgba::rgb(20, 22, 25));
+    c.fill_circle(mid.0, mid.1, 3.2, &Paint::Solid(Rgba::rgb(46, 49, 54)));
+    let tip = (mid.0, if up { 1.6 } else { h - 1.6 });
+    c.line((mid.0 + 1.0, mid.1 + 1.2), (tip.0 + 1.0, tip.1 + 1.2), 3.4, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
+    c.line(mid, tip, 3.4, Cap::Round, &Paint::Solid(Rgba::rgb(14, 15, 17)));
+    c.fill_circle(tip.0, tip.1, 1.7, &Paint::Solid(Rgba::rgb(246, 246, 244)));
 }
 
 /// A lit two-window switch's windows (BY PASS/IN, MONO/STEREO): (top lit, y, height of each)
@@ -114,7 +110,7 @@ fn draw_lit(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     for (k, lit) in lit.into_iter().enumerate() {
         if lit {
             let y = 3.0 + k as f32 * half + if k == 1 { 0.5 } else { 0.0 };
-            c.fill_rect(3.0, y, cx.w - 6.0, half - 0.5, Rgba::rgb(217, 179, 88));
+            c.fill_rect(3.0, y, cx.w - 6.0, half - 0.5, Rgba::rgb(255, 253, 236));
         }
     }
 }
@@ -128,10 +124,10 @@ fn lit_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
             let y = 3.0 + k as f32 * half;
             out.push(SurfText {
                 x: cx.w / 2.0,
-                y: y + half / 2.0 + 1.5,
-                px: 4.4,
+                y: y + half / 2.0 + 1.7,
+                px: 4.8,
                 text: legends[k].to_string(),
-                color: 0x2a2010,
+                color: 0x111111,
                 centered: true,
             });
         }

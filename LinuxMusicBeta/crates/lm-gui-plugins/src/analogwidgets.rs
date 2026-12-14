@@ -470,6 +470,61 @@ fn capped(c: &mut Canvas, center: (f32, f32), radius: f32, cap: Rgba, angle: f32
     c.line(polar(center, angle, r * 0.15), polar(center, angle, r * 0.92), 1.4, Cap::Round, &Paint::Solid(color));
 }
 
+/// A Neve 33609 knob as on the unit: a grey ribbed collar, a darker blue skirt and a light blue cap with a small white
+/// pointer line (the recovery knobs: the same blue cap on a grey skirt)
+fn neve_knob(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool, grey_skirt: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, 10.5, 0.8);
+    c.fill_circle(cx, cy, 10.5, &Paint::Solid(Rgba::rgb(104, 108, 114)));
+    for k in 0..36 {
+        let a = angle + k as f32 * 10.0;
+        let (p, q) = (polar(center, a, 8.6), polar(center, a, 10.3));
+        c.line(p, q, 0.8, Cap::Flat, &Paint::Solid(Rgba::rgb(66, 69, 74)));
+    }
+    let skirt = if grey_skirt { Rgba::rgb(140, 144, 150) } else { Rgba::rgb(52, 90, 146) };
+    c.fill_circle(cx, cy, 8.4, &Paint::Solid(skirt));
+    let cap_r = if grey_skirt { 6.8 } else { 6.2 };
+    c.fill_circle(
+        cx,
+        cy,
+        cap_r,
+        &Paint::Radial {
+            cx: cx - 2.0,
+            cy: cy - 2.6,
+            radius: cap_r * 1.9,
+            stops: vec![(0.0, Rgba::rgb(138, 184, 232)), (0.5, Rgba::rgb(106, 155, 209)), (1.0, Rgba::rgb(74, 118, 176))],
+        },
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::rgb(255, 255, 255) };
+    c.line(polar(center, angle, 1.0), polar(center, angle, 9.6), 1.2, Cap::Round, &Paint::Solid(color));
+}
+
+/// The API 500-series EQ knob as photographed: a pale grey body with a four-lobed skirt and a tapered pointer wing
+/// (white-grey), a blue ring round a flat grey centre disc
+fn api_knob(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius * 0.9, 0.8);
+    let a = if enabled { 1.0 } else { 0.6 };
+    let body = Rgba { a, ..Rgba::rgb(214, 216, 220) };
+    let blue = Rgba { a, ..Rgba::rgb(46, 92, 190) };
+    // the pointer wing: a tapered fin from the body out to the scale
+    let tip = polar(center, angle, radius * 1.02);
+    let (l, r) = (polar(center, angle - 90.0, radius * 0.34), polar(center, angle + 90.0, radius * 0.34));
+    let (tl, tr) = (polar(tip, angle - 90.0, radius * 0.07), polar(tip, angle + 90.0, radius * 0.07));
+    c.fill_polygon(&[l, tl, tr, r], &Paint::Solid(body));
+    // the body, with three lower lobes
+    c.fill_circle(cx, cy, radius * 0.78, &Paint::Solid(body));
+    for k in [90.0, 180.0, 270.0] {
+        let p = polar(center, angle + k, radius * 0.62);
+        c.fill_circle(p.0, p.1, radius * 0.32, &Paint::Solid(body));
+    }
+    c.fill_circle(cx, cy, radius * 0.58, &Paint::Solid(blue));
+    c.fill_circle(cx, cy, radius * 0.46, &Paint::Solid(Rgba { a, ..Rgba::rgb(190, 194, 198) }));
+    // a blue accent on the wing's root
+    let q = polar(center, angle, radius * 0.66);
+    c.fill_circle(q.0, q.1, radius * 0.17, &Paint::Solid(blue));
+}
+
 /// The digits as strokes (a box 1 wide and 1 high, y down): each a list of polylines
 const DIGITS: [&[&[(f32, f32)]]; 10] = [
     &[&[
@@ -751,7 +806,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
                 AnalogKnob::NeveGain => 75.0,
                 _ => 63.0,
             };
-            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
+            neve_knob(c, center, angle as f32 / 135.0 * half, enabled, knob == AnalogKnob::NeveRecovery)
         }
         AnalogKnob::Trim => {
             let (cx, cy) = center;
@@ -800,6 +855,12 @@ pub fn draw_needle(c: &mut Canvas, pivot: (f32, f32), angle: f32, from: f32, to:
     let (p, q) = (polar(pivot, angle, from), polar(pivot, angle, to));
     c.line((p.0 + 1.3, p.1 + 1.8), (q.0 + 1.3, q.1 + 1.8), 1.0, Cap::Round, &Paint::Solid(Rgba::alpha(60, 45, 20, 70)));
     c.line(p, q, 0.9, Cap::Round, &Paint::Solid(Rgba::rgb(20, 20, 22)));
+}
+
+/// A needle for a black meter face: white, with a faint shadow
+pub fn draw_needle_white(c: &mut Canvas, pivot: (f32, f32), angle: f32, from: f32, to: f32) {
+    let (p, q) = (polar(pivot, angle, from), polar(pivot, angle, to));
+    c.line(p, q, 0.9, Cap::Round, &Paint::Solid(Rgba::rgb(250, 250, 248)));
 }
 
 /// A VU meter's movement (ANSI C16.5: 99 % of the way in 300 ms, overshooting by about 1 %): its needle's deflection
