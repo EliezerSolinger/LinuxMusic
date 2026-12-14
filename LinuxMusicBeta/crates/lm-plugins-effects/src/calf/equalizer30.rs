@@ -205,7 +205,7 @@ fn index_of(keys: &[&str], key: &str) -> Option<usize> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let filters = view.choice("filters", |k| index_of(&FILTER_KEYS, k))?;
     let linked = view.choice("linked", |k| index_of(&LINK_KEYS, k))?;

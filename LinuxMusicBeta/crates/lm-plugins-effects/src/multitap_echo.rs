@@ -47,7 +47,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldKind, FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, reals};
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, reals, starts_cell};
 
 pub const ID: &str = "multitapecho";
 const KEYS: [&str; 5] = ["steps", "stepLength", "dryGain", "swapInputs", "lowpassStages"];
@@ -127,6 +127,9 @@ struct Taps {
     pole: [[[f32; 2]; MAX_STAGES]; MAX_STEPS],
     /// The memory's reconstruction filter (two poles), each side
     mem: [[f32; 2]; 2],
+    /// The reconstruction filter's coefficients, worked out at a grid cell's start and kept for the cell's other
+    /// pieces (the host's blocks end where they like)
+    recon: Option<[f32; 3]>,
     input: Stage,
     converter: Converter,
     hiss: Hiss,
@@ -148,6 +151,7 @@ impl Taps {
             gain: core::array::from_fn(|i| if i < steps { dbfs_to_amp(amp[i]) } else { 0.0 }),
             pole: [[[0.0; 2]; MAX_STAGES]; MAX_STEPS],
             mem: [[0.0; 2]; 2],
+            recon: None,
             input: Stage::new(Colour::OpAmp, 20.0, rate),
             converter: Converter::new(BITS, CLOCK_HZ, rate, seed),
             hiss: Hiss::new(seed ^ 0x9e37_79b9),
@@ -218,12 +222,15 @@ impl Effect for Taps {
             }
         }
         // The memory's reconstruction filter: the clock the longest echo leaves in 262144 words
-        let seconds = (steps as f32 * self.step / rate).max(1e-3);
-        let clock = (WORDS / seconds).min(CLOCK_HZ * 4.0);
-        let g = (std::f32::consts::PI * (0.45 * clock / rate).clamp(1e-5, 0.49)).tan();
-        let k = std::f32::consts::SQRT_2;
-        let a1 = 1.0 / (1.0 + g * (g + k));
-        let (a2, a3) = (g * a1, g * g * a1);
+        if starts_cell() || self.recon.is_none() {
+            let seconds = (steps as f32 * self.step / rate).max(1e-3);
+            let clock = (WORDS / seconds).min(CLOCK_HZ * 4.0);
+            let g = (std::f32::consts::PI * (0.45 * clock / rate).clamp(1e-5, 0.49)).tan();
+            let k = std::f32::consts::SQRT_2;
+            let a1 = 1.0 / (1.0 + g * (g + k));
+            self.recon = Some([a1, g * a1, g * g * a1]);
+        }
+        let [a1, a2, a3] = self.recon.unwrap_or_default();
         let n = self.memory.len();
         for frame in frames.iter_mut() {
             self.step += (step_target - self.step) * g_step;
@@ -296,12 +303,13 @@ impl Effect for Taps {
         std::mem::swap(&mut self.converter, &mut old.converter);
         std::mem::swap(&mut self.hiss, &mut old.hiss);
         (self.write, self.step, self.dry, self.swap, self.gain) = (old.write, old.step, old.dry, old.swap, old.gain);
+        self.recon = old.recon;
         true
     }
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let amp = graph(&reals(state, "amplitude")?, 0.0);
     let lp = graph(&reals(state, "lowpass")?, 3.0);
     let rate = cx.spec.sample_rate as f32;

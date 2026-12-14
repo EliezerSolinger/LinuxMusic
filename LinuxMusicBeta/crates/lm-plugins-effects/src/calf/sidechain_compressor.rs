@@ -296,7 +296,7 @@ impl Effect for SidechainCompressor {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let detection = view.choice("detection", index_of(&DETECTION_KEYS))? as f32;
     let stereo_link = view.choice("stereo_link", index_of(&STEREO_LINK_KEYS))? as f32;

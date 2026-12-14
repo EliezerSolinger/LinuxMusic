@@ -352,7 +352,7 @@ impl Effect for Crush {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)
     let mut seed = 0x5a3b_1200u64;

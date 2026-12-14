@@ -56,7 +56,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velo
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{CellRamp, Effect, EffectProcessor, Knobs, cell_offset, ends_unit, no_ports, unit_frames, unit_offset};
 
 pub const ID: &str = "vibratodoppler";
 
@@ -234,7 +234,7 @@ fn vibrato_depth(freq: f32, percent: f32, buflen: usize, rate: u32) -> f32 {
 /// A ramp over the frames `base..base + len` of a piece of `total` frames: the same ramp, cut (a ramp that holds is
 /// returned as it is)
 fn part(r: Ramp, base: usize, len: usize, total: usize) -> Ramp {
-    if r.from == r.to {
+    if r.from == r.to || (base == 0 && len == total) {
         return r;
     }
     let end = if base + len >= total { r.to } else { r.at(base + len, total) };
@@ -294,12 +294,16 @@ impl VibratoSide {
         let rate_f = rate as f32;
         let c = COS_TABLE_SIZE as f32;
         let len = x.len();
-        let lenf = len as f32;
+        // (the frequency's line runs over the unit of the cell: its step where a knob glides, else the piece)
+        let lenf = unit_frames(len) as f32;
         let f0 = s.freq.from;
         // the frequency's change per sample over the piece (0 when it holds)
         let slope = if s.freq.from == s.freq.to { 0.0 } else { (s.freq.to - s.freq.from) / lenf };
+        // (the phase counts from the grid cell's start and moves on when the cell is done: the host's blocks end where
+        // they like)
+        let offset = unit_offset();
         for (k, sample) in x.iter_mut().enumerate() {
-            let kf = k as f32;
+            let kf = (offset + k) as f32;
             let input = *sample;
             let mut phase = (c * f0 * kf + c * slope * kf * kf * 0.5) / rate_f + self.phase;
             while phase >= c {
@@ -319,40 +323,33 @@ impl VibratoSide {
             let (wet, dry) = (s.wet.at(k, len), s.dry.at(k, len));
             *sample = wet * ((1.0 - rem) * s_a + rem * s_b) + dry * read(&self.ring, buflen, self.pos, buflen / 2);
         }
-        self.phase += (c * f0 * lenf + c * slope * lenf * lenf * 0.5) / rate_f;
-        while self.phase >= c {
-            self.phase -= c;
+        if ends_unit() {
+            let cell = unit_frames(len) as f32;
+            self.phase += (c * f0 * cell + c * slope * cell * cell * 0.5) / rate_f;
+            while self.phase >= c {
+                self.phase -= c;
+            }
         }
     }
 }
 
-/// The reflector's settings, each a ramp over the piece: the fragment's length (ms), and the dry and the wet (linear; the
-/// wet with the original's 1/3 factor for the three taps)
+/// The reflector's settings, each a line over the grid cell: the fragment's length (ms), and the dry and the wet
+/// (linear; the wet with the original's 1/3 factor for the three taps)
 #[derive(Clone, Copy)]
 struct ReflRamps {
-    fragment: Ramp,
-    dry: Ramp,
-    wet: Ramp,
+    fragment: CellRamp,
+    dry: CellRamp,
+    wet: CellRamp,
 }
 
 impl ReflRamps {
     fn from_knobs(k: &Knobs<7>) -> Self {
-        let (f, d, w) = (k.ramp(REFL_FRAGMENT), k.ramp(REFL_DRY), k.ramp(REFL_WET));
         let frag = |v: f32| limit(v, MIN_FRAGMENT_MS, MAX_FRAGMENT_MS);
         let gain = |v: f32| db2lin(limit(v, -90.0, 20.0));
         Self {
-            fragment: Ramp { from: frag(f.from), to: frag(f.to) },
-            dry: Ramp { from: gain(d.from), to: gain(d.to) },
-            wet: Ramp { from: 0.333_333_f32 * gain(w.from), to: 0.333_333_f32 * gain(w.to) },
-        }
-    }
-
-    /// The settings of the frames `base..base + len` of a piece of `total` frames
-    fn part(&self, base: usize, len: usize, total: usize) -> Self {
-        Self {
-            fragment: part(self.fragment, base, len, total),
-            dry: part(self.dry, base, len, total),
-            wet: part(self.wet, base, len, total),
+            fragment: k.cell_ramp(REFL_FRAGMENT).map(frag),
+            dry: k.cell_ramp(REFL_DRY).map(gain),
+            wet: k.cell_ramp(REFL_WET).map(|v| 0.333_333_f32 * gain(v)),
         }
     }
 }
@@ -419,11 +416,11 @@ impl ReflectorSide {
     /// A piece of one side, in place: the original's `run`, sample by sample, with the fragment's length, the dry and
     /// the wet of each sample (the ramps over the piece; read as whole samples, as the original does, while they hold)
     fn run(&mut self, x: &mut [f32], s: &ReflRamps, cos: &[f32], rate: u32) {
-        let total = x.len();
+        let off = cell_offset();
         for (k, sample) in x.iter_mut().enumerate() {
-            let len = fragment_len(s.fragment.at(k, total), rate).max(1);
+            let len = fragment_len(s.fragment.at(off + k), rate).max(1);
             let (d1, d2) = (len / 3, 2 * len / 3);
-            let (dry, wet) = (s.dry.at(k, total), s.wet.at(k, total));
+            let (dry, wet) = (s.dry.at(off + k), s.wet.at(off + k));
             let input = *sample;
             // a fragment or a position past a ring that shrank is brought back into it (the original reads a negative
             // index there)
@@ -536,13 +533,12 @@ impl Effect for VibratoDoppler {
                 let ramps = ReflRamps::from_knobs(&self.knobs);
                 let mut side_buf = [0.0f32; CHUNK];
                 for (c, side) in sides.iter_mut().enumerate() {
-                    for (i, chunk) in frames.chunks_mut(CHUNK).enumerate() {
+                    for chunk in frames.chunks_mut(CHUNK) {
                         let n = chunk.len();
                         for (dst, f) in side_buf[..n].iter_mut().zip(chunk.iter()) {
                             *dst = f[c];
                         }
-                        let part = ramps.part(i * CHUNK, n, total);
-                        side.run(&mut side_buf[..n], &part, cos, rate);
+                        side.run(&mut side_buf[..n], &ramps, cos, rate);
                         for (f, src) in chunk.iter_mut().zip(side_buf[..n].iter()) {
                             f[c] = *src;
                         }
@@ -578,7 +574,7 @@ impl Effect for VibratoDoppler {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(VibratoDoppler::new(knobs, mode, rate)))

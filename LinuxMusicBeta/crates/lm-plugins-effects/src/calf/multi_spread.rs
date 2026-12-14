@@ -236,7 +236,7 @@ fn coeffs(c: &Biquad) -> BiquadCoeffs {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(MultiSpread::new(knobs, rate)))
 }

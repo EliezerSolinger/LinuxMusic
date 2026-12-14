@@ -494,7 +494,7 @@ impl Effect for Resonator {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;
     let rate = cx.spec.sample_rate;

@@ -216,7 +216,7 @@ impl Effect for Compressor {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let detection = view.choice(DETECTION_KEY, detection_from_key)?;
     let stereo_link = view.choice(STEREO_LINK_KEY, stereo_link_from_key)?;

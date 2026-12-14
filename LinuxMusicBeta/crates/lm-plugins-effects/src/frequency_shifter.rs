@@ -396,8 +396,8 @@ impl Effect for Shifter {
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let k = &self.knobs;
         let rate = self.core.rate;
-        let on =
-            |r: Ramp| Ramp { from: if r.from >= 0.5 { 1.0 } else { 0.0 }, to: if r.to >= 0.5 { 1.0 } else { 0.0 } };
+        // (the switch is the crossfade's weight: the knob's glide, not a threshold, is its 20 ms crossfade)
+        let on = |r: Ramp| Ramp { from: r.from.clamp(0.0, 1.0), to: r.to.clamp(0.0, 1.0) };
         let pole_of = |r: Ramp| Ramp { from: pole(r.from, rate), to: pole(r.to, rate) };
         let s = Settings {
             mix: k.ramp(0),
@@ -434,7 +434,7 @@ impl Effect for Shifter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let route = StateView::new(state).choice("routeMode", RouteMode::from_key)?;
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)

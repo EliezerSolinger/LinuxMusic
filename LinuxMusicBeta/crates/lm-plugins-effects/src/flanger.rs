@@ -42,7 +42,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, starts_cell};
 
 pub const ID: &str = "flanger";
 const KEYS: [&str; 7] = ["delayTime", "lfoPeriod", "lfoAmount", "stereoPhase", "feedback", "noise", "invert"];
@@ -153,6 +153,9 @@ struct Flange {
     line_noise: White,
     hiss: White,
     injected: White,
+    /// What the filters and the stage take off the delay: worked out at a grid cell's start, kept for the cell's other
+    /// pieces (the host's blocks end where they like)
+    take: [f32; 2],
 }
 
 impl Flange {
@@ -176,6 +179,7 @@ impl Flange {
             line_noise: White::new(seed),
             hiss: White::new(seed ^ 0x9e37_79b9),
             injected: White::new(seed ^ 0x51ed_270b),
+            take: [0.0; 2],
         }
     }
 
@@ -221,8 +225,8 @@ impl Effect for Flange {
         let (line_noise, hiss) = (db(LINE_NOISE), db(HISS));
 
         // The band follows the delay (the clock), and the filters' and the stage's own delay comes off the line
-        let mut take = [0.0f32; 2];
-        for (ch, take) in take.iter_mut().enumerate() {
+        let mut take = self.take;
+        for (ch, take) in take.iter_mut().enumerate().filter(|_| starts_cell()) {
             let sweep = (self.phase + f64::from(self.offset) * ch as f64).sin() as f32;
             let samples = self.delay + self.amount * (1.0 + sweep);
             let band = (CLOCK_BAND * self.rate / samples.max(1.0)).min(BAND_TOP).min(self.rate * 0.45);
@@ -231,6 +235,7 @@ impl Effect for Flange {
             // (the group delay of a two-pole Butterworth at low frequencies: sqrt 2 / w)
             *take = 2.0 * std::f32::consts::SQRT_2 * self.rate / (std::f32::consts::TAU * band) + STAGE_DELAY;
         }
+        self.take = take;
 
         for frame in frames.iter_mut() {
             self.delay += (delay_to - self.delay) * glide;
@@ -304,12 +309,13 @@ impl Effect for Flange {
         (self.write, self.delay, self.amount, self.offset, self.phase) =
             (old.write, old.delay, old.amount, old.offset, old.phase);
         (self.regen, self.regen_low) = (old.regen, old.regen_low);
+        self.take = old.take;
         true
     }
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)
     let mut seed = 0xf1a9_e701u64;

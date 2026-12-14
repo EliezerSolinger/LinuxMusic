@@ -518,7 +518,7 @@ impl Effect for Exciter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x0e8c_17e5u64;
     EffectProcessor::build(cx, || {

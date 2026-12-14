@@ -882,7 +882,7 @@ fn schemas() -> Vec<NodeSchema> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let fields = Fields {
         lfo_wave: [

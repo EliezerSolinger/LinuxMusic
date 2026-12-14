@@ -65,7 +65,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, Transport, put_f32s, split_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, Transport, cell_frames, ends_cell, put_f32s, split_ports, starts_cell};
 
 pub const ID: &str = "filterbank";
 const KEYS: [&str; 10] = [
@@ -586,47 +586,53 @@ impl FilterBank {
         if n == 0 {
             return;
         }
+        let cell = cell_frames(n);
         let sync = self.knobs.on(P_SYNC);
-        if sync {
-            self.phase = (self.beats / f64::from(self.knobs.get(P_BEATS))).rem_euclid(1.0);
-        }
-        // The knobs glide: each moves towards its setting by the share of this piece of a GLIDE_MS time scale, and the
-        // coefficients are made from where they are at the piece's start (so a change is heard over ~20 ms, not in a jump)
-        let step = 1.0 - (-(n as f32) / (GLIDE_MS * 0.001 * self.rate)).exp();
-        let targets = [
-            self.knobs.get(P_FREQ),
-            self.knobs.get(P_WIDTH),
-            self.knobs.get(P_RESO),
-            self.knobs.get(P_SVF_Q),
-            self.knobs.get(P_SVF_RES),
-            self.knobs.get(P_DEPTH),
-        ];
-        for (g, t) in self.glide.iter_mut().zip(targets) {
-            *g = if (t - *g).abs() <= 1e-6 * t.abs().max(1.0) { t } else { *g + (t - *g) * step };
-        }
-        let [freq, width, reso, svf_q, res, depth] = self.glide;
-        let depth = depth.clamp(0.0, 4.0);
-        // the sweep's position: the LFO or the envelope, as the piece starts (it moves once per piece, on the grid)
-        let m = if depth > 0.0 { self.modulation() } else { 0.0 };
-        let stages = (self.knobs.get(P_STAGES) as i32).clamp(1, MAX_STAGES as i32) as usize;
-        let f = (freq * (depth * m).exp2()).clamp(5.0, 0.45 * self.rate);
-        let mode = self.mode;
-        let rate = self.rate;
-
-        // the sections: a change of their number fades from the old chain to the new (no step in the output)
-        let (old_na, old_nb, had) = (self.design.na, self.design.nb, self.design.key.is_some());
-        let old_design = self.design;
-        self.design.update(mode, rate, f, width, stages, reso, svf_q);
-        if had && (self.design.na != old_na || self.design.nb != old_nb) {
-            self.ghost = old_design;
-            self.ghost_sides = self.sides;
-            self.fade = 1.0;
-            // the new chain starts from rest (its memories are the old chain's only where the sections still match)
-            for s in &mut self.sides {
-                s.a = [Mem::default(); MAX_CHAIN];
-                s.b = [Mem::default(); MAX_STAGES];
+        // What is decided once for a grid cell (the knobs' glide, the sweep's place, the sections), at its start, and
+        // kept for the pieces that go on with the cell: the host's blocks end where they like
+        if starts_cell() {
+            if sync {
+                self.phase = (self.beats / f64::from(self.knobs.get(P_BEATS))).rem_euclid(1.0);
             }
+            // The knobs glide: each moves towards its setting by the share of this piece of a GLIDE_MS time scale, and the
+            // coefficients are made from where they are at the piece's start (so a change is heard over ~20 ms, not in a jump)
+            let step = 1.0 - (-(cell as f32) / (GLIDE_MS * 0.001 * self.rate)).exp();
+            let targets = [
+                self.knobs.get(P_FREQ),
+                self.knobs.get(P_WIDTH),
+                self.knobs.get(P_RESO),
+                self.knobs.get(P_SVF_Q),
+                self.knobs.get(P_SVF_RES),
+                self.knobs.get(P_DEPTH),
+            ];
+            for (g, t) in self.glide.iter_mut().zip(targets) {
+                *g = if (t - *g).abs() <= 1e-6 * t.abs().max(1.0) { t } else { *g + (t - *g) * step };
+            }
+            let [freq, width, reso, svf_q, _, depth] = self.glide;
+            let depth = depth.clamp(0.0, 4.0);
+            // the sweep's position: the LFO or the envelope, as the piece starts (it moves once per piece, on the grid)
+            let m = if depth > 0.0 { self.modulation() } else { 0.0 };
+            let stages = (self.knobs.get(P_STAGES) as i32).clamp(1, MAX_STAGES as i32) as usize;
+            let f = (freq * (depth * m).exp2()).clamp(5.0, 0.45 * self.rate);
+            let (mode, rate) = (self.mode, self.rate);
+
+            // the sections: a change of their number fades from the old chain to the new (no step in the output)
+            let (old_na, old_nb, had) = (self.design.na, self.design.nb, self.design.key.is_some());
+            let old_design = self.design;
+            self.design.update(mode, rate, f, width, stages, reso, svf_q);
+            if had && (self.design.na != old_na || self.design.nb != old_nb) {
+                self.ghost = old_design;
+                self.ghost_sides = self.sides;
+                self.fade = 1.0;
+                // the new chain starts from rest (its memories are the old chain's only where the sections still match)
+                for s in &mut self.sides {
+                    s.a = [Mem::default(); MAX_CHAIN];
+                    s.b = [Mem::default(); MAX_STAGES];
+                }
+            }
+            self.shown = [f, m];
         }
+        let res = self.glide[4];
         let mut hp = hp;
         for (i, frame) in frames.iter_mut().enumerate() {
             let a = self.fade;
@@ -651,15 +657,16 @@ impl FilterBank {
                 self.fade = (a - self.fade_step).max(0.0);
             }
         }
-        if sync {
-            if self.playing {
-                self.beats += n as f64 * self.bpm / (60.0 * f64::from(self.rate));
+        if ends_cell() {
+            if sync {
+                if self.playing {
+                    self.beats += cell as f64 * self.bpm / (60.0 * f64::from(self.rate));
+                }
+            } else {
+                let rate_hz = f64::from(self.knobs.get(P_RATE));
+                self.phase = (self.phase + cell as f64 * rate_hz / f64::from(self.rate)).rem_euclid(1.0);
             }
-        } else {
-            let rate_hz = f64::from(self.knobs.get(P_RATE));
-            self.phase = (self.phase + n as f64 * rate_hz / f64::from(self.rate)).rem_euclid(1.0);
         }
-        self.shown = [f, m];
     }
 }
 
@@ -719,7 +726,7 @@ impl Effect for FilterBank {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", mode_of)?;
     let svf_type = view.choice("svfType", svf_of)?;

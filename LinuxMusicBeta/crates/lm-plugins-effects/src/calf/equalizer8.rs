@@ -141,7 +141,7 @@ fn rolloff_from_key(key: &str) -> Option<usize> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let sw = Switches::<BANDS> {
         hp_active: view.choice("hp_active", active_from_key)?,

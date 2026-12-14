@@ -349,7 +349,7 @@ impl Effect for BodeShifter {
         if index == SHIFT {
             // the glide starts where the shift is now, toward the new value (in both modes)
             let from = self.glide.value;
-            self.glide = Glide::to(from, self.knobs.get(SHIFT));
+            self.glide = Glide::to(from, self.knobs.target(SHIFT));
         }
     }
 
@@ -408,7 +408,7 @@ impl Effect for BodeShifter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let cv = StateView::new(state).choice("mode", |key| match key {
         "shifter" => Some(false),
         "cv" => Some(true),

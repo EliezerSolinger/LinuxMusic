@@ -59,6 +59,7 @@
 //! Ported to Rust; distributed under the program's GPL-2.0-or-later.
 
 use lm_base::Result;
+use lm_dsp::small_effects::Ramp;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
@@ -606,7 +607,7 @@ impl Dattorro {
         let predelay = predelay_samples(k.get(DT_PREDELAY), self.fs);
         let len = frames.len();
         for (n, frame) in frames.iter_mut().enumerate() {
-            let s = DtSet::between(&a, &b, n as f32 / len as f32);
+            let s = DtSet::between(&a, &b, Ramp::progress(n, len));
             self.tank.bandwidth.set(s.bandwidth);
             for d in &mut self.tank.damping {
                 d.set(s.damping);
@@ -825,7 +826,7 @@ impl Freeverb {
         let predelay = predelay_samples(k.get(FV_PREDELAY), f64::from(self.rate));
         let len = frames.len();
         for (n, frame) in frames.iter_mut().enumerate() {
-            let s = FvSet::between(&a, &b, n as f32 / len as f32);
+            let s = FvSet::between(&a, &b, Ramp::progress(n, len));
             self.fz += (target - self.fz) * self.fz_coef;
             let roomsize1 = s.roomsize + self.fz * (1.0 - s.roomsize);
             let damp1 = s.damp * (1.0 - self.fz);
@@ -1055,15 +1056,17 @@ impl SteelPlate {
     fn process(&mut self, frames: &mut [[f32; 2]], k: &Params) {
         let a = SteelSet::of(|i| k.ramp(i).from);
         let b = SteelSet::of(|i| k.ramp(i).to);
-        if self.fade.is_none() && self.banks[self.active].delay != b.delay {
+        // (the time is the knob's own value, not its glide's: the crossfade to a fresh plate is the glide)
+        let time = SteelSet::of(|i| k.target(i)).delay;
+        if self.fade.is_none() && self.banks[self.active].delay != time {
             self.active = 1 - self.active;
             self.banks[self.active].reset();
-            self.banks[self.active].set_time(b.delay);
+            self.banks[self.active].set_time(time);
             self.fade = Some(0.0);
         }
         let len = frames.len();
         for (n, frame) in frames.iter_mut().enumerate() {
-            let s = SteelSet::between(&a, &b, n as f32 / len as f32);
+            let s = SteelSet::between(&a, &b, Ramp::progress(n, len));
             let input = (frame[0] + frame[1]) * 0.5;
             let (l, r) = self.banks[self.active].sample(input, &s.fc, s.wet);
             let (l, r) = match self.fade {
@@ -1179,7 +1182,7 @@ impl Effect for PlateFamily {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Params::from_state(state, &KEYS)?;
+    let knobs = Params::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let model = view.choice("model", |k| MODEL_KEYS.iter().position(|s| *s == k))?;
     let rate = cx.spec.sample_rate;

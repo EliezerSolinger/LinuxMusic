@@ -117,7 +117,7 @@ fn active_from_key(key: &str) -> Option<usize> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     // No high- or low-pass on this unit: their switches are off and their slopes are not read (the core takes them)
     let sw = Switches::<BANDS> {

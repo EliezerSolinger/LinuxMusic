@@ -142,15 +142,15 @@ impl Filter {
 
     /// `filter_audio_module::params_changed`: the two glides take the new targets, and the filter is recalculated
     fn params_changed(&mut self) {
-        self.cutoff.set_inertia(self.knobs.get(FREQ));
-        self.resonance.set_inertia(self.knobs.get(RES));
+        self.cutoff.set_inertia(self.knobs.target(FREQ));
+        self.resonance.set_inertia(self.knobs.target(RES));
         self.calculate_filter();
     }
 
     /// `filter_module_with_inertia::calculate_filter`: the filter from the glides' current values, the ramps' length set
     /// to the inertia (in steps of a millisecond)
     fn calculate_filter(&mut self) {
-        let inertia = round_drm(self.knobs.get(INERTIA));
+        let inertia = round_drm(self.knobs.target(INERTIA));
         if inertia != self.cutoff.length() {
             self.cutoff.set_length(inertia);
             self.resonance.set_length(inertia);
@@ -255,7 +255,7 @@ impl Effect for Filter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;
     let rate = cx.spec.sample_rate;

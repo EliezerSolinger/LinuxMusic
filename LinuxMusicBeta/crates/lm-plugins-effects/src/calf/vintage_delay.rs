@@ -637,7 +637,7 @@ impl Effect for VintageDelay {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let timing = view.choice("timing", Timing::from_key)?;
     let mix = view.choice("mix_mode", Mix::from_key)?;

@@ -369,7 +369,7 @@ impl Effect for CurveDynamics {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let view = StateView::new(state);
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let curve = view.choice("function", |k| FUNCTION_KEYS.iter().position(|x| *x == k))?;
     let link = view.choice("stereoMode", Link::from_key)?;
     let rate = cx.spec.sample_rate;

@@ -51,7 +51,7 @@ use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
 use crate::calf::primitives::{Crossover, Vumeter};
-use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s, starts_step};
 
 /// Calf's filter modes (`crossover_filter_choices`), keys as the face derives them
 pub const MODE_KEYS: [&str; 3] = ["lr2", "lr4", "lr8"];
@@ -179,6 +179,10 @@ impl<const B: usize> Effect for Xover<B> {
     }
 
     fn process_split(&mut self, frames: &mut [[f32; 2]], outs: &mut [[[f32; 2]; GRID]]) {
+        // (what the settings derive follows the glided knobs)
+        if self.knobs.any_moving() && starts_step() {
+            self.params_changed();
+        }
         let size = self.buffer.len() as u32;
         let slots = Self::SLOTS as u32;
         for (i, frame) in frames.iter_mut().enumerate() {
@@ -266,7 +270,7 @@ pub fn build<const B: usize>(state: &Value, cx: &BuildContext<'_>) -> Result<Box
     for (v, key) in values.iter_mut().zip(keys(B)) {
         *v = view.param_f32(key)?;
     }
-    let knobs = Knobs::from_values(values);
+    let knobs = Knobs::from_values(values).all_continuous();
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))? as i32;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(Xover::<B>::new(knobs, rate, mode)))

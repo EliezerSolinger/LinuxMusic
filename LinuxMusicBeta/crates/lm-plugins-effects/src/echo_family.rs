@@ -67,7 +67,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, PARAMS_KEY, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, Transport, no_ports, put_f32s, raise_peaks};
+use crate::effect::{Effect, EffectProcessor, Knobs, Transport, cell_offset, no_ports, put_f32s, raise_peaks};
 
 pub const ID: &str = "echofamily";
 
@@ -348,9 +348,10 @@ const PF: usize = 10;
 type Frames = [[f32; PF]; GRID];
 
 /// The knob's value at frame `f` of a piece of `n` frames, and whether the knob moves over the piece
-fn at(k: &Knobs<29>, index: usize, f: usize, n: usize) -> (f32, bool) {
-    let r = k.ramp(index);
-    (r.at(f, n), r.from != r.to)
+fn at(k: &Knobs<29>, index: usize, f: usize, _n: usize) -> (f32, bool) {
+    // (a line over the grid cell, read at the frame's place in it: the same for any way the host cut its blocks)
+    let r = k.cell_ramp(index);
+    (r.at(cell_offset() + f), r.from != r.to)
 }
 
 /// The tape's frames of a piece. Returns which of the four distances move over the piece (a distance that holds is
@@ -915,7 +916,7 @@ impl Effect for EchoFamily {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", Mode::from_key)?;
     let sync = view.choice("sync", Note::from_key)?;

@@ -100,7 +100,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, raise_peaks};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_frames, cell_offset, no_ports, put_f32s, raise_peaks, starts_cell};
 
 pub const ID: &str = "chorusfamily";
 
@@ -657,6 +657,8 @@ struct ChorusI {
     time: f32,
     width: f32,
     rate: f32,
+    /// The delay and the width where the cell started
+    from: [f64; 2],
 }
 
 impl ChorusI {
@@ -664,7 +666,7 @@ impl ChorusI {
     fn new(fs: f64, rate: f32) -> Self {
         let mut lfo = Sine::default();
         lfo.set_f(f64::from(rate), fs, 0.0);
-        Self { fs, lfo, delay: Line::new(line_for(fs)), time: 0.0, width: 0.0, rate }
+        Self { fs, lfo, delay: Line::new(line_for(fs)), time: 0.0, width: 0.0, from: [0.0; 2], rate }
     }
 
     fn reset(&mut self) {
@@ -673,17 +675,21 @@ impl ChorusI {
 
     fn run(&mut self, frames: &mut [[f32; 2]], side: usize, p: &Cp) {
         let fs = self.fs;
-        let inv = 1.0 / frames.len() as f64;
         let ms = 0.001 * fs;
-        let t0 = f64::from(self.time);
-        self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
-        let dt = (f64::from(self.time) - t0) * inv;
-        let w0 = f64::from(self.width);
-        self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
-        // clamp, or we need future samples from the delay line
-        if f64::from(self.width) >= t0 - 3.0 {
-            self.width = (t0 - 3.0) as f32;
+        // The delay and the width glide over the grid cell, from where the last cell left them (the host's blocks
+        // end where they like, so the glide's length and place are the cell's, not the piece's)
+        let [t0, w0] = if starts_cell() { [f64::from(self.time), f64::from(self.width)] } else { self.from };
+        if starts_cell() {
+            self.from = [t0, w0];
+            self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
+            self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
+            // clamp, or we need future samples from the delay line
+            if f64::from(self.width) >= t0 - 3.0 {
+                self.width = (t0 - 3.0) as f32;
+            }
         }
+        let inv = 1.0 / cell_frames(frames.len()) as f64;
+        let dt = (f64::from(self.time) - t0) * inv;
         let dw = (f64::from(self.width) - w0) * inv;
         if self.rate != p.rate {
             self.rate = lim(p.rate, 0.0, 5.0);
@@ -693,8 +699,10 @@ impl ChorusI {
         }
         let (blend, ff, fb) = (level(p.blend, 0.0, 1.0), level(p.ff, 0.0, 1.0), level(p.fb, 0.0, 1.0));
         let n = frames.len();
-        let (mut t, mut w) = (t0, w0);
+        let off = cell_offset();
         for (i, frame) in frames.iter_mut().enumerate() {
+            let pos = (off + i) as f64;
+            let (t, w) = (t0 + dt * pos, w0 + dw * pos);
             let (blend, ff, fb) = (f64::from(blend.at(i, n)), f64::from(ff.at(i, n)), f64::from(fb.at(i, n)));
             let mut x = frame[side];
             let ti = (t as f32) as isize;
@@ -703,8 +711,6 @@ impl ChorusI {
             let c = self.delay.cubic((t + w * self.lfo.get()) as f32);
             x = (blend * f64::from(x) + ff * f64::from(c)) as f32;
             frame[side] = x;
-            t += dt;
-            w += dw;
         }
     }
 }
@@ -721,6 +727,8 @@ struct ChorusII {
     time: f32,
     width: f32,
     rate: f32,
+    /// The delay and the width where the cell started
+    from: [f64; 2],
 }
 
 impl ChorusII {
@@ -730,7 +738,7 @@ impl ChorusII {
         let tap = FracTap::new(fs, &mut rng);
         let (a, b) = hi_shelve(1000.0 / fs, 1.0, 6.0);
         let filter = Bq { a, b, h: 0, x: [0.0; 2], y: [0.0; 2] };
-        let mut c = Self { fs, tap, filter, delay: Line::new(line_for(fs)), time: 0.0, width: 0.0, rate };
+        let mut c = Self { fs, tap, filter, delay: Line::new(line_for(fs)), time: 0.0, width: 0.0, from: [0.0; 2], rate };
         c.set_rate(rate);
         c
     }
@@ -748,16 +756,20 @@ impl ChorusII {
 
     fn run(&mut self, frames: &mut [[f32; 2]], side: usize, p: &Cp) {
         let fs = self.fs;
-        let inv = 1.0 / frames.len() as f64;
         let ms = 0.001 * fs;
-        let t0 = f64::from(self.time);
-        self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
-        let dt = (f64::from(self.time) - t0) * inv;
-        let w0 = f64::from(self.width);
-        self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
-        if f64::from(self.width) >= t0 - 3.0 {
-            self.width = (t0 - 3.0) as f32;
+        // The delay and the width glide over the grid cell, from where the last cell left them (the host's blocks
+        // end where they like, so the glide's length and place are the cell's, not the piece's)
+        let [t0, w0] = if starts_cell() { [f64::from(self.time), f64::from(self.width)] } else { self.from };
+        if starts_cell() {
+            self.from = [t0, w0];
+            self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
+            self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
+            if f64::from(self.width) >= t0 - 3.0 {
+                self.width = (t0 - 3.0) as f32;
+            }
         }
+        let inv = 1.0 / cell_frames(frames.len()) as f64;
+        let dt = (f64::from(self.time) - t0) * inv;
         let dw = (f64::from(self.width) - w0) * inv;
         if self.rate != p.rate {
             self.set_rate(p.rate);
@@ -767,8 +779,10 @@ impl ChorusII {
         // feedback stops there, see the header)
         let fb = level(p.fb, 0.0, 0.5);
         let n = frames.len();
-        let (mut t, mut w) = (t0, w0);
+        let off = cell_offset();
         for (i, frame) in frames.iter_mut().enumerate() {
+            let pos = (off + i) as f64;
+            let (t, w) = (t0 + dt * pos, w0 + dw * pos);
             let (blend, ff, fb) = (f64::from(blend.at(i, n)), f64::from(ff.at(i, n)), f64::from(fb.at(i, n)));
             let mut x = frame[side];
             x = (f64::from(x) - fb * f64::from(self.delay.cubic(t as f32))) as f32;
@@ -777,8 +791,6 @@ impl ChorusII {
             let a = f64::from(self.tap.get(&self.delay, t, w));
             x = (blend * f64::from(x) + ff * a) as f32;
             frame[side] = x;
-            t += dt;
-            w += dw;
         }
     }
 }
@@ -796,6 +808,8 @@ struct StereoChorusI {
     delay: Line,
     lfo_l: Sine,
     lfo_r: Sine,
+    /// The delay and the width where the cell started
+    from: [f64; 2],
 }
 
 impl StereoChorusI {
@@ -806,7 +820,7 @@ impl StereoChorusI {
         let mut lfo_r = Sine::default();
         lfo_l.set_f(f64::from(rate), fs, 0.0);
         lfo_r.set_f(f64::from(rate), fs, f64::from(phase) * PI);
-        Self { fs, rate, phase, time: 0.0, width: 0.0, delay: Line::new(line_for(fs)), lfo_l, lfo_r }
+        Self { fs, rate, phase, time: 0.0, width: 0.0, from: [0.0; 2], delay: Line::new(line_for(fs)), lfo_l, lfo_r }
     }
 
     fn reset(&mut self) {
@@ -815,16 +829,20 @@ impl StereoChorusI {
 
     fn run(&mut self, frames: &mut [[f32; 2]], p: &Cp) {
         let fs = self.fs;
-        let inv = 1.0 / frames.len() as f64;
         let ms = 0.001 * fs;
-        let t0 = f64::from(self.time);
-        self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
-        let dt = (f64::from(self.time) - t0) * inv;
-        let w0 = f64::from(self.width);
-        self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
-        if f64::from(self.width) >= t0 - 1.0 {
-            self.width = (t0 - 1.0) as f32;
+        // The delay and the width glide over the grid cell, from where the last cell left them (the host's blocks
+        // end where they like, so the glide's length and place are the cell's, not the piece's)
+        let [t0, w0] = if starts_cell() { [f64::from(self.time), f64::from(self.width)] } else { self.from };
+        if starts_cell() {
+            self.from = [t0, w0];
+            self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
+            self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
+            if f64::from(self.width) >= t0 - 1.0 {
+                self.width = (t0 - 1.0) as f32;
+            }
         }
+        let inv = 1.0 / cell_frames(frames.len()) as f64;
+        let dt = (f64::from(self.time) - t0) * inv;
         let dw = (f64::from(self.width) - w0) * inv;
         if self.rate != p.rate || self.phase != p.phase {
             self.rate = lim(p.rate, 0.0, 5.0);
@@ -836,8 +854,10 @@ impl StereoChorusI {
         }
         let (blend, ff, fb) = (level(p.blend, 0.0, 1.0), level(p.ff, 0.0, 1.0), level(p.fb, 0.0, 1.0));
         let n = frames.len();
-        let (mut t, mut w) = (t0, w0);
+        let off = cell_offset();
         for (i, frame) in frames.iter_mut().enumerate() {
+            let pos = (off + i) as f64;
+            let (t, w) = (t0 + dt * pos, w0 + dw * pos);
             let (blend, ff, fb) = (f64::from(blend.at(i, n)), f64::from(ff.at(i, n)), f64::from(fb.at(i, n)));
             let mut x = 0.5 * (frame[0] + frame[1]);
             let ti = (t as f32) as isize;
@@ -847,8 +867,6 @@ impl StereoChorusI {
             let r = (blend * f64::from(x) + ff * f64::from(self.delay.cubic((t + w * self.lfo_r.get()) as f32))) as f32;
             frame[0] = l;
             frame[1] = r;
-            t += dt;
-            w += dw;
         }
     }
 }
@@ -865,6 +883,8 @@ struct StereoChorusII {
     delay: Line,
     left: (Roessler, Lp1),
     right: (Roessler, Lp1),
+    /// The delay and the width where the cell started
+    from: [f64; 2],
 }
 
 impl StereoChorusII {
@@ -875,7 +895,7 @@ impl StereoChorusII {
         let sr = rng.frandom();
         let left = (Roessler::init(0.001, sl), Lp1::new(3.0 / fs));
         let right = (Roessler::init(0.001, sr), Lp1::new(3.0 / fs));
-        let mut c = Self { fs, rate, time: 0.0, width: 0.0, delay: Line::new(line_for(fs)), left, right };
+        let mut c = Self { fs, rate, time: 0.0, width: 0.0, from: [0.0; 2], delay: Line::new(line_for(fs)), left, right };
         c.set_rate(rate);
         c
     }
@@ -895,22 +915,28 @@ impl StereoChorusII {
 
     fn run(&mut self, frames: &mut [[f32; 2]], p: &Cp) {
         let fs = self.fs;
-        let inv = 1.0 / frames.len() as f64;
         let ms = 0.001 * fs;
-        let t0 = f64::from(self.time);
-        self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
-        let dt = (f64::from(self.time) - t0) * inv;
-        let w0 = f64::from(self.width);
-        self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
-        if f64::from(self.width) >= t0 - 1.0 {
-            self.width = (t0 - 1.0) as f32;
+        // The delay and the width glide over the grid cell, from where the last cell left them (the host's blocks
+        // end where they like, so the glide's length and place are the cell's, not the piece's)
+        let [t0, w0] = if starts_cell() { [f64::from(self.time), f64::from(self.width)] } else { self.from };
+        if starts_cell() {
+            self.from = [t0, w0];
+            self.time = (f64::from(lim(p.delay, 2.5, 40.0)) * ms) as f32;
+            self.width = (f64::from(lim(p.width, 0.5, 10.0)) * ms) as f32;
+            if f64::from(self.width) >= t0 - 1.0 {
+                self.width = (t0 - 1.0) as f32;
+            }
         }
+        let inv = 1.0 / cell_frames(frames.len()) as f64;
+        let dt = (f64::from(self.time) - t0) * inv;
         let dw = (f64::from(self.width) - w0) * inv;
         self.set_rate(p.rate);
         let (blend, ff, fb) = (level(p.blend, 0.0, 1.0), level(p.ff, 0.0, 1.0), level(p.fb, 0.0, 1.0));
         let n = frames.len();
-        let (mut t, mut w) = (t0, w0);
+        let off = cell_offset();
         for (i, frame) in frames.iter_mut().enumerate() {
+            let pos = (off + i) as f64;
+            let (t, w) = (t0 + dt * pos, w0 + dw * pos);
             let (blend, ff, fb) = (f64::from(blend.at(i, n)), f64::from(ff.at(i, n)), f64::from(fb.at(i, n)));
             let mut x = 0.5 * (frame[0] + frame[1]);
             let ti = (t as f32) as isize;
@@ -922,8 +948,6 @@ impl StereoChorusII {
             let r = (blend * f64::from(x) + ff * f64::from(self.delay.cubic((t + w * mr) as f32))) as f32;
             frame[0] = l;
             frame[1] = r;
-            t += dt;
-            w += dw;
         }
     }
 }
@@ -1448,7 +1472,7 @@ impl Effect for ChorusFamily {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate;

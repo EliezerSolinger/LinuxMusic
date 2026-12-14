@@ -58,7 +58,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_offset, no_ports, put_f32s};
 
 pub const ID: &str = "detaildyn";
 
@@ -627,7 +627,8 @@ impl Effect for DetailDyn {
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let k = self.knobs;
         let mode = self.mode;
-        let r: [_; KNOBS] = std::array::from_fn(|i| k.ramp(i));
+        let r: [_; KNOBS] = std::array::from_fn(|i| k.cell_ramp(i));
+        let off = cell_offset();
         let len = frames.len();
         let sc_on = k.get(SIDECHAIN).clamp(0.0, 1.0) > 0.1;
         let monitor = k.get(MONITOR).clamp(0.0, 1.0) > 0.1;
@@ -639,19 +640,23 @@ impl Effect for DetailDyn {
         let mut start = 0;
         let nyquist = 0.49 * rate;
         while start < len {
-            let end = (start + GLIDE_STEP).min(len);
-            let hz = [
-                r[FREQ].at(start, len).clamp(2000.0, 16000.0),
-                r[SPLIT_LOW].at(start, len).clamp(20.0, nyquist),
-                r[SPLIT_HIGH].at(start, len).clamp(20.0, nyquist),
-            ];
-            let (freq, split) = (hz[0], [hz[1], hz[2]]);
-            for side in &mut self.sides {
-                side.refresh(mode, freq, split, rate);
+            // (the steps are on the cell's own count of frames: the host's blocks end where they like)
+            let place = off + start;
+            let end = (start + GLIDE_STEP - place % GLIDE_STEP).min(len);
+            if place % GLIDE_STEP == 0 {
+                let hz = [
+                    r[FREQ].at(place).clamp(2000.0, 16000.0),
+                    r[SPLIT_LOW].at(place).clamp(20.0, nyquist),
+                    r[SPLIT_HIGH].at(place).clamp(20.0, nyquist),
+                ];
+                let (freq, split) = (hz[0], [hz[1], hz[2]]);
+                for side in &mut self.sides {
+                    side.refresh(mode, freq, split, rate);
+                }
             }
             for (f, frame) in frames[start..end].iter_mut().enumerate() {
-                let f = start + f;
-                let v = |i: usize| r[i].at(f, len);
+                let f = off + start + f;
+                let v = |i: usize| r[i].at(f);
                 let (attack, sustain) = match mode {
                     TRANSIENT => ([v(ATTACK), 0.0, 0.0], [v(SUSTAIN), 0.0, 0.0]),
                     BANDS => {
@@ -696,7 +701,9 @@ impl Effect for DetailDyn {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    // (a band's split moves in 32 frames: a slower sweep carries more of the bands' energy into a detector that reacts
+    // to it, which is a step of the output's, see `split_moves_with_gains_stay_under_the_gain_ceiling`)
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas()).glide_steps(8);
     let view = StateView::new(state);
     let mode = view.choice("mode", mode_from_key)?.round() as usize;
     let rate = cx.spec.sample_rate;

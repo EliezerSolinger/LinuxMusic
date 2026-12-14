@@ -914,7 +914,7 @@ impl Effect for Polish {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let character = StateView::new(state).choice("character", Character::from_key)?;
     let rate = cx.spec.sample_rate as f32;
     EffectProcessor::build(cx, || Ok(Polish::new(knobs, character, rate)))

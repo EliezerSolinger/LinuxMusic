@@ -54,7 +54,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, raise_peaks};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_frames, no_ports, put_f32s, raise_peaks, starts_cell};
 
 pub const ID: &str = "graphiceqfamily";
 
@@ -238,6 +238,8 @@ pub struct Caps {
     y: [[f32; CP]; 2],
     gain: [f32; CP],
     gf: [f32; CP],
+    /// The gains the glides are heading for (a knob's gain when the last glide began)
+    target: [f64; CP],
     mask: [f32; CP],
     x: [f32; 2],
     h: usize,
@@ -248,6 +250,7 @@ impl Caps {
     fn set_gains(&mut self, knobs: &Knobs<N>) {
         for i in 0..CP {
             self.gain[i] = adjusted(i, knobs.get(CP_AT + i));
+            self.target[i] = adjusted_f64(i, knobs.get(CP_AT + i));
         }
     }
 }
@@ -275,6 +278,7 @@ impl Band for Caps {
             y: [[0.0; CP]; 2],
             gain: [1.0; CP],
             gf: [1.0; CP],
+            target: [0.0; CP],
             mask: [1.0; CP],
             x: [0.0; 2],
             h: 0,
@@ -299,19 +303,23 @@ impl Band for Caps {
     }
 
     fn piece(&mut self, knobs: &Knobs<N>, n: usize) {
-        // the renormal constant changes sign every piece, as the original's every block
-        self.normal = -self.normal;
-        let one_over_n = if n > 0 { 1.0 / n as f64 } else { 1.0 };
-        for i in 0..CP {
-            let r = knobs.ramp(CP_AT + i);
-            if r.from == r.to {
-                self.gf[i] = 1.0;
-            } else {
-                let want = adjusted_f64(i, r.to);
-                self.gf[i] = (want / f64::from(self.gain[i])).powf(one_over_n) as f32;
+        // what is decided once for a grid cell is decided at its start, and kept for the pieces that go on with it (the
+        // host's blocks end where they like): the renormal constant changes sign, and a gain whose knob was turned
+        // glides to the new value over the cell (geometrically, a factor a frame)
+        if starts_cell() {
+            self.normal = -self.normal;
+            let one_over_n = 1.0 / cell_frames(n).max(1) as f64;
+            for i in 0..CP {
+                let want = adjusted_f64(i, knobs.target(CP_AT + i));
+                if want == self.target[i] {
+                    self.gf[i] = 1.0;
+                } else {
+                    self.target[i] = want;
+                    self.gf[i] = (want / f64::from(self.gain[i])).powf(one_over_n) as f32;
+                }
             }
+            masks(knobs, CP_SOLO_AT, &mut self.mask[..]);
         }
-        masks(knobs, CP_SOLO_AT, &mut self.mask[..]);
     }
 
     fn tick(&mut self, s: f32) -> f32 {
@@ -350,6 +358,8 @@ impl Band for Caps {
         self.x = old.x;
         self.h = old.h;
         self.gain = old.gain;
+        self.gf = old.gf;
+        self.target = old.target;
         self.normal = old.normal;
         true
     }
@@ -696,7 +706,7 @@ impl<B: Band> Effect for Graphic<B> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::<N>::from_state(state, &KEYS)?;
+    let knobs = Knobs::<N>::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;
     let ms = view.choice("ms", |k| match k {

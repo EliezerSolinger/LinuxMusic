@@ -764,7 +764,7 @@ impl Effect for MultibandCompressor {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", mode_from_key)?;
     let mut detection = [0.0_f32; BANDS];

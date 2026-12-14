@@ -158,7 +158,7 @@ fn rolloff_from_key(key: &str) -> Option<usize> {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mut band_active = [0usize; BANDS];
     for (slot, key) in band_active.iter_mut().zip(BAND_ACTIVE) {

@@ -592,7 +592,7 @@ impl Effect for ValveWarmth {
             side.sig.gliding = side.sig.pre != pre || side.sig.post != post;
         }
         if matches!(self.mode, Mode::Valve | Mode::ValveRect) {
-            self.move_steepness(steep_dist(k.get(steep_knob(self.mode))));
+            self.move_steepness(steep_dist(k.target(steep_knob(self.mode))));
         }
         for (f, frame) in frames.iter_mut().enumerate() {
             let tube = if tube_gliding {
@@ -637,7 +637,7 @@ impl Effect for ValveWarmth {
         for side in &mut self.sides {
             side.reset(pre, post);
         }
-        self.steps = Steps::new(steep_dist(k.get(steep_knob(self.mode))), self.rate);
+        self.steps = Steps::new(steep_dist(k.target(steep_knob(self.mode))), self.rate);
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
@@ -650,7 +650,7 @@ impl Effect for ValveWarmth {
         if (self.mode == Mode::ValveRect) == (old.mode == Mode::ValveRect) {
             std::mem::swap(&mut self.steps, &mut old.steps);
         } else {
-            self.steps = Steps::new(steep_dist(self.knobs.get(steep_knob(self.mode))), self.rate);
+            self.steps = Steps::new(steep_dist(self.knobs.target(steep_knob(self.mode))), self.rate);
             for side in &mut self.sides {
                 side.valve[0] = ValveMem::default();
             }
@@ -660,7 +660,7 @@ impl Effect for ValveWarmth {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(ValveWarmth::new(knobs, mode, rate)))

@@ -34,7 +34,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_frames, ends_cell, no_ports, put_f32s, starts_cell};
 
 pub const ID: &str = "calf-ringmodulator";
 
@@ -408,13 +408,20 @@ impl Effect for RingModulator {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        self.update();
-        self.activity = [0.0; 2];
+        // (Calf's per-block `params_changed` and the lights' window: once for a grid cell, at its start, whichever way
+        // the host cut its blocks: the sweeps move the modulators' frequencies, and a reset to the knobs' would step in
+        // wherever a block began)
+        if starts_cell() {
+            self.update();
+            self.activity = [0.0; 2];
+        }
         for frame in frames.iter_mut() {
             *frame = self.sample(frame[0], frame[1]);
         }
-        for m in &mut self.meters {
-            m.fall(frames.len());
+        if ends_cell() {
+            for m in &mut self.meters {
+                m.fall(cell_frames(frames.len()));
+            }
         }
     }
 
@@ -457,7 +464,7 @@ impl Effect for RingModulator {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let waves = [
         view.choice("mod_mode", wave_from_key)?,

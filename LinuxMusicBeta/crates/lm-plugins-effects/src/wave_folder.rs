@@ -760,10 +760,7 @@ impl Effect for WaveFolder {
         let mode = self.mode;
         let k = &self.knobs;
         // a knob that moved since the last block glides across this one: its piece is evaluated per frame
-        let moving = (0..17).any(|i| {
-            let r = k.ramp(i);
-            r.from != r.to
-        });
+        let moving = (0..17).any(|i| k.moving(i));
         let first = piece_at(k, 0, frames_n);
         for f in frames.iter() {
             self.peaks[0] = self.peaks[0].max(f[0].abs()).max(f[1].abs());
@@ -827,7 +824,7 @@ impl Effect for WaveFolder {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", Mode::from_key)?;
     let over = view.choice("oversample", Over::from_key)?;

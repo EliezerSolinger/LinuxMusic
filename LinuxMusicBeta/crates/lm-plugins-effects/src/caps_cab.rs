@@ -748,7 +748,7 @@ impl Effect for CapsCab {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let design = view.choice("design", design_from_key)?;
     let speaker = view.choice("speaker", speaker_from_key)?;

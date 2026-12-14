@@ -518,7 +518,7 @@ impl Effect for StereoImage {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let solo = StateView::new(state).choice("solo", Solo::from_key)?;
     let rate = f64::from(cx.spec.sample_rate);

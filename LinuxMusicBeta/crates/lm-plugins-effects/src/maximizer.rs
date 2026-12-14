@@ -934,7 +934,7 @@ impl Effect for Maximizer {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(Maximizer::new(knobs, mode, rate)))

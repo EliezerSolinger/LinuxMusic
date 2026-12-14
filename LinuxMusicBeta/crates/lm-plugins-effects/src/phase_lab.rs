@@ -321,7 +321,7 @@ impl SineOsc {
     fn get_phase(&self) -> f64 {
         let x0 = self.y[self.z];
         let x1 = self.b * self.y[self.z] - self.y[self.z ^ 1];
-        let phi = x0.asin();
+        let phi = x0.clamp(-1.0, 1.0).asin();
         if x1 < x0 { std::f64::consts::PI - phi } else { phi }
     }
 }
@@ -893,7 +893,7 @@ impl Effect for PhaseLab {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", Mode::from_key)?;
     let sync = view.choice("sync", Sync::from_key)?;

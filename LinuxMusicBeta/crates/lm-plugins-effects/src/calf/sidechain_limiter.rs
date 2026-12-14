@@ -647,7 +647,7 @@ impl Effect for SidechainLimiter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", mode_from_key)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || {

@@ -12,7 +12,7 @@
 //! Signal path, per side: the low peak, then the mid peak, then the high shelf (all direct form I, `flush_to_zero` on
 //! each output as in the original). The original sets its coefficients once per host piece, so a moved knob steps
 //! there; here the gains glide over the piece (`Knobs::ramp`), and the coefficients follow them every
-//! `RETUNE_FRAMES` frames, so a moved knob does not click. With the knobs still, the two are the same.
+//! glide step, so a moved knob does not click. With the knobs still, the two are the same.
 //!
 //! The original reports a latency of 3 samples with an `XXX is this right?` comment. The chain is three causal IIR
 //! sections with no lookahead, so the true latency is 0 samples; `latency()` is therefore the default 0 here, and the
@@ -31,7 +31,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, mid, no_ports, starts_step};
 
 pub const ID: &str = "isolator";
 const KEYS: [&str; 3] = ["lowGain", "midGain", "highGain"];
@@ -48,8 +48,6 @@ const LN_2_2: f32 = 0.346_573_59;
 /// A band's centre stays below this fraction of the sample rate: at the Nyquist frequency sin(w) is 0 and the peak's
 /// coefficients would be infinite
 const MAX_FRACTION: f32 = 0.45;
-/// The coefficients are recomputed every this many frames while a gain glides
-const RETUNE_FRAMES: usize = 32;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -185,9 +183,14 @@ impl Effect for Isolator {
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let n = frames.len();
         let ramps = [0, 1, 2].map(|i| self.knobs.ramp(i));
-        for (start, piece) in (0..n).step_by(RETUNE_FRAMES).map(|s| (s, (s + RETUNE_FRAMES).min(n))) {
-            let middle = (start + piece) / 2;
-            self.retune(ramps.map(|r| r.at(middle, n)));
+        // (the coefficients follow the glide once for each of its steps, from the middle of the step, and are kept for
+        // the pieces that go on with it: the host's blocks end where they like)
+        let gliding = ramps.iter().any(|r| r.from != r.to);
+        if !gliding || starts_step() {
+            self.retune(ramps.map(mid));
+        }
+        {
+            let (start, piece) = (0, n);
             for frame in &mut frames[start..piece] {
                 for (side, chain) in self.sides.iter_mut().enumerate() {
                     // (a non-finite sample is taken as silence, so it cannot reach the memories)
@@ -224,7 +227,7 @@ impl Effect for Isolator {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     EffectProcessor::build(cx, || Ok(Isolator::new(knobs, rate)))
 }

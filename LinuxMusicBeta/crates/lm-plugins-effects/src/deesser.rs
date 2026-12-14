@@ -235,7 +235,7 @@ impl Effect for DeEsser {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x0de3_55e2u64;
     EffectProcessor::build(cx, || {

@@ -678,7 +678,7 @@ impl Effect for Compress {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let link = StateView::new(state).choice("stereoLink", StereoLink::from_key)?;
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)

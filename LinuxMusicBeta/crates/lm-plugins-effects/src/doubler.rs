@@ -50,12 +50,11 @@
 //! Ported to Rust; distributed under the program's GPL-2.0-or-later.
 
 use lm_base::Result;
-use lm_dsp::small_effects::Ramp;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{CellRamp, Effect, EffectProcessor, Knobs, cell_offset, no_ports};
 
 pub const ID: &str = "doubler";
 
@@ -290,9 +289,8 @@ impl Sound {
 }
 
 /// The map of a knob's ramp (from the last piece's end to now) through a function of its value
-fn ramped(knobs: &Knobs<KNOBS>, index: usize, f: impl Fn(f32) -> f32) -> Ramp {
-    let r = knobs.ramp(index);
-    Ramp { from: f(r.from), to: f(r.to) }
+fn ramped(knobs: &Knobs<KNOBS>, index: usize, f: impl Fn(f32) -> f32) -> CellRamp {
+    knobs.cell_ramp(index).map(f)
 }
 
 /// The delay's depth in samples for a pitch knob value: a few samples, from 5 (at pitch 0) to 0.6 (at pitch 1), limited
@@ -308,21 +306,21 @@ fn depth_of(pitch: f32, rate: u32, ring_len: usize) -> f32 {
 struct Settings {
     pitch_h: f32,
     time_h: f32,
-    depth: Ramp,
-    dry: Ramp,
-    wet: Ramp,
-    dry_pos_l: Ramp,
-    dry_pos_r: Ramp,
-    wet_pos_l: Ramp,
-    wet_pos_r: Ramp,
+    depth: CellRamp,
+    dry: CellRamp,
+    wet: CellRamp,
+    dry_pos_l: CellRamp,
+    dry_pos_r: CellRamp,
+    wet_pos_l: CellRamp,
+    wet_pos_r: CellRamp,
 }
 
 impl Settings {
     fn of(knobs: &Knobs<KNOBS>, rate: u32, ring_len: usize) -> Settings {
-        let pitch_knob = limit(knobs.get(PITCH), 0.0, 1.0);
+        let pitch_knob = limit(knobs.target(PITCH), 0.0, 1.0);
         Settings {
             pitch_h: pitch_knob + 0.75,
-            time_h: limit(knobs.get(TIME), 0.0, 1.0) + 0.5,
+            time_h: limit(knobs.target(TIME), 0.0, 1.0) + 0.5,
             depth: ramped(knobs, PITCH, |p| depth_of(p, rate, ring_len)),
             dry: ramped(knobs, DRY_LEVEL, |x| db2lin(limit(x, -90.0, 20.0))),
             wet: ramped(knobs, WET_LEVEL, |x| db2lin(limit(x, -90.0, 20.0))),
@@ -350,7 +348,7 @@ impl Doubler {
         let s = Settings::of(&self.knobs, self.rate, ring_len);
         let sr = self.rate as f32;
         let buflen = ring_len as f32;
-        let n = frames.len();
+        let off = cell_offset();
         let snd = &mut self.sound;
 
         // the tracking values changed: the walks glide to the new tables (TAP's run, at its start)
@@ -370,7 +368,7 @@ impl Doubler {
             snd.pitch.step(s.pitch_h, &mut snd.rng);
             snd.time.step(s.time_h, &mut snd.rng);
 
-            let depth = s.depth.at(f, n);
+            let depth = s.depth.at(off + f);
             let delay = 12.5_f32.mul_add(snd.time.value, 37.5);
             let fpos = (snd.pitch.value - 1.0).mul_add(depth, (sr * NEG_MS).mul_add(delay, buflen - 1.0));
             let k_pos = fpos.floor();
@@ -380,15 +378,15 @@ impl Doubler {
             let (a_l, b_l) = (snd.ring_l.read(k), snd.ring_l.read(k + 1));
             let (a_r, b_r) = (snd.ring_r.read(k), snd.ring_r.read(k + 1));
 
-            let dry = s.dry.at(f, n);
-            let wet = s.wet.at(f, n);
+            let dry = s.dry.at(off + f);
+            let wet = s.wet.at(off + f);
             let dry_l = dry * in_l;
             let dry_r = dry * in_r;
             let wet_l = wet * ((1.0 - rem) * a_l + rem * b_l);
             let wet_r = wet * ((1.0 - rem) * a_r + rem * b_r);
 
-            let (dpl, dpr) = (s.dry_pos_l.at(f, n), s.dry_pos_r.at(f, n));
-            let (wpl, wpr) = (s.wet_pos_l.at(f, n), s.wet_pos_r.at(f, n));
+            let (dpl, dpr) = (s.dry_pos_l.at(off + f), s.dry_pos_r.at(off + f));
+            let (wpl, wpr) = (s.wet_pos_l.at(off + f), s.wet_pos_r.at(off + f));
             let out_l = dpl * dry_l + (1.0 - dpr) * dry_r + wpl * wet_l + (1.0 - wpr) * wet_r;
             let out_r = (1.0 - dpl) * dry_l + dpr * dry_r + (1.0 - wpl) * wet_l + wpr * wet_r;
             *frame = [out_l, out_r];
@@ -425,7 +423,7 @@ impl Effect for Doubler {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(Doubler::new(knobs, rate)))
 }

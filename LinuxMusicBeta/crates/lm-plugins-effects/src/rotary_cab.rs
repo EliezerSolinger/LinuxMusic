@@ -51,7 +51,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Ve
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_frames, cell_offset, ends_cell, no_ports, put_f32s};
 
 pub const ID: &str = "rotarycab";
 
@@ -394,12 +394,14 @@ impl RotaryCab {
         let pmdepth_h = depth(freq_h, rate_f, self.buflen);
         let pmdepth_b = depth(freq_b, rate_f, self.buflen);
         let base = (self.buflen / 2) as f32;
+        // (the phases count from the cell's start: the host's blocks end where they like)
+        let offset = cell_offset();
 
         for (k, frame) in frames.iter_mut().enumerate() {
             let t = first + k;
             let mic = limit(mic_ramp.at(t, total), 0.0, MIC_MAX);
             let hrbal = limit(bal_ramp.at(t, total), 0.0, 1.0);
-            let k = k as f32;
+            let k = (offset + k) as f32;
             let mut x = [frame[0], frame[1]];
             let mut lo = [0.0f32; 2];
             let mut hi = [0.0f32; 2];
@@ -450,10 +452,12 @@ impl RotaryCab {
             frame[1] = out[1];
         }
 
-        // the phases go on by the piece's length
-        let count = n as f32;
-        e.phase_h = wrap(e.phase_h + TURN * freq_h * count / rate_f);
-        e.phase_b = wrap(e.phase_b + TURN * freq_b * count / rate_f);
+        // the phases go on by the cell's length, when the cell is done
+        if ends_cell() {
+            let count = cell_frames(n) as f32;
+            e.phase_h = wrap(e.phase_h + TURN * freq_h * count / rate_f);
+            e.phase_b = wrap(e.phase_b + TURN * freq_b * count / rate_f);
+        }
     }
 }
 
@@ -466,12 +470,14 @@ impl Effect for RotaryCab {
         let total = frames.len();
         for (i, piece) in frames.chunks_mut(GRID).enumerate() {
             self.run_piece(piece, i * GRID, total);
-            // the speeds move toward the switch's targets over the piece's length
-            let (horn_target, drum_target) = Self::targets(&self.knobs);
-            let dt = piece.len() as f32 / self.rate as f32;
-            let e = &mut self.engine;
-            ramp(&mut e.horn, horn_target, HORN_UP, HORN_DOWN, dt);
-            ramp(&mut e.drum, drum_target, ROTOR_UP, ROTOR_DOWN, dt);
+            // the speeds move toward the switch's targets over the cell's length (when the cell is done)
+            if ends_cell() {
+                let (horn_target, drum_target) = Self::targets(&self.knobs);
+                let dt = cell_frames(piece.len()) as f32 / self.rate as f32;
+                let e = &mut self.engine;
+                ramp(&mut e.horn, horn_target, HORN_UP, HORN_DOWN, dt);
+                ramp(&mut e.drum, drum_target, ROTOR_UP, ROTOR_DOWN, dt);
+            }
         }
         self.knobs.settle();
     }
@@ -496,7 +502,7 @@ impl Effect for RotaryCab {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || Ok(RotaryCab::new(knobs, rate)))
 }

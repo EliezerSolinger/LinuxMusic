@@ -39,7 +39,7 @@ use std::any::Any;
 use lm_base::Result;
 use lm_dsp::small_effects::Ramp;
 use lm_render::{Adopted, EventKind, PluginRequest, ProcessContext, Processor};
-use lm_state::Value;
+use lm_state::{NodeSchema, Scale, Value};
 
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Ports, StateView};
@@ -103,6 +103,12 @@ pub trait Effect: Send + 'static {
     /// [`Effect::process`] with the key's frames (as many as `frames`, the same stretch of time): `Some` when
     /// something is routed to the sidechain port, `None` when not (then the effect uses its own signal as the key).
     /// Only an effect with [`Effect::SIDECHAIN`] is called with `Some`; the default ignores the key. Never allocates
+    /// The frames until a boundary of the unit's own (a block of its own count of frames) that a piece must end at,
+    /// so that the next starts on it whatever the host's blocks and the events cut: `usize::MAX` for none
+    fn next_cut(&self) -> usize {
+        usize::MAX
+    }
+
     fn process_keyed(&mut self, frames: &mut [[f32; 2]], _key: Option<&[[f32; 2]]>) {
         self.process(frames);
     }
@@ -162,6 +168,107 @@ pub fn raise_peaks(peaks: &mut [f32; 2], frames: &[[f32; 2]]) {
     }
 }
 
+/// The steps of a default glide (20 ms) at `rate`
+fn glide_steps(rate: u32) -> u16 {
+    ((GLIDE_S * f64::from(rate) / STEP as f64).round() as u32).clamp(1, u32::from(u16::MAX)) as u16
+}
+
+/// The most events kept waiting for the next grid cell (more than that are applied at once)
+const PENDING: usize = 1024;
+
+/// A glide moves in steps of this many frames (the pieces are cut at them while a knob glides): small enough for
+/// the staircase to be inaudible, and it divides the grid
+const STEP: usize = 4;
+/// The length of a knob's glide, in seconds
+const GLIDE_S: f64 = 0.020;
+
+thread_local! {
+    /// The wrapper is processing (outside it an effect driven by hand has no time line: its knobs do not glide)
+    static IN_WRAPPER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The glide step (engine frame count over [`STEP`]) of the piece being processed, and of the last one
+    static ABS_STEP: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+    /// The step by which the glides started since the wrapper last looked are over
+    static GLIDE_END: std::cell::Cell<i64> = const { std::cell::Cell::new(i64::MIN) };
+    /// The steps of a default glide at the rate being processed
+    static GLIDE_STEPS: std::cell::Cell<u16> = const { std::cell::Cell::new(240) };
+    /// Whether the piece being processed ends a glide step; true outside the wrapper
+    static ENDS_STEP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// The piece being processed is in a cell cut at the glide's steps (see [`unit_offset`])
+    static STEP_MODE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Whether the piece being processed ends a grid cell (see [`Knobs::settle`]); true outside the wrapper
+    static ENDS_CELL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// Whether the piece being processed starts a grid cell (see [`starts_cell`]); true outside the wrapper
+    static STARTS_CELL: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+    /// How far into its grid cell the piece being processed starts (see [`cell_offset`]); 0 outside the wrapper
+    static CELL_OFFSET: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many frames into its grid cell the piece being processed starts (0 for a piece that starts a cell, and outside
+/// the wrapper). A position within the cell (a phase counted from the cell's start) is this plus the frame's index in
+/// the piece.
+pub fn cell_offset() -> usize {
+    CELL_OFFSET.with(std::cell::Cell::get)
+}
+
+/// Whether the piece being processed starts a grid cell (a cell of [`GRID`] frames of the engine's frame count). What
+/// an effect works out once per piece (a control rate: filter bands from an LFO, a coefficient from a knob) must be
+/// worked out only when this is true, and kept for the pieces that go on with the cell: the host cuts its blocks
+/// where it likes, and a decision taken at the start of every piece would depend on where. True outside the wrapper
+/// (an effect driven by hand: every call is a cell).
+pub fn starts_cell() -> bool {
+    STARTS_CELL.with(std::cell::Cell::get)
+}
+
+/// Whether the piece being processed starts a glide step (a few frames of the engine's frame count: [`STEP`]). While
+/// a knob glides, what an effect works out once per piece from it (coefficients) is worked out when this is true,
+/// and kept for the pieces that go on with the step: a host's block may end inside a step. True outside the wrapper.
+pub fn starts_step() -> bool {
+    !IN_WRAPPER.with(std::cell::Cell::get) || cell_offset() % STEP == 0
+}
+
+/// The pieces of a cell in which a knob glides are cut at the glide's steps ([`STEP`] frames); the other cells are
+/// cut at the grid. What an effect advances once per piece (a phase) is advanced by the unit of the cells it is in:
+/// these tell the unit's length, the piece's place in it and whether the piece ends it, as `cell_offset`, `ends_cell`
+/// and `cell_frames` do for the grid cell.
+pub fn unit_len() -> usize {
+    if STEP_MODE.with(std::cell::Cell::get) { STEP } else { GRID }
+}
+
+/// How many frames into its unit (see [`unit_len`]) the piece starts
+pub fn unit_offset() -> usize {
+    cell_offset() % unit_len()
+}
+
+/// Whether the piece ends its unit
+pub fn ends_unit() -> bool {
+    if STEP_MODE.with(std::cell::Cell::get) { ENDS_STEP.with(std::cell::Cell::get) } else { ends_cell() }
+}
+
+/// The frames the piece's unit has: `n` when the piece is the whole of it (or no wrapper drives the effect), else
+/// the unit's length
+pub fn unit_frames(n: usize) -> usize {
+    if !IN_WRAPPER.with(std::cell::Cell::get) || (unit_offset() == 0 && ends_unit()) { n } else { unit_len() }
+}
+
+/// A ramp's value in the middle of its glide step (the ramp itself when it holds)
+pub fn mid(r: Ramp) -> f32 {
+    if r.from == r.to { r.to } else { r.from + (r.to - r.from) * 0.5 }
+}
+
+/// Whether the piece being processed ends a grid cell: what an effect advances once per piece (a phase by the
+/// piece's frames, a beat counter) is advanced when this is true, by [`cell_frames`], and not in every piece
+pub fn ends_cell() -> bool {
+    ENDS_CELL.with(std::cell::Cell::get)
+}
+
+/// The frames the piece's cell has: `n` (the piece's own) when the piece is the whole cell, or when no wrapper drives
+/// the effect (every call is a cell), else [`GRID`]. A control that moves by the frames of its cell (a glide's share,
+/// a phase advance) moves by this, once, at the cell's start or end, so it does not depend on how the host cut its
+/// blocks.
+pub fn cell_frames(n: usize) -> usize {
+    if starts_cell() && ends_cell() { n } else { GRID }
+}
+
 /// The most extra outputs an effect can have
 pub const MAX_EXTRA_OUTPUTS: usize = 8;
 
@@ -176,6 +283,16 @@ pub struct EffectProcessor<E: Effect> {
     key: [[f32; 2]; GRID],
     /// The extra outputs' frames of the piece (the first `E::EXTRA_OUTPUTS` are used)
     extra: Vec<[[f32; 2]; GRID]>,
+    /// Parameter events that fell in a grid cell the host's block ended in: they take effect at the next cell's start
+    /// (the absolute frame they fell on, the event), so where the host cuts its blocks never moves them
+    pending: Vec<(u64, EventKind)>,
+    /// The step the knobs' glides are over by: until then the pieces are cut at the glide's steps
+    glide_until: i64,
+    /// The glide's default length in steps at this rate
+    steps: u16,
+    /// The glide step after the last frame this instance processed (its own time line: an adopting instance
+    /// starts the glides from it, never from what another instance left in the thread's state)
+    last_step: i64,
 }
 
 impl<E: Effect> std::fmt::Debug for EffectProcessor<E> {
@@ -210,6 +327,10 @@ impl<E: Effect> EffectProcessor<E> {
             piece: [[0.0; 2]; GRID],
             key: [[0.0; 2]; GRID],
             extra: vec![[[0.0; 2]; GRID]; E::EXTRA_OUTPUTS],
+            pending: Vec::with_capacity(PENDING),
+            glide_until: i64::MIN,
+            steps: glide_steps(cx.spec.sample_rate),
+            last_step: 0,
         }))
     }
 
@@ -342,23 +463,77 @@ impl<E: Effect> Processor for EffectProcessor<E> {
         let origin = cx.transport.frame;
         let mut e = 0;
         let mut at = 0;
+        GLIDE_STEPS.with(|c| c.set(self.steps));
+        IN_WRAPPER.with(|c| c.set(true));
         while at < frames {
-            // The events due here (with the grid only: every event up to here)
-            while e < events.len() && (events[e].offset as usize) <= at {
-                self.event(events[e].kind);
-                e += 1;
+            let abs = origin + at as u64;
+            ABS_STEP.with(|c| c.set((abs / STEP as u64) as i64));
+            let cell_start = abs % GRID as u64 == 0;
+            if E::CUT_AT_EVENTS {
+                while e < events.len() && (events[e].offset as usize) <= at {
+                    self.event(events[e].kind);
+                    e += 1;
+                }
+            } else if cell_start {
+                // The events due: only at a cell's start, whichever way the host cut its blocks
+                if !self.pending.is_empty() {
+                    let mut pending = std::mem::take(&mut self.pending);
+                    for (_, kind) in pending.drain(..) {
+                        self.event(kind);
+                    }
+                    self.pending = pending;
+                }
+                while e < events.len() && (events[e].offset as usize) <= at {
+                    self.event(events[e].kind);
+                    e += 1;
+                }
             }
-            let grid = GRID - ((origin + at as u64) % GRID as u64) as usize;
+            // (while a knob glides, the pieces are cut at the glide's steps: the glide is smooth to a few frames)
+            let ended = GLIDE_END.with(|c| c.replace(i64::MIN));
+            // (a glide is over at a cell's end: the cells it is in are cut at its steps from their start)
+            let cells = (GRID / STEP) as i64;
+            self.glide_until = self.glide_until.max((ended + cells - 1).div_euclid(cells) * cells);
+            let step_mode = ((abs / STEP as u64) as i64) < self.glide_until;
+            let unit = if step_mode { STEP } else { GRID };
+            let grid = unit - (abs % unit as u64) as usize;
             let mut end = (at + grid).min(frames);
             if E::CUT_AT_EVENTS && e < events.len() {
                 end = end.min(events[e].offset as usize).max(at + 1);
             }
+            let cut = self.pairs.iter().map(E::next_cut).min().unwrap_or(usize::MAX);
+            end = end.min(at.saturating_add(cut.max(1)));
+            ENDS_CELL.with(|c| c.set((abs + (end - at) as u64) % GRID as u64 == 0));
+            ENDS_STEP.with(|c| c.set((abs + (end - at) as u64) % STEP as u64 == 0));
+            STEP_MODE.with(|c| c.set(step_mode));
+            STARTS_CELL.with(|c| c.set(cell_start));
+            lm_dsp::small_effects::set_ramp_window((abs % STEP as u64) as usize, STEP);
+            CELL_OFFSET.with(|c| c.set((abs % GRID as u64) as usize));
             self.run_piece(cx, at, end - at);
+            lm_dsp::small_effects::set_ramp_window(0, 0);
+            ENDS_STEP.with(|c| c.set(true));
+            STEP_MODE.with(|c| c.set(false));
+            ENDS_CELL.with(|c| c.set(true));
+            STARTS_CELL.with(|c| c.set(true));
+            CELL_OFFSET.with(|c| c.set(0));
             at = end;
         }
-        // Events past the block's end (none, from a well-behaved host) still count
+        self.last_step = ((origin + frames as u64) / STEP as u64) as i64;
+        IN_WRAPPER.with(|c| c.set(false));
+        // The events the last cell's end has not reached yet wait for the next cell's start (in the next block)
+        if frames == 0 {
+            // (no cell to wait for: an empty block's events count at once)
+            let mut pending = std::mem::take(&mut self.pending);
+            for (_, kind) in pending.drain(..) {
+                self.event(kind);
+            }
+            self.pending = pending;
+        }
         for ev in &events[e..] {
-            self.event(ev.kind);
+            if self.pending.len() < PENDING && frames > 0 {
+                self.pending.push((origin + u64::from(ev.offset), ev.kind));
+            } else {
+                self.event(ev.kind);
+            }
         }
         // A knob that changes the latency (a lookahead switched on): the host asks again and compensates (U23)
         let latency = self.pairs[0].latency();
@@ -386,11 +561,18 @@ impl<E: Effect> Processor for EffectProcessor<E> {
         if old.pairs.len() != self.pairs.len() {
             return Adopted::No;
         }
+        // (the thread's state is this pair's own while they adopt: the old instance's time line and this one's glide)
+        ABS_STEP.with(|c| c.set(old.last_step));
+        GLIDE_STEPS.with(|c| c.set(self.steps));
+        GLIDE_END.with(|c| c.set(i64::MIN));
         for (new, old) in self.pairs.iter_mut().zip(old.pairs.iter_mut()) {
             if !new.adopt(old) {
                 return Adopted::No;
             }
         }
+        self.last_step = old.last_step;
+        self.pending.append(&mut old.pending);
+        self.glide_until = self.glide_until.max(GLIDE_END.with(|c| c.replace(i64::MIN)));
         Adopted::Yes
     }
 
@@ -427,38 +609,158 @@ pub fn midi_ports(_: &Value) -> Ports {
     Ports { outputs: Vec::new(), sidechains: vec![lm_plugin::Port::midi("notes")] }
 }
 
-/// An effect's parameters, in the order of its schema's `params`: their values now, and the values the last piece
-/// ended at (a knob that ramps goes from one to the other over the piece in which it changed)
+/// A line over a grid cell (see [`Knobs::cell_ramp`])
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CellRamp {
+    pub from: f32,
+    pub to: f32,
+}
+
+impl CellRamp {
+    pub fn constant(value: f32) -> Self {
+        Self { from: value, to: value }
+    }
+
+    /// The same line through a function of the value (a unit conversion, a clamp)
+    pub fn map(self, f: impl Fn(f32) -> f32) -> Self {
+        Self { from: f(self.from), to: f(self.to) }
+    }
+
+    /// The value `pos` frames into the cell (`cell_offset() + the frame's index in the piece`): the line of the glide
+    /// step the frame is in (a piece does not cross a step while a knob glides)
+    #[inline]
+    pub fn at(&self, pos: usize) -> f32 {
+        if self.from == self.to {
+            self.to
+        } else {
+            self.from + (self.to - self.from) * ((pos % STEP) as f32 / STEP as f32)
+        }
+    }
+}
+
+/// An effect's parameters, in the order of its schema's `params`: their values now (what the knob was turned to), and
+/// the values the effect works from (what [`Knobs::ramp`] gives).
+///
+/// A knob turned does not jump, and does not glide within a piece (a glide whose length depended on the piece the
+/// host's block left would depend on the block): the value the effect works from moves to the new one in
+/// 20 ms of steps of a few frames each, so the glide is on the engine's frame count, the same for any block size.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Knobs<const N: usize> {
+    /// What the knob was turned to
     now: [f32; N],
-    before: [f32; N],
+    /// Where its glide started (the value it had when it was turned), and at which glide step of the engine's
+    /// frame count, and its length in steps (0: no glide)
+    from: [f32; N],
+    t0: [i64; N],
+    len: [u16; N],
+    /// The steps a turned knob takes to get there (0: the default, 20 ms at the rate)
+    cells: u16,
+    keys: [&'static str; N],
+    /// Read through the glide by `get`
+    smooth: [bool; N],
 }
 
 impl<const N: usize> Knobs<N> {
     /// From a complete state
-    pub fn from_state(state: &Value, keys: &[&str; N]) -> Result<Self> {
+    pub fn from_state(state: &Value, keys: &[&'static str; N]) -> Result<Self> {
         let view = StateView::new(state);
         let mut now = [0.0; N];
         for (v, key) in now.iter_mut().zip(keys) {
             *v = view.param_f32(key)?;
         }
-        Ok(Self { now, before: now })
+        let mut knobs = Self::from_values(now);
+        knobs.keys = *keys;
+        Ok(knobs)
+    }
+
+    /// Every continuous parameter of the unit's schema (not a stepped one) is read through its glide by
+    /// [`Knobs::get`]: the unit reads the value the knob has glided to, so what it works out from it moves smoothly
+    /// to the new value and does not step. (A stepped parameter, a choice or a switch, is read as it was set.)
+    #[must_use]
+    pub fn continuous(mut self, schemas: &[NodeSchema]) -> Self {
+        if let Some(first) = schemas.first() {
+            for (smooth, key) in self.smooth.iter_mut().zip(&self.keys) {
+                *smooth = first.params.iter().any(|p| p.key == *key && p.scale != Scale::Stepped);
+            }
+        }
+        self
     }
 
     /// From the values themselves (tests)
     pub fn from_values(now: [f32; N]) -> Self {
-        Self { now, before: now }
+        Self { now, from: now, t0: [0; N], len: [0; N], cells: 0, keys: [""; N], smooth: [false; N] }
+    }
+
+    /// How many glide steps (of a few frames) a turned knob takes to get to its new value (default: 20 ms at the
+    /// rate). Only a unit whose own glide is longer, or that must not glide, sets this.
+    #[must_use]
+    pub fn glide_steps(mut self, steps: u16) -> Self {
+        self.cells = steps.max(1);
+        self
+    }
+
+    fn steps(&self) -> u16 {
+        if self.cells == 0 { GLIDE_STEPS.with(std::cell::Cell::get) } else { self.cells }
+    }
+
+    /// The glide's value at glide step `k` of the engine's frame count: a line from where the knob was when it was
+    /// turned to where it was turned to, a pure function of the time, so the same for any way the host cut its blocks
+    fn at_step(&self, index: usize, k: i64) -> f32 {
+        let len = i64::from(self.len[index]);
+        if len == 0 {
+            return self.now[index];
+        }
+        let e = k - self.t0[index];
+        if e <= 0 {
+            self.from[index]
+        } else if e >= len {
+            self.now[index]
+        } else {
+            self.from[index] + (self.now[index] - self.from[index]) * (e as f32 / len as f32)
+        }
+    }
+
+    /// The value the effect works from now (the knob's own outside the wrapper, which has no time line)
+    fn cur(&self, index: usize) -> f32 {
+        if IN_WRAPPER.with(std::cell::Cell::get) { self.at_step(index, ABS_STEP.with(std::cell::Cell::get)) } else { self.now[index] }
+    }
+
+    fn next(&self, index: usize) -> f32 {
+        if IN_WRAPPER.with(std::cell::Cell::get) { self.at_step(index, ABS_STEP.with(std::cell::Cell::get) + 1) } else { self.now[index] }
     }
 
     /// A parameter event; an index past the parameters is ignored
     pub fn set(&mut self, index: usize, value: f32) {
-        if let Some(v) = self.now.get_mut(index).filter(|_| value.is_finite()) {
-            *v = value;
+        if index >= N || !value.is_finite() {
+            return;
+        }
+        if IN_WRAPPER.with(std::cell::Cell::get) {
+            let k = ABS_STEP.with(std::cell::Cell::get);
+            let here = self.at_step(index, k);
+            self.now[index] = value;
+            self.from[index] = here;
+            self.t0[index] = k;
+            if here == value {
+                self.len[index] = 0;
+            } else {
+                self.len[index] = self.steps();
+                GLIDE_END.with(|c| c.set(c.get().max(k + i64::from(self.len[index]))));
+            }
+        } else {
+            self.now[index] = value;
+            self.from[index] = value;
+            self.len[index] = 0;
         }
     }
 
+    /// The parameter's value (for a continuous one of a unit that asked for it with [`Knobs::continuous`]: where its
+    /// glide has got to)
     pub fn get(&self, index: usize) -> f32 {
+        if self.smooth[index] { self.cur(index) } else { self.now[index] }
+    }
+
+    /// The value the knob was turned to, whatever its glide
+    pub fn target(&self, index: usize) -> f32 {
         self.now[index]
     }
 
@@ -467,19 +769,58 @@ impl<const N: usize> Knobs<N> {
         self.now[index] >= 0.5
     }
 
-    /// From where the last piece ended to now
+    /// A knob's glide for `lm-dsp`: the line from where it is to where the next glide step reaches, over the step
+    /// (the wrapper tells `lm-dsp` where in the step a piece is, [`lm_dsp::small_effects::set_ramp_window`]), so the
+    /// output is the same for any way the host cut its blocks, and smooth to the sample
     pub fn ramp(&self, index: usize) -> Ramp {
-        Ramp { from: self.before[index], to: self.now[index] }
+        Ramp { from: self.cur(index), to: self.next(index) }
     }
 
-    /// The piece is done: the ramps end here
-    pub fn settle(&mut self) {
-        self.before = self.now;
+    /// The same line for an effect that works the knob into its own per-sample maths, read at a position in the
+    /// cell ([`CellRamp::at`])
+    pub fn cell_ramp(&self, index: usize) -> CellRamp {
+        CellRamp { from: self.cur(index), to: self.next(index) }
     }
 
-    /// Adopting: the ramps start where the old effect's ended, so a changed knob glides instead of jumping
+    /// Whether the knob's glide is on (from its first step to the one that reaches the value): what an effect keeps
+    /// from a knob (coefficients, a table) is made again while this is true, and not otherwise
+    pub fn moving(&self, index: usize) -> bool {
+        if !IN_WRAPPER.with(std::cell::Cell::get) || self.len[index] == 0 {
+            return false;
+        }
+        let e = ABS_STEP.with(std::cell::Cell::get) - self.t0[index];
+        (0..=i64::from(self.len[index])).contains(&e)
+    }
+
+    /// Whether any knob's glide is on
+    pub fn any_moving(&self) -> bool {
+        (0..N).any(|i| self.moving(i))
+    }
+
+    /// Every parameter is read through its glide (a unit whose parameters are all continuous and built from values)
+    #[must_use]
+    pub fn all_continuous(mut self) -> Self {
+        self.smooth = [true; N];
+        self
+    }
+
+    /// The glide is a function of the time, nothing is stepped: kept for the units that called it after a piece
+    pub fn settle(&mut self) {}
+
+    /// Adopting: the glides start where the old effect's were, so a changed knob glides instead of jumping
     pub fn adopt(&mut self, old: &Self) {
-        self.before = old.before;
+        let k = ABS_STEP.with(std::cell::Cell::get);
+        for i in 0..N {
+            let here = old.at_step(i, k);
+            self.from[i] = here;
+            self.t0[i] = k;
+            if here == self.now[i] {
+                self.len[i] = 0;
+            } else {
+                self.len[i] = self.steps();
+                GLIDE_END.with(|c| c.set(c.get().max(k + i64::from(self.len[i]))));
+            }
+        }
     }
 }
 

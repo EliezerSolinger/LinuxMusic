@@ -682,7 +682,7 @@ fn before_mix(old: f32, new: f32, t: f32) -> f32 {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mut kinds = [Kind::Clean; BANDS];
     for (kind, key) in kinds.iter_mut().zip(TYPE_KEYS) {

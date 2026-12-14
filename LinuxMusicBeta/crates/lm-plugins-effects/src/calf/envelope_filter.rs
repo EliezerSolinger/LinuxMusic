@@ -41,7 +41,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s, sidechain_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, put_f32s, sidechain_ports, starts_step};
 
 pub const ID: &str = "calf-envelopefilter";
 const KEYS: [&str; 11] = [
@@ -504,6 +504,10 @@ impl Effect for EnvelopeFilter {
     fn process_keyed(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
         // the detector listens to the key when the switch is on and a key is routed
         let key = key.filter(|_| self.knobs.on(SIDECHAIN_ENABLE));
+        // (the settings' derived constants follow the glided knobs)
+        if self.knobs.any_moving() && starts_step() {
+            self.params_changed();
+        }
         for (i, frame) in frames.iter_mut().enumerate() {
             // the detector: the peak of the two sides (of the key), times the activation gain
             let heard = key.map_or(*frame, |k| k[i]);
@@ -585,7 +589,7 @@ impl Effect for EnvelopeFilter {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;
     let rate = cx.spec.sample_rate;

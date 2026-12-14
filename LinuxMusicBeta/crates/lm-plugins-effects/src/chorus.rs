@@ -51,7 +51,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, starts_cell};
 
 pub const ID: &str = "chorus";
 const KEYS: [&str; 5] = ["rate", "depth", "level", "spread", "manual"];
@@ -277,6 +277,9 @@ struct Chorus {
     hiss: White,
     /// Where each line is in its sweep, for the live frame
     shown: [f32; LINES],
+    /// What each line's filters and stage take off the delay, worked out at each grid cell's start and kept for the
+    /// pieces that go on with the cell (the host's blocks end where they like)
+    take: [f32; LINES],
 }
 
 impl Chorus {
@@ -301,6 +304,7 @@ impl Chorus {
             line_noise: [White::new(seed), White::new(seed ^ 0x9e37_79b9), White::new(seed ^ 0x7f4a_7c15)],
             hiss: White::new(seed ^ 0x51ed_270b),
             shown: [-1.0; LINES],
+            take: [0.0; LINES],
         };
         me.now = me.target();
         me
@@ -368,8 +372,8 @@ impl Effect for Chorus {
         let wet_hp = 1.0 - (-std::f32::consts::TAU * WET_LOW / self.rate).exp();
 
         // The band follows each line's delay (the clock), and the filters' and the stage's own delay come off the line
-        let mut take = [0.0f32; LINES];
-        for (line, take) in take.iter_mut().enumerate() {
+        let mut take = self.take;
+        for (line, take) in take.iter_mut().enumerate().filter(|_| starts_cell()) {
             let samples = (self.now.manual + self.now.sweep * self.lfo(line)).max(SHORTEST * self.rate);
             let band = (CLOCK_BAND * self.rate / samples).min(BAND_TOP).min(self.rate * 0.45);
             self.before.set(line, band, self.rate);
@@ -377,6 +381,7 @@ impl Effect for Chorus {
             // (the group delay of a two-pole Butterworth at low frequencies: sqrt 2 / w, twice)
             *take = 2.0 * std::f32::consts::SQRT_2 * self.rate / (std::f32::consts::TAU * band) + STAGE_DELAY;
         }
+        self.take = take;
 
         for frame in frames.iter_mut() {
             let g = &mut self.now;
@@ -469,6 +474,7 @@ impl Effect for Chorus {
         std::mem::swap(&mut self.line_noise, &mut old.line_noise);
         std::mem::swap(&mut self.hiss, &mut old.hiss);
         (self.write, self.now, self.phase, self.shimmer_phase) = (old.write, old.now, old.phase, old.shimmer_phase);
+        self.take = old.take;
         true
     }
 
@@ -478,7 +484,7 @@ impl Effect for Chorus {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)

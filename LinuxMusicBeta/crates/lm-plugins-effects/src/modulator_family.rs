@@ -384,7 +384,7 @@ impl Effect for Modulator {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", mode_from_key)?;
     let tuning = view.choice("tuning", tuning_from_key)?;

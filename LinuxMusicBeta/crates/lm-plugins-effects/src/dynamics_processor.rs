@@ -280,7 +280,7 @@ impl Effect for Dynamics {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("stereoMode", StereoMode::from_key)?;
     let points: [f32; CURVE_POINTS] = curve(&reals(state, "curve")?);
     let rate = cx.spec.sample_rate as f32;

@@ -742,7 +742,7 @@ impl Effect for DynStrip {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = Mode::from_index(view.choice("mode", index_of(&MODE_KEYS))?);
     let peak_tracking = view.choice("tracking", index_of(&TRACKING_KEYS))? == 0;

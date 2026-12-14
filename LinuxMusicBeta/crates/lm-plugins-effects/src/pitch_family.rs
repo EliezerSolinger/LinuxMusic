@@ -1021,7 +1021,7 @@ impl Effect for Pitch {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = match view.choice("mode", mode_from_key)? as usize {
         0 => Mode::Phase,

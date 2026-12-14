@@ -532,7 +532,7 @@ impl Effect for Granular {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let range = StateView::new(state).choice("ringBufferLength", |key| RANGE_KEYS.iter().position(|k| *k == key))?;
     let rate = cx.spec.sample_rate as f32;
     let (_, max_pitch, ..) = limits(range);

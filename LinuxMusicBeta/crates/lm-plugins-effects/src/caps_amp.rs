@@ -1131,7 +1131,8 @@ impl Effect for CapsAmp {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = // (the CAPS original glides every gain over a run of 256 frames itself, from the knobs as they stand at its start)
+    Knobs::from_state(state, &KEYS)?;
     let view = StateView::new(state);
     let model = view.choice("model", model_from_key)?;
     let stack = view.choice("stack", stack_from_key)?;

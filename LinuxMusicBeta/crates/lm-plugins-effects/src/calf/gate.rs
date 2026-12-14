@@ -301,7 +301,7 @@ impl Effect for Gate {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let rms = view.choice("detection", rms_from_key)?;
     let average = view.choice("stereo_link", average_from_key)?;

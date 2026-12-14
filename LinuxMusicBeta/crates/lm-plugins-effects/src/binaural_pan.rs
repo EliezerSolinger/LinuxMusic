@@ -578,7 +578,7 @@ impl Effect for BinauralPan {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate;
     let fade_len = ((FADE_SECONDS * f64::from(rate)).round() as usize).max(1);
     let step = step_of(&knobs);

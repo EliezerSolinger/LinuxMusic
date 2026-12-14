@@ -473,6 +473,8 @@ struct Set {
 struct Path {
     rate: f32,
     fresh: bool,
+    /// Frames processed, counted for the crossover's steps (from the stream, not from the piece)
+    counted: usize,
     glide: f32,
     /// The knobs that glide, where they are now
     glided: Glided,
@@ -507,6 +509,7 @@ impl Path {
         Self {
             rate,
             fresh: true,
+            counted: 0,
             glide: 1.0 - (-1.0 / (GLIDE_MS * 0.001 * rate)).exp(),
             glided: Glided {
                 bands: [BandKnobs {
@@ -558,6 +561,7 @@ impl Path {
 
     fn reset(&mut self) {
         self.fresh = true;
+        self.counted = 0;
         self.crossover.reset();
         self.level = [[MIN_FLOOR; 2]; 3];
         self.rms = [[0.0; 2]; 3];
@@ -593,9 +597,10 @@ impl Path {
         let look = s.lookahead_frames.min(delay);
         let glide = self.glide;
         let crossover_glide = 1.0 - (-(XO_STEP as f32) / (SPLIT_GLIDE_MS * 0.001 * self.rate)).exp();
-        for (n, frame) in frames.iter_mut().enumerate() {
+        for frame in frames.iter_mut() {
             self.glided.toward(&s.glided, glide);
-            if n % XO_STEP == 0 {
+            self.counted = self.counted.wrapping_add(1);
+            if self.counted % XO_STEP == 1 {
                 self.crossover.follow(s.splits, crossover_glide);
             }
             let g = self.glided;
@@ -852,7 +857,7 @@ impl Effect for Multiband {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)
     let mut seed = 0x10aa_b3d5u64;

@@ -13,15 +13,48 @@ pub struct Ramp {
     pub to: f32,
 }
 
+std::thread_local! {
+    /// Where the call being processed sits in the stretch its ramps run over: the frames before it in the stretch
+    /// and the stretch's length. (0, 0): the call is the stretch (the legacy program's period)
+    static WINDOW: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// A host that cuts a ramp's stretch into calls (the stretch is a few frames of its own time line, and a block may
+/// end inside it) says where the next call sits in it: `before` frames of the stretch have gone, the stretch has
+/// `span` frames. [`Ramp::at`] then gives the value of the line at that place whatever the call's length, so the
+/// output does not depend on where the cuts fell. `(0, 0)` ends it: a ramp runs over the call.
+pub fn set_ramp_window(before: usize, span: usize) {
+    WINDOW.with(|w| w.set((before, span)));
+}
+
 impl Ramp {
     pub fn constant(value: f32) -> Self {
         Self { from: value, to: value }
     }
 
+    /// How far along its line frame @p f of a call of @p length frames is (0 to 1): the call's own length, or the
+    /// stretch the host set ([`set_ramp_window`])
+    #[inline]
+    pub fn progress(f: usize, length: usize) -> f32 {
+        let (before, span) = WINDOW.with(std::cell::Cell::get);
+        if span == 0 { f as f32 / length as f32 } else { (before + f) as f32 / span as f32 }
+    }
+
+    /// Its value at oversampled frame @p f (@p over to a frame) of a call of @p length frames
+    #[inline]
+    pub fn at_over(&self, f: usize, length: usize, over: usize) -> f32 {
+        if self.from == self.to {
+            return self.to;
+        }
+        let (before, span) = WINDOW.with(std::cell::Cell::get);
+        let t = if span == 0 { f as f32 / (length * over) as f32 } else { (before * over + f) as f32 / (span * over) as f32 };
+        lerp(self.from, self.to, t)
+    }
+
     /// Its value at frame @p f of a call of @p length frames
     #[inline]
     pub fn at(&self, f: usize, length: usize) -> f32 {
-        if self.from == self.to { self.to } else { lerp(self.from, self.to, f as f32 / length as f32) }
+        if self.from == self.to { self.to } else { lerp(self.from, self.to, Self::progress(f, length)) }
     }
 }
 

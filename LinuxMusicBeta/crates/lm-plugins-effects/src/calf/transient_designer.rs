@@ -41,7 +41,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, starts_step};
 
 pub const ID: &str = "calf-transientdesigner";
 const KEYS: [&str; 14] = [
@@ -519,6 +519,10 @@ impl Effect for Designer {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
+        // (what the settings derive follows the glided knobs)
+        if self.knobs.any_moving() && starts_step() {
+            self.refresh();
+        }
         for frame in frames.iter_mut() {
             let raw = (frame[0].abs() + frame[1].abs()) / 2.0;
             let mut l = frame[0] * self.level_in;
@@ -634,7 +638,7 @@ impl Effect for Designer {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let _view = view.choice("view", |k| VIEW_KEYS.iter().position(|x| *x == k))?;
     let hp_mode = view.choice("hp_mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;

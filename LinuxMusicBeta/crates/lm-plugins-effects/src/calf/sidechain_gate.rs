@@ -392,7 +392,7 @@ impl Effect for SidechainGate {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let rms = view.choice("detection", index_of(&DETECTION_KEYS))? == 0;
     let average = view.choice("stereo_link", index_of(&STEREO_LINK_KEYS))? == 0;

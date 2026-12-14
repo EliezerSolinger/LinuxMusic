@@ -548,7 +548,7 @@ impl SpringReverb {
         }
         self.coil.process(&mut drive[..n], 1.0);
         let mut wet = [[0.0f32; 2]; CHUNK];
-        for (w, d) in wet.iter_mut().zip(drive.iter()) {
+        for (w, d) in wet[..n].iter_mut().zip(drive[..n].iter()) {
             *w = self.tank.run(d[0], damped);
         }
         // the recovery: the tilt, the tube
@@ -627,7 +627,7 @@ impl Effect for SpringReverb {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x5b21_9a37u64;
     EffectProcessor::build(cx, || {

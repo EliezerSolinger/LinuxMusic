@@ -228,7 +228,7 @@ impl Effect for Pulsator {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let timing = view.choice("timing", PeriodicUnit::from_key)?;
     let mode = view.choice("mode", mode_from_key)?;

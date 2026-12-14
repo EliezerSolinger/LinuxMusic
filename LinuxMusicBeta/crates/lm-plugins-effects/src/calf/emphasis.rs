@@ -32,7 +32,7 @@ use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
 
 use crate::calf::primitives::{Biquad, BiquadCoeffs, Vumeter};
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::effect::{Effect, EffectProcessor, Knobs, cell_offset, no_ports, put_f32s};
 
 pub const ID: &str = "calf-emphasis";
 const KEYS: [&str; 2] = ["level_in", "level_out"];
@@ -270,7 +270,8 @@ impl Effect for Emphasis {
             let out_r = self.right.process(in_r) * lvl_out;
             frame[0] = out_l;
             frame[1] = out_r;
-            if n % 8 == 7 {
+            // (counted from the grid cell's start, 8 dividing it: the host's blocks end where they like)
+            if (cell_offset() + n) % 8 == 7 {
                 self.left.sanitize();
                 self.right.sanitize();
             }
@@ -333,7 +334,7 @@ impl Effect for Emphasis {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", |k| MODE_KEYS.iter().position(|x| *x == k))?;
     let typ = view.choice("type", |k| TYPE_KEYS.iter().position(|x| *x == k))?;

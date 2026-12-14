@@ -223,8 +223,10 @@ impl Effect for Haas {
         let level_out = self.knobs.get(LEVEL_OUT);
         let side_gain = self.knobs.get(S_GAIN);
         let m_phase = self.knobs.get(M_PHASE) > 0.5;
+        // (while a knob glides the taps and balances follow it every 4 frames, not only on Calf's grid)
+        let moving = self.knobs.any_moving();
         for frame in frames.iter_mut() {
-            if self.pos % RUN == 0 {
+            if self.pos % RUN == 0 || (moving && self.pos % 4 == 0) {
                 self.params_changed();
             }
             self.pos += 1;
@@ -281,7 +283,7 @@ impl Effect for Haas {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let source = view.choice("m_source", source_from_key)?;
     let rate = cx.spec.sample_rate;

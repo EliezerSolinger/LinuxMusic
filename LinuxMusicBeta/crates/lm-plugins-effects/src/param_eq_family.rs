@@ -65,7 +65,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velo
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, mid, no_ports, starts_step};
 
 pub const ID: &str = "parameqfamily";
 
@@ -710,7 +710,8 @@ impl ParamEq {
     /// glides from where the last piece ended to now (the controls ramp, as the other units' do)
     fn retune(&mut self, f: usize, len: usize) {
         let fs = self.rate as f32;
-        let k: [f32; KNOBS] = std::array::from_fn(|i| self.knobs.ramp(i).at(f, len));
+        let k: [f32; KNOBS] = std::array::from_fn(|i| mid(self.knobs.ramp(i)));
+        let _ = (f, len);
         let t = &mut self.tuning;
         match self.mode {
             Mode::Single => {
@@ -809,7 +810,7 @@ impl ParamEq {
 
 impl Effect for ParamEq {
     fn set_param(&mut self, index: usize, value: f32) {
-        if index < KNOBS && value.is_finite() && self.knobs.get(index) != value {
+        if index < KNOBS && value.is_finite() && self.knobs.target(index) != value {
             self.knobs.set(index, value);
             self.dirty = true;
         }
@@ -817,14 +818,12 @@ impl Effect for ParamEq {
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let len = frames.len();
-        let gliding = (0..KNOBS).any(|i| {
-            let r = self.knobs.ramp(i);
-            r.from != r.to
-        });
+        let gliding = (0..KNOBS).any(|i| self.knobs.moving(i));
         let mode = self.mode;
         let matrix = self.matrix;
         for (c, chunk) in frames.chunks_mut(GLIDE).enumerate() {
-            if self.dirty || gliding {
+            // (once for each glide step, from the middle of the step, and kept for the pieces that go on with it)
+            if self.dirty || (gliding && starts_step()) {
                 self.retune(c * GLIDE, len);
             }
             let t = &self.tuning;
@@ -863,7 +862,7 @@ impl Effect for ParamEq {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice(MODE_FIELD, Mode::from_key)?;
     let matrix = view.choice(MATRIX_FIELD, Matrix::from_key)?;

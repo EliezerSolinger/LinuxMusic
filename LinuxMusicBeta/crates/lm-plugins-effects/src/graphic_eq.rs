@@ -70,7 +70,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Ve
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, raise_peaks};
+use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s, raise_peaks, starts_cell};
 
 pub const ID: &str = "graphiceq";
 
@@ -602,7 +602,10 @@ impl Effect for GraphicEq {
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]]) {
-        self.resolve(false);
+        // (one solver step per grid cell, not per piece: the host's blocks end where they like)
+        if starts_cell() {
+            self.resolve(false);
+        }
         let rate = f64::from(self.rate);
         let per = |ms: f64, n: f64| 1.0 - (-n / (ms * 0.001 * rate)).exp();
         let glide = per(GLIDE_MS, f64::from(STEP));
@@ -708,7 +711,7 @@ fn raise_peaks_pair(peaks: &mut [f32; 4], frames: &[[f32; 2]], at: usize) {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x6a31_0e0d_0001u64;
     EffectProcessor::build(cx, || {

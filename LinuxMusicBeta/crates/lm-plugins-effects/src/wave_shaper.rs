@@ -193,7 +193,7 @@ impl Effect for Shaper {
                 self.up[ch].process(&mut buf, frame[ch]);
                 for (i, x) in buf[..OS].iter_mut().enumerate() {
                     // the buffer, the gain (gliding over the frame's four points), the clip, the curve
-                    let g = gain.at(f * OS + i, n * OS);
+                    let g = gain.at_over(f * OS + i, n, OS);
                     let mut v = Colour::OpAmp.shape(*x / c_in) * c_in * g;
                     if clip {
                         v = v.clamp(-1.0, 1.0);
@@ -235,7 +235,7 @@ impl Effect for Shaper {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let shape = curve(&reals(state, "shape")?);
     let rate = cx.spec.sample_rate as f32;
     // (each pair of a wide channel has its own noise)

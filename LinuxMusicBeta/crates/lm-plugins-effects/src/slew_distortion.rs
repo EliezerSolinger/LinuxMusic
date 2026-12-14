@@ -542,7 +542,7 @@ impl Effect for Slew {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let shapes = [view.choice(TYPE_FIELDS[0], SlewShape::from_key)?, view.choice(TYPE_FIELDS[1], SlewShape::from_key)?];
     let rate = cx.spec.sample_rate as f32;

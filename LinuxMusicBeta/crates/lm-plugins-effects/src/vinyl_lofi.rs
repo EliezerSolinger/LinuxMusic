@@ -55,7 +55,7 @@ use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velo
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
 
-use crate::effect::{Effect, EffectProcessor, Knobs, no_ports};
+use crate::effect::{Effect, EffectProcessor, Knobs, mid, no_ports};
 
 mod gsm;
 
@@ -968,10 +968,9 @@ impl Effect for VinylLofi {
         let mut at = 0;
         while at < n {
             let end = (at + GLIDE).min(n);
-            let middle = (at + end) / 2;
             let mut now = [0.0f32; 17];
             for (i, v) in now.iter_mut().enumerate() {
-                *v = self.knobs.ramp(i).at(middle, n);
+                *v = mid(self.knobs.ramp(i));
             }
             self.process_stretch(Knobs::from_values(now), &mut frames[at..end], at, n);
             at = end;
@@ -1071,7 +1070,7 @@ impl VinylLofi {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let mode = view.choice("mode", Mode::from_key)?;
     let sync = view.choice("sync", sync_from)?;

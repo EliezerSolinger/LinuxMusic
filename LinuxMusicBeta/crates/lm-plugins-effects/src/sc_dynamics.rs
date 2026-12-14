@@ -986,7 +986,8 @@ impl Effect for ScDynamics {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = // (the unit glides its own settings along a smoothstep of a fixed length: a knob is read as it was turned)
+    Knobs::from_state(state, &KEYS)?;
     let mode = Mode::from_index(StateView::new(state).choice("mode", index_of(&MODE_KEYS))?);
     let rate = cx.spec.sample_rate as f32;
     EffectProcessor::build(cx, || Ok(ScDynamics::new(knobs, mode, rate)))

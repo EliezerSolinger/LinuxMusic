@@ -337,7 +337,7 @@ impl Effect for HarmonicGen {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Knobs::from_state(state, &KEYS)?;
+    let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
     let rate = cx.spec.sample_rate as f32;
     EffectProcessor::build(cx, || Ok(HarmonicGen::new(knobs, mode, rate)))

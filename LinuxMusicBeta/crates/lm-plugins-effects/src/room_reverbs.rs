@@ -60,6 +60,7 @@
 //! distributed under the program's GPL-2.0-or-later.
 
 use lm_base::Result;
+use lm_dsp::small_effects::Ramp;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
@@ -664,13 +665,22 @@ struct GvFade {
 }
 
 impl GvFade {
+    /// The frames until an engine in use reaches the end of one of its blocks of `BLOCK` frames (a piece ends there,
+    /// so that the next one starts on it: the tap's decay is read at a block's start)
+    fn next_cut(&self) -> usize {
+        let to_end = |e: &Gverb| BLOCK - e.frames_done % BLOCK;
+        let old = to_end(&self.engines[self.active]);
+        if self.fade.is_some() { old.min(to_end(&self.engines[1 - self.active])) } else { old }
+    }
+
     fn new(rate: u32, room: f32) -> Self {
         let room = clamp64(room, 1.0, 300.0);
         Self { rate, engines: [Box::new(Gverb::new(rate, room)), Box::new(Gverb::new(rate, room))], active: 0, fade: None }
     }
 
     fn process(&mut self, frames: &mut [[f32; 2]], k: &Params) {
-        let target = clamp64(k.ramp(GV_ROOM).to, 1.0, 300.0);
+        // (the room is the knob's own value, not its glide's: the crossfade to a new room is the glide)
+        let target = clamp64(k.target(GV_ROOM), 1.0, 300.0);
         let old = self.active;
         let new = 1 - old;
         // a change of room, when no fade runs, starts the other engine at the new room. During a fade the newest room is
@@ -685,11 +695,10 @@ impl GvFade {
         let pa = self.engines[old].piece(k, len);
         // (the incoming engine's settings are only needed during a fade)
         let pb = if self.fade.is_some() { self.engines[new].piece(k, len) } else { pa };
-        let n = len.max(1) as f32;
         let mut fade = self.fade;
         let mut active = old;
         for (f, frame) in frames.iter_mut().enumerate() {
-            let t = f as f32 / n;
+            let t = Ramp::progress(f, len.max(1));
             let x = 0.5 * (frame[0] + frame[1]);
             let at = |pts: &(GvPoint, GvPoint), steady_ab: bool| if steady_ab { pts.0 } else { GvPoint::mix(&pts.0, &pts.1, t) };
             match fade {
@@ -861,8 +870,8 @@ impl JvRev {
             let (c, wet) = if steady {
                 (c0, w0)
             } else {
-                let t = f as f32 / n as f32;
-                (std::array::from_fn(|j| c0[j] + (c1[j] - c0[j]) * t), w0 + (w1 - w0) * (f as f64 / n as f64))
+                let t = Ramp::progress(f, n);
+                (std::array::from_fn(|j| c0[j] + (c1[j] - c0[j]) * t), w0 + (w1 - w0) * f64::from(t))
             };
             let dry = 1.0 - wet;
             let x0 = 0.5 * (frame[0] + frame[1]);
@@ -1894,10 +1903,10 @@ impl Tap {
         self.combs_on = limit(k.get(TAP_COMBS), -2.0, 2.0) > 0.0;
         self.allps_on = limit(k.get(TAP_ALLPASSES), -2.0, 2.0) > 0.0;
         self.bandpass_on = limit(k.get(TAP_BANDPASS), -2.0, 2.0) > 0.0;
-        let n = frames.len().max(1) as f32;
+        let n = frames.len().max(1);
         let decay_moves = limit(k.ramp(TAP_DECAY).from, 0.0, 10_000.0) != limit(k.ramp(TAP_DECAY).to, 0.0, 10_000.0);
         for (f, frame) in frames.iter_mut().enumerate() {
-            let t = f as f32 / n;
+            let t = Ramp::progress(f, n);
             self.set_gains(t);
             let dry = dry0 + (dry1 - dry0) * t;
             let wet = wet0 + (wet1 - wet0) * t;
@@ -2012,6 +2021,13 @@ impl Effect for RoomReverb {
         self.knobs.set(index, value);
     }
 
+    fn next_cut(&self) -> usize {
+        match &self.engine {
+            Engine::GVerb(g) => g.next_cut(),
+            _ => usize::MAX,
+        }
+    }
+
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         // a piece goes from the settings at its start to those at its end (the knobs' ramps); the pieces are cut at
         // every change, so a change glides from where the last piece ended
@@ -2044,7 +2060,7 @@ impl Effect for RoomReverb {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    let knobs = Params::from_state(state, &KEYS)?;
+    let knobs = Params::from_state(state, &KEYS)?.continuous(&schemas());
     let view = StateView::new(state);
     let algorithm = view.choice("algorithm", |k| ALGORITHM_KEYS.iter().position(|s| *s == k))?;
     let room = view.choice("tapRoom", |k| ROOM_KEYS.iter().position(|s| *s == k))?;
