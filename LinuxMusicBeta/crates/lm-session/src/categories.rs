@@ -94,13 +94,14 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "dynstrip",
                     "gx-compressor",
                     "gx-susta",
+                    "juicy-compressor",
                     "scdynamics",
                 ],
             },
             Sub {
                 key: "limiters-and-clippers",
                 name: "Limiters and clippers",
-                ids: &["calf-limiter", "calf-psyclipper", "calf-sidechainlimiter", "maximizer", "peaklimiter"],
+                ids: &["calf-limiter", "calf-psyclipper", "calf-sidechainlimiter", "juicy-limiter", "maximizer", "peaklimiter"],
             },
             Sub {
                 key: "gates-and-expanders",

@@ -1,0 +1,28 @@
+{
+  "plugin:juicy-limiter": {
+    "defaults": {
+      "params": {
+        "compAttack": 5.0,
+        "compCurve": 1.0,
+        "compKnee": 25.0,
+        "compRatio": 4.0,
+        "compRelease": 100.0,
+        "compSustain": 1.0,
+        "compThresh": 0.0,
+        "ceil": 0.0,
+        "gain": 0.0,
+        "gateGain": 100.0,
+        "gateRelease": 100.0,
+        "gateThresh": -80.0,
+        "limitAttack": 2.0,
+        "limitCurve": 4.0,
+        "limitRelease": 100.0,
+        "limitSustain": 1.0,
+        "safety": 0.0,
+        "sat": 0.0,
+        "truePeak": 1.0
+      }
+    },
+    "version": 1
+  }
+}

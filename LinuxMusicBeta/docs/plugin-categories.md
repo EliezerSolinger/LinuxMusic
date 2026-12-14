@@ -158,6 +158,8 @@ listed (they follow 2.2). The notable moves are collected in 3.1 right after.
 | `calf-psyclipper` | Calf Psychoacoustic Clipper | Calf's psychoacoustic clipper: its distortion shaped by the spectrum, hidden under the loud parts | Calf Studio Gear |
 | `calf-sidechainlimiter` | Calf Sidechain Limiter | Calf's sidechain limiter: a multiband limiter with a fifth band from another channel | Calf Studio Gear |
 | `peaklimiter` | Peak Limiter | Look-ahead true-peak limiter: drive, ceiling, auto release, a clean, FET or diode character | Dynamics |
+| `juicy-limiter` | Juicy Limiter | Compressor, look-ahead limiter, gate and saturator in one: RMS detection, a ceiling up to +12 dB, sidechain | Dynamics |
+| `juicy-compressor` | Juicy Compressor | Compressor with eight types (hard, medium, vintage, soft, and TCR release) and a fixed 0 dBFS look-ahead limiter, sidechain | Dynamics |
 
 #### Dynamics / Gates and expanders (5)
 

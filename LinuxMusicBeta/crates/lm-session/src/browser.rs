@@ -393,6 +393,8 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("tremolo", "Tube tremolo: bias, optical, harmonic and auto-pan, free or locked to the tempo"),
         ("noisegate", "Noise gate with key filters, hold, hysteresis and look-ahead; gate or duck"),
         ("peaklimiter", "Look-ahead true-peak limiter: drive, ceiling, auto release, a clean, FET or diode character"),
+        ("juicy-limiter", "Compressor, look-ahead limiter, gate and saturator in one: RMS detection, a ceiling up to +12 dB, sidechain"),
+        ("juicy-compressor", "Compressor with eight types (hard, medium, vintage, soft, and TCR release) and a fixed 0 dBFS look-ahead limiter, sidechain"),
         ("tapeecho", "Tape loop echo: three playback heads, a speed that glides the pitch, wow, flutter, self-oscillation"),
         ("springreverb", "Tube-driven three-spring tank: chirp and drip, a boing when hit hard, dwell, tone and a damper"),
         ("platereverb", "Steel plate reverb: dense and bright, decay set in seconds, send filters, pre-delay and width"),

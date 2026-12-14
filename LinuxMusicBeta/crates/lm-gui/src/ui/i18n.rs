@@ -186,6 +186,8 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("organic", "Organic"),
     ("oscilloscope", "Oscilloscope"),
     ("peaklimiter", "Peak Limiter"),
+    ("juicy-limiter", "Juicy Limiter"),
+    ("juicy-compressor", "Juicy Compressor"),
     ("phaser", "Phaser"),
     ("platereverb", "Plate Reverb"),
     ("pultec-eqh2", "Pultec EQH-2"),

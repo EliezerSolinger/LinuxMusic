@@ -47,6 +47,9 @@ pub mod granular_pitch_shifter;
 pub mod harmonic_gen;
 pub mod hermes_filter;
 pub mod isolator;
+pub mod juicy_compressor;
+pub mod juicy_core;
+pub mod juicy_limiter;
 pub mod lomm;
 pub mod maletomp;
 pub mod maximizer;
@@ -174,6 +177,8 @@ pub static ALL: &[&Descriptor] = &[
     &granular_pitch_shifter::DESCRIPTOR,
     &harmonic_gen::DESCRIPTOR,
     &isolator::DESCRIPTOR,
+    &juicy_compressor::DESCRIPTOR,
+    &juicy_limiter::DESCRIPTOR,
     &lomm::DESCRIPTOR,
     &maletomp::DESCRIPTOR,
     &maximizer::DESCRIPTOR,
