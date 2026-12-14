@@ -622,7 +622,7 @@
   {
    "name": "sf2-piano",
    "plugin": "sf2player",
-   "file": "legado/data/samples/soundfonts/FluidR3Mono_GM.sf3",
+   "file": "content/samples/soundfonts/FluidR3Mono_GM.sf3",
    "notes": true,
    "settings": {},
    "rate": 44100,
@@ -711,7 +711,7 @@
   {
    "name": "sf2-strings-reverb",
    "plugin": "sf2player",
-   "file": "legado/data/samples/soundfonts/FluidR3Mono_GM.sf3",
+   "file": "content/samples/soundfonts/FluidR3Mono_GM.sf3",
    "notes": true,
    "settings": {
     "Patch": 48,
@@ -805,7 +805,7 @@
   {
    "name": "sf2-organ-chorus-gain",
    "plugin": "sf2player",
-   "file": "legado/data/samples/soundfonts/FluidR3Mono_GM.sf3",
+   "file": "content/samples/soundfonts/FluidR3Mono_GM.sf3",
    "notes": true,
    "settings": {
     "Patch": 19,
@@ -902,7 +902,7 @@
   {
    "name": "sf2-same-key",
    "plugin": "sf2player",
-   "file": "legado/data/samples/soundfonts/FluidR3Mono_GM.sf3",
+   "file": "content/samples/soundfonts/FluidR3Mono_GM.sf3",
    "notes": true,
    "settings": {
     "Patch": 0
@@ -949,7 +949,7 @@
   {
    "name": "sf2-drums-bank128",
    "plugin": "sf2player",
-   "file": "legado/data/samples/soundfonts/FluidR3Mono_GM.sf3",
+   "file": "content/samples/soundfonts/FluidR3Mono_GM.sf3",
    "notes": true,
    "settings": {
     "Bank": 128,

@@ -24,7 +24,7 @@ use lm_state::Value;
 const RATE: u32 = 48_000;
 
 fn presets_dir() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../legado/data/presets/Xpressive")
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/data/xpressive-legacy-presets")
 }
 
 fn unescape(s: &str) -> String {

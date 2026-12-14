@@ -47,12 +47,6 @@ fn events(c: &Value) -> Vec<Timed> {
     out
 }
 
-fn legacy_root() -> std::path::PathBuf {
-    std::env::var_os("LEGACY_ROOT")
-        .map(std::path::PathBuf::from)
-        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.."))
-}
-
 fn db(x: f64) -> f64 {
     20.0 * x.max(1.0e-12).log10()
 }
@@ -72,7 +66,7 @@ fn the_sampler_plays_what_the_replaced_players_played() {
     let registry = Registry::new(&[&lm_plugins_sampler::DESCRIPTOR]).expect("registry");
     let text = std::fs::read_to_string(fluidsynth_ab("cases.json")).expect("the cases");
     let cases: Vec<Value> = from_json(&text).expect("json").get("cases").expect("cases").items().cloned().collect();
-    let font = legacy_root().join("legado/data/samples/soundfonts/FluidR3Mono_GM.sf3");
+    let font = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/samples/soundfonts/FluidR3Mono_GM.sf3");
     let font_key = lm_state::Resource::new("soundfont", &"67".repeat(32)).expect("key");
     let mut failures = Vec::new();
     let mut compared = 0;

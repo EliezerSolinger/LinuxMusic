@@ -90,10 +90,7 @@ pub fn kit_folders() -> Vec<PathBuf> {
         v.push(exe.join("../share/linuxmusic/avldrums"));
         v.push(exe.join("data/avldrums"));
     }
-    v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legado/data/avldrums"));
-    if let Some(d) = std::env::var_os("LEGACY_ROOT") {
-        v.push(Path::new(&d).join("legado/data/avldrums"));
-    }
+    v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/avldrums"));
     v
 }
 
@@ -413,10 +410,7 @@ pub fn samples_folders() -> Vec<PathBuf> {
         v.push(exe.join("../share/linuxmusic/samples"));
         v.push(exe.join("data/samples"));
     }
-    v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../legado/data/samples"));
-    if let Some(d) = std::env::var_os("LEGACY_ROOT") {
-        v.push(Path::new(&d).join("legado/data/samples"));
-    }
+    v.push(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content/samples"));
     v
 }
 
