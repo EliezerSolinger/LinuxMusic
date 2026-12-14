@@ -146,10 +146,12 @@ struct RealFft {
     /// The bit reversal of the complex transform's indices
     bitrev: Vec<usize>,
     /// e^(-2 pi i k / m) for k below m / 2, and e^(-2 pi i k / n) for k below m (the split's twiddles)
-    tw_re: Vec<f32>,
-    tw_im: Vec<f32>,
     split_re: Vec<f32>,
     split_im: Vec<f32>,
+    /// the twiddles of each stage one after the other (contiguous per stage); the inverse's imaginary part negated
+    stage_re: Vec<f32>,
+    stage_im: Vec<f32>,
+    stage_im_inv: Vec<f32>,
     /// The complex work buffers
     re: Vec<f32>,
     im: Vec<f32>,
@@ -162,42 +164,85 @@ impl RealFft {
         let bits = m.trailing_zeros();
         let bitrev = (0..m).map(|i| i.reverse_bits() >> (usize::BITS - bits)).collect::<Vec<_>>();
         let angle = |k: usize, of: usize| -2.0 * std::f64::consts::PI * k as f64 / of as f64;
-        let tw_re = (0..m / 2).map(|k| angle(k, m).cos() as f32).collect();
-        let tw_im = (0..m / 2).map(|k| angle(k, m).sin() as f32).collect();
+        let tw_re: Vec<f32> = (0..m / 2).map(|k| angle(k, m).cos() as f32).collect();
+        let tw_im: Vec<f32> = (0..m / 2).map(|k| angle(k, m).sin() as f32).collect();
         let split_re = (0..m).map(|k| angle(k, n).cos() as f32).collect();
         let split_im = (0..m).map(|k| angle(k, n).sin() as f32).collect();
-        RealFft { m, bitrev, tw_re, tw_im, split_re, split_im, re: vec![0.0; m], im: vec![0.0; m] }
+        let (mut stage_re, mut stage_im, mut stage_im_inv) = (Vec::new(), Vec::new(), Vec::new());
+        let mut len = 2;
+        while len <= m {
+            let step = m / len;
+            for k in 0..len / 2 {
+                stage_re.push(tw_re[k * step]);
+                stage_im.push(tw_im[k * step]);
+                stage_im_inv.push(-tw_im[k * step]);
+            }
+            len <<= 1;
+        }
+        RealFft {
+            m,
+            bitrev,
+            split_re,
+            split_im,
+            stage_re,
+            stage_im,
+            stage_im_inv,
+            re: vec![0.0; m],
+            im: vec![0.0; m],
+        }
     }
 
     /// The complex radix-2 transform of `re`/`im` in place: forward with e^(-i), or inverse (unnormalized) with e^(+i)
     fn butterflies(&mut self, inverse: bool) {
         let m = self.m;
-        let sign = if inverse { -1.0f32 } else { 1.0f32 };
-        let mut len = 2;
+        // the first two stages together, in groups of four: the twiddles of the first stage are 1, and the first of
+        // the second stage is 1 too, so those products are skipped (x * 1 and x * 0 give the same sums)
+        let (w1r, w1i) = (self.stage_re[2], if inverse { self.stage_im_inv[2] } else { self.stage_im[2] });
+        for (re, im) in self.re.chunks_exact_mut(4).zip(self.im.chunks_exact_mut(4)) {
+            let (r0, i0, r1, i1) = (re[0] + re[1], im[0] + im[1], re[0] - re[1], im[0] - im[1]);
+            let (r2, i2, r3, i3) = (re[2] + re[3], im[2] + im[3], re[2] - re[3], im[2] - im[3]);
+            let tr = w1r * r3 - w1i * i3;
+            let ti = w1r * i3 + w1i * r3;
+            re[0] = r0 + r2;
+            im[0] = i0 + i2;
+            re[2] = r0 - r2;
+            im[2] = i0 - i2;
+            re[1] = r1 + tr;
+            im[1] = i1 + ti;
+            re[3] = r1 - tr;
+            im[3] = i1 - ti;
+        }
+        let mut len = 8;
+        let mut at = 3;
         while len <= m {
             let half = len / 2;
-            let step = m / len;
-            for start in (0..m).step_by(len) {
-                for k in 0..half {
-                    let wr = self.tw_re[k * step];
-                    let wi = sign * self.tw_im[k * step];
-                    let a = start + k;
-                    let b = a + half;
-                    let (br, bi) = (self.re[b], self.im[b]);
-                    let tr = wr * br - wi * bi;
-                    let ti = wr * bi + wi * br;
-                    let (ar, ai) = (self.re[a], self.im[a]);
-                    self.re[b] = ar - tr;
-                    self.im[b] = ai - ti;
-                    self.re[a] = ar + tr;
-                    self.im[a] = ai + ti;
+            let wr = &self.stage_re[at..at + half];
+            let wi = if inverse { &self.stage_im_inv[at..at + half] } else { &self.stage_im[at..at + half] };
+            for (re, im) in self.re.chunks_exact_mut(len).zip(self.im.chunks_exact_mut(len)) {
+                let (ar, br) = re.split_at_mut(half);
+                let (ai, bi) = im.split_at_mut(half);
+                let lanes = ar
+                    .chunks_exact_mut(4)
+                    .zip(br.chunks_exact_mut(4))
+                    .zip(ai.chunks_exact_mut(4).zip(bi.chunks_exact_mut(4)))
+                    .zip(wr.chunks_exact(4).zip(wi.chunks_exact(4)));
+                for (((ar, br), (ai, bi)), (wr, wi)) in lanes {
+                    for k in 0..4 {
+                        let tr = wr[k] * br[k] - wi[k] * bi[k];
+                        let ti = wr[k] * bi[k] + wi[k] * br[k];
+                        let (xr, xi) = (ar[k], ai[k]);
+                        br[k] = xr - tr;
+                        bi[k] = xi - ti;
+                        ar[k] = xr + tr;
+                        ai[k] = xi + ti;
+                    }
                 }
             }
+            at += half;
             len <<= 1;
         }
     }
 
-    /// The forward transform of `x` (`n` reals) into `out` (`n` reals, the ordered layout)
     fn forward(&mut self, x: &[f32], out: &mut [f32]) {
         let m = self.m;
         // the input's even samples are the real parts, its odd samples the imaginary parts of a complex sequence
@@ -210,9 +255,11 @@ impl RealFft {
         let (r0, i0) = (self.re[0], self.im[0]);
         out[0] = r0 + i0;
         out[1] = r0 - i0;
-        for k in 1..m {
-            let (ar, ai) = (self.re[k], self.im[k]);
-            let (br, bi) = (self.re[m - k], self.im[m - k]);
+        let (re, im) = (&self.re[1..m], &self.im[1..m]);
+        let split = self.split_re[1..m].iter().zip(&self.split_im[1..m]);
+        let bins = out[2..2 * m].chunks_exact_mut(2);
+        let mirrored = re.iter().rev().zip(im.iter().rev());
+        for (((out, (&ar, &ai)), (&br, &bi)), (&wr, &wi)) in bins.zip(re.iter().zip(im)).zip(mirrored).zip(split) {
             // E = (Z_k + conj(Z_{m-k})) / 2 and D = (Z_k - conj(Z_{m-k})) / 2, the spectra of the two halves
             let er = (ar + br) * 0.5;
             let ei = (ai - bi) * 0.5;
@@ -221,9 +268,8 @@ impl RealFft {
             // O = D / i
             let or = di;
             let oi = -dr;
-            let (wr, wi) = (self.split_re[k], self.split_im[k]);
-            out[2 * k] = er + (wr * or - wi * oi);
-            out[2 * k + 1] = ei + (wr * oi + wi * or);
+            out[0] = er + (wr * or - wi * oi);
+            out[1] = ei + (wr * oi + wi * or);
         }
     }
 
@@ -231,21 +277,21 @@ impl RealFft {
     /// PFFFT's backward is; the caller divides by the size)
     fn backward(&mut self, spec: &[f32], out: &mut [f32]) {
         let m = self.m;
-        // X_k for k in 0..=m: X_0 and X_m are real
-        let bin = |k: usize| -> (f32, f32) {
-            if k == 0 {
-                (spec[0], 0.0)
-            } else if k == m {
-                (spec[1], 0.0)
-            } else {
-                (spec[2 * k], spec[2 * k + 1])
-            }
-        };
-        for k in 0..m {
-            let (ar, ai) = bin(k);
+        // X_k for k in 0..=m: X_0 and X_m are real. The first bin (k = 0, with X_m): the same arithmetic as the rest
+        {
+            let (ar, ai) = (spec[0], 0.0f32);
+            let (br, bi) = (spec[1], -0.0f32);
+            let (er, ei, dr, di) = (ar + br, ai + bi, ar - br, ai - bi);
+            let (wr, wi) = (self.split_re[0], -self.split_im[0]);
+            let or = dr * wr - di * wi;
+            let oi = dr * wi + di * wr;
+            self.re[self.bitrev[0]] = er - oi;
+            self.im[self.bitrev[0]] = ei + or;
+        }
+        for k in 1..m {
+            let (ar, ai) = (spec[2 * k], spec[2 * k + 1]);
             // conj(X_{m-k})
-            let (xr, xi) = bin(m - k);
-            let (br, bi) = (xr, -xi);
+            let (br, bi) = (spec[2 * (m - k)], -spec[2 * (m - k) + 1]);
             let er = ar + br;
             let ei = ai + bi;
             let dr = ar - br;
@@ -264,6 +310,14 @@ impl RealFft {
             out[2 * j + 1] = self.im[j];
         }
     }
+}
+
+/// `hypotf` through double precision: the squares are exact in f64, the root is correct to within a double rounding (the same f32 in every case tried),
+/// and it vectorizes
+#[inline]
+fn hypot(re: f32, im: f32) -> f32 {
+    let (re, im) = (f64::from(re), f64::from(im));
+    (re * re + im * im).sqrt() as f32
 }
 
 /// The frequency of bin `j` in Calf's float arithmetic: `j * sample_rate / size`
@@ -294,6 +348,8 @@ struct Shaper {
     spread_table_range: Vec<(i32, i32)>,
     /// the frame's work: windowed, the distortion, its spectrum, the mask curve
     windowed: Vec<f32>,
+    /// the clip level times the window, per sample of the frame
+    limit: Vec<f32>,
     clipping_delta: Vec<f32>,
     spectrum: Vec<f32>,
     mask: Vec<f32>,
@@ -329,6 +385,7 @@ impl Shaper {
             spread_table_index: vec![0; num_psy_bins],
             spread_table_range: vec![(0, 0); rows],
             windowed: vec![0.0; size],
+            limit: vec![0.0; size],
             clipping_delta: vec![0.0; size],
             spectrum: vec![0.0; size],
             mask: vec![0.0; size / 2 + 1],
@@ -437,18 +494,24 @@ impl Shaper {
 
     /// `clip_to_window`: the distortion that takes the windowed frame back under the clip level
     fn clip_to_window(&mut self, delta_boost: f32) {
-        for i in 0..self.size {
-            let limit = self.clip_level * self.window[i];
-            let effective_value = self.windowed[i] + self.clipping_delta[i];
-            if effective_value > limit {
-                self.clipping_delta[i] += (limit - effective_value) * delta_boost;
+        for ((d, &w), &limit) in self
+            .clipping_delta
+            .iter_mut()
+            .zip(&self.windowed)
+            .zip(&self.limit)
+        {
+            let effective_value = w + *d;
+            let add = if effective_value > limit {
+                (limit - effective_value) * delta_boost
             } else if effective_value < -limit {
-                self.clipping_delta[i] += (-limit - effective_value) * delta_boost;
-            }
+                (-limit - effective_value) * delta_boost
+            } else {
+                0.0
+            };
+            *d += add;
         }
     }
 
-    /// `calculate_mask_curve`: the spectrum of the windowed frame spread over the bins, divided by the margin curve
     fn calculate_mask_curve(&mut self) {
         let size = self.size;
         let nb = self.num_psy_bins;
@@ -463,7 +526,7 @@ impl Shaper {
                 self.spectrum[1].abs()
             } else {
                 // the positive frequencies stand for both signs: doubled
-                self.spectrum[2 * i].hypot(self.spectrum[2 * i + 1]) * 2.0
+                hypot(self.spectrum[2 * i], self.spectrum[2 * i + 1]) * 2.0
             };
             let table_idx = self.spread_table_index[i];
             let (first, second) = self.spread_table_range[table_idx];
@@ -480,7 +543,7 @@ impl Shaper {
             let magnitude = if i == nyq {
                 self.spectrum[1].abs()
             } else {
-                self.spectrum[2 * i].hypot(self.spectrum[2 * i + 1]) * 2.0
+                hypot(self.spectrum[2 * i], self.spectrum[2 * i + 1]) * 2.0
             };
             self.mask[i] = magnitude;
         }
@@ -492,29 +555,24 @@ impl Shaper {
     /// `limit_clip_spectrum`: each bin of the distortion's spectrum is held to the mask
     fn limit_clip_spectrum(&mut self) {
         let nyq = self.size / 2;
-        // bin 0
         let mut relative = self.spectrum[0].abs() / self.mask[0];
         if relative > 1.0 {
             self.spectrum[0] /= relative;
         }
-        // bins 1 .. nyq - 1
-        for i in 1..nyq {
-            let (re, im) = (self.spectrum[i * 2], self.spectrum[i * 2 + 1]);
-            relative = re.hypot(im) * 2.0 / self.mask[i];
-            if relative > 1.0 {
-                self.spectrum[i * 2] /= relative;
-                self.spectrum[i * 2 + 1] /= relative;
-            }
+        let (bins, mask) = (&mut self.spectrum[2..nyq * 2], &self.mask[1..nyq]);
+        for (bin, &mask) in bins.chunks_exact_mut(2).zip(mask) {
+            relative = hypot(bin[0], bin[1]) * 2.0 / mask;
+            // dividing by one leaves a bin as it is
+            let scale = if relative > 1.0 { relative } else { 1.0 };
+            bin[0] /= scale;
+            bin[1] /= scale;
         }
-        // bin nyq
         relative = self.spectrum[1].abs() / self.mask[nyq];
         if relative > 1.0 {
             self.spectrum[1] /= relative;
         }
     }
 
-    /// `feed`: `overlap` samples in, `overlap` out (the input from three frames ago, with the distortion), and the
-    /// margin shift of the frame (Calf's `total_margin_shift`)
     fn feed(&mut self, input: &[f32], out: &mut [f32], diff_only: bool) -> f32 {
         let (size, overlap) = (self.size, self.overlap);
         // shift the buffers
@@ -532,9 +590,20 @@ impl Shaper {
         self.calculate_mask_curve();
 
         // the peak of the unwindowed input (the inverse window undoes the taper, where it is above 0.1)
+        for (l, &w) in self.limit.iter_mut().zip(&self.window) {
+            *l = self.clip_level * w;
+        }
         let mut orig_peak = 0.0f32;
-        for i in 0..size {
-            orig_peak = cmax(orig_peak, (self.windowed[i] * self.inv_window[i]).abs());
+        {
+            let mut lanes = [0.0f32; 8];
+            for (w, iw) in self.windowed.chunks_exact(8).zip(self.inv_window.chunks_exact(8)) {
+                for l in 0..8 {
+                    lanes[l] = cmax(lanes[l], (w[l] * iw[l]).abs());
+                }
+            }
+            for l in lanes {
+                orig_peak = cmax(orig_peak, l);
+            }
         }
         orig_peak /= self.clip_level;
         let mut peak = orig_peak;
@@ -556,13 +625,28 @@ impl Shaper {
             self.fft.forward(&self.clipping_delta, &mut self.spectrum);
             self.limit_clip_spectrum();
             self.fft.backward(&self.spectrum, &mut self.clipping_delta);
+            // the size is a power of two: the reciprocal is exact, the product the same as the division
+            let inv_size = 1.0 / size as f32;
             for v in self.clipping_delta.iter_mut() {
-                *v /= size as f32;
+                *v *= inv_size;
             }
 
             peak = 0.0;
-            for k in 0..size {
-                peak = cmax(peak, ((self.windowed[k] + self.clipping_delta[k]) * self.inv_window[k]).abs());
+            {
+                let mut lanes = [0.0f32; 8];
+                for ((w, d), iw) in self
+                    .windowed
+                    .chunks_exact(8)
+                    .zip(self.clipping_delta.chunks_exact(8))
+                    .zip(self.inv_window.chunks_exact(8))
+                {
+                    for l in 0..8 {
+                        lanes[l] = cmax(lanes[l], ((w[l] + d[l]) * iw[l]).abs());
+                    }
+                }
+                for l in lanes {
+                    peak = cmax(peak, l);
+                }
             }
             peak /= self.clip_level;
 
