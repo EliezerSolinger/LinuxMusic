@@ -42,3 +42,16 @@ slap, fretting hand, split coil, 250k/250k/0.1 µF network) renders the audition
 - Flatwound strings as a variation of each model or a separate setting?
 - Age as one control, or split (brightness loss vs false beats)?
 - Two string polarisations for the bass (needed for horizontal plucks and real false beats) — worth the CPU?
+
+## User answers (2026-12-14)
+1. No real bass can be measured → literature/estimates; dead-spot table stays off by default.
+2. Stage feedback comes from the END OF THE SIMULATOR ITSELF (inside the instrument: its own output → a built-in
+   amp/speaker/air path → back to the strings, sub-block delay) — no engine/desk loop, no lagged-feed edge.
+3. A stronger feedback mode is fine but must never run away (bounded loop gain, always decays).
+4. Flatwound = a variation of each model.
+5. String age = one control.
+6. Two polarisations: implemented, disabled by default.
+In flight: excitation (estimator, fingertip by pulse duration, pick, slap impedance/penetration); string (two
+polarisations off by default, age with false beats near very old, flatwound variation, dead-spot data off);
+noises (squeak at v/p, fret crossings, finger land/lift, clatter, ghosts; one amount control).
+Next: internal stage feedback; then the Baixo LM plugin.
