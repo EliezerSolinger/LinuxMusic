@@ -127,8 +127,7 @@ impl SoundShaping {
         let frames = buffer.len();
         let NotePosition { frame: env_frame, release_begin } = position;
         if settings.filter_enabled {
-            let mut old_cut = 0i32;
-            let mut old_res = 0i32;
+            // (the coefficients' last numbers live in the filter: a piece starts from them, not from zero)
             filter.set_filter_type(settings.filter);
             let cut_used = self.cutoff.is_used();
             let res_used = self.resonance.is_used();
@@ -149,33 +148,37 @@ impl SoundShaping {
                 for (n, frame) in buffer.iter_mut().enumerate() {
                     let new_cut = exp_knob_val(cut[n]) * CUT_FREQ_MULTIPLIER + fcv;
                     let new_res = frv + RES_MULTIPLIER * res[n];
-                    if new_cut as i32 != old_cut || (new_res * RES_PRECISION) as i32 != old_res {
+                    if new_cut as i32 != filter.last_cut || (new_res * RES_PRECISION) as i32 != filter.last_res {
                         filter.calc_filter_coeffs(new_cut, new_res);
-                        old_cut = new_cut as i32;
-                        old_res = (new_res * RES_PRECISION) as i32;
+                        filter.last_cut = new_cut as i32;
+                        filter.last_res = (new_res * RES_PRECISION) as i32;
                     }
                     run(frame, filter);
                 }
             } else if cut_used {
                 for (n, frame) in buffer.iter_mut().enumerate() {
                     let new_cut = exp_knob_val(cut[n]) * CUT_FREQ_MULTIPLIER + fcv;
-                    if new_cut as i32 != old_cut {
+                    if new_cut as i32 != filter.last_cut || (frv * RES_PRECISION) as i32 != filter.last_res {
                         filter.calc_filter_coeffs(new_cut, frv);
-                        old_cut = new_cut as i32;
+                        filter.last_cut = new_cut as i32;
+                        filter.last_res = (frv * RES_PRECISION) as i32;
                     }
                     run(frame, filter);
                 }
             } else if res_used {
                 for (n, frame) in buffer.iter_mut().enumerate() {
                     let new_res = frv + RES_MULTIPLIER * res[n];
-                    if (new_res * RES_PRECISION) as i32 != old_res {
+                    if (new_res * RES_PRECISION) as i32 != filter.last_res || fcv as i32 != filter.last_cut {
                         filter.calc_filter_coeffs(fcv, new_res);
-                        old_res = (new_res * RES_PRECISION) as i32;
+                        filter.last_res = (new_res * RES_PRECISION) as i32;
+                        filter.last_cut = fcv as i32;
                     }
                     run(frame, filter);
                 }
             } else {
                 filter.calc_filter_coeffs(fcv, frv);
+                filter.last_cut = i32::MIN;
+                filter.last_res = i32::MIN;
                 for frame in buffer.iter_mut() {
                     run(frame, filter);
                 }

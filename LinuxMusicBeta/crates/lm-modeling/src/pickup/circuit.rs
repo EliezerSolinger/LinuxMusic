@@ -13,7 +13,7 @@
 //! `L1 + L2 + 2kM`, `R1 + R2`), a parallel pair is two. No allocation anywhere.
 
 use crate::numeric::flush64;
-use lm_dsp::analog::network::{MAX_PARTS, MAX_STATES, Network, NetworkFilter, Part};
+use lm_dsp::analog::network::{MAX_NODES, MAX_PARTS, MAX_STATES, Network, NetworkFilter, Part};
 
 /// Most coils across all pickups of an instrument.
 pub const MAX_COILS: usize = 4;
@@ -27,6 +27,32 @@ pub const MAX_VOLUMES: usize = 4;
 pub const MAX_TONES: usize = 4;
 /// Most independent EMF sources (series pairs count once, parallel coils twice).
 pub const MAX_BRANCHES: usize = 4;
+
+/// Why a wiring schematic could not be solved. The circuit is left silent when it happens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CircuitError {
+    /// The network needs more nodes than the solver holds.
+    TooManyNodes { nodes: usize, limit: usize },
+    /// The load hangs on a node the network does not have.
+    LoadNodeOutOfRange { node: usize, nodes: usize },
+    /// The network needs more parts than the solver holds (the parts past the limit would be dropped).
+    TooManyParts { limit: usize },
+    /// The network needs more reactive states than the solver holds.
+    TooManyStates { limit: usize },
+}
+
+/// The node layout's check: the network must fit the solver and the output node must be one of its nodes. The
+/// schematic's own caps (branches, volumes, tones) keep the layout within [`MAX_NODES`]; a layout that would not fit
+/// is an error, not a silently smaller network.
+pub fn check_layout(nodes: usize, load_node: usize, limit: usize) -> Result<(), CircuitError> {
+    if nodes > limit {
+        return Err(CircuitError::TooManyNodes { nodes, limit });
+    }
+    if load_node >= nodes {
+        return Err(CircuitError::LoadNodeOutOfRange { node: load_node, nodes });
+    }
+    Ok(())
+}
 
 /// The electrical values of one coil. Zero `r_loss_ohm` means no eddy-loss resistor.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -238,12 +264,33 @@ pub struct WiringControls {
     pub tone: [f32; MAX_TONES],
     /// Push-pull coil modes that override the selector's (coil split, series/parallel switch).
     pub mode_override: [Option<CoilMode>; MAX_UNITS],
+    /// The balance pot's gang of each unit (a dual-gang blend, `0..=1`: 1 passes the unit whole, 0 cuts it; see
+    /// [`blend_resistance`]). At 1 no gang is in circuit at all, so an instrument without a balance pot is untouched.
+    pub blend: [f32; MAX_UNITS],
 }
 
 impl Default for WiringControls {
     fn default() -> Self {
-        Self { switch: 0, volume: [1.0; MAX_VOLUMES], tone: [1.0; MAX_TONES], mode_override: [None; MAX_UNITS] }
+        Self {
+            switch: 0,
+            volume: [1.0; MAX_VOLUMES],
+            tone: [1.0; MAX_TONES],
+            mode_override: [None; MAX_UNITS],
+            blend: [1.0; MAX_UNITS],
+        }
     }
+}
+
+/// The resistance, ohms, one gang of a dual-gang balance (blend) pot puts in series with its pickup at rotation `p`
+/// `0..=1` (1: the gang passes its pickup whole, 0 ohms; 0: the pickup is cut). It is in series with the pickup and
+/// shunts nothing, so a gang at its end cuts its pickup without touching the others or the output. The taper stands
+/// for the M/N taper of a balance pot with a centre detent: it is nearly a short over the first part of the travel
+/// and climbs steeply after, `1 Gohm * (1 - p)^4`, so against an amplifier input of a megohm the far pickup is
+/// down 60 dB at the end of the travel and down 6 dB a third of the way in **[guess: the values of the pot]**.
+pub fn blend_resistance(p: f32) -> f64 {
+    let q = f64::from(1.0 - p.clamp(0.0, 1.0));
+    let q2 = q * q;
+    1.0e9 * q2 * q2
 }
 
 /// What hangs on the output: cable and amplifier input.
@@ -270,23 +317,33 @@ struct Branch {
     c: f64,
     r_loss: f64,
     volume: usize,
+    /// The balance gang's series resistance after the winding, ohms (0: none)
+    series: f64,
 }
 
-/// A part counter that refuses parts beyond the network's capacity instead of panicking on the audio thread.
+/// A part counter that records when the network's capacity is exceeded (no panic on the audio thread; the caller
+/// turns the record into an error).
 struct Builder<'a> {
     net: &'a mut Network,
     parts: usize,
     states: usize,
+    /// The first capacity the network ran out of, if any: the network is then not solvable and is an error.
+    full: Option<CircuitError>,
 }
 
 impl Builder<'_> {
     fn add(&mut self, a: usize, b: usize, part: Part) {
-        if a == b || self.parts >= MAX_PARTS {
+        if a == b {
+            return;
+        }
+        if self.parts >= MAX_PARTS {
+            self.full.get_or_insert(CircuitError::TooManyParts { limit: MAX_PARTS });
             return;
         }
         let reactive = !matches!(part, Part::R(_));
         if reactive {
             if self.states >= MAX_STATES {
+                self.full.get_or_insert(CircuitError::TooManyStates { limit: MAX_STATES });
                 return;
             }
             self.states += 1;
@@ -336,6 +393,9 @@ impl PickupCircuit {
 
     /// Write and solve the network of the present controls. `coils` are the coils' electrical values and
     /// `polarity` the sign each coil's string EMF has in the standard series wiring. Allocation-free.
+    ///
+    /// A schematic that cannot be solved (see [`CircuitError`]) leaves the circuit silent; use
+    /// [`PickupCircuit::try_set`] to see the error.
     pub fn set(
         &mut self,
         coils: &[CoilElectrical; MAX_COILS],
@@ -344,6 +404,34 @@ impl PickupCircuit {
         ctl: &WiringControls,
         load: &Load,
     ) {
+        let _ = self.try_set(coils, polarity, sch, ctl, load);
+    }
+
+    /// As [`PickupCircuit::set`], returning the reason when the schematic cannot be solved. On error the circuit
+    /// is left silent.
+    pub fn try_set(
+        &mut self,
+        coils: &[CoilElectrical; MAX_COILS],
+        polarity: &[f32; MAX_COILS],
+        sch: &WiringSchematic,
+        ctl: &WiringControls,
+        load: &Load,
+    ) -> Result<(), CircuitError> {
+        let r = self.write_network(coils, polarity, sch, ctl, load);
+        if r.is_err() {
+            self.n_branches = 0;
+        }
+        r
+    }
+
+    fn write_network(
+        &mut self,
+        coils: &[CoilElectrical; MAX_COILS],
+        polarity: &[f32; MAX_COILS],
+        sch: &WiringSchematic,
+        ctl: &WiringControls,
+        load: &Load,
+    ) -> Result<(), CircuitError> {
         let n_pos = (sch.n_positions as usize).clamp(1, MAX_POSITIONS);
         let pos = &sch.positions[(ctl.switch as usize).min(n_pos - 1)];
         let mut n_br = 0;
@@ -361,6 +449,7 @@ impl PickupCircuit {
                 continue;
             }
             let vol = (spec.volume as usize).min(MAX_VOLUMES - 1);
+            let series = if ctl.blend[u] < 1.0 { blend_resistance(ctl.blend[u]) } else { 0.0 };
             let mode = ctl.mode_override[u].unwrap_or(hook.mode);
             let sign = if hook.reversed { -1.0 } else { 1.0 };
             let coil = |i: usize| {
@@ -381,14 +470,14 @@ impl PickupCircuit {
                     let (r, l, c, rl) = coil(i);
                     let mut w = [0.0; MAX_COILS];
                     w[first + i] = pol(i);
-                    push(Branch { w, r, l, c, r_loss: rl, volume: vol }, &mut n_br);
+                    push(Branch { w, r, l, c, r_loss: rl, volume: vol, series }, &mut n_br);
                 }
                 CoilMode::Parallel => {
                     for i in 0..nc {
                         let (r, l, c, rl) = coil(i);
                         let mut w = [0.0; MAX_COILS];
                         w[first + i] = pol(i);
-                        push(Branch { w, r, l, c, r_loss: rl, volume: vol }, &mut n_br);
+                        push(Branch { w, r, l, c, r_loss: rl, volume: vol, series }, &mut n_br);
                     }
                 }
                 CoilMode::Series | CoilMode::OutOfPhase => {
@@ -401,7 +490,7 @@ impl PickupCircuit {
                     w[first] = pol(0);
                     w[first + 1] = flip * pol(1);
                     let rl = if rl1 > 0.0 && rl2 > 0.0 { rl1 + rl2 } else { 0.0 };
-                    push(Branch { w, r: r1 + r2, l: (l1 + l2 + m).max(1e-6), c, r_loss: rl, volume: vol }, &mut n_br);
+                    push(Branch { w, r: r1 + r2, l: (l1 + l2 + m).max(1e-6), c, r_loss: rl, volume: vol, series }, &mut n_br);
                 }
             }
             vol_on[vol] = true;
@@ -422,6 +511,14 @@ impl PickupCircuit {
         for m in mid.iter_mut().take(n_br) {
             *m = next;
             next += 1;
+        }
+        // the node after the winding capacitance of a branch that has a balance gang behind it
+        let mut pre = [0usize; MAX_BRANCHES];
+        for (k, b) in self.branches[..n_br].iter().enumerate() {
+            if b.series > 0.0 {
+                pre[k] = next;
+                next += 1;
+            }
         }
         let mut hot = [0usize; MAX_VOLUMES];
         let mut bleed_node = [0usize; MAX_VOLUMES];
@@ -447,6 +544,7 @@ impl PickupCircuit {
         let bass_on = pos.bass_cut && sch.bass_cut.is_some();
         let load_node = if bass_on { next + 1 } else { out };
         let nodes = if bass_on { next + 2 } else { next + 1 };
+        check_layout(nodes, load_node, MAX_NODES)?;
 
         // prewarp the bilinear transform at the dominant resonance: the coils (all sources shorted, so their
         // inductances in parallel) against every capacitance at the hot nodes and the load
@@ -460,18 +558,23 @@ impl PickupCircuit {
             if n_br > 0 && c_tot > 0.0 { 1.0 / (2.0 * core::f64::consts::PI * libm::sqrt(c_tot / inv_l)) } else { 0.0 };
 
         for a in 0..n_br {
-            let mut net = Network::new(nodes.min(lm_dsp::analog::network::MAX_NODES), 1, load_node);
-            let mut bd = Builder { net: &mut net, parts: 0, states: 0 };
+            let mut net = Network::new(nodes, 1, load_node);
+            let mut bd = Builder { net: &mut net, parts: 0, states: 0, full: None };
             for (k, b) in self.branches[..n_br].iter().enumerate() {
                 let src = if k == a { 1 } else { 0 };
                 let h = hot[b.volume];
+                // (the winding's own node: the pot's hot node, or the one before the balance gang)
+                let w = if b.series > 0.0 { pre[k] } else { h };
                 bd.add(src, mid[k], Part::R(b.r.max(1e-3)));
-                bd.add(mid[k], h, Part::L(b.l.max(1e-6)));
+                bd.add(mid[k], w, Part::L(b.l.max(1e-6)));
                 if b.r_loss > 0.0 {
-                    bd.add(mid[k], h, Part::R(b.r_loss));
+                    bd.add(mid[k], w, Part::R(b.r_loss));
                 }
                 if b.c > 0.0 {
-                    bd.add(h, 0, Part::C(b.c));
+                    bd.add(w, 0, Part::C(b.c));
+                }
+                if b.series > 0.0 {
+                    bd.add(w, h, Part::R(b.series));
                 }
             }
             for v in 0..MAX_VOLUMES {
@@ -511,10 +614,14 @@ impl PickupCircuit {
                 bd.add(load_node, 0, Part::C(cl));
             }
             bd.add(load_node, 0, Part::R(f64::from(load.amp_r_ohm).max(1.0)));
+            if let Some(e) = bd.full {
+                return Err(e);
+            }
             self.filters[a].set_prewarp(warp_hz);
             self.filters[a].set(&net);
             self.nets[a] = net;
         }
+        Ok(())
     }
 
     /// One sample: the coils' EMFs in, the voltage at the amplifier input out.

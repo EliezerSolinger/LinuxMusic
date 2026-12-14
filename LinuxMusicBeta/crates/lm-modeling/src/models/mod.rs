@@ -15,7 +15,9 @@ use crate::pickup::circuit::{
 
 pub mod guitarron;
 pub mod hofner_500_1;
+pub mod ibanez_sr506;
 pub mod jazz_bass;
+pub mod jazz_bass_v;
 pub mod precision;
 pub mod siodoni_2;
 pub mod stingray;

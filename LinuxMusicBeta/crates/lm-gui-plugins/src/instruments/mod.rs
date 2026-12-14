@@ -8,3 +8,5 @@ pub mod siodoni_2;
 pub mod guitarron;
 pub mod jazz_bass;
 pub mod stingray;
+pub mod jazz_bass_v;
+pub mod ibanez_sr506;

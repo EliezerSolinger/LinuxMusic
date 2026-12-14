@@ -10,18 +10,22 @@
 //! * a leaf: no host types, no DSP, no other crate of ours;
 //! * nothing allocates after construction (fixed arrays, bounded queues, counter-based dice with no sequential state);
 //! * deterministic: the same notes, setup, profile, amount and seed give the same plan, bit for bit.
+//!
+//! The [`testkit`] module (phrase builders, plan dump) is compiled for this crate's own tests and for crates that enable
+//! the `testkit` feature in their dev-dependencies; it is not part of the shipping build.
 
 pub mod action;
 pub mod core;
 pub mod fretted;
 pub mod score;
+#[cfg(any(test, feature = "testkit"))]
 pub mod testkit;
 pub mod time;
 pub mod vocab;
 
-pub use action::{Action, ActionQueue, QueueFull};
 pub use crate::core::profile::{Amount, Profile, ProfileId};
 pub use crate::core::rng::{Dice, Stream};
+pub use action::{Action, ActionQueue, QueueFull};
 pub use score::{ExprSummary, ScoreMidi, ScoreNote, Window};
 pub use time::{SampleTime, TempoView};
-pub use vocab::{Articulation, Curve, Directive, Direction, Finger, NoteRef, PedalMove, Ramp};
+pub use vocab::{Articulation, Curve, Direction, Directive, Finger, NoteRef, PedalMove, Ramp};

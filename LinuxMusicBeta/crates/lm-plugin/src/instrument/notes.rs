@@ -92,11 +92,17 @@ pub(crate) struct ExpressionRamp {
     pub target: f32,
     /// Frames left to the target
     pub left: u32,
+    /// Where the ramp started and over how many frames: the value is a function of the frames elapsed, so cutting the
+    /// ramp into pieces anywhere gives the same numbers (a re-interpolation from a moving start rounds differently)
+    pub from: f32,
+    pub total: u32,
 }
 
 impl ExpressionRamp {
     /// To `target` over `frames` from where it is now (at once with 0)
     pub(crate) fn go(&mut self, target: f32, frames: u32) {
+        self.from = self.value;
+        self.total = frames;
         self.target = target;
         self.left = frames;
         if frames == 0 {
@@ -106,7 +112,11 @@ impl ExpressionRamp {
 
     /// Its value `f` frames from now
     pub(crate) fn at(&self, f: u32) -> f32 {
-        if f >= self.left { self.target } else { self.value + (self.target - self.value) * f as f32 / self.left as f32 }
+        if f >= self.left || self.total == 0 {
+            self.target
+        } else {
+            self.from + (self.target - self.from) * (self.total - self.left + f) as f32 / self.total as f32
+        }
     }
 
     pub(crate) fn advance(&mut self, frames: u32) {

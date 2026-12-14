@@ -392,11 +392,12 @@ pub struct Renderer {
     midi_out_lost: u32,
     /// The offset in this pass of the first modulation grid step after the first (host parameters read it)
     mod_first_grid: usize,
-    /// The lookahead's clock (see `lookahead`): a counter bumped when the playhead jumps, the loop wraps since then,
-    /// the samples they add to the timeline, and whether a jump is waiting to be counted
-    look_epoch: u32,
+    /// The lookahead's clock (see `lookahead`): the loop wraps since the last jump and the samples they add to the
+    /// timeline (both saturate), the counter every window's generation is drawn from (it only goes up), and whether
+    /// the music jumped (a seek, an edit, a loop or tempo change) and the next fill must start a new generation
     look_lap: u32,
     look_shift: i64,
+    look_seq: u32,
     look_dirty: bool,
 }
 
@@ -506,9 +507,9 @@ impl Renderer {
             pass_off: 0,
             midi_out_lost: 0,
             mod_first_grid: 0,
-            look_epoch: 0,
             look_lap: 0,
             look_shift: 0,
+            look_seq: 0,
             look_dirty: true,
         }
     }
@@ -635,8 +636,8 @@ impl Renderer {
                     self.release_item_notes();
                     self.jump = true;
                     // (the lookahead's time goes on through the wrap: a new lap, the same generation)
-                    self.look_lap = self.look_lap.saturating_add(1);
-                    self.look_shift += b - a;
+                    (self.look_lap, self.look_shift) =
+                        crate::lookahead::next_lap(self.look_lap, self.look_shift, b - a);
                 }
             }
             if let Some(c) = self.counting.as_mut() {
@@ -1172,23 +1173,22 @@ impl Renderer {
         self.metronome.click = None;
     }
 
-    /// A new program is in: each node's window keeps counting where the old program's left off, and its generation
-    /// changes when its items or the tempo are not the old ones (an edit); a changed loop is a jump
+    /// A new program is in. A window keeps its generation while the music it shows is the same: the node's items
+    /// are the same notes and the tempo is the same. Any other change (a node that is new to the windows, its items
+    /// edited, the tempo, the loop) is a jump: the next fill starts a new generation for every window. The spec is
+    /// the program's own (the new processor's), so a window that changes size takes effect at once
     fn carry_lookahead(&mut self, old: &Program) {
         if self.program.look_nodes.is_empty() {
             return;
         }
-        if self.program.transport.loop_range != old.transport.loop_range {
+        if self.program.transport.loop_range != old.transport.loop_range || self.program.tempo != old.tempo {
             self.look_dirty = true;
         }
-        let tempo_changed = self.program.tempo != old.tempo;
         for k in 0..self.program.look_nodes.len() {
             let i = self.program.look_nodes[k] as usize;
             let node = self.program.nodes[i].desc.node;
-            let mut local = 0;
-            if let Some(oi) = old.node_of(node)
-                && let Some(prev) = old.nodes[oi as usize].io.as_ref().and_then(|io| io.look.as_ref())
-            {
+            let carried = old.node_of(node).and_then(|oi| {
+                let prev = old.nodes[oi as usize].io.as_ref()?.look.as_ref()?;
                 let before = old.midi.iter().find(|m| m.node == oi).map(|m| &m.items);
                 let after = self.program.midi.iter().find(|m| m.node == i as u32).map(|m| &m.items);
                 let same = match (before, after) {
@@ -1196,19 +1196,25 @@ impl Renderer {
                     (Some(a), Some(b)) => a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| Arc::ptr_eq(x, y)),
                     _ => false,
                 };
-                local = prev.local.wrapping_add(u32::from(!same || tempo_changed));
-            }
-            if let Some(l) = self.program.nodes[i].io.as_mut().and_then(|io| io.look.as_mut()) {
-                l.local = local;
+                same.then_some(prev.generation)
+            });
+            match carried {
+                Some(generation) => {
+                    if let Some(l) = self.program.nodes[i].io.as_mut().and_then(|io| io.look.as_mut()) {
+                        l.generation = generation;
+                    }
+                }
+                None => self.look_dirty = true,
             }
         }
     }
 
-    /// Makes each asking node's window for the pass that starts now (none while the transport is stopped)
+    /// Makes each asking node's window for the pass that starts now (none while the transport is stopped). A jump
+    /// draws the next value of the one counter for every window, so no generation repeats for a node
     fn fill_lookahead(&mut self) {
-        if self.look_dirty {
-            self.look_dirty = false;
-            self.look_epoch = self.look_epoch.wrapping_add(1);
+        let jumped = std::mem::take(&mut self.look_dirty);
+        if jumped {
+            self.look_seq = self.look_seq.wrapping_add(1);
             self.look_lap = 0;
             self.look_shift = 0;
         }
@@ -1218,6 +1224,9 @@ impl Renderer {
             let Some(mut store) = self.program.nodes[i as usize].io.as_mut().and_then(|io| io.look.take()) else {
                 continue;
             };
+            if jumped {
+                store.generation = self.look_seq;
+            }
             if playing {
                 let items: &[Arc<crate::program::MidiItem>] = match self.program.midi.iter().find(|m| m.node == i) {
                     Some(m) => &m.items,
@@ -1229,7 +1238,6 @@ impl Renderer {
                     loop_range: self.program.transport.loop_range,
                     lap: self.look_lap,
                     shift: self.look_shift,
-                    epoch: self.look_epoch,
                 };
                 crate::lookahead::fill(&mut store, items, &clock);
             }
@@ -1739,6 +1747,13 @@ impl Renderer {
         }
         self.render_previews(n, &info);
         if !self.program.look_nodes.is_empty() {
+            // The origins of this pass's note-ons, in id order, for the consumers' binary search
+            for k in 0..self.program.look_nodes.len() {
+                let i = self.program.look_nodes[k] as usize;
+                if let Some(l) = self.program.nodes[i].io.as_mut().and_then(|io| io.look.as_mut()) {
+                    l.sort_origins();
+                }
+            }
             self.fill_lookahead();
         }
 

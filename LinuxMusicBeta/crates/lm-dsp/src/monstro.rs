@@ -21,6 +21,11 @@ pub const PW_MIN: f32 = 0.25;
 pub const PW_MAX: f32 = 100.0 - PW_MIN;
 /// The periods a period holds at most
 pub const MAX_PERIOD: usize = 2048;
+/// The legacy program worked in periods of this many frames: at the start of each it added the phase offsets to the
+/// phases (and took them off again at its end), and the LFO's attack stepped with it. Here the periods are counted
+/// from the note's start, whatever the length of the calls the host makes, so the output is the same for any cut of
+/// them (and the legacy program's, for calls of this length)
+const PERIOD: i64 = 256;
 
 /// The oscillators' waves, in the order of their menus
 pub mod wave {
@@ -251,6 +256,11 @@ pub struct MonstroVoice {
     out_last: [f32; 2],
     invert: [[bool; 2]; 2],
     counter: [[i32; 2]; 2],
+    /// The oscillators' phases with their phase offsets added (`osc_phase` plus the offset), and the offsets they
+    /// have, see [`PERIOD`]
+    p: [[f32; 2]; 3],
+    po_applied: [[f32; 2]; 3],
+    lfo_po_applied: [f32; 2],
     lfo: Box<[[f32; MAX_PERIOD]; 2]>,
     env: Box<[[f32; MAX_PERIOD]; 2]>,
 }
@@ -272,6 +282,9 @@ impl Clone for MonstroVoice {
             out_last: self.out_last,
             invert: self.invert,
             counter: self.counter,
+            p: self.p,
+            po_applied: self.po_applied,
+            lfo_po_applied: self.lfo_po_applied,
             lfo: self.lfo.clone(),
             env: self.env.clone(),
         }
@@ -292,6 +305,9 @@ impl Clone for MonstroVoice {
         self.out_last = source.out_last;
         self.invert = source.invert;
         self.counter = source.counter;
+        self.p = source.p;
+        self.po_applied = source.po_applied;
+        self.lfo_po_applied = source.lfo_po_applied;
         *self.lfo = *source.lfo;
         *self.env = *source.env;
     }
@@ -318,6 +334,9 @@ impl MonstroVoice {
             out_last: [0.0; 2],
             invert: [[false; 2]; 2],
             counter: [[0; 2]; 2],
+            p: [[0.0; 2]; 3],
+            po_applied: [[0.0; 2]; 3],
+            lfo_po_applied: [0.0; 2],
             lfo: Box::new([[0.0; MAX_PERIOD]; 2]),
             env: Box::new([[0.0; MAX_PERIOD]; 2]),
         }
@@ -339,6 +358,9 @@ impl MonstroVoice {
         self.out_last = [0.0; 2];
         self.invert = [[false; 2]; 2];
         self.counter = [[0; 2]; 2];
+        self.p = [[0.0; 2]; 3];
+        self.po_applied = [[0.0; 2]; 3];
+        self.lfo_po_applied = [0.0; 2];
         for b in self.lfo.iter_mut().chain(self.env.iter_mut()) {
             b.fill(0.0);
         }
@@ -389,12 +411,19 @@ impl MonstroVoice {
 
     /// The envelopes and LFOs of @p frames frames: the note @p played frames in, let go from frame @p release of
     /// these (if it is)
-    fn update_modulators(&mut self, frames: usize, played: i64, release: Option<usize>) {
+    fn update_modulators(&mut self, frames: usize, played: i64, release: Option<usize>, lfo_po: [f32; 2]) {
         let s = self.settings;
         for i in 0..2 {
             let rate = s.lfos[i].rate * 0.001 * self.sample_rate as f32;
             let inc = 1.0 / rate;
             for f in 0..frames {
+                if (played + f as i64) % PERIOD == 0 {
+                    if played + f as i64 > 0 {
+                        self.lfo_phase[i] = abs_fraction(self.lfo_phase[i] - self.lfo_po_applied[i]);
+                    }
+                    self.lfo_phase[i] = abs_fraction(self.lfo_phase[i] + lfo_po[i]);
+                    self.lfo_po_applied[i] = lfo_po[i];
+                }
                 let ph = self.lfo_phase[i];
                 self.lfo[i][f] = match s.lfos[i].wave {
                     wave::SINE => sin_sample(ph),
@@ -429,8 +458,9 @@ impl MonstroVoice {
             // The LFO's attack (by the frames played before this period, as the legacy program)
             let att = self.d.lfo_att[i] as i32;
             for f in 0..frames {
-                if played + (f as i64) < i64::from(att) {
-                    self.lfo[i][f] *= played as f32 / att as f32;
+                let at = played + f as i64;
+                if at < i64::from(att) {
+                    self.lfo[i][f] *= (at - at % PERIOD) as f32 / att as f32;
                 }
             }
 
@@ -492,10 +522,7 @@ impl MonstroVoice {
         let sr = self.sample_rate as f32;
 
         let lfo_po = [s.lfos[0].phase / 360.0, s.lfos[1].phase / 360.0];
-        for i in 0..2 {
-            self.lfo_phase[i] = abs_fraction(self.lfo_phase[i] + lfo_po[i]);
-        }
-        self.update_modulators(frames, played, release);
+        self.update_modulators(frames, played, release, lfo_po);
 
         let half = |m: Mod| [m[0], m[1], m[2] * 0.5, m[3] * 0.5];
         let pitch = |m: Mod| [m[0] * 2.0, m[1] * 2.0, m[2], m[3]];
@@ -512,14 +539,21 @@ impl MonstroVoice {
             [d.freq[2][0] * frequency; 2],
         ];
 
-        let mut p = [[0.0f32; 2]; 3];
-        for o in 0..3 {
-            for c in 0..2 {
-                p[o][c] = self.osc_phase[o][c] + d.po[o][c];
-            }
-        }
+        let mut p = self.p;
 
         for f in 0..frames {
+            // At the start of a period the phase offsets are put in anew (the old ones taken off first)
+            if (played + f as i64) % PERIOD == 0 {
+                for o in 0..3 {
+                    for c in 0..2 {
+                        if played + f as i64 > 0 {
+                            self.osc_phase[o][c] = abs_fraction(p[o][c] - self.po_applied[o][c]);
+                        }
+                        p[o][c] = self.osc_phase[o][c] + d.po[o][c];
+                        self.po_applied[o][c] = d.po[o][c];
+                    }
+                }
+            }
             let (e1, e2, l1, l2) = (self.env[0][f], self.env[1][f], self.lfo[0][f], self.lfo[1][f]);
             let modfreq = |car: f32, m: &Mod| {
                 let mut t = 0.0f32;
@@ -742,14 +776,7 @@ impl MonstroVoice {
             }
         }
 
-        for o in 0..3 {
-            for c in 0..2 {
-                self.osc_phase[o][c] = abs_fraction(p[o][c] - d.po[o][c]);
-            }
-        }
-        for i in 0..2 {
-            self.lfo_phase[i] = abs_fraction(self.lfo_phase[i] - lfo_po[i]);
-        }
+        self.p = p;
     }
 }
 

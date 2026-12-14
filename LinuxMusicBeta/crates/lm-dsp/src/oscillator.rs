@@ -442,7 +442,12 @@ pub struct Oscillator {
     /// The modulation's last value (phase modulation: how much it moved the phase since)
     last_modulation: f32,
     noise: NoiseRng,
+    /// Samples played since the phase was last wrapped, see [`Oscillator::advance`]
+    age: u32,
 }
+
+/// How often an oscillator's phase is wrapped, samples
+const WRAP_EVERY: u32 = 256;
 
 /// For the value in `approximatelyEqual`
 const F_EPSILON: f32 = 1.0e-10;
@@ -459,6 +464,7 @@ impl Oscillator {
             band: 1,
             last_modulation: 0.0,
             noise: NoiseRng::new(seed),
+            age: 0,
         }
     }
 
@@ -473,8 +479,25 @@ impl Oscillator {
             self.phase -= f64::from(self.phase_offset);
             self.phase_offset = offset;
             self.phase += f64::from(self.phase_offset);
+            self.phase = abs_fraction64(self.phase);
         }
-        self.phase = abs_fraction64(self.phase);
+    }
+
+    /// The phase moves on by @p step. It is wrapped to [0, 1) every [`WRAP_EVERY`] samples of the oscillator's life
+    /// (not at the start of each call: a sum rounds by how big the phase is, so wrapping where the host's calls begin
+    /// would make the output depend on where they begin; the legacy program's calls were 256 frames, the same)
+    #[inline]
+    fn advance(&mut self, step: f64) {
+        self.phase += step;
+        self.wrap_now_and_then();
+    }
+
+    #[inline]
+    fn wrap_now_and_then(&mut self) {
+        self.age = (self.age + 1) % WRAP_EVERY;
+        if self.age == 0 {
+            self.phase = abs_fraction64(self.phase);
+        }
     }
 
     #[inline]
@@ -556,7 +579,7 @@ pub fn update(oscillators: &mut [Oscillator], params: &[OscParams<'_>], out: &mu
             }
             for x in out.iter_mut() {
                 *x = osc.sample(p, (osc.phase + f64::from(*x)) as f32) * p.volume;
-                osc.phase += step;
+                osc.advance(step);
             }
         }
         ModulationAlgo::AmplitudeModulation => {
@@ -565,7 +588,7 @@ pub fn update(oscillators: &mut [Oscillator], params: &[OscParams<'_>], out: &mu
             let step = Oscillator::step(p);
             for x in out.iter_mut() {
                 *x *= osc.sample(p, osc.phase as f32) * p.volume;
-                osc.phase += step;
+                osc.advance(step);
             }
         }
         ModulationAlgo::SignalMix => {
@@ -574,7 +597,7 @@ pub fn update(oscillators: &mut [Oscillator], params: &[OscParams<'_>], out: &mu
             let step = Oscillator::step(p);
             for x in out.iter_mut() {
                 *x += osc.sample(p, osc.phase as f32) * p.volume;
-                osc.phase += step;
+                osc.advance(step);
             }
         }
         ModulationAlgo::SynchronizedBySubOsc => {
@@ -591,11 +614,13 @@ pub fn update(oscillators: &mut [Oscillator], params: &[OscParams<'_>], out: &mu
             for x in out.iter_mut() {
                 let before = sub.phase;
                 sub.phase += sub_coeff;
-                if sub.phase.floor() > before.floor() {
+                let crossed = sub.phase.floor() > before.floor();
+                sub.wrap_now_and_then();
+                if crossed {
                     osc.phase = f64::from(osc.phase_offset);
                 }
                 *x = osc.sample(p, osc.phase as f32) * p.volume;
-                osc.phase += step;
+                osc.advance(step);
             }
         }
         ModulationAlgo::FrequencyModulation => {
@@ -615,7 +640,7 @@ pub fn update(oscillators: &mut [Oscillator], params: &[OscParams<'_>], out: &mu
             for x in out.iter_mut() {
                 osc.phase += f64::from(*x * correction);
                 *x = osc.sample(p, osc.phase as f32) * p.volume;
-                osc.phase += step;
+                osc.advance(step);
             }
         }
     }
@@ -627,7 +652,7 @@ fn update_alone(osc: &mut Oscillator, p: &OscParams<'_>, out: &mut [f32]) {
     let step = Oscillator::step(p);
     for x in out.iter_mut() {
         *x = osc.sample(p, osc.phase as f32) * p.volume;
-        osc.phase += step;
+        osc.advance(step);
     }
 }
 

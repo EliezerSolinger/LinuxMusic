@@ -311,6 +311,131 @@ Scale and string gauges, tuning, the body wood and construction, the pickup type
 
 ---
 
+## 7. Fender Jazz Bass V, 5-string (`bass.jazz-v`)
+
+Code: `crates/lm-modeling/src/models/jazz_bass_v.rs`. Strings: `components::ROUNDWOUND_NICKEL_5_045_130`. Tests: 4 in the file (root fields, pickups, neck, open strings and tensions).
+
+Sources: [listing] Musician's Friend, Fender American Professional II Jazz Bass V listing (https://www.musiciansfriend.com/bass/fender-american-professional-ii-jazz-bass-v-roasted-pine): 34 in scale. [src] Fender product page, not read (HTTP 403 to the fetch tool); the figures below come from search summaries of it and of dealer and Reverb listings. [listing] Sweetwater: two V-Mod II single coils. [listing] zZounds spec (https://www.zzounds.com/item--FEN0193992): "Volume 1 (Middle Pickup), Volume 2 (Bridge Pickup), Master Tone". [listing] Reverb (https://reverb.com/item/71322262-fender-american-professional-ii-jazz-bass-v-maple-fingerboard-mystic-surf-green-mystic-surf-green): nut 1.875 in. [listing] a Fender Player Jazz Bass V listing: 9.5 in radius.
+
+Choice: the American Professional II Jazz Bass V (the current production five-string, no year given in the sources; the year 1990 in the code is the Jazz Bass V's introduction, **[unverified]**).
+
+### Geometry and construction
+
+- Scale 34 in (0.8636 m) **[listing]**. Frets 20 **[guess]**: not confirmed for the 5-string.
+- Nut width 1.875 in (47.6 mm) **[listing: most JBV listings]**. Conflict: a Reverb listing and a Fender summary give 1.5 in (38.1 mm) for the same model. Not used: five strings at 1.5 in leave about 9.5 mm between neighbouring strings at the nut, too tight for a five-string nut. Recorded as a conflict to check against Fender's spec page.
+- Fingerboard radius 9.5 in (241 mm) **[listing]**.
+- String spacing at the bridge 19 mm **[guess]**. No field of the components carries it: a gap.
+- Body alder **[guess]**; neck maple with a rosewood or maple board **[listing, unconfirmed]**; bridge steel **[guess]**.
+
+### Pickups and wiring
+
+- Two V-Mod II single coils **[listing]**. Their DCR, inductance and magnet are not published in the sources read: the Jazz '60s singles stand in (`JAZZ_SETUP`, `JAZZ_WIRING`), **[guess]**.
+- Spacing 91 mm, bridge at 0.09 and neck at 0.1954 of the scale **[guess: the '60s layout]**.
+- Electronics: passive, volume, volume and one master tone **[listing, inferred from the zZounds labels; not stated as passive]**. Pots 250k audio; tone cap 0.047 uF **[guess]**.
+
+### Strings (the five-string set)
+
+Set: 45-65-85-105-130, B0 E1 A1 D2 G2, the brief's set. The set's lowest string is the B0 at .130 in (3.302 mm). The D'Addario EXL170-5 (45-65-80-100-130) has a 0.080 A instead of 0.085.
+
+Mass model **[calc]**: linear density scales with the square of the diameter from the 4-string nickel layer, mu = 0.0357 kg/m x (d / 2.667 mm)^2 (`ROUNDWOUND_NICKEL_045_105`). Tension by Mersenne, T = mu (2 L f)^2, on L = 0.8636 m. Inharmonicity B = pi^3 E d^4 / (64 T L^2) with E = 200 GPa and the wound-string scale 0.35 of the layer **[calc]**.
+
+### 7.4 Per-string numbers (5-string set, and the 6-string's first five)
+
+| String | Gauge (in / mm) | Pitch (Hz, 12-TET) | mu (kg/m) | T (N) | T (lbf) | B (inharmonicity) |
+|---|---|---|---|---|---|---|
+| B0 | .130 / 3.302 | 30.868 | 0.05472 | 155.5 | 35.0 | 0.0348 |
+| E1 | .105 / 2.667 | 41.203 | 0.03570 | 180.8 | 40.6 | 0.0127 |
+| A1 | .085 / 2.159 | 55.000 | 0.02340 | 211.1 | 47.5 | 0.0047 |
+| D2 | .065 / 1.651 | 73.416 | 0.01368 | 220.0 | 49.5 | 0.0015 |
+| G2 | .045 / 1.143 | 97.999 | 0.00656 | 187.9 | 42.2 | 0.0004 |
+
+Published range used by the tests: 30 to 55 lbf per string. Retailer check, D'Addario EXL170-5 (45-130, long scale) [listing: zZounds, https://www.zzounds.com/item--DADEXL1705], which quotes per-string tensions: G .045 42.8 lbf (model 42.2), D .065 51.3 (49.5), A .080 32.9 (model at .080: about 42), E .100 36.5 (model 36.9), B .130 34.5 (model 35.0). Agreement is within 4 % for four strings; the A figure is out of line and is not explained by the sources. The retailer does not state its scale or its unit weights: the D'Addario tension chart PDF did not return its table to the fetch tool, so no per-string table from D'Addario is used. [unverified].
+
+Note on the set's tension: the set holds the lowest string's tension (155.5 N) and the resonator's equal-tension rule (`StringSet::impedance_at`) assumes each string draws the same tension. The table spreads from 35 to 50 lbf, so the equal-tension assumption is off by up to about 20 % of the mean for the B and the D strings.
+
+### Constants
+
+| Constant | Value | Unit | Source | Conf. |
+|---|---|---|---|---|
+| Scale | 863.6 | mm | [listing] 34 in | H |
+| Strings / tuning | 5: B0 E1 A1 D2 G2 | - | [brief] | H |
+| Frets | 20 | count | [guess] | L |
+| Nut width | 47.6 | mm | [listing] 1.875 in (1.5 in conflict) | M |
+| Fingerboard radius | 241 | mm | [listing] 9.5 in | M |
+| String spacing | 19 | mm | [guess] | L |
+| Pickups | 2 V-Mod II single coils | - | [listing] | M |
+| Pickup spacing | 91 | mm | [guess] | L |
+| Bridge / neck pickup | 0.09 / 0.1954 | fraction of scale | [guess] | L |
+| Electronics | passive vol, vol, master tone | - | [listing] inferred | L |
+| Pots / tone cap | 250k audio / 0.047 uF | ohm / uF | [guess] | L |
+| Low B string | .130 in, 3.302 mm, 0.05472 kg/m, 155.5 N | - | [calc] | M |
+
+### Framework gaps (Jazz Bass V)
+
+- No string-spacing field in `BridgeDef`; the nut width and radius are fields.
+- The string set holds one gauge and one tension for the lowest string; the per-string gauges come from the equal-tension rule, not from the set.
+- The string count is not in the model: the voice passes `n_strings` (5) to the pickup adapter (`pickup::adapter`).
+
+## 8. Ibanez SR506, 6-string (`bass.ibanez-sr506`)
+
+Code: `crates/lm-modeling/src/models/ibanez_sr506.rs`. Strings: `components::ROUNDWOUND_NICKEL_6_032_130`. Preamp: `PREAMP_SR506_EQ3` **[guess]**. Tests: 6 in the file.
+
+Sources: [src] fan wiki, https://ibanez.fandom.com/wiki/SR506 (search summary; the fetch tool returned HTTP 402): 34 in (864 mm) scale, 54 mm nut, 24-fret rosewood board with abalone markers, Bartolini MK-1 pair with an EQB-IIIS 3-band active EQ, mahogany body, production 2004 to 2018 (summary). [listing] Chicago Music Exchange, a 2008 SR506 (https://www.chicagomusicexchange.com/en-ca/products/ibanez-sr506-natural-2008-1816459): nut 2-1/16 in (about 52 mm): a conflict with the fan wiki's 54 mm; the 54 mm is used. [listing] SR506E: radius 400 mm, string-spacing adjustable Accu-cast B506 (later model; radius used [listing]). The current production spec was not read: the original 2004 to 2018 model is the basis, as the brief asked for the current spec: **[unverified]** whether an SR506 is still listed.
+
+### Geometry and construction
+
+- Scale 34 in (864 mm, here 863.6 mm) **[src]**. Frets 24 **[src]**.
+- Nut 54 mm **[src: fan wiki]**; conflict with 2-1/16 in (52.4 mm) **[listing]**.
+- Radius 400 mm **[listing: SR506E]**. Board rosewood **[src]**; neck maple **[guess]**.
+- String spacing at the bridge 16.5 mm **[listing: the original's Accu-cast B106]**. No field carries it: a gap.
+- Body mahogany **[src]**; mass 3.2 kg **[guess]**. Bridge: steel plate (`BRIDGE_FENDER_BASS_STEEL`) **[guess]**.
+
+### Pickups and electronics
+
+- Two humbuckers, bridge and neck **[listing: Bartolini MK-1 pair]**. The MK-1 is described as passive in the listing. The active EQ is in the preamp.
+- Electrical values (DCR 9.5 k, L 5.5 H, C 120 pF, Alnico 5) and positions (bridge 0.12, neck 0.25 of scale) **[guess]**.
+- Switching: bridge, both in parallel, neck, on a three-way **[guess]**; one master volume **[guess]**.
+- Active 3-band EQ (EQB-IIIS class) **[listing: 3-band with mid-frequency switch; 9 V battery [guess]]**. Bass shelf 40 Hz, mid peak 500 Hz Q 0.7, treble shelf 8 kHz, each 12 dB, headroom 4 V: all **[guess]**. Nothing published.
+
+### Strings
+
+Set: 32-45-65-85-105-130, C3 G2 D2 A1 E1 B0. The lowest string and set numbers are those of the 5-string set (`ROUNDWOUND_NICKEL_5_045_130`): the set holds the lowest string, and the top C3 (.032 in, 0.813 mm) is in the table below. The C3's 32 is most often plain steel in practice **[guess]**; the set is wound throughout in this model.
+
+### 8.4 Per-string numbers (6-string set)
+
+The first five rows are the same as section 7.4. The top string:
+
+| String | Gauge (in / mm) | Pitch (Hz) | mu (kg/m) | T (N) | T (lbf) | B |
+|---|---|---|---|---|---|---|
+| C3 | .032 / 0.813 | 130.813 | 0.00332 | 169.3 | 38.1 | 0.0001 |
+
+Calc: the same scaling and Mersenne as section 7. Published range used by the tests: 30 to 55 lbf per string.
+
+### Constants
+
+| Constant | Value | Unit | Source | Conf. |
+|---|---|---|---|---|
+| Scale | 863.6 | mm | [src] 34 in | H |
+| Strings / tuning | 6: B0 E1 A1 D2 G2 C3 | - | [brief] | H |
+| Frets | 24 | count | [src] | M |
+| Nut width | 54 | mm | [src] fan wiki (2-1/16 in [listing]) | M |
+| Fingerboard radius | 400 | mm | [listing] SR506E | L |
+| String spacing | 16.5 | mm | [listing] original's bridge | M |
+| Pickups | 2 humbuckers, bridge and neck | - | [listing] | M |
+| Pickup positions | 0.12 / 0.25 | fraction of scale | [guess] | L |
+| Humbucker DCR / L / C / magnet | 9.5 k / 5.5 H / 120 pF / Alnico 5 | - | [guess] | L |
+| Active EQ | 3-band, 40 Hz / 500 Hz / 8 kHz, 12 dB each | - | [listing] type, [guess] values | L |
+| Preamp supply | 9 V, 4 V swing | - | [guess] | L |
+| Body | mahogany | - | [src] | M |
+| Low B string | .130 in, 3.302 mm, 0.05472 kg/m, 155.5 N | - | [calc] | M |
+
+### Framework gaps (Ibanez SR506)
+
+- The active EQ's curves are not published: the preamp is a stand-in in shape, with every value [guess].
+- The three-way switching and the blend of the two humbuckers are not known: the three positions are a guess.
+- The string spacing has no field. The per-string gauges of a 6-string set cannot be expressed in one set (section 8.4 note).
+- The voice must pass `n_strings` = 6 to the pickup adapter.
+
 ## Constants summary and status
 
 | Model | Scale | Frets | Pickups | Wiring | Preamp | Body | Status |
@@ -321,6 +446,8 @@ Scale and string gauges, tuning, the body wood and construction, the pickup type
 | Upright | 1050 mm [brief] | 0 [src] | none (piezo option) | none | - | spruce top [src] | acoustic placeholder |
 | Guitarrón | unknown | 0 [src] | none [src] | - | - | large V-back [src] | acoustic placeholder |
 | Siodoni 2 | unknown | unknown | unknown | unknown | - | unknown | placeholder, nothing published |
+| Jazz Bass V (5) | 34 in [listing] | 20 [guess] | 2 V-Mod II singles [listing] | passive vol, vol, master tone [listing, inferred] | none | alder [guess] | 5-string, built; nut conflict 1.875 vs 1.5 in |
+| Ibanez SR506 (6) | 34 in [src] | 24 [src] | 2 humbuckers [listing] | 3-way, master volume [guess] | active 3-band EQ, 9 V [listing type, guess values] | mahogany [src] | 6-string, built; EQ curves and pickups guessed |
 
 ## What the framework still lacks (summary)
 

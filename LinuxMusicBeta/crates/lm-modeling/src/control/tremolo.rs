@@ -34,6 +34,10 @@ use crate::stage::Resonator;
 /// Steel: `E / rho`, Young's modulus over density of the core, m^2/s^2 (2.0e11 Pa over 7850 kg/m^3).
 pub const STEEL_E_OVER_RHO: f32 = 2.0e11 / 7850.0;
 
+/// The friction and the arm are stepped on a fixed grid of this many samples, counted from the bridge's start (not
+/// from each call), so the result does not depend on how the caller splits its frames.
+pub const GRID_SAMPLES: usize = 16;
+
 /// Below this tension ratio change a string would be slack; the model stops there (the string is not modelled past
 /// it: the pitch stops falling).
 const MIN_TENSION_CHANGE: f32 = -0.9;
@@ -115,6 +119,8 @@ pub struct TremoloBridge {
     arm_target: f32,
     arm: f32,
     block: f32,
+    /// Samples received but not yet a whole grid step.
+    carry: usize,
 }
 
 impl TremoloBridge {
@@ -122,7 +128,12 @@ impl TremoloBridge {
     pub fn new(strings: Vec<TremoloString>, cfg: TremoloConfig, sample_rate: f32) -> Self {
         let base_hz: Vec<f32> = strings.iter().map(|s| s.open_hz).collect();
         let last_hz = vec![0.0; strings.len()];
-        Self { cfg, strings, base_hz, last_hz, fs: sample_rate.max(1.0), arm_target: 0.0, arm: 0.0, block: 0.0 }
+        Self { cfg, strings, base_hz, last_hz, fs: sample_rate.max(1.0),
+            arm_target: 0.0,
+            arm: 0.0,
+            block: 0.0,
+            carry: 0,
+        }
     }
 
     /// The parameters.
@@ -166,11 +177,22 @@ impl TremoloBridge {
     }
 
     /// Advance `frames` samples: the arm moves toward its command and the block follows through the friction.
+    /// The state moves in whole steps of [`GRID_SAMPLES`] on the absolute sample grid: the same command gives the
+    /// same block at every grid point whatever the chunk sizes, and the play sees the whole arm path, not only
+    /// the arm at the end of each chunk. Frames past the last grid point wait for the next call.
     pub fn advance(&mut self, frames: usize) {
-        let dt = frames as f32 / self.fs;
+        let total = self.carry + frames;
+        let steps = total / GRID_SAMPLES;
+        self.carry = total % GRID_SAMPLES;
+        if steps == 0 {
+            return;
+        }
+        let dt = GRID_SAMPLES as f32 / self.fs;
         let k = 1.0 - libm::expf(-dt / self.cfg.arm_s.max(1e-4));
-        self.arm += (self.arm_target - self.arm) * k;
-        self.block = play(self.block, self.arm, self.cfg.friction);
+        for _ in 0..steps {
+            self.arm += (self.arm_target - self.arm) * k;
+            self.block = play(self.block, self.arm, self.cfg.friction);
+        }
     }
 
     /// The pitch of a string now, Hz: its base pitch times the bridge's ratio at the current block.
@@ -196,10 +218,11 @@ impl TremoloBridge {
     /// Push a string's pitch to its resonator when it changed. Returns the pitch that is set.
     pub fn drive<R: Resonator>(&mut self, string: usize, r: &mut R) -> f32 {
         let hz = self.pitch_hz(string);
-        let last = self.last_hz[string];
-        if hz > 0.0 && (last <= 0.0 || (hz / last - 1.0).abs() > 1.0e-5) {
+        // an out-of-range string has no pitch and nothing to drive (no indexing on the audio thread)
+        let Some(last) = self.last_hz.get_mut(string) else { return 0.0 };
+        if hz > 0.0 && (*last <= 0.0 || (hz / *last - 1.0).abs() > 1.0e-5) {
             r.set_pitch(hz);
-            self.last_hz[string] = hz;
+            *last = hz;
         }
         hz
     }

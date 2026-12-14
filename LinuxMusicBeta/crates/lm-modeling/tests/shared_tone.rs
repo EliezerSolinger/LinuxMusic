@@ -171,6 +171,7 @@ fn the_jazz_shared_tone_matches_the_nodal_solve_at_every_setting() {
             volume: [v1, v2, 1.0, 1.0],
             tone: [t, 1.0, 1.0, 1.0],
             mode_override: [None; MAX_UNITS],
+            blend: [1.0; MAX_UNITS],
         };
         let circuit = jazz_circuit(&ctl);
         for f in [60.0, 200.0, 800.0, 2_500.0, 6_000.0, 12_000.0] {

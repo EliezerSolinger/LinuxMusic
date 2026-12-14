@@ -379,10 +379,18 @@ pub struct ExprVoice {
     note_sample_sec: f32,
     note_rel_sec: f32,
     frequency: f32,
+    /// The pitch it is gliding to, and the glide: frames left and the step of each (see [`PITCH_GLIDE`])
+    target: f32,
+    glide_left: u32,
+    glide_step: f32,
     released: f32,
     rel_inc: f32,
     is_released: bool,
 }
+
+/// Frames a change of pitch glides over (the legacy program glided over each period, which made the sound depend on
+/// where the host cut its calls)
+const PITCH_GLIDE: u32 = 32;
 
 impl ExprVoice {
     /// A voice with room for `room` (made in the build: allocates, for the pool)
@@ -400,6 +408,9 @@ impl ExprVoice {
             note_sample_sec: 0.0,
             note_rel_sec: 0.0,
             frequency: 440.0,
+            target: 440.0,
+            glide_left: 0,
+            glide_step: 0.0,
             released: 0.0,
             rel_inc: 0.0,
             is_released: false,
@@ -417,6 +428,8 @@ impl ExprVoice {
         self.note_sample_sec = 0.0;
         self.note_rel_sec = 0.0;
         self.frequency = note.freq;
+        self.target = note.freq;
+        self.glide_left = 0;
         self.released = 0.0;
         self.is_released = false;
         // rel_transition in ms: the increment of each frame
@@ -451,7 +464,8 @@ impl ExprVoice {
         }
     }
 
-    /// Writes the next `left.len()` samples of the note, at `freq` Hz (the pitch glides to it over the piece)
+    /// Writes the next `left.len()` samples of the note, at `freq` Hz (the pitch glides to it over [`PITCH_GLIDE`]
+    /// frames, wherever the calls are cut)
     pub fn render(&mut self, patch: &Patch, knobs: &Knobs, freq: f32, left: &mut [f32], right: &mut [f32]) {
         let frames = left.len().min(right.len());
         // An output plays when it compiled and the voice has the stack for it
@@ -473,7 +487,11 @@ impl ExprVoice {
             return;
         }
         let pn = [knobs.pan[0] * 0.5, knobs.pan[1] * 0.5];
-        let freq_inc = (freq - self.frequency) / frames as f32;
+        if freq != self.target {
+            self.target = freq;
+            self.glide_left = PITCH_GLIDE;
+            self.glide_step = (freq - self.frequency) / PITCH_GLIDE as f32;
+        }
         if self.is_released && self.note_rel_sample == 0 {
             self.note_rel_sample = self.note_sample;
         }
@@ -517,9 +535,11 @@ impl ExprVoice {
             if self.is_released {
                 self.note_rel_sec = self.note_sample.wrapping_sub(self.note_rel_sample) as f32 / rate;
             }
-            self.frequency += freq_inc;
+            if self.glide_left > 0 {
+                self.glide_left -= 1;
+                self.frequency = if self.glide_left == 0 { self.target } else { self.frequency + self.glide_step };
+            }
         }
-        self.frequency = freq;
     }
 }
 
@@ -694,19 +714,31 @@ mod tests {
     }
 
     #[test]
-    fn the_pitch_glides_over_the_piece() {
+    fn the_pitch_glides_over_a_fixed_number_of_frames_however_the_calls_are_cut() {
         let (p, _) = patch("f", "");
+        let k = Knobs { a: [1.0; 3], pan: [0.0, 0.0] };
         let n = note(100.0);
-        let mut v = ExprVoice::new(&p.needs(), RATE);
-        v.start(&p, &n);
-        let (mut l, mut r) = (vec![0.0; 4], vec![0.0; 4]);
-        v.render(&p, &Knobs { a: [1.0; 3], pan: [0.0, 0.0] }, 200.0, &mut l, &mut r);
-        // 100, 125, 150, 175 (each half on a side)
+        let frames = PITCH_GLIDE as usize + 8;
+        let mut whole = ExprVoice::new(&p.needs(), RATE);
+        whole.start(&p, &n);
+        let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+        whole.render(&p, &k, 200.0, &mut l, &mut r);
+        // 100 on, a step of 100 / PITCH_GLIDE each frame (each half on a side), then 200
         for (i, s) in r.iter().enumerate() {
-            assert!((s - 0.5 * (100.0 + 25.0 * i as f32)).abs() < 1e-3);
+            let f = if i < PITCH_GLIDE as usize { 100.0 + 100.0 * i as f32 / PITCH_GLIDE as f32 } else { 200.0 };
+            assert!((s - 0.5 * f).abs() < 1e-3, "frame {i}: {s} for {f}");
         }
-        v.render(&p, &Knobs { a: [1.0; 3], pan: [0.0, 0.0] }, 200.0, &mut l, &mut r);
-        assert!((r[0] - 100.0).abs() < 1e-3);
+        // The same in calls of 5 frames
+        let mut cut = ExprVoice::new(&p.needs(), RATE);
+        cut.start(&p, &n);
+        let mut got = Vec::new();
+        for chunk in 0..frames.div_ceil(5) {
+            let len = 5.min(frames - chunk * 5);
+            let (mut a, mut b) = (vec![0.0; len], vec![0.0; len]);
+            cut.render(&p, &k, 200.0, &mut a, &mut b);
+            got.extend(b);
+        }
+        assert_eq!(got.iter().map(|x| x.to_bits()).collect::<Vec<_>>(), r.iter().map(|x| x.to_bits()).collect::<Vec<_>>());
     }
 
     #[test]

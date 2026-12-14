@@ -7,7 +7,7 @@
 use std::marker::PhantomData;
 
 use lm_modeling::control::{
-    ArticulationSelector, CHANNELS, Expr, NoteFacts, NoteTable, Pedals, StringChannels, TuningGrid, key_hz, key_hz_in,
+    ArticulationSelector, CHANNELS, Expr, NoteFacts, NoteTable, Pedals, StringChannels, TuningGrid, key_hz_in,
 };
 use lm_modeling::{
     ChainOps, ChainOut, Controls, GestureHint, GestureInput, MAX_BLOCK, MAX_MICS, Model, NoteId as MNoteId, Placement,
@@ -168,6 +168,11 @@ impl<M: Model> ModelSynth<M> {
         self.strings = map;
     }
 
+    /// Replaces the router (a model whose fingering depends on the build: the tuning, the strings it has)
+    pub fn set_router(&mut self, router: M::Router) {
+        self.router = router;
+    }
+
     /// The pitch of a sounding note, Hz, with its own bend and the bend of its channel
     pub fn sounding_hz(&self, id: NoteId) -> Option<f32> {
         self.notes.get(MNoteId(id.0)).map(|s| self.hz_of(s.base_hz, s.control.bend_semitones, s.channel))
@@ -279,7 +284,7 @@ impl<M: Model> ElementSynth for ModelSynth<M> {
         let element = self
             .strings
             .and_then(|m| m.element_of(note.channel))
-            .filter(|e| usize::from(*e) < M::ELEMENTS)
+            .filter(|e| usize::from(*e) < self.chain.elements())
             .unwrap_or(routed.element);
         let placement = Placement {
             element,

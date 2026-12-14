@@ -131,19 +131,23 @@ impl<I: Interpolator> SlicerVoice<I> {
             reversed: false,
             declick: false,
         };
-        let frames = out.len();
-        if !(self.end > self.start
-            && (s.looping != Loop::Off || self.played < f64::from(self.end - self.start))
-            && player.play(out, &mut self.state, s.looping, f64::from(speed), output_rate, period))
-        {
+        // (@p period is not the legacy test against the period any more: it plays while it makes every frame asked,
+        // so that whether it has ended is a fact of the frame it is at, not of how the host's calls fall)
+        let _ = period;
+        if self.end <= self.start {
             return false;
         }
-        if s.looping == Loop::Off {
-            // Faded out at the slice's end (a cosine)
-            let fade = s.fade_out / 1000.0 * output_rate;
-            let left_frames = (f64::from(self.end - self.start) - self.played) * output_ratio;
-            for (i, frame) in out.iter_mut().enumerate() {
-                let left = left_frames as f32 - i as f32;
+        // (the frames before the sample's end are shaped below all the same: whether this call has them is the
+        // host's cut, not the sound's)
+        let sounding = player.play(out, &mut self.state, s.looping, f64::from(speed), output_rate, 1);
+        // The source frames played, summed one output frame at a time (the same sum for any cut of the calls)
+        let per_frame = 1.0 / output_ratio;
+        let length = f64::from(self.end - self.start);
+        let fade = s.fade_out / 1000.0 * output_rate;
+        for frame in out.iter_mut() {
+            if s.looping == Loop::Off {
+                // Faded out at the slice's end (a cosine)
+                let left = ((length - self.played) * output_ratio) as f32;
                 let v = if fade > 0.0 {
                     (left / fade).clamp(0.0, 1.0)
                 } else if left > 0.0 {
@@ -155,9 +159,9 @@ impl<I: Interpolator> SlicerVoice<I> {
                 frame[0] *= g;
                 frame[1] *= g;
             }
+            self.played += per_frame;
         }
-        self.played += frames as f64 / output_ratio;
-        true
+        sounding && (s.looping != Loop::Off || self.played < length)
     }
 }
 

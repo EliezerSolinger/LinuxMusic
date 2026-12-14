@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use lines::{Art, Line, Note, all};
 use lm_modeling::chain::{ChainOps, ChainOut};
 use lm_modeling::control::{Vibrato, VibratoKind};
-use lm_modeling::models::precision::{self, Build, PrecisionChain, PrecisionGesture, Style, Technique};
+use lm_modeling::models::precision::{self, BassModel, Build, Gauge, PrecisionChain, PrecisionGesture, Style, Technique, Tuning};
 use lm_modeling::resonate::TuningGrid;
 use lm_modeling::SampleRate;
 
@@ -38,11 +38,24 @@ thread_local! {
     static NOISE_AMOUNT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.35) };
     /// The string set of the renders: (flatwound, age `0..=1`). Roundwound new strings by default.
     static STRINGS: std::cell::Cell<(bool, f32)> = const { std::cell::Cell::new((false, 0.0)) };
+    /// The gauge and the tuning of the renders (medium and standard by default)
+    static GAUGE_TUNING: std::cell::Cell<(Gauge, Tuning)> = const { std::cell::Cell::new((Gauge::Medium, Tuning::Standard)) };
+}
+
+/// The build of the renders
+fn the_build(flatwound: bool, age: f32) -> Build {
+    let (gauge, tuning) = GAUGE_TUNING.with(std::cell::Cell::get);
+    Build { flatwound, age, gauge, tuning, ..Build::of(MODEL.with(std::cell::Cell::get)) }
+}
+
+thread_local! {
+    /// The instrument of the renders (the Precision by default)
+    static MODEL: std::cell::Cell<BassModel> = const { std::cell::Cell::new(BassModel::Precision) };
 }
 
 /// The strings' pitch (the open string, equal temperament)
 fn open_hz(string: usize) -> f32 {
-    precision::open_hz(string)
+    the_build(false, 0.0).layout().open_hz(string)
 }
 
 /// The library's chain for the renders: the string set and the playing noises of the thread's settings, the tone pot at
@@ -50,7 +63,7 @@ fn open_hz(string: usize) -> f32 {
 fn build(tone: f32, vibrato: Vibrato) -> PrecisionChain {
     let (flatwound, age) = STRINGS.with(std::cell::Cell::get);
     let style = Style { noise_amount: NOISE_AMOUNT.with(std::cell::Cell::get), vibrato, firmness: 1.0, ..Style::default() };
-    let mut chain = PrecisionChain::try_build(SampleRate::new(RATE as f32), &Build { flatwound, age }, &style)
+    let mut chain = PrecisionChain::try_build(SampleRate::new(RATE as f32), &the_build(flatwound, age), &style)
         .expect("the Precision builds");
     chain.set_tone(tone);
     chain
@@ -66,12 +79,13 @@ thread_local! {
 fn string_fret(midi: i32) -> Option<(usize, i32)> {
     let mut best: Option<(usize, i32)> = None;
     let forced = FORCE_STRING.with(std::cell::Cell::get);
-    for (s, &o) in OPEN.iter().enumerate() {
+    let layout = the_build(false, 0.0).layout();
+    for (s, &o) in layout.open[..layout.count].iter().enumerate() {
         if forced.is_some_and(|f| f != s) {
             continue;
         }
         let fret = midi - o;
-        if (0..=MAX_FRET).contains(&fret) && best.is_none_or(|(_, f)| fret < f) {
+        if (0..=i32::from(layout.frets)).contains(&fret) && best.is_none_or(|(_, f)| fret < f) {
             best = Some((s, fret));
         }
     }
@@ -143,7 +157,7 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
     let mut chain = build(tone, vibrato);
     let grid = TuningGrid::equal(440.0);
     let mut out = vec![0.0f32; total];
-    let mut current: [Option<usize>; 4] = [None; 4];
+    let mut current: [Option<usize>; 6] = [None; 6];
     let mut pos = 0usize;
     for (at, _, e) in ev {
         let at = (at as usize).min(total);
@@ -831,7 +845,35 @@ fn main() -> Result<(), String> {
     for (f, set) in sets {
         jobs.push((f, ballad(), 1.0, Tech::Finger, set));
     }
-    for (file, line, tone, tech, set) in jobs {
+    // the gauge and the tuning: the walking line in drop D, the single notes with the heavy set
+    let mut gt: Vec<(String, Line, (Gauge, Tuning))> = Vec::new();
+    let line_of = |f: &str| all().into_iter().find(|x| x.file == f).expect("line");
+    gt.push(("walking_blues_E_drop_d_precision_v0.wav".into(), line_of("walking_blues_E.wav"), (Gauge::Medium, Tuning::DropD)));
+    gt.push(("single_notes_heavy_precision_v0.wav".into(), line_of("single_notes.wav"), (Gauge::Heavy, Tuning::Standard)));
+    let mut jobs: Vec<(String, Line, f32, Tech, (bool, f32), (Gauge, Tuning), BassModel)> = jobs
+        .into_iter()
+        .map(|(f, l, t, k, set)| (f, l, t, k, set, (Gauge::Medium, Tuning::Standard), BassModel::Precision))
+        .collect();
+    for (f, l, g) in gt {
+        jobs.push((f, l, 1.0, Tech::Finger, (false, 0.0), g, BassModel::Precision));
+    }
+    // the five- and six-string models on the walking line and the single notes
+    for (suffix, model) in [("jazz_v", BassModel::JazzV), ("sr506", BassModel::Sr506)] {
+        for base in ["walking_blues_E", "single_notes"] {
+            jobs.push((
+                format!("{base}_{suffix}.wav"),
+                line_of(&format!("{base}.wav")),
+                1.0,
+                Tech::Finger,
+                (false, 0.0),
+                (Gauge::Medium, Tuning::Standard),
+                model,
+            ));
+        }
+    }
+    for (file, line, tone, tech, set, gauge_tuning, model) in jobs {
+        MODEL.with(|c| c.set(model));
+        GAUGE_TUNING.with(|c| c.set(gauge_tuning));
         STRINGS.with(|c| c.set(set));
         let t0 = std::time::Instant::now();
         let out = render(&line, tone, tech);

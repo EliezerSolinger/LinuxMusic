@@ -553,6 +553,11 @@ pub struct BasicFilter {
     double: bool,
     sample_rate: f32,
     sample_ratio: f32,
+    /// The cutoff and resonance (whole numbers, as the shaping compares them) the coefficients were last worked out
+    /// for; `i32::MIN` when they must be worked out again. Kept here, not per piece, so that the coefficients follow
+    /// the note and not where the host cuts its blocks
+    pub last_cut: i32,
+    pub last_res: i32,
 }
 
 impl BasicFilter {
@@ -563,28 +568,42 @@ impl BasicFilter {
             double: false,
             sample_rate,
             sample_ratio: 1.0 / sample_rate,
+            last_cut: i32::MIN,
+            last_res: i32::MIN,
         }
     }
 
     pub fn set_filter_type(&mut self, kind: FilterType) {
-        self.double = kind == FilterType::DoubleLowPass || kind == FilterType::DoubleMoog;
-        if !self.double {
-            self.stage.kind = kind;
-            return;
-        }
+        let double = kind == FilterType::DoubleLowPass || kind == FilterType::DoubleMoog;
         // The double types: the single type in both stages
-        self.stage.kind = if kind == FilterType::DoubleLowPass { FilterType::LowPass } else { FilterType::Moog };
-        self.second.kind = self.stage.kind;
+        let stage = match kind {
+            FilterType::DoubleLowPass => FilterType::LowPass,
+            FilterType::DoubleMoog => FilterType::Moog,
+            _ => kind,
+        };
+        if self.stage.kind != stage || self.double != double {
+            self.last_cut = i32::MIN;
+            self.last_res = i32::MIN;
+        }
+        self.double = double;
+        self.stage.kind = stage;
+        if double {
+            self.second.kind = stage;
+        }
     }
 
     pub fn clear_history(&mut self) {
         self.second.clear_history();
         self.stage.clear_history();
+        self.last_cut = i32::MIN;
+        self.last_res = i32::MIN;
     }
 
     pub fn set_sample_rate(&mut self, sample_rate: f32) {
         self.sample_rate = sample_rate;
         self.sample_ratio = 1.0 / sample_rate;
+        self.last_cut = i32::MIN;
+        self.last_res = i32::MIN;
     }
 
     #[inline]

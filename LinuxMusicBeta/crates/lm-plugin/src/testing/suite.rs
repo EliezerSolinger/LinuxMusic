@@ -16,6 +16,9 @@ use crate::testing::material::*;
 pub const RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
 /// The block sizes of V3
 pub const BLOCKS: [usize; 4] = [32, 64, 256, 1024];
+/// The block sizes of the block-independence test: with sizes that are not multiples of 64 (a host's 100 or 441), so
+/// a plugin that chunks internally cannot hide a dependence on where the host's block starts
+pub const BLOCK_SIZES: [usize; 6] = [32, 64, 100, 256, 441, 1024];
 const MAX_BLOCK: usize = 1024;
 const SEED: u64 = 0x5eed;
 
@@ -597,7 +600,7 @@ pub fn long_tuning(d: &'static Descriptor, seconds: u64) {
 // ---------------------------------------------------------------------------------------------------------------
 // V3: block sizes
 
-/// The same notes and parameter changes in blocks of 32, 64, 256 and 1024 samples give the same audio, bit for bit
+/// The same notes and parameter changes in blocks of 32, 64, 100, 256, 441 and 1024 samples give the same audio, bit for bit
 pub fn block_sizes(d: &'static Descriptor) {
     let p = Plugin::new(d);
     let rate = 48_000;
@@ -605,10 +608,10 @@ pub fn block_sizes(d: &'static Descriptor) {
     for state in [p.playing(), all_on(&p, &p.playing()), random_state(p.registry.schemas(), &p.type_name, &mut rng)] {
         let mut events = script(&p, rate, 1.0);
         events.extend(param_changes(&p, rate, 1.0, &mut rng));
-        let reference = p.bench(&state, rate).render(48_000, BLOCKS[0], &events, false);
-        for block in &BLOCKS[1..] {
+        let reference = p.bench(&state, rate).render(48_000, BLOCK_SIZES[0], &events, false);
+        for block in &BLOCK_SIZES[1..] {
             let out = p.bench(&state, rate).render(48_000, *block, &events, false);
-            let what = format!("{}: blocks of {block} against blocks of {}, state {}", p.id, BLOCKS[0], short(&state));
+            let what = format!("{}: blocks of {block} against blocks of {}, state {}", p.id, BLOCK_SIZES[0], short(&state));
             same(&reference, &out, &what);
         }
     }

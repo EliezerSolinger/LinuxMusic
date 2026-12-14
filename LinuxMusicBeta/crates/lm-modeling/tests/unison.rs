@@ -4,6 +4,7 @@
 mod common;
 
 use lm_modeling::couple::{BridgeParams, Unison, UnisonParams, una_weights};
+use lm_modeling::couple::unison::MAX_UNISON;
 use lm_modeling::resonate::{StringParams, T60Curve};
 use lm_modeling::SampleRate;
 
@@ -140,7 +141,7 @@ fn una_corda_lowers_the_attack_level_by_the_struck_share() {
     // two of three strings struck: the attack amplitude is about 2/3 (-3.5 dB)
     assert!(ratio > 0.5 && ratio < 0.85, "una corda attack ratio {ratio:.3}");
     eprintln!("una corda attack ratio {ratio:.3}");
-    assert_eq!(una_weights(3, 1.0)[..3], [0.0, 1.0, 1.0]);
+    assert_eq!(una_weights(3, 1.0)[..3], [0.5, 1.0, 1.0], "the shifted string keeps its light strike");
 }
 
 #[test]
@@ -169,4 +170,38 @@ fn the_unison_is_passive() {
         last = e;
     }
     assert!(max_rise < 0.005, "energy rose by {max_rise:.4} without input");
+}
+
+#[test]
+fn una_corda_strikes_two_of_three_strings() {
+    // the shifted string still gets the light strike (half the force), not silence
+    assert_eq!(una_weights(3, 0.0)[..3], [1.0, 1.0, 1.0]);
+    assert_eq!(una_weights(3, 1.0)[..3], [0.5, 1.0, 1.0]);
+    assert_eq!(una_weights(1, 1.0)[0], 1.0, "one string is never shifted");
+}
+
+#[test]
+fn una_corda_two_string_note_is_lightly_struck_not_silent() {
+    assert_eq!(una_weights(2, 0.0)[..2], [1.0, 1.0]);
+    assert_eq!(una_weights(2, 1.0)[..2], [0.5, 1.0], "the bichord's shifted string gets the light strike");
+    // no string of a 2-string note is silent at any position
+    for i in 0..=20 {
+        let w = una_weights(2, i as f32 / 20.0);
+        assert!(w[0] > 0.0 && w[1] > 0.0, "u={}: {w:?}", i as f32 / 20.0);
+    }
+}
+
+#[test]
+fn una_corda_weights_stay_in_range_and_move_monotone() {
+    for n in 1..=MAX_UNISON {
+        let mut last = una_weights(n, 0.0);
+        for i in 1..=20 {
+            let w = una_weights(n, i as f32 / 20.0);
+            for k in 0..n {
+                assert!((0.0..=1.0).contains(&w[k]), "n={n} u={i}: {w:?}");
+                assert!(w[k] <= last[k] + 1e-6, "a string never gains force as the corda shifts (n={n})");
+            }
+            last = w;
+        }
+    }
 }

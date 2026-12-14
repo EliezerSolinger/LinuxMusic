@@ -213,6 +213,17 @@ pub fn design_loop_biquad(fs: f64, f1: f64, b: f64, max_sections: usize, curve: 
     design_loop_kind(fs, f1, b, Kind::Second(max_sections.min(MAX_BIQUADS)), curve, offsets)
 }
 
+/// Share of a partial's loss target left for the loss filter (after the interpolators' own loss) at which its weight in
+/// the loss fit is full, and at which it is none.
+const FIT_FADE_FULL: f64 = 0.6;
+const FIT_FADE_NONE: f64 = 0.3;
+
+/// `0` below 0, `1` above 1, the cubic smooth step between (continuous in value and slope).
+fn smooth_step(x: f64) -> f64 {
+    let x = x.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
 fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
     let lines = offsets.len().clamp(1, 2);
     let w1 = TWO_PI * f1 / fs;
@@ -249,6 +260,7 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
     for pass in 0..3 {
         // loss with the interpolation gain compensated
         let mut targets = [(0.0f64, 0.0f64); MAX_FIT_PARTIALS];
+        let mut weights = [1.0f64; MAX_FIT_PARTIALS];
         let mut m = 0;
         for k in 0..n {
             let mut interp_nepers = 0.0;
@@ -260,16 +272,20 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
             // sits at a good fraction of the sample rate) cannot be helped by the filter, which only adds loss, and
             // fitting it (to a loss near zero, weighted by the inverse of that loss) drags the decay of the low
             // partials out with it, differently at each rate (a 311 Hz string had a T60 of 3.2 s at 44.1 kHz and
-            // 1.5 s at 96 kHz from one curve); it is left out of the fit and decays at the interpolators' loss
+            // 1.5 s at 96 kHz from one curve). Its weight in the fit fades out as the share left falls from
+            // `FIT_FADE_FULL` to `FIT_FADE_NONE` of the target (a smooth step), so that it never enters or leaves
+            // the fit in one jump as the pitch or the rate moves (a cut at one share moved the fit, and with it
+            // the T60 of every other partial, wherever a partial crossed it); it then decays at the interpolators'
+            // loss. The fundamental is always fitted in full.
             let want = -libm::log(gains[k]);
             let left = want - interp_nepers;
-            if k > 0 && left < 0.3 * want {
-                continue;
-            }
+            let share = if want > 0.0 { left / want } else { 1.0 };
+            let weight = if k == 0 { 1.0 } else { smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE)) };
             targets[m] = (w[k], libm::exp(-left.max(0.15 * want)));
+            weights[m] = weight;
             m += 1;
         }
-        loss_fit = loss::fit_loss(&targets[..m], p_max);
+        loss_fit = loss::fit_loss_weighted(&targets[..m], &weights[..m], p_max);
         // everything but the pure delay and the dispersion, per partial
         let mut other = [0.0f64; MAX_FIT_PARTIALS];
         for k in 0..n {
@@ -627,9 +643,10 @@ const KERNEL_BEFORE: usize = 3;
 /// Phases of the kernel table over one sample of position (linear between them).
 const KERNEL_PHASES: usize = 512;
 /// Bandwidth of the point kernel, as a fraction of the Nyquist frequency. A force injected and read back through the
-/// same band-limited kernel returns `bandwidth` of itself in the same sample (the sum of the squares of the weights),
-/// the same at every fractional position: unlike the two-tap linear split, whose return swings between a half and
-/// one with the point's place in the grid.
+/// same band-limited kernel returns, in the same sample, the sum of the squares of the weights (about 0.708 for this
+/// bandwidth and window, a little under the bandwidth itself because the window and the unit-sum normalisation take
+/// some of the main lobe), and that sum varies by well under one per cent with the point's place between samples:
+/// unlike the two-tap linear split, whose return swings between a half and one.
 const KERNEL_BANDWIDTH: f64 = 0.8;
 /// Kaiser shape of the kernel's window.
 const KERNEL_BETA: f64 = 4.0;
@@ -722,8 +739,9 @@ impl PointKernel {
     /// Inject `x` through the kernel.
     #[inline]
     fn add(&self, rail: &mut FractionalDelay, x: f32) {
+        // the weights and the base index are fixed when the position changes (`at`): whole slots, no fractional split
         for (k, w) in self.w.iter().enumerate() {
-            rail.add_at((self.base + k) as f64, x * w);
+            rail.add_tap(self.base + k, x * w);
         }
     }
 }
@@ -1562,6 +1580,75 @@ mod tests {
         }
     }
 
+    /// Least and greatest sum of squares of the kernel weights over every phase of the table.
+    fn kernel_power_range() -> (f32, f32) {
+        kernel_table().iter().map(|r| r.iter().map(|v| v * v).sum::<f32>()).fold((f32::MAX, 0.0), |(lo, hi), p| (lo.min(p), hi.max(p)))
+    }
+
+    #[test]
+    fn the_kernels_same_sample_return_is_the_sum_of_squares_and_nearly_flat_in_phase() {
+        let (lo, hi) = kernel_power_range();
+        let mean = 0.5 * (lo + hi);
+        println!("kernel same-sample return: {lo:.5} ..= {hi:.5}");
+        assert!(hi - lo < 0.01 * mean, "the return swings with the phase: {lo}..{hi}");
+        // not the bandwidth (0.8): the window and the unit-sum normalisation take part of it
+        assert!(mean < KERNEL_BANDWIDTH as f32 && mean > 0.6, "{mean}");
+        // an interpolated kernel (between table rows) stays inside the table's range
+        for i in 0..200 {
+            let k = PointKernel::at(7.0 + f64::from(i) * 0.0173);
+            assert!(k.power() >= lo - 1e-4 && k.power() <= hi + 1e-4);
+        }
+    }
+
+    #[test]
+    fn the_kernels_read_and_injection_are_the_whole_slot_forms_of_the_fractional_ones_bit_for_bit() {
+        // reference: the earlier `add_at` per tap (f64 age, split between two slots, the second with a zero weight)
+        let mut a = FractionalDelay::new(64);
+        let mut b = FractionalDelay::new(64);
+        let mut state = 12345u32;
+        let mut rnd = || {
+            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+            (state >> 8) as f32 / (1u32 << 24) as f32 - 0.5
+        };
+        for step in 0..3000 {
+            let x = rnd();
+            a.write(x);
+            b.write(x);
+            let k = PointKernel::at(5.0 + (step % 97) as f64 * 0.31);
+            let f = rnd();
+            k.add(&mut a, f);
+            for (j, w) in k.w.iter().enumerate() {
+                b.add_at((k.base + j) as f64, f * w);
+            }
+            let ahead = step % 2;
+            let r_new = k.read(&a, ahead);
+            let r_ref: f32 = k.w.iter().enumerate().map(|(j, w)| (j, w)).fold(0.0, |acc, (j, w)| acc + w * b.tap(k.base - ahead + j));
+            assert_eq!(r_new.to_bits(), r_ref.to_bits(), "step {step}");
+        }
+        for n in 0..60 {
+            assert_eq!(a.tap(n) + 0.0, b.tap(n) + 0.0, "slot {n}");
+        }
+    }
+
+    #[test]
+    fn a_partials_weight_in_the_loss_fit_fades_continuously_between_the_two_shares() {
+        let w = |share: f64| smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE));
+        assert_eq!(w(0.0), 0.0);
+        assert_eq!(w(FIT_FADE_NONE), 0.0);
+        assert_eq!(w(FIT_FADE_FULL), 1.0);
+        assert_eq!(w(2.0), 1.0);
+        let mut last = 0.0;
+        let mut biggest = 0.0f64;
+        for i in 0..=1000 {
+            let v = w(f64::from(i) * 0.001);
+            assert!(v >= last, "the weight never falls as the share grows");
+            biggest = biggest.max(v - last);
+            last = v;
+        }
+        // the cut it replaces moved from 0 to 1 in one step; this moves by at most 1.5 / 300 per 0.001 of share
+        assert!(biggest < 0.006, "largest step per 0.001 of share: {biggest}");
+    }
+
     #[test]
     fn coupling_is_constant_wherever_the_point_falls_in_the_grid() {
         // the band-limited kernel returns the same share of a force in the same sample at every fractional position
@@ -1572,7 +1659,10 @@ mod tests {
                     let p = StringParams { pitch_hz: hz, excite_pos: pos, ..StringParams::default() };
                     let w = Waveguide::new(&p, SampleRate::new(fs));
                     let c = w.contact_state().coupling;
-                    assert!((c - 0.708).abs() < 0.005, "{hz} Hz at {fs}: coupling {c}");
+                    // the expected return is the sum of the squares of the kernel's weights, from the table: the
+                    // two rails' kernels sit at ages `d` and `L - d`, so the range over every phase bounds it
+                    let (lo, hi) = kernel_power_range();
+                    assert!(c >= lo - 1e-4 && c <= hi + 1e-4, "{hz} Hz at {fs}: coupling {c} outside the table's {lo}..{hi}");
                     let k = PointKernel::at(w.exc_age_r);
                     assert!((k.w.iter().sum::<f32>() - 1.0).abs() < 1e-6);
                 }

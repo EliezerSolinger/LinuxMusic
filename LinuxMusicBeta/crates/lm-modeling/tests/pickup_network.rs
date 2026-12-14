@@ -103,7 +103,7 @@ fn circuit(vol: f32, tone: f32, load: Load) -> PickupCircuit {
     let p = precision_params();
     let el: [CoilElectrical; MAX_COILS] = core::array::from_fn(|c| p.coils[c].electrical);
     let pol: [f32; MAX_COILS] = core::array::from_fn(|c| p.coils[c].string_sign());
-    let ctl = WiringControls { switch: 0, volume: [vol; 4], tone: [tone; 4], mode_override: [None; 4] };
+    let ctl = WiringControls { switch: 0, volume: [vol; 4], tone: [tone; 4], mode_override: [None; 4], blend: [1.0; 4] };
     let mut c = PickupCircuit::new(48_000.0);
     c.set(&el, &pol, &p.wiring, &ctl, &load);
     c

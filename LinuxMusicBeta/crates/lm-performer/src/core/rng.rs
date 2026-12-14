@@ -1,6 +1,8 @@
-//! Counter-based dice (section 4.8): every random number is a stateless function of `(seed, note, stream, lap)`.
+//! Counter-based dice (section 4.8): every random number is a stateless function of `(seed, note, stream, sub, lap)`.
+//! The note is its [`NoteRef`] (hashed from the item and the note number, section 2.1); the LAP is separate and travels
+//! with the note (`ScoreNote::lap`), so the same written note gets its own dice on each loop pass (section 10).
 //! There is no sequential generator, so a seek, a loop, a block size or an edit of ANOTHER note cannot change a note's
-//! dice; a loop lap gets its own dice (section 10), and the same lap always gives the same result.
+//! dice, and the same (note, lap) always gives the same result.
 
 use crate::vocab::NoteRef;
 
@@ -49,9 +51,15 @@ impl Dice {
 
     /// The 64 bits of the draw keyed by `(seed, note, stream, sub, lap)`. `sub` numbers the draws of one purpose (the
     /// four of a Gaussian); it is folded into the stream word.
+    ///
+    /// The seed and the note are combined through a splitmix of their own: the note is scaled by an odd constant and
+    /// added to the seed, then the sum is mixed. An XOR of the raw seed and note would let pairs with equal XOR collide,
+    /// and a symmetric combination (`f(seed) op f(note)` with a symmetric `op`) would give `(a, b)` and `(b, a)` the
+    /// same key. The addition is not symmetric in its operands once the seed is hashed, and the multiplier spreads
+    /// small note numbers over the whole word.
     pub fn bits(&self, note: NoteRef, stream: Stream, sub: u8, lap: u32) -> u64 {
         let word = (u64::from(stream as u8) << 8) | u64::from(sub);
-        let h = splitmix64(self.seed ^ note.0);
+        let h = splitmix64(self.seed.wrapping_add(note.0.wrapping_mul(0xD6E8_FEB8_6659_FD93)));
         let h = splitmix64(h ^ word);
         splitmix64(h ^ u64::from(lap))
     }
@@ -150,6 +158,84 @@ mod tests {
         assert!(mean.abs() < 0.02, "mean {mean}");
         assert!((var - 1.0).abs() < 0.05, "variance {var}");
         assert!(max > 1.5, "the tails are reached");
+    }
+
+    #[test]
+    fn a_note_on_its_own_lap_has_its_own_dice_and_the_same_lap_the_same_dice() {
+        // the ScoreNote carries its lap: the dice are keyed by (id, lap), so the same written note differs per pass
+        use crate::score::ScoreNote;
+        let note = |lap: u32| ScoreNote {
+            id: NoteRef(0x51),
+            lap,
+            start: 0,
+            len: 1000,
+            key: 40,
+            channel: 0,
+            velocity: 0.8,
+            beat_pos: 0.0,
+            beat_len: 22050,
+            bar_beats: 4,
+            bend: Default::default(),
+        };
+        let d = Dice::new(12);
+        let (first, second, again) = (note(0), note(1), note(0));
+        assert_ne!(d.unit(first.id, Stream::Timing, first.lap), d.unit(second.id, Stream::Timing, second.lap));
+        assert_ne!(d.gauss(first.id, Stream::Velocity, first.lap), d.gauss(second.id, Stream::Velocity, second.lap));
+        assert_eq!(d.unit(first.id, Stream::Timing, first.lap), d.unit(again.id, Stream::Timing, again.lap));
+        assert_eq!(d.bits(first.id, Stream::Ghost, 0, first.lap), d.bits(again.id, Stream::Ghost, 0, again.lap));
+    }
+
+    #[test]
+    fn neighbouring_seeds_and_notes_give_uncorrelated_draws() {
+        // swapped pairs (seed a, note b) and (seed b, note a) must not give the same draw
+        let mut seen: Vec<u64> = Vec::with_capacity(2 * 300 * 300);
+        for a in 0..300u64 {
+            for b in 0..300u64 {
+                seen.push(Dice::new(a).bits(NoteRef(b), Stream::Timing, 0, 0));
+            }
+        }
+        for a in 0..300u64 {
+            for b in 0..300u64 {
+                if a != b {
+                    let swapped = Dice::new(b).bits(NoteRef(a), Stream::Timing, 0, 0);
+                    assert_ne!(Dice::new(a).bits(NoteRef(b), Stream::Timing, 0, 0), swapped, "a={a} b={b}");
+                }
+            }
+        }
+        // 90 000 draws over neighbouring seeds and notes: all distinct
+        seen.sort_unstable();
+        seen.dedup();
+        assert_eq!(seen.len(), 300 * 300);
+    }
+
+    #[test]
+    fn neighbouring_keys_are_uniform_over_one_hundred_thousand_draws() {
+        // 100 000 draws, seeds 0..10 x notes 0..10 000 (small neighbouring integers on both axes): sixteen buckets
+        let mut buckets = [0u32; 16];
+        let mut total = 0u32;
+        for seed in 0..10u64 {
+            let d = Dice::new(seed);
+            for note in 0..10_000u64 {
+                let u = d.unit(NoteRef(note), Stream::Timing, 0);
+                buckets[(u * 16.0) as usize] += 1;
+                total += 1;
+            }
+        }
+        assert_eq!(total, 100_000);
+        // chi-square with 15 degrees of freedom: the 0.1 % point is 37.7, the bound is 40
+        let expect = 100_000.0 / 16.0;
+        let chi2: f64 = buckets.iter().map(|&c| (f64::from(c) - expect).powi(2) / expect).sum();
+        assert!(chi2 < 40.0, "chi-square {chi2:.1} over sixteen buckets {buckets:?}");
+        // the correlation of neighbours: consecutive notes on one seed differ in their high bits about half the time
+        let d = Dice::new(3);
+        let same_top = (0..10_000u64)
+            .filter(|&n| {
+                let a = d.bits(NoteRef(n), Stream::Timing, 0, 0) >> 60;
+                let b = d.bits(NoteRef(n + 1), Stream::Timing, 0, 0) >> 60;
+                a == b
+            })
+            .count();
+        assert!((same_top as f64 / 10_000.0 - 1.0 / 16.0).abs() < 0.02, "same top nibble {same_top}");
     }
 
     #[test]

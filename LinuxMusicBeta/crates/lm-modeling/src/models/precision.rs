@@ -18,7 +18,7 @@
 
 use crate::chain::{Chain, ChainOps, ChainOut, ChainParams};
 use crate::components::{
-    FLATWOUND_SS, PRECISION_RIG, ROUNDWOUND_NICKEL_045_105, Winding,
+    FLATWOUND_SS, PRECISION_RIG, ROUNDWOUND_NICKEL_045_105, ROUNDWOUND_NICKEL_6_032_130, StringSet, Winding,
 };
 use crate::control::{
     Articulation, ArticulationMap, ArticulationSet, Fingered, FingeringPolicy, FrettingConfig, FrettingHand,
@@ -28,7 +28,12 @@ use crate::element::{GestureHint, Placement, RouteCtx};
 use crate::excite::noise::{NoiseExciter, NoiseParams};
 use crate::excite::{Pick, PickHit, PickParams, Pluck, PluckGesture, PluckParams, Slap, SlapHit, SlapParams};
 use crate::pickup::presets::BASS_SCALE_M;
-use crate::pickup::{Load, MagneticControls, MagneticPickup, WiringControls, magnetic_params};
+use crate::pickup::{
+    Load, MagneticControls, MagneticPickup, PreampControls, WiringControls, magnetic_params,
+};
+use crate::components::PickupRig;
+use crate::models::ibanez_sr506::{PREAMP_SR506_EQ3, SR506_RIG};
+use crate::models::jazz_bass_v::JAZZ_V_RIG;
 use crate::couple::stage_feedback::{FeedbackMode, MAX_STRINGS as FB_STRINGS, StageFeedback, StageFeedbackParams};
 use crate::pickup::AdaptError;
 use crate::preset::{PresetError, Resolve};
@@ -42,12 +47,17 @@ use crate::{Controls, Family, GestureInput, MAX_BLOCK, Model, OutputSpec, Sample
 
 /// The model's permanent key
 pub const KEY: &str = "bass.precision";
-/// Strings of the bass
+/// Strings of the Precision (the default count)
 pub const STRINGS: usize = 4;
-/// Open strings E1 A1 D2 G2 (MIDI)
+/// Most strings a chain of this voice holds (4, 5 or 6: a low B and a high C); the arrays are this size and the
+/// count in use is [`StringLayout::count`]
+pub const MAX_STRINGS: usize = 6;
+/// Open strings E1 A1 D2 G2 (MIDI), standard tuning of the four
 pub const OPEN: [i32; STRINGS] = [28, 33, 38, 43];
-/// Frets of the neck
+/// Frets of the neck (the Precision's and the Jazz Bass V's)
 pub const MAX_FRET: u8 = 20;
+/// Most frets of any model of this voice (the SR506's 24): the clamp of a fret number
+pub const MAX_FRET_ANY: u8 = 24;
 /// Measured inharmonicity `B` per string (IDMT-SMT-Bass medians, docs/baixo-lm-reference-measurements.md)
 pub const INHARMONICITY: [f32; STRINGS] = [1.2e-4, 1.4e-4, 9.5e-5, 5.4e-5];
 /// Measured finger-style T60 by partial order (pooled): order -> seconds
@@ -56,8 +66,6 @@ const T60_FS: [(f32, f32); 6] = [(1.0, 15.0), (2.0, 11.0), (3.0, 8.7), (5.0, 5.3
 pub const BETA_FINGER: f32 = 0.09;
 /// The palm-muted finger plucks nearer the bridge **[guess]**
 const BETA_MUTED: f32 = 0.175;
-/// Outer diameters of the 045-105 roundwound set, E1 A1 D2 G2 (mm)
-const GAUGE_MM: [f32; STRINGS] = [2.667, 2.159, 1.651, 1.143];
 /// Notes at or under this velocity that are muted are ghost notes: the left hand lies on the string, the right hand
 /// strikes it, and only the strike's thud sounds
 const GHOST_MAX_VEL: f32 = 0.35;
@@ -69,6 +77,9 @@ const THUMB_V: (f32, f32) = (0.2, 0.55);
 const TENSION_CENTS: f32 = 3.0;
 /// The hand's frames per step: pressure, contact and pitch are control-rate
 const HAND_BLOCK: usize = 64;
+const _: () = assert!(HAND_BLOCK <= MAX_BLOCK, "a hand chunk is one engine block");
+/// How far the pitch asked of a string may be from its placed fret and still be that fret's (bends), semitones
+const BEND_SLACK: f32 = 2.5;
 /// A volume or tone move glides over this long, ms (no click)
 const POT_GLIDE_MS: f32 = 20.0;
 /// What a note-off asks of the finger's release **[guess]**
@@ -96,12 +107,309 @@ pub struct Build {
     pub flatwound: bool,
     /// New (0) to very old (1)
     pub age: f32,
+    /// The gauge of the set
+    pub gauge: Gauge,
+    /// The tuning
+    pub tuning: Tuning,
+    /// Strings, 4 to 6 (a model's own count, [`Build::of`]; a synthetic count on the Precision's rig for tests)
+    pub strings: u8,
+    /// The instrument: its rig and its neck
+    pub model: BassModel,
 }
 
 impl Default for Build {
     fn default() -> Self {
-        Self { flatwound: false, age: 0.0 }
+        Self { flatwound: false, age: 0.0, gauge: Gauge::Medium, tuning: Tuning::Standard, strings: STRINGS as u8, model: BassModel::Precision }
     }
+}
+
+impl Build {
+    /// The default build of a model: its strings, its neck
+    pub fn of(model: BassModel) -> Self {
+        Self { model, strings: model.strings(), ..Self::default() }
+    }
+
+    /// Where the strings of this build are
+    pub fn layout(&self) -> StringLayout {
+        StringLayout::new(usize::from(self.strings), self.gauge, self.tuning).with_frets(self.model.frets())
+    }
+}
+
+/// The instruments of this voice: each has its strings (count and set), its fret count and its own rig (pickups and
+/// wiring from the model's preset, and the active preamp when it has one)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BassModel {
+    /// Fender Precision: four strings, one split coil, volume and tone
+    #[default]
+    Precision,
+    /// Fender Jazz Bass V: five strings, two single coils, volume, volume and one shared tone
+    JazzV,
+    /// Ibanez SR506: six strings, two humbuckers, a three-way selector and an active three-band preamp
+    Sr506,
+}
+
+impl BassModel {
+    /// Strings
+    pub fn strings(self) -> u8 {
+        match self {
+            BassModel::Precision => 4,
+            BassModel::JazzV => 5,
+            BassModel::Sr506 => 6,
+        }
+    }
+
+    /// Frets of the neck
+    pub fn frets(self) -> u8 {
+        match self {
+            BassModel::Sr506 => 24,
+            _ => MAX_FRET,
+        }
+    }
+
+    fn rig(self) -> &'static PickupRig {
+        match self {
+            BassModel::Precision => &PRECISION_RIG,
+            BassModel::JazzV => &JAZZ_V_RIG,
+            BassModel::Sr506 => &SR506_RIG,
+        }
+    }
+
+    /// The controls the real instrument has, in the order of the face: the plugin's parameter keys. Every other knob
+    /// is ignored by the model (the Precision has no second volume and no balance; the Jazz has no EQ; the SR506
+    /// has no passive tone)
+    pub fn knobs(self) -> &'static [&'static str] {
+        match self {
+            BassModel::Precision => &["volume", "tone"],
+            // (`volume` is the neck pickup's, `volume_2` the bridge's)
+            BassModel::JazzV => &["volume", "volume_2", "tone"],
+            // (`balance` pans the pickups: 5 is both full)
+            BassModel::Sr506 => &["volume", "balance", "bass", "mid", "treble"],
+        }
+    }
+
+    /// Whether the model has an active preamp (bass, mid and treble knobs)
+    pub fn active(self) -> bool {
+        self == BassModel::Sr506
+    }
+}
+
+/// The gauge of the set: light 40-60-80-100, medium 45-65-85-105, heavy 50-70-90-110 (thousandths of an inch, G to
+/// E), with a low B (.125 .130 .135) and a high C (.028 .030 .032) on the five and six
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Gauge {
+    /// 40-60-80-100
+    Light,
+    /// 45-65-85-105
+    #[default]
+    Medium,
+    /// 50-70-90-110
+    Heavy,
+}
+
+/// The tuning: standard (B) E A D G (C), drop D (the E string down a tone; the low B stays), one step down (every
+/// string a tone down: D G C F on four)
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tuning {
+    /// E A D G, with the low B and the high C on the five and six
+    #[default]
+    Standard,
+    /// The E string a whole tone down
+    DropD,
+    /// Every string a whole tone down
+    OneStepDown,
+}
+
+/// Standard open keys of the six, low B to high C (MIDI)
+const STD_OPEN: [i32; MAX_STRINGS] = [23, 28, 33, 38, 43, 48];
+/// Outer diameters in thousandths of an inch of the six strings (low B to high C), by gauge
+const MILS: [[f32; MAX_STRINGS]; 3] = [
+    [125.0, 100.0, 80.0, 60.0, 40.0, 28.0],
+    [130.0, 105.0, 85.0, 65.0, 45.0, 30.0],
+    [135.0, 110.0, 90.0, 70.0, 50.0, 32.0],
+];
+/// The measured inharmonicity of the four strings of the medium set at standard tuning, by slot of the six (the B
+/// and the C follow the E and the G through the same law as every gauge: `B ~ d^4 / T`)
+fn medium_inharmonicity(set: &StringSet, slot: usize) -> f32 {
+    let tension = |k: usize| {
+        let c = 2.0 * BASS_SCALE_M * key_hz(STD_OPEN[k]);
+        set.linear_density_of(k) * c * c
+    };
+    let from = |near: usize, slot: usize| {
+        let d = set.gauge_of(slot) / set.gauge_of(near);
+        INHARMONICITY[near - 1] * d * d * d * d * tension(near) / tension(slot)
+    };
+    match slot {
+        0 => from(1, 0),
+        5 => from(4, 5),
+        k => INHARMONICITY[k - 1],
+    }
+}
+
+/// Where the strings are: how many, their open keys and their gauge, from the build; and what the physics says of
+/// each (Mersenne: `T = mu (2 L f)^2`, with the mass per length `mu` following the gauge squared)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StringLayout {
+    /// Strings in use, 4 to 6
+    pub count: usize,
+    /// Frets of the neck
+    pub frets: u8,
+    /// Open key of each (low to high)
+    pub open: [i32; MAX_STRINGS],
+    /// Outer diameter of each, mm
+    pub gauge_mm: [f32; MAX_STRINGS],
+    /// The slot of each string in the six (0 the low B): the references of the medium set
+    slot: [usize; MAX_STRINGS],
+    /// Tension over the tension of the medium set at standard tuning, per string: `(d / d_med)^2 (f / f_std)^2`
+    tension_ratio: [f32; MAX_STRINGS],
+    /// Frequency over the standard one, per string
+    pitch_ratio: [f32; MAX_STRINGS],
+    /// Diameter over the medium one, per string
+    gauge_ratio: [f32; MAX_STRINGS],
+    /// The set the gauges and the mass come from (the six-string nickel set lists every string's gauge)
+    set: StringSet,
+}
+
+impl StringLayout {
+    /// The layout of `count` strings (clamped to 4..=6) in a gauge and a tuning
+    pub fn new(count: usize, gauge: Gauge, tuning: Tuning) -> Self {
+        let count = count.clamp(4, MAX_STRINGS);
+        let first = if count == 4 { 1 } else { 0 };
+        let g = match gauge {
+            Gauge::Light => 0,
+            Gauge::Medium => 1,
+            Gauge::Heavy => 2,
+        };
+        let mut l = Self {
+            count,
+            frets: MAX_FRET,
+            open: [0; MAX_STRINGS],
+            gauge_mm: [0.0; MAX_STRINGS],
+            slot: [0; MAX_STRINGS],
+            tension_ratio: [1.0; MAX_STRINGS],
+            pitch_ratio: [1.0; MAX_STRINGS],
+            gauge_ratio: [1.0; MAX_STRINGS],
+            set: ROUNDWOUND_NICKEL_6_032_130.try_resolve().expect("the six-string set resolves"),
+        };
+        for s in 0..MAX_STRINGS {
+            // (unused strings copy the highest in use: nothing reads them, and no arithmetic needs a guard)
+            let i = s.min(count - 1);
+            let slot = first + i;
+            let mut key = STD_OPEN[slot];
+            match tuning {
+                Tuning::Standard => {}
+                Tuning::DropD => {
+                    if STD_OPEN[slot] == 28 {
+                        key -= 2;
+                    }
+                }
+                Tuning::OneStepDown => key -= 2,
+            }
+            l.slot[s] = slot;
+            l.open[s] = key;
+            l.gauge_ratio[s] = MILS[g][slot] / MILS[1][slot];
+            l.gauge_mm[s] = l.set.gauge_of(slot) * l.gauge_ratio[s];
+            let (f, f_std) = (key_hz(key), key_hz(STD_OPEN[slot]));
+            l.pitch_ratio[s] = f / f_std;
+            l.tension_ratio[s] = l.gauge_ratio[s] * l.gauge_ratio[s] * l.pitch_ratio[s] * l.pitch_ratio[s];
+        }
+        l
+    }
+
+    /// The same strings on a neck of `frets` frets
+    pub fn with_frets(mut self, frets: u8) -> Self {
+        self.frets = frets;
+        self
+    }
+
+    /// The pitch of open string `s`, Hz
+    pub fn open_hz(&self, s: usize) -> f32 {
+        key_hz(self.open[s.min(self.count - 1)])
+    }
+
+    /// The tension of string `s`, newtons: `T = mu (2 L f)^2` (Mersenne) at its own mass per length and pitch
+    pub fn tension_n(&self, s: usize) -> f32 {
+        let c = 2.0 * BASS_SCALE_M * self.open_hz(s);
+        self.linear_density(s) * c * c
+    }
+
+    /// The tension over the medium set's at standard tuning
+    pub fn tension_ratio(&self, s: usize) -> f32 {
+        self.tension_ratio[s.min(self.count - 1)]
+    }
+
+    /// The mass per length of string `s`, kg/m: the set's fill density by the string's own cross-section (its gauge
+    /// squared)
+    pub fn linear_density(&self, s: usize) -> f32 {
+        let s = s.min(self.count - 1);
+        let r = self.gauge_mm[s] / self.set.gauge_mm;
+        self.set.linear_density_kg_m * r * r
+    }
+
+    /// The impedance `sqrt(T mu) = T / (2 L f)` of string `s`
+    pub fn impedance(&self, s: usize) -> f32 {
+        self.tension_n(s) / (2.0 * BASS_SCALE_M * self.open_hz(s))
+    }
+
+    /// The impedance over that of the medium set at standard tuning
+    pub fn impedance_ratio(&self, s: usize) -> f32 {
+        let s = s.min(self.count - 1);
+        self.tension_ratio[s] / self.pitch_ratio[s]
+    }
+
+    /// The inharmonicity of string `s`: the medium set's at its slot, by the fourth power of the gauge (the core's
+    /// stiffness) and the inverse of the tension
+    pub fn inharmonicity(&self, s: usize) -> f32 {
+        let s = s.min(self.count - 1);
+        let g = self.gauge_ratio[s];
+        medium_inharmonicity(&self.set, self.slot[s]) * g * g * g * g / self.tension_ratio[s]
+    }
+
+    /// The lowest key the neck plays (the open low string)
+    pub fn lowest_key(&self) -> u8 {
+        self.open[0] as u8
+    }
+
+    /// The highest key the neck plays (the last fret of the high string)
+    pub fn highest_key(&self) -> u8 {
+        (self.open[self.count - 1] + i32::from(self.frets)) as u8
+    }
+
+    /// A key moved into the neck's range by whole octaves, as a bassist would play it: up when it is under the
+    /// open low string, down when it is over the last fret. The pitch class is kept
+    pub fn fold_key(&self, key: u8) -> u8 {
+        let (lo, hi) = (i32::from(self.lowest_key()), i32::from(self.highest_key()));
+        let mut k = i32::from(key);
+        while k < lo {
+            k += 12;
+        }
+        while k > hi {
+            k -= 12;
+        }
+        k as u8
+    }
+
+    /// The string and fret of a key by the lowest-fret rule (None outside the neck's range)
+    pub fn lowest_fret(&self, key: u8) -> Option<(u8, u8)> {
+        let mut best: Option<(u8, u8)> = None;
+        for s in 0..self.count {
+            let fret = i32::from(key) - self.open[s];
+            if (0..=i32::from(self.frets)).contains(&fret) && best.is_none_or(|(_, f)| (fret as u8) < f) {
+                best = Some((s as u8, fret as u8));
+            }
+        }
+        best
+    }
+}
+
+impl Default for StringLayout {
+    /// The Precision: four strings, medium, standard
+    fn default() -> Self {
+        Self::new(STRINGS, Gauge::Medium, Tuning::Standard)
+    }
+}
+
+fn key_hz(key: i32) -> f32 {
+    TuningGrid::EQUAL.key_hz(key) as f32
 }
 
 /// How the right hand plays
@@ -294,17 +602,17 @@ pub fn open_hz(string: usize) -> f32 {
 }
 
 /// The string params of string `s` of a set (age and winding applied)
-fn string_params(s: usize, build: &Build, excite_pos: f32) -> Result<StringParams, BuildError> {
-    let f1 = open_hz(s);
+fn string_params(l: &StringLayout, s: usize, build: &Build, excite_pos: f32) -> Result<StringParams, BuildError> {
+    let f1 = l.open_hz(s);
     let pts: Vec<(f32, f32)> = T60_FS.iter().map(|&(n, t)| (n * f1, t)).collect();
     let base = StringParams {
         pitch_hz: f1,
-        inharmonicity: INHARMONICITY[s],
+        inharmonicity: l.inharmonicity(s),
         sections: 4,
         t60: T60Curve::from_points(&pts),
         damped_t60_s: 0.08,
         excite_pos,
-        min_pitch_hz: 30.0,
+        min_pitch_hz: 30.0f32.min(0.9 * f1),
         length_m: BASS_SCALE_M,
         tuning: TuningGrid::equal(440.0),
         ..StringParams::default()
@@ -320,8 +628,11 @@ fn string_params(s: usize, build: &Build, excite_pos: f32) -> Result<StringParam
 
 /// The exciters of a string: the impedance `Z = sqrt(T mu)` comes from the string set and goes to every exciter
 /// that plays the string
-fn voice_params(s: usize) -> Result<VoiceParams, BuildError> {
-    let z = ROUNDWOUND_NICKEL_045_105.try_resolve()?.impedance_at(BASS_SCALE_M, open_hz(s));
+fn voice_params(l: &StringLayout, s: usize) -> Result<VoiceParams, BuildError> {
+    // (the string set resolves, as ever: a bug of the data is caught here)
+    ROUNDWOUND_NICKEL_045_105.try_resolve()?;
+    // the impedance of the string from its own tension and pitch (Mersenne), not the set's equal-tension number
+    let z = l.impedance(s);
     let finger = PluckParams::fingertip().with_scale_length(BASS_SCALE_M).with_impedance(z);
     let pick = PickParams::bass_pick().with_impedance(z);
     let mut slap = SlapParams::for_string(z);
@@ -331,9 +642,9 @@ fn voice_params(s: usize) -> Result<VoiceParams, BuildError> {
     Ok(VoiceParams { finger, pick, slap, noise })
 }
 
-fn noise_config(s: usize, build: &Build, amount: f32) -> NoiseConfig {
+fn noise_config(l: &StringLayout, s: usize, build: &Build, amount: f32) -> NoiseConfig {
     let winding = if build.flatwound { Winding::Flat } else { Winding::Round };
-    NoiseConfig { amount, ..NoiseConfig::for_string(winding, GAUGE_MM[s], BASS_SCALE_M) }
+    NoiseConfig { amount, ..NoiseConfig::for_string(winding, l.gauge_mm[s], BASS_SCALE_M) }
 }
 
 /// The design tables of the strings of the last string sets built, kept alive: a table takes seconds to design (all
@@ -348,21 +659,39 @@ pub const KEEP_SETS: usize = 16;
 struct KeptSet {
     flatwound: bool,
     age: f32,
+    gauge: Gauge,
+    tuning: Tuning,
+    strings: u8,
     rate: f32,
     tables: Vec<Arc<DesignTable>>,
 }
 
 fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
     let tables: Vec<Arc<DesignTable>> =
-        (0..STRINGS).filter_map(|s| chain.bank_mut().get_mut(s).map(|e| Arc::clone(e.resonator.table()))).collect();
+        (0..usize::from(build.strings)).filter_map(|s| chain.bank_mut().get_mut(s).map(|e| Arc::clone(e.resonator.table()))).collect();
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = kept.iter().position(|k| k.flatwound == build.flatwound && k.age == build.age && k.rate == rate.hz()) {
+    if let Some(i) = kept.iter().position(|k| {
+        k.flatwound == build.flatwound
+            && k.age == build.age
+            && k.gauge == build.gauge
+            && k.tuning == build.tuning
+            && k.strings == build.strings
+            && k.rate == rate.hz()
+    }) {
         // most recent last
         let k = kept.remove(i);
         kept.push(k);
         return;
     }
-    kept.push(KeptSet { flatwound: build.flatwound, age: build.age, rate: rate.hz(), tables });
+    kept.push(KeptSet {
+        flatwound: build.flatwound,
+        age: build.age,
+        gauge: build.gauge,
+        tuning: build.tuning,
+        strings: build.strings,
+        rate: rate.hz(),
+        tables,
+    });
     while kept.len() > KEEP_SETS {
         kept.remove(0);
     }
@@ -380,10 +709,10 @@ const STAGE_DISTANCE_M: f32 = 1.5;
 
 /// The feedback's parameters: the delay is the distance less the block the force lags (`HAND_BLOCK` samples), so the
 /// loop's total is the distance. The four strings share the force
-fn feedback_params(mode: FeedbackMode, rate: SampleRate) -> StageFeedbackParams {
+fn feedback_params(mode: FeedbackMode, rate: SampleRate, strings: usize) -> StageFeedbackParams {
     let lag_m = HAND_BLOCK as f32 / rate.hz() * crate::couple::stage_feedback::SPEED_OF_SOUND;
     let mut coupling = [0.0; FB_STRINGS];
-    coupling[..STRINGS].fill(1.0);
+    coupling[..strings].fill(1.0);
     StageFeedbackParams {
         mode,
         distance_m: (STAGE_DISTANCE_M - lag_m).max(crate::couple::stage_feedback::MIN_DISTANCE_M),
@@ -392,14 +721,33 @@ fn feedback_params(mode: FeedbackMode, rate: SampleRate) -> StageFeedbackParams 
     }
 }
 
-/// The Precision's chain: four strings, their fretting hands and noises, the split-coil pickup and its pots
+/// The fretting hand of string `s`: the vibrato's depth, the tension rise of a pressed string and the buzz clearance
+/// follow the string's tension and impedance (a slacker string bends and buzzes more: the medium set at standard
+/// tuning is the reference, with the numbers it was tuned with) **[guess: the proportions]**
+fn hand_config(l: &StringLayout, s: usize, vibrato: Vibrato, firmness: f32) -> FrettingConfig {
+    let slack = 1.0 / l.tension_ratio(s);
+    let mut v = vibrato;
+    v.depth *= slack;
+    let d = FrettingConfig::default();
+    FrettingConfig {
+        open_hz: l.open_hz(s),
+        vibrato: v,
+        tension_cents: TENSION_CENTS * slack,
+        clearance: d.clearance * l.impedance_ratio(s),
+        firmness,
+        ..d
+    }
+}
+
+/// The Precision's chain: four to six strings, their fretting hands and noises, the split-coil pickup and its pots
 #[derive(Debug)]
 pub struct PrecisionChain {
     chain: BassChain,
-    hands: [FrettingHand; STRINGS],
-    noise: [NoiseController; STRINGS],
+    layout: StringLayout,
+    hands: [FrettingHand; MAX_STRINGS],
+    noise: [NoiseController; MAX_STRINGS],
     /// The string params in force (their `excite_pos` is the style's pluck position)
-    params: [StringParams; STRINGS],
+    params: [StringParams; MAX_STRINGS],
     build: Build,
     style: Style,
     rate: SampleRate,
@@ -407,34 +755,73 @@ pub struct PrecisionChain {
     taps: [f32; MAX_TAPS],
     tap_count: usize,
     /// Per string: the fret of the note it sounds, the technique, whether the note is held, the MPE pressure
-    fret: [u8; STRINGS],
-    technique: [Technique; STRINGS],
-    held: [bool; STRINGS],
-    mpe_pressure: [f32; STRINGS],
+    fret: [u8; MAX_STRINGS],
+    technique: [Technique; MAX_STRINGS],
+    held: [bool; MAX_STRINGS],
+    mpe_pressure: [f32; MAX_STRINGS],
+    /// Per string: the bend the note's own control carries, semitones, and the octaves the sounding note was moved by
+    /// to fit the neck (a key out of range, a string pinned by a controller)
+    bend: [f32; MAX_STRINGS],
+    octave: [i8; MAX_STRINGS],
     /// The pots, rotation `0..=1`
     volume: f32,
+    /// The second volume (the Jazz's bridge pickup) and the SR506's balance, `0..=1` (0.5 centre)
+    volume_2: f32,
+    balance: f32,
     tone: f32,
+    /// The active preamp's bass, mid and treble, `0..=1` (0.5 flat)
+    eq: [f32; 3],
     feedback: StageFeedback,
     /// The feedback force of the block just rendered, by sample and string: it drives the same samples of the next
     /// block (so the loop's delay is the stage distance plus the block, which the distance gives back)
-    fb_next: [[f32; STRINGS]; HAND_BLOCK],
+    fb_next: [[f32; MAX_STRINGS]; HAND_BLOCK],
     /// Whether the voices hold feedback forces (to clear them when it goes off)
     fb_live: bool,
+    /// The position in the 64-sample chunk (absolute, kept across calls)
+    phase: usize,
+    /// Per string: chunks since its hand last mattered (held or just released), to skip the idle hands
+    hand_idle: [u32; MAX_STRINGS],
 }
 
 impl PrecisionChain {
     /// Builds the chain (allocates and designs the strings' tables: seconds, off the audio thread)
     pub fn try_build(rate: SampleRate, build: &Build, style: &Style) -> Result<Self, BuildError> {
-        let magnetic = magnetic_params(&PRECISION_RIG, BASS_SCALE_M, STRINGS as u8, Load::STANDARD)
+        let layout = build.layout();
+        let n = layout.count;
+        let mut magnetic = magnetic_params(build.model.rig(), BASS_SCALE_M, n as u8, Load::STANDARD)
             .map_err(BuildError::Pickup)?;
-        let mut params = [StringParams::default(); STRINGS];
-        let mut per = Vec::with_capacity(STRINGS);
-        for s in 0..STRINGS {
-            params[s] = string_params(s, build, style.pluck_position)?;
-            per.push((voice_params(s)?, params[s]));
+        if build.model.active() {
+            magnetic.preamp = Some(PREAMP_SR506_EQ3.try_resolve()?);
+        }
+        if n > STRINGS && build.model == BassModel::Precision {
+            // the split coil's two halves read half of the strings each (the rig gives two strings to a half)
+            let half = n.div_ceil(2);
+            for j in 0..usize::from(magnetic.n_coils).min(2) {
+                for st in 0..MAX_STRINGS {
+                    magnetic.coils[j].strings[st] = if st < n && st / half == j { 1.0 } else { 0.0 };
+                }
+            }
+        }
+        // a heavier string is more steel in the pickup's field: its coupling follows the gauge (the cube of the
+        // diameter ratio **[guess]**; it makes a heavier set louder, as a real one is, against the lower velocity
+        // its higher impedance gives)
+        for j in 0..usize::from(magnetic.n_coils) {
+            for st in 0..n {
+                let r = layout.gauge_ratio[st];
+                magnetic.coils[j].strings[st] *= r * r * r;
+            }
+        }
+        let mut params = [StringParams::default(); MAX_STRINGS];
+        let mut per = Vec::with_capacity(n);
+        for s in 0..n {
+            params[s] = string_params(&layout, s, build, style.pluck_position)?;
+            per.push((voice_params(&layout, s)?, params[s]));
+        }
+        for s in n..MAX_STRINGS {
+            params[s] = params[n - 1];
         }
         let cp = ChainParams {
-            elements: STRINGS,
+            elements: n,
             exciter: per[0].0,
             resonator: params[0],
             coupling: SumParams { weight: 1.0, feedback_gain: 0.0 },
@@ -448,43 +835,45 @@ impl PrecisionChain {
         let tap_count = tap_src.len().min(MAX_TAPS);
         let mut taps = [0.0; MAX_TAPS];
         taps[..tap_count].copy_from_slice(&tap_src[..tap_count]);
-        let hand = |s: usize| {
-            FrettingHand::new(
-                FrettingConfig {
-                    open_hz: open_hz(s),
-                    vibrato: style.vibrato,
-                    tension_cents: TENSION_CENTS,
-                    firmness: style.firmness,
-                    ..FrettingConfig::default()
-                },
-                rate.hz(),
-            )
-        };
+        let hand = |s: usize| FrettingHand::new(hand_config(&layout, s, style.vibrato, style.firmness), rate.hz());
         let mut me = Self {
             chain: {
                 chain.pickup_mut().set_controls(&MagneticControls::default());
                 chain
             },
-            hands: [hand(0), hand(1), hand(2), hand(3)],
-            noise: core::array::from_fn(|s| NoiseController::new(noise_config(s, build, style.noise_amount))),
+            layout,
+            hands: core::array::from_fn(hand),
+            noise: core::array::from_fn(|s| NoiseController::new(noise_config(&layout, s, build, style.noise_amount))),
             params,
             build: *build,
             style: *style,
             rate,
             taps,
             tap_count,
-            fret: [0; STRINGS],
-            technique: [Technique::Finger; STRINGS],
-            held: [false; STRINGS],
-            mpe_pressure: [0.0; STRINGS],
+            fret: [0; MAX_STRINGS],
+            technique: [Technique::Finger; MAX_STRINGS],
+            held: [false; MAX_STRINGS],
+            mpe_pressure: [0.0; MAX_STRINGS],
+            bend: [0.0; MAX_STRINGS],
+            octave: [0; MAX_STRINGS],
             volume: 1.0,
+            volume_2: 1.0,
+            balance: 0.5,
             tone: 1.0,
-            feedback: StageFeedback::new(&feedback_params(style.feedback, rate), rate),
-            fb_next: [[0.0; STRINGS]; HAND_BLOCK],
+            eq: [0.5; 3],
+            feedback: StageFeedback::new(&feedback_params(style.feedback, rate, n), rate),
+            fb_next: [[0.0; MAX_STRINGS]; HAND_BLOCK],
             fb_live: false,
+            phase: 0,
+            hand_idle: [u32::MAX; MAX_STRINGS],
         };
         me.apply_pots(0.0);
         Ok(me)
+    }
+
+    /// Where the strings are (count, open keys, gauge, tensions)
+    pub fn layout(&self) -> &StringLayout {
+        &self.layout
     }
 
     /// The string set and age the tables were built for
@@ -495,6 +884,11 @@ impl PrecisionChain {
     /// The style in force
     pub fn style(&self) -> &Style {
         &self.style
+    }
+
+    /// The fret the hand of string `s` presses now (tests, readouts)
+    pub fn fret(&self, s: usize) -> u8 {
+        self.fret.get(s).copied().unwrap_or(0)
     }
 
     /// The pickup stage (readouts)
@@ -508,10 +902,34 @@ impl PrecisionChain {
     }
 
     fn apply_pots(&mut self, glide_ms: f32) {
-        let c = MagneticControls {
-            wiring: WiringControls { volume: [self.volume; 4], tone: [self.tone; 4], ..WiringControls::default() },
-            ..MagneticControls::default()
-        };
+        // each model has its own knobs: the Precision's volume and tone; the Jazz's neck volume (`volume`), bridge
+        // volume (`volume_2`) and one tone; the SR506's master volume, balance and active EQ (no passive tone). A knob
+        // the model does not have changes nothing
+        let mut wiring = WiringControls::default();
+        match self.build.model {
+            BassModel::Precision => {
+                wiring.volume = [self.volume; 4];
+                wiring.tone = [self.tone; 4];
+            }
+            BassModel::JazzV => {
+                wiring.volume = [self.volume_2, self.volume, 1.0, 1.0];
+                wiring.tone = [self.tone; 4];
+            }
+            BassModel::Sr506 => {
+                // the balance pot is a dual gang in series with each humbucker (`circuit::blend_resistance`): the
+                // centre leaves both full, to either side the far one is cut and the near one stays whole; the
+                // master volume is the one pot after them
+                wiring.switch = 1;
+                wiring.volume = [self.volume; 4];
+                wiring.blend = [
+                    (2.0 * (1.0 - self.balance)).min(1.0),
+                    (2.0 * self.balance).min(1.0),
+                    1.0,
+                    1.0,
+                ];
+            }
+        }
+        let c = MagneticControls { wiring, preamp: PreampControls { bass: self.eq[0], mid: self.eq[1], treble: self.eq[2] } };
         if glide_ms > 0.0 {
             self.chain.pickup_mut().glide_controls(&c, glide_ms);
         } else {
@@ -537,6 +955,39 @@ impl PrecisionChain {
         }
     }
 
+    /// The second volume pot's rotation `0..=1` (the Jazz's bridge volume; no other model has it)
+    pub fn set_volume_2(&mut self, rotation: f32) {
+        let v = rotation.clamp(0.0, 1.0);
+        if v != self.volume_2 {
+            self.volume_2 = v;
+            if self.build.model == BassModel::JazzV {
+                self.apply_pots(POT_GLIDE_MS);
+            }
+        }
+    }
+
+    /// The balance `0..=1`, 0.5 centre (the SR506's pickup pan; no other model has it)
+    pub fn set_balance(&mut self, rotation: f32) {
+        let v = rotation.clamp(0.0, 1.0);
+        if v != self.balance {
+            self.balance = v;
+            if self.build.model == BassModel::Sr506 {
+                self.apply_pots(POT_GLIDE_MS);
+            }
+        }
+    }
+
+    /// The active preamp's knobs `0..=1` (0.5 flat); no effect on a passive model
+    pub fn set_eq(&mut self, bass: f32, mid: f32, treble: f32) {
+        let e = [bass.clamp(0.0, 1.0), mid.clamp(0.0, 1.0), treble.clamp(0.0, 1.0)];
+        if e != self.eq {
+            self.eq = e;
+            if self.build.model.active() {
+                self.apply_pots(POT_GLIDE_MS);
+            }
+        }
+    }
+
     /// The pots' rotations now (volume, tone)
     pub fn pots(&self) -> (f32, f32) {
         (self.volume, self.tone)
@@ -548,11 +999,11 @@ impl PrecisionChain {
         let moved = style.pluck_position != self.style.pluck_position;
         self.style = *style;
         self.feedback.set_mode(style.feedback);
-        for s in 0..STRINGS {
+        for s in 0..self.layout.count {
             self.noise[s].set_amount(style.noise_amount);
         }
         if moved {
-            for s in 0..STRINGS {
+            for s in 0..self.layout.count {
                 self.params[s].excite_pos = style.pluck_position;
                 if let Some(el) = self.chain.bank_mut().get_mut(s) {
                     el.resonator.retune(&self.params[s], self.rate);
@@ -566,17 +1017,50 @@ impl PrecisionChain {
     /// over the winding pitch, a click at every fret crossed). Called once per block while the hand moves; a last
     /// call at the same fret (speed 0) ends the squeak
     pub fn slide_to(&mut self, s: usize, fret: f32, dt_s: f32) {
-        if s >= STRINGS || !fret.is_finite() {
+        if s >= self.layout.count || !fret.is_finite() {
             return;
         }
-        let hz = open_hz(s) * libm::exp2f(fret / 12.0);
-        let whole = fret.round().clamp(0.0, f32::from(MAX_FRET)) as u8;
+        let hz = self.layout.open_hz(s) * libm::exp2f(fret / 12.0);
+        let whole = fret.round().clamp(0.0, f32::from(self.layout.frets)) as u8;
         self.fret[s] = whole;
         self.hands[s].set_pitch(hz, whole);
         let pr = self.hands[s].pressure();
         let mut nc = self.noise[s];
         nc.slide(self.noise_of(s), fret, dt_s, pr);
         self.noise[s] = nc;
+    }
+
+    /// What a note asked of string `s` becomes on that string: `(hz, fret, octaves)`. The router's fret is trusted
+    /// when the pitch is the one it placed (a bend of the note or its channel moves it by a few semitones). When the
+    /// pitch is that of the placed fret an octave or more away, the key was out of the neck's range and the router
+    /// moved it: the sounding note follows (a bassist plays it in the octave that exists). Any other pitch means a
+    /// string controller pinned the note to another string than the router chose: the fret is the one for this
+    /// string, the key folded by octaves into its range
+    fn resolve(&self, s: usize, hz: f32, placed_fret: u8) -> (f32, u8, i8) {
+        let open = self.layout.open_hz(s);
+        if !(hz.is_finite() && hz > 0.0) {
+            return (hz, placed_fret, 0);
+        }
+        // semitones above this string's open note, without the note's own bend
+        let x = 12.0 * libm::log2f(hz / open) - self.bend[s];
+        let d = x - f32::from(placed_fret);
+        let n = libm::roundf(d / 12.0);
+        if (d - 12.0 * n).abs() <= BEND_SLACK {
+            let oct = (-n) as i8;
+            return (hz * libm::exp2f(f32::from(oct)), placed_fret, oct);
+        }
+        let mut oct = 0i8;
+        let mut y = x;
+        while y < -0.5 {
+            y += 12.0;
+            oct += 1;
+        }
+        while y > f32::from(self.layout.frets) + 0.5 {
+            y -= 12.0;
+            oct -= 1;
+        }
+        let fret = libm::roundf(y).clamp(0.0, f32::from(self.layout.frets)) as u8;
+        (hz * libm::exp2f(f32::from(oct)), fret, oct)
     }
 
     fn noise_of(&mut self, s: usize) -> &mut NoiseExciter {
@@ -617,14 +1101,18 @@ impl ChainOps for PrecisionChain {
     type Gesture = PrecisionGesture;
 
     fn elements(&self) -> usize {
-        STRINGS
+        self.layout.count
     }
 
     fn note_on(&mut self, element: usize, hz: f32, g: &PrecisionGesture) {
         let s = element;
-        if s >= STRINGS {
+        if s >= self.layout.count {
             return;
         }
+        // the key as the neck can play it: the fret on this very string and the octaves it moved by
+        let (hz, fret, octave) = self.resolve(s, hz, g.fret);
+        self.octave[s] = octave;
+        let g = &PrecisionGesture { fret, ..*g };
         // the old note on the string is let go (the hand lifts), the new one lands
         self.release_hand(s);
         let ghost = g.technique == Technique::Muted && g.velocity <= GHOST_MAX_VEL;
@@ -634,7 +1122,7 @@ impl ChainOps for PrecisionChain {
         cfg.fret = g.fret;
         cfg.dead = ghost;
         cfg.firmness = self.pressure_for(s);
-        cfg.vibrato = self.style.vibrato;
+        cfg.vibrato = hand_config(&self.layout, s, self.style.vibrato, 0.0).vibrato;
         self.hands[s].set_config(cfg);
         self.set_taps_for_fret(s);
         let (gesture, palm) = match g.technique {
@@ -653,6 +1141,7 @@ impl ChainOps for PrecisionChain {
         self.chain.control(s, &ContinuousControl { pressure: palm, ..ContinuousControl::default() });
         self.hands[s].note_on(hz);
         self.held[s] = true;
+        self.hand_idle[s] = 0;
         if ghost {
             // reset the controller's fret (no landing, no lift), then the strike into the dead string
             let mut nc = self.noise[s];
@@ -669,7 +1158,7 @@ impl ChainOps for PrecisionChain {
     }
 
     fn note_off(&mut self, element: usize, velocity: f32) {
-        if element >= STRINGS {
+        if element >= self.layout.count {
             return;
         }
         self.release_hand(element);
@@ -677,7 +1166,8 @@ impl ChainOps for PrecisionChain {
     }
 
     fn set_pitch(&mut self, element: usize, hz: f32) {
-        if element < STRINGS {
+        let hz = if element < self.layout.count { hz * libm::exp2f(f32::from(self.octave[element])) } else { hz };
+        if element < self.layout.count {
             let fret = self.fret[element];
             self.hands[element].set_pitch(hz, fret);
         }
@@ -685,7 +1175,7 @@ impl ChainOps for PrecisionChain {
     }
 
     fn damp(&mut self, element: usize, amount: f32) {
-        if element >= STRINGS {
+        if element >= self.layout.count {
             return;
         }
         // a released fingered or muted note is let go by the fretting hand (its rest pressure) and the finger's own
@@ -697,11 +1187,12 @@ impl ChainOps for PrecisionChain {
     }
 
     fn control(&mut self, element: usize, c: &ContinuousControl) {
-        if element >= STRINGS {
+        if element >= self.layout.count {
             return;
         }
         // the MPE pressure is the fretting hand's pressure while the note is held; 0 is "no pressure given": the
         // style's firmness. The exciter's own control is set at note-on only
+        self.bend[element] = if c.bend_semitones.is_finite() { c.bend_semitones } else { 0.0 };
         self.mpe_pressure[element] = if c.pressure.is_finite() { c.pressure.clamp(0.0, 1.0) } else { 0.0 };
         if self.held[element] && !self.hands[element].config().dead {
             let p = self.pressure_for(element);
@@ -719,7 +1210,7 @@ impl ChainOps for PrecisionChain {
         self.style.pluck_position = fresh.style.pluck_position;
         let old = self.params;
         self.params = fresh.params;
-        for s in 0..STRINGS {
+        for s in 0..self.layout.count {
             // (a string whose parameters did not change is left as it is: a retune of a sounding string would only
             // recompute what it has)
             if old[s] != self.params[s]
@@ -727,57 +1218,88 @@ impl ChainOps for PrecisionChain {
             {
                 el.resonator.retune(&self.params[s], self.rate);
             }
-            self.noise[s].set_config(noise_config(s, &self.build, self.style.noise_amount));
+            self.noise[s].set_config(noise_config(&self.layout, s, &self.build, self.style.noise_amount));
         }
     }
 
     fn reset(&mut self) {
         self.chain.reset();
-        for s in 0..STRINGS {
+        for s in 0..self.layout.count {
             self.held[s] = false;
             let cfg = *self.hands[s].config();
             self.hands[s] = FrettingHand::new(cfg, self.rate.hz());
-            self.noise[s] = NoiseController::new(noise_config(s, &self.build, self.style.noise_amount));
+            self.noise[s] = NoiseController::new(noise_config(&self.layout, s, &self.build, self.style.noise_amount));
             self.mpe_pressure[s] = 0.0;
+            self.bend[s] = 0.0;
+            self.octave[s] = 0;
+            self.hand_idle[s] = u32::MAX;
         }
     }
 
     fn render(&mut self, out: &mut ChainOut<'_>) {
         let total = out.pickup.len();
-        let mut at = 0;
-        while at < total {
-            let n = (total - at).min(HAND_BLOCK.min(MAX_BLOCK));
-            for s in 0..STRINGS {
+        let on = self.feedback.mode() != FeedbackMode::Off;
+        if !on && self.fb_live {
+            // the feedback went off: the forces it left are cleared once
+            self.fb_live = false;
+            self.fb_next = [[0.0; MAX_STRINGS]; HAND_BLOCK];
+            for s in 0..self.layout.count {
                 if let Some(el) = self.chain.bank_mut().get_mut(s) {
-                    self.hands[s].drive(&mut el.resonator, n);
+                    el.exciter.inject = [0.0; HAND_BLOCK];
                 }
             }
-            let on = self.feedback.mode() != FeedbackMode::Off;
-            if on || self.fb_live {
-                self.fb_live = on;
-                // the force of the stage for this block, from the output of the one before
-                for s in 0..STRINGS {
+        }
+        let mut at = 0;
+        while at < total {
+            // the chunks sit on an absolute 64-sample phase kept across calls, so the hands and the feedback behave
+            // the same at every host block size
+            let n = (total - at).min(HAND_BLOCK - self.phase);
+            if self.phase == 0 {
+                let idle_after = (self.rate.hz() / HAND_BLOCK as f32) as u32 + 1;
+                for s in 0..self.layout.count {
+                    if self.held[s] {
+                        self.hand_idle[s] = 0;
+                    } else if self.hand_idle[s] < idle_after {
+                        self.hand_idle[s] += 1;
+                    }
+                    if self.hand_idle[s] >= idle_after {
+                        // a hand that let go a second ago (or never played) has nothing left to move
+                        continue;
+                    }
                     if let Some(el) = self.chain.bank_mut().get_mut(s) {
-                        let v = &mut el.exciter;
-                        v.at = 0;
-                        for j in 0..HAND_BLOCK {
-                            v.inject[j] = if on { self.fb_next[j][s] } else { 0.0 };
+                        self.hands[s].drive(&mut el.resonator, HAND_BLOCK);
+                    }
+                }
+                if on {
+                    // the force of the stage for this chunk, from the output of the one before
+                    for s in 0..self.layout.count {
+                        if let Some(el) = self.chain.bank_mut().get_mut(s) {
+                            for j in 0..HAND_BLOCK {
+                                el.exciter.inject[j] = self.fb_next[j][s];
+                            }
                         }
+                    }
+                }
+            }
+            if on {
+                for s in 0..self.layout.count {
+                    if let Some(el) = self.chain.bank_mut().get_mut(s) {
+                        el.exciter.at = self.phase;
                     }
                 }
             }
             self.chain.render(&mut ChainOut { pickup: &mut out.pickup[at..at + n], mics: &mut [] });
             if on {
-                for j in 0..HAND_BLOCK {
-                    self.fb_next[j] = [0.0; STRINGS];
-                }
+                self.fb_live = true;
+                // each sample's force goes to the same slot of the next chunk (its slot was read at the chunk's start)
                 for j in 0..n {
                     let f = self.feedback.tick(out.pickup[at + j]);
-                    for s in 0..STRINGS {
-                        self.fb_next[j][s] = f[s] * FORCE_PER_VOLT;
+                    for s in 0..self.layout.count {
+                        self.fb_next[self.phase + j][s] = f[s] * FORCE_PER_VOLT;
                     }
                 }
             }
+            self.phase = (self.phase + n) % HAND_BLOCK;
             at += n;
         }
     }
@@ -786,34 +1308,48 @@ impl ChainOps for PrecisionChain {
 /// Which string a key sounds on
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum StringChoice {
-    /// The lowest fret over the four strings (an open string when the key is one); ties go to the lower string
+    /// The lowest fret over the strings (an open string when the key is one); ties go to the lower string
     #[default]
     LowestFret,
 }
 
-/// The fingering of the Precision: key to (string, fret)
+/// The fingering of the bass: key to (string, fret), over the layout's strings and tuning
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StringPolicy {
     /// The rule
     pub choice: StringChoice,
+    /// The strings it fingers
+    pub layout: StringLayout,
 }
 
-/// The string and fret of a key by the lowest-fret rule
-pub fn lowest_fret(key: u8) -> Option<(u8, u8)> {
-    let mut best: Option<(u8, u8)> = None;
-    for (s, &open) in OPEN.iter().enumerate() {
-        let fret = i32::from(key) - open;
-        if (0..=i32::from(MAX_FRET)).contains(&fret) && best.is_none_or(|(_, f)| (fret as u8) < f) {
-            best = Some((s as u8, fret as u8));
-        }
+impl StringPolicy {
+    /// The policy of a layout
+    pub fn for_layout(layout: StringLayout) -> Self {
+        Self { choice: StringChoice::LowestFret, layout }
     }
-    best
+}
+
+/// The lowest key the four-string neck plays at standard tuning (the open low string)
+pub const LOWEST_KEY: u8 = OPEN[0] as u8;
+/// The highest key the four-string neck plays at standard tuning (the last fret of the high string)
+pub const HIGHEST_KEY: u8 = (OPEN[STRINGS - 1] + MAX_FRET as i32) as u8;
+
+/// A key moved into the four-string neck's range by whole octaves ([`StringLayout::fold_key`] for any layout)
+pub fn fold_key(key: u8) -> u8 {
+    StringLayout::default().fold_key(key)
+}
+
+/// The string and fret of a key on the four strings at standard tuning by the lowest-fret rule (None outside the
+/// neck's range, [`LOWEST_KEY`] to [`HIGHEST_KEY`]; [`StringLayout::lowest_fret`] for any layout)
+pub fn lowest_fret(key: u8) -> Option<(u8, u8)> {
+    StringLayout::default().lowest_fret(key)
 }
 
 impl FingeringPolicy for StringPolicy {
     fn place(&mut self, key: u8, _vel: f32, ctx: &RouteCtx) -> Option<Placement> {
+        let key = self.layout.fold_key(key);
         let (element, fret) = match self.choice {
-            StringChoice::LowestFret => lowest_fret(key)?,
+            StringChoice::LowestFret => self.layout.lowest_fret(key)?,
         };
         let hint = if ctx.articulation == Articulation::Muted.index() { GestureHint::Muted } else { GestureHint::Strike };
         Some(Placement { element, fret: f32::from(fret), gesture_hint: hint })
@@ -864,7 +1400,7 @@ impl Model for Precision {
 
     /// The general controls map to the model's: `strings` is the age (new to old), `noise` the playing noises
     fn build(rate: SampleRate, controls: &Controls) -> PrecisionChain {
-        let build = Build { flatwound: false, age: controls.strings.clamp(0.0, 1.0) };
+        let build = Build { age: controls.strings.clamp(0.0, 1.0), ..Build::default() };
         let style = Style { noise_amount: controls.noise.clamp(0.0, 1.0), ..Style::default() };
         let mut c = PrecisionChain::try_build(rate, &build, &style).expect("the Precision's constants resolve");
         c.set_tone(controls.tone);
@@ -879,7 +1415,7 @@ impl Model for Precision {
         PrecisionGesture {
             technique: Technique::of(input.articulation),
             velocity: input.velocity,
-            fret: input.placement.fret.round().clamp(0.0, f32::from(MAX_FRET)) as u8,
+            fret: input.placement.fret.round().clamp(0.0, f32::from(MAX_FRET_ANY)) as u8,
         }
     }
 }

@@ -109,3 +109,16 @@ slides, muting and ghost fills, finger alternation and pick direction. Bowed str
 - USER (14/12): when the running agents finish (contact rate fix, lm-performer P1, engine lookahead P7), launch an AUDIT
   (read-only review of everything built in this wave: lm-performer, the engine lookahead, the contact fix, the
   Baixo LM plugin and the new lm-modeling pieces) before going on.
+- Audit of the wave (14/12, 42 findings). Top: block-size dependence in PrecisionChain/ModelSynth render (up to 3e-2;
+  the contract suite only tried multiples of 64), out-of-range keys dropped instead of folded, other models silently
+  playing as Precision, weakened tests (polarisation, damper, slap energy), hard threshold in the loop-loss fit.
+  Fixing in 5 agents (own files each): Precision/plugin (+ suite block sizes 100/441); string tests + kernel CPU;
+  small lm-modeling items (una_weights, tremolo, circuit node limit, damper thump seed); engine lookahead (behind keeps
+  latest, behind CCs, origin lookup, generation monotone, spec on adopt, tests, docs §5); lm-performer (lap in dice,
+  scaled(), ornaments select, rng mixing, queue, chord bound, shift clamp, testkit feature, docs).
+- Audit fixes done: string tests hardened (polarisation per channel, damper T60 pinned, ring-pitch check for stale
+  pitch, velocity sweeps over all keys), loop-loss weight continuous, kernel add 1/3 cheaper, library slap thumb
+  0.2–0.55 m/s. OPEN (next): the loop-loss filter (gain + two one-poles) is too simple — at high keys the fundamental's
+  T60 is ~1.7 s for 2.5 s asked (up to 37 % off the curve), residual 9 % spread across rates: needs a higher-order /
+  better-fitted loss filter. Block-size sweep running for lm-dsp + instruments and for effects (suite now tests 100
+  and 441-sample blocks; many units were block-dependent).

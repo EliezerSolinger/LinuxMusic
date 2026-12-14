@@ -129,8 +129,11 @@ crate::preset! {
         material: StringMaterial = StringMaterial::Steel,
         /// Winding.
         winding: Winding = Winding::Plain,
-        /// Outer diameter in mm.
+        /// Outer diameter in mm (of the lowest string).
         gauge_mm: f32 = 0.254,
+        /// Outer diameter of each string of the set, mm, lowest first; 0 for a string the set does not have. All 0
+        /// (the default): only the lowest string's gauge is known and the others follow the equal-tension rule.
+        gauges_mm: [f32; 6] = [0.0; 6],
         /// Tension at the reference pitch and scale, newtons.
         tension_n: f32 = 70.0,
         /// Linear density, kg/m.
@@ -189,7 +192,7 @@ lerp_impl!(StringSet {
         top_t60_high_s,
         top_inharm_scale
     ],
-    step: [material, winding, top_count, top_material, top_winding],
+    step: [material, winding, top_count, top_material, top_winding, gauges_mm],
     sub: [age]
 });
 
@@ -226,6 +229,38 @@ impl StringSet {
 }
 
 impl StringSet {
+    /// Whether the set carries the gauge of each of its strings.
+    pub fn has_gauges(&self) -> bool {
+        self.gauges_mm[0] > 0.0
+    }
+
+    /// Outer diameter of string `s` (0 the lowest), mm: its own when the set lists them, else the lowest string's.
+    pub fn gauge_of(&self, s: usize) -> f32 {
+        match self.gauges_mm.get(s) {
+            Some(&g) if g > 0.0 => g,
+            _ => self.gauge_mm,
+        }
+    }
+
+    /// Linear density of string `s`, kg/m: the lowest string's scaled by the squared diameter ratio (a wound string's
+    /// mass is its cross-section times a fill density that is the same along the set; it reproduces the retailer's
+    /// published tensions of the D'Addario sets to about 4 % **[calc]**).
+    pub fn linear_density_of(&self, s: usize) -> f32 {
+        let r = self.gauge_of(s) / self.gauge_mm.max(1e-6);
+        self.linear_density_kg_m * r * r
+    }
+
+    /// Tension of string `s` sounding `hz` on `scale_m`, newtons, by Mersenne: `T = mu (2 L f)^2`.
+    pub fn tension_of(&self, s: usize, scale_m: f32, hz: f32) -> f32 {
+        let c = 2.0 * scale_m * hz;
+        self.linear_density_of(s) * c * c
+    }
+
+    /// Characteristic impedance of string `s` sounding `hz`: `sqrt(T mu) = mu 2 L f`, from its own gauge.
+    pub fn impedance_of(&self, s: usize, scale_m: f32, hz: f32) -> f32 {
+        self.linear_density_of(s) * 2.0 * scale_m * hz
+    }
+
     /// Characteristic impedance `Z = sqrt(T mu)` (kg/s) of the string of this set that sounds `hz` on a scale of
     /// `scale_m` metres, with the set's tension: `Z = T / (2 L f)` (Mersenne, `mu = T / (2 L f)^2`). It assumes an
     /// equal-tension set (every string of a bass set is drawn to about the same tension, 40 to 45 lbf
@@ -311,6 +346,7 @@ pub static ROUNDWOUND_NICKEL_045_105: Layer<StringSetO> = Layer::root(
         material: Some(StringMaterial::NickelWound),
         winding: Some(Winding::Round),
         gauge_mm: Some(2.667),
+        gauges_mm: Some([2.667, 2.159, 1.651, 1.143, 0.0, 0.0]),
         linear_density_kg_m: Some(0.0357),
         tension_n: Some(0.0357 * BASS_E1_C2),
         core_density_kg_m3: Some(7850.0),
@@ -415,6 +451,7 @@ pub static NYLON_WOUND_GUITARRON: Layer<StringSetO> = Layer::root(
         material: Some(StringMaterial::NickelWound),
         winding: Some(Winding::Round),
         gauge_mm: Some(1.8),
+        gauges_mm: None,
         linear_density_kg_m: Some(0.0150),
         tension_n: Some(0.0150 * GUITARRON_A1_C2),
         core_density_kg_m3: Some(7850.0),
@@ -1360,3 +1397,37 @@ mod tests {
         assert!((mix_log(1.0, 100.0, 0.5) - 10.0).abs() < 1e-4);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Five- and six-string sets (low B0). Appended for the Jazz Bass V and the Ibanez SR506 (docs/baixo-lm-models.md 7, 8).
+// ---------------------------------------------------------------------------------------------------------------
+
+/// Round-wound nickel 5-string set, 45-65-85-105-130 (G2 D2 A1 E1 B0), 34 in scale. The set describes its lowest
+/// string, the B0 at .130 in = 3.302 mm: linear density scaled from the 4-string .105 in layer by the diameter
+/// ratio, (3.302/2.667)^2 times 0.0357 = 0.05472 kg/m **[calc]** (the same scaling reproduces the retailer's
+/// published tensions of the D'Addario EXL170 set to about 4 %, see the docs). Tension of that string by Mersenne at
+/// 30.868 Hz on 0.8636 m: T = mu (2 L f)^2 = 0.05472 x 2842.5 = 155.5 N = 35.0 lbf **[calc]**. The other strings and
+/// their per-string tensions and inharmonicity are in docs/baixo-lm-models.md 7.4; the decays and ageing are the
+/// 4-string layer's **[guess]**.
+pub static ROUNDWOUND_NICKEL_5_045_130: Layer<StringSetO> = Layer::over(
+    "roundwound-nickel-5-045-130",
+    &ROUNDWOUND_NICKEL_045_105,
+    StringSetO {
+        gauge_mm: Some(3.302),
+        gauges_mm: Some([3.302, 2.667, 2.159, 1.651, 1.143, 0.0]),
+        linear_density_kg_m: Some(0.05472),
+        tension_n: Some(155.5),
+        ..StringSetO::NONE
+    },
+);
+
+/// Round-wound nickel 6-string set, 32-45-65-85-105-130 (C3 G2 D2 A1 E1 B0), 34 in scale. The lowest string is the
+/// same B0 .130 as the 5-string set, so the set's own numbers are the same; the top C3 at .032 in (0.813 mm) is
+/// listed in docs/baixo-lm-models.md 8.4 (its tension 38.1 lbf by Mersenne **[calc]**). The set lists every
+/// string's gauge (`gauges_mm`): mass, tension (Mersenne at the real pitch) and impedance come from each string's own.
+/// [guess] that the .032 is wound in practice (most 32 sets are plain steel).
+pub static ROUNDWOUND_NICKEL_6_032_130: Layer<StringSetO> = Layer::over(
+    "roundwound-nickel-6-032-130",
+    &ROUNDWOUND_NICKEL_5_045_130,
+    StringSetO { gauges_mm: Some([3.302, 2.667, 2.159, 1.651, 1.143, 0.813]), ..StringSetO::NONE },
+);

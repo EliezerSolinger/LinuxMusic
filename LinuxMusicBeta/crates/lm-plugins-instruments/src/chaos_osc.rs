@@ -238,13 +238,20 @@ pub struct Source {
     lorenz: Lorenz,
     rossler: Rossler,
     gain: f32,
+    /// The level the gain is gliding to, the factor of each sample's step and the steps left
+    target: f32,
+    ratio: f64,
+    left: u32,
 }
+
+/// Samples a change of level takes (the original glided over each block; here the same glide for any block size)
+const LEVEL_GLIDE: u32 = 32;
 
 impl Source {
     /// A source at its initial state. `draws` are the two `frandom()` values the original draws at its start, in
     /// order, as f32 numbers in [0, 1]
     pub fn new(mode: Mode, volume: f32, draws: [f32; 2]) -> Self {
-        let mut s = Self { mode, lorenz: Lorenz::blank(), rossler: Rossler::blank(), gain: volume };
+        let mut s = Self { mode, lorenz: Lorenz::blank(), rossler: Rossler::blank(), gain: volume, target: volume, ratio: 1.0, left: 0 };
         match mode {
             Mode::Lorenz => s.lorenz = Lorenz::init(0.1 * f64::from(draws[0]), f64::from(draws[1])),
             Mode::Rossler => s.rossler = Rossler::init(f64::from(draws[0])),
@@ -260,15 +267,19 @@ impl Source {
         if n == 0 {
             return;
         }
-        // the geometric glide to the new level (the original's pow over the block)
-        let g = if self.gain == volume {
-            Some(1.0)
-        } else if self.gain > 0.0 {
-            Some(f64::from(volume / self.gain).powf(1.0 / n as f64))
-        } else {
-            // (the original divides by zero here: the level jumps)
-            None
-        };
+        // the geometric glide to a new level (the original's pow over the block): over a fixed number of samples,
+        // carried from one call to the next, so that the output is the same wherever the calls are cut
+        if volume != self.target {
+            self.target = volume;
+            if self.gain > 0.0 {
+                self.ratio = f64::from(volume / self.gain).powf(1.0 / f64::from(LEVEL_GLIDE));
+                self.left = LEVEL_GLIDE;
+            } else {
+                // (the original divides by zero here: the level jumps)
+                self.gain = volume;
+                self.left = 0;
+            }
+        }
         match self.mode {
             Mode::Lorenz => {
                 let subs = substeps(h);
@@ -289,9 +300,7 @@ impl Source {
                     }
                     out[i] = self.gain * x;
                     view[i] = [(rx / 22.0) as f32, ((rz - 25.0) / 27.0) as f32];
-                    if let Some(g) = g {
-                        self.gain = (f64::from(self.gain) * g) as f32;
-                    }
+                    self.glide_level();
                 }
             }
             Mode::Rossler => {
@@ -315,14 +324,18 @@ impl Source {
                     }
                     out[i] = self.gain * x;
                     view[i] = [(rx / 12.0) as f32, (ry / 12.0) as f32];
-                    if let Some(g) = g {
-                        self.gain = (f64::from(self.gain) * g) as f32;
-                    }
+                    self.glide_level();
                 }
             }
         }
-        // (the block ends at the level, as the original's)
-        self.gain = volume;
+    }
+
+    /// One sample's step of the glide to the level
+    fn glide_level(&mut self) {
+        if self.left > 0 {
+            self.left -= 1;
+            self.gain = if self.left == 0 { self.target } else { (f64::from(self.gain) * self.ratio) as f32 };
+        }
     }
 }
 

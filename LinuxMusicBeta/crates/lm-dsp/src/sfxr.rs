@@ -75,8 +75,6 @@ impl Default for SfxrSettings {
     }
 }
 
-/// The frames rendered at once at the synth's own pitch
-const BLOCK: usize = 512;
 /// The range a note's pitch ratio is kept to (six octaves either way): bounds the work per period
 const MIN_PITCH: f64 = 1.0 / 64.0;
 const MAX_PITCH: f64 = 64.0;
@@ -450,68 +448,59 @@ impl SfxrSynth {
 #[derive(Debug)]
 pub struct SfxrVoice {
     pub synth: SfxrSynth,
-    fraction_due: f64,
-    block: Box<[[f32; 2]; BLOCK]>,
+    /// The synth's frame the output is now at, and how far past it (in synth frames, 0 up to 1): the position is
+    /// carried from one call to the next, so that the output is the same wherever the calls are cut
+    last: [f32; 2],
+    past: f64,
 }
 
 impl Clone for SfxrVoice {
     fn clone(&self) -> Self {
-        Self { synth: self.synth.clone(), fraction_due: self.fraction_due, block: self.block.clone() }
+        Self { synth: self.synth.clone(), last: self.last, past: self.past }
     }
 
     fn clone_from(&mut self, source: &Self) {
         self.synth.clone_from(&source.synth);
-        self.fraction_due = source.fraction_due;
-        self.block.clone_from(&source.block);
+        self.last = source.last;
+        self.past = source.past;
     }
 }
 
 impl SfxrVoice {
     /// A note of the sound @p s; its noise from @p seed
     pub fn new(s: &SfxrSettings, seed: u64) -> Self {
-        Self { synth: SfxrSynth::new(s, seed), fraction_due: 0.0, block: Box::new([[0.0; 2]; BLOCK]) }
+        // (`past` starts at 1: the first synth frame is still to be made)
+        Self { synth: SfxrSynth::new(s, seed), last: [0.0; 2], past: 1.0 }
     }
 
     /// A new note of the sound @p s in this voice, without allocating
     pub fn restart(&mut self, s: &SfxrSettings, seed: u64) {
         self.synth.restart(s, seed);
-        self.fraction_due = 0.0;
+        self.last = [0.0; 2];
+        self.past = 1.0;
     }
 
     /// A period of the note into @p out: the synth's frames at the note's pitch (@p pitch: the note's frequency
-    /// over the instrument's base one), each output frame the one rendered at its place (the fraction of a frame
-    /// carried to the next period). False once it is silent (@p out then silent: the host lets the note go)
+    /// over the instrument's base one), each output frame the synth frame at its place (the position goes on from
+    /// where the last call left it). False once it is silent (@p out then silent: the host lets the note go)
     pub fn render(&mut self, out: &mut [[f32; 2]], pitch: f64, sample_rate: f32) -> bool {
-        if !self.synth.is_playing() {
-            out.fill([0.0; 2]);
-            return false;
-        }
         // A tuning far out of range would make the loop below run for ages (or the pitch be NaN/infinite)
         if !pitch.is_finite() {
             out.fill([0.0; 2]);
             return true;
         }
-        let pitch = pitch.clamp(MIN_PITCH, MAX_PITCH);
-        let frames = out.len();
-        let due = pitch * frames as f64 * 44100.0 / f64::from(sample_rate) + self.fraction_due;
-        let whole = due as i32;
-        self.fraction_due = due - f64::from(whole);
-        let pitched = whole.max(0) as usize;
-        let (mut rendered, mut frame) = (0usize, 0usize);
-        while rendered < pitched {
-            let count = BLOCK.min(pitched - rendered);
-            self.synth.update(&mut self.block[..count]);
-            while frame < frames {
-                let source = frame * pitched / frames;
-                if source >= rendered + count {
-                    break;
-                }
-                out[frame] = self.block[source - rendered];
-                frame += 1;
+        let step = pitch.clamp(MIN_PITCH, MAX_PITCH) * 44100.0 / f64::from(sample_rate);
+        for frame in out.iter_mut() {
+            while self.past >= 1.0 {
+                let mut one = [[0.0f32; 2]; 1];
+                self.synth.update(&mut one);
+                self.last = one[0];
+                self.past -= 1.0;
             }
-            rendered += count;
+            *frame = self.last;
+            self.past += step;
         }
-        true
+        self.synth.is_playing() || self.last != [0.0; 2]
     }
 }
 

@@ -122,10 +122,7 @@ impl DumpLine {
         let mut it = line.split_whitespace();
         let mut next = || it.next().ok_or(DumpError::Fields);
         let at = next()?.parse::<SampleTime>().map_err(|_| DumpError::At)?;
-        let element = next()?
-            .strip_prefix('s')
-            .and_then(|e| e.parse::<u8>().ok())
-            .ok_or(DumpError::Element)?;
+        let element = next()?.strip_prefix('s').and_then(|e| e.parse::<u8>().ok()).ok_or(DumpError::Element)?;
         let note_field = next()?;
         let note = if note_field == "-" {
             None
@@ -154,11 +151,7 @@ pub fn format(lines: &[DumpLine]) -> String {
 
 /// Read a whole dump; blank lines and lines starting with `#` (comments) are skipped.
 pub fn parse(text: &str) -> Result<Vec<DumpLine>, DumpError> {
-    text.lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(DumpLine::parse)
-        .collect()
+    text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(DumpLine::parse).collect()
 }
 
 #[cfg(test)]

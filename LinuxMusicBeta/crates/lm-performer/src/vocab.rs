@@ -112,7 +112,9 @@ pub struct Ramp {
 }
 
 /// Opaque identity of a written note: stable across seeks, loops and edits of OTHER notes. From the engine it is a
-/// hash of the item key and the note number; a live note has no `NoteRef` and takes the causal path.
+/// hash of the item key and the note number `n` ONLY, never of the loop lap: the lap travels separately
+/// (`ScoreNote::lap`, `Window::lap`) and is folded into the dice together with this id (section 2.1). A live note has
+/// no `NoteRef` and takes the causal path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct NoteRef(pub u64);
 

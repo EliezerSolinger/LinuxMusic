@@ -45,17 +45,25 @@ pub enum Policy {
     Legato,
 }
 
-/// The gain ramp of one voice for one block: `start + step · i`, never below 0
+/// The gain ramp of one voice for one block: `start + step · i`, never below 0. A fade is counted in whole samples
+/// (`left` of `fade`): the gain at a sample is `(left - i) / fade`, one division of exact integers, so that cutting the
+/// ramp into pieces anywhere gives the same numbers (`start + step · i` rounds differently from every start)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VoiceGain {
     pub start: f32,
     pub step: f32,
+    /// Samples of the fade left at the start of the block (0: not fading, the gain is `start`)
+    pub left: u32,
+    pub fade: f32,
 }
 
 impl VoiceGain {
-    pub const UNITY: VoiceGain = VoiceGain { start: 1.0, step: 0.0 };
+    pub const UNITY: VoiceGain = VoiceGain { start: 1.0, step: 0.0, left: 0, fade: 0.0 };
 
     pub fn at(&self, i: usize) -> f32 {
+        if self.left > 0 {
+            return (self.left as f32 - i as f32).max(0.0) / self.fade;
+        }
         (self.start + self.step * i as f32).max(0.0)
     }
 }
@@ -285,7 +293,7 @@ impl<V: Voice> VoicePool<V> {
         let fade = self.fade as f32;
         self.slots.iter_mut().filter(|s| s.state != State::Free).map(move |s| {
             let gain = match s.state {
-                State::Fading { left } => VoiceGain { start: left as f32 / fade, step: -1.0 / fade },
+                State::Fading { left } => VoiceGain { start: left as f32 / fade, step: -1.0 / fade, left, fade },
                 _ => VoiceGain::UNITY,
             };
             (&mut s.voice, gain)

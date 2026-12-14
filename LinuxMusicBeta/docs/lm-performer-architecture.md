@@ -1,6 +1,8 @@
 # LM Performer: the instrumentist (a performance interpreter for the physically modelled instruments)
 
-Status: design, 2026-12-14. No code. Builds on `docs/lm-modeling-architecture.md` (2.3 elements and routing, 2.5 MPE and
+Status: design, 2026-12-14; step P1 in code (`crates/lm-performer`, 2026-12-14): the vocabulary, time, the score input,
+the action queue, the counter-based dice, the profiles, the fretted placement costs, chord solver and strum planner, and
+the test kit. The planner (horizon, techniques, the family and the humaniser, P2 onwards) is still design only. Builds on `docs/lm-modeling-architecture.md` (2.3 elements and routing, 2.5 MPE and
 articulations, 4.17 fretting), `docs/baixo-lm-plan.md` (section "Performer"), and the code as it is today
 (`lm-modeling/src/control/*`, `models/precision.rs`, `lm-plugin/src/element_instrument.rs`, `lm-render`).
 
@@ -66,7 +68,7 @@ does today (`StringPolicy`, auto rules of the articulation selector) that logic 
 ### 1.3 Crate and dependency direction
 
 ```
-lm-performer   (leaf: depends on libm and nothing of ours; no host types, no DSP)
+lm-performer   (leaf: no dependencies at all, not even libm; nothing of ours; no host types, no DSP)
    ▲
 lm-modeling    (executes gestures; implements the BodyView snapshots; ModelSynth owns a Performer)
    ▲
@@ -78,34 +80,34 @@ lm-plugins-modeling (bass.rs, later guitar/violin/piano: choose family + profile
 without the audio stack. It defines its own small input types (`ScoreNote`); `lm-plugin` converts the engine's
 `Upcoming` into them (a bounded copy, section 5).
 
-Module layout:
+Module layout (`[x]` exists in `crates/lm-performer/src` at step P1; `[ ]` planned, with the step that adds it):
 
 ```
 crates/lm-performer/src/
-  lib.rs
-  vocab.rs        Articulation, Finger, Direction, Curve, Ramp, NoteRef (opaque u64), Directive
-  time.rs         SampleTime (i64 timeline samples), TempoView (bpm, beat_len, beat_pos, meter), IOI helpers
-  score.rs        ScoreNote, ScoreMidi, Window (the input of section 2.1)
-  action.rs       Action<A>, ActionQueue (fixed capacity, sorted), the family action enums re-exported
-  core/
-    mod.rs        Performer<F: Family>: owns queue, horizon, humaniser, state; the public step API
-    horizon.rs    rolling-horizon planner: fixed arrays, beam, Viterbi, commit
-    humanize.rs   Humaniser: counter-based RNG, timing/velocity/technique models
-    rng.rs        splitmix/xoshiro counter-based hash (stateless draws keyed by (seed, note, stream))
-    profile.rs    Profile, Amount, the four system profiles as consts
-    snapshot.rs   BodySnapshot helpers (family snapshot trait)
-  family.rs       trait Family (section 6.1)
-  fretted/        shared by bass and guitar
-    mod.rs        FrettedFamily<const N: usize>, FrettedSetup (open keys, frets, span, capo)
-    cost.rs       transition cost terms (from fingering.rs weights)
-    chord.rs      place_chord (moved)
-    strum.rs      strum timing (moved)
-    technique.rs  legato / slide / mute / ghost / finger-or-stroke assignment
-    action.rs     FrettedAction
-    bass.rs       BassHabits (per-profile numbers specific to bass)
-  keyboard/       later: piano
-  bowed/          later: violin family
-  testkit/        phrase builders, plan dump (golden format), seeded phrase generator
+  [x] lib.rs
+  [x] vocab.rs        Articulation, Finger, Direction, Curve, Ramp, NoteRef (opaque u64), Directive, PedalMove
+  [x] time.rs         SampleTime (i64 timeline samples), TempoView (bpm, beat_len, beat_pos, meter), IOI helpers
+  [x] score.rs        ScoreNote (with its lap), ScoreMidi, Window (with the current lap), ExprSummary (the input of 2.1)
+  [x] action.rs       Action<A>, ActionQueue (fixed-capacity sorted ring); the family action enums come with P3
+  [x] core/mod.rs     the family-independent core (the modules below)
+  [ ] core/mod.rs     Performer<F: Family>: owns queue, horizon, humaniser, state; the public step API (P2)
+  [ ] core/horizon.rs rolling-horizon planner: fixed arrays, beam, Viterbi, commit (P2)
+  [x] core/rng.rs     counter-based dice keyed by (seed, note, stream, sub, lap); splitmix64
+  [x] core/profile.rs Profile, Amount, Ornaments, the four system profiles as consts
+  [ ] core/humanize.rs Humaniser: timing/velocity/technique models on top of the dice (P6)
+  [ ] core/snapshot.rs BodySnapshot helpers (family snapshot trait) (P4)
+  [ ] family.rs       trait Family (section 6.1) (P2)
+  [x] fretted/mod.rs  FrettedSetup (the open strings, capo, frets, span; at most MAX_STRINGS = 32), Placed
+  [x] fretted/cost.rs transition/placement cost terms (from fingering.rs weights)
+  [x] fretted/chord.rs place_chord (moved): bounded search, MAX_EVALUATIONS budget
+  [x] fretted/strum.rs strum timing (moved)
+  [ ] fretted/technique.rs legato / slide / mute / ghost / finger-or-stroke assignment (P5)
+  [ ] fretted/action.rs FrettedAction (P3)
+  [ ] fretted/bass.rs BassHabits (per-profile numbers specific to bass) (P3)
+  [ ] keyboard/      later: piano (section 6.3)
+  [ ] bowed/         later: violin family (section 6.4)
+  [x] testkit/mod.rs  plan dump (golden format); behind the `testkit` feature for other crates, always on for this
+                      crate's tests; the seeded phrase generator comes with P2 (7.2)
 ```
 
 ## 2. Data model
@@ -114,12 +116,14 @@ crates/lm-performer/src/
 
 ```rust
 /// Opaque identity of a written note, stable across seeks, loops and edits of OTHER notes.
-/// From the engine: hash(item key, note number n) [repo: MidiItem key + ItemEventKind::NoteOn.n].
+/// From the engine: hash(item key, note number n) ONLY [repo: MidiItem key + ItemEventKind::NoteOn.n]. The loop lap is
+/// NOT hashed into it: the same written note keeps its NoteRef on every pass, and the lap travels separately (below).
 /// Live notes have no NoteRef; they use the causal path.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)] pub struct NoteRef(pub u64);
 
 pub struct ScoreNote {
     pub id: NoteRef,
+    pub lap: u32,                // loop pass of this occurrence (0 outside a loop); the dice are keyed by (id, lap)
     pub start: SampleTime,       // absolute timeline sample the score says (tempo map applied by the engine)
     pub len: u32,                // samples, score length (note-off minus note-on)
     pub key: u8,
@@ -139,6 +143,7 @@ pub struct Window<'a> {
     pub ahead: &'a [ScoreNote],  // starting in [from, from + ahead_len), sorted by (start, key)
     pub midi: &'a [ScoreMidi],   // CCs inside the same ranges
     pub generation: u32,         // changes at seek / item edit / program change; NOT at a loop wrap (time stays continuous)
+    pub lap: u32,                // the loop pass at `from` (bookkeeping; each ScoreNote carries its own lap)
     pub truncated: bool,         // the engine hit its cap; the performer degrades to causal for the tail
 }
 ```
@@ -514,8 +519,8 @@ calibration by ear and by the recordings available to the bass work):
 |---|---|---|---|---|---|---|---|
 | Exato | 0 | 0 | 0 | 0 | none beyond what is written | minimum physical (the previous string is lifted, no extra damping) | none |
 | Estudio | 3 to 6 ms | 4 ms, slow | 0.03 | small | legato only if written or when gap is under 40 ms (low probability); no unwritten slides; ghost fills off | clean (lag 0 to 10 ms) | none |
-| Ao vivo | 8 to 14 ms | 10 ms, medium | 0.06 | medium | more legato, ornamental slides, ghost fills allowed (choice) | good, sometimes a string rings briefly | rare |
-| Iniciante | 15 to 30 ms | 15 ms, jittery | 0.12 | large and uneven | little legato (does not know the gap trick), no ornaments | poor (lag 20 to 60 ms, skips) | present |
+| Ao vivo | 8 to 14 ms | 10 ms, medium | 0.06 | medium | more legato (ornaments: the separate Ornamentos select, §10) | good, sometimes a string rings briefly | rare |
+| Iniciante | 15 to 30 ms | 15 ms, jittery | 0.12 | large and uneven | little legato (does not know the gap trick); ornaments only via the Ornamentos select (§10) | poor (lag 20 to 60 ms, skips) | present |
 
 (Literature anchor: expressive timing deviations of skilled players are of the order of 10 to 20 ms standard deviation of
 inter-onset intervals at moderate tempo [known direction: Repp's piano studies; Palmer 1997, "Music performance", Annual
@@ -562,7 +567,7 @@ pub trait Processor {
 
 #[derive(Clone, Copy)]
 pub struct UpNote {
-    pub origin: NoteKey,        // { item: u64, n: u32 }: the same key the ActiveNotes table uses [repo NoteSource::Item]
+    pub origin: NoteKey,        // { item: u64, n: u32, lap: u32 }: the item and note key the ActiveNotes table uses [repo NoteSource::Item], plus the loop lap (5.6.3)
     pub start: i64,             // timeline samples, continuous through a loop wrap (as if the playhead went on)
     pub len: u32,               // samples; u32::MAX if the item ends the note open
     pub channel: u8, pub key: u8, pub velocity: f32,
@@ -573,10 +578,11 @@ pub struct UpMidi { pub at: i64, pub bytes: [u8; 3] }
 
 pub struct Upcoming<'b> {
     pub block_start: i64,
-    pub behind: &'b [UpNote],
-    pub ahead: &'b [UpNote],
-    pub midi: &'b [UpMidi],
+    pub behind: &'b [UpNote],   // began in the behind_ms before the block, latest kept when full
+    pub ahead: &'b [UpNote],    // begin in the ahead_ms from the block's start
+    pub midi: &'b [UpMidi],     // behind AND ahead messages, by time: `at < block_start` is already past (5.3.2a)
     pub generation: u32,
+    pub lap: u32,               // the current lap (the notes carry their own in `origin`)
     pub truncated: bool,
 }
 // ProcessContext gains:  pub upcoming: Option<&'b Upcoming<'b>>   (None for instruments that did not ask, and while stopped)
@@ -584,8 +590,8 @@ pub struct Upcoming<'b> {
 ```
 
 Fixed storage: for each node that asked, the installed program owns `max_notes` `UpNote` slots (default 256; 2 s of 16ths
-at 240 bpm is 128), `max_midi` slots, and a `behind` area, all sized at install like the event lists (rule: nothing
-allocates on the audio side). `ahead_ms` is the instrument's request: the performer asks `guard + H + one max block`
+at 240 bpm is 128), a `behind` area of `max_notes`, and `2 * max_midi` MIDI slots (`max_midi` for each part), all sized at
+install like the event lists (rule: nothing allocates on the audio side). `ahead_ms` is the instrument's request: the performer asks `guard + H + one max block`
 (250 ms + 1000 ms + about 100 ms) -> 1.5 s default, up to 2 s; `behind_ms` 2000.
 
 ### 5.3 How the renderer fills it
@@ -595,13 +601,26 @@ Per block, for each node with a spec (usually 0 or 1 per track):
    expressed in samples so a tempo change inside it is handled by `sample_at` per note.
 2. For each item of the node's MIDI source: `events_in(from_tick..to_tick)` (O(log n + k)); NoteOn events become `UpNote`
    with `len` from the item's `note_end(n)` table (exists [repo]); `Midi` events become `UpMidi`; the note's expression
-   ramps are summarised into `bend` flags. `behind` from `events_in(back_tick..from_tick)` filtered to started notes.
+   ramps are summarised into `bend` flags. `behind` from `events_in(back_tick..from_tick)`: its notes that started, and
+   its messages too (5.3.2a). The behind part is walked **latest first**, so when `max_notes` or `max_midi` fill, what is
+   dropped is the oldest; the ahead part is walked forward, so what is dropped there is the latest (the notes beyond the
+   window, which the cut flags).
+   2a. (audit 2) A controller or keyswitch written before the block (a technique switch 1 s ago) is in the window: the
+   behind part carries the messages of the last `behind_ms`. A controller set before that is NOT in the window: the
+   performer that starts mid-song sees the state from the last `behind_ms`, and the item's state before it is not
+   replayed (a scan back to the start of the item would cost per block; a later change can add a cached per-generation
+   state table if a measurement asks for it). `truncated` is set when the cut is taken.
 3. Merge items, sort by (start, key) (the items are already tick-ordered; a k-way merge over the few items intersecting).
 4. Items of other sources, live MIDI ports and notes that came through note effects are NOT in the window (see 5.5).
 5. Loop: when the window crosses `loop_range.1`, the continuation is the notes of `loop_range.0..` with `start` shifted by the
    loop length, so the performer sees the music continue (a bass line that wraps does not lose its next note). When the
    loop wraps, `generation` does NOT change (time is continuous).
-6. Seek, a program change that touches the item (an edit), a stop to play: `generation += 1`.
+6. Generation (audit 4, 7). One counter in the renderer is the only source: a jump (a seek, a stop and play, the count-in's
+   end, a loop-range change, a tempo change, the items of an asking node changed or the node new to the windows) draws its
+   next value, and every window takes it. A window keeps its generation across a program swap that changes none of
+   these: a changed spec (horizon, sizes) takes effect at once and is not a jump of the music. The counter only goes up
+   (it wraps after 2^32 jumps, which a session does not reach), so a generation never repeats for a node. `lap` and the
+   shift reset on a jump and saturate on each loop wrap.
 7. Stopped transport: `upcoming = None`; instruments run the causal path (a user auditioning keys).
 
 Cost: O(log n + k) per block per asking node plus a copy of k <= 256 small structs (about 10 KB), negligible against
@@ -657,9 +676,10 @@ window (`UpMidi`) so a technique keyswitch or CC can be seen at commit time befo
    several tempo maps (a tempo ramp inside the window: `start` equals `sample_at(tick)`).
 2. Block-size invariance: the union (by `origin`) of the notes seen across blocks equals the item's notes for block
    sizes 32 to 4096; every note appears in the window of the block at least `ahead - block` before its start.
-3. Loop wrap: the window before the wrap includes the post-wrap notes with continuous `start`; `generation` unchanged;
-   the notes of the first lap and the second lap have the same `origin` (a note is the same note, deliberately: its dice
-   repeat each lap, a loop sounds the same each pass, an explicit decision, Q9).
+3. Loop wrap: the window before the wrap includes the post-wrap notes with continuous `start`; `generation` unchanged.
+   Laps differ by design (decision of 14/12, doc 10): a note of lap k is `NoteKey { item, n, lap: k }`, so its dice are
+   different on each lap and the same whenever that lap is played again (counter-based RNG keyed by the lap). The
+   notes of two laps share `(item, n)` and differ in `lap` and in `start` (shifted by the loop length).
 4. Seek, stop-play and an item edit: `generation` changes; a note edited elsewhere keeps its `NoteKey` (the item key is
    stable across programs [repo]) so its dice do not change.
 5. A node with a note effect before it: `lookahead` is off (test through the compiler).
@@ -667,6 +687,15 @@ window (`UpMidi`) so a technique keyswitch or CC can be seen at commit time befo
 7. No allocation in the render path with lookahead on (the engine's existing allocation-guard test).
 8. A processor that returns `None` from `lookahead()` costs nothing (no window, no copy).
 9. `origins` pairs every item note-on of the block, none for a live note.
+10. (audit) A full behind part keeps the latest notes (not the earliest); a controller written 1 s before the block is in
+    the window; a full MIDI part keeps the nearest messages and flags the cut; the generation never repeats across 60
+    swaps of three kinds (items, loop, unchanged); a window crossing 80 laps of a 50 ms loop (a 4 s window) holds them
+    all inside the bound; a swap during play with the same spec keeps the generation and with a changed spec takes the
+    new horizon. Unit tests: the lap counter and shift saturate; a 48-sample loop (the program refuses it, the fill does
+    not trust it) stops at `MAX_LAPS` (96) laps and flags it. `ElementInstrument` (lm-plugin): 1024 note-ons in one block
+    each find their origin by binary search on the sorted origins. Compiler (lm-compile): a swap to a processor that
+    stops asking gets no window; one that asks for 300 ms gets that horizon, not the 1.5 s one; the spec is decided with
+    the shape, once per node.
 
 ## 6. Extending to other families
 
@@ -891,5 +920,7 @@ Q12. Do you have recordings of a real bassist or can I use the IDMT/other datase
   simple ((string, fret) + inferred anchor); losing lookahead behind upstream note effects is acceptable for now.
 - P7 as built (2026-12-14): `crates/lm-render/src/lookahead.rs`; `NoteKey` carries `lap` (deviation from §5.6.3, needed
   for "different each lap, same per lap"); generation bumps on seek, stop/play, count-in end, loop-range change and
-  item/tempo edits (conservative: compares item Arcs); truncation keeps the earliest behind-notes; work capped per
-  block; `ElementSynth::LOOKAHEAD` + `upcoming()`; `ElementNote.origin`.
+  item/tempo edits (conservative: compares item Arcs); truncation keeps the **latest** behind-notes (audit 2026-12-14:
+  the walk goes back from the block; it kept the earliest before); the behind part carries the controllers of the last
+  `behind_ms` (5.3.2a); one generation counter for all windows (5.3.6); work capped per block; `ElementSynth::LOOKAHEAD`
+  + `upcoming()`; `ElementNote.origin` (binary search on the origins sorted by note id).

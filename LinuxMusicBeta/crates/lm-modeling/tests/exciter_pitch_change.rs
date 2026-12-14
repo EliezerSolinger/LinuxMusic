@@ -60,49 +60,96 @@ fn silent_frames(w: &mut Waveguide, n: usize) {
     }
 }
 
-/// The peak bridge force of a strike, with the pitch set `LEAD` frames before (`early`) or on the strike's tick.
-fn strike<E: ContactExciter>(make: impl Fn() -> E, trigger: impl Fn(&mut E), lo_hz: f32, early: bool) -> (f32, f64) {
-    let mut w = sounding();
-    if early {
-        w.set_pitch(lo_hz);
-        silent_frames(&mut w, LEAD);
-    } else {
-        silent_frames(&mut w, LEAD);
-    }
-    let mut e = make();
-    if !early {
-        w.set_pitch(lo_hz);
-    }
-    trigger(&mut e);
-    let y = drive(&mut e, &mut w, STRIKE);
+/// The bridge force of a strike, with the pitch set `LEAD` frames before (`early`) or on the strike's tick, less what
+/// the string's own remaining ring does without it (the same run with the exciter never triggered): the strike alone.
+fn strike_force<E: ContactExciter>(make: impl Fn() -> E, trigger: impl Fn(&mut E), lo_hz: f32, early: bool) -> Vec<f32> {
+    let run = |hit: bool| {
+        let mut w = sounding();
+        if early {
+            w.set_pitch(lo_hz);
+            silent_frames(&mut w, LEAD);
+        } else {
+            silent_frames(&mut w, LEAD);
+        }
+        let mut e = make();
+        if !early {
+            w.set_pitch(lo_hz);
+        }
+        if hit {
+            trigger(&mut e);
+        }
+        drive(&mut e, &mut w, STRIKE)
+    };
+    let (y, rest) = (run(true), run(false));
+    y.iter().zip(&rest).map(|(a, b)| a - b).collect()
+}
+
+fn peak_and_energy(y: &[f32]) -> (f32, f64) {
     (y.iter().fold(0.0f32, |m, v| m.max(v.abs())), y.iter().map(|v| f64::from(*v) * f64::from(*v)).sum())
 }
 
-/// `energy_tol`: allowed deviation of the strike's bridge-force energy; `peak_tol`: of its peak. A slap's energy over
-/// 100 ms is not a steady function of the pitch (its rebounds land on different phases of the loop: at 8 ms before,
-/// the energies of 0.5..4 st strikes spread over 320..410 with no trend), so it is held to its peak and a wider band.
+/// The first frame at which the force passes a tenth of its peak: when the strike starts to be heard.
+fn onset(y: &[f32], peak: f32) -> usize {
+    y.iter().position(|v| v.abs() > 0.1 * peak).unwrap_or(usize::MAX)
+}
+
+/// The pitch (Hz) the strike rings at, from the second half of the window (50 to 100 ms after the strike, the glide of
+/// the pitch change long over): the autocorrelation peak within 2 semitones of `near`, parabolically refined.
+fn ring_hz(y: &[f32], near: f32) -> f32 {
+    let x = &y[STRIKE / 2..];
+    let ac = |lag: usize| -> f64 { x[..x.len() - lag].iter().zip(&x[lag..]).map(|(a, b)| f64::from(*a) * f64::from(*b)).sum() };
+    let (lo, hi) = ((FS / (near * 1.13)) as usize, (FS / (near / 1.13)) as usize + 1);
+    let best = (lo..=hi).max_by(|&a, &b| ac(a).total_cmp(&ac(b))).unwrap();
+    let (l, c, r) = (ac(best - 1), ac(best), ac(best + 1));
+    let off = 0.5 * (l - r) / (l - 2.0 * c + r);
+    (f64::from(FS) / (best as f64 + off)) as f32
+}
+
+/// `energy_tol`: allowed deviation of the strike's bridge-force energy; `peak_tol`: of its peak; `onset_tol`: of the
+/// frame it starts at (frames). A slap's energy over 100 ms is not a steady function of the pitch (its rebounds land on
+/// different phases of the loop: at 8 ms before, the energies of 0.5..4 st strikes spread over 320..410 with no
+/// trend), so it is held to its peak and its onset, and a wider band on the energy. Measured: onset 2..9 frames apart
+/// (the same-tick strike lands while the string's re-termination is still gliding, 8 ms of it). Both strikes must also
+/// ring at the new pitch: within 60 cents of it (the contact sharpens a slap's ring by 5..44 cents, a pluck's by 4..7)
+/// and within `ring_tol_cents` of each other (a pluck: measured 0..1.4, held to 5; a slap: measured 0.1..27, held to 35,
+/// the 4 st case: struck while the string still glides, its ring is 27 cents lower and its peak 11.5 % lower than the
+/// strike made 8 ms after the change): a pitch change that the string or the exciter saw late, or not at all, leaves the
+/// ring 100, 200 or 400 cents off.
 fn check<E: ContactExciter>(
     what: &str,
     make: impl Fn() -> E + Copy,
     trigger: impl Fn(&mut E, f32) + Copy,
     energy_tol: f32,
     peak_tol: f32,
+    onset_tol: usize,
+    ring_tol_cents: f32,
 ) {
     let mut bad = Vec::new();
     for semitones in [1.0f32, 2.0, 4.0] {
         let lo = HZ * 2f32.powf(-semitones / 12.0);
-        let (pe, ee) = strike(make, |e| trigger(e, lo), lo, true);
-        let (ps, es) = strike(make, |e| trigger(e, lo), lo, false);
+        let ye = strike_force(make, |e| trigger(e, lo), lo, true);
+        let ys = strike_force(make, |e| trigger(e, lo), lo, false);
+        let ((pe, ee), (ps, es)) = (peak_and_energy(&ye), peak_and_energy(&ys));
         let ratio = (es / ee) as f32;
+        let (oe, os) = (onset(&ye, pe), onset(&ys, ps));
+        let (fe, fs_) = (ring_hz(&ye, lo), ring_hz(&ys, lo));
+        let cents = |f: f32| 1200.0 * (f / lo).log2();
         println!(
-            "{what} down {semitones} st: 8 ms before: peak {pe:.4} energy {ee:.4}; same tick: peak {ps:.4} energy {es:.4}; energy ratio {ratio:.3} (peak {:.3})",
+            "{what} down {semitones} st: 8 ms before: peak {pe:.4} energy {ee:.4} onset {oe} ring {fe:.2} Hz ({:+.1} c); same tick: peak {ps:.4} energy {es:.4} onset {os} ring {fs_:.2} Hz ({:+.1} c); energy ratio {ratio:.3} (peak {:.3})",
+            cents(fe),
+            cents(fs_),
             ps / pe
         );
-        if (ratio - 1.0).abs() >= energy_tol || (ps / pe - 1.0).abs() >= peak_tol {
-            bad.push(format!("{semitones} st: energy {es:.4} vs {ee:.4} ({ratio:.2}x)"));
+        if (ratio - 1.0).abs() >= energy_tol
+            || (ps / pe - 1.0).abs() >= peak_tol
+            || oe.abs_diff(os) > onset_tol
+            || cents(fe).abs() > 60.0
+            || cents(fs_).abs() > 60.0 || (cents(fe) - cents(fs_)).abs() > ring_tol_cents
+        {
+            bad.push(format!("{semitones} st: energy {es:.4} vs {ee:.4} ({ratio:.2}x), peak {ps:.4} vs {pe:.4}, onset {os} vs {oe}, ring {fs_:.2} / {fe:.2} Hz for {lo:.2}"));
         }
     }
-    assert!(bad.is_empty(), "{what}: a strike on the pitch change's tick is off (energy {energy_tol}, peak {peak_tol}): {bad:?}");
+    assert!(bad.is_empty(), "{what}: a strike on the pitch change's tick is off (energy {energy_tol}, peak {peak_tol}, onset {onset_tol} frames): {bad:?}");
 }
 
 #[test]
@@ -113,6 +160,8 @@ fn a_pluck_on_the_tick_of_a_pitch_drop_sounds_as_after_it() {
         |e: &mut Pluck, lo| e.trigger(&PluckGesture { velocity: 1.0, position: 0.09, hz: lo }),
         0.10,
         0.15,
+        12,
+        5.0,
     );
 }
 
@@ -122,8 +171,10 @@ fn a_slap_on_the_tick_of_a_pitch_drop_sounds_as_after_it() {
         "slap",
         || Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS)),
         |e: &mut Slap, _lo| e.trigger(&SlapHit { velocity: 1.0, pop: false }),
-        0.30,
-        0.10,
+        0.25,
+        0.14,
+        12,
+        35.0,
     );
 }
 
@@ -172,4 +223,20 @@ fn a_slap_on_a_sounding_string_does_not_click() {
     restrike("slap", || Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS)), |e: &mut Slap| {
         e.trigger(&SlapHit { velocity: 1.0, pop: false })
     });
+}
+
+#[test]
+fn the_ring_check_sees_a_pitch_change_that_never_arrived() {
+    // the check's sensitivity: a string left at the old pitch rings a semitone or more above the new one, far outside
+    // the 60 cents the strikes are held to
+    for semitones in [1.0f32, 2.0, 4.0] {
+        let lo = HZ * 2f32.powf(-semitones / 12.0);
+        for (what, y) in [
+            ("pluck", strike_force(|| Pluck::new(&PluckParams::default(), SampleRate::new(FS)), |e: &mut Pluck| e.trigger(&PluckGesture { velocity: 1.0, position: 0.09, hz: lo }), HZ, true)),
+            ("slap", strike_force(|| Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS)), |e: &mut Slap| e.trigger(&SlapHit { velocity: 1.0, pop: false }), HZ, true)),
+        ] {
+            let cents = 1200.0 * (ring_hz(&y, HZ) / lo).log2();
+            assert!(cents > 60.0 + 20.0 * semitones, "{what}: a stale pitch {semitones} st high reads {cents:.0} cents");
+        }
+    }
 }

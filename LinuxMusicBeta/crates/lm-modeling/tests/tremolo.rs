@@ -154,3 +154,70 @@ fn drive_pushes_a_changed_pitch_only() {
     assert!(dived < open, "the drive follows the dive: {dived} < {open}");
     assert_eq!(b.drive(0, &mut w), dived, "no change, no new pitch");
 }
+
+fn waveguide_82() -> Waveguide {
+    let p = StringParams {
+        pitch_hz: 82.41,
+        inharmonicity: 1.2e-4,
+        sections: 4,
+        excite_pos: 0.09,
+        length_m: 0.648,
+        min_pitch_hz: 30.0,
+        tuning: TuningGrid::equal(440.0),
+        ..StringParams::default()
+    };
+    Waveguide::new(&p, SampleRate::new(FS))
+}
+
+#[test]
+fn drive_out_of_range_string_is_ignored_not_a_panic() {
+    // the audit's crash: the last-pitch table was indexed before the pitch guard
+    let mut b = bridge();
+    let mut w = waveguide_82();
+    assert_eq!(b.drive(6, &mut w), 0.0, "no such string: no pitch");
+    assert_eq!(b.drive(usize::MAX, &mut w), 0.0);
+    assert_eq!(b.pitch_hz(99), 0.0);
+    assert_eq!(b.cents(99), 0.0);
+    b.set_base(99, 100.0); // ignored
+    b.set_base(usize::MAX, 100.0);
+}
+
+/// A non-monotone arm path (the command changes every 512 samples, up and down, across the friction band), rendered
+/// with frames of `chunk` samples. Returns the block and every string's cents at each 512-sample point.
+fn render(chunk: usize) -> Vec<(f32, [f32; 6])> {
+    const EVENT: usize = 512;
+    const POINTS: usize = 60;
+    let targets = [0.9f32, -0.3, 0.45, -0.95, 0.12, -0.2, 0.8, 0.05, -0.6, 0.3];
+    let mut b = bridge();
+    let mut out = Vec::new();
+    let mut pos = 0usize;
+    let end = EVENT * POINTS;
+    while pos < end {
+        if pos % EVENT == 0 {
+            b.set_arm(targets[(pos / EVENT) % targets.len()]);
+        }
+        let next = (pos / EVENT + 1) * EVENT;
+        let n = chunk.min(next - pos);
+        b.advance(n);
+        pos += n;
+        if pos % EVENT == 0 {
+            let mut c = [0.0f32; 6];
+            for (i, ci) in c.iter_mut().enumerate() {
+                *ci = b.cents(i);
+            }
+            out.push((b.block(), c));
+        }
+    }
+    out
+}
+
+#[test]
+fn friction_does_not_depend_on_frame_chunking() {
+    let reference = render(512);
+    // the friction actually moves on this path (not a trivially constant block)
+    let moved = reference.windows(2).any(|w| (w[0].0 - w[1].0).abs() > 0.01);
+    assert!(moved, "the test path must move the block");
+    for chunk in [1usize, 37, 64, 512] {
+        assert_eq!(render(chunk), reference, "chunk size {chunk} differs from 512");
+    }
+}

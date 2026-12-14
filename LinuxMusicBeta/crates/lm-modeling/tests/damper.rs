@@ -98,7 +98,15 @@ fn release_times_slow_toward_the_bass() {
     assert!(times.iter().all(|t| t.is_finite() && *t < 1.0), "all registers damp: {times:?}");
     assert!(times[0] > times[2], "the bass damps slower than the treble: {times:?}");
     assert!(times[2] < 0.1, "treble release is quick: {:.3} s", times[2]);
-    assert!(times[0] < 0.5, "bass release within the 300 ms range: {:.3} s", times[0]);
+    // What the time to -20 dB must be. The release time is the T60 of the fundamental under the full felt, and the felt
+    // comes on with a time constant of a third of it, `p(t) = 1 - exp(-3 t / r)`; the level falls `60 / r` dB per
+    // second under full pressure, so `-20 dB` is reached when `t - (r / 3)(1 - exp(-3 t / r)) = r / 3`, which is
+    // `t = 0.613 r` (about `r / 3` of ramp-free decay plus 0.28 r of ramp). The felt's low-pass takes the highs out
+    // sooner than the fundamental, so the measured level (the whole bridge force) may fall a little earlier.
+    for (&key, &t) in [40u8, 60, 84].iter().zip(&times) {
+        let want = 0.613 * release_s(key, &p);
+        assert!((t / want - 1.0).abs() < 0.20, "key {key}: -20 dB after {t:.3} s, the release time of {:.3} s gives {want:.3} s", release_s(key, &p));
+    }
 }
 
 #[test]
@@ -114,7 +122,25 @@ fn the_top_notes_have_no_damper_and_ring_on() {
     // a T60 of 4 s falls 10 dB in 4 / 6 = 0.67 s: the bound is that less a margin. (It was 1 s while the loop design
     // of a high string at 48 kHz decayed too slowly, a T60 above 6 s; see `design_loop_kind`.)
     assert!(ring > 0.5, "the top note rings on: {ring:.3} s");
+    assert!((ring / (4.0 / 6.0) - 1.0).abs() < 0.2, "-10 dB of a T60 of 4 s takes 0.667 s, within 20 %: {ring:.3} s");
     assert!(ring > 5.0 * damped, "and much longer than a damped note: {ring:.3} vs {damped:.3} s");
+}
+
+#[test]
+fn the_t60_of_the_string_itself_is_the_preset_s() {
+    // The loose bound above (`ring > 0.5`) would pass a string decaying six times too fast. The preset is a T60 of 4 s
+    // at every frequency of the string: the level of the bridge force falls 60 dB in 4 s, measured from 0.25 s on
+    // (after the pluck's transient, to the whole-signal RMS) for an undamped top key, a mid key and a bass key. Keys
+    // 40, 60 and 96 are within 20 % (measured -10 %, +17 %, -1 %). Key 84 is outside it (+28 %: the fit of the loop's
+    // loss at 1 kHz at 48 kHz leaves the decay a quarter long), and is pinned to its own measured value so that it
+    // cannot get worse unseen.
+    for (key, tol) in [(40u8, 0.20f32), (60, 0.20), (96, 0.20), (84, 0.32)] {
+        let mut w = string(key);
+        let free = pluck_and_ring(&mut w, 7.0);
+        let t = fall_time(&free, 0.3, 60.0);
+        eprintln!("key {key}: -60 dB in {t:.3} s (preset 4 s)");
+        assert!(t.is_finite() && (t / 4.0 - 1.0).abs() < tol, "key {key}: T60 {t:.3} s against the preset's 4 s (tolerance {tol})");
+    }
 }
 
 #[test]

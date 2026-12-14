@@ -11,8 +11,6 @@
 
 /// libsamplerate's `SRC_MAX_RATIO`
 const MAX_RATIO: f64 = 256.0;
-/// libsamplerate's `SRC_MIN_RATIO_DIFF`
-const MIN_RATIO_DIFF: f64 = 1e-20;
 const CHANNELS: usize = 2;
 
 fn is_bad_ratio(ratio: f64) -> bool {
@@ -45,12 +43,39 @@ pub struct Converter {
     last_value: [f32; CHANNELS],
     last_position: f64,
     last_ratio: f64,
+    /// The glide to a new ratio: from where it was, to `target`, `glide_pos` output frames in of [`GLIDE_FRAMES`]
+    glide_from: f64,
+    target: f64,
+    glide_pos: u32,
 }
+
+/// Output frames a change of ratio glides over. libsamplerate glides over the length of the call it is made in, which
+/// would make the output depend on where the host cuts its calls; a fixed length gives the same output for any cut
+/// (at a constant ratio nothing glides: the same as the library's)
+const GLIDE_FRAMES: u32 = 16;
 
 impl Converter {
     /// As `src_new` then `src_reset` leave it
     pub fn new(kind: Kind) -> Self {
-        Self { kind, dirty: false, last_value: [0.0; CHANNELS], last_position: 0.0, last_ratio: 0.0 }
+        Self {
+            kind,
+            dirty: false,
+            last_value: [0.0; CHANNELS],
+            last_position: 0.0,
+            last_ratio: 0.0,
+            glide_from: 0.0,
+            target: 0.0,
+            glide_pos: GLIDE_FRAMES,
+        }
+    }
+
+    /// The ratio at the output frame the glide is at
+    fn ratio_now(&self) -> f64 {
+        if self.glide_pos >= GLIDE_FRAMES {
+            self.target
+        } else {
+            self.glide_from + f64::from(self.glide_pos) * (self.target - self.glide_from) / f64::from(GLIDE_FRAMES)
+        }
     }
 
     /// `src_reset`
@@ -68,6 +93,13 @@ impl Converter {
         // Special case for when last_ratio has not been set
         if self.last_ratio < 1.0 / MAX_RATIO {
             self.last_ratio = ratio;
+            self.target = ratio;
+            self.glide_pos = GLIDE_FRAMES;
+        }
+        if ratio != self.target {
+            self.glide_from = self.last_ratio;
+            self.target = ratio;
+            self.glide_pos = 0;
         }
         if input.is_empty() {
             return (0, 0);
@@ -87,7 +119,6 @@ impl Converter {
         if is_bad_ratio(src_ratio) {
             return (0, 0);
         }
-        let gliding = (self.last_ratio - ratio).abs() > MIN_RATIO_DIFF;
         let mut input_index = self.last_position;
         let linear = self.kind == Kind::Linear;
 
@@ -97,15 +128,14 @@ impl Converter {
             if in_used as f64 + ch as f64 * ahead >= in_count as f64 {
                 break;
             }
-            if out_count > 0 && gliding {
-                src_ratio = self.last_ratio + out_gen as f64 * (ratio - self.last_ratio) / out_count as f64;
-            }
+            src_ratio = self.ratio_now();
             for (last, first) in self.last_value.iter().zip(data_in) {
                 let l = f64::from(*last);
                 data_out[out_gen as usize] =
                     if linear { (l + input_index * (f64::from(*first) - l)) as f32 } else { *last };
                 out_gen += 1;
             }
+            self.glide_pos = (self.glide_pos + 1).min(GLIDE_FRAMES);
             input_index += 1.0 / src_ratio;
         }
         let rem = fmod_one(input_index);
@@ -119,9 +149,7 @@ impl Converter {
             if !(out_gen < out_count && more) {
                 break;
             }
-            if out_count > 0 && gliding {
-                src_ratio = self.last_ratio + out_gen as f64 * (ratio - self.last_ratio) / out_count as f64;
-            }
+            src_ratio = self.ratio_now();
             for c in 0..CHANNELS {
                 // The frame before the input is the last one of the call before (the library reads the memory
                 // before its input there: the same frame when the caller's frames are contiguous, as a sample
@@ -135,6 +163,7 @@ impl Converter {
                 };
                 out_gen += 1;
             }
+            self.glide_pos = (self.glide_pos + 1).min(GLIDE_FRAMES);
             input_index += 1.0 / src_ratio;
             let rem = fmod_one(input_index);
             in_used += ch * lrint(input_index - rem);

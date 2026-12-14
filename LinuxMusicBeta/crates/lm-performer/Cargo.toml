@@ -12,3 +12,8 @@ workspace = true
 
 # A leaf: no host types, no DSP, no other crate of ours (docs/lm-performer-architecture.md 1.3).
 [dependencies]
+
+# The test support (`testkit`) is compiled only for this crate's own tests, or for a crate that enables this feature in
+# its dev-dependencies (none does yet). It is not part of the shipping build.
+[features]
+testkit = []

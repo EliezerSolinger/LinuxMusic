@@ -186,8 +186,11 @@ impl ShapingKit {
 }
 
 impl<S: Synth> Instrument<S> {
-    /// The LFOs move on to the piece of `n` frames at offset `at` (by the tempo while playing, when synced: U37)
-    pub(super) fn lfos(&mut self, n: usize, at: usize, transport: &TransportInfo) {
+    /// The LFOs move on to the piece of `n` frames at offset `at` (by the tempo while playing, when synced: U37). A
+    /// synced LFO takes its phase from the time line when the piece is `fresh` (at an event or on the grid); a piece
+    /// that only goes on from one a host block cut short moves it on by the frames played, like an unsynced one:
+    /// the phase from the time line is a whole sample, and one worked out again at the cut would not match it
+    pub(super) fn lfos(&mut self, n: usize, at: usize, fresh: bool, transport: &TransportInfo) {
         let bpm = transport.bpm;
         if bpm != self.synth_bpm {
             self.synth_bpm = bpm;
@@ -215,7 +218,7 @@ impl<S: Synth> Instrument<S> {
                 _ => &mut self.shaping.resonance,
             };
             match self.kit.shaping.lfo_sync[t] {
-                Some(beats) if transport.playing && bpm > 0.0 => {
+                Some(beats) if transport.playing && bpm > 0.0 && fresh => {
                     // The phase from the position on the time line, not from how long the LFO has run: the same at a
                     // locate or a loop (U37), and the same for any block size (V3: an integer sample, not a sum of
                     // fractions). At a constant tempo it is the phase of the bar

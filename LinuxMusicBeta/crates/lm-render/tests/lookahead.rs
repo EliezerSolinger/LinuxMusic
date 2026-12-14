@@ -108,6 +108,7 @@ impl Processor for Spy {
                 }
             }
         }
+        assert!(cx.origins.windows(2).all(|w| w[0].0.0 < w[1].0.0), "origins sorted by note id");
         for e in cx.events {
             if let EventKind::NoteOn { note, key, .. } = e.kind {
                 let origin = cx.origins.iter().find(|(id, _)| *id == note).map(|(_, k)| *k);
@@ -344,11 +345,8 @@ fn what_the_window_shows_does_not_depend_on_the_block_size() {
         let ahead = ms(1_500);
         // Every note that starts before the last window's end was seen, and no other
         let want: Vec<(u64, u32)> = {
-            let mut v: Vec<_> = notes
-                .iter()
-                .filter(|x| t.sample_at(x.on) < last_block + ahead)
-                .map(|x| (x.item, x.n))
-                .collect();
+            let mut v: Vec<_> =
+                notes.iter().filter(|x| t.sample_at(x.on) < last_block + ahead).map(|x| (x.item, x.n)).collect();
             v.sort();
             v
         };
@@ -374,7 +372,10 @@ fn the_window_goes_on_through_a_loop_wrap_without_changing_generation() {
     let mut ev = Vec::new();
     let notes: [(u32, i64, i64); 5] = [(0, 0, 240), (1, 480, 700), (2, 960, 2000), (3, 1500, 1600), (4, 2400, 2500)];
     for (n, on, off) in notes {
-        ev.push(ItemEvent { tick: on, kind: ItemEventKind::NoteOn { n, channel: 0, key: 40 + n as u8, velocity: 0.5 } });
+        ev.push(ItemEvent {
+            tick: on,
+            kind: ItemEventKind::NoteOn { n, channel: 0, key: 40 + n as u8, velocity: 0.5 },
+        });
         ev.push(ItemEvent { tick: off, kind: ItemEventKind::NoteOff { n } });
     }
     let item = Arc::new(MidiItem::new(5, ev).expect("item"));
@@ -459,7 +460,8 @@ fn a_seek_a_stop_and_play_and_an_edit_change_the_generation_but_an_unrelated_ins
     let (a, _) = make_item(7, 3, 40, 480);
     let t = tempo(120);
     let (mut control, mut dummy, log) = rig(&[a.clone()], t.clone(), None, Some(SPEC));
-    let gens = |log: &Arc<Mutex<Log>>| -> Vec<u32> { log.lock().unwrap().blocks.iter().map(|r| r.generation).collect() };
+    let gens =
+        |log: &Arc<Mutex<Log>>| -> Vec<u32> { log.lock().unwrap().blocks.iter().map(|r| r.generation).collect() };
     play(&mut control);
     render(&mut dummy, 4096, 256);
     let g0 = *gens(&log).last().unwrap();
@@ -639,4 +641,204 @@ fn origins_pair_every_item_note_on_and_no_live_note() {
     ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), log.ons.len());
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Audit: the behind part keeps the latest notes when it is full (1), controllers from before the block (2), the
+// generation never repeats across swaps (4), loops that wrap many times in one fill and the MIDI truncation (6)
+
+/// The window's behind notes after a locate: the latest `max_notes` that started before the block, by time
+#[test]
+fn a_full_behind_window_keeps_the_latest_notes_not_the_earliest() {
+    let (a, notes) = make_item(7, 9, 600, 5);
+    let spec = LookaheadSpec { max_notes: 8, ..SPEC };
+    let t = tempo(120);
+    let (mut control, mut dummy, log) = rig(&[a], t.clone(), None, Some(spec));
+    play(&mut control);
+    render(&mut dummy, 2048, 256);
+    control.commands().send(Command::Locate { sample: 60_000 }).expect("locate");
+    render(&mut dummy, 4096, 256);
+    let log = log.lock().unwrap();
+    let r = log.blocks.iter().find(|r| r.position >= 60_000).expect("a block after the locate");
+    let behind = summary(log.behind(r));
+    assert_eq!(behind.len(), 8, "the behind window is full");
+    // The expected: the notes that started in the 2 s before the block, the last eight
+    let from = r.block_start - ms(2_000);
+    let mut want: Vec<_> = notes
+        .iter()
+        .filter_map(|x| {
+            let s = t.sample_at(x.on);
+            (from <= s && s < r.block_start).then(|| {
+                let len = (t.sample_at(x.off) - s) as u32;
+                (x.item, x.n, 0, s, len, x.key, x.velocity)
+            })
+        })
+        .collect();
+    want.sort_by_key(|t| (t.3, t.5, t.0, t.1));
+    assert!(want.len() > 8, "more notes than the window holds");
+    assert_eq!(behind, want[want.len() - 8..], "the latest eight, not the earliest");
+    assert!(r.truncated, "the cut is flagged");
+}
+
+#[test]
+fn a_controller_written_before_the_block_is_in_the_window() {
+    // A technique switch 1 s before a block that starts mid-song (its own item, the only message in the behind part)
+    let ev = vec![ItemEvent { tick: 500, kind: ItemEventKind::Midi { bytes: [0xB0, 32, 7] } }];
+    let item = Arc::new(MidiItem::new(5, ev).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(LookaheadSpec { max_midi: 4, ..SPEC }));
+    control.commands().send(Command::Locate { sample: 30_000 }).expect("locate");
+    play(&mut control);
+    render(&mut dummy, 2048, 256);
+    let log = log.lock().unwrap();
+    let r = &log.blocks[0];
+    assert!(r.block_start >= 30_000);
+    // The keyswitch is 12500 samples in: a block at 30000 sees it in the 2 s behind it
+    let seen: Vec<UpMidi> = log.midis[r.midi.clone()].to_vec();
+    assert!(seen.iter().any(|m| m.bytes == [0xB0, 32, 7] && m.at == 12_500 && m.at < r.block_start), "{seen:?}");
+}
+
+#[test]
+fn a_full_behind_midi_part_keeps_the_latest_controllers() {
+    // Twenty controllers in the 2 s before a block at 30000, with a cap of 4: the four nearest the block
+    let ev: Vec<ItemEvent> = (0..20i64)
+        .map(|k| ItemEvent { tick: 1_000 + k * 10, kind: ItemEventKind::Midi { bytes: [0xB0, 33, k as u8] } })
+        .collect();
+    let item = Arc::new(MidiItem::new(5, ev).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(LookaheadSpec { max_midi: 4, ..SPEC }));
+    control.commands().send(Command::Locate { sample: 30_000 }).expect("locate");
+    play(&mut control);
+    render(&mut dummy, 2048, 256);
+    let log = log.lock().unwrap();
+    let r = &log.blocks[0];
+    let seen: Vec<UpMidi> = log.midis[r.midi.clone()].to_vec();
+    let values: Vec<u8> = seen.iter().map(|m| m.bytes[2]).collect();
+    assert_eq!(values, vec![16, 17, 18, 19], "the latest controllers of the behind part, by time");
+    assert!(r.truncated);
+    assert!(seen.windows(2).all(|w| w[0].at <= w[1].at));
+}
+
+#[test]
+fn the_generation_never_repeats_across_swaps_that_change_the_music() {
+    let t = tempo(120);
+    let mut items = make_item(7, 1, 40, 240).0;
+    let mut loop_range: Option<(i64, i64)> = None;
+    let (mut control, mut dummy, log) = rig(&[items.clone()], t.clone(), None, Some(SPEC));
+    play(&mut control);
+    let mut seen: Vec<u32> = Vec::new();
+    for k in 0..60u64 {
+        // Three kinds of swap in turn: an edit of the items (a new music), a loop change (a jump), and a program
+        // that changes nothing for the window (the same items and loop as the one before)
+        let changed = match k % 3 {
+            0 => {
+                items = make_item(7, 100 + k, 40, 240).0;
+                true
+            }
+            1 => {
+                loop_range = if loop_range.is_some() { None } else { Some((0, 48_000)) };
+                true
+            }
+            _ => false,
+        };
+        install(&mut control, Install::new(program(10 + k, &[items.clone()], t.clone(), loop_range, Some(SPEC))));
+        let before = log.lock().unwrap().blocks.len();
+        render(&mut dummy, 1024, 256);
+        // (an install goes to the audio side once the last one is handed back: collect them as the session does)
+        control.collect(|_| {});
+        let log = log.lock().unwrap();
+        let g = log.blocks[before].generation;
+        if changed {
+            assert!(!seen.contains(&g), "generation {g} repeated at swap {k}: {seen:?}");
+            seen.push(g);
+        } else {
+            assert_eq!(Some(&g), seen.last(), "a swap that changes nothing keeps the generation (swap {k})");
+        }
+    }
+    assert!(seen.windows(2).all(|w| w[0] < w[1]), "strictly increasing: {seen:?}");
+    assert_eq!(seen.len(), 40);
+}
+
+#[test]
+fn a_window_crossing_eighty_laps_of_a_fifty_ms_loop_holds_them_all() {
+    // A 50 ms loop with one note at its start and a 4 s window: 80 laps, all inside the bound
+    let note_at_start = |item: u64| {
+        Arc::new(
+            MidiItem::new(
+                item,
+                vec![
+                    ItemEvent { tick: 0, kind: ItemEventKind::NoteOn { n: 0, channel: 0, key: 60, velocity: 0.5 } },
+                    ItemEvent { tick: 1, kind: ItemEventKind::NoteOff { n: 0 } },
+                ],
+            )
+            .expect("item"),
+        )
+    };
+    let laps_spec = LookaheadSpec { ahead_ms: 4_000, max_notes: 512, ..SPEC };
+    let (mut control, mut dummy, log) = rig(&[note_at_start(5)], tempo(120), Some((0, 2_400)), Some(laps_spec));
+    play(&mut control);
+    render(&mut dummy, 1024, 256);
+    {
+        let log = log.lock().unwrap();
+        let r = &log.blocks[0];
+        let ahead = log.ahead(r);
+        assert_eq!(ahead.len(), 80, "one note per lap, eighty laps");
+        assert!(!r.truncated, "80 laps is within the bound");
+        assert_eq!(ahead.last().unwrap().origin.lap, 79);
+        assert!(ahead.windows(2).all(|w| w[0].start < w[1].start));
+    }
+}
+
+#[test]
+fn a_full_midi_part_keeps_the_nearest_messages_and_flags_the_cut() {
+    // Twenty controllers 40 ticks apart from the block (ahead), with a cap of 4: the four nearest
+    let ev: Vec<ItemEvent> = (0..20i64)
+        .map(|k| ItemEvent { tick: 2_000 + k * 40, kind: ItemEventKind::Midi { bytes: [0xB0, 1, k as u8] } })
+        .collect();
+    let item = Arc::new(MidiItem::new(5, ev).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(LookaheadSpec { max_midi: 4, ..SPEC }));
+    play(&mut control);
+    render(&mut dummy, 512, 256);
+    let log = log.lock().unwrap();
+    let r = &log.blocks[0];
+    let got: Vec<u8> = log.midis[r.midi.clone()].iter().map(|m| m.bytes[2]).collect();
+    assert_eq!(got, vec![0, 1, 2, 3], "the earliest four of the ahead part");
+    assert!(r.truncated);
+}
+
+#[test]
+fn a_swap_during_play_with_the_same_spec_keeps_the_generation_and_with_a_changed_spec_takes_the_new_horizon() {
+    let (a, _) = make_item(7, 3, 200, 120);
+    let t = tempo(120);
+    let (mut control, mut dummy, log) = rig(&[a.clone()], t.clone(), None, Some(SPEC));
+    play(&mut control);
+    render(&mut dummy, 4096, 256);
+    let g0 = log.lock().unwrap().blocks.last().unwrap().generation;
+    let seen = log.lock().unwrap().blocks.len();
+
+    // The same spec, the same items: nothing changes for the window
+    install(&mut control, Install::new(program(2, &[a.clone()], t.clone(), None, Some(SPEC))));
+    render(&mut dummy, 4096, 256);
+    {
+        let log = log.lock().unwrap();
+        assert!(log.blocks[seen..].iter().all(|r| r.generation == g0));
+        let before: usize = log.blocks[..seen].iter().map(|r| log.ahead(r).len()).max().unwrap();
+        assert!(before > 0);
+    }
+    let seen = log.lock().unwrap().blocks.len();
+
+    // A changed spec (a shorter horizon, 300 ms): the same music, so the same generation; the windows follow the spec
+    let short = LookaheadSpec { ahead_ms: 300, ..SPEC };
+    install(&mut control, Install::new(program(3, &[a.clone()], t.clone(), None, Some(short))));
+    render(&mut dummy, 4096, 256);
+    let log = log.lock().unwrap();
+    let after = &log.blocks[seen..];
+    assert!(!after.is_empty());
+    assert!(after.iter().all(|r| r.generation == g0), "a changed horizon is not a jump of the music");
+    for r in after {
+        for u in log.ahead(r) {
+            assert!(u.start < r.block_start + ms(300), "the 300 ms window holds {} at {}", u.start, r.block_start);
+        }
+    }
+    let longest_before = log.blocks[..seen].iter().map(|r| log.ahead(r).len()).max().unwrap();
+    let longest_after = after.iter().map(|r| log.ahead(r).len()).max().unwrap();
+    assert!(longest_after < longest_before, "{longest_after} vs {longest_before}");
 }

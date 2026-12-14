@@ -42,9 +42,15 @@ pub struct FretParams {
 }
 
 impl FretParams {
-    /// The fret of a string of impedance `string_impedance` (`sqrt(T mu)`, kg/s): a gap of 1.7 mm (it was 1.2: at that gap a hard slap on a high fret buzzed away its own sustain, so a harder slap was quieter), a Hunt-Crossley
-    /// contact of `K = 1e10` (peak penetration under 1 micron at 48 kHz; the earlier 1e7 sank 25 to 74 microns). There is no `Default`: a flat impedance guessed for every string made slaps sound alike
-    /// across the neck, so the caller names the string (`StringSet::impedance_at`).
+    /// The fret of a string of impedance `string_impedance` (`sqrt(T mu)`, kg/s).
+    ///
+    /// The gap is 1.7 mm, a bass's action near the upper frets. At 1.2 mm a hard slap on a high fret buzzed away its own
+    /// sustain, so on keys 56 to 59 the hardest slap was quieter than a softer one; the velocity sweep over every key
+    /// (`tests/velocity_monotone.rs`) now holds the choice. The contact is Hunt-Crossley with `K = 1e10` (peak
+    /// penetration under 1 micron at 48 kHz; the earlier 1e7 sank 25 to 74 microns).
+    ///
+    /// There is no `Default`: a flat impedance guessed for every string made slaps sound alike across the neck, so the
+    /// caller names the string (`StringSet::impedance_at`).
     pub fn for_string(string_impedance: f32) -> Self {
         Self { gap_m: 0.0017, stiffness: 1.0e10, exponent: 1.5, damping: 0.5, string_impedance, oversample: 2 }
     }
@@ -234,8 +240,13 @@ impl SlapParams {
                 exponent: 1.8,
                 hysteresis: 0.3,
                 relax_s: 0.0006,
-                v_min: 0.8,
-                v_max: 4.0,
+                // thumb speeds 0.2 to 0.55 m/s. At the earlier 0.8 to 4 m/s a harder slap was QUIETER on most keys of the
+                // neck (the string rebounds off the fret and its sustain is buzzed away; the level over 50 to 400 ms
+                // peaked at about a third of the velocity range and fell by up to 3 dB toward the top), which no fret
+                // gap fixed for every key at once. In this range every key grows with the velocity, by at least
+                // 0.5 dB per tenth of velocity and 6 dB over the range (`tests/velocity_monotone.rs`)
+                v_min: 0.2,
+                v_max: 0.55,
                 v_curve: 1.0,
                 string_impedance: z,
                 oversample: 2,
@@ -372,9 +383,17 @@ mod tests {
     use crate::resonate::Waveguide;
     use crate::stage::Resonator;
 
+    /// The thumb of the earlier defaults, 0.8 to 4 m/s: fast enough to drive the string into the fret at every velocity,
+    /// which the contact tests need (the defaults are 0.2 to 0.55 m/s, a slap that reaches the fret only when hard).
+    fn fast_thumb(mut p: SlapParams) -> SlapParams {
+        p.thumb.v_min = 0.8;
+        p.thumb.v_max = 4.0;
+        p
+    }
+
     fn slap_run(vel: f32, pop: bool, n: usize) -> (Slap, Vec<f32>, Vec<f32>) {
         let mut w = string(98.0, 0.15);
-        let mut e = Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS));
+        let mut e = Slap::new(&fast_thumb(SlapParams::for_string(1.5)), SampleRate::new(FS));
         e.trigger(&SlapHit { velocity: vel, pop });
         let (outs, forces) = run(&mut e, &mut w, n);
         (e, forces, outs.iter().map(|o| o.bridge_force).collect())
@@ -398,11 +417,11 @@ mod tests {
 
     /// (velocity, pop, peak penetration in metres, contact samples, 3 to 6 kHz level of the bridge force) over the
     /// velocities for a string of impedance `z`, pitch `hz` and fret stiffness `k`, at the 48 kHz of the bench
-    fn penetration(z: f32, hz: f32, k: f32) -> Vec<(f32, bool, f32, u64, f64)> {
+    fn penetration(z: f32, hz: f32, k: f32, fast: bool) -> Vec<(f32, bool, f32, u64, f64)> {
         let mut v = Vec::new();
         for pop in [false, true] {
             for vel in [0.1f32, 0.3, 0.5, 0.7, 0.85, 1.0] {
-                let mut p = SlapParams::for_string(z);
+                let mut p = if fast { fast_thumb(SlapParams::for_string(z)) } else { SlapParams::for_string(z) };
                 p.fret.stiffness = k;
                 // the pop reaches the fret only with a close one (its pull is 6 mm at most, the string swings back through)
                 p.fret.gap_m = if pop { 0.0004 } else { 0.0012 };
@@ -424,11 +443,15 @@ mod tests {
         // criterion for a collision is a spurious penetration far under the gap
         for (z, hz) in [(2.5f32, 41.2f32), (1.9, 55.0), (1.4, 73.4), (1.0, 98.0)] {
             let mut touched = 0;
-            for (vel, pop, pen, n, _) in penetration(z, hz, FretParams::for_string(z).stiffness) {
+            for (vel, pop, pen, n, _) in penetration(z, hz, FretParams::for_string(z).stiffness, true) {
                 assert!(pen < 1.0e-6, "z {z} vel {vel} pop {pop}: penetration {pen} m");
                 touched += usize::from(n > 0);
             }
             assert!(touched >= 6, "z {z}: the fret is reached in only {touched} of 12 hits");
+            // and with the thumb as the instrument has it: the penetration is just as small, the fret touched or not
+            for (vel, pop, pen, _, _) in penetration(z, hz, FretParams::for_string(z).stiffness, false) {
+                assert!(pen < 1.0e-6, "default thumb, z {z} vel {vel} pop {pop}: penetration {pen} m");
+            }
         }
     }
 

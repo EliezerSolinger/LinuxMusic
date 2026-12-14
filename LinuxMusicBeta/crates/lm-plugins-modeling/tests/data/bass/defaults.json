@@ -2,12 +2,18 @@
   "plugin:baixo-lm": {
     "defaults": {
       "articulation_cc": 32,
+      "gauge": "medium",
       "hand_firmness": "normal",
       "keyswitch_base": 22,
       "model": "precision",
       "params": {
+        "balance": 5.0,
+        "bass": 5.0,
+        "mid": 5.0,
         "tone": 10.0,
-        "volume": 10.0
+        "treble": 5.0,
+        "volume": 10.0,
+        "volume_2": 10.0
       },
       "playing_noises": "subtle",
       "pluck_position": "middle",
@@ -15,8 +21,9 @@
       "string_age": "new",
       "strings": "roundwound",
       "technique": "finger",
+      "tuning": "standard",
       "vibrato": "none"
     },
-    "version": 1
+    "version": 4
   }
 }

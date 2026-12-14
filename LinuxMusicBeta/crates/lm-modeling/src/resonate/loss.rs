@@ -190,6 +190,13 @@ impl LossFit {
 /// at most 64 of them), with the poles limited to `p_max`. Minimises the squared relative error of the per-pass
 /// loss in nepers (equal to the relative error of the T60). Needs at least one target.
 pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
+    fit_loss_weighted(targets, &[1.0; 64], p_max)
+}
+
+/// [`fit_loss`] with a weight per target (`weights[k] >= 0`, the share of the squared relative error that target
+/// carries; all ones is `fit_loss` bit for bit). A weight that fades to zero takes a partial out of the fit
+/// continuously, where dropping it outright moves the fit (and the T60 of every other partial) in a step.
+pub fn fit_loss_weighted(targets: &[(f64, f64)], weights: &[f64], p_max: f64) -> LossFit {
     let mut lk = [0.0f64; 64];
     let n = targets.len().min(64);
     for k in 0..n {
@@ -210,7 +217,7 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
     let weight = {
         let mut om = [0.0f64; 64];
         for k in 0..n {
-            om[k] = 1.0 / (lk[k] * lk[k]);
+            om[k] = weights[k].max(0.0) / (lk[k] * lk[k]);
         }
         om
     };
@@ -228,7 +235,7 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
         for k in 0..n {
             let m = lambda + mu[k];
             let e = (m - lk[k]) / lk[k];
-            cost += e * e;
+            cost += weights[k].max(0.0) * e * e;
         }
         (cost, lambda)
     };
@@ -293,7 +300,7 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
         }
     }
     let (cost, lambda) = eval(&m1, &m2);
-    LossFit { g: libm::exp(-lambda).min(1.0 - MIN_LOSS), p: [p1, p2], rms_rel_err: libm::sqrt(cost / n as f64) }
+    LossFit { g: libm::exp(-lambda).min(1.0 - MIN_LOSS), p: [p1, p2], rms_rel_err: libm::sqrt(cost / weights[..n].iter().map(|w| w.max(0.0)).sum::<f64>().max(1e-12)) }
 }
 
 /// The largest pole for which one pole's phase delay at `w1` stays within `max_delay` samples.

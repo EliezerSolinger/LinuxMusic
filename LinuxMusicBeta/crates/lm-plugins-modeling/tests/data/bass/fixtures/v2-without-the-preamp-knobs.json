@@ -1,0 +1,19 @@
+{
+  "articulation_cc": 32,
+  "gauge": "medium",
+  "hand_firmness": "normal",
+  "keyswitch_base": 22,
+  "model": "precision",
+  "params": {
+    "tone": 7.0,
+    "volume": 10.0
+  },
+  "playing_noises": "subtle",
+  "pluck_position": "middle",
+  "stage_feedback": "off",
+  "string_age": "new",
+  "strings": "flatwound",
+  "technique": "pick",
+  "tuning": "standard",
+  "vibrato": "none"
+}

@@ -78,14 +78,15 @@ pub struct PluckParams {
     pub pad_travel_m: f32,
     /// Share of `pad_travel_m` dragged at velocity 0 (the travel grows with the velocity).
     pub pad_soft_travel: f32,
-    /// Sticking time of the pad (the string and the finger move together) at velocity 0 and at velocity 1, seconds.
-    /// The finger's speed is `travel / time`. Chadefaux et al. 2012 find a louder pluck sticks longer; the default
-    /// does not follow it (the same time at both ends, as the pick's): a pull of a time `T` takes a harmonic `f` out
-    /// of the note where `f T` is a whole number (the pull's spectrum is a sinc), so a time that grows with the
-    /// velocity sweeps those zeros across the notes and a harder pluck of an E string or an A was quieter than a
-    /// softer one. With one time the zeros sit at fixed notes and the level only grows with the travel, which does
-    /// grow with the velocity.
-    pub pad_stick_s: [f32; 2],
+    /// Sticking time of the pad (the string and the finger move together), seconds, the same at every velocity.
+    ///
+    /// The finger's speed is `travel / time`, so the travel (which grows with the velocity) is what makes a harder
+    /// pluck harder. Chadefaux et al. 2012 find a louder pluck sticks longer, and this departs from it on purpose. A
+    /// pull of a time `T` takes a harmonic `f` out of the note where `f T` is a whole number (the pull's spectrum is a
+    /// sinc), so a time that grows with the velocity sweeps those zeros across the notes, and a harder pluck of an E
+    /// string or an A was quieter than a softer one. With one time the zeros sit at fixed notes and the level only
+    /// grows with the travel (`tests/velocity_monotone.rs` holds this over every key).
+    pub pad_stick_s: f32,
     /// How long the string takes to slide off the pad, seconds.
     pub pad_release_s: f32,
     /// The pad takes this long to come into full contact (the flesh meeting the string), seconds.
@@ -109,7 +110,7 @@ impl Default for PluckParams {
             flesh_damping: 0.5,
             pad_travel_m: 0.003,
             pad_soft_travel: 0.2,
-            pad_stick_s: [0.015, 0.015],
+            pad_stick_s: 0.015,
             pad_release_s: 0.002,
             pad_engage_s: 0.004,
         }
@@ -281,7 +282,7 @@ impl Exciter for Pluck {
         self.pulse_on = true;
         if let Some(c) = &mut self.pad {
             // the pad: the speed of the finger, the mean over the pad's crossing time (wave speed 2 L f0)
-            let stick = f64::from(lerp_curve(vel, self.p.pad_stick_s[0], self.p.pad_stick_s[1], 1.0)).max(1e-4);
+            let stick = f64::from(self.p.pad_stick_s).max(1e-4);
             let speed = c.travel_at(f64::from(vel)) / stick;
             c.start(speed, 1.0, f64::from(vel));
             let wave_speed = 2.0 * f64::from(self.p.scale_length_m.max(0.05)) * hz;

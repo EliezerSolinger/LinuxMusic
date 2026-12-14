@@ -64,6 +64,9 @@ use notes::{ExpressionRamp, NoteCx, NoteSettings, Run, Sounder, VoiceMode};
 use shaping::ShapingKit;
 pub use stream::{Stream, StreamInstrument, add_note_functions, note_fields, note_params};
 
+/// How much of a voice's level (the peak it is stolen by) is left a sample later: half after about 35 samples
+const LEVEL_DECAY: f32 = 0.98;
+
 /// The pieces of a block fall on this grid of the engine's frame count (the same as lm-render's automation grid)
 pub const GRID: usize = 32;
 
@@ -130,10 +133,15 @@ impl Glide {
         Some(v)
     }
 
+    /// The grid in use: the finer one while a parameter glides
+    pub fn cut(&self) -> usize {
+        if self.active > 0 { GLIDE_GRID } else { GRID }
+    }
+
     /// The length of a piece from the absolute frame `abs`, at most to the next boundary of the grid in use (the
     /// finer one while a parameter glides)
     pub fn piece_len(&self, abs: u64) -> usize {
-        let cut = if self.active > 0 { GLIDE_GRID } else { GRID };
+        let cut = self.cut();
         cut - (abs % cut as u64) as usize
     }
 
@@ -341,6 +349,9 @@ pub struct KitVoice<V> {
     finished: bool,
     /// The fade-in's length, frames (legacy `m_fadeInLength`); 0 before the first piece
     fade_in: f32,
+    /// Its zero crossings so far per side, and the last sample of each
+    fade_crossings: [i32; 2],
+    fade_last: [f32; 2],
     /// Glide: semitones from the key at the start, the frames it takes, the frames left, the offset now
     glide_from: f32,
     glide_frames: i32,
@@ -376,6 +387,8 @@ impl<V> KitVoice<V> {
             release_end: 0,
             finished: true,
             fade_in: 0.0,
+            fade_crossings: [0; 2],
+            fade_last: [0.0; 2],
             glide_from: 0.0,
             glide_frames: 0,
             glide_left: 0,
@@ -545,6 +558,8 @@ pub struct Instrument<S: Synth> {
     run: Run,
     scratch: Scratch,
     previous_piece: usize,
+    /// No piece has played since the start or a reset
+    first_piece: bool,
     /// A change that is not a parameter's crossfades from the old synth to the new: the old one plays the copies of
     /// the voices (`ghost`) for `fade_len` frames. `fading` is a spare synth swapped with the old processor's
     fading: S,
@@ -630,6 +645,7 @@ impl<S: Synth> Instrument<S> {
                 frames: vec![[0.0; 2]; GRID].into_boxed_slice(),
             },
             previous_piece: 0,
+            first_piece: true,
             fading,
             fade_left: 0,
             fade_len: ((CROSSFADE_MS / 1000.0) * rate) as u32,
@@ -698,8 +714,29 @@ impl<S: Synth> Instrument<S> {
 
     // ---- playing ----
 
+    /// Lets go the voices whose synth is done (before the events of the piece about to start: a voice that finished
+    /// can be taken by a note at once). Done only where a piece starts anew, never where a host block cut one short: the
+    /// frame a voice is let go at (and with it what it would still have rung) must not depend on where the blocks end
+    fn finish_voices(&mut self) {
+        let Self { synth, pool, .. } = self;
+        let mut any = false;
+        for (v, _) in pool.voices_mut() {
+            if v.started && !v.finished && synth.finished(&v.inner) {
+                v.finished = true;
+                any = true;
+            }
+        }
+        if any {
+            pool.advance(0);
+        }
+    }
+
     /// Plays every voice for `n` frames into `left`/`right` from `at`
-    fn piece(&mut self, at: usize, n: usize, left: &mut [f32], right: &mut [f32], rng: &mut Rng) {
+    ///
+    /// `fresh`: the piece starts at an event or on the grid; otherwise it goes on from a piece the end of a host block
+    /// cut short, and what a piece decides at its start (the glide's pitch, the note expressions' tuning) stays as it
+    /// was, so that the audio is the same wherever the host cuts its blocks
+    fn piece(&mut self, at: usize, n: usize, fresh: bool, left: &mut [f32], right: &mut [f32], rng: &mut Rng) {
         let rate = self.rate;
         let pitch = self.kit.params[p::PITCH] / 100.0 + self.run.bend * self.kit.params[p::BEND_RANGE];
         let desired = (self.synth.release_ms() * rate / 1000.0).ceil() as i32;
@@ -716,11 +753,13 @@ impl<S: Synth> Instrument<S> {
                 continue;
             }
             // The note expressions of its base, while it has one (a released note keeps the last ones)
-            let mut pan_ramp = ExpressionRamp { value: v.pan, target: v.pan, left: 0 };
+            let mut pan_ramp = ExpressionRamp { value: v.pan, target: v.pan, ..ExpressionRamp::default() };
             if let Some(base) = run.sounding.iter().find(|s| s.id == v.note).map(|s| s.base)
                 && let Some(b) = run.bases.iter().find(|b| b.id == base)
             {
-                v.tuning = b.tuning.value;
+                if fresh {
+                    v.tuning = b.tuning.value;
+                }
                 pan_ramp = b.pan;
             }
             let mut releasing = false;
@@ -739,9 +778,11 @@ impl<S: Synth> Instrument<S> {
                 continue;
             }
             if v.glide_left > 0 {
-                v.glide_offset = v.glide_from * v.glide_left as f32 / v.glide_frames as f32;
+                if fresh {
+                    v.glide_offset = v.glide_from * v.glide_left as f32 / v.glide_frames as f32;
+                }
                 v.glide_left = v.glide_left.saturating_sub(n as i32).max(0);
-            } else {
+            } else if fresh {
                 v.glide_offset = 0.0;
             }
             let keys = f32::from(v.key) - 69.0 + v.glide_offset + pitch + v.tuning;
@@ -791,7 +832,9 @@ impl<S: Synth> Instrument<S> {
                 shaping.process(buf, &mut v.filter, NotePosition { frame: v.frame, release_begin }, settings);
             }
             let velocity = if S::VELOCITY_IS_LEVEL { v.velocity } else { 1.0 };
-            let mut level = 0.0f32;
+            // (the level the pool steals by: a peak that decays sample by sample, so it is the same wherever the
+            // host cuts its blocks; a maximum over each piece would depend on the pieces)
+            let mut level = v.level;
             let panned = pan_ramp.value != 0.0 || pan_ramp.target != 0.0;
             for (i, f) in buf.iter().enumerate() {
                 let g = velocity * gain.at(i);
@@ -803,12 +846,14 @@ impl<S: Synth> Instrument<S> {
                 }
                 left[at + i] += a;
                 right[at + i] += b;
-                level = level.max(a.abs()).max(b.abs());
+                level = (level * LEVEL_DECAY).max(a.abs()).max(b.abs());
             }
             v.level = level;
             v.pan = pan_ramp.at(m as u32);
             v.frame = v.frame.saturating_add(m as i32);
-            if (v.released && v.frame >= v.release_end) || synth.finished(&v.inner) {
+            // (a synth that is done is noticed at the start of the next piece that starts at an event or on the
+            // grid, see `Instrument::finish_voices`: its voice is let go at the same frame for any block size)
+            if v.released && v.frame >= v.release_end {
                 v.finished = true;
             }
         }
@@ -823,52 +868,41 @@ impl<S: Synth> Instrument<S> {
 }
 
 /// The legacy `Instrument::applyFadeIn`: at most 85 frames at 44.1 kHz (about 2 ms), shorter the more often the note
-/// crosses zero (counted per 128 frames at 44.1 kHz)
+/// crosses zero (counted per 128 frames at 44.1 kHz). The legacy counted the crossings of each piece it was handed, so
+/// the fade depended on where the pieces were cut; here they are counted from the note's first frame on, sample by
+/// sample, over at least [`GRID`] frames, and the length follows the count: the same for any cut
 fn fade_in<V>(v: &mut KitVoice<V>, buf: &mut [[f32; 2]], rate: f32) {
     let rate_factor = rate / 44100.0;
     let max_length = 85.0 * rate_factor;
     let block = 128.0 * rate_factor;
-    let frames = buf.len();
-    let crossings = |buf: &[[f32; 2]]| -> i32 {
-        let mut counts = [0i32; 2];
-        let mut most = 0;
-        for f in 1..buf.len() {
-            for ch in 0..2 {
-                let (a, b) = (buf[f - 1][ch], buf[f][ch]);
-                if (a <= 0.0 && b > 0.0) || (a >= 0.0 && b < 0.0) {
-                    counts[ch] += 1;
-                    most = most.max(counts[ch]);
-                }
-            }
-        }
-        most
-    };
-    let length_for = |zc: i32| -> f32 { (max_length / (zc as f32 / (frames as f32 / block) + 1.0)).trunc() };
     let pi = std::f32::consts::PI;
-    let total = v.frame;
-    if total == 0 {
-        let length = length_for(crossings(buf));
-        v.fade_in = length;
-        let n = (length as usize).min(frames);
-        for (f, frame) in buf.iter_mut().enumerate().take(n) {
-            let g = 0.5 - 0.5 * libm::cosf(pi * f as f32 / length);
-            frame[0] *= g;
-            frame[1] *= g;
+    for (f, frame) in buf.iter_mut().enumerate() {
+        let t = v.frame + f as i32;
+        if t == 0 {
+            v.fade_in = max_length;
+            v.fade_crossings = [0; 2];
+        } else if v.fade_in <= 0.0 {
+            return;
         }
-    } else if (total as f32) < v.fade_in {
-        let new_length = length_for(crossings(buf));
-        for (f, frame) in buf.iter_mut().enumerate() {
-            let x = f as f32 / frames as f32;
-            let current = v.fade_in * (1.0 - x) + new_length * x;
-            if (total + f as i32) as f32 >= current {
-                v.fade_in = current.trunc();
-                return;
+        let mut most = 0;
+        for ch in 0..2 {
+            let (a, b) = (v.fade_last[ch], frame[ch]);
+            if t > 0 && ((a <= 0.0 && b > 0.0) || (a >= 0.0 && b < 0.0)) {
+                v.fade_crossings[ch] += 1;
             }
-            let g = 0.5 - 0.5 * libm::cosf(pi * (total + f as i32) as f32 / current);
-            frame[0] *= g;
-            frame[1] *= g;
+            most = most.max(v.fade_crossings[ch]);
+            v.fade_last[ch] = b;
         }
-        v.fade_in = new_length;
+        let seen = ((t + 1) as f32).max(GRID as f32);
+        let length = (max_length / (most as f32 / (seen / block) + 1.0)).trunc();
+        if t as f32 >= length {
+            v.fade_in = 0.0;
+            return;
+        }
+        v.fade_in = length;
+        let g = 0.5 - 0.5 * libm::cosf(pi * t as f32 / length);
+        frame[0] *= g;
+        frame[1] *= g;
     }
 }
 
@@ -898,6 +932,16 @@ impl<S: Synth> Processor for Instrument<S> {
         let mut at = 0;
         let grid_origin = transport.frame;
         while at < frames {
+            // A piece starts here at an event or on the grid, or goes on from the one a block's end cut short
+            let abs = grid_origin + at as u64;
+            if at > 0
+                || self.first_piece
+                || (e < events.len() && events[e].offset as usize <= at)
+                || abs % self.glide.cut() as u64 == 0
+            {
+                self.finish_voices();
+            }
+            let first_event = e;
             while e < events.len() && (events[e].offset as usize) <= at {
                 self.event(events[e].kind);
                 e += 1;
@@ -908,22 +952,25 @@ impl<S: Synth> Processor for Instrument<S> {
             }
             // (while a parameter glides, pieces are cut on the finer grid, and every boundary moves it a step)
             let abs = grid_origin + at as u64;
+            // (a piece starts anew at an event or on the grid in use; at the start of a block it may only go on)
+            let fresh = self.first_piece || e > first_event || self.glide.piece_len(abs) == self.glide.cut();
+            self.first_piece = false;
             let Self { glide, synth, kit, dirty, .. } = self;
             glide.tick(abs, |i, v| apply(synth, kit, dirty, i, v));
             let grid = self.glide.piece_len(abs);
             end = end.min(at + grid);
             let n = end.saturating_sub(at).max(1).min(frames - at);
-            self.lfos(n, at, transport);
+            self.lfos(n, at, fresh, transport);
             if mono {
                 // Render into the scratch of a second side: the left output gets the average
                 let mut tmp_l = [0.0f32; GRID];
                 let mut tmp_r = [0.0f32; GRID];
-                self.piece(0, n, &mut tmp_l, &mut tmp_r, rng);
+                self.piece(0, n, fresh, &mut tmp_l, &mut tmp_r, rng);
                 for i in 0..n {
                     left[at + i] += 0.5 * (tmp_l[i] + tmp_r[i]);
                 }
             } else {
-                self.piece(at, n, left, right, rng);
+                self.piece(at, n, fresh, left, right, rng);
             }
             at += n;
             self.glide.start();
@@ -945,6 +992,7 @@ impl<S: Synth> Processor for Instrument<S> {
         glide.settle(|i, v| apply(synth, kit, dirty, i, v));
         self.dirty = true;
         self.previous_piece = 0;
+        self.first_piece = true;
     }
 
     /// Takes over the voices, the notes, the LFOs and the current parameter values of the processor it replaces, when
@@ -962,6 +1010,7 @@ impl<S: Synth> Processor for Instrument<S> {
         std::mem::swap(&mut self.run, &mut old.run);
         std::mem::swap(&mut self.shaping, &mut old.shaping);
         self.previous_piece = old.previous_piece;
+        self.first_piece = old.first_piece;
         self.bpm = old.bpm;
         // The values the old one heard last (automation and gestures since the tree was read)
         for i in 0..self.values.len() {

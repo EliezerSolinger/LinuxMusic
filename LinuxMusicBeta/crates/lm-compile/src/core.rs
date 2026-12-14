@@ -264,6 +264,10 @@ struct ProcPlan {
     /// The node needs a fresh index (its processor must go: an unknown plugin now)
     fresh: bool,
     seed: u64,
+    /// The lookahead of the processor this node runs with at the end of this compile: the one that is installed,
+    /// or the ready one it adopts. Decided with the shape and read by both the program and the install, so a swap to
+    /// a processor with another spec (or one that stops asking) takes that processor's spec and no other
+    lookahead: Option<LookaheadSpec>,
 }
 
 /// A track's MIDI out (P-38): (node, port, channel, fixed velocity, fixed note)
@@ -961,7 +965,7 @@ impl CompilerCore {
                     build: r.build,
                     shape: r.shape,
                     latency: r.latency,
-                    lookahead: r.lookahead,
+                    lookahead: pp.lookahead,
                 };
                 match proc.installed.replace(installed) {
                     Some(old) => {
@@ -1175,6 +1179,7 @@ impl CompilerCore {
             replacing: false,
             fresh: false,
             seed,
+            lookahead: None,
         };
         let out = match &wanted {
             None => {
@@ -1190,17 +1195,17 @@ impl CompilerCore {
                         let in_place = PNode::processor(key, &old.shape, 0).in_place;
                         plan.new_tails.push((serial, key, old.shape.clone(), in_place, old.latency));
                     }
-                    plan.lookahead.insert(key, r.lookahead);
+                    pp.lookahead = r.lookahead;
                     (r.shape.clone(), r.latency)
                 } else if let Some(i) = installed.filter(|i| !renew && i.build.same_processor(build)) {
-                    plan.lookahead.insert(key, i.lookahead);
+                    pp.lookahead = i.lookahead;
                     (i.shape.clone(), i.latency)
                 } else {
                     pp.request = !requested.is_some_and(|(_, b, _)| b.same_processor(build));
                     match installed {
                         Some(i) => {
                             pp.replacing = true;
-                            plan.lookahead.insert(key, i.lookahead);
+                            pp.lookahead = i.lookahead;
                             (i.shape.clone(), i.latency)
                         }
                         None => {
@@ -1212,6 +1217,7 @@ impl CompilerCore {
             }
         };
         pp.wanted = wanted;
+        plan.lookahead.insert(key, pp.lookahead);
         plan.procs.push(pp);
         out
     }

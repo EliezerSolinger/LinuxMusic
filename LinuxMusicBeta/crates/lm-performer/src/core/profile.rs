@@ -3,7 +3,8 @@
 //! performance literature (Repp, Palmer 1997, Friberg-Bresin-Sundberg 2006): there are no recordings to calibrate on.
 //!
 //! The amount ([`Amount`]) is a named select, not a knob (front rule); it scales every random and stylistic component
-//! of a profile linearly ([`Profile::scaled`]). Exato is the exact playing: no dice are drawn at all.
+//! of a profile linearly ([`Profile::scaled`]). Exato is the exact playing: no dice are drawn at all. The ornaments
+//! ([`Ornaments`]) are a separate select, off by default (section 10).
 
 /// The four system profiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -149,9 +150,19 @@ impl Profile {
         }
     }
 
-    /// The profile with its random and stylistic components scaled by `amount` (`0..=1`, clamped): sigmas, drift and
-    /// accents by `amount`; the probabilities by `amount` too. The minimum spacing is physical and never scaled, and
-    /// the mute lag is a physical range, not dice, so it stays.
+    /// The profile with its humanisation scaled by `amount` (`0..=1`, clamped). What scales and what does not, field by
+    /// field:
+    ///
+    /// * scaled (random or stylistic, so `Nenhum` turns them off): `timing_sigma_ms`, `drift_ms`, `velocity_sigma`,
+    ///   `accent_depth`, `p_legato`, `p_forget_mute`, `p_late_shift`;
+    /// * scaled (a range the dice or the gap test use, so zero means none): `legato_gap_ms` (the gap that may be taken
+    ///   as legato), `mute_lag_ms` (both ends of the lag range);
+    /// * NOT scaled: `min_spacing_ms` (a physical guard: two plucks on one string never closer than this, whatever the
+    ///   amount), `drift_beats` (the knot spacing of the drift, a geometry), `id`.
+    ///
+    /// So at `Nenhum` the profile asks for no humanisation at all: the timing is the written one up to the physical
+    /// spacing guard, the velocities are the written ones, no mute lag, no forgotten mutes, no mistakes, no legato that
+    /// was not written. Ornaments are NOT part of a profile (see [`Ornaments`]).
     pub fn scaled(&self, amount: f32) -> Profile {
         let a = amount.clamp(0.0, 1.0);
         Profile {
@@ -159,10 +170,43 @@ impl Profile {
             drift_ms: self.drift_ms * a,
             velocity_sigma: self.velocity_sigma * a,
             accent_depth: self.accent_depth * a,
+            legato_gap_ms: self.legato_gap_ms * a,
             p_legato: self.p_legato * a,
+            mute_lag_ms: (self.mute_lag_ms.0 * a, self.mute_lag_ms.1 * a),
             p_forget_mute: self.p_forget_mute * a,
             p_late_shift: self.p_late_shift * a,
             ..*self
+        }
+    }
+
+    /// The probability, per eligible note, that an ornament (a ghost fill, an ornamental slide) is added to this profile
+    /// under the user's ornaments choice. The choice is independent of the profile, except that the exact profile
+    /// never adds ornaments, whatever the choice.
+    pub fn ornament_density(&self, ornaments: Ornaments) -> f32 {
+        if self.id == ProfileId::Exato { 0.0 } else { ornaments.density() }
+    }
+}
+
+/// The ornaments choice (section 10): ghost fills and ornamental slides ADD notes that are not in the score. Its own
+/// select, OFF by default, independent of the profile; `Exato` never adds them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Ornaments {
+    /// None (the default).
+    #[default]
+    Nenhum,
+    /// A few.
+    Poucos,
+    /// Many.
+    Muitos,
+}
+
+impl Ornaments {
+    /// Probability per eligible note, `0..=1`. `[guess]`.
+    pub const fn density(self) -> f32 {
+        match self {
+            Ornaments::Nenhum => 0.0,
+            Ornaments::Poucos => 0.1,
+            Ornaments::Muitos => 0.3,
         }
     }
 }
@@ -238,5 +282,46 @@ mod tests {
         assert_eq!(off.min_spacing_ms, INICIANTE.min_spacing_ms, "the spacing is physical");
         assert_eq!(Profile::system(ProfileId::Estudio).scaled(1.0), ESTUDIO);
         assert_eq!(Profile::system(ProfileId::Estudio).scaled(7.0), ESTUDIO, "clamped to 1");
+    }
+
+    #[test]
+    fn nenhum_means_no_humanisation_in_any_field_but_the_physical_spacing() {
+        for id in [ProfileId::Iniciante, ProfileId::Estudio, ProfileId::AoVivo, ProfileId::Exato] {
+            let off = Profile::system(id).scaled(Amount::Nenhum.value());
+            assert_eq!(off.mute_lag_ms, (0.0, 0.0), "{id:?}: no mute lag");
+            assert_eq!(off.legato_gap_ms, 0.0, "{id:?}: no gap trick");
+            assert_eq!((off.timing_sigma_ms, off.drift_ms), (0.0, 0.0), "{id:?}");
+            assert_eq!((off.velocity_sigma, off.accent_depth), (0.0, 0.0), "{id:?}");
+            assert_eq!((off.p_legato, off.p_forget_mute, off.p_late_shift), (0.0, 0.0, 0.0), "{id:?}");
+            assert_eq!(off.min_spacing_ms, Profile::system(id).min_spacing_ms, "{id:?}: physical, not scaled");
+        }
+        // Iniciante at Nenhum adds no mute lag (it did before: 20 to 60 ms at full strength)
+        let i = Profile::system(ProfileId::Iniciante).scaled(0.0);
+        assert_eq!(i.mute_lag_ms, (0.0, 0.0));
+        // and at half strength the lag range is half the written one
+        let half = Profile::system(ProfileId::Iniciante).scaled(0.5);
+        assert_eq!(half.mute_lag_ms, (10.0, 30.0));
+    }
+
+    #[test]
+    fn ornaments_are_their_own_select_off_by_default_and_never_in_exato() {
+        assert_eq!(Ornaments::default(), Ornaments::Nenhum);
+        for id in [ProfileId::Iniciante, ProfileId::Estudio, ProfileId::AoVivo] {
+            let p = Profile::system(id);
+            assert_eq!(p.ornament_density(Ornaments::Nenhum), 0.0, "{id:?}: off by default");
+            assert!(p.ornament_density(Ornaments::Poucos) > 0.0);
+            assert!(p.ornament_density(Ornaments::Poucos) < p.ornament_density(Ornaments::Muitos));
+            // independent of the profile: the same choice gives the same density in every profile
+            assert_eq!(p.ornament_density(Ornaments::Muitos), Ornaments::Muitos.density());
+        }
+        let exato = Profile::system(ProfileId::Exato);
+        for o in [Ornaments::Nenhum, Ornaments::Poucos, Ornaments::Muitos] {
+            assert_eq!(exato.ornament_density(o), 0.0, "Exato never adds ornaments");
+        }
+        // the amount does not touch the ornaments
+        assert_eq!(
+            Profile::system(ProfileId::AoVivo).scaled(0.0).ornament_density(Ornaments::Muitos),
+            Ornaments::Muitos.density()
+        );
     }
 }

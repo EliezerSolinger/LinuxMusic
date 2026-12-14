@@ -81,6 +81,19 @@ pub struct Damper {
     thump_norm: f32,
     thump_decay: f32,
     rng: u32,
+    /// Landings so far: each one reseeds the thump's noise, so successive thumps of the key differ.
+    strikes: u32,
+}
+
+/// The noise seed of a key's `strikes`-th landing: a hash of the key and its landing count (deterministic, so the
+/// same sequence of key releases renders the same thumps, and no two landings of a key share a seed).
+fn thump_seed(key: u8, strikes: u32) -> u32 {
+    let mut x = 0x9e37_79b9 ^ u32::from(key) ^ strikes.wrapping_mul(0x85eb_ca6b);
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^ (x >> 16)
 }
 
 impl Damper {
@@ -103,7 +116,8 @@ impl Damper {
             // one-pole filtered uniform noise has variance (1-a)/(1+a) / 3
             thump_norm: (((1.0 - a) / (1.0 + a)) / 3.0).sqrt() as f32,
             thump_decay: libm::exp(-1.0 / (fs * f64::from(p.thump_s.max(1e-4)))) as f32,
-            rng: 0x9e37_79b9 ^ u32::from(key),
+            rng: thump_seed(key, 0),
+            strikes: 0,
         };
         d.contact = d.contact_at(1.0);
         d
@@ -138,6 +152,8 @@ impl Damper {
         self.target = t;
         if landing {
             self.thump_env = 1.0;
+            self.strikes = self.strikes.wrapping_add(1);
+            self.rng = thump_seed(self.key, self.strikes);
         }
         landing
     }

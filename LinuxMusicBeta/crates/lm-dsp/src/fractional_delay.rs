@@ -139,6 +139,14 @@ impl FractionalDelay {
         self.buf[b] += x * fr;
     }
 
+    /// Add `x` to the slot written `n` writes ago (the whole-sample case of [`add_at`](Self::add_at), without the
+    /// fractional split: `add_at(n as f64, x)` and this give the same buffer).
+    #[inline]
+    pub fn add_tap(&mut self, n: usize, x: f32) {
+        let a = self.head.wrapping_sub(n) & self.mask;
+        self.buf[a] += x;
+    }
+
     /// Linear interpolation read at a delay of `d >= 0` samples.
     #[inline]
     pub fn read_linear(&self, d: f64) -> f32 {

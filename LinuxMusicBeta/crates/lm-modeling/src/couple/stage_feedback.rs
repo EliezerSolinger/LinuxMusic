@@ -37,7 +37,7 @@ pub const GENTLE_LOOP_GAIN: f32 = 0.3;
 /// Loop gain of the `Strong` mode.
 pub const STRONG_LOOP_GAIN: f32 = 0.9;
 
-/// The user-facing choice: desligada (off), suave (gentle), forte (strong).
+/// The user-facing choice: off, soft (gentle), strong (the schema's keys; the UI translates them).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum FeedbackMode {
     /// Exactly zero force.
@@ -59,12 +59,13 @@ impl FeedbackMode {
         }
     }
 
-    /// Map the user-facing word (`desligada`, `suave`, `forte`, case and surrounding spaces ignored) to a mode.
+    /// Map the schema key (`off`, `soft`, `strong`, case and surrounding spaces ignored) to a mode. The words the
+    /// user reads are the UI's translation of these keys.
     pub fn from_choice(word: &str) -> Option<Self> {
         match word.trim().to_ascii_lowercase().as_str() {
-            "desligada" => Some(FeedbackMode::Off),
-            "suave" => Some(FeedbackMode::Gentle),
-            "forte" => Some(FeedbackMode::Strong),
+            "off" => Some(FeedbackMode::Off),
+            "soft" => Some(FeedbackMode::Gentle),
+            "strong" => Some(FeedbackMode::Strong),
             _ => None,
         }
     }
@@ -368,10 +369,10 @@ mod tests {
 
     #[test]
     fn choice_words_map_to_modes() {
-        assert_eq!(FeedbackMode::from_choice("desligada"), Some(FeedbackMode::Off));
-        assert_eq!(FeedbackMode::from_choice(" Suave "), Some(FeedbackMode::Gentle));
-        assert_eq!(FeedbackMode::from_choice("FORTE"), Some(FeedbackMode::Strong));
-        assert_eq!(FeedbackMode::from_choice("alta"), None);
+        assert_eq!(FeedbackMode::from_choice("off"), Some(FeedbackMode::Off));
+        assert_eq!(FeedbackMode::from_choice(" Soft "), Some(FeedbackMode::Gentle));
+        assert_eq!(FeedbackMode::from_choice("STRONG"), Some(FeedbackMode::Strong));
+        assert_eq!(FeedbackMode::from_choice("loud"), None);
     }
 
     #[test]

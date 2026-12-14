@@ -6,11 +6,15 @@ pub mod chord;
 pub mod cost;
 pub mod strum;
 
+/// The most strings a setup can have: the string sets are `u32` masks. A setup with more open strings is cut to this
+/// many (the extra ones are ignored), in every build: the masks never shift by 32 or more.
+pub const MAX_STRINGS: usize = 32;
+
 /// The physical setup of a fretted instrument: the open strings' keys (index 0 the lowest string), the capo, the last
 /// fret, and the hand's span (frets from the window's lowest to its highest).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrettedSetup<'a> {
-    /// The open strings' MIDI keys, index 0 the lowest. At most 32 strings (the masks hold 32 bits).
+    /// The open strings' MIDI keys, index 0 the lowest. At most [`MAX_STRINGS`] are used; the rest are ignored.
     pub open: &'a [u8],
     /// The capo's fret (0 for none); fret numbers count from it.
     pub capo: u8,
@@ -21,9 +25,9 @@ pub struct FrettedSetup<'a> {
 }
 
 impl FrettedSetup<'_> {
-    /// Number of strings.
+    /// Number of strings in use: the open strings, saturated at [`MAX_STRINGS`].
     pub fn strings(&self) -> usize {
-        self.open.len()
+        self.open.len().min(MAX_STRINGS)
     }
 
     /// The fret of `key` on string `s` counted from the capo, `None` when out of the fret range.
@@ -33,9 +37,10 @@ impl FrettedSetup<'_> {
         (0..=i32::from(self.frets)).contains(&f).then_some(f as u8)
     }
 
-    /// Bit set of the strings that can sound `key` at some fret (open or fretted, from the capo).
+    /// Bit set of the strings that can sound `key` at some fret (open or fretted, from the capo). Bit `s` is string `s`
+    /// (at most 32 strings, see [`MAX_STRINGS`]).
     pub fn strings_for(&self, key: u8) -> u32 {
-        (0..self.strings()).filter(|&s| self.rel(s, key).is_some()).fold(0, |m, s| m | (1 << s))
+        (0..self.strings()).filter(|&s| self.rel(s, key).is_some()).fold(0, |m, s| m | (1u32 << s))
     }
 }
 
@@ -46,4 +51,37 @@ pub struct Placed {
     pub string: u8,
     /// The fret counted from the capo (0 = open).
     pub fret: u8,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fretted::strum::{Direction, StrumConfig, StrumPluck, plan};
+
+    #[test]
+    fn more_than_32_strings_saturate_in_every_build() {
+        let open = vec![40u8; 40];
+        let setup = FrettedSetup { open: &open, capo: 0, frets: 20, span: 4 };
+        assert_eq!(setup.strings(), MAX_STRINGS, "the setup is cut to the mask width");
+        // no shift reaches 32 bits: the masks hold the first 32 strings only
+        assert_eq!(setup.strings_for(40), u32::MAX);
+        assert_eq!(setup.rel(31, 40), Some(0));
+        // the strum planner ignores the rest and never shifts by 32
+        let mut out = [StrumPluck { string: 0, offset_s: 0.0, velocity: 0.0, muted: false }; 40];
+        let cfg = StrumConfig { ghost: true, ..StrumConfig::default() };
+        let n = plan(&cfg, Direction::Down, 40, u32::MAX, 0.8, &mut out);
+        assert_eq!(n, 32, "at most 32 strings are planned");
+        assert!(out[..n].iter().all(|p| usize::from(p.string) < MAX_STRINGS));
+        let n = plan(&cfg, Direction::Up, 40, 0, 0.8, &mut out);
+        assert_eq!(n, 32, "a ghost stroke grazes every string of the 32");
+    }
+
+    #[test]
+    fn a_setup_of_normal_size_is_unchanged() {
+        let open = [28u8, 33, 38, 43];
+        let setup = FrettedSetup { open: &open, capo: 0, frets: 20, span: 4 };
+        assert_eq!(setup.strings(), 4);
+        // key 33: string 0 at fret 5 and string 1 open
+        assert_eq!(setup.strings_for(33), 0b0011);
+    }
 }

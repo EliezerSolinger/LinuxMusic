@@ -1173,10 +1173,12 @@ fn run(case: &Value) -> Vec<[f32; 2]> {
         let mut playing = true;
         for start in (0..out.len()).step_by(block as usize) {
             let end = (start + block as usize).min(out.len());
+            // (a call that ends the note keeps what it played before the end: the voice no longer takes the
+            // legacy test against the period, which let the call that ended it count as silent only when it made
+            // nothing at all)
             if playing {
                 playing = voice.render(&mut out[start..end], &sample, &settings, 120.0, 0.0, output_rate, 256);
-            }
-            if !playing {
+            } else {
                 out[start..end].fill([0.0; 2]);
             }
         }
@@ -1735,7 +1737,22 @@ fn every_case_nulls_against_the_legacy_program() {
         let until = UNTIL.iter().find(|(n, _, _)| *n == name).map_or(ours.len(), |(_, until, _)| *until);
         // The frames compared: all up to `until`, or for a transient case the segments either side of its change
         // settled (before the change, and from SETTLE_MS after it)
+        // The envelope's LFO pre-delay: the legacy program zeroes the LFO of a whole piece that starts inside it (its
+        // output then depends on the piece size); ours decides per sample, so those pieces are not compared
+        let legacy_lfo_zeroed = |n: usize| -> bool {
+            if case["unit"] != "envelope" {
+                return false;
+            }
+            let block = case["block"].as_u64().unwrap() as usize;
+            let rate = case["rate"].as_f64().unwrap() as f32;
+            let predelay = case["settings"]["LFO pre-delay"].as_f64().unwrap_or(0.0) as f32;
+            let frames = (lm_dsp::envelope::SECS_PER_LFO_OSCILLATION * rate * lm_dsp::envelope::exp_knob_val(predelay)) as usize;
+            n / block * block <= frames
+        };
         let compared = |n: usize| -> bool {
+            if legacy_lfo_zeroed(n) {
+                return false;
+            }
             if !TRANSIENT.contains(&name) {
                 return n < until;
             }

@@ -71,7 +71,8 @@ pub fn plan(
     out: &mut [StrumPluck],
 ) -> usize {
     let v = velocity.clamp(0.0, 1.0);
-    let is_sounding = |s: usize| sounding & (1u32 << s) != 0;
+    // a string past the mask's 32 bits never sounds (the setup saturates at MAX_STRINGS; this guards any caller)
+    let is_sounding = |s: usize| s < 32 && sounding & (1u32 << s) != 0;
     // the strings the stroke touches, in its order: the chord's strings, plus the others when ghosting
     let mut touched = [0u8; 32];
     let mut n = 0usize;
@@ -82,8 +83,8 @@ pub fn plan(
         }
     };
     match dir {
-        Direction::Down => (0..strings.min(32)).for_each(&mut visit),
-        Direction::Up => (0..strings.min(32)).rev().for_each(&mut visit),
+        Direction::Down => (0..strings).for_each(&mut visit),
+        Direction::Up => (0..strings).rev().for_each(&mut visit),
     }
     let spread = spread_s(cfg, v);
     let last = (n.max(2) - 1) as f32;

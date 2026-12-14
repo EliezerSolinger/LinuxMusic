@@ -282,13 +282,19 @@ impl EnvelopeAndLfo {
     /// at @p release_begin (the legacy fillLevel)
     pub fn fill_level(&self, buf: &mut [f32], frame: i32, release_begin: i32) {
         // The LFO first
-        if self.lfo_amount_is_zero || frame <= self.lfo_predelay_frames {
+        // (decided per sample: a piece can start inside the pre-delay and end after it)
+        if self.lfo_amount_is_zero {
             buf.fill(0.0);
         } else {
             let lafi = 1.0 / MINIMUM_FRAMES.max(self.lfo_attack_frames) as f32;
-            for (lfo_frame, (offset, out)) in (frame - self.lfo_predelay_frames..).zip(buf.iter_mut().enumerate()) {
-                let shape = self.lfo_shape_data.get(offset).copied().unwrap_or(0.0);
-                *out = if lfo_frame < self.lfo_attack_frames { shape * lfo_frame as f32 * lafi } else { shape };
+            for (offset, out) in buf.iter_mut().enumerate() {
+                let lfo_frame = frame + offset as i32 - self.lfo_predelay_frames;
+                *out = if lfo_frame <= 0 {
+                    0.0
+                } else {
+                    let shape = self.lfo_shape_data.get(offset).copied().unwrap_or(0.0);
+                    if lfo_frame < self.lfo_attack_frames { shape * lfo_frame as f32 * lafi } else { shape }
+                };
             }
         }
 

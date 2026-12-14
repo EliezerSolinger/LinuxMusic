@@ -1,17 +1,19 @@
 //! **Baixo LM**: the physical-modeling bass instrument (docs/baixo-lm-plan.md, docs/baixo-lm-study-feedback-plugin.md
 //! part B). DSP and state only: the face is built from this schema.
 //!
-//! One instrument, the model chosen by the field `model`. Today only the Precision is available
-//! ([`AVAILABLE_MODELS`]); the other keys of [`MODELS`] are listed so the face can show them as "not yet": a state
+//! One instrument, the model chosen by the field `model`. Today the Precision, the Jazz Bass V (5 strings) and the
+//! Ibanez SR506 (6 strings, active EQ) are available ([`AVAILABLE_MODELS`]); the other keys of [`MODELS`] are listed so the face can show them as "not yet": a state
 //! that holds one still builds, as the Precision (it is ignored, never an error, so no project fails to open).
 //!
-//! # State (schema `plugin:baixo-lm`, version 1)
+//! # State (schema `plugin:baixo-lm`, version 4)
 //!
 //! LM instruments have **no user presets**: the only variations are the system ones, the choices below.
 //!
 //! * the knobs of the real instrument, parameters (automatable, glided by the host): `volume` and `tone`, `0..=10`
 //!   like the pots' numbers, default 10 (the Precision's volume pot and tone pot, their real 250k audio taper and
-//!   0.1 µF network);
+//!   0.1 µF network). Each model has the knobs of the real instrument and ignores the others ([`knobs_of`]):
+//!   Precision `volume`, `tone`; Jazz Bass V `volume` (neck), `volume_2` (bridge), `tone`; SR506 `volume`, `balance`,
+//!   `bass`, `mid`, `treble`;
 //! * everything else is a choice field (never a knob): `model`, `strings` (roundwound or flatwound), `technique`
 //!   (also the keyswitch and the CC lane), `string_age`, `pluck_position`, `hand_firmness`, `vibrato`,
 //!   `playing_noises` and `stage_feedback`; plus the two integers of the articulation source, `articulation_cc` and
@@ -29,7 +31,8 @@ use std::sync::LazyLock;
 use lm_base::{Error, Result};
 use lm_modeling::couple::stage_feedback::FeedbackMode;
 use lm_modeling::control::{Articulation, TuningGrid, Vibrato, VibratoKind};
-use lm_modeling::models::precision::{self, Build, Precision, Style};
+use lm_modeling::control::Fingered;
+use lm_modeling::models::precision::{self, BassModel, Build, Gauge, Precision, Style, StringPolicy, Tuning};
 use lm_modeling::{Controls, SampleRate};
 use lm_plugin::element_instrument::{ElementInstrument, ElementNote, ElementOut, ElementSynth};
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
@@ -42,9 +45,10 @@ use crate::synth::ModelSynth;
 pub const ID: &str = "baixo-lm";
 
 /// The models, permanent keys (a new model is appended)
-pub static MODELS: [&str; 7] = ["precision", "jazz", "stingray", "hofner", "upright", "guitarron", "siodoni"];
+pub static MODELS: [&str; 9] =
+    ["precision", "jazz", "stingray", "hofner", "upright", "guitarron", "siodoni", "jazz_v", "sr506"];
 /// The models that exist today: the face lets only these be chosen, and a state that names another builds the first
-pub static AVAILABLE_MODELS: [&str; 1] = ["precision"];
+pub static AVAILABLE_MODELS: [&str; 3] = ["precision", "jazz_v", "sr506"];
 /// The string sets (the flatwound set is a variation of the model)
 pub static STRING_SETS: [&str; 2] = ["roundwound", "flatwound"];
 /// The right hand's technique (the first is the default)
@@ -57,6 +61,10 @@ pub static PLUCK_POSITIONS: [&str; 3] = ["bridge", "middle", "neck"];
 pub static HAND_FIRMNESS: [&str; 3] = ["light", "normal", "firm"];
 /// The fretting hand's vibrato
 pub static VIBRATOS: [&str; 4] = ["none", "light", "medium", "strong"];
+/// The gauge of the strings (the middle one is the default)
+pub static GAUGES: [&str; 3] = ["light", "medium", "heavy"];
+/// The tuning
+pub static TUNINGS: [&str; 3] = ["standard", "drop_d", "one_step_down"];
 /// The playing noises (squeaks, fret clicks, finger landing and lift)
 pub static PLAYING_NOISES: [&str; 3] = ["clean", "subtle", "natural"];
 /// The amp-to-string feedback of the stage
@@ -114,10 +122,33 @@ pub fn playing_noises_value(key: &str) -> f32 {
 /// The mode of a `stage_feedback` choice: the amp-to-string loop of the stage (`off` is bit-identical to no loop;
 /// `soft` adds a little sustain; `strong` is bounded by its limiter and always decays)
 pub fn stage_feedback_mode(key: &str) -> FeedbackMode {
+    FeedbackMode::from_choice(key).unwrap_or(FeedbackMode::Off)
+}
+
+/// The instrument of a `model` key (a key that is not available is the Precision)
+pub fn bass_model(key: &str) -> BassModel {
     match key {
-        "soft" => FeedbackMode::Gentle,
-        "strong" => FeedbackMode::Strong,
-        _ => FeedbackMode::Off,
+        "jazz_v" => BassModel::JazzV,
+        "sr506" => BassModel::Sr506,
+        _ => BassModel::Precision,
+    }
+}
+
+/// The gauge of a `gauge` choice
+pub fn gauge_value(key: &str) -> Gauge {
+    match key {
+        "light" => Gauge::Light,
+        "heavy" => Gauge::Heavy,
+        _ => Gauge::Medium,
+    }
+}
+
+/// The tuning of a `tuning` choice
+pub fn tuning_value(key: &str) -> Tuning {
+    match key {
+        "drop_d" => Tuning::DropD,
+        "one_step_down" => Tuning::OneStepDown,
+        _ => Tuning::Standard,
     }
 }
 
@@ -137,8 +168,18 @@ pub mod p {
     pub const VOLUME: usize = 0;
     /// The tone pot, 0 to 10
     pub const TONE: usize = 1;
+    /// The active preamp's bass, 0 to 10, 5 flat (the SR506; ignored by the passive models)
+    pub const BASS: usize = 2;
+    /// The active preamp's mid
+    pub const MID: usize = 3;
+    /// The active preamp's treble
+    pub const TREBLE: usize = 4;
+    /// The second volume, 0 to 10 (the Jazz's bridge volume; `volume` is its neck's)
+    pub const VOLUME_2: usize = 5;
+    /// The balance, 0 to 10, 5 centre (the SR506's pickup pan)
+    pub const BALANCE: usize = 6;
     /// How many
-    pub const COUNT: usize = 2;
+    pub const COUNT: usize = 7;
 }
 
 /// The descriptor
@@ -153,7 +194,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     build,
     tests: TestHints {
         tuning: None,
-        no_adopt: &[],
+        // another instrument or other strings: the sounding ones cannot carry on (another rig, tension or pitch)
+        no_adopt: &["model", "gauge", "tuning"],
         // four strings: a fifth note on a string cuts the one that sounds there
         voices: precision::STRINGS,
         max_level: 1.0e3,
@@ -163,16 +205,72 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
 };
 
 static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
-    let v = vec![ParamSpec::new("volume", 0.0, 10.0, 10.0), ParamSpec::new("tone", 0.0, 10.0, 10.0)];
+    let v = vec![
+        ParamSpec::new("volume", 0.0, 10.0, 10.0),
+        ParamSpec::new("tone", 0.0, 10.0, 10.0),
+        ParamSpec::new("bass", 0.0, 10.0, 5.0),
+        ParamSpec::new("mid", 0.0, 10.0, 5.0),
+        ParamSpec::new("treble", 0.0, 10.0, 5.0),
+        ParamSpec::new("volume_2", 0.0, 10.0, 10.0),
+        ParamSpec::new("balance", 0.0, 10.0, 5.0),
+    ];
     debug_assert_eq!(v.len(), p::COUNT);
     v
 });
 
+/// Version 1 had no gauge and no tuning: the strings were the 45-105 set in standard tuning, which is what the new
+/// fields default to. A project saved without them keeps that sound
+fn upgrade_1(state: Value) -> Result<Value> {
+    let mut state = state;
+    for (key, default) in [("gauge", "medium"), ("tuning", "standard")] {
+        if state.get(key).is_none() {
+            state = state.with(key, Value::text(default));
+        }
+    }
+    Ok(state)
+}
+
+/// Version 2 had two knobs; the active preamp's bass, mid and treble (flat at 5) came with the five- and six-string
+/// models. A project saved without them has them flat, which is no change to a passive model's sound
+fn upgrade_2(state: Value) -> Result<Value> {
+    let mut params = state.get(lm_state::PARAMS_KEY).cloned().unwrap_or_else(Value::empty_object);
+    for key in ["bass", "mid", "treble"] {
+        if params.get(key).is_none() {
+            params = params.with(key, Value::real(5.0)?);
+        }
+    }
+    Ok(state.with(lm_state::PARAMS_KEY, params))
+}
+
+/// Version 3 had no second volume and no balance (they came with the knobs of each real instrument): full volume and
+/// the centred balance change nothing in a project saved without them
+fn upgrade_3(state: Value) -> Result<Value> {
+    let mut params = state.get(lm_state::PARAMS_KEY).cloned().unwrap_or_else(Value::empty_object);
+    for (key, default) in [("volume_2", 10.0), ("balance", 5.0)] {
+        if params.get(key).is_none() {
+            params = params.with(key, Value::real(default)?);
+        }
+    }
+    Ok(state.with(lm_state::PARAMS_KEY, params))
+}
+
+/// The knobs a model has, by parameter key, in the order of the face (a const table: the face shows these and no
+/// others; a model ignores every other parameter). `model` is a `model` choice key; a model that is not available
+/// has those of the Precision, which is what sounds
+pub fn knobs_of(model: &str) -> &'static [&'static str] {
+    bass_model(model).knobs()
+}
+
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:baixo-lm", 1)
+    let mut s = NodeSchema::new("plugin:baixo-lm", 4)
+        .upgrade(1, upgrade_1)
+        .upgrade(2, upgrade_2)
+        .upgrade(3, upgrade_3)
         .field(FieldSpec::choice("model", &MODELS, "precision"))
         .field(FieldSpec::choice("strings", &STRING_SETS, "roundwound"))
         .field(FieldSpec::choice("technique", &TECHNIQUES, "finger"))
+        .field(FieldSpec::choice("gauge", &GAUGES, "medium"))
+        .field(FieldSpec::choice("tuning", &TUNINGS, "standard"))
         .field(FieldSpec::choice("string_age", &STRING_AGES, "new"))
         .field(FieldSpec::choice("pluck_position", &PLUCK_POSITIONS, "middle"))
         .field(FieldSpec::choice("hand_firmness", &HAND_FIRMNESS, "normal"))
@@ -192,12 +290,40 @@ fn ports(_: &Value) -> lm_plugin::Ports {
     crate::ports_of(<Precision as lm_modeling::Model>::OUTPUTS)
 }
 
+/// Which model the state asks for and which one sounds. Only the Precision exists today: a state that names another
+/// model builds and plays as the Precision (so no project fails to open) and says so here, so the face can show
+/// "em breve" instead of letting the player believe the other model is playing
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ModelStatus {
+    /// The model key the state names
+    pub requested: &'static str,
+    /// The model key that sounds
+    pub active: &'static str,
+    /// Whether the requested model is the one sounding (`requested == active`)
+    pub model_available: bool,
+}
+
+/// The model status of a complete state
+pub fn model_status(state: &Value) -> Result<ModelStatus> {
+    let s = StateView::new(state);
+    let i = s.choice("model", |k| MODELS.iter().position(|m| *m == k))?;
+    let requested = MODELS[i];
+    let model_available = AVAILABLE_MODELS.contains(&requested);
+    let active = if model_available { requested } else { AVAILABLE_MODELS[0] };
+    Ok(ModelStatus { requested, active, model_available })
+}
+
 /// The synth of Baixo LM: the model's [`ModelSynth`] with the instrument's own pots
 pub struct BassSynth {
     inner: ModelSynth<Precision>,
     style: Style,
     /// The keyswitch base and the CC lane of the state
     source: (u8, u8),
+    model: ModelStatus,
+    /// Where the strings are: a change of gauge or tuning is a new instrument (the notes do not carry over)
+    build: Build,
+    /// The active preamp's knobs, `0..=1`
+    eq: [f32; 3],
 }
 
 impl std::fmt::Debug for BassSynth {
@@ -217,6 +343,11 @@ impl BassSynth {
         &mut self.inner
     }
 
+    /// The model asked for and the one that sounds (the fallback is documented on [`ModelStatus`])
+    pub fn model_status(&self) -> ModelStatus {
+        self.model
+    }
+
     /// The style in force
     pub fn style(&self) -> &Style {
         &self.style
@@ -231,6 +362,13 @@ impl ElementSynth for BassSynth {
         match index {
             p::VOLUME => self.inner.chain_mut().set_volume(value / 10.0),
             p::TONE => self.inner.chain_mut().set_tone(value / 10.0),
+            p::VOLUME_2 => self.inner.chain_mut().set_volume_2(value / 10.0),
+            p::BALANCE => self.inner.chain_mut().set_balance(value / 10.0),
+            p::BASS | p::MID | p::TREBLE => {
+                self.eq[index - p::BASS] = value / 10.0;
+                let [b, m, t] = self.eq;
+                self.inner.chain_mut().set_eq(b, m, t);
+            }
             _ => {}
         }
     }
@@ -264,7 +402,13 @@ impl ElementSynth for BassSynth {
     }
 
     fn can_adopt(&self, old: &Self) -> bool {
+        // (other tension, other pitch, other voices: the sounding strings cannot carry on)
         self.inner.can_adopt(&old.inner)
+            && self.build.gauge == old.build.gauge
+            && self.build.tuning == old.build.tuning
+            && self.build.strings == old.build.strings
+            && self.build.model == old.build.model
+            && self.model.requested == old.model.requested
     }
 
     fn adopt(&mut self, old: &mut Self) {
@@ -280,17 +424,21 @@ impl ElementSynth for BassSynth {
         }
         // the running chain takes the new string set's tables; the player's style and the pots follow the state
         let style = self.style;
+        self.inner.set_router(router_of(&self.build));
         self.inner.chain_mut().set_style(&style);
         self.inner.set_articulation_source(self.source.0, self.source.1);
     }
 }
 
+fn router_of(build: &Build) -> Fingered<StringPolicy> {
+    Fingered { policy: StringPolicy::for_layout(build.layout()) }
+}
+
 /// The processor of a complete state (also for tests, which need the concrete type)
 pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInstrument<BassSynth>> {
     let s = StateView::new(state);
-    // a model that does not exist yet is the first one (a project that names it still opens)
-    let model = s.choice("model", |k| MODELS.iter().position(|m| *m == k))?;
-    debug_assert!(model < MODELS.len());
+    // a model that does not exist yet plays as the first one (a project that names it still opens); `model_status`
+    // says which sounds
     let flatwound = s.choice("strings", |k| STRING_SETS.iter().position(|m| *m == k))? == 1;
     let choice = |key: &str, keys: &[&str]| -> Result<String> {
         let i = s.choice(key, |k| keys.iter().position(|m| *m == k))?;
@@ -298,6 +446,8 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     };
     let technique = choice("technique", &TECHNIQUES)?;
     let age = string_age_value(&choice("string_age", &STRING_AGES)?);
+    let gauge = gauge_value(&choice("gauge", &GAUGES)?);
+    let tuning = tuning_value(&choice("tuning", &TUNINGS)?);
     let style = Style {
         pluck_position: pluck_position_value(&choice("pluck_position", &PLUCK_POSITIONS)?),
         firmness: hand_firmness_value(&choice("hand_firmness", &HAND_FIRMNESS)?),
@@ -308,13 +458,19 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     let cc = s.int("articulation_cc")? as u8;
     let base = s.int("keyswitch_base")? as u8;
     let rate = SampleRate::new(spec.sample_rate as f32);
+    let model = bass_model(model_status(state)?.active);
+    let build = Build { flatwound, age, gauge, tuning, ..Build::of(model) };
+    // the five keyswitches sit under the lowest string: a low B (23) or a dropped E (26) would be on top of them, so
+    // the base moves down just enough (the E1 of the default tuning, 28, leaves the base as it is)
+    let base = base.min(build.layout().lowest_key().saturating_sub(5));
     // the chain is built here, off the audio thread: the strings' design tables (kept between builds) and the pickup
-    let chain = precision::PrecisionChain::try_build(rate, &Build { flatwound, age }, &style)
+    let chain = precision::PrecisionChain::try_build(rate, &build, &style)
         .map_err(|e| Error::new("plugin.baixo-lm.build").arg("why", format!("{e:?}")))?;
     let controls = Controls::default();
     let mut model_synth = ModelSynth::<Precision>::with_chain(chain, rate, controls, TuningGrid::EQUAL, base, cc);
     model_synth.selector_mut().set_default(technique_articulation(&technique));
-    let synth = BassSynth { inner: model_synth, style, source: (base, cc) };
+    model_synth.set_router(router_of(&build));
+    let synth = BassSynth { inner: model_synth, style, source: (base, cc), model: model_status(state)?, build, eq: [0.5; 3] };
     ElementInstrument::new(synth, &s, &PARAMS, spec)
 }
 

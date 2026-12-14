@@ -178,7 +178,7 @@ fn strat_circuit(switch: u8, volume: f32, tone: f32) -> PickupCircuit {
         el[c] = p.coils[c].electrical;
         pol[c] = p.coils[c].string_sign();
     }
-    let ctl = WiringControls { switch, volume: [volume; 4], tone: [tone; 4], mode_override: [None; 4] };
+    let ctl = WiringControls { switch, volume: [volume; 4], tone: [tone; 4], mode_override: [None; 4], blend: [1.0; 4] };
     let mut c = PickupCircuit::new(FS);
     c.set(&el, &pol, &p.wiring, &ctl, &p.load);
     c
@@ -226,7 +226,7 @@ fn les_paul_volume_at_seven_loses_treble() {
         pol[c] = p.coils[c].string_sign();
     }
     let at = |vol: f32| {
-        let ctl = WiringControls { switch: 2, volume: [vol; 4], tone: [1.0; 4], mode_override: [None; 4] };
+        let ctl = WiringControls { switch: 2, volume: [vol; 4], tone: [1.0; 4], mode_override: [None; 4], blend: [1.0; 4] };
         let mut c = PickupCircuit::new(FS);
         c.set(&el, &pol, &p.wiring, &ctl, &p.load);
         (c.response(100.0), c.response(2000.0), c.response(5000.0), peak_hz(&c))

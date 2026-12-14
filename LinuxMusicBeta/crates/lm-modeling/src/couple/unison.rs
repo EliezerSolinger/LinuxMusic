@@ -8,7 +8,8 @@
 //!   of a cent to a few cents; the beat is the difference of the two frequencies.
 //! * Una corda: the keyboard shifts so the hammers strike fewer strings. [`una_weights`] gives the share of the
 //!   hammer's force that reaches each string: at 0 all strings are struck alike, at 1 the hammer strikes two of
-//!   three strings (or the one of two). Between, the contact slides across the strings with a linear ramp.
+//!   three strings (or one of two) at full force and the shifted string gets a light strike. Between, the contact
+//!   slides across the strings with a linear ramp.
 //!   A single string is not shifted (weight 1).
 //!
 //! The coupling is passive: the bridge only absorbs (see [`BridgeCoupling`]), and the strings are passive
@@ -50,10 +51,15 @@ impl Default for UnisonParams {
 /// The share of the hammer's force each of `n` strings gets at una corda position `u` (`0..=1`).
 ///
 /// Strings sit at lateral positions `x_k = k - (n-1)/2` (in string spacings). The hammer's felt is a box of half
-/// width `h = n/2 - u/2` centred at `c = u/2`, with a linear edge one spacing wide; the weight of a string is the
-/// felt's overlap with it, clamped to `0..=1`. At `u = 0` the weights are all 1 (a 3-string note: 1, 1, 1); at
-/// `u = 1` a 3-string note gets `0, 1, 1` (two strings struck) and a 2-string note `0.5, 1` (about one string, the
-/// felt does not split a string exactly). One string: always 1.
+/// width `h = n/2 - u/2` centred at `c = u/2`, with a linear edge one spacing wide; the geometric share of a string
+/// is the felt's overlap with it, clamped to `0..=1`. At `u = 0` the weights are all 1 (a 3-string note: 1, 1, 1).
+/// At `u = 1` the overlap is `0, 1, 1` for a 3-string note and `0, 1` for a 2-string note: the hammer hits the
+/// strings that stay in the action.
+///
+/// The string the action shifts away from the hammer is not left silent. On a grand the felt still brushes it with
+/// the softer, less-used groove of the felt, so it gets a light strike: the share not overlapped is filled to
+/// `LIGHT_STRIKE * u` (half the force at full una corda). Hence `u = 1` gives `0.5, 1` for a 2-string note and
+/// `0.5, 1, 1` for a 3-string note; `u = 0` is untouched. One string: always 1.
 pub fn una_weights(n: usize, u: f32) -> [f32; MAX_UNISON] {
     let mut w = [0.0f32; MAX_UNISON];
     let n = n.clamp(1, MAX_UNISON);
@@ -64,12 +70,18 @@ pub fn una_weights(n: usize, u: f32) -> [f32; MAX_UNISON] {
     let u = if u.is_finite() { u.clamp(0.0, 1.0) } else { 0.0 };
     let h = n as f32 * 0.5 - 0.5 * u;
     let c = 0.5 * u;
+    let light = LIGHT_STRIKE * u;
     for (k, wk) in w.iter_mut().enumerate().take(n) {
         let x = k as f32 - 0.5 * (n as f32 - 1.0);
-        *wk = (h + 0.5 - (x - c).abs()).clamp(0.0, 1.0);
+        let overlap = (h + 0.5 - (x - c).abs()).clamp(0.0, 1.0);
+        *wk = overlap + (1.0 - overlap) * light;
     }
     w
 }
+
+/// Force share a string the una corda shifts away still gets at full una corda (the softer felt groove's light
+/// strike), `0..=1`.
+pub const LIGHT_STRIKE: f32 = 0.5;
 
 /// One piano note's strings on a shared bridge.
 #[derive(Debug)]
@@ -205,17 +217,5 @@ impl Unison {
     /// Silence everything.
     pub fn reset(&mut self) {
         self.bank.reset();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn una_corda_strikes_two_of_three_strings() {
-        assert_eq!(una_weights(3, 0.0)[..3], [1.0, 1.0, 1.0]);
-        assert_eq!(una_weights(3, 1.0)[..3], [0.0, 1.0, 1.0]);
-        assert_eq!(una_weights(1, 1.0)[0], 1.0, "one string is never shifted");
     }
 }

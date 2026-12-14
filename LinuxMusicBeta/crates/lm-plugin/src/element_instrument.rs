@@ -267,7 +267,8 @@ impl<M: ElementSynth> ElementInstrument<M> {
     fn event(&mut self, kind: EventKind, origins: &[(NoteId, NoteKey)]) {
         match kind {
             EventKind::NoteOn { note, channel, key, velocity } => {
-                let origin = origins.iter().find(|(id, _)| *id == note).map(|(_, k)| *k);
+                // The origins come sorted by note id (the renderer guarantees it, and `process` asserts it per block)
+                let origin = origins.binary_search_by_key(&note.0, |(id, _)| id.0).ok().map(|i| origins[i].1);
                 self.note_on(note, channel, key, velocity, origin)
             }
             EventKind::NoteOff { note, velocity, .. } => self.note_off(note, velocity),
@@ -306,6 +307,10 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
         let frames = cx.frames;
         let events = cx.events;
         let origins = cx.origins;
+        debug_assert!(
+            origins.windows(2).all(|w| w[0].0.0 < w[1].0.0),
+            "the renderer's origins must be sorted by note id and unique"
+        );
         if let Some(window) = cx.upcoming {
             self.synth.upcoming(window);
         }
@@ -566,6 +571,47 @@ mod tests {
         let log =
             b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Looking>>().unwrap().synth().log.clone();
         assert_eq!(&log[3..], ["on 3 None"]);
+    }
+
+    #[test]
+    fn a_block_of_many_note_ons_finds_every_origin_by_its_note_id() {
+        // 1024 note-ons in one block (each releasing the previous one, so the live set stays small), every one of
+        // them an item's note with its own origin; one live note at the end has none. The origins are the renderer's
+        // list: sorted by note id, so the lookup is a binary search (not a scan per note-on)
+        let mut events = Vec::with_capacity(2048);
+        for k in 0..1024u32 {
+            events.push(note_on(u64::from(k), k + 1, 40 + (k % 50) as u8, 0.5));
+            if k > 0 {
+                events.push(note_off(u64::from(k), k, 40 + ((k - 1) % 50) as u8));
+            }
+        }
+        events.push(note_on(1023, 5000, 90, 0.5));
+        let origins: Vec<(NoteId, NoteKey)> =
+            (0..1024u32).map(|k| (NoteId(k + 1), NoteKey { item: 5, n: k, lap: 0 })).collect();
+        let mut b = Bench::instrument(
+            Box::new(
+                ElementInstrument::new(
+                    Looking { log: Vec::new() },
+                    &StateView::new(&state()),
+                    &schema().params,
+                    &ProcessSpec { sample_rate: RATE, max_block: 1024 },
+                )
+                .expect("build"),
+            ),
+            ProcessSpec { sample_rate: RATE, max_block: 1024 },
+            3,
+            1,
+        );
+        b.set_window(Some(BenchWindow { origins, generation: 1, ..BenchWindow::default() }));
+        b.render(1024, 1024, &events, false);
+        let log =
+            b.processor_mut().as_any_mut().downcast_mut::<ElementInstrument<Looking>>().unwrap().synth().log.clone();
+        let ons: Vec<&String> = log.iter().filter(|l| l.starts_with("on ")).collect();
+        assert_eq!(ons.len(), 1025);
+        for k in 0..1024u32 {
+            assert_eq!(ons[k as usize], &format!("on {} Some((5, {}, 0))", k + 1, k), "note {k}");
+        }
+        assert_eq!(ons[1024], "on 5000 None");
     }
 
     #[test]

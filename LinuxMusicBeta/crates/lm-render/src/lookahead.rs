@@ -125,7 +125,7 @@ pub struct Upcoming<'b> {
     pub behind: &'b [UpNote],
     /// Notes that begin at or after the block's start, within `ahead_ms`, by start then key
     pub ahead: &'b [UpNote],
-    /// Messages of the items within the same stretch, by time
+    /// Messages of the items in the behind stretch and the ahead one, by time (`at < block_start`: already past)
     pub midi: &'b [UpMidi],
     /// Changes when the music jumps (a seek, a stop and play, an edit of the track's items or the tempo): what a
     /// consumer planned from an older generation is void. A loop wrap does not change it
@@ -141,17 +141,18 @@ pub(crate) struct LookStore {
     spec: LookaheadSpec,
     ahead: Vec<UpNote>,
     behind: Vec<UpNote>,
+    /// The messages of the behind part and of the ahead part, in one list, by time once filled
     midi: Vec<UpMidi>,
-    /// The note-ons of the pass, with their origin
+    /// The note-ons of the pass, with their origin, by note id (sorted by the renderer at the end of the item events)
     pub(crate) origins: Vec<(NoteId, NoteKey)>,
     cursors: Vec<(usize, usize)>,
     active: bool,
     block_start: i64,
-    generation: u32,
+    /// Set by the renderer: one value per jump of the music (a seek, a stop and play, an edit, a loop change). Drawn
+    /// from the renderer's single counter, so it never repeats for this node (see `Renderer::fill_lookahead`)
+    pub(crate) generation: u32,
     lap: u32,
     truncated: bool,
-    /// Bumped when this node's items or the tempo changed in a program swap (carried to the new program's store)
-    pub(crate) local: u32,
 }
 
 impl std::fmt::Debug for LookStore {
@@ -161,14 +162,15 @@ impl std::fmt::Debug for LookStore {
 }
 
 impl LookStore {
-    /// Allocates everything the window will ever need. `items` is how many MIDI items feed the node
+    /// Allocates everything the window will ever need. `items` is how many MIDI items feed the node. The MIDI list
+    /// holds up to `max_midi` messages of each part (the behind one and the ahead one)
     pub(crate) fn new(spec: LookaheadSpec, items: usize, pass_notes: usize) -> Self {
         let spec = spec.clamped();
         Self {
             spec,
             ahead: Vec::with_capacity(usize::from(spec.max_notes)),
             behind: Vec::with_capacity(usize::from(spec.max_notes)),
-            midi: Vec::with_capacity(usize::from(spec.max_midi)),
+            midi: Vec::with_capacity(2 * usize::from(spec.max_midi)),
             origins: Vec::with_capacity(pass_notes.max(64)),
             cursors: Vec::with_capacity(items.max(1)),
             active: false,
@@ -176,7 +178,6 @@ impl LookStore {
             generation: 0,
             lap: 0,
             truncated: false,
-            local: 0,
         }
     }
 
@@ -195,6 +196,12 @@ impl LookStore {
         if self.origins.len() < self.origins.capacity() {
             self.origins.push((id, key));
         }
+    }
+
+    /// Puts the pass's origins in note-id order, so a consumer can look one up by binary search. Note ids grow
+    /// within a pass, so this is a no-op in practice; it is kept so the order is a guarantee, not an accident
+    pub(crate) fn sort_origins(&mut self) {
+        self.origins.sort_unstable_by_key(|(id, _)| id.0);
     }
 
     pub(crate) fn origins(&self) -> &[(NoteId, NoteKey)] {
@@ -225,11 +232,19 @@ pub(crate) struct Clock<'a> {
     pub(crate) lap: u32,
     /// Samples the continuous time is ahead of the timeline: laps times the loop's length
     pub(crate) shift: i64,
-    /// The renderer's epoch (bumped by a jump), added to the node's own count
-    pub(crate) epoch: u32,
 }
 
-/// What a fill is doing: the output lists, the budget and the loop's end
+/// One part of the window (the ahead notes or the behind notes) and its limits
+struct Part<'a> {
+    notes: &'a mut Vec<UpNote>,
+    note_cap: usize,
+    midi: &'a mut Vec<UpMidi>,
+    midi_cap: usize,
+    /// Messages this part has taken from `midi`
+    midi_used: usize,
+}
+
+/// What a fill is doing: the items, the budget and the loop's end
 struct Fill<'s, 'a> {
     items: &'s [Arc<MidiItem>],
     cursors: &'s mut Vec<(usize, usize)>,
@@ -240,54 +255,64 @@ struct Fill<'s, 'a> {
     truncated: bool,
 }
 
-/// Which list a segment goes to
-#[derive(Clone, Copy, PartialEq)]
-enum Part {
-    Ahead,
-    Behind,
+/// The lap counter and the continuous-time shift after one more loop wrap. Both saturate: a loop of at least 50 ms
+/// takes years of playing to reach them, and a saturated lap only merges the dice of the laps past the bound
+pub(crate) fn next_lap(lap: u32, shift: i64, loop_len: i64) -> (u32, i64) {
+    (lap.saturating_add(1), shift.saturating_add(loop_len))
+}
+
+/// The lap counter and the shift going back one wrap (the behind window walks through the laps before the block)
+pub(crate) fn previous_lap(lap: u32, shift: i64, loop_len: i64) -> (u32, i64) {
+    (lap.saturating_sub(1), shift.saturating_sub(loop_len))
 }
 
 impl Fill<'_, '_> {
-    /// The notes (and, ahead, the messages) that start in the timeline samples `t0..t1`, as lap `lap` of the
-    /// window (`shift`: the continuous time minus the timeline). Returns `false` when the list is full
-    fn segment(
-        &mut self,
-        t0: i64,
-        t1: i64,
-        (lap, shift): (u32, i64),
-        part: Part,
-        notes: &mut Vec<UpNote>,
-        midi: &mut Vec<UpMidi>,
-    ) -> bool {
+    /// The notes that start in the timeline samples `t0..t1`, as lap `lap` of the window (`shift`: the continuous
+    /// time minus the timeline). `rev` walks from the latest event back: the behind part does, so a list that fills
+    /// keeps the latest notes and the messages nearest the block. Returns `false` when a list is full
+    fn segment(&mut self, t0: i64, t1: i64, (lap, shift): (u32, i64), rev: bool, part: &mut Part<'_>) -> bool {
         if t1 <= t0 {
             return true;
         }
         let tempo = self.clock.tempo;
         let ticks = tempo.ticks_in(t0, t1);
+        let items = self.items;
         self.cursors.clear();
-        for it in self.items {
+        for it in items {
             let events = it.events();
             let a = events.partition_point(|e| e.tick < ticks.start);
             let b = events.partition_point(|e| e.tick < ticks.end);
             self.cursors.push((a, b));
         }
         loop {
-            // The earliest next event across the items (an earlier item first on a tie)
-            let mut best: Option<usize> = None;
-            let mut best_tick = i64::MAX;
+            // The next event across the items (in time order, or the latest first when `rev`); an earlier item first
+            // on a tie
+            let mut best: Option<(usize, usize)> = None;
+            let mut best_tick = 0i64;
             for (k, &(a, b)) in self.cursors.iter().enumerate() {
-                if a < b {
-                    let t = self.items[k].events()[a].tick;
-                    if best.is_none() || t < best_tick {
-                        best = Some(k);
-                        best_tick = t;
-                    }
+                if a >= b {
+                    continue;
+                }
+                let idx = if rev { b - 1 } else { a };
+                let t = items[k].events()[idx].tick;
+                let better = match best {
+                    None => true,
+                    Some(_) if rev => t > best_tick,
+                    Some(_) => t < best_tick,
+                };
+                if better {
+                    best = Some((k, idx));
+                    best_tick = t;
                 }
             }
-            let Some(k) = best else { return true };
-            let item = &self.items[k];
-            let ev = item.events()[self.cursors[k].0];
-            self.cursors[k].0 += 1;
+            let Some((k, idx)) = best else { return true };
+            if rev {
+                self.cursors[k].1 -= 1;
+            } else {
+                self.cursors[k].0 += 1;
+            }
+            let item = &items[k];
+            let ev = item.events()[idx];
             self.visited += 1;
             if self.visited > MAX_VISITED {
                 self.truncated = true;
@@ -295,7 +320,7 @@ impl Fill<'_, '_> {
             }
             match ev.kind {
                 ItemEventKind::NoteOn { n, channel, key, velocity } => {
-                    if notes.len() == notes.capacity() {
+                    if part.notes.len() >= part.note_cap {
                         self.truncated = true;
                         return false;
                     }
@@ -308,9 +333,9 @@ impl Fill<'_, '_> {
                     let len =
                         if end == i64::MAX { u32::MAX } else { (end - start).clamp(0, i64::from(u32::MAX - 1)) as u32 };
                     let (beat_pos, beat_len, bar_beats) = beat_of(tempo, ev.tick);
-                    notes.push(UpNote {
+                    part.notes.push(UpNote {
                         origin: NoteKey { item: item.key(), n, lap },
-                        start: start + shift,
+                        start: start.saturating_add(shift),
                         len,
                         channel,
                         key,
@@ -321,10 +346,13 @@ impl Fill<'_, '_> {
                         bend,
                     });
                 }
-                ItemEventKind::Midi { bytes } if part == Part::Ahead => {
-                    if midi.len() < midi.capacity() {
-                        midi.push(UpMidi { at: tempo.sample_at(ev.tick) + shift, bytes });
+                ItemEventKind::Midi { bytes } => {
+                    if part.midi_used < part.midi_cap {
+                        part.midi_used += 1;
+                        part.midi.push(UpMidi { at: tempo.sample_at(ev.tick).saturating_add(shift), bytes });
                     } else {
+                        // (the nearest messages are kept: the behind part walks back from the block, the ahead one
+                        // forward; the rest of the part is missing, and flagged)
                         self.truncated = true;
                     }
                 }
@@ -347,11 +375,14 @@ fn beat_of(tempo: &TempoMap, tick: i64) -> (f32, u32, u8) {
 }
 
 /// Fills `store`'s window for the pass that starts at `clock.position` from the items of its source. Bounded: at
-/// most `MAX_VISITED` events and `MAX_LAPS` loop laps
+/// most `MAX_VISITED` events and `MAX_LAPS` loop laps. The generation is not touched here (the renderer owns it)
 pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock<'_>) {
     let rate = i64::from(clock.tempo.sample_rate());
-    let ahead_samples = i64::from(store.spec.ahead_ms) * rate / 1000;
-    let behind_samples = i64::from(store.spec.behind_ms) * rate / 1000;
+    let spec = store.spec;
+    let ahead_samples = i64::from(spec.ahead_ms) * rate / 1000;
+    let behind_samples = i64::from(spec.behind_ms) * rate / 1000;
+    let note_cap = usize::from(spec.max_notes);
+    let midi_cap = usize::from(spec.max_midi);
     let LookStore { ahead, behind, midi, cursors, .. } = store;
     ahead.clear();
     behind.clear();
@@ -362,82 +393,120 @@ pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock
     let mut fill = Fill { items, cursors, clock, loop_end: lp.map(|(_, b)| b), visited: 0, truncated: false };
 
     // Ahead: from the block's start; through each wrap the notes of the loop's start carry on
-    let mut t = pos;
-    let mut remaining = ahead_samples;
-    let mut lap = clock.lap;
-    let mut shift = clock.shift;
-    let mut guard = 0;
-    'ahead: while remaining > 0 && guard < MAX_LAPS {
-        guard += 1;
-        let end = match lp {
-            Some((_, b)) => (t + remaining).min(b),
-            None => t + remaining,
-        };
-        if !fill.segment(t, end, (lap, shift), Part::Ahead, ahead, midi) {
-            break 'ahead;
-        }
-        remaining -= end - t;
-        match lp {
-            Some((a, b)) if remaining > 0 && end == b => {
-                shift += b - a;
-                lap += 1;
-                t = a;
+    {
+        let mut part = Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: 0 };
+        let mut t = pos;
+        let mut remaining = ahead_samples;
+        let (mut lap, mut shift) = (clock.lap, clock.shift);
+        let mut guard = 0;
+        while remaining > 0 && guard < MAX_LAPS {
+            guard += 1;
+            let end = match lp {
+                Some((_, b)) => (t + remaining).min(b),
+                None => t + remaining,
+            };
+            if !fill.segment(t, end, (lap, shift), false, &mut part) {
+                break;
             }
-            _ => break,
+            remaining -= end - t;
+            match lp {
+                Some((a, b)) if remaining > 0 && end == b => {
+                    (lap, shift) = next_lap(lap, shift, b - a);
+                    t = a;
+                }
+                _ => break,
+            }
         }
-    }
-    if guard == MAX_LAPS && remaining > 0 {
-        fill.truncated = true;
+        if guard == MAX_LAPS && remaining > 0 {
+            fill.truncated = true;
+        }
     }
 
-    // Behind: the stretch before the block, going back through earlier laps of a loop
-    let mut hi = pos;
-    let mut remaining = behind_samples;
-    let mut lap = clock.lap;
-    let mut shift = clock.shift;
-    let mut guard = 0;
-    while remaining > 0 && guard < MAX_LAPS {
-        guard += 1;
-        let lo_limit = match lp {
-            Some((a, _)) if lap > 0 => a,
-            _ => i64::MIN,
-        };
-        let lo = (hi - remaining).max(lo_limit);
-        // (a lap that does not start here: its own part is walked; the loop's end of the lap is `hi` of the
-        // previous one)
-        if !fill.segment(lo, hi, (lap, shift), Part::Behind, behind, midi) {
-            break;
-        }
-        remaining -= hi - lo;
-        match lp {
-            Some((a, b)) if remaining > 0 && lap > 0 && lo == a => {
-                shift -= b - a;
-                lap -= 1;
-                hi = b;
+    // Behind: the stretch before the block, going back through earlier laps of a loop. Walked latest first, so the
+    // notes that do not fit are the oldest
+    {
+        let mut part = Part { notes: &mut *behind, note_cap, midi: &mut *midi, midi_cap, midi_used: 0 };
+        let mut hi = pos;
+        let mut remaining = behind_samples;
+        let (mut lap, mut shift) = (clock.lap, clock.shift);
+        let mut guard = 0;
+        while remaining > 0 && guard < MAX_LAPS {
+            guard += 1;
+            let lo_limit = match lp {
+                Some((a, _)) if lap > 0 => a,
+                _ => i64::MIN,
+            };
+            let lo = (hi - remaining).max(lo_limit);
+            // (a lap that does not start here: its own part is walked; the loop's end of the lap is `hi` of the
+            // previous one)
+            if !fill.segment(lo, hi, (lap, shift), true, &mut part) {
+                break;
             }
-            _ => break,
+            remaining -= hi - lo;
+            match lp {
+                Some((a, b)) if remaining > 0 && lap > 0 && lo == a => {
+                    (lap, shift) = previous_lap(lap, shift, b - a);
+                    hi = b;
+                }
+                _ => break,
+            }
         }
     }
     let truncated = fill.truncated;
-    // (merged per segment in time order; equal starts get the key order)
+    // (the lists are sorted for consumers: by start then key, the messages by time)
     let order = |x: &UpNote, y: &UpNote| (x.start, x.key, x.origin).cmp(&(y.start, y.key, y.origin));
     ahead.sort_unstable_by(order);
     behind.sort_unstable_by(order);
     midi.sort_unstable_by_key(|m| m.at);
     store.active = true;
-    store.block_start = pos + clock.shift;
-    store.generation = clock.epoch.wrapping_add(store.local);
+    store.block_start = pos.saturating_add(clock.shift);
     store.lap = clock.lap;
     store.truncated = truncated;
 }
 
+/// The renderer's loops are at least 50 ms (`render.program.loop_too_short`): the largest window then crosses 80 laps,
+/// inside `MAX_LAPS`, so the bound only cuts a window over a shorter loop (which the program refuses; the fill is
+/// bounded anyway)
+const _: () = assert!(MAX_AHEAD_MS / 50 < MAX_LAPS);
+
 #[cfg(all(test, not(loom)))]
 mod tests {
     use super::*;
+    use crate::ItemEvent;
+    use lm_time::{Bpm, Ppq, TimeSignature};
 
     #[test]
     fn the_spec_is_kept_inside_its_bounds() {
         let s = LookaheadSpec { ahead_ms: 1_000_000, behind_ms: 1_000_000, max_notes: 0, max_midi: u16::MAX }.clamped();
         assert_eq!((s.ahead_ms, s.behind_ms, s.max_notes, s.max_midi), (MAX_AHEAD_MS, MAX_BEHIND_MS, 1, MAX_WINDOW));
+    }
+
+    #[test]
+    fn the_lap_counter_and_the_shift_saturate_at_both_ends() {
+        assert_eq!(next_lap(u32::MAX, i64::MAX - 5, 10), (u32::MAX, i64::MAX));
+        assert_eq!(next_lap(3, 100, 48_000), (4, 48_100));
+        assert_eq!(previous_lap(0, i64::MIN + 5, 10), (0, i64::MIN));
+        assert_eq!(previous_lap(4, 48_100, 48_000), (3, 100));
+    }
+
+    #[test]
+    fn a_window_over_a_loop_of_one_sample_stops_at_max_laps_and_says_so() {
+        // (the program refuses a loop this short; the fill is bounded all the same)
+        let tempo =
+            TempoMap::constant(48_000, Ppq::DEFAULT, Bpm::from_integer(120).expect("bpm"), TimeSignature::COMMON)
+                .expect("map");
+        let note = |events: Vec<ItemEvent>| Arc::new(MidiItem::new(5, events).expect("item"));
+        let item = note(vec![
+            ItemEvent { tick: 0, kind: ItemEventKind::NoteOn { n: 0, channel: 0, key: 60, velocity: 0.5 } },
+            ItemEvent { tick: 1, kind: ItemEventKind::NoteOff { n: 0 } },
+        ]);
+        let spec = LookaheadSpec { ahead_ms: MAX_AHEAD_MS, behind_ms: 0, max_notes: 512, max_midi: 8 };
+        let mut store = LookStore::new(spec, 1, 64);
+        let clock = Clock { tempo: &tempo, position: 0, loop_range: Some((0, 48)), lap: 0, shift: 0 };
+        fill(&mut store, &[item], &clock);
+        let w = store.view().expect("a window");
+        assert_eq!(w.ahead.len(), MAX_LAPS as usize);
+        assert!(w.truncated);
+        assert_eq!(w.ahead.last().map(|u| (u.origin.lap, u.start)), Some((MAX_LAPS - 1, i64::from(MAX_LAPS - 1) * 48)));
     }
 }
