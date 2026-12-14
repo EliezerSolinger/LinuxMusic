@@ -4,6 +4,7 @@ use crate::spec::PanelSpec;
 
 pub mod ampandir;
 pub mod amplifikation;
+pub mod baixo_lm;
 pub mod bitinvader;
 pub mod calf;
 pub mod chaososc;
@@ -75,6 +76,7 @@ type SpecFn = fn() -> &'static PanelSpec;
 /// `plugin id → panel`
 pub static ALL: &[(&str, SpecFn)] = &[
     (tripleoscillator::ID, || &tripleoscillator::PANEL),
+    (baixo_lm::ID, || &baixo_lm::PANEL),
     (ampandir::ID, || &ampandir::PANEL),
     (amplifikation::ID, || &amplifikation::PANEL),
     (mallets::ID, || &mallets::PANEL),

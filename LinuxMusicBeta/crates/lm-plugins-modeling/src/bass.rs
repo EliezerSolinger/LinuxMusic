@@ -1,23 +1,31 @@
 //! **Baixo LM**: the physical-modeling bass instrument (docs/baixo-lm-plan.md, docs/baixo-lm-study-feedback-plugin.md
 //! part B). DSP and state only: the face is built from this schema.
 //!
-//! One instrument, the model chosen by the field `model`. Today the Precision, the Jazz Bass V (5 strings) and the
-//! Ibanez SR506 (6 strings, active EQ) are available ([`AVAILABLE_MODELS`]); the other keys of [`MODELS`] are listed so the face can show them as "not yet": a state
-//! that holds one still builds, as the Precision (it is ignored, never an error, so no project fails to open).
+//! One instrument, the model chosen by the field `model`. Today the Precision, the Jazz Bass '60s (4 strings), the
+//! StingRay (4 strings, active 2-band preamp), the Höfner 500/1 (4 strings, 30 in), the Jazz Bass V (5 strings) and the
+//! Ibanez SR506 (6 strings, active EQ) are available ([`AVAILABLE_MODELS`]); the other keys of [`MODELS`] are listed so
+//! the face can show them as "not yet": a state that holds one still builds, as the Precision (it is ignored, never an
+//! error, so no project fails to open).
 //!
-//! # State (schema `plugin:baixo-lm`, version 4)
+//! # State (schema `plugin:baixo-lm`, version 6)
 //!
 //! LM instruments have **no user presets**: the only variations are the system ones, the choices below.
 //!
 //! * the knobs of the real instrument, parameters (automatable, glided by the host): `volume` and `tone`, `0..=10`
 //!   like the pots' numbers, default 10 (the Precision's volume pot and tone pot, their real 250k audio taper and
 //!   0.1 µF network). Each model has the knobs of the real instrument and ignores the others ([`knobs_of`]):
-//!   Precision `volume`, `tone`; Jazz Bass V `volume` (neck), `volume_2` (bridge), `tone`; SR506 `volume`, `balance`,
-//!   `bass`, `mid`, `treble`;
-//! * everything else is a choice field (never a knob): `model`, `strings` (roundwound or flatwound), `technique`
+//!   Precision `volume`, `tone`; Jazz `volume` (neck), `volume_2` (bridge), `tone`; Jazz Bass V the same; StingRay
+//!   `volume`, `treble`, `bass`; Höfner 500/1 `volume` (rhythm), `volume_2` (solo); SR506 `volume`, `balance`, `bass`,
+//!   `mid`, `treble`;
+//! * everything else is a choice field (never a knob): `model`, `strings` (roundwound or flatwound), `pickup_select`
+//!   (the Höfner's rhythm or solo) and `bass_switch` (the Höfner's bass cut, off or on), `technique`
 //!   (also the keyswitch and the CC lane), `string_age`, `pluck_position`, `hand_firmness`, `vibrato`,
 //!   `playing_noises` and `stage_feedback`; plus the two integers of the articulation source, `articulation_cc` and
 //!   `keyswitch_base`.
+//! * the performer (version 6): `performer_profile` (beginner, studio, live or exact; studio by default),
+//!   `performer_amount` (a real 0..=1, half by default: how much of the profile) and `performer_ornaments` (a flag,
+//!   off by default). They are not wired to the sound yet (the performer is a later phase): the render does not
+//!   depend on them, and the face shows the section as not yet;
 //! * keys are English snake_case; the face names them in the user's language.
 //!
 //! A change of a choice builds a new instrument off the audio thread, which adopts the sounding one (the notes carry
@@ -48,7 +56,7 @@ pub const ID: &str = "baixo-lm";
 pub static MODELS: [&str; 9] =
     ["precision", "jazz", "stingray", "hofner", "upright", "guitarron", "siodoni", "jazz_v", "sr506"];
 /// The models that exist today: the face lets only these be chosen, and a state that names another builds the first
-pub static AVAILABLE_MODELS: [&str; 3] = ["precision", "jazz_v", "sr506"];
+pub static AVAILABLE_MODELS: [&str; 6] = ["precision", "jazz", "stingray", "hofner", "jazz_v", "sr506"];
 /// The string sets (the flatwound set is a variation of the model)
 pub static STRING_SETS: [&str; 2] = ["roundwound", "flatwound"];
 /// The right hand's technique (the first is the default)
@@ -69,6 +77,12 @@ pub static TUNINGS: [&str; 3] = ["standard", "drop_d", "one_step_down"];
 pub static PLAYING_NOISES: [&str; 3] = ["clean", "subtle", "natural"];
 /// The amp-to-string feedback of the stage
 pub static STAGE_FEEDBACK: [&str; 3] = ["off", "soft", "strong"];
+/// The Höfner's pickup selector: rhythm (the neck pickup) or solo (the bridge pickup)
+pub static PICKUP_SELECTS: [&str; 2] = ["rhythm", "solo"];
+/// The Höfner's bass switch: the passive bass cut out or in
+pub static BASS_SWITCHES: [&str; 2] = ["off", "on"];
+/// The performer's profile: the player's level and manner (studio is the default; not wired to the sound yet)
+pub static PERFORMER_PROFILES: [&str; 4] = ["beginner", "studio", "live", "exact"];
 
 /// The age of a `string_age` choice, `0..=1` (what the string set's age curve takes)
 pub fn string_age_value(key: &str) -> f32 {
@@ -128,10 +142,20 @@ pub fn stage_feedback_mode(key: &str) -> FeedbackMode {
 /// The instrument of a `model` key (a key that is not available is the Precision)
 pub fn bass_model(key: &str) -> BassModel {
     match key {
+        "jazz" => BassModel::Jazz,
+        "stingray" => BassModel::StingRay,
+        "hofner" => BassModel::Hofner,
         "jazz_v" => BassModel::JazzV,
         "sr506" => BassModel::Sr506,
         _ => BassModel::Precision,
     }
+}
+
+/// The selector position of the Höfner: the pickup (rhythm 0, solo 1) and the bass cut (off 0, on 2) added
+pub fn selector_value(pickup_select: &str, bass_switch: &str) -> usize {
+    let solo = usize::from(pickup_select == "solo");
+    let cut = if bass_switch == "on" { 2 } else { 0 };
+    solo + cut
 }
 
 /// The gauge of a `gauge` choice
@@ -254,6 +278,34 @@ fn upgrade_3(state: Value) -> Result<Value> {
     Ok(state.with(lm_state::PARAMS_KEY, params))
 }
 
+/// Version 4 had no Höfner switches (the pickup selector and the bass cut): the rhythm pickup and the bass cut out are
+/// the positions a project saved without them had (no other model has them, so none of them changes)
+fn upgrade_4(state: Value) -> Result<Value> {
+    let mut state = state;
+    for (key, default) in [("pickup_select", "rhythm"), ("bass_switch", "off")] {
+        if state.get(key).is_none() {
+            state = state.with(key, Value::text(default));
+        }
+    }
+    Ok(state)
+}
+
+/// Version 5 had no performer (the profile, its amount and the ornaments; not wired to the sound yet). A project saved
+/// without them keeps its sound: none of them changes the render
+fn upgrade_5(state: Value) -> Result<Value> {
+    let mut state = state;
+    if state.get("performer_profile").is_none() {
+        state = state.with("performer_profile", Value::text("studio"));
+    }
+    if state.get("performer_amount").is_none() {
+        state = state.with("performer_amount", Value::real(0.5)?);
+    }
+    if state.get("performer_ornaments").is_none() {
+        state = state.with("performer_ornaments", Value::bool(false));
+    }
+    Ok(state)
+}
+
 /// The knobs a model has, by parameter key, in the order of the face (a const table: the face shows these and no
 /// others; a model ignores every other parameter). `model` is a `model` choice key; a model that is not available
 /// has those of the Precision, which is what sounds
@@ -262,10 +314,12 @@ pub fn knobs_of(model: &str) -> &'static [&'static str] {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:baixo-lm", 4)
+    let mut s = NodeSchema::new("plugin:baixo-lm", 6)
         .upgrade(1, upgrade_1)
         .upgrade(2, upgrade_2)
         .upgrade(3, upgrade_3)
+        .upgrade(4, upgrade_4)
+        .upgrade(5, upgrade_5)
         .field(FieldSpec::choice("model", &MODELS, "precision"))
         .field(FieldSpec::choice("strings", &STRING_SETS, "roundwound"))
         .field(FieldSpec::choice("technique", &TECHNIQUES, "finger"))
@@ -277,6 +331,11 @@ fn schemas() -> Vec<NodeSchema> {
         .field(FieldSpec::choice("vibrato", &VIBRATOS, "none"))
         .field(FieldSpec::choice("playing_noises", &PLAYING_NOISES, "subtle"))
         .field(FieldSpec::choice("stage_feedback", &STAGE_FEEDBACK, "off"))
+        .field(FieldSpec::choice("pickup_select", &PICKUP_SELECTS, "rhythm"))
+        .field(FieldSpec::choice("bass_switch", &BASS_SWITCHES, "off"))
+        .field(FieldSpec::choice("performer_profile", &PERFORMER_PROFILES, "studio"))
+        .field(FieldSpec::real("performer_amount", 0.0, 1.0, 0.5))
+        .field(FieldSpec::bool("performer_ornaments", false))
         .field(FieldSpec::int("articulation_cc", 0, 127, 32))
         // the keyswitches are the five keys from here (22 to 26): all under the E1 (28), the lowest string
         .field(FieldSpec::int("keyswitch_base", 0, 127, 22));
@@ -448,12 +507,15 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     let age = string_age_value(&choice("string_age", &STRING_AGES)?);
     let gauge = gauge_value(&choice("gauge", &GAUGES)?);
     let tuning = tuning_value(&choice("tuning", &TUNINGS)?);
+    let pickup_select = choice("pickup_select", &PICKUP_SELECTS)?;
+    let bass_switch = choice("bass_switch", &BASS_SWITCHES)?;
     let style = Style {
         pluck_position: pluck_position_value(&choice("pluck_position", &PLUCK_POSITIONS)?),
         firmness: hand_firmness_value(&choice("hand_firmness", &HAND_FIRMNESS)?),
         vibrato: vibrato_value(&choice("vibrato", &VIBRATOS)?),
         noise_amount: playing_noises_value(&choice("playing_noises", &PLAYING_NOISES)?),
         feedback: stage_feedback_mode(&choice("stage_feedback", &STAGE_FEEDBACK)?),
+        selector: selector_value(&pickup_select, &bass_switch),
     };
     let cc = s.int("articulation_cc")? as u8;
     let base = s.int("keyswitch_base")? as u8;

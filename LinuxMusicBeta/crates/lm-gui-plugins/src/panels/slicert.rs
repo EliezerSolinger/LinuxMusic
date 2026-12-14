@@ -164,6 +164,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         peaks: None,
         tag: 0,
         markers: None,
+        field_drag: None,
     };
     let wave = SurfaceSpec {
         w: W,
@@ -185,6 +186,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         peaks: Some(PeaksSpec { field: "sample", start: "", end: "", width: W }),
         tag: 0,
         markers: Some(MarkersSpec { field: "slices", grab: 5.0, x0: 0.0, width: W - 1.0, fixed_ends: true }),
+        field_drag: None,
     };
     let mut controls = vec![
         surface(chrome, "chrome", 0.0, 0.0, "SlicerT"),

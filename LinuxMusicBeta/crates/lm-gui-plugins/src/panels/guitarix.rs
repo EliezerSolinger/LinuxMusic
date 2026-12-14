@@ -140,6 +140,7 @@ fn decoration(w: f32, h: f32, draw: crate::spec::SurfDrawFn, live: bool, tag: u3
         peaks: None,
         tag,
         markers: None,
+        field_drag: None,
     }
 }
 
@@ -300,6 +301,7 @@ fn build(u: &'static Unit) -> PanelSpec {
                     peaks: None,
                     tag,
                     markers: None,
+                    field_drag: None,
                 };
                 controls.push(restrict(surface(spec, it.key, it.x, it.y, it.name), it));
             }
@@ -327,6 +329,7 @@ fn build(u: &'static Unit) -> PanelSpec {
                     wheel_at: None,
                     peaks: None,
                     markers: None,
+                    field_drag: None,
                     tag: it.a,
                 };
                 // (its own id: the readout often sits beside the knob of the same key, and two controls with one id

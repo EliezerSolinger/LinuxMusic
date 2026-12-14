@@ -96,6 +96,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                 peaks: None,
                 tag: 0,
                 markers: None,
+                field_drag: None,
             },
             "screen",
             12.0,

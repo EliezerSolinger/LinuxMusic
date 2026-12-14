@@ -82,6 +82,7 @@ pub(crate) fn decoration(
         peaks: None,
         tag,
         markers: None,
+        field_drag: None,
     }
 }
 

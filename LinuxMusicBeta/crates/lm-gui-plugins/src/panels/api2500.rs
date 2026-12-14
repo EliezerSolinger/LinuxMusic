@@ -223,6 +223,7 @@ fn switch_surface(i: usize) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
+        field_drag: None,
         tag: i as u32,
     }
 }
@@ -293,6 +294,7 @@ fn vu(ch: u32) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
+        field_drag: None,
         tag: ch,
     }
 }

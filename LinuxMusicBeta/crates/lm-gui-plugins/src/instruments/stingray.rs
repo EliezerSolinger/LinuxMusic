@@ -341,6 +341,37 @@ fn big_bridge(layer: &mut Layer, c: P, k: f32, saddle_y: &[f32; 4]) {
 
 /// The whole instrument, drawn into `layer`: the instrument's centre line at `origin.1`, its headstock's tip at
 /// `origin.0`, `k` px per mm
+/// Where the drawing's strings and knobs are, at the `render` origin and scale (the same transforms as [`draw`])
+pub fn board() -> super::Board {
+    let k = 0.84;
+    let ph = Photo::new();
+    let origin = ((SIZE.0 - 1112.0 * k) / 2.0, SIZE.1 / 2.0);
+    let nut = (origin.0 - ph.mm(366.0, 48.0).0 * k, origin.1);
+    let pp = |px: f32, py: f32| {
+        let m = ph.mm(px, py);
+        (nut.0 + m.0 * k, nut.1 + m.1 * k)
+    };
+    let skirted = super::KnobLook::Top(KnobTop::Skirted(0x141414));
+    super::Board {
+        nut,
+        k,
+        scale_mm: 864.0,
+        // E A D G, the E at the top
+        strings: vec![(-16.35, -28.1), (-5.45, -9.4), (5.45, 9.3), (16.35, 28.0)],
+        // the three knobs of the crescent plate, from the neck side: volume, treble, bass (the classic StingRay order;
+        // the drawing's three knobs are placed by their position along the strings)
+        knobs: {
+            let mut pts = [pp(551.0, 1706.0), pp(577.0, 1789.0), pp(553.0, 1876.0)];
+            pts.sort_by(|a, b| a.0.total_cmp(&b.0));
+            [("volume", pts[0]), ("treble", pts[1]), ("bass", pts[2])]
+                .into_iter()
+                .map(|(param, c)| super::BoardKnob { param, c, r: 10.5 * k, look: skirted })
+                .collect()
+        },
+        switches: Vec::new(),
+    }
+}
+
 pub fn draw(layer: &mut Layer, origin: P, k: f32) {
     let ph = Photo::new();
     let head_len = -ph.mm(366.0, 48.0).0;

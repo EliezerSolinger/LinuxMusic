@@ -27,13 +27,16 @@ use crate::control::{
 use crate::element::{GestureHint, Placement, RouteCtx};
 use crate::excite::noise::{NoiseExciter, NoiseParams};
 use crate::excite::{Pick, PickHit, PickParams, Pluck, PluckGesture, PluckParams, Slap, SlapHit, SlapParams};
-use crate::pickup::presets::BASS_SCALE_M;
+use crate::pickup::presets::{BASS_SCALE_M, PREAMP_STINGRAY_1976_2BAND};
 use crate::pickup::{
     Load, MagneticControls, MagneticPickup, PreampControls, WiringControls, magnetic_params,
 };
 use crate::components::PickupRig;
+use crate::models::hofner_500_1::{self, HOFNER_RIG};
 use crate::models::ibanez_sr506::{PREAMP_SR506_EQ3, SR506_RIG};
+use crate::models::jazz_bass::JAZZ_RIG_60S;
 use crate::models::jazz_bass_v::JAZZ_V_RIG;
+use crate::models::stingray::STINGRAY_RIG;
 use crate::couple::stage_feedback::{FeedbackMode, MAX_STRINGS as FB_STRINGS, StageFeedback, StageFeedbackParams};
 use crate::pickup::AdaptError;
 use crate::preset::{PresetError, Resolve};
@@ -131,7 +134,9 @@ impl Build {
 
     /// Where the strings of this build are
     pub fn layout(&self) -> StringLayout {
-        StringLayout::new(usize::from(self.strings), self.gauge, self.tuning).with_frets(self.model.frets())
+        StringLayout::new(usize::from(self.strings), self.gauge, self.tuning)
+            .with_frets(self.model.frets())
+            .with_scale(self.model.scale_m())
     }
 }
 
@@ -146,6 +151,12 @@ pub enum BassModel {
     JazzV,
     /// Ibanez SR506: six strings, two humbuckers, a three-way selector and an active three-band preamp
     Sr506,
+    /// Fender Jazz Bass '60s: four strings, two single coils, volume, volume and one shared tone (34 in, 20 frets)
+    Jazz,
+    /// Music Man StingRay, 1976: four strings, one humbucker, the active two-band preamp on 9 V (34 in, 20 frets)
+    StingRay,
+    /// Höfner 500/1: four strings, two humbuckers, the rhythm/solo selector and the passive bass cut (30 in, 22 frets)
+    Hofner,
 }
 
 impl BassModel {
@@ -155,6 +166,7 @@ impl BassModel {
             BassModel::Precision => 4,
             BassModel::JazzV => 5,
             BassModel::Sr506 => 6,
+            BassModel::Jazz | BassModel::StingRay | BassModel::Hofner => 4,
         }
     }
 
@@ -162,7 +174,16 @@ impl BassModel {
     pub fn frets(self) -> u8 {
         match self {
             BassModel::Sr506 => 24,
+            BassModel::Hofner => hofner_500_1::FRETS,
             _ => MAX_FRET,
+        }
+    }
+
+    /// Scale length, metres: 34 in on all but the Höfner's 30 in
+    pub fn scale_m(self) -> f32 {
+        match self {
+            BassModel::Hofner => hofner_500_1::SCALE_M,
+            _ => BASS_SCALE_M,
         }
     }
 
@@ -171,6 +192,9 @@ impl BassModel {
             BassModel::Precision => &PRECISION_RIG,
             BassModel::JazzV => &JAZZ_V_RIG,
             BassModel::Sr506 => &SR506_RIG,
+            BassModel::Jazz => &JAZZ_RIG_60S,
+            BassModel::StingRay => &STINGRAY_RIG,
+            BassModel::Hofner => &HOFNER_RIG,
         }
     }
 
@@ -184,12 +208,17 @@ impl BassModel {
             BassModel::JazzV => &["volume", "volume_2", "tone"],
             // (`balance` pans the pickups: 5 is both full)
             BassModel::Sr506 => &["volume", "balance", "bass", "mid", "treble"],
+            BassModel::Jazz => &["volume", "volume_2", "tone"],
+            // (one humbucker: its preamp has no midrange, so `mid` is not a knob)
+            BassModel::StingRay => &["volume", "treble", "bass"],
+            // (the rhythm/solo and bass switches are choices of the state, not knobs)
+            BassModel::Hofner => &["volume", "volume_2"],
         }
     }
 
     /// Whether the model has an active preamp (bass, mid and treble knobs)
     pub fn active(self) -> bool {
-        self == BassModel::Sr506
+        matches!(self, BassModel::Sr506 | BassModel::StingRay)
     }
 }
 
@@ -253,6 +282,8 @@ pub struct StringLayout {
     pub count: usize,
     /// Frets of the neck
     pub frets: u8,
+    /// Scale length, metres (the instrument's: 34 in, or the Höfner's 30 in)
+    pub scale_m: f32,
     /// Open key of each (low to high)
     pub open: [i32; MAX_STRINGS],
     /// Outer diameter of each, mm
@@ -282,6 +313,7 @@ impl StringLayout {
         let mut l = Self {
             count,
             frets: MAX_FRET,
+            scale_m: BASS_SCALE_M,
             open: [0; MAX_STRINGS],
             gauge_mm: [0.0; MAX_STRINGS],
             slot: [0; MAX_STRINGS],
@@ -321,6 +353,17 @@ impl StringLayout {
         self
     }
 
+    /// The same strings on a scale of `scale_m` metres. Tension is Mersenne's, `T = mu (2 L f)^2`, so at the same
+    /// pitch a shorter scale is less tense: the tension ratio (which the inharmonicity reads) follows `L^2`
+    pub fn with_scale(mut self, scale_m: f32) -> Self {
+        let k = (scale_m / BASS_SCALE_M) * (scale_m / BASS_SCALE_M);
+        for t in self.tension_ratio.iter_mut() {
+            *t *= k;
+        }
+        self.scale_m = scale_m;
+        self
+    }
+
     /// The pitch of open string `s`, Hz
     pub fn open_hz(&self, s: usize) -> f32 {
         key_hz(self.open[s.min(self.count - 1)])
@@ -328,7 +371,7 @@ impl StringLayout {
 
     /// The tension of string `s`, newtons: `T = mu (2 L f)^2` (Mersenne) at its own mass per length and pitch
     pub fn tension_n(&self, s: usize) -> f32 {
-        let c = 2.0 * BASS_SCALE_M * self.open_hz(s);
+        let c = 2.0 * self.scale_m * self.open_hz(s);
         self.linear_density(s) * c * c
     }
 
@@ -347,7 +390,7 @@ impl StringLayout {
 
     /// The impedance `sqrt(T mu) = T / (2 L f)` of string `s`
     pub fn impedance(&self, s: usize) -> f32 {
-        self.tension_n(s) / (2.0 * BASS_SCALE_M * self.open_hz(s))
+        self.tension_n(s) / (2.0 * self.scale_m * self.open_hz(s))
     }
 
     /// The impedance over that of the medium set at standard tuning
@@ -453,6 +496,9 @@ pub struct Style {
     pub noise_amount: f32,
     /// The stage's amp-to-string feedback (see [`StageFeedback`]); `Off` is bit-identical to no feedback
     pub feedback: FeedbackMode,
+    /// The Höfner's selector position, 0 to 3: rhythm (0), solo (1), and each with the bass cut (2 and 3). The other
+    /// models have no selector of this kind and ignore it
+    pub selector: usize,
 }
 
 impl Default for Style {
@@ -463,6 +509,7 @@ impl Default for Style {
             vibrato: Vibrato::NONE,
             noise_amount: 0.35,
             feedback: FeedbackMode::Off,
+            selector: 0,
         }
     }
 }
@@ -613,7 +660,7 @@ fn string_params(l: &StringLayout, s: usize, build: &Build, excite_pos: f32) -> 
         damped_t60_s: 0.08,
         excite_pos,
         min_pitch_hz: 30.0f32.min(0.9 * f1),
-        length_m: BASS_SCALE_M,
+        length_m: l.scale_m,
         tuning: TuningGrid::equal(440.0),
         ..StringParams::default()
     };
@@ -633,7 +680,7 @@ fn voice_params(l: &StringLayout, s: usize) -> Result<VoiceParams, BuildError> {
     ROUNDWOUND_NICKEL_045_105.try_resolve()?;
     // the impedance of the string from its own tension and pitch (Mersenne), not the set's equal-tension number
     let z = l.impedance(s);
-    let finger = PluckParams::fingertip().with_scale_length(BASS_SCALE_M).with_impedance(z);
+    let finger = PluckParams::fingertip().with_scale_length(l.scale_m).with_impedance(z);
     let pick = PickParams::bass_pick().with_impedance(z);
     let mut slap = SlapParams::for_string(z);
     slap.thumb.v_min = THUMB_V.0;
@@ -644,7 +691,7 @@ fn voice_params(l: &StringLayout, s: usize) -> Result<VoiceParams, BuildError> {
 
 fn noise_config(l: &StringLayout, s: usize, build: &Build, amount: f32) -> NoiseConfig {
     let winding = if build.flatwound { Winding::Flat } else { Winding::Round };
-    NoiseConfig { amount, ..NoiseConfig::for_string(winding, l.gauge_mm[s], BASS_SCALE_M) }
+    NoiseConfig { amount, ..NoiseConfig::for_string(winding, l.gauge_mm[s], l.scale_m) }
 }
 
 /// The design tables of the strings of the last string sets built, kept alive: a table takes seconds to design (all
@@ -662,11 +709,15 @@ struct KeptSet {
     gauge: Gauge,
     tuning: Tuning,
     strings: u8,
+    /// the scale and the frets: two instruments with the same strings can have other lengths (the Höfner's 30 in)
+    scale_m: f32,
+    frets: u8,
     rate: f32,
     tables: Vec<Arc<DesignTable>>,
 }
 
 fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
+    let layout = build.layout();
     let tables: Vec<Arc<DesignTable>> =
         (0..usize::from(build.strings)).filter_map(|s| chain.bank_mut().get_mut(s).map(|e| Arc::clone(e.resonator.table()))).collect();
     let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
@@ -676,6 +727,8 @@ fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
             && k.gauge == build.gauge
             && k.tuning == build.tuning
             && k.strings == build.strings
+            && k.scale_m == layout.scale_m
+            && k.frets == layout.frets
             && k.rate == rate.hz()
     }) {
         // most recent last
@@ -689,6 +742,8 @@ fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
         gauge: build.gauge,
         tuning: build.tuning,
         strings: build.strings,
+        scale_m: layout.scale_m,
+        frets: layout.frets,
         rate: rate.hz(),
         tables,
     });
@@ -788,10 +843,12 @@ impl PrecisionChain {
     pub fn try_build(rate: SampleRate, build: &Build, style: &Style) -> Result<Self, BuildError> {
         let layout = build.layout();
         let n = layout.count;
-        let mut magnetic = magnetic_params(build.model.rig(), BASS_SCALE_M, n as u8, Load::STANDARD)
+        let mut magnetic = magnetic_params(build.model.rig(), layout.scale_m, n as u8, Load::STANDARD)
             .map_err(BuildError::Pickup)?;
-        if build.model.active() {
-            magnetic.preamp = Some(PREAMP_SR506_EQ3.try_resolve()?);
+        match build.model {
+            BassModel::Sr506 => magnetic.preamp = Some(PREAMP_SR506_EQ3.try_resolve()?),
+            BassModel::StingRay => magnetic.preamp = Some(PREAMP_STINGRAY_1976_2BAND.try_resolve()?),
+            _ => {}
         }
         if n > STRINGS && build.model == BassModel::Precision {
             // the split coil's two halves read half of the strings each (the rig gives two strings to a half)
@@ -911,9 +968,19 @@ impl PrecisionChain {
                 wiring.volume = [self.volume; 4];
                 wiring.tone = [self.tone; 4];
             }
-            BassModel::JazzV => {
+            BassModel::JazzV | BassModel::Jazz => {
                 wiring.volume = [self.volume_2, self.volume, 1.0, 1.0];
                 wiring.tone = [self.tone; 4];
+            }
+            BassModel::StingRay => {
+                // one humbucker, one volume; the preamp's tone is active (the midrange is not on its 2-band form)
+                wiring.volume = [self.volume; 4];
+            }
+            BassModel::Hofner => {
+                // the rhythm (neck, unit 1) and solo (bridge, unit 0) pickups with their own volumes; the selector and
+                // the bass cut are the position of the switch; no tone circuit
+                wiring.switch = self.style.selector as u8;
+                wiring.volume = [self.volume_2, self.volume, 1.0, 1.0];
             }
             BassModel::Sr506 => {
                 // the balance pot is a dual gang in series with each humbucker (`circuit::blend_resistance`): the
@@ -929,7 +996,9 @@ impl PrecisionChain {
                 ];
             }
         }
-        let c = MagneticControls { wiring, preamp: PreampControls { bass: self.eq[0], mid: self.eq[1], treble: self.eq[2] } };
+        // (the StingRay's preamp has no midrange: its `mid` is held at the centre, so that knob changes nothing)
+        let mid = if self.build.model == BassModel::StingRay { 0.5 } else { self.eq[1] };
+        let c = MagneticControls { wiring, preamp: PreampControls { bass: self.eq[0], mid, treble: self.eq[2] } };
         if glide_ms > 0.0 {
             self.chain.pickup_mut().glide_controls(&c, glide_ms);
         } else {
@@ -955,12 +1024,13 @@ impl PrecisionChain {
         }
     }
 
-    /// The second volume pot's rotation `0..=1` (the Jazz's bridge volume; no other model has it)
+    /// The second volume pot's rotation `0..=1` (the Jazz's bridge volume, the Höfner's solo volume; no other model
+    /// has it)
     pub fn set_volume_2(&mut self, rotation: f32) {
         let v = rotation.clamp(0.0, 1.0);
         if v != self.volume_2 {
             self.volume_2 = v;
-            if self.build.model == BassModel::JazzV {
+            if matches!(self.build.model, BassModel::JazzV | BassModel::Jazz | BassModel::Hofner) {
                 self.apply_pots(POT_GLIDE_MS);
             }
         }
@@ -997,8 +1067,13 @@ impl PrecisionChain {
     /// amount reaches the controllers, firmness and vibrato apply from the next note. Allocation-free
     pub fn set_style(&mut self, style: &Style) {
         let moved = style.pluck_position != self.style.pluck_position;
+        let switched = style.selector != self.style.selector;
         self.style = *style;
         self.feedback.set_mode(style.feedback);
+        if switched {
+            // a selector is a switch: the new position is in circuit at once
+            self.apply_pots(0.0);
+        }
         for s in 0..self.layout.count {
             self.noise[s].set_amount(style.noise_amount);
         }

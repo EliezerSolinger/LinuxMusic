@@ -114,6 +114,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                 wheel_at: Some(filter_wheel),
                 peaks: None,
                 markers: None,
+                field_drag: None,
                 tag: 0,
             },
             "filters",

@@ -416,13 +416,15 @@ impl Canvas {
 
     /// Draws another canvas of the same scale over this one at logical `x`, `y` (the snapshots)
     pub fn composite(&mut self, other: &Canvas, x: f32, y: f32) {
-        let (ox, oy) = ((x * self.scale).round() as usize, (y * self.scale).round() as usize);
+        // (signed: an offset above or left of this canvas clips the part of `other` that falls outside it)
+        let (ox, oy) = ((x * self.scale).round() as i64, (y * self.scale).round() as i64);
         for yy in 0..other.height {
             for xx in 0..other.width {
-                let (tx, ty) = (ox + xx, oy + yy);
-                if tx >= self.width || ty >= self.height {
+                let (tx, ty) = (ox + xx as i64, oy + yy as i64);
+                if tx < 0 || ty < 0 || tx >= self.width as i64 || ty >= self.height as i64 {
                     continue;
                 }
+                let (tx, ty) = (tx as usize, ty as usize);
                 let s = other.px[yy * other.width + xx];
                 let d = &mut self.px[ty * self.width + tx];
                 let k = 1.0 - s[3];

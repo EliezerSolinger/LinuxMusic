@@ -2,6 +2,7 @@
   "plugin:baixo-lm": {
     "defaults": {
       "articulation_cc": 32,
+      "bass_switch": "off",
       "gauge": "medium",
       "hand_firmness": "normal",
       "keyswitch_base": 22,
@@ -15,6 +16,10 @@
         "volume": 10.0,
         "volume_2": 10.0
       },
+      "performer_amount": 0.5,
+      "performer_ornaments": false,
+      "performer_profile": "studio",
+      "pickup_select": "rhythm",
       "playing_noises": "subtle",
       "pluck_position": "middle",
       "stage_feedback": "off",
@@ -24,6 +29,6 @@
       "tuning": "standard",
       "vibrato": "none"
     },
-    "version": 4
+    "version": 6
   }
 }

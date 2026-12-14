@@ -166,6 +166,7 @@ fn spec(
         wheel_at: None,
         peaks: None,
         markers: None,
+        field_drag: None,
         tag,
     }
 }

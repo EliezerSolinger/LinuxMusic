@@ -186,13 +186,13 @@ fn every_choice_changes_the_sound_as_it_should() {
 
 #[test]
 fn the_models_not_available_yet_are_listed_and_build_as_the_precision() {
-    assert_eq!(AVAILABLE_MODELS, ["precision", "jazz_v", "sr506"]);
+    assert_eq!(AVAILABLE_MODELS, ["precision", "jazz", "stingray", "hofner", "jazz_v", "sr506"]);
     assert_eq!(MODELS.len(), 9);
     let reference = render(&state(&[]), &note(40, 0.8, 1.0), 24_000);
     for m in MODELS.iter().filter(|m| !AVAILABLE_MODELS.contains(m)) {
         assert_eq!(render(&state(&[("model", m)]), &note(40, 0.8, 1.0), 24_000), reference, "{m}");
     }
-    for m in ["jazz_v", "sr506"] {
+    for m in &AVAILABLE_MODELS[1..] {
         assert_ne!(render(&state(&[("model", m)]), &note(40, 0.8, 1.0), 24_000), reference, "{m} is its own instrument");
     }
 }
@@ -369,7 +369,7 @@ fn a_string_pinned_by_the_controller_gets_its_own_fret() {
 fn a_model_not_available_says_so() {
     let ok = lm_plugins_modeling::bass::model_status(&state(&[])).unwrap();
     assert!(ok.model_available && ok.requested == "precision" && ok.active == "precision");
-    for m in ["jazz_v", "sr506"] {
+    for &m in &AVAILABLE_MODELS[1..] {
         let ms = lm_plugins_modeling::bass::model_status(&state(&[("model", m)])).unwrap();
         assert!(ms.model_available && ms.requested == m && ms.active == m, "{m}");
     }
@@ -430,14 +430,19 @@ fn a_project_saved_before_gauge_and_tuning_keeps_its_sound() {
 /// The open keys (low to high) and the highest key of a model: B0 E1 A1 D2 G2 (and C3), the last fret over the top
 fn range_of(model: &str) -> (Vec<u8>, u8) {
     match model {
+        "jazz" | "stingray" => (vec![28, 33, 38, 43], 43 + 20),
+        "hofner" => (vec![28, 33, 38, 43], 43 + 22),
         "jazz_v" => (vec![23, 28, 33, 38, 43], 43 + 20),
         _ => (vec![23, 28, 33, 38, 43, 48], 48 + 24),
     }
 }
 
+/// Every model this file adds to the choices: the four- to six-string instruments after the Precision
+const NEW_MODELS: [&str; 5] = ["jazz", "stingray", "hofner", "jazz_v", "sr506"];
+
 #[test]
-fn the_open_strings_of_the_five_and_six_string_models_are_in_tune() {
-    for model in ["jazz_v", "sr506"] {
+fn the_open_strings_of_the_new_models_are_in_tune() {
+    for model in NEW_MODELS {
         let st = state(&[("model", model), ("playing_noises", "clean")]);
         for key in range_of(model).0 {
             let x = render(&st, &note(key, 0.8, 2.0), 72_000);
@@ -449,8 +454,8 @@ fn the_open_strings_of_the_five_and_six_string_models_are_in_tune() {
 }
 
 #[test]
-fn every_key_of_the_five_and_six_string_range_plays() {
-    for model in ["jazz_v", "sr506"] {
+fn every_key_of_the_new_models_range_plays() {
+    for model in NEW_MODELS {
         let st = state(&[("model", model), ("playing_noises", "clean")]);
         let (opens, high) = range_of(model);
         for key in opens[0]..=high {
@@ -467,7 +472,7 @@ fn every_key_of_the_five_and_six_string_range_plays() {
 
 #[test]
 fn the_new_models_follow_velocity_and_are_independent_of_the_block_size() {
-    for model in ["jazz_v", "sr506"] {
+    for model in NEW_MODELS {
         let st = state(&[("model", model), ("vibrato", "medium"), ("stage_feedback", "strong")]);
         let level = |v: f32| rms(&render(&st, &note(33, v, 0.5), 24_000)[4_800..]);
         let (a, b, c) = (level(0.3), level(0.6), level(0.95));
@@ -475,7 +480,7 @@ fn the_new_models_follow_velocity_and_are_independent_of_the_block_size() {
         let mut ev = note(33, 0.8, 0.6);
         ev.push(note_on(7_001, 2, 40, 0.7));
         let reference = render_blocks(&st, &ev, 30_000, 1024);
-        for block in [32, 64, 100, 441] {
+        for block in [32, 64, 100, 256, 441] {
             assert_eq!(render_blocks(&st, &ev, 30_000, block), reference, "{model}: blocks of {block}");
         }
     }
@@ -490,6 +495,13 @@ fn the_sr506_has_an_active_eq_and_the_passive_models_ignore_it() {
     let (lo, hi) = (bass("sr506", 0.0), bass("sr506", 10.0));
     assert!(rms(&hi[4_800..]) > 1.5 * rms(&lo[4_800..]), "the bass knob moves the low end");
     assert_eq!(bass("jazz_v", 0.0), bass("jazz_v", 10.0), "a passive model has no preamp");
+    // the StingRay's 2-band preamp: the bass knob moves the low end too
+    // (read by the lowest band: the shelf's corner sits at the open E, so the level of the fundamental moves less than
+    // the band; measured 9 dB in the lowest band between 0 and 10)
+    let band0 = |v: f64| bands(&bass("stingray", v), 4_800)[0];
+    assert!(band0(10.0) - band0(0.0) > 4.0, "the StingRay's bass knob moves the low band");
+    assert_eq!(bass("hofner", 0.0), bass("hofner", 10.0), "the Höfner is passive");
+    assert_eq!(bass("jazz", 0.0), bass("jazz", 10.0), "the Jazz is passive");
 }
 
 fn golden_phrase(model: &str, opens: &[u8]) {
@@ -518,6 +530,13 @@ fn the_sr506_has_a_golden_render() {
     golden_phrase("sr506", &range_of("sr506").0);
 }
 
+#[test]
+fn the_jazz_stingray_and_hofner_have_golden_renders() {
+    for model in ["jazz", "stingray", "hofner"] {
+        golden_phrase(model, &range_of(model).0);
+    }
+}
+
 // ---- the knobs of each model ----
 
 #[test]
@@ -526,7 +545,10 @@ fn each_model_has_the_knobs_of_the_real_instrument() {
     assert_eq!(knobs_of("precision"), ["volume", "tone"]);
     assert_eq!(knobs_of("jazz_v"), ["volume", "volume_2", "tone"]);
     assert_eq!(knobs_of("sr506"), ["volume", "balance", "bass", "mid", "treble"]);
-    assert_eq!(knobs_of("stingray"), knobs_of("precision"), "a model not available sounds as the Precision");
+    assert_eq!(knobs_of("jazz"), ["volume", "volume_2", "tone"]);
+    assert_eq!(knobs_of("stingray"), ["volume", "treble", "bass"]);
+    assert_eq!(knobs_of("hofner"), ["volume", "volume_2"]);
+    assert_eq!(knobs_of("upright"), knobs_of("precision"), "a model not available sounds as the Precision");
     // every knob names a parameter of the schema
     let schema = (DESCRIPTOR.schemas)().remove(0);
     for m in AVAILABLE_MODELS {
@@ -540,15 +562,20 @@ fn each_model_has_the_knobs_of_the_real_instrument() {
 fn a_model_hears_its_own_knobs_and_ignores_the_others() {
     use lm_plugins_modeling::bass::knobs_of;
     let all = ["volume", "volume_2", "tone", "balance", "bass", "mid", "treble"];
+    // the Höfner's solo volume (`volume_2`) is heard on the solo position only: that probe is taken there
     let take = |model: &str, key: &str, v: f64| {
-        let st = with_param(state(&[("model", model), ("playing_noises", "clean")]), key, v);
+        let mut changes = vec![("model", model), ("playing_noises", "clean")];
+        if model == "hofner" && key == "volume_2" {
+            changes.push(("pickup_select", "solo"));
+        }
+        let st = with_param(state(&changes), key, v);
         render(&st, &note(33, 0.8, 0.6), 24_000)
     };
-    for model in ["precision", "jazz_v", "sr506"] {
-        let reference = take(model, "volume", 10.0);
+    for model in std::iter::once("precision").chain(AVAILABLE_MODELS) {
         for key in all {
             // (a knob's default is 10, or 5 for balance, bass, mid, treble; the probe moves it to the other end)
-            let moved = if matches!(key, "balance" | "bass" | "mid" | "treble") { 0.0 } else { 2.0 };
+            let (default, moved) = if matches!(key, "balance" | "bass" | "mid" | "treble") { (5.0, 0.0) } else { (10.0, 2.0) };
+            let reference = take(model, key, default);
             let x = take(model, key, moved);
             if knobs_of(model).contains(&key) {
                 assert_ne!(x, reference, "{model}: {key} does something");
@@ -567,11 +594,13 @@ fn the_jazz_blends_its_two_volumes_and_the_sr506_pans_its_pickups() {
     };
     // the Jazz: the blend between the pickups (the library's circuit, with both wipers on one node, goes silent with
     // either pot at its very end, so the blend is read between 2 and 10)
-    let neck = rms_of("jazz_v", ("volume", 10.0), ("volume_2", 2.0));
-    let bridge = rms_of("jazz_v", ("volume", 2.0), ("volume_2", 10.0));
-    let both = rms_of("jazz_v", ("volume", 10.0), ("volume_2", 10.0));
-    assert!(neck > 1e-4 && bridge > 1e-4 && (neck - bridge).abs() > 1e-4, "two different pickups: {neck} {bridge}");
-    assert!(both > 1e-4 && both != neck && both != bridge);
+    for model in ["jazz", "jazz_v"] {
+        let neck = rms_of(model, ("volume", 10.0), ("volume_2", 2.0));
+        let bridge = rms_of(model, ("volume", 2.0), ("volume_2", 10.0));
+        let both = rms_of(model, ("volume", 10.0), ("volume_2", 10.0));
+        assert!(neck > 1e-4 && bridge > 1e-4 && (neck - bridge).abs() > 1e-4, "{model}: {neck} {bridge}");
+        assert!(both > 1e-4 && both != neck && both != bridge, "{model}");
+    }
     // the SR506: the centre is both humbuckers whole; at either end one is whole and the other cut, and the output is
     // at a normal level (the balance never shorts it)
     let sr = |bal: f64| rms_of("sr506", ("balance", bal), ("volume", 10.0));
@@ -593,4 +622,109 @@ fn a_project_saved_before_the_second_volume_and_the_balance_has_them_neutral() {
     let params = up.get("params").unwrap();
     assert_eq!(params.get("volume_2"), Some(&Value::real(10.0).unwrap()));
     assert_eq!(params.get("balance"), Some(&Value::real(5.0).unwrap()));
+}
+
+// ---- the four-string models: the Jazz '60s, the StingRay and the Höfner 500/1 ----
+
+fn with_text(v: Value, key: &str, text: &str) -> Value {
+    v.with(key, Value::text(text))
+}
+
+#[test]
+fn the_hofner_has_a_rhythm_and_solo_selector_and_a_bass_switch() {
+    let base = || state(&[("model", "hofner"), ("playing_noises", "clean")]);
+    let play = |st: &Value| render(st, &note(33, 0.8, 1.0), 36_000);
+    let rhythm = play(&base());
+    let solo = play(&with_text(base(), "pickup_select", "solo"));
+    let rhythm_cut = play(&with_text(base(), "bass_switch", "on"));
+    let solo_cut = play(&with_text(with_text(base(), "pickup_select", "solo"), "bass_switch", "on"));
+    let all_four = [&rhythm, &solo, &rhythm_cut, &solo_cut];
+    for i in 0..4 {
+        for j in i + 1..4 {
+            assert!(all_four[i] != all_four[j], "positions {i} and {j} sound alike");
+        }
+    }
+    // the rhythm pickup is the neck one: its volume is `volume` (the solo's is `volume_2`), so the solo volume is
+    // heard only in the solo position
+    let rhythm_no_solo_vol = play(&with_param(base(), "volume_2", 0.0));
+    assert_eq!(rhythm_no_solo_vol, rhythm, "the solo volume is not in circuit on rhythm");
+    assert!(play(&with_param(with_text(base(), "pickup_select", "solo"), "volume_2", 0.0)) != solo);
+    // the bass cut takes the lows out (its corner is near 160 Hz): the open E1 is far quieter with it in circuit
+    assert!(rms(&rhythm_cut[4_800..]) < 0.6 * rms(&rhythm[4_800..]), "the bass cut takes the lows");
+}
+
+#[test]
+fn the_switches_are_the_hofners_and_the_other_models_ignore_them() {
+    let switches = [("pickup_select", "solo"), ("bass_switch", "on")];
+    for model in ["precision", "jazz", "stingray", "jazz_v", "sr506"] {
+        let plain = render(&state(&[("model", model), ("playing_noises", "clean")]), &note(40, 0.8, 0.8), 24_000);
+        let mut changes = vec![("model", model), ("playing_noises", "clean")];
+        changes.extend(switches);
+        let with_switches = render(&state(&changes), &note(40, 0.8, 0.8), 24_000);
+        assert_eq!(with_switches, plain, "{model} has no such switch");
+    }
+}
+
+#[test]
+fn the_upgrade_to_version_five_keeps_the_sound_of_a_project_saved_before_the_switches() {
+    let registry = Registry::new(&[&DESCRIPTOR]).expect("registry");
+    let old = Value::empty_object().with("model", Value::text("hofner")).with("technique", Value::text("pick"));
+    let up = registry.schemas().upgrade("plugin:baixo-lm", 4, old).expect("upgrade");
+    assert_eq!(up.get("pickup_select"), Some(&Value::text("rhythm")));
+    assert_eq!(up.get("bass_switch"), Some(&Value::text("off")));
+    // and it plays as the same instrument the defaults make
+    let up = registry.complete("baixo-lm", &up).expect("complete");
+    let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
+    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick")]), &note(40, 0.8, 0.8), 12_000);
+    assert_eq!(from_old, defaults);
+}
+
+#[test]
+fn the_open_strings_of_the_four_string_models_are_in_tune_at_their_own_scale() {
+    // the Höfner's 30 in scale gives the same pitches: the tension and the impedance change, not the notes
+    for model in ["jazz", "stingray", "hofner"] {
+        let st = state(&[("model", model), ("playing_noises", "clean")]);
+        for key in [28u8, 33, 38, 43] {
+            let x = render(&st, &note(key, 0.8, 2.0), 72_000);
+            let expect = 440.0 * 2f64.powf((f64::from(key) - 69.0) / 12.0);
+            let c = pitch_cents(&x, 14_400, 36_000, expect);
+            assert!(c.abs() < 6.0, "{model} open key {key}: {c:+.2} cents");
+        }
+    }
+}
+
+
+// ---- version 6: the performer (its fields are stored, not yet wired: the sound does not change) ----
+
+#[test]
+fn the_performer_fields_do_not_change_the_sound() {
+    // whatever the profile, the amount and the ornaments, the render is the same as the defaults' (bit for bit)
+    let base = || state(&[("model", "hofner"), ("playing_noises", "clean")]);
+    let plain = render(&base(), &note(40, 0.8, 0.8), 24_000);
+    let profiles = ["beginner", "studio", "live", "exact"];
+    for profile in profiles {
+        for amount in [0.0, 0.5, 1.0] {
+            for ornaments in [false, true] {
+                let st = with_text(base(), "performer_profile", profile)
+                    .with("performer_amount", Value::real(amount).unwrap())
+                    .with("performer_ornaments", Value::bool(ornaments));
+                let st = Registry::new(&[&DESCRIPTOR]).expect("registry").complete("baixo-lm", &st).expect("complete");
+                assert!(render(&st, &note(40, 0.8, 0.8), 24_000) == plain, "{profile}/{amount}/{ornaments}: the sound is the same");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_upgrade_to_version_six_gives_the_performer_its_defaults_and_keeps_the_sound() {
+    let registry = Registry::new(&[&DESCRIPTOR]).expect("registry");
+    let old = Value::empty_object().with("model", Value::text("hofner")).with("technique", Value::text("pick"));
+    let up = registry.schemas().upgrade("plugin:baixo-lm", 5, old).expect("upgrade");
+    assert_eq!(up.get("performer_profile"), Some(&Value::text("studio")));
+    assert_eq!(up.get("performer_amount"), Some(&Value::real(0.5).unwrap()));
+    assert_eq!(up.get("performer_ornaments"), Some(&Value::bool(false)));
+    let up = registry.complete("baixo-lm", &up).expect("complete");
+    let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
+    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick")]), &note(40, 0.8, 0.8), 12_000);
+    assert_eq!(from_old, defaults);
 }

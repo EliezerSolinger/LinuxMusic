@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 lm-gui-plugins.workspace = true
+lm-port.workspace = true
 lm-plugin.workspace = true
 lm-plugins-effects.workspace = true
 lm-plugins-analog.workspace = true

@@ -163,6 +163,35 @@ fn head_pts() -> Vec<(f32, f32, bool)> {
 
 /// The whole instrument, drawn into `layer`: the instrument's centre line at `origin.1`, its headstock's tip at
 /// `origin.0`, `k` px per mm
+/// Where the drawing's strings and knobs are, at the `render` origin and scale (the same transforms as [`draw`])
+pub fn board() -> super::Board {
+    let k = 0.80;
+    let ph = Photo::new();
+    let origin = ((SIZE.0 - 1150.0 * k) / 2.0, SIZE.1 / 2.0);
+    let nut = (origin.0 - 0.88 * ph.mm(1150.0, 42.0).0 * k, origin.1);
+    let pp = |px: f32, py: f32| {
+        let m = ph.mm(px, py);
+        (nut.0 + m.0 * k, nut.1 + m.1 * k)
+    };
+    let barrel = super::KnobLook::Top(KnobTop::Barrel(0x141416));
+    super::Board {
+        nut,
+        k,
+        scale_mm: 864.0,
+        // the six from the low B at the top: B E A D G C
+        strings: vec![(-21.0, -42.5), (-12.6, -25.5), (-4.2, -8.5), (4.2, 8.5), (12.6, 25.5), (21.0, 42.5)],
+        // the five knobs in the drawing's order: volume, balance, treble, middle, bass
+        knobs: vec![
+            super::BoardKnob { param: "volume", c: pp(1290.0, 1722.0), r: 9.5 * k, look: barrel },
+            super::BoardKnob { param: "balance", c: pp(1358.0, 1748.0), r: 9.5 * k, look: barrel },
+            super::BoardKnob { param: "treble", c: pp(1278.0, 1805.0), r: 9.0 * k, look: barrel },
+            super::BoardKnob { param: "mid", c: pp(1368.0, 1818.0), r: 9.0 * k, look: barrel },
+            super::BoardKnob { param: "bass", c: pp(1346.0, 1880.0), r: 9.0 * k, look: barrel },
+        ],
+        switches: Vec::new(),
+    }
+}
+
 pub fn draw(layer: &mut Layer, origin: P, k: f32) {
     let ph = Photo::new();
     // the head is compressed to the model's length, and widened to the six strings' nut

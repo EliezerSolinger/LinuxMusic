@@ -201,6 +201,8 @@ pub struct ComboSpec {
     pub gx: bool,
     /// Drawn by a face of its own (Calf's LCD combo): its height, its drawing and where its text goes
     pub skin: Option<ComboSkin>,
+    /// Choices shown dimmed that cannot be chosen (a model not yet sounding: "em breve"); the keys are in `items`
+    pub disabled: &'static [&'static str],
 }
 
 /// A combo box's own look: `draw(canvas, w, h, tag)` paints it without the text, `text(w, h, tag)` says where the
@@ -384,6 +386,8 @@ pub type SurfTextsFn = fn(&SurfaceCx<'_>) -> Vec<SurfText>;
 pub type SurfHandlesFn = fn(&SurfaceCx<'_>) -> Vec<SurfaceHandle>;
 /// The parameters a handle moves to when dragged to a local point
 pub type SurfDragFn = fn(&SurfaceCx<'_>, usize, f32, f32) -> Vec<(&'static str, f64)>;
+/// The choice fields a handle's drag writes: `(field, key)`, at a surface-local point, as [`SurfDragFn`] takes it
+pub type SurfFieldDragFn = fn(&SurfaceCx<'_>, usize, f32, f32) -> Vec<(&'static str, &'static str)>;
 /// The parameters the wheel over a handle moves to: the handle, the notches (up positive) and whether Ctrl is held
 /// The parameters the wheel moves to at surface-local `x`: the notches (up positive) and whether Ctrl is held
 pub type SurfWheelAtFn = fn(&SurfaceCx<'_>, f32, f64, bool) -> Vec<(&'static str, f64)>;
@@ -424,6 +428,9 @@ pub struct SurfaceSpec {
     pub tag: u32,
     /// Markers the user places on the wave view (SlicerT's slice points)
     pub markers: Option<MarkersSpec>,
+    /// A drag that writes choice fields instead of parameters (the pluck marker: the choice nearest the point, written
+    /// as the drag moves; the whole gesture is one undo step). Its handles are the ones `drag` uses
+    pub field_drag: Option<SurfFieldDragFn>,
 }
 
 /// A list field of points, fractions of the shown resource from 0 to 1 and kept sorted: a click on the wave view
@@ -549,7 +556,20 @@ pub struct Control {
     pub unless: Option<(&'static str, &'static str)>,
     /// Shown only while this choice field has this key (the compressor's blend knob, with the blend link mode)
     pub only: Option<(&'static str, &'static str)>,
+    /// A surface that plays notes: a press on it starts the note at the point (`key_at` gives its MIDI key, from the
+    /// fields' values and the point, or none), the release ends it. The interface sends them to the plugin's track
+    pub notes: Option<NotesFn>,
+    /// Which key `only` compares with, read from the fields (the active model of a face, not the one asked for):
+    /// absent, `only`'s field is read as it is
+    pub only_by: Option<OnlyFn>,
 }
+
+/// The key a control's `only` is compared with, from the fields' values
+pub type OnlyFn = fn(&dyn Fn(&str) -> Value) -> &'static str;
+
+/// The note a point of a notes surface plays: `field(name)` reads a choice field, the point is surface-local; `None`
+/// where nothing plays (between the strings, off the neck)
+pub type NotesFn = fn(&dyn Fn(&str) -> Value, f32, f32) -> Option<u8>;
 
 impl Control {
     pub fn target(&self) -> Target {
@@ -571,9 +591,9 @@ impl Control {
         }
     }
 
-    /// A surface that only draws (no primary parameter): the mouse passes through it
+    /// A surface that only draws (no primary parameter): the mouse passes through it (one that plays notes takes it)
     pub fn is_decoration(&self) -> bool {
-        matches!(&self.kind, Kind::Surface(s) if s.primary.is_empty())
+        self.notes.is_none() && matches!(&self.kind, Kind::Surface(s) if s.primary.is_empty())
     }
 
     /// Whether it shows in `view`
@@ -707,6 +727,8 @@ pub fn knob(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -731,6 +753,8 @@ pub fn led(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -755,6 +779,8 @@ pub fn button(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -930,13 +956,15 @@ pub fn combo(field: &'static str, x: f32, y: f32, w: f32, name: &'static str, it
         id: field,
         x,
         y,
-        kind: Kind::Combo(ComboSpec { field, w, items, gx: false, skin: None }),
+        kind: Kind::Combo(ComboSpec { field, w, items, gx: false, skin: None, disabled: &[] }),
         name: Text::new(name),
         tip: Text::EMPTY,
         view: None,
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -958,6 +986,8 @@ pub fn graph(spec: GraphSpec, x: f32, y: f32, name: &'static str) -> Control {
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -974,6 +1004,8 @@ pub fn lcd(param: &'static str, x: f32, y: f32, sheet: LcdSheet, digits: usize, 
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1000,6 +1032,8 @@ pub fn lcd_float(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1027,6 +1061,8 @@ pub fn fader(param: &'static str, x: f32, y: f32, h: f32, name: &'static str, hi
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1097,6 +1133,8 @@ pub fn surface(spec: SurfaceSpec, id: &'static str, x: f32, y: f32, name: &'stat
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1121,6 +1159,8 @@ pub fn text_edit(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1137,6 +1177,8 @@ pub fn list(spec: ListSpec, id: &'static str, x: f32, y: f32, name: &'static str
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1160,6 +1202,8 @@ pub fn readout(field: &'static str, x: f32, y: f32, w: f32, color: u32, empty: &
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1186,6 +1230,8 @@ pub fn toggle(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }
 
@@ -1213,5 +1259,7 @@ pub fn slider(
         when: None,
         unless: None,
         only: None,
+        notes: None,
+        only_by: None,
     }
 }

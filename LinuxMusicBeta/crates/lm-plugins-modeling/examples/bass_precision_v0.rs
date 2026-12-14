@@ -858,7 +858,13 @@ fn main() -> Result<(), String> {
         jobs.push((f, l, 1.0, Tech::Finger, (false, 0.0), g, BassModel::Precision));
     }
     // the five- and six-string models on the walking line and the single notes
-    for (suffix, model) in [("jazz_v", BassModel::JazzV), ("sr506", BassModel::Sr506)] {
+    for (suffix, model) in [
+        ("jazz_v", BassModel::JazzV),
+        ("sr506", BassModel::Sr506),
+        ("jazz", BassModel::Jazz),
+        ("stingray", BassModel::StingRay),
+        ("hofner", BassModel::Hofner),
+    ] {
         for base in ["walking_blues_E", "single_notes"] {
             jobs.push((
                 format!("{base}_{suffix}.wav"),
@@ -871,7 +877,14 @@ fn main() -> Result<(), String> {
             ));
         }
     }
+    // BASS_AUDITION_ONLY=jazz,stingray,hofner renders only the files with those suffixes (and no slides line)
+    let only: Option<Vec<String>> = std::env::var("BASS_AUDITION_ONLY").ok().map(|v| v.split(',').map(str::to_owned).collect());
     for (file, line, tone, tech, set, gauge_tuning, model) in jobs {
+        if let Some(keys) = &only {
+            if !keys.iter().any(|k| file.ends_with(&format!("_{k}.wav"))) {
+                continue;
+            }
+        }
         MODEL.with(|c| c.set(model));
         GAUGE_TUNING.with(|c| c.set(gauge_tuning));
         STRINGS.with(|c| c.set(set));
@@ -899,6 +912,9 @@ fn main() -> Result<(), String> {
         );
     }
     STRINGS.with(|c| c.set((false, 0.0)));
+    if only.is_some() {
+        return Ok(());
+    }
     // the slides line
     {
         let t0 = std::time::Instant::now();

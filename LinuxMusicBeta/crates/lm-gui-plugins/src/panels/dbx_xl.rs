@@ -183,6 +183,7 @@ fn leds(tag: u32) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
+        field_drag: None,
         tag,
     }
 }
@@ -235,6 +236,7 @@ fn rubber(key: &'static str, color: u32) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
+        field_drag: None,
         tag: color,
     }
 }

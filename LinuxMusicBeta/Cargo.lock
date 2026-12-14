@@ -3616,6 +3616,7 @@ version = "0.1.0"
 dependencies = [
  "gpui-pre",
  "image",
+ "lm-modeling",
  "lm-plugin",
  "lm-plugins-ampandir",
  "lm-plugins-amplifikation",
@@ -3624,6 +3625,7 @@ dependencies = [
  "lm-plugins-freeboy",
  "lm-plugins-guitarix",
  "lm-plugins-instruments",
+ "lm-plugins-modeling",
  "lm-plugins-opulenz",
  "lm-plugins-sampler",
  "lm-plugins-sid",
@@ -4019,6 +4021,7 @@ dependencies = [
  "lm-plugins-ampandir",
  "lm-plugins-analog",
  "lm-plugins-effects",
+ "lm-port",
  "ttf-parser",
 ]
 

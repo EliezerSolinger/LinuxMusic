@@ -308,6 +308,32 @@ fn head_pts() -> Vec<(f32, f32, bool)> {
 
 /// The whole instrument, drawn into `layer`: the instrument's centre line at `origin.1`, its headstock's tip at
 /// `origin.0`, `k` px per mm
+/// Where the drawing's strings and knobs are, at the `render` origin and scale (the same transforms as [`draw`])
+pub fn board() -> super::Board {
+    let k = 0.84;
+    let (ph, hd) = (Photo::body(), Photo::head());
+    let origin = ((SIZE.0 - 1142.0 * k) / 2.0, SIZE.1 / 2.0);
+    let nut = (origin.0 - hd.mm(575.0, 132.0).0 * k, origin.1);
+    let pp = |px: f32, py: f32| {
+        let m = ph.mm(px, py);
+        (nut.0 + m.0 * k, nut.1 + m.1 * k)
+    };
+    let black = super::KnobLook::Top(KnobTop::Barrel(0x121212));
+    super::Board {
+        nut,
+        k,
+        scale_mm: 864.0,
+        // B E A D G, the B at the top
+        strings: vec![(-19.0, -38.0), (-9.5, -19.0), (0.0, 0.0), (9.5, 19.0), (19.0, 38.0)],
+        knobs: vec![
+            super::BoardKnob { param: "volume", c: pp(470.0, 1605.0), r: 15.0 * k, look: black },
+            super::BoardKnob { param: "volume_2", c: pp(502.0, 1652.0), r: 15.0 * k, look: black },
+            super::BoardKnob { param: "tone", c: pp(534.0, 1697.0), r: 13.0 * k, look: black },
+        ],
+        switches: Vec::new(),
+    }
+}
+
 pub fn draw(layer: &mut Layer, origin: P, k: f32) {
     let ph = Photo::body();
     let hd = Photo::head();

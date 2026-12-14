@@ -1163,3 +1163,76 @@ fn mallets(cx: &mut TestAppContext) {
     let mut o = open(cx, &[(&lm_plugins_stk::DESCRIPTOR, true)], "mallets");
     exercise(&mut o);
 }
+
+/// Baixo LM's face: for every model that sounds its drawing is shown with its own knobs and no others, and a drag on
+/// one of them turns it (the parameter moves in the tree, one undo step), so the knobs on the drawing are real controls
+#[gpui::test]
+fn baixo_lm(cx: &mut TestAppContext) {
+    use lm_plugins_modeling::bass::{self, AVAILABLE_MODELS};
+    for model in AVAILABLE_MODELS {
+        let mut o = open(cx, &[(&bass::DESCRIPTOR, true)], "baixo-lm");
+        set_field(&mut o, "model", Value::text(model));
+        assert!(o.cx.debug_bounds(leak(format!("panel-{}", bass::ID))).is_some(), "{model}: the face is drawn");
+        let knobs = bass::knobs_of(model);
+        for param in knobs {
+            o.center(leak(format!("baixo-lm-{model}-{param}")));
+        }
+        // a knob of another model is not drawn
+        let other = AVAILABLE_MODELS.iter().find(|m| **m != model).copied().unwrap_or(model);
+        for param in bass::knobs_of(other).iter().filter(|p| !knobs.contains(p)) {
+            assert!(o.cx.debug_bounds(leak(format!("baixo-lm-{model}-{param}"))).is_none(), "{model}: no {param} knob");
+        }
+        // a drag down on the volume turns it down (it starts at full, 10)
+        let before = o.param("volume");
+        o.drag(leak(format!("baixo-lm-{model}-volume")), 40.0, Modifiers::none());
+        let after = o.param("volume");
+        assert!(after < before, "{model}: a drag down turns the volume down ({before} -> {after})");
+        assert_eq!(o.stored_param("volume"), Some(after), "{model}: the tree holds the value");
+    }
+    // a saved state that asks for a model with no drawing: the Precision sounds, and its knobs are the ones on the face
+    let mut o = open(cx, &[(&bass::DESCRIPTOR, true)], "baixo-lm");
+    set_field(&mut o, "model", Value::text("upright"));
+    o.center(leak(format!("baixo-lm-precision-volume")));
+    assert!(o.cx.debug_bounds(leak(format!("baixo-lm-jazz_v-volume"))).is_none(), "upright shows no Jazz V knob");
+}
+
+/// A preview note is always released: on the mouse-up anywhere in the window, on a move with no button (the pointer
+/// left the window), and when the window loses the focus. The fake core's note is the panel's own record
+#[gpui::test]
+fn baixo_lm_note_is_released(cx: &mut TestAppContext) {
+    use lm_plugins_modeling::bass;
+    let mut o = open(cx, &[(&bass::DESCRIPTOR, true)], "baixo-lm");
+    // the centre of the stage is on the neck (fret 9, the middle string)
+    let at = o.center("baixo-lm-fretboard");
+    let far = point(px(40.0), px(600.0));
+
+    // a press plays a note and the release anywhere ends it
+    o.cx.simulate_mouse_move(at, None, Modifiers::none());
+    o.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_some(), "the press plays a note");
+    o.cx.simulate_mouse_up(far, MouseButton::Left, Modifiers::none());
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_none(), "the release anywhere ends it");
+
+    // the pointer leaves the window with the button down, and comes back with none: the note ends
+    o.cx.simulate_mouse_move(at, None, Modifiers::none());
+    o.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_some());
+    o.cx.simulate_mouse_move(far, None, Modifiers::none());
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_none(), "a move with no button ends it");
+
+    // the window loses the focus while the note sounds: it ends
+    o.cx.simulate_mouse_move(at, None, Modifiers::none());
+    o.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_some());
+    // (the test window must be the active one for the blur to reach it)
+    o.cx.update(|window, _| window.activate_window());
+    o.settle();
+    o.cx.deactivate_window();
+    o.settle();
+    assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_none(), "losing the focus ends it");
+}

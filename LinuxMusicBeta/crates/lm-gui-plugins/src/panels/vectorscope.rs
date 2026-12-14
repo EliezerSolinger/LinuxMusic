@@ -137,6 +137,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| PanelSpec {
                 wheel_at: None,
                 peaks: None,
                 markers: None,
+                field_drag: None,
                 tag: crate::spec::SURFACE_ZOOM | 10 | (1 << 8) | (50 << 16),
             },
             "view",

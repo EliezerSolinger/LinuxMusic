@@ -293,6 +293,7 @@ fn ring(id: &'static str, x: f32, y: f32, large: bool) -> Control {
             peaks: None,
 
             markers: None,
+            field_drag: None,
             tag: 0,
         },
         id,
@@ -324,6 +325,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             peaks: None,
             // the dB range: 36 at first, 3 dB a notch, from 3 to 96
             markers: None,
+            field_drag: None,
             tag: crate::spec::SURFACE_ZOOM | 36 | (3 << 8) | (96 << 16),
         },
         "graph",
@@ -351,6 +353,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             peaks: None,
 
             markers: None,
+            field_drag: None,
             tag: 0,
         },
         "box",

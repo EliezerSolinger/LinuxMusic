@@ -190,6 +190,7 @@ fn cover(tag: u32, w: f32, h: f32, texts: bool) -> SurfaceSpec {
         peaks: None,
         tag,
         markers: None,
+        field_drag: None,
     }
 }
 

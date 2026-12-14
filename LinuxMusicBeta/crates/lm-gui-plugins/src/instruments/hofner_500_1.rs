@@ -280,6 +280,36 @@ fn staple_pickup(layer: &mut Layer, f: &Frame, y0: f32) {
 
 /// The whole instrument, drawn into `layer`: the nut at `origin.0 + 158 * k` (the headstock's tip 158 mm before it),
 /// the instrument's centre line at `origin.1`, `k` px per mm
+/// Where the drawing's strings, knobs and switches are, at the `render` origin and scale (the same transforms as
+/// [`draw`]): the two gold knobs, the two slide switches of the plate that the model selects (the bass cut and the
+/// rhythm/solo pickup; the middle slide is no choice and is not a hot spot)
+pub fn board() -> super::Board {
+    let k = 0.91;
+    let f = Frame { nut: (14.0 + 158.0 * k, SIZE.1 / 2.0), k };
+    let nut_y = [-17.25f32, -5.75, 5.75, 17.25];
+    let saddle_y = [-20.25f32, -6.75, 7.5, 21.0];
+    // a switch's two positions: its cream tab (centred 9 photo px up-left of the slot's centre: the rhythm and the bass
+    // cut out) and the slot's centre (the solo and the cut in)
+    let plate = |x: f32, y: f32| f.px(x, y);
+    let half = |cx: f32, cy: f32| (plate(cx - 9.0, cy - 9.0), plate(cx, cy));
+    let (bass_lo, bass_hi) = half(497.0, 1351.0);
+    let (pick_lo, pick_hi) = half(468.0, 1385.0);
+    super::Board {
+        nut: f.nut,
+        k,
+        scale_mm: 762.0,
+        strings: nut_y.iter().zip(saddle_y).map(|(&n, b)| (n, b)).collect(),
+        knobs: vec![
+            super::BoardKnob { param: "volume", c: plate(505.0, 1334.0), r: f.len(13.5), look: super::KnobLook::Hofner },
+            super::BoardKnob { param: "volume_2", c: plate(445.0, 1404.0), r: f.len(13.5), look: super::KnobLook::Hofner },
+        ],
+        switches: vec![
+            super::BoardSwitch { field: "bass_switch", low_key: "off", high_key: "on", low: bass_lo, high: bass_hi },
+            super::BoardSwitch { field: "pickup_select", low_key: "rhythm", high_key: "solo", low: pick_lo, high: pick_hi },
+        ],
+    }
+}
+
 pub fn draw(layer: &mut Layer, origin: P, k: f32) {
     let f = Frame { nut: (origin.0 + 158.0 * k, origin.1), k };
     let at = |along: f32, lat: f32| (f.nut.0 + along * k, f.nut.1 + lat * k);

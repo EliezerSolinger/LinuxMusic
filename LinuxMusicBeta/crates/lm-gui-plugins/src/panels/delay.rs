@@ -87,6 +87,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                     peaks: None,
 
                     markers: None,
+                    field_drag: None,
                     tag: 0,
                 },
                 "pad",

@@ -32,7 +32,9 @@ use lm_port::{
 };
 
 use crate::raster::{Canvas, Rgba};
-use crate::spec::{Bind, ButtonSpec, Kind, KnobSpec, PanelSpec, SurfaceCx, SurfaceHandle, Target, Text, ToggleSpec};
+use crate::spec::{
+    Bind, ButtonSpec, Kind, KnobSpec, NotesFn, PanelSpec, SurfaceCx, SurfaceHandle, Target, Text, ToggleSpec,
+};
 use crate::widgets::{self, Range, theme};
 use crate::{Gesture, PortHost, assets};
 
@@ -220,6 +222,8 @@ pub struct PluginPanel<H: PortHost> {
     float: Option<Float>,
     hovered: Option<usize>,
     menu: Option<Menu>,
+    /// The note a notes surface started and has not ended yet: (the track, the key)
+    note: Option<(NodeId, u8)>,
     entry: Option<Entry>,
     /// The text editor being typed in (its control)
     editing: Option<usize>,
@@ -235,10 +239,18 @@ pub struct PluginPanel<H: PortHost> {
     _observe: Subscription,
     /// Closes the open gestures when the window loses the focus (made by the first render, which has the window)
     _activation: Option<Subscription>,
+    /// The window's activation: a window that loses the focus ends a note that sounds
+    _note_activation: Option<Subscription>,
+    /// The panel's close: a note that sounds ends with it
+    _release: Subscription,
 }
 
 impl<H: PortHost> PluginPanel<H> {
     pub fn new(host: gpui::Entity<H>, node: NodeId, spec: &'static PanelSpec, cx: &mut Context<Self>) -> Self {
+        let release = cx.on_release(|p: &mut Self, cx: &mut App| {
+            let host = p.host.clone();
+            Self::end_note(&host, &mut p.note, cx);
+        });
         let schema = host.read(cx).port().plugin_schema(spec.plugin);
         // the port's pump notifies the host when something shown changed (an undo, automation, another client)
         let observe = cx.observe(&host, |p: &mut Self, _, cx| {
@@ -273,6 +285,7 @@ impl<H: PortHost> PluginPanel<H> {
             float: None,
             hovered: None,
             menu: None,
+            note: None,
             entry: None,
             editing: None,
             toggled_log: HashSet::new(),
@@ -283,6 +296,8 @@ impl<H: PortHost> PluginPanel<H> {
             timer: None,
             _observe: observe,
             _activation: None,
+            _note_activation: None,
+            _release: release,
         }
     }
 
@@ -295,7 +310,10 @@ impl<H: PortHost> PluginPanel<H> {
         c.in_view(self.view)
             && c.when.is_none_or(|(p, on)| (self.param(p, cx) >= 0.5) == on)
             && c.unless.is_none_or(|(f, v)| self.field(f, cx).as_text() != Some(v))
-            && c.only.is_none_or(|(f, v)| self.field(f, cx).as_text() == Some(v))
+            && c.only.is_none_or(|(f, v)| match c.only_by {
+                Some(key) => key(&|k: &str| self.field(k, cx)) == v,
+                None => self.field(f, cx).as_text() == Some(v),
+            })
     }
 
     fn control_at(&self, x: f32, y: f32, cx: &App) -> Option<usize> {
@@ -1095,6 +1113,43 @@ impl<H: PortHost> PluginPanel<H> {
             .unwrap_or_default()
     }
 
+    /// Starts the note a notes surface plays at the point (`x`, `y`) on the plugin's track, as a live note of the
+    /// port (`CorePort::note_on`, the same as the test keyboard's); a note still sounding is ended first. Nothing plays
+    /// where `notes` gives no key
+    fn note_on(&mut self, ctrl: usize, notes: NotesFn, x: f32, y: f32, cx: &mut Context<Self>) {
+        let c = &self.spec.controls[ctrl];
+        let (lx, ly) = (x - c.x, y - c.y);
+        let key = {
+            let field = |k: &str| self.field(k, cx);
+            notes(&field, lx, ly)
+        };
+        let Some(key) = key else { return };
+        let Some(track) = self.owner(cx) else { return };
+        self.note_off(cx);
+        self.host.update(cx, |h, _| h.port_mut().note_on(track, key, 100));
+        self.note = Some((track, key));
+        cx.notify();
+    }
+
+    /// Ends the note `note_on` started, if one sounds
+    fn note_off(&mut self, cx: &mut Context<Self>) {
+        let host = self.host.clone();
+        Self::end_note(&host, &mut self.note, cx);
+    }
+
+    /// Ends the note in `note` (the track and the key) on the port, if one sounds: the one way a note stops
+    fn end_note(host: &gpui::Entity<H>, note: &mut Option<(NodeId, u8)>, cx: &mut App) {
+        if let Some((track, key)) = note.take() {
+            host.update(cx, |h, _| h.port_mut().note_off(track, key));
+        }
+    }
+
+    /// The note that sounds, for the tests: the track and the key
+    #[cfg(test)]
+    pub fn held_note(&self) -> Option<(NodeId, u8)> {
+        self.note
+    }
+
     fn surface_down(&mut self, ctrl: usize, x: f32, y: f32, cx: &mut Context<Self>) {
         let c = &self.spec.controls[ctrl];
         let (lx, ly) = (x - c.x, y - c.y);
@@ -1134,7 +1189,12 @@ impl<H: PortHost> PluginPanel<H> {
             .with_surface(ctrl, &frame, Some(handle), cx, |s, sc| s.drag.map(|f| f(sc, handle, lx, ly)))
             .flatten()
             .unwrap_or_default();
-        if edits.is_empty() {
+        // the choice fields the drag writes (the same gesture: one undo step)
+        let choices = self
+            .with_surface(ctrl, &frame, Some(handle), cx, |s, sc| s.field_drag.map(|f| f(sc, handle, lx, ly)))
+            .flatten()
+            .unwrap_or_default();
+        if edits.is_empty() && choices.is_empty() {
             return;
         }
         let mut ops = Vec::new();
@@ -1148,6 +1208,9 @@ impl<H: PortHost> PluginPanel<H> {
                 ops.push(op);
             }
             live.push((k, v));
+        }
+        for (field, key) in choices {
+            ops.push(self.field_op(field, Value::text(key)));
         }
         let node = self.node;
         let host = self.host.clone();
@@ -1356,6 +1419,13 @@ impl<H: PortHost> PluginPanel<H> {
         }
         let c = &self.spec.controls[ctrl];
         let m = ev.modifiers;
+        if let Some(notes) = c.notes {
+            // a notes surface: a left press plays the note under the point until the release
+            if ev.button == MouseButton::Left {
+                self.note_on(ctrl, notes, x, y, cx);
+            }
+            return;
+        }
         if let Kind::Surface(s) = &c.kind {
             // a surface without handles only shows; one with takes a handle on the left button and, being the
             // control of its primary parameter, has the middle button and the menu of it
@@ -1779,6 +1849,7 @@ impl<H: PortHost> PluginPanel<H> {
             return;
         }
         self.end_drag(cx);
+        self.note_off(cx);
         self.graph_up(cx);
         self.surface_up(cx);
         self.marker_up(cx);
@@ -1917,8 +1988,10 @@ impl<H: PortHost> PluginPanel<H> {
             };
             let v = self.field(cb.field, cx);
             let i = cb.items.iter().position(|it| v.as_text() == Some(it.key)).unwrap_or(0);
-            let j = if down { (i + 1).min(cb.items.len() - 1) } else { i.saturating_sub(1) };
-            if j != i {
+            // the next choice that can be chosen (a dimmed one is skipped)
+            let open = |j: &usize| !cb.disabled.contains(&cb.items[*j].key);
+            let next = if down { (i + 1..cb.items.len()).find(open) } else { (0..i).rev().find(open) };
+            if let Some(j) = next {
                 self.set(ctrl, Value::text(cb.items[j].key), cx);
             }
             return;
@@ -2857,6 +2930,37 @@ impl<H: PortHost> PluginPanel<H> {
 }
 
 /// The last part of a path, as text
+/// Ends the note a notes surface plays when the mouse button is let go anywhere in the window, or when the pointer moves
+/// with no button down (it left the window while the note sounded, and the release came outside it). The window's
+/// listeners see every event, so the note never stays on
+fn note_guard<H: PortHost>(panel: WeakEntity<PluginPanel<H>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, _| {
+            let up = panel.clone();
+            window.on_mouse_event(move |ev: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && ev.button == MouseButton::Left {
+                    let panel = up.clone();
+                    cx.defer(move |cx| {
+                        let _ = panel.update(cx, |p, cx| p.note_off(cx));
+                    });
+                }
+            });
+            let moved = panel.clone();
+            window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
+                if phase == DispatchPhase::Bubble && ev.pressed_button.is_none() {
+                    let panel = moved.clone();
+                    cx.defer(move |cx| {
+                        let _ = panel.update(cx, |p, cx| p.note_off(cx));
+                    });
+                }
+            });
+        },
+    )
+    .absolute()
+    .size(px(0.))
+}
+
 fn m_shift(ev: &MouseDownEvent) -> bool {
     ev.modifiers.shift
 }
@@ -2996,6 +3100,13 @@ impl<H: PortHost> Render for PluginPanel<H> {
         if self._activation.is_none() {
             self._activation = Some(crate::host::guard_activation(self.host.clone(), window, cx));
         }
+        if self._note_activation.is_none() {
+            self._note_activation = Some(cx.observe_window_activation(window, |p: &mut Self, window, cx| {
+                if !window.is_window_active() {
+                    p.note_off(cx);
+                }
+            }));
+        }
         let spec = self.spec;
         let z = self.zoom;
         let (w, h) = (spec.size.0 * z, spec.size.1 * z);
@@ -3057,6 +3168,7 @@ impl<H: PortHost> Render for PluginPanel<H> {
             .h(px(h)),
         );
         root = root.child(crate::host::release_guard(self.host.downgrade()));
+        root = root.child(note_guard(cx.entity().downgrade()));
         // the controls' places, for the tests and the accessibility tree (no paint, no hitbox)
         for c in spec.controls.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c) {
             let (cw, ch) = c.size();
@@ -3187,16 +3299,24 @@ impl<H: PortHost> PluginPanel<H> {
                 .gap(px(4.))
                 .px(px(6.))
                 .py(px(2.))
-                .hover(|s| s.bg(rgb(theme::MENU_HOVER)))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |p, _, _, cx| {
-                        cx.stop_propagation();
-                        p.menu = None;
-                        p.pressed = None;
-                        p.set(ctrl, Value::text(key), cx);
-                    }),
+                .hover(|s| s.bg(rgb(theme::MENU_HOVER)));
+            if cb.disabled.contains(&key) {
+                // a choice not yet available: dimmed, with "em breve", and no click
+                row = row.text_color(rgb(theme::MENU_CAPTION)).child(item.text.show()).child(
+                    div().text_size(px(theme::DEFAULT_FONT_PX - 2.0)).child(crate::i18n::tr("Coming soon")),
                 );
+                list = list.child(row);
+                continue;
+            }
+            row = row.on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |p, _, _, cx| {
+                    cx.stop_propagation();
+                    p.menu = None;
+                    p.pressed = None;
+                    p.set(ctrl, Value::text(key), cx);
+                }),
+            );
             if on {
                 row = row.bg(rgb(theme::MENU_CAPTION));
             }

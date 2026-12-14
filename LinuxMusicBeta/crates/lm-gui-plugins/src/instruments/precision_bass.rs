@@ -299,6 +299,27 @@ fn maple_finish(layer: &mut Layer, nk: &Neck, k: f32) {
 
 /// The whole instrument, drawn into `layer`: the nut at `origin.0 + 227 * k`, the instrument's centre line at
 /// `origin.1`, `k` px per mm. Traced from a photograph of a '57 reissue (scale-corrected on the 34-inch scale)
+/// Where the drawing's strings and knobs are, at the `render` origin and scale (the same transforms as [`draw`])
+pub fn board() -> super::Board {
+    let k = 0.84;
+    let nut = (14.0 + 227.0 * k, SIZE.1 / 2.0);
+    let body = (nut.0 + 555.0 * k, nut.1);
+    let b = |x: f32, y: f32| (body.0 + x * k, body.1 + y * k);
+    let top = super::KnobLook::Top(KnobTop::Knurled);
+    super::Board {
+        nut,
+        k,
+        scale_mm: 864.0,
+        // E A D G, the E at the top
+        strings: vec![(-17.25, -27.75), (-5.75, -9.25), (5.75, 9.25), (17.25, 27.75)],
+        knobs: vec![
+            super::BoardKnob { param: "volume", c: b(248.0, 112.0), r: 9.5 * k, look: top },
+            super::BoardKnob { param: "tone", c: b(301.0, 121.0), r: 9.5 * k, look: top },
+        ],
+        switches: Vec::new(),
+    }
+}
+
 pub fn draw(layer: &mut Layer, origin: P, k: f32) {
     let nut = (origin.0 + 227.0 * k, origin.1);
     let at = |x: f32, y: f32| (nut.0 + x * k, nut.1 + y * k);
