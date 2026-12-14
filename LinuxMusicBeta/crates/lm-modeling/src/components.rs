@@ -82,6 +82,8 @@ pub enum StringMaterial {
     Nylon,
     /// High-carbon piano wire.
     PianoWire,
+    /// Gut (animal intestine), as the upright bass's plain and wound gut sets.
+    Gut,
 }
 
 /// How the string is wound.
@@ -145,15 +147,83 @@ crate::preset! {
         inharm_scale: f32 = 1.0,
         /// The new-to-old curve.
         age: AgeCurve = AgeCurve::NONE,
+        /// Mixed sets: how many of the highest-pitched strings use the `top_*` fields instead (0: one set for all
+        /// strings). A guitarron's set is wound on its three lowest strings and nylon on its three highest:
+        /// `top_count` 3 **[src: docs/baixo-lm-models.md 5]**.
+        top_count: u8 = 0,
+        /// Material of the top strings.
+        top_material: StringMaterial = StringMaterial::Nylon,
+        /// Winding of the top strings.
+        top_winding: Winding = Winding::Plain,
+        /// Outer diameter of the top strings, mm.
+        top_gauge_mm: f32 = 0.7,
+        /// Linear density of the top strings, kg/m.
+        top_linear_density_kg_m: f32 = 7.0e-4,
+        /// Tension of each top string, newtons (equal-tension assumption, as `impedance_at`).
+        top_tension_n: f32 = 30.0,
+        /// Young's modulus of the top strings' core, Pa.
+        top_stiffness_e_pa: f32 = 3.0e9,
+        /// Decay to -60 dB of the top strings' low partials, seconds.
+        top_t60_low_s: f32 = 4.0,
+        /// Decay to -60 dB of the top strings at the top of the band, seconds.
+        top_t60_high_s: f32 = 0.3,
+        /// Inharmonicity multiplier of the top strings.
+        top_inharm_scale: f32 = 1.0,
     }
 }
 
 lerp_impl!(StringSet {
-    lin: [gauge_mm],
-    log: [tension_n, linear_density_kg_m, core_density_kg_m3, stiffness_e_pa, t60_low_s, t60_high_s, inharm_scale],
-    step: [material, winding],
+    lin: [gauge_mm, top_gauge_mm],
+    log: [
+        tension_n,
+        linear_density_kg_m,
+        core_density_kg_m3,
+        stiffness_e_pa,
+        t60_low_s,
+        t60_high_s,
+        inharm_scale,
+        top_linear_density_kg_m,
+        top_tension_n,
+        top_stiffness_e_pa,
+        top_t60_low_s,
+        top_t60_high_s,
+        top_inharm_scale
+    ],
+    step: [material, winding, top_count, top_material, top_winding],
     sub: [age]
 });
+
+impl StringSet {
+    /// The set of the top strings of a mixed set, as a set of its own (its own material, winding, mass, tension and
+    /// decays; the age curve of the set). For a set with no top strings this is the set itself, unchanged in the
+    /// fields that matter to a string.
+    pub fn top_set(&self) -> StringSet {
+        StringSet {
+            material: self.top_material,
+            winding: self.top_winding,
+            gauge_mm: self.top_gauge_mm,
+            linear_density_kg_m: self.top_linear_density_kg_m,
+            tension_n: self.top_tension_n,
+            stiffness_e_pa: self.top_stiffness_e_pa,
+            t60_low_s: self.top_t60_low_s,
+            t60_high_s: self.top_t60_high_s,
+            inharm_scale: self.top_inharm_scale,
+            top_count: 0,
+            ..*self
+        }
+    }
+
+    /// The set that string `index` (0 = the lowest pitch) of an `n`-string instrument uses: this set, or its top set
+    /// for the `top_count` highest-pitched strings.
+    pub fn for_string(&self, index: usize, n: usize) -> StringSet {
+        if self.top_count == 0 || index + (self.top_count as usize) < n { *self } else { self.top_set() }
+    }
+
+    /// Whether this is a mixed set (its top strings differ from the rest).
+    pub fn is_mixed(&self) -> bool {
+        self.top_count > 0
+    }
+}
 
 impl StringSet {
     /// Characteristic impedance `Z = sqrt(T mu)` (kg/s) of the string of this set that sounds `hz` on a scale of
@@ -249,6 +319,7 @@ pub static ROUNDWOUND_NICKEL_045_105: Layer<StringSetO> = Layer::root(
         t60_high_s: Some(1.4),
         inharm_scale: Some(0.35),
         age: Some(AgeCurve { t60_low_mult: 0.85, t60_high_mult: 0.22, inharm_mult: 1.1, mass_mult: 1.02 }),
+        ..StringSetO::NONE
     },
 );
 
@@ -273,6 +344,95 @@ pub static FLATWOUND_SS: Layer<StringSetO> = Layer::over(
         inharm_scale: Some(0.5),
         age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.6, inharm_mult: 1.05, mass_mult: 1.01 }),
         ..StringSetO::NONE
+    },
+);
+
+/// Upright bass scale, metres: 105 cm **[brief; see models/upright.rs]**.
+pub const UPRIGHT_SCALE_M: f32 = 1.05;
+/// The E1 of the upright at 105 cm and 41.203 Hz: `(2 L f)^2` (m/s)^2, the tension reference of the upright sets.
+const UPRIGHT_E1_C2: f32 = (2.0 * UPRIGHT_SCALE_M * 41.203) * (2.0 * UPRIGHT_SCALE_M * 41.203);
+
+/// Upright bass, plain gut E1 (the old set, as used in baroque, rockabilly and bluegrass work): gut is about 1300
+/// kg/m^3 **[guess]**, a 3.5 mm E1 **[guess]**; `mu = pi/4 d^2 rho = 0.0125 kg/m` and `T = mu (2 L f)^2 = 94 N`
+/// **[calc]**. Its modulus, decays and inharmonicity are **[guess]**: gut is less stiff than steel, so its B is
+/// lower.
+pub static GUT_UPRIGHT_E1: Layer<StringSetO> = Layer::root(
+    "gut-upright-e1",
+    StringSetO {
+        material: Some(StringMaterial::Gut),
+        winding: Some(Winding::Plain),
+        gauge_mm: Some(3.5),
+        linear_density_kg_m: Some(0.0125),
+        tension_n: Some(0.0125 * UPRIGHT_E1_C2),
+        core_density_kg_m3: Some(1300.0),
+        stiffness_e_pa: Some(5.0e9),
+        t60_low_s: Some(4.0),
+        t60_high_s: Some(0.5),
+        inharm_scale: Some(0.5),
+        age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.6, inharm_mult: 1.0, mass_mult: 1.02 }),
+        ..StringSetO::NONE
+    },
+);
+
+/// Upright bass, steel orchestral E1 (the modern set): a 1.5 mm plain steel E1 **[guess]**, `mu = pi/4 d^2 rho =
+/// 0.0139 kg/m` at 7850 kg/m^3 and `T = mu (2 L f)^2 = 104 N` (23 lbf, the class of the orchestral steel sets)
+/// **[calc; the gauge and the decays are guesses]**. Stiffer than gut: its B is higher **[guess]**.
+pub static STEEL_ORCHESTRAL_UPRIGHT_E1: Layer<StringSetO> = Layer::root(
+    "steel-orchestral-upright-e1",
+    StringSetO {
+        material: Some(StringMaterial::Steel),
+        winding: Some(Winding::Plain),
+        gauge_mm: Some(1.5),
+        linear_density_kg_m: Some(0.0139),
+        tension_n: Some(0.0139 * UPRIGHT_E1_C2),
+        core_density_kg_m3: Some(7850.0),
+        stiffness_e_pa: Some(2.0e11),
+        t60_low_s: Some(7.0),
+        t60_high_s: Some(1.5),
+        inharm_scale: Some(1.0),
+        age: Some(AgeCurve { t60_low_mult: 0.8, t60_high_mult: 0.4, inharm_mult: 1.05, mass_mult: 1.02 }),
+        ..StringSetO::NONE
+    },
+);
+
+/// Guitarron reference scale, metres: not published (docs/baixo-lm-models.md 5). The tensions of its set are given
+/// at this scale **[guess]**; the model's own scale stays unknown until measured.
+pub const GUITARRON_REF_SCALE_M: f32 = 0.90;
+/// The guitarron's lowest string, A1 at 55 Hz: `(2 L f)^2` at the reference scale.
+const GUITARRON_A1_C2: f32 = (2.0 * GUITARRON_REF_SCALE_M * 55.0) * (2.0 * GUITARRON_REF_SCALE_M * 55.0);
+/// The guitarron's A2 (the lowest of its nylon strings sits at A2, 110 Hz) at the reference scale.
+const GUITARRON_A2_C2: f32 = (2.0 * GUITARRON_REF_SCALE_M * 110.0) * (2.0 * GUITARRON_REF_SCALE_M * 110.0);
+
+/// Guitarron, mixed set: the three lowest-pitched strings (A1, D2, G2) wound metal, the three highest (A2, C3, E3)
+/// nylon **[src: docs/baixo-lm-models.md 5, Wikipedia: nylon on the high three, wound metal on the low three]**. The
+/// set describes the wound strings (the base); `top_*` the nylon ones, `top_count` 3. Wound: a 1.8 mm round winding,
+/// `mu = 0.0150 kg/m` **[guess]**, tension 147 N at A1 on the reference scale **[calc]**. Nylon: 0.9 mm,
+/// `mu = pi/4 d^2 rho = 7.25e-4 kg/m` at 1140 kg/m^3, tension 28 N at A2 on the reference scale **[calc]**. Every
+/// material, gauge, decay and B here is a **[guess]** until a builder's spec or a measured instrument.
+pub static NYLON_WOUND_GUITARRON: Layer<StringSetO> = Layer::root(
+    "nylon-wound-guitarron",
+    StringSetO {
+        material: Some(StringMaterial::NickelWound),
+        winding: Some(Winding::Round),
+        gauge_mm: Some(1.8),
+        linear_density_kg_m: Some(0.0150),
+        tension_n: Some(0.0150 * GUITARRON_A1_C2),
+        core_density_kg_m3: Some(7850.0),
+        stiffness_e_pa: Some(2.0e11),
+        t60_low_s: Some(6.0),
+        t60_high_s: Some(0.8),
+        inharm_scale: Some(0.35),
+        age: Some(AgeCurve { t60_low_mult: 0.85, t60_high_mult: 0.3, inharm_mult: 1.1, mass_mult: 1.02 }),
+        top_count: Some(3),
+        top_material: Some(StringMaterial::Nylon),
+        top_winding: Some(Winding::Plain),
+        top_gauge_mm: Some(0.9),
+        top_linear_density_kg_m: Some(7.25e-4),
+        top_tension_n: Some(7.25e-4 * GUITARRON_A2_C2),
+        top_stiffness_e_pa: Some(3.0e9),
+        top_t60_low_s: Some(4.0),
+        top_t60_high_s: Some(0.3),
+        top_inharm_scale: Some(1.0),
     },
 );
 
@@ -323,6 +483,7 @@ pub static NYLON_CLASSICAL_NORMAL_TENSION: Layer<StringSetO> = Layer::root(
         t60_high_s: Some(0.3),
         inharm_scale: Some(1.0),
         age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.5, inharm_mult: 1.0, mass_mult: 1.01 }),
+        ..StringSetO::NONE
     },
 );
 
@@ -609,19 +770,20 @@ pub struct PickupRig {
 pub static NO_PICKUPS: PickupSetup = PickupSetup { name: "none", pickups: &[] };
 pub static NO_RIG: PickupRig = PickupRig { setup: &NO_PICKUPS, wiring: &NO_WIRING };
 
-/// Precision: one split coil about 0.2 of the scale length from the bridge **[guess: nominal Fender layout,
-/// measure on a drawing]**.
+/// Precision: one split coil about 0.165 of the scale length from the bridge, 137 to 152 mm from the bridge over
+/// the 864 mm scale **[forum-based, docs/baixo-lm-precision.md 4: 0.165 +/- 0.01]**.
 pub static PRECISION_SETUP: PickupSetup =
-    PickupSetup { name: "precision", pickups: &[PickupAt { pickup: &PRECISION_SPLIT_COIL, position: 0.2 }] };
+    PickupSetup { name: "precision", pickups: &[PickupAt { pickup: &PRECISION_SPLIT_COIL, position: 0.165 }] };
 /// The Precision's pickup and its wiring.
 pub static PRECISION_RIG: PickupRig = PickupRig { setup: &PRECISION_SETUP, wiring: &PRECISION_WIRING };
 
-/// Jazz: bridge and neck single coils, about 0.09 and 0.25 of the scale length **[guess: nominal layout]**.
+/// Jazz '60s: bridge and neck single coils 91 mm (3.6 in) apart centre to centre **[src: Wikipedia, 1960 to 1970]**.
+/// The bridge pickup at 0.09 of the scale **[guess]**; the neck one at 0.09 + 91 mm / 863.6 mm = 0.1954 **[calc]**.
 pub static JAZZ_SETUP: PickupSetup = PickupSetup {
     name: "jazz",
     pickups: &[
         PickupAt { pickup: &JAZZ_BRIDGE_SINGLE, position: 0.09 },
-        PickupAt { pickup: &JAZZ_NECK_SINGLE, position: 0.25 },
+        PickupAt { pickup: &JAZZ_NECK_SINGLE, position: 0.1954 },
     ],
 };
 /// The Jazz Bass's pickups and their wiring.
@@ -671,6 +833,9 @@ pub enum Wood {
     Spruce,
     /// Rosewood.
     Rosewood,
+    /// Ebony: the fingerboard of the upright bass and of the classical fretless basses **[src: general practice]**.
+    /// Its density and modulus are not in the table of the bodies: a board wood only (the neck's mass is its own).
+    Ebony,
 }
 
 crate::preset! {
@@ -783,11 +948,16 @@ crate::preset! {
         board_wood: Wood = Wood::Rosewood,
         /// Mass of the neck, kg.
         mass_kg: f32 = 0.45,
+        /// Nut width (the spacing of the nut's slots across the fingerboard, from the outside strings' centres to
+        /// the edges, as the maker quotes it), mm. Modern Fender 1.625 in = 41.3 mm **[src: docs/baixo-lm-precision.md]**.
+        nut_width_mm: f32 = 41.3,
+        /// Fingerboard radius, mm. Modern Fender 9.5 in = 241 mm **[src: docs/baixo-lm-precision.md, retailer quoting Fender]**.
+        fingerboard_radius_mm: f32 = 241.0,
     }
 }
 
 lerp_impl!(NeckDef {
-    lin: [fret_width_mm, fret_height_mm],
+    lin: [fret_width_mm, fret_height_mm, nut_width_mm, fingerboard_radius_mm],
     log: [scale_length_m, mass_kg],
     step: [frets, neck_wood, board_wood],
     sub: []
@@ -797,7 +967,8 @@ lerp_impl!(NeckDef {
 // 0.62865 m **[src: manufacturers' published specifications]**. Fret wire 0.080 x 0.043 in = 2.03 x 1.09 mm
 // (the "vintage" class of the Dunlop fret wire catalogue) **[verify]**. Neck masses **[guess]**.
 
-/// Maple neck, 34 in, 20 frets, rosewood board, vintage wire (Precision 1960 class).
+/// Maple neck, 34 in, 20 frets, rosewood board, vintage wire (Precision 1960 class). Nut 41.3 mm and radius 241 mm:
+/// the modern Fender figures of the Precision **[src: docs/baixo-lm-precision.md; the '57 nut is unverified]**.
 pub static NECK_MAPLE_BASS_34_20: Layer<NeckDefO> = Layer::root(
     "neck-maple-bass-34-20",
     NeckDefO {
@@ -808,6 +979,8 @@ pub static NECK_MAPLE_BASS_34_20: Layer<NeckDefO> = Layer::root(
         neck_wood: Some(Wood::Maple),
         board_wood: Some(Wood::Rosewood),
         mass_kg: Some(0.8),
+        nut_width_mm: Some(41.3),
+        fingerboard_radius_mm: Some(241.0),
     },
 );
 /// The same neck with a maple board (the 1970s variant of section 3.3).
@@ -827,6 +1000,7 @@ pub static NECK_MAPLE_STRAT_25_5_21: Layer<NeckDefO> = Layer::root(
         neck_wood: Some(Wood::Maple),
         board_wood: Some(Wood::Rosewood),
         mass_kg: Some(0.45),
+        ..NeckDefO::NONE
     },
 );
 /// Mahogany neck, 24.75 in, 22 frets (Les Paul class).
@@ -942,7 +1116,7 @@ pub static BRIDGE_ACOUSTIC_BONE: Layer<BridgeDefO> = Layer::root(
 );
 
 /// Resolve every layer of this module: used by the tests and by anything that wants to list all examples.
-pub fn all_string_sets() -> [&'static Layer<StringSetO>; 8] {
+pub fn all_string_sets() -> [&'static Layer<StringSetO>; 11] {
     [
         &ROUNDWOUND_NICKEL_045_105,
         &FLATWOUND_SS,
@@ -952,6 +1126,9 @@ pub fn all_string_sets() -> [&'static Layer<StringSetO>; 8] {
         &PLAIN_STEEL_010,
         &PHOSPHOR_BRONZE_012_054,
         &PIANO_WIRE_A4,
+        &GUT_UPRIGHT_E1,
+        &STEEL_ORCHESTRAL_UPRIGHT_E1,
+        &NYLON_WOUND_GUITARRON,
     ]
 }
 
@@ -1105,6 +1282,74 @@ mod tests {
         assert!(BRIDGE_STRAT_TREMOLO.resolve().mass_kg > BRIDGE_FENDER_BASS_STEEL.resolve().mass_kg);
         assert_eq!(BRIDGE_STRAT_TREMOLO.resolve().material, BridgeMaterial::Steel);
         assert_eq!(BRIDGE_ACOUSTIC_BONE.resolve().material, BridgeMaterial::Bone);
+    }
+
+    #[test]
+    fn the_precision_pickup_sits_at_0_165_of_the_scale() {
+        // docs/baixo-lm-precision.md 4: 137 to 152 mm from the bridge over 864 mm
+        assert_eq!(PRECISION_SETUP.pickups[0].position, 0.165);
+        let mm = PRECISION_SETUP.pickups[0].position * 863.6;
+        assert!(mm > 137.0 - 2.0 && mm < 152.0 + 2.0, "{mm} mm");
+    }
+
+    #[test]
+    fn the_jazz_pickups_are_91_mm_apart() {
+        let gap = (JAZZ_SETUP.pickups[1].position - JAZZ_SETUP.pickups[0].position) * 863.6;
+        assert!((gap - 91.0).abs() < 0.5, "{gap} mm");
+    }
+
+    #[test]
+    fn nut_width_and_fingerboard_radius_carry_their_sourced_values() {
+        // Precision: 1.625 in nut and 9.5 in radius, the modern Fender figures (docs/baixo-lm-precision.md)
+        let p = NECK_MAPLE_BASS_34_20.resolve();
+        assert!((p.nut_width_mm - 41.3).abs() < 1e-4 && (p.fingerboard_radius_mm - 241.0).abs() < 1e-4);
+        // a field a layer does not set takes the root default (the same figures)
+        assert_eq!(NECK_MAPLE_STRAT_25_5_21.resolve().nut_width_mm, 41.3);
+        // a neck layer over the base changes only its own
+        let j = NeckDefO { nut_width_mm: Some(38.1), ..NeckDefO::NONE };
+        assert_eq!(j.nut_width_mm, Some(38.1));
+    }
+
+    #[test]
+    fn ebony_is_a_wood_for_boards() {
+        assert_eq!(NECK_MAPLE_BASS_34_20.resolve().board_wood, Wood::Rosewood);
+        let n = NeckDefO { board_wood: Some(Wood::Ebony), ..NeckDefO::NONE };
+        assert_eq!(n.board_wood, Some(Wood::Ebony));
+    }
+
+    #[test]
+    fn upright_and_guitarron_sets_resolve_with_their_materials_and_consistent_tensions() {
+        let gut = GUT_UPRIGHT_E1.resolve();
+        let steel = STEEL_ORCHESTRAL_UPRIGHT_E1.resolve();
+        assert_eq!((gut.material, steel.material), (StringMaterial::Gut, StringMaterial::Steel));
+        assert!(gut.inharm_scale < steel.inharm_scale && gut.stiffness_e_pa < steel.stiffness_e_pa);
+        assert!(steel.tension_n > gut.tension_n, "a heavier steel E1 at the same pitch and scale");
+        for (s, name) in [(gut, "gut"), (steel, "steel")] {
+            let want = f64::from(s.linear_density_kg_m) * (2.0 * 1.05 * 41.203f64).powi(2);
+            assert!((f64::from(s.tension_n) - want).abs() / want < 0.01, "{name}");
+        }
+        let g = NYLON_WOUND_GUITARRON.resolve();
+        assert!(g.is_mixed() && g.top_count == 3);
+        assert_eq!(g.top_material, StringMaterial::Nylon);
+        let top = g.top_set();
+        assert_eq!((top.material, top.winding, top.top_count), (StringMaterial::Nylon, Winding::Plain, 0));
+        assert!(top.linear_density_kg_m < g.linear_density_kg_m);
+        // the strings: the bottom three use the set, the top three the nylon
+        assert_eq!(g.for_string(0, 6).material, g.material);
+        assert_eq!(g.for_string(5, 6).material, StringMaterial::Nylon);
+        // a set with no top strings is the same set for every string
+        let r = ROUNDWOUND_NICKEL_045_105.resolve();
+        assert!(!r.is_mixed() && r.for_string(5, 6) == r);
+    }
+
+    #[test]
+    fn a_mixed_set_lerps_between_its_own_top_and_base() {
+        let a = NYLON_WOUND_GUITARRON.resolve();
+        let b = ROUNDWOUND_NICKEL_045_105.resolve();
+        assert_eq!(StringSet::lerp(&a, &b, 0.0), a);
+        assert_eq!(StringSet::lerp(&a, &b, 1.0), b);
+        let m = StringSet::lerp(&a, &b, 0.5);
+        assert!(m.top_tension_n > a.top_tension_n.min(b.top_tension_n) - 1e-3);
     }
 
     #[test]

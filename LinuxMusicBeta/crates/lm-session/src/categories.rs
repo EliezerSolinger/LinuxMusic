@@ -470,7 +470,10 @@ pub(crate) const INSTRUMENTS: &[Cat] = &[
     Cat {
         key: "physical",
         name: "Physical models",
-        subs: &[Sub { key: "strings-and-mallets", name: "Strings and mallets", ids: &["mallets", "vibed"] }],
+        subs: &[
+            Sub { key: "strings-and-mallets", name: "Strings and mallets", ids: &["mallets", "vibed"] },
+            Sub { key: "basses", name: "Basses", ids: &["baixo-lm"] },
+        ],
     },
 ];
 

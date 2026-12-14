@@ -447,6 +447,7 @@ pub fn plugin_description(id: &str) -> Option<&'static str> {
         ("freeboy", "The Game Boy sound chip"),
         ("frequencyshifter", "Moves every frequency by a fixed amount"),
         ("granularpitchshifter", "Shifts the pitch with grains"),
+        ("baixo-lm", "A physically modelled bass guitar: strings, fretting hand, pickups and pots"),
         ("kicker", "A bass drum made of a sweeping sine"),
         ("syndrum", "A drum of a damped spring whose pitch falls as it rings, its force set by the velocity"),
         ("cmtorgan", "An additive organ: six harmonics of a pipe organ's stops, one voice per note"),

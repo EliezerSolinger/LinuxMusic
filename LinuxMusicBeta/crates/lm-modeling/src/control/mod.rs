@@ -6,14 +6,25 @@
 //! plugin crate maps them), so models and the lab can drive it with plain numbers.
 
 pub mod articulation;
+pub mod damper;
+pub mod fingering;
 pub mod fretting;
 pub mod mpe;
 pub mod noises;
 pub mod pedal;
+pub mod strum;
+pub mod tremolo;
+
+pub use fingering::{Fingering, FingeringWeights};
+pub use strum::{Direction, StrumConfig, StrumPluck};
+pub use tremolo::{TremoloBridge, TremoloConfig, TremoloString};
+pub mod piano_pedals;
 
 pub use articulation::{
     Articulation, ArticulationMap, ArticulationSelector, ArticulationSet, AutoRules, NoteFacts, Resolution,
 };
+pub use damper::{Damper, DamperParams, has_damper};
+pub use piano_pedals::{DamperRack, PianoPedals};
 pub use fretting::{FretState, FrettingConfig, FrettingHand, Vibrato, VibratoKind};
 pub use mpe::{CHANNELS, Expr, Fingered, FingeringPolicy, IdentityRouter, NoteSlot, NoteTable, StringChannels};
 pub use noises::{NoiseConfig, NoiseController, winding_pitch_m};

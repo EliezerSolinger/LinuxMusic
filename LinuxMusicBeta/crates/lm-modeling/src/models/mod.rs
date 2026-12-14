@@ -16,6 +16,7 @@ use crate::pickup::circuit::{
 pub mod guitarron;
 pub mod hofner_500_1;
 pub mod jazz_bass;
+pub mod precision;
 pub mod siodoni_2;
 pub mod stingray;
 pub mod upright;
@@ -23,18 +24,14 @@ pub mod upright;
 /// A unit that is not there (the wiring schematic's fixed-size arrays).
 pub(crate) const UNIT_UNUSED: UnitSpec = UnitSpec { first_coil: 0, n_coils: 1, mutual_k: 0.0, volume: 0, tone: None };
 /// A selector position with every unit off.
-pub(crate) const POSITION_OFF: SwitchPosition = SwitchPosition { units: [UnitHookup::OFF; MAX_UNITS] };
+pub(crate) const POSITION_OFF: SwitchPosition = SwitchPosition { units: [UnitHookup::OFF; MAX_UNITS], bass_cut: false };
 /// An audio-taper volume pot of `ohms`, no bleed.
 pub(crate) const fn audio_pot(ohms: f32) -> PotSpec {
     PotSpec { ohms, taper: Taper::Audio, bleed: None }
 }
-/// An audio-taper tone circuit: pot of `ohms` with a cap of `cap_f`.
-pub(crate) const fn audio_tone(ohms: f32, cap_f: f32) -> ToneSpec {
-    ToneSpec { pot_ohms: ohms, taper: Taper::Audio, cap_f }
-}
 /// The unused volume and tone slots of a wiring schematic.
 pub(crate) const POT_UNUSED: PotSpec = PotSpec { ohms: 1.0e9, taper: Taper::Linear, bleed: None };
-pub(crate) const TONE_UNUSED: ToneSpec = ToneSpec { pot_ohms: 1.0, taper: Taper::Linear, cap_f: 1e-9 };
+pub(crate) const TONE_UNUSED: ToneSpec = ToneSpec { pot_ohms: 1.0, taper: Taper::Linear, cap_f: 1e-9, on_sum: false };
 
 /// Fill the fixed-size selector and pot arrays of a schematic with the used entries first, the rest unused.
 pub(crate) const fn positions_of<const N: usize>(used: [SwitchPosition; N]) -> [SwitchPosition; MAX_POSITIONS] {
@@ -82,6 +79,7 @@ pub(crate) const fn schematic<const U: usize, const P: usize, const V: usize, co
         volumes: v,
         n_tones: T as u8,
         tones: t,
+        bass_cut: None,
     }
 }
 

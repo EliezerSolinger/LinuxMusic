@@ -3,27 +3,31 @@
 
 use super::biquad::Biquad;
 
-/// The preamp's constants (band edges and ranges are per model; the values in `presets` are unverified).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct ActivePreamp {
-    /// Linear gain of the buffer.
-    pub gain: f32,
-    /// Bass shelf corner, Hz.
-    pub bass_hz: f32,
-    /// Bass boost and cut at the ends of the control, dB.
-    pub bass_range_db: f32,
-    /// Mid peak centre, Hz.
-    pub mid_hz: f32,
-    /// Mid peak Q.
-    pub mid_q: f32,
-    /// Mid range, dB (0: a 2-band preamp).
-    pub mid_range_db: f32,
-    /// Treble shelf corner, Hz.
-    pub treble_hz: f32,
-    /// Treble range, dB.
-    pub treble_range_db: f32,
-    /// Output swing before the supply clips it, volts (a soft limit: 18 V battery gives roughly 8 V).
-    pub headroom_v: f32,
+crate::preset! {
+    /// The preamp's constants (band edges and ranges are per model; the values in `presets` are the sourced or
+    /// [guess] ones). The root is a flat, unity preamp that does not clip. A model holds one as its preamp slot
+    /// (`ModelPreset::preamp`); the magnetic stage takes it as `MagneticParams::preamp`.
+    pub struct ActivePreamp / ActivePreampO {
+        /// Linear gain of the buffer.
+        gain: f32 = 1.0,
+        /// Bass shelf corner, Hz.
+        bass_hz: f32 = 100.0,
+        /// Bass boost and cut at the ends of the control, dB (symmetric: one range per band).
+        bass_range_db: f32 = 0.0,
+        /// Mid peak centre, Hz.
+        mid_hz: f32 = 500.0,
+        /// Mid peak Q.
+        mid_q: f32 = 1.0,
+        /// Mid range, dB (0: a 2-band preamp).
+        mid_range_db: f32 = 0.0,
+        /// Treble shelf corner, Hz.
+        treble_hz: f32 = 3000.0,
+        /// Treble range, dB.
+        treble_range_db: f32 = 0.0,
+        /// Output swing before the supply clips it, volts (a soft limit). A 9 V battery gives about 4 V of swing
+        /// **[guess: half of the 8 V of the 18 V figure, scaled to 9 V]**; the root is unlimited.
+        headroom_v: f32 = 1.0e6,
+    }
 }
 
 /// The preamp's knobs, `0..=1`, 0.5 flat.

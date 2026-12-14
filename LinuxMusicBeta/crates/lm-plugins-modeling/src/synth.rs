@@ -90,8 +90,22 @@ impl<M: Model> ModelSynth<M> {
         keyswitch_base: u8,
         articulation_cc: u8,
     ) -> Self {
+        let chain = M::build_tuned(rate, &controls, &tuning);
+        Self::with_chain(chain, rate, controls, tuning, keyswitch_base, articulation_cc)
+    }
+
+    /// As [`new_tuned`](Self::new_tuned) with a chain the caller built (off the audio thread) from more than the
+    /// general controls: a string set, a variation. The router comes from the model as usual
+    pub fn with_chain(
+        chain: M::Chain,
+        rate: SampleRate,
+        controls: Controls,
+        tuning: TuningGrid,
+        keyswitch_base: u8,
+        articulation_cc: u8,
+    ) -> Self {
         Self {
-            chain: M::build_tuned(rate, &controls, &tuning),
+            chain,
             tuning,
             router: M::router(&controls),
             selector: ArticulationSelector::new(M::ARTICULATIONS, keyswitch_base, articulation_cc),
@@ -130,6 +144,11 @@ impl<M: Model> ModelSynth<M> {
     /// The articulation selector
     pub fn selector(&self) -> &ArticulationSelector {
         &self.selector
+    }
+
+    /// The articulation selector, mutably (the instrument's own default articulation)
+    pub fn selector_mut(&mut self) -> &mut ArticulationSelector {
+        &mut self.selector
     }
 
     /// The sounding notes

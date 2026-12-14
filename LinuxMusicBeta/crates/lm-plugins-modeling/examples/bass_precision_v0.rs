@@ -1,7 +1,8 @@
-//! Precision v0: a provisional bass voice built directly from lm-modeling's real stages (no preset, no body), for
-//! listening. Per note: pluck exciter (finger / picked-style / slap / palm-muted) -> waveguide string with the measured
-//! inharmonicity and per-partial T60 -> the Precision split-coil magnetic pickup and its volume/tone wiring
-//! (`components::PRECISION_RIG`, `pickup::adapter`) -> output at the pickup calibration (1 V = 0 dBFS).
+//! Precision v0: the Precision voice of the library (`lm_modeling::models::precision`, the model of the Baixo LM
+//! plugin), for listening and measuring. Per note: pluck exciter (finger / pick / slap / palm-muted) -> waveguide string
+//! with the measured inharmonicity and per-partial T60 -> the Precision split-coil magnetic pickup and its volume/tone
+//! wiring (`components::PRECISION_RIG`) -> output at the pickup calibration (1 V = 0 dBFS). This file only plays the
+//! audition lines through the library's chain and measures them.
 //!
 //! `cargo run --release -p lm-plugins-modeling --example bass_precision_v0 [OUTPUT_DIR]`
 //! (default output: /Users/castrot1/Desktop/baixo-lm-audicao/, files `<name>_precision_v0.wav`)
@@ -12,271 +13,49 @@ mod lines;
 #[path = "../../lm-modeling-lab/src/analysis/attack.rs"]
 mod attack_est;
 
+
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use lines::{Art, Line, Note, all};
-use lm_modeling::components::{FLATWOUND_SS, Winding};
-use lm_modeling::control::{FrettingConfig, FrettingHand, NoiseConfig, NoiseController, Vibrato, VibratoKind};
-use lm_modeling::excite::noise::{NoiseExciter, NoiseParams};
-use lm_modeling::chain::{Chain, ChainOps, ChainOut, ChainParams};
-use lm_modeling::components::{PRECISION_RIG, ROUNDWOUND_NICKEL_045_105};
-use lm_modeling::excite::{Pick, PickHit, PickParams, Pluck, PluckGesture, PluckParams, Slap, SlapHit, SlapParams};
-use lm_modeling::pickup::presets::BASS_SCALE_M;
-use lm_modeling::pickup::{Load, MagneticControls, MagneticPickup, WiringControls, magnetic_params};
-use lm_modeling::resonate::{StringParams, T60Curve, TuningGrid, Waveguide};
-use lm_modeling::stage::{ContinuousControl, Exciter, Feedback, NoAcoustic, NoBody, NoParams, Stage, SumCoupling, SumParams};
-use lm_modeling::stage::Pickup;
-use lm_modeling::Resolve;
-use lm_modeling::{Resonator, SampleRate};
+use lm_modeling::chain::{ChainOps, ChainOut};
+use lm_modeling::control::{Vibrato, VibratoKind};
+use lm_modeling::models::precision::{self, Build, PrecisionChain, PrecisionGesture, Style, Technique};
+use lm_modeling::resonate::TuningGrid;
+use lm_modeling::SampleRate;
 
 const RATE: u32 = 48_000;
 const LEAD: u64 = 4_800;
 /// Open strings E1 A1 D2 G2 (MIDI)
-const OPEN: [i32; 4] = [28, 33, 38, 43];
+const OPEN: [i32; 4] = precision::OPEN;
 /// Measured inharmonicity B per string (IDMT-SMT-Bass medians, docs/baixo-lm-reference-measurements.md)
-const B: [f32; 4] = [1.2e-4, 1.4e-4, 9.5e-5, 5.4e-5];
-/// Measured finger-style T60 by partial order (pooled): order -> seconds
-const T60_FS: [(f32, f32); 6] = [(1.0, 15.0), (2.0, 11.0), (3.0, 8.7), (5.0, 5.3), (10.0, 2.69), (20.0, 2.31)];
-const BETA_FINGER: f32 = 0.09;
-const BETA_MUTED: f32 = 0.175;
-const MAX_FRET: i32 = 20;
-/// Outer diameters of the 045-105 roundwound set, E1 A1 D2 G2 (mm; `components::ROUNDWOUND_NICKEL_045_105`'s .105 is
-/// 2.667, the others by the set's gauges .085 .065 .045)
-const GAUGE_MM: [f32; 4] = [2.667, 2.159, 1.651, 1.143];
+const B: [f32; 4] = precision::INHARMONICITY;
+const MAX_FRET: i32 = precision::MAX_FRET as i32;
 
 thread_local! {
     /// The playing-noise amount of the renders: the default 0.35; `--measure` and `--sweep` set 0 (they measure the
     /// exciters, not the landing and squeak noises)
     static NOISE_AMOUNT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.35) };
-}
-
-/// The noise controllers of the four strings: roundwound
-fn noise_controllers() -> Vec<NoiseController> {
-    let amount = NOISE_AMOUNT.with(std::cell::Cell::get);
-    (0..4)
-        .map(|s| NoiseController::new(NoiseConfig { amount, ..NoiseConfig::for_string(if STRINGS.with(std::cell::Cell::get).0 { Winding::Flat } else { Winding::Round }, GAUGE_MM[s], BASS_SCALE_M) }))
-        .collect()
-}
-
-/// The noise exciter of string `s`'s voice
-fn noise_of(chain: &mut BassChain, s: usize) -> &mut NoiseExciter {
-    &mut chain.bank_mut().get_mut(s).expect("element").exciter.noise
-}
-
-/// Notes at or under this velocity that are marked muted are ghost notes: the left hand lies on the string (dead
-/// note), the right hand strikes it, and only the strike's thud sounds
-const GHOST_MAX_VEL: f32 = 0.35;
-/// Pick angle `0..=1` (0 flat and bright, 1 angled and mellow): a medium pick held angled **[guess]**
-const PICK_ANGLE: f32 = 0.6;
-/// Slap thumb speed range (default 0.8 to 4 m/s: lowered so a slap stays near the pickup's calibration)
-const THUMB_V: (f32, f32) = (0.2, 0.55);
-
-// ---- the exciter that holds the techniques: finger, pick, slap ----
-
-#[derive(Clone, Copy, Debug)]
-struct VoiceParams {
-    finger: PluckParams,
-    pick: PickParams,
-    slap: SlapParams,
-    noise: NoiseParams,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum Gesture {
-    Finger(PluckGesture),
-    Pick(PickHit),
-    Slap(SlapHit),
-    /// No note force: only the playing noises (a ghost note's strike) sound
-    Silent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Mode {
-    Finger,
-    Pick,
-    Slap,
-    Silent,
-}
-
-#[derive(Debug)]
-struct Voice {
-    finger: Pluck,
-    pick: Pick,
-    slap: Slap,
-    /// The playing noises of the string (squeak, fret clicks, landing, lift, ghost strike): their force adds to the
-    /// note's, driven by the string's `NoiseController`
-    noise: NoiseExciter,
-    mode: Mode,
-}
-
-impl Stage for Voice {
-    type Params = VoiceParams;
-    fn new(p: &VoiceParams, rate: SampleRate) -> Self {
-        Self {
-            finger: Pluck::new(&p.finger, rate),
-            pick: Pick::new(&p.pick, rate),
-            slap: Slap::new(&p.slap, rate),
-            noise: NoiseExciter::new(&p.noise, rate),
-            mode: Mode::Finger,
-        }
-    }
-    fn retune(&mut self, p: &VoiceParams, rate: SampleRate) {
-        self.finger.retune(&p.finger, rate);
-        self.pick.retune(&p.pick, rate);
-        self.slap.retune(&p.slap, rate);
-        self.noise.retune(&p.noise, rate);
-    }
-    fn reset(&mut self) {
-        self.finger.reset();
-        self.pick.reset();
-        self.slap.reset();
-        self.noise.reset();
-    }
-    fn is_quiet(&self) -> bool {
-        self.finger.is_quiet() && self.slap.is_quiet() && self.noise.is_quiet()
-    }
-}
-
-impl Exciter for Voice {
-    type Gesture = Gesture;
-    fn trigger(&mut self, g: &Gesture) {
-        match g {
-            Gesture::Finger(p) => {
-                self.mode = Mode::Finger;
-                self.finger.trigger(p);
-            }
-            Gesture::Pick(p) => {
-                self.mode = Mode::Pick;
-                self.pick.trigger(p);
-            }
-            Gesture::Slap(s) => {
-                self.mode = Mode::Slap;
-                self.slap.trigger(s);
-            }
-            Gesture::Silent => self.mode = Mode::Silent,
-        }
-    }
-    fn release(&mut self, v: f32) {
-        self.finger.release(v);
-        self.pick.release(v);
-        self.slap.release(v);
-    }
-    fn control(&mut self, c: &ContinuousControl) {
-        self.finger.control(c);
-        self.pick.control(c);
-    }
-    fn force(&mut self, fb: &Feedback) -> f32 {
-        // every sub-exciter runs every sample (their dashpots and pulses keep time); only the active one's force
-        // reaches the string, plus the finger dashpot of a released previous note
-        let f = self.finger.force(fb);
-        let p = self.pick.force(fb);
-        let s = self.slap.force(fb);
-        let note = match self.mode {
-            Mode::Finger => f,
-            Mode::Pick => p,
-            Mode::Slap => s,
-            Mode::Silent => 0.0,
-        };
-        note + self.noise.next_force()
-    }
-}
-
-type BassChain = Chain<Voice, Waveguide, SumCoupling, NoBody, MagneticPickup, NoAcoustic>;
-
-/// The strings' pitch (the open string, equal temperament)
-fn open_hz(string: usize) -> f32 {
-    TuningGrid::EQUAL.key_hz(OPEN[string]) as f32
-}
-
-thread_local! {
     /// The string set of the renders: (flatwound, age `0..=1`). Roundwound new strings by default.
     static STRINGS: std::cell::Cell<(bool, f32)> = const { std::cell::Cell::new((false, 0.0)) };
 }
 
-fn string_params(string: usize) -> StringParams {
-    let base = string_params_new(string);
-    let (flat, age) = STRINGS.with(std::cell::Cell::get);
-    if !flat && age <= 0.0 {
-        return base;
-    }
-    // the string set's own change of loss, inharmonicity, pitch drift and false beats (`StringSet::string_params`)
-    let reference = ROUNDWOUND_NICKEL_045_105.try_resolve().expect("round set");
-    let set = if flat { FLATWOUND_SS.try_resolve().expect("flat set") } else { reference };
-    set.string_params(&base, &reference, age)
+/// The strings' pitch (the open string, equal temperament)
+fn open_hz(string: usize) -> f32 {
+    precision::open_hz(string)
 }
 
-fn string_params_new(string: usize) -> StringParams {
-    let f1 = open_hz(string);
-    let pts: Vec<(f32, f32)> = T60_FS.iter().map(|&(n, t)| (n * f1, t)).collect();
-    StringParams {
-        pitch_hz: f1,
-        inharmonicity: B[string],
-        sections: 4,
-        t60: T60Curve::from_points(&pts),
-        damped_t60_s: 0.08,
-        excite_pos: BETA_FINGER,
-        min_pitch_hz: 30.0,
-        length_m: BASS_SCALE_M,
-        tuning: TuningGrid::equal(440.0),
-        ..StringParams::default()
-    }
-}
-
-/// The exciters of a string: the impedance `Z = sqrt(T mu)` comes from the string set (`StringSet::impedance_at`)
-/// and goes to every exciter that plays the string
-fn voice_params(string: usize) -> VoiceParams {
-    let z = ROUNDWOUND_NICKEL_045_105.try_resolve().expect("string set").impedance_at(BASS_SCALE_M, open_hz(string));
-    let mut finger = PluckParams::fingertip().with_scale_length(BASS_SCALE_M).with_impedance(z);
-    let mut pick = PickParams::bass_pick().with_impedance(z);
-    // sweep overrides (`--sweep`): FP_* the fingertip, PK_* the pick; times in ms, lengths in mm
-    let e = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
-    if let Some(v) = e("FP_TRAVEL") { finger.pad_travel_m = v * 1e-3; }
-    if let Some(v) = e("FP_SOFT") { finger.pad_soft_travel = v; }
-    if let Some(v) = e("FP_STICK0") { finger.pad_stick_s[0] = v * 1e-3; }
-    if let Some(v) = e("FP_STICK1") { finger.pad_stick_s[1] = v * 1e-3; }
-    if let Some(v) = e("FP_REL") { finger.pad_release_s = v * 1e-3; }
-    if let Some(v) = e("FP_ENGAGE") { finger.pad_engage_s = v * 1e-3; }
-    if let Some(v) = e("FP_K") { finger.flesh_stiffness = v; }
-    if let Some(v) = e("FP_DAMP") { finger.flesh_damping = v; }
-    if let Some(v) = e("FP_WIDTH") { finger.pad_width_m = v * 1e-3; }
-    if let Some(v) = e("PK_TRAVEL") { pick.travel_m = v * 1e-3; }
-    if let Some(v) = e("PK_SOFT") { pick.soft_travel = v; }
-    if let Some(v) = e("PK_STICK0") { pick.stick_s[0] = v * 1e-3; }
-    if let Some(v) = e("PK_STICK1") { pick.stick_s[1] = v * 1e-3; }
-    if let Some(v) = e("PK_REL0") { pick.release_min_s = v * 1e-3; }
-    if let Some(v) = e("PK_REL1") { pick.release_max_s = v * 1e-3; }
-    if let Some(v) = e("PK_K") { pick.stiffness = v; }
-    if let Some(v) = e("PK_ENGAGE") { pick.engage_s = v * 1e-3; }
-    // thumb, hook and fret all take the string's impedance from the set
-    let mut slap = SlapParams::for_string(z);
-    slap.thumb.v_min = THUMB_V.0;
-    slap.thumb.v_max = THUMB_V.1;
-    let noise = NoiseParams { string_impedance: z, ..NoiseParams::default() };
-    VoiceParams { finger, pick, slap, noise }
-}
-
-fn build(tone: f32) -> BassChain {
-    let rate = SampleRate::new(RATE as f32);
-    let magnetic = magnetic_params(&PRECISION_RIG, BASS_SCALE_M, 4, Load::STANDARD).expect("precision rig");
-    let params = ChainParams {
-        elements: 4,
-        exciter: voice_params(0),
-        resonator: string_params(0),
-        coupling: SumParams { weight: 1.0, feedback_gain: 0.0 },
-        body: NoParams,
-        pickup: magnetic,
-        acoustic: NoParams,
-    };
-    // each string has its own exciter impedance, B and T60
-    let per: Vec<(VoiceParams, StringParams)> = (0..4).map(|s| (voice_params(s), string_params(s))).collect();
-    let mut chain = BassChain::with_elements(&params, &per, rate);
-    chain.pickup_mut().set_controls(&MagneticControls {
-        wiring: WiringControls { volume: [1.0; 4], tone: [tone; 4], ..WiringControls::default() },
-        ..MagneticControls::default()
-    });
+/// The library's chain for the renders: the string set and the playing noises of the thread's settings, the tone pot at
+/// rotation `tone`, a lateral vibrato of `vibrato` or none
+fn build(tone: f32, vibrato: Vibrato) -> PrecisionChain {
+    let (flatwound, age) = STRINGS.with(std::cell::Cell::get);
+    let style = Style { noise_amount: NOISE_AMOUNT.with(std::cell::Cell::get), vibrato, firmness: 1.0, ..Style::default() };
+    let mut chain = PrecisionChain::try_build(SampleRate::new(RATE as f32), &Build { flatwound, age }, &style)
+        .expect("the Precision builds");
+    chain.set_tone(tone);
     chain
 }
+
 
 thread_local! {
     /// `--dump` plays each note on a chosen string (the dataset's string index) instead of the lowest fret
@@ -299,6 +78,7 @@ fn string_fret(midi: i32) -> Option<(usize, i32)> {
     best
 }
 
+
 enum Ev {
     On(usize),
     Off(usize),
@@ -314,16 +94,9 @@ const RETUNE_LEAD_S: f64 = 0.008;
 /// How long before the next note on a string the left hand stops the old one, seconds
 const STOP_LEAD_S: f64 = 0.04;
 
-/// Render `out` in blocks of at most 64 frames, the fretting hands driving their strings before each block
-fn render_blocks(chain: &mut BassChain, hands: &mut [FrettingHand], out: &mut [f32]) {
-    for block in out.chunks_mut(64) {
-        for (s, hand) in hands.iter_mut().enumerate() {
-            if let Some(el) = chain.bank_mut().get_mut(s) {
-                hand.drive(&mut el.resonator, block.len());
-            }
-        }
-        chain.render(&mut ChainOut { pickup: block, mics: &mut [] });
-    }
+/// Render `out` through the chain (it runs the fretting hands in blocks of 64 frames itself)
+fn render_blocks(chain: &mut PrecisionChain, out: &mut [f32]) {
+    chain.render(&mut ChainOut { pickup: out, mics: &mut [] });
 }
 
 /// How the right hand plays the non-slap notes
@@ -361,29 +134,21 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
     }
     ev.sort_by_key(|e| (e.0, e.1));
     let total = (end + (line.tail_s * f64::from(RATE)) as u64) as usize;
-    let mut chain = build(tone);
-    // one fretting hand per string: it sets the string's pitch (fretted pitch, tension, vibrato) and its fretted end
+    // the ballad's gentle lateral vibrato on the long notes: about 20 cents, 5 Hz, starting after 0.4 s
     let vibrato = if line.file == "ballad_whole_notes.wav" {
-        // a gentle lateral vibrato on the long notes: about 20 cents, 5 Hz, starting after 0.4 s
         Vibrato { kind: VibratoKind::Lateral, depth: 20.0, rate_hz: 5.0, onset_s: 0.4, ramp_s: 0.5, jitter: 0.1 }
     } else {
         Vibrato::NONE
     };
-    let mut hands: Vec<FrettingHand> = (0..4)
-        .map(|s| {
-            FrettingHand::new(FrettingConfig { open_hz: open_hz(s), vibrato, tension_cents: 3.0, ..FrettingConfig::default() }, RATE as f32)
-        })
-        .collect();
-    let mut nc = noise_controllers();
+    let mut chain = build(tone, vibrato);
     let grid = TuningGrid::equal(440.0);
     let mut out = vec![0.0f32; total];
     let mut current: [Option<usize>; 4] = [None; 4];
     let mut pos = 0usize;
-    let taps: Vec<f32> = chain.pickup().tap_positions().to_vec();
     for (at, _, e) in ev {
         let at = (at as usize).min(total);
         if at > pos {
-            render_blocks(&mut chain, &mut hands, &mut out[pos..at]);
+            render_blocks(&mut chain, &mut out[pos..at]);
             pos = at;
         }
         match e {
@@ -395,72 +160,45 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
                 };
                 chain.damp(s, 0.0);
                 current[s] = Some(i);
-                let ghost = n.art == Art::Muted && n.vel <= GHOST_MAX_VEL;
-                let mut cfg = *hands[s].config();
-                cfg.fret = fret as u8;
-                cfg.dead = ghost;
-                hands[s].set_config(cfg);
                 let hz = grid.key_hz(i32::from(n.midi)) as f32;
-                // the pickup stays where it is while the fretted string is shorter: its fraction of the string grows
-                let k = 2f32.powf(fret as f32 / 12.0);
-                let scaled: Vec<f32> = taps.iter().map(|t| t * k).collect();
-                chain.bank_mut().get_mut(s).expect("element").resonator.set_taps(&scaled);
-                let (g, press) = match n.art {
-                    Art::Muted if ghost => (Gesture::Silent, 1.0),
-                    Art::Fingerstyle if tech == Tech::Pick => {
-                        (Gesture::Pick(PickHit { velocity: n.vel, angle: PICK_ANGLE }), 0.0)
-                    }
-                    Art::Fingerstyle => (Gesture::Finger(PluckGesture { velocity: n.vel, position: BETA_FINGER, hz }), 0.0),
-                    Art::Muted => (Gesture::Finger(PluckGesture { velocity: n.vel, position: BETA_MUTED, hz }), 1.0),
-                    Art::Slap => (Gesture::Slap(SlapHit { velocity: n.vel, pop: false }), 0.0),
+                let technique = match n.art {
+                    Art::Muted => Technique::Muted,
+                    Art::Slap => Technique::Slap,
+                    Art::Fingerstyle if tech == Tech::Pick => Technique::Pick,
+                    Art::Fingerstyle => Technique::Finger,
                 };
-                chain.control(s, &ContinuousControl { pressure: press, ..ContinuousControl::default() });
-                hands[s].note_on(hz);
-                if ghost {
-                    // reset the controller's fret (no landing, no lift), then the strike into the dead string
-                    nc[s].note_on(noise_of(&mut chain, s), 0.0, 0.0, 0);
-                    nc[s].ghost(noise_of(&mut chain, s), n.vel);
-                } else {
-                    let pr = hands[s].pressure();
-                    nc[s].note_on(noise_of(&mut chain, s), n.vel, pr, fret as u8);
-                }
-                chain.note_on(s, hz, &g);
+                chain.note_on(s, hz, &PrecisionGesture { technique, velocity: n.vel, fret: fret as u8 });
             }
             Ev::Retune(i) => {
                 let n: &Note = &line.notes[i];
-                if let Some((s, fret)) = string_fret(i32::from(n.midi)) {
+                if let Some((s, _)) = string_fret(i32::from(n.midi)) {
                     // the early-pitch workaround, through the hand: it applies the pitch at its next block
-                    hands[s].set_pitch(grid.key_hz(i32::from(n.midi)) as f32, fret as u8);
+                    chain.set_pitch(s, grid.key_hz(i32::from(n.midi)) as f32);
                 }
             }
             Ev::Stop(i) => {
                 let Some((s, _)) = string_fret(i32::from(line.notes[i].midi)) else { continue };
                 if current[s] == Some(i) {
-                    let pr = hands[s].pressure();
-                    nc[s].note_off(noise_of(&mut chain, s), pr);
-                    hands[s].note_off();
                     chain.note_off(s, 0.3);
-                    chain.damp(s, 1.0);
+                    // the left hand stops the string whatever the right hand played
+                    if let Some(w) = chain.string_mut(s) {
+                        lm_modeling::Resonator::damp(w, 1.0);
+                    }
                 }
             }
             Ev::Off(i) => {
                 let Some((s, _)) = string_fret(i32::from(line.notes[i].midi)) else { continue };
                 if current[s] == Some(i) {
-                    let pr = hands[s].pressure();
-                    nc[s].note_off(noise_of(&mut chain, s), pr);
-                    hands[s].note_off();
                     chain.note_off(s, 0.3);
-                    if line.notes[i].art == Art::Slap || tech == Tech::Pick {
-                        // the slap and the pick have no finger release of their own: the hand rests on the string
-                        chain.damp(s, 1.0);
-                    }
+                    // (the library damps the pick and the slap itself: the hand rests on the string)
+                    chain.damp(s, 1.0);
                     current[s] = None;
                 }
             }
         }
     }
     if pos < total {
-        render_blocks(&mut chain, &mut hands, &mut out[pos..total]);
+        render_blocks(&mut chain, &mut out[pos..total]);
     }
     out
 }
@@ -511,19 +249,12 @@ fn slides_plan() -> (Vec<SlidePluck>, Vec<SlideMove>, f64) {
 fn render_slides(tone: f32) -> (Vec<f32>, Vec<usize>) {
     let (plucks, moves, tail) = slides_plan();
     let rate = f64::from(RATE);
-    let mut chain = build(tone);
-    let mut hands: Vec<FrettingHand> = (0..4)
-        .map(|s| {
-            FrettingHand::new(FrettingConfig { open_hz: open_hz(s), tension_cents: 3.0, ..FrettingConfig::default() }, RATE as f32)
-        })
-        .collect();
-    let mut nc = noise_controllers();
+    let mut chain = build(tone, Vibrato::NONE);
     let last = plucks.iter().map(|p| p.off).fold(0.0, f64::max);
     let total = LEAD as usize + ((last + tail) * rate) as usize;
     let mut out = vec![0.0f32; total];
     let (mut started, mut stopped) = (vec![false; plucks.len()], vec![false; plucks.len()]);
     let mut done = vec![0u8; moves.len()];
-    let taps: Vec<f32> = chain.pickup().tap_positions().to_vec();
     let block = 64usize;
     let mut pos = 0usize;
     while pos < total {
@@ -534,25 +265,14 @@ fn render_slides(tone: f32) -> (Vec<f32>, Vec<usize>) {
             if !started[i] && t >= p.on {
                 started[i] = true;
                 chain.damp(s, 0.0);
-                let mut cfg = *hands[s].config();
-                cfg.fret = p.fret;
-                cfg.dead = false;
-                hands[s].set_config(cfg);
-                let k = 2f32.powf(f32::from(p.fret) / 12.0);
-                let scaled: Vec<f32> = taps.iter().map(|t| t * k).collect();
-                chain.bank_mut().get_mut(s).expect("element").resonator.set_taps(&scaled);
-                chain.control(s, &ContinuousControl::default());
-                hands[s].set_pitch(hz, p.fret);
-                hands[s].note_on(hz);
-                let pr = hands[s].pressure();
-                nc[s].note_on(noise_of(&mut chain, s), p.vel, pr, p.fret);
-                chain.note_on(s, hz, &Gesture::Finger(PluckGesture { velocity: p.vel, position: BETA_FINGER, hz }));
+                chain.note_on(
+                    s,
+                    hz,
+                    &PrecisionGesture { technique: Technique::Finger, velocity: p.vel, fret: p.fret },
+                );
             }
             if started[i] && !stopped[i] && t >= p.off {
                 stopped[i] = true;
-                let pr = hands[s].pressure();
-                nc[s].note_off(noise_of(&mut chain, s), pr);
-                hands[s].note_off();
                 chain.note_off(s, 0.3);
             }
         }
@@ -562,22 +282,19 @@ fn render_slides(tone: f32) -> (Vec<f32>, Vec<usize>) {
             }
             let u = ((t - m.t0) / m.dur).clamp(0.0, 1.0) as f32;
             let fret = m.from + (m.to - m.from) * u * u * (3.0 - 2.0 * u);
-            let hz = open_hz(m.s) * 2f32.powf(fret / 12.0);
-            hands[m.s].set_pitch(hz, fret.round() as u8);
-            let pr = hands[m.s].pressure();
-            let dt = n as f32 / RATE as f32;
-            nc[m.s].slide(noise_of(&mut chain, m.s), fret, dt, pr);
+            chain.slide_to(m.s, fret, n as f32 / RATE as f32);
             if t >= m.t0 + m.dur {
                 // the next call is at the same fret: speed 0, the squeak stops
                 done[i] += 1;
             }
         }
-        render_blocks(&mut chain, &mut hands, &mut out[pos..pos + n]);
+        render_blocks(&mut chain, &mut out[pos..pos + n]);
         pos += n;
     }
     let ends = moves.iter().map(|m| LEAD as usize + ((m.t0 + m.dur) * rate) as usize).collect();
     (out, ends)
 }
+
 
 /// Pitch (Hz) of the strongest line within `+-50` cents of `expect` over `[from, from + len)` samples
 fn pitch_near(x: &[f32], from: usize, len: usize, expect: f64) -> f64 {

@@ -86,3 +86,17 @@ realistic in the implementation.
   (piano).
 - After the plugin: the Baixo LM face (approved mockup rules above, interactive drawing: click a fret → note; knobs
   and switches on the drawing).
+- DONE (uncommitted): couple/stage_feedback.rs (Off/Gentle/Strong, bounded by a tanh limiter, delay = distance/343);
+  control/{fingering,strum,tremolo}.rs. Hooks the guitar voice still needs: a chord entry in Router/FingeringPolicy
+  (batch simultaneous note-ons → place_chord), per-note sample offsets in ElementSynth for strums, tremolo and the
+  fretting hand sharing the pitch (advance hand → tremolo.set_base → set_fret_contact → tremolo.drive), a CC/MPE
+  source for the arm.
+- DONE (uncommitted): acoustic/ — exact ZOH state-space body (top/back modes + Helmholtz cavity, passive by
+  construction), 4 radiation zones, up to 4 mics via lm-microfones (within 0.02 dB of process_direct), DI path;
+  presets classical (peaks 104/210 Hz), dreadnought, double bass, guitarrón ([guess] mostly); ~1 µs/sample with 4 mics.
+  Chain hooks still needed: body admittance replacing BridgeCoupling (read bridge_velocity before tick), expose the
+  bridge force for DI, a mic slot in ModelPreset, absolute SPL calibration; A0 is ~15 dB under T1 (calibrate).
+- DONE (uncommitted): couple/unison.rs (two-stage decay −40 → −3.6 dB/s, beats, una corda), control/damper.rs
+  (felt release highs first, keys ≥ 90 undamped), control/piano_pedals.rs (sustain/half/sostenuto/una corda, sympathetic
+  ×42 with sustain). Needed later: a damper termination at the hammer side of the waveguide (today set_fret_contact acts
+  at the nut end), calibrate the thump force.

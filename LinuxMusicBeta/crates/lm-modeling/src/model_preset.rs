@@ -19,6 +19,7 @@ use crate::components::{
     PickupDef, PickupDefO, PickupRig, StringSet, StringSetO, mix,
 };
 use crate::pickup::circuit::WiringSchematic;
+use crate::pickup::preamp::{ActivePreamp, ActivePreampO};
 use crate::pickup::presets::NO_WIRING;
 use crate::preset::{Layer, MAX_DEPTH, Overrides, PresetError, Resolve, Resolved};
 use crate::{Controls, Family};
@@ -141,6 +142,8 @@ pub struct ModelOverrides {
     pub hammer: HammerDefO,
     /// Over the bridge.
     pub bridge: BridgeDefO,
+    /// Over the active preamp (if the model has one, after the preamp slot resolves).
+    pub preamp: ActivePreampO,
 }
 
 impl ModelOverrides {
@@ -152,6 +155,7 @@ impl ModelOverrides {
         neck: NeckDefO::NONE,
         hammer: HammerDefO::NONE,
         bridge: BridgeDefO::NONE,
+        preamp: ActivePreampO::NONE,
     };
 }
 
@@ -191,6 +195,8 @@ pub struct ModelPreset {
     pub hammer: Pick<Layer<HammerDefO>>,
     /// Bridge.
     pub bridge: Pick<Layer<BridgeDefO>>,
+    /// Active preamp (the slot is empty when no model of the chain picks one: a passive instrument).
+    pub preamp: Pick<Layer<ActivePreampO>>,
     /// Controls; `None` inherits.
     pub controls: Option<ControlSpec>,
     /// Ad-hoc tweaks at this level.
@@ -218,6 +224,7 @@ impl ModelPreset {
             neck: Pick::Inherit,
             hammer: Pick::Inherit,
             bridge: Pick::Inherit,
+            preamp: Pick::Inherit,
             controls: None,
             overrides: ModelOverrides::NONE,
         }
@@ -242,6 +249,7 @@ impl ModelPreset {
             neck: Pick::Inherit,
             hammer: Pick::Inherit,
             bridge: Pick::Inherit,
+            preamp: Pick::Inherit,
             controls: None,
             overrides: ModelOverrides::NONE,
         }
@@ -336,9 +344,28 @@ impl Resolve for ModelPreset {
         ov.hammer.apply(&mut hammer);
         let mut bridge = slot(first(models(), |m| m.bridge))?;
         ov.bridge.apply(&mut bridge);
+        let preamp = match first(models(), |m| m.preamp) {
+            Some(l) => {
+                let mut pre = l.try_resolve()?;
+                ov.preamp.apply(&mut pre);
+                Some(pre)
+            }
+            None => None,
+        };
         let controls = models().find_map(|m| m.controls).unwrap_or(ControlSpec::ELECTRIC);
 
-        Ok(ModelParams { revision: self.revision, strings, strings_old, pickups, body, neck, hammer, bridge, controls })
+        Ok(ModelParams {
+            revision: self.revision,
+            strings,
+            strings_old,
+            pickups,
+            body,
+            neck,
+            hammer,
+            bridge,
+            preamp,
+            controls,
+        })
     }
 }
 
@@ -348,10 +375,13 @@ fn merge(dst: &mut ModelOverrides, src: &ModelOverrides) {
         ($f:ident: $($x:ident),*) => { $( if src.$f.$x.is_some() { dst.$f.$x = src.$f.$x; } )* };
     }
     m!(strings: material, winding, gauge_mm, tension_n, linear_density_kg_m, core_density_kg_m3, stiffness_e_pa,
-       t60_low_s, t60_high_s, inharm_scale, age);
+       t60_low_s, t60_high_s, inharm_scale, age, top_count, top_material, top_winding, top_gauge_mm,
+       top_linear_density_kg_m, top_tension_n, top_stiffness_e_pa, top_t60_low_s, top_t60_high_s, top_inharm_scale);
     m!(pickup: kind, wiring, coils, magnet, dcr_ohm, inductance_h, capacitance_pf, aperture_mm);
     m!(body: wood, density_kg_m3, e_long_pa, loss_tan, mass_kg);
-    m!(neck: scale_length_m, frets, fret_width_mm, fret_height_mm, neck_wood, board_wood, mass_kg);
+    m!(neck: scale_length_m, frets, fret_width_mm, fret_height_mm, neck_wood, board_wood, mass_kg, nut_width_mm,
+       fingerboard_radius_mm);
+    m!(preamp: gain, bass_hz, bass_range_db, mid_hz, mid_q, mid_range_db, treble_hz, treble_range_db, headroom_v);
     m!(hammer: mass_kg, stiffness_k, exponent, hysteresis);
     m!(bridge: material, mass_kg, break_angle_deg, coupling_loss);
 }
@@ -409,6 +439,8 @@ pub struct ModelParams {
     pub hammer: HammerDef,
     /// Bridge.
     pub bridge: BridgeDef,
+    /// The active preamp, if the model has one (the magnetic stage takes it as `MagneticParams::preamp`).
+    pub preamp: Option<ActivePreamp>,
     /// Controls this model has.
     pub controls: ControlSpec,
 }
@@ -745,6 +777,38 @@ mod tests {
         let a = BASS.resolve();
         let b = a;
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_preamp_slot_is_inherited_and_its_overrides_apply() {
+        use crate::pickup::preamp::ActivePreampO;
+        static ACTIVE: ModelPreset = ModelPreset {
+            preamp: Pick::Use(&crate::pickup::presets::PREAMP_STINGRAY_1976_2BAND),
+            ..ModelPreset::root("bass.test-active", "active", Family::Bass)
+        };
+        // a variation with no preamp of its own inherits the base's; its override changes only the headroom
+        static VAR: ModelPreset = ModelPreset {
+            overrides: ModelOverrides {
+                preamp: ActivePreampO { headroom_v: Some(8.0), ..ActivePreampO::NONE },
+                ..ModelOverrides::NONE
+            },
+            ..ModelPreset::over("bass.test-active-var", "var", &ACTIVE)
+        };
+        // a model's own neck override reaches the resolved neck (the merge list covers the new fields)
+        static NUT: ModelPreset = ModelPreset {
+            overrides: ModelOverrides {
+                neck: NeckDefO { nut_width_mm: Some(44.0), ..NeckDefO::NONE },
+                ..ModelOverrides::NONE
+            },
+            ..ModelPreset::over("bass.test-nut", "nut", &BASS)
+        };
+        assert!(BASS.resolve().preamp.is_none(), "a passive model has no preamp");
+        let a = ACTIVE.resolve().preamp.expect("the slot resolves");
+        let v = VAR.resolve().preamp.expect("inherited");
+        assert_eq!(a, crate::pickup::presets::PREAMP_STINGRAY_1976_2BAND.resolve());
+        assert_eq!((v.headroom_v, v.gain, v.bass_hz), (8.0, a.gain, a.bass_hz));
+        assert_eq!(NUT.resolve().neck.nut_width_mm, 44.0);
+        assert_eq!(BASS.resolve().neck.nut_width_mm, 41.3);
     }
 
     #[test]

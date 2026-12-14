@@ -3,7 +3,10 @@
 //! sleeping-element rule.
 
 pub mod bridge;
+pub mod stage_feedback;
 pub mod sympathetic;
+pub mod unison;
 
 pub use bridge::{BridgeCoupling, BridgeParams};
 pub use sympathetic::{SleepGate, SleepParams, SympatheticBank};
+pub use unison::{Unison, UnisonParams, una_weights};

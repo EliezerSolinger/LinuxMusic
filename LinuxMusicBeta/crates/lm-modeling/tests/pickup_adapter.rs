@@ -65,7 +65,8 @@ fn units_are_metres_from_the_fraction_of_the_scale() {
     assert!((b - a - 0.019).abs() < 1e-6, "coils 19 mm apart: {}", b - a);
     assert!(((a + b) * 0.5 - 0.0859 * LES_PAUL_SCALE_M).abs() < 1e-6);
     let p = precision_params();
-    assert!((p.coils[0].pos_from_bridge_m - 0.2 * BASS_SCALE_M + 0.005).abs() < 1e-5);
+    // the Precision's split coil at 0.165 of the scale (docs/baixo-lm-precision.md 4); its halves 5 mm either side
+    assert!((p.coils[0].pos_from_bridge_m - 0.165 * BASS_SCALE_M + 0.005).abs() < 1e-5);
 }
 
 #[test]

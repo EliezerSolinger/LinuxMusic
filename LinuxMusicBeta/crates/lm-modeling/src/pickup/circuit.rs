@@ -118,6 +118,10 @@ pub struct ToneSpec {
     pub taper: Taper,
     /// Tone cap, farads.
     pub cap_f: f32,
+    /// `false`: hung on the hot node of the volume pot of the unit that selects it (the tone before the volume).
+    /// `true`: hung on the node where the volume pots' wipers join, the sum of every selected pickup (the Jazz Bass's
+    /// one shared tone, after the volumes). Every unit that uses a shared tone names the same tone index.
+    pub on_sum: bool,
 }
 
 /// The fixed part of a pickup unit's wiring: which coils, and which volume and tone it feeds.
@@ -162,6 +166,18 @@ impl UnitHookup {
 pub struct SwitchPosition {
     /// What each unit does.
     pub units: [UnitHookup; MAX_UNITS],
+    /// The bass-cut filter is in circuit in this position (needs [`WiringSchematic::bass_cut`]).
+    pub bass_cut: bool,
+}
+
+/// A passive bass cut: a series capacitor from the summed signal to the output, with a shunt resistor at the output
+/// (a first-order high-pass; the cut is in or out with a selector position, see [`SwitchPosition::bass_cut`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BassCut {
+    /// The series capacitor, farads.
+    pub cap_f: f32,
+    /// The shunt resistor at the output, ohms (with the cap: the corner is `1 / (2 pi R C)`).
+    pub shunt_ohm: f32,
 }
 
 /// A model's wiring schematic (a Rust constant per model).
@@ -183,13 +199,18 @@ pub struct WiringSchematic {
     pub n_tones: u8,
     /// The circuits.
     pub tones: [ToneSpec; MAX_TONES],
+    /// The passive bass cut, if the instrument has one (switched by the selector positions).
+    pub bass_cut: Option<BassCut>,
 }
 
 impl WiringSchematic {
     /// One single coil straight to the load (no pots, no tone): a Rhodes pickup, a lone coil in a test.
     pub fn single_pickup() -> Self {
         let unit = UnitSpec { first_coil: 0, n_coils: 1, mutual_k: 0.0, volume: 0, tone: None };
-        let pos = SwitchPosition { units: [UnitHookup::ON, UnitHookup::OFF, UnitHookup::OFF, UnitHookup::OFF] };
+        let pos = SwitchPosition {
+            units: [UnitHookup::ON, UnitHookup::OFF, UnitHookup::OFF, UnitHookup::OFF],
+            bass_cut: false,
+        };
         // a 1 Gohm "pot" at full rotation: transparent
         let pot = PotSpec { ohms: 1.0e9, taper: Taper::Linear, bleed: None };
         Self {
@@ -200,7 +221,8 @@ impl WiringSchematic {
             n_volumes: 1,
             volumes: [pot; MAX_VOLUMES],
             n_tones: 0,
-            tones: [ToneSpec { pot_ohms: 1.0, taper: Taper::Linear, cap_f: 1e-9 }; MAX_TONES],
+            tones: [ToneSpec { pot_ohms: 1.0, taper: Taper::Linear, cap_f: 1e-9, on_sum: false }; MAX_TONES],
+            bass_cut: None,
         }
     }
 }
@@ -421,7 +443,10 @@ impl PickupCircuit {
             }
         }
         let out = next;
-        let nodes = next + 1;
+        // the bass cut's output node, when the cut is in circuit: the load hangs there, behind the series cap
+        let bass_on = pos.bass_cut && sch.bass_cut.is_some();
+        let load_node = if bass_on { next + 1 } else { out };
+        let nodes = if bass_on { next + 2 } else { next + 1 };
 
         // prewarp the bilinear transform at the dominant resonance: the coils (all sources shorted, so their
         // inductances in parallel) against every capacitance at the hot nodes and the load
@@ -435,7 +460,7 @@ impl PickupCircuit {
             if n_br > 0 && c_tot > 0.0 { 1.0 / (2.0 * core::f64::consts::PI * libm::sqrt(c_tot / inv_l)) } else { 0.0 };
 
         for a in 0..n_br {
-            let mut net = Network::new(nodes.min(lm_dsp::analog::network::MAX_NODES), 1, out);
+            let mut net = Network::new(nodes.min(lm_dsp::analog::network::MAX_NODES), 1, load_node);
             let mut bd = Builder { net: &mut net, parts: 0, states: 0 };
             for (k, b) in self.branches[..n_br].iter().enumerate() {
                 let src = if k == a { 1 } else { 0 };
@@ -473,14 +498,19 @@ impl PickupCircuit {
                 }
                 let tn = &sch.tones[t];
                 let r = (f64::from(tn.pot_ohms) * f64::from(tn.taper.fraction(ctl.tone[t]))).max(1.0);
-                bd.add(hot[tone_hot[t]], tone_node[t], Part::R(r));
+                let hang = if tn.on_sum { out } else { hot[tone_hot[t]] };
+                bd.add(hang, tone_node[t], Part::R(r));
                 bd.add(tone_node[t], 0, Part::C(f64::from(tn.cap_f).max(1e-13)));
+            }
+            if let (true, Some(bc)) = (bass_on, sch.bass_cut) {
+                bd.add(out, load_node, Part::C(f64::from(bc.cap_f).max(1e-13)));
+                bd.add(load_node, 0, Part::R(f64::from(bc.shunt_ohm).max(1.0)));
             }
             let cl = f64::from(load.cable_f + load.amp_c_f);
             if cl > 0.0 {
-                bd.add(out, 0, Part::C(cl));
+                bd.add(load_node, 0, Part::C(cl));
             }
-            bd.add(out, 0, Part::R(f64::from(load.amp_r_ohm).max(1.0)));
+            bd.add(load_node, 0, Part::R(f64::from(load.amp_r_ohm).max(1.0)));
             self.filters[a].set_prewarp(warp_hz);
             self.filters[a].set(&net);
             self.nets[a] = net;

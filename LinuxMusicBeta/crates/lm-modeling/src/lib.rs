@@ -15,6 +15,7 @@
 //!
 //! The crate depends on `lm-dsp` and `lm-microfones` only; it knows nothing of `lm-plugin`, `lm-state` or the GUI.
 
+pub mod acoustic;
 pub mod body;
 pub mod chain;
 pub mod components;

@@ -16,6 +16,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod bass;
 pub mod synth;
 pub mod testmodel;
 

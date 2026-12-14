@@ -1,0 +1,323 @@
+//! **Baixo LM**: the physical-modeling bass instrument (docs/baixo-lm-plan.md, docs/baixo-lm-study-feedback-plugin.md
+//! part B). DSP and state only: the face is built from this schema.
+//!
+//! One instrument, the model chosen by the field `model`. Today only the Precision is available
+//! ([`AVAILABLE_MODELS`]); the other keys of [`MODELS`] are listed so the face can show them as "not yet": a state
+//! that holds one still builds, as the Precision (it is ignored, never an error, so no project fails to open).
+//!
+//! # State (schema `plugin:baixo-lm`, version 1)
+//!
+//! LM instruments have **no user presets**: the only variations are the system ones, the choices below.
+//!
+//! * the knobs of the real instrument, parameters (automatable, glided by the host): `volume` and `tone`, `0..=10`
+//!   like the pots' numbers, default 10 (the Precision's volume pot and tone pot, their real 250k audio taper and
+//!   0.1 µF network);
+//! * everything else is a choice field (never a knob): `model`, `strings` (roundwound or flatwound), `technique`
+//!   (also the keyswitch and the CC lane), `string_age`, `pluck_position`, `hand_firmness`, `vibrato`,
+//!   `playing_noises` and `stage_feedback`; plus the two integers of the articulation source, `articulation_cc` and
+//!   `keyswitch_base`.
+//! * keys are English snake_case; the face names them in the user's language.
+//!
+//! A change of a choice builds a new instrument off the audio thread, which adopts the sounding one (the notes carry
+//! on); the design tables of a string set are kept between builds, so a change of technique or style costs a few
+//! milliseconds, and a first build of a string set about a tenth of a second. The host's build is an operation with
+//! its own loading state (`session.building`), and the old instrument keeps sounding until the new one is complete:
+//! there is never a half-loaded instrument.
+
+use std::sync::LazyLock;
+
+use lm_base::{Error, Result};
+use lm_modeling::couple::stage_feedback::FeedbackMode;
+use lm_modeling::control::{Articulation, TuningGrid, Vibrato, VibratoKind};
+use lm_modeling::models::precision::{self, Build, Precision, Style};
+use lm_modeling::{Controls, SampleRate};
+use lm_plugin::element_instrument::{ElementInstrument, ElementNote, ElementOut, ElementSynth};
+use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
+use lm_render::{Expression, NoteId, ProcessSpec, Processor};
+use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
+
+use crate::synth::ModelSynth;
+
+/// The plugin's id
+pub const ID: &str = "baixo-lm";
+
+/// The models, permanent keys (a new model is appended)
+pub static MODELS: [&str; 7] = ["precision", "jazz", "stingray", "hofner", "upright", "guitarron", "siodoni"];
+/// The models that exist today: the face lets only these be chosen, and a state that names another builds the first
+pub static AVAILABLE_MODELS: [&str; 1] = ["precision"];
+/// The string sets (the flatwound set is a variation of the model)
+pub static STRING_SETS: [&str; 2] = ["roundwound", "flatwound"];
+/// The right hand's technique (the first is the default)
+pub static TECHNIQUES: [&str; 4] = ["finger", "pick", "slap", "muted"];
+/// The strings' age: new, used, old
+pub static STRING_AGES: [&str; 3] = ["new", "used", "old"];
+/// Where the string is plucked
+pub static PLUCK_POSITIONS: [&str; 3] = ["bridge", "middle", "neck"];
+/// The fretting hand's pressure
+pub static HAND_FIRMNESS: [&str; 3] = ["light", "normal", "firm"];
+/// The fretting hand's vibrato
+pub static VIBRATOS: [&str; 4] = ["none", "light", "medium", "strong"];
+/// The playing noises (squeaks, fret clicks, finger landing and lift)
+pub static PLAYING_NOISES: [&str; 3] = ["clean", "subtle", "natural"];
+/// The amp-to-string feedback of the stage
+pub static STAGE_FEEDBACK: [&str; 3] = ["off", "soft", "strong"];
+
+/// The age of a `string_age` choice, `0..=1` (what the string set's age curve takes)
+pub fn string_age_value(key: &str) -> f32 {
+    match key {
+        "used" => 0.5,
+        "old" => 0.9,
+        _ => 0.0,
+    }
+}
+
+/// Where a `pluck_position` choice plucks, fraction of the string from the bridge. The middle is the measured
+/// effective position of the fingertip; the bridge and neck ones are **[guess]**
+pub fn pluck_position_value(key: &str) -> f32 {
+    match key {
+        "bridge" => 0.05,
+        "neck" => 0.18,
+        _ => precision::BETA_FINGER,
+    }
+}
+
+/// The fretting hand's pressure of a `hand_firmness` choice. A light hand sits just above the rattle range
+/// (0.3 to 0.6), a firm one presses fully **[guess]**
+pub fn hand_firmness_value(key: &str) -> f32 {
+    match key {
+        "light" => 0.5,
+        "firm" => 1.0,
+        _ => 0.85,
+    }
+}
+
+/// The vibrato of a `vibrato` choice: the lateral push across the fret a bass player uses, deeper and faster as it
+/// gets stronger **[guess]**
+pub fn vibrato_value(key: &str) -> Vibrato {
+    match key {
+        "light" => Vibrato { kind: VibratoKind::Lateral, depth: 15.0, rate_hz: 5.0, onset_s: 0.35, ramp_s: 0.5, jitter: 0.2 },
+        "medium" => Vibrato::lateral(),
+        "strong" => Vibrato { kind: VibratoKind::Lateral, depth: 55.0, rate_hz: 6.0, onset_s: 0.2, ramp_s: 0.4, jitter: 0.3 },
+        _ => Vibrato::NONE,
+    }
+}
+
+/// The playing-noise amount of a `playing_noises` choice, `0..=1`
+pub fn playing_noises_value(key: &str) -> f32 {
+    match key {
+        "subtle" => 0.35,
+        "natural" => 0.7,
+        _ => 0.0,
+    }
+}
+
+/// The mode of a `stage_feedback` choice: the amp-to-string loop of the stage (`off` is bit-identical to no loop;
+/// `soft` adds a little sustain; `strong` is bounded by its limiter and always decays)
+pub fn stage_feedback_mode(key: &str) -> FeedbackMode {
+    match key {
+        "soft" => FeedbackMode::Gentle,
+        "strong" => FeedbackMode::Strong,
+        _ => FeedbackMode::Off,
+    }
+}
+
+/// The articulation of a `technique` choice
+pub fn technique_articulation(key: &str) -> Articulation {
+    match key {
+        "pick" => Articulation::Pick,
+        "slap" => Articulation::Slap,
+        "muted" => Articulation::Muted,
+        _ => Articulation::Fingerstyle,
+    }
+}
+
+/// The parameters, in index order
+pub mod p {
+    /// The volume pot, 0 to 10
+    pub const VOLUME: usize = 0;
+    /// The tone pot, 0 to 10
+    pub const TONE: usize = 1;
+    /// How many
+    pub const COUNT: usize = 2;
+}
+
+/// The descriptor
+pub static DESCRIPTOR: Descriptor = Descriptor {
+    id: ID,
+    name: "plugin.baixo-lm.name",
+    kind: PluginKind::Instrument,
+    schemas,
+    ports,
+    velocity: Velocity::Timbre,
+    display: None,
+    build,
+    tests: TestHints {
+        tuning: None,
+        no_adopt: &[],
+        // four strings: a fifth note on a string cuts the one that sounds there
+        voices: precision::STRINGS,
+        max_level: 1.0e3,
+        // a released note is let go by the hand within a fraction of a second
+        tail: lm_plugin::DEFAULT_TAIL,
+    },
+};
+
+static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
+    let v = vec![ParamSpec::new("volume", 0.0, 10.0, 10.0), ParamSpec::new("tone", 0.0, 10.0, 10.0)];
+    debug_assert_eq!(v.len(), p::COUNT);
+    v
+});
+
+fn schemas() -> Vec<NodeSchema> {
+    let mut s = NodeSchema::new("plugin:baixo-lm", 1)
+        .field(FieldSpec::choice("model", &MODELS, "precision"))
+        .field(FieldSpec::choice("strings", &STRING_SETS, "roundwound"))
+        .field(FieldSpec::choice("technique", &TECHNIQUES, "finger"))
+        .field(FieldSpec::choice("string_age", &STRING_AGES, "new"))
+        .field(FieldSpec::choice("pluck_position", &PLUCK_POSITIONS, "middle"))
+        .field(FieldSpec::choice("hand_firmness", &HAND_FIRMNESS, "normal"))
+        .field(FieldSpec::choice("vibrato", &VIBRATOS, "none"))
+        .field(FieldSpec::choice("playing_noises", &PLAYING_NOISES, "subtle"))
+        .field(FieldSpec::choice("stage_feedback", &STAGE_FEEDBACK, "off"))
+        .field(FieldSpec::int("articulation_cc", 0, 127, 32))
+        // the keyswitches are the five keys from here (22 to 26): all under the E1 (28), the lowest string
+        .field(FieldSpec::int("keyswitch_base", 0, 127, 22));
+    for param in PARAMS.iter() {
+        s = s.param(param.clone());
+    }
+    vec![s]
+}
+
+fn ports(_: &Value) -> lm_plugin::Ports {
+    crate::ports_of(<Precision as lm_modeling::Model>::OUTPUTS)
+}
+
+/// The synth of Baixo LM: the model's [`ModelSynth`] with the instrument's own pots
+pub struct BassSynth {
+    inner: ModelSynth<Precision>,
+    style: Style,
+    /// The keyswitch base and the CC lane of the state
+    source: (u8, u8),
+}
+
+impl std::fmt::Debug for BassSynth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BassSynth").field("inner", &self.inner).field("style", &self.style).finish()
+    }
+}
+
+impl BassSynth {
+    /// The model's synth (tests)
+    pub fn model(&self) -> &ModelSynth<Precision> {
+        &self.inner
+    }
+
+    /// The model's synth, mutably (tests)
+    pub fn model_mut(&mut self) -> &mut ModelSynth<Precision> {
+        &mut self.inner
+    }
+
+    /// The style in force
+    pub fn style(&self) -> &Style {
+        &self.style
+    }
+}
+
+impl ElementSynth for BassSynth {
+    const PARAMS: usize = p::COUNT;
+
+    fn set_param(&mut self, index: usize, value: f32) {
+        // the pots' numbers are 0 to 10: a rotation of 0 to 1
+        match index {
+            p::VOLUME => self.inner.chain_mut().set_volume(value / 10.0),
+            p::TONE => self.inner.chain_mut().set_tone(value / 10.0),
+            _ => {}
+        }
+    }
+
+    fn note_on(&mut self, note: &ElementNote) -> bool {
+        self.inner.note_on(note)
+    }
+
+    fn note_off(&mut self, id: NoteId, velocity: f32) {
+        self.inner.note_off(id, velocity);
+    }
+
+    fn expression(&mut self, id: NoteId, e: Expression, value: f32, ramp: u32) {
+        self.inner.expression(id, e, value, ramp);
+    }
+
+    fn midi(&mut self, bytes: [u8; 3]) {
+        self.inner.midi(bytes);
+    }
+
+    fn release_all(&mut self) {
+        self.inner.release_all();
+    }
+
+    fn sound_off(&mut self) {
+        self.inner.sound_off();
+    }
+
+    fn render(&mut self, out: &mut ElementOut<'_, '_>) {
+        self.inner.render(out);
+    }
+
+    fn can_adopt(&self, old: &Self) -> bool {
+        self.inner.can_adopt(&old.inner)
+    }
+
+    fn adopt(&mut self, old: &mut Self) {
+        // the articulation the player chose by keyswitch or CC carries over, unless the instrument's own technique
+        // changed (then the new choice is the one to hear)
+        let selector = *old.inner.selector();
+        let default = self.inner.selector().default_articulation();
+        self.inner.adopt(&mut old.inner);
+        if selector.default_articulation() == default {
+            *self.inner.selector_mut() = selector;
+        } else {
+            self.inner.selector_mut().set_default(default);
+        }
+        // the running chain takes the new string set's tables; the player's style and the pots follow the state
+        let style = self.style;
+        self.inner.chain_mut().set_style(&style);
+        self.inner.set_articulation_source(self.source.0, self.source.1);
+    }
+}
+
+/// The processor of a complete state (also for tests, which need the concrete type)
+pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInstrument<BassSynth>> {
+    let s = StateView::new(state);
+    // a model that does not exist yet is the first one (a project that names it still opens)
+    let model = s.choice("model", |k| MODELS.iter().position(|m| *m == k))?;
+    debug_assert!(model < MODELS.len());
+    let flatwound = s.choice("strings", |k| STRING_SETS.iter().position(|m| *m == k))? == 1;
+    let choice = |key: &str, keys: &[&str]| -> Result<String> {
+        let i = s.choice(key, |k| keys.iter().position(|m| *m == k))?;
+        Ok(keys[i].to_owned())
+    };
+    let technique = choice("technique", &TECHNIQUES)?;
+    let age = string_age_value(&choice("string_age", &STRING_AGES)?);
+    let style = Style {
+        pluck_position: pluck_position_value(&choice("pluck_position", &PLUCK_POSITIONS)?),
+        firmness: hand_firmness_value(&choice("hand_firmness", &HAND_FIRMNESS)?),
+        vibrato: vibrato_value(&choice("vibrato", &VIBRATOS)?),
+        noise_amount: playing_noises_value(&choice("playing_noises", &PLAYING_NOISES)?),
+        feedback: stage_feedback_mode(&choice("stage_feedback", &STAGE_FEEDBACK)?),
+    };
+    let cc = s.int("articulation_cc")? as u8;
+    let base = s.int("keyswitch_base")? as u8;
+    let rate = SampleRate::new(spec.sample_rate as f32);
+    // the chain is built here, off the audio thread: the strings' design tables (kept between builds) and the pickup
+    let chain = precision::PrecisionChain::try_build(rate, &Build { flatwound, age }, &style)
+        .map_err(|e| Error::new("plugin.baixo-lm.build").arg("why", format!("{e:?}")))?;
+    let controls = Controls::default();
+    let mut model_synth = ModelSynth::<Precision>::with_chain(chain, rate, controls, TuningGrid::EQUAL, base, cc);
+    model_synth.selector_mut().set_default(technique_articulation(&technique));
+    let synth = BassSynth { inner: model_synth, style, source: (base, cc) };
+    ElementInstrument::new(synth, &s, &PARAMS, spec)
+}
+
+fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    Ok(Box::new(build_instrument(state, &cx.spec)?))
+}

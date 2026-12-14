@@ -185,6 +185,8 @@ pub struct ArticulationSelector {
     cc: u8,
     rules: AutoRules,
     explicit: Option<Articulation>,
+    /// The articulation of a note with no keyswitch or CC choice (the map's default unless the player set another)
+    default: Articulation,
     last_key: Option<u8>,
     last_on_s: f64,
     finger: bool,
@@ -199,6 +201,7 @@ impl ArticulationSelector {
             cc,
             rules: AutoRules::default(),
             explicit: None,
+            default: map.default,
             last_key: None,
             last_on_s: f64::NEG_INFINITY,
             finger: false,
@@ -254,6 +257,19 @@ impl ArticulationSelector {
     }
 
     /// Hand the choice back to the automatic rules.
+    /// Sets the articulation of a note nobody chose (a setting of the instrument). One the map does not have is
+    /// ignored
+    pub fn set_default(&mut self, a: Articulation) {
+        if self.map.available.contains(a) {
+            self.default = a;
+        }
+    }
+
+    /// The articulation of a note nobody chose
+    pub fn default_articulation(&self) -> Articulation {
+        self.default
+    }
+
     pub fn clear(&mut self) {
         self.explicit = None;
     }
@@ -265,7 +281,7 @@ impl ArticulationSelector {
 
     /// The articulation notes get now, without the automatic rules.
     pub fn current(&self) -> Articulation {
-        self.explicit.unwrap_or(self.map.default)
+        self.explicit.unwrap_or(self.default)
     }
 
     /// Decide for a note-on and remember it for the next one's rules.
@@ -293,7 +309,7 @@ impl ArticulationSelector {
             self.finger = !self.finger;
             alternate = self.finger;
         }
-        Resolution { articulation: self.map.default, hint: GestureHint::Strike, alternate_finger: alternate }
+        Resolution { articulation: self.default, hint: GestureHint::Strike, alternate_finger: alternate }
     }
 
     /// Forget the notes (transport stop, all sound off); the explicit choice stays.
