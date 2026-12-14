@@ -510,7 +510,7 @@ impl La2a {
     #[doc(hidden)]
     pub fn set_swing(&mut self, up: f64, down: f64, order: f64) {
         self.swing = (up, down, order);
-        self.swing_clip = super::dyn_fast::DriveClip::new(order);
+        self.swing_clip.refill(order);
     }
 
     /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (their T4s as built ones; `None`: the

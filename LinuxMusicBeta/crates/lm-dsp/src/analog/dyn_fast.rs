@@ -42,17 +42,20 @@ impl DriveClip {
 
     /// The table of order @p order (allocates: never on the audio thread)
     pub fn new(order: f64) -> Self {
-        let per = 1usize << Self::SUB;
-        let count = 2 * Self::OCTAVES as usize * per + 1;
+        let count = 2 * Self::OCTAVES as usize * (1usize << Self::SUB) + 1;
+        let mut t = Self { nodes: vec![[0.0; 2]; count] };
+        t.refill(order);
+        t
+    }
+
+    /// The table for @p order, overwritten in place (no allocation)
+    pub fn refill(&mut self, order: f64) {
         let first = ((1023 - Self::OCTAVES) as u64) << Self::SUB;
-        let nodes = (0..count)
-            .map(|k| {
-                let s = f64::from_bits((first + k as u64) << (52 - Self::SUB));
-                let t = crate::math::pow(s, order);
-                [s * crate::math::pow(1.0 + t, -1.0 / order), crate::math::pow(1.0 + t, -1.0 / order - 1.0)]
-            })
-            .collect();
-        Self { nodes }
+        for (k, n) in self.nodes.iter_mut().enumerate() {
+            let s = f64::from_bits((first + k as u64) << (52 - Self::SUB));
+            let t = crate::math::pow(s, order);
+            *n = [s * crate::math::pow(1.0 + t, -1.0 / order), crate::math::pow(1.0 + t, -1.0 / order - 1.0)];
+        }
     }
 
     /// v phi(x / v)

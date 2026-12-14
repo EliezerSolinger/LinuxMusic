@@ -715,13 +715,26 @@ impl DiodeTable {
     }
 
     fn new(ohms: f64) -> Self {
+        let mut t = Self {
+            ohms,
+            uniform: vec![[0.0; 2]; Self::UNIFORM + 1],
+            geometric: vec![[0.0; 2]; (Self::OCTAVES << Self::SUB) + 1],
+        };
+        t.refill(ohms);
+        t
+    }
+
+    /// The table for resistance @p ohms, overwritten in place (no allocation)
+    fn refill(&mut self, ohms: f64) {
         let h = Self::KNEE / Self::UNIFORM as f64;
-        let uniform = (0..=Self::UNIFORM).map(|k| Self::node(ohms, h * k as f64)).collect();
+        for (k, n) in self.uniform.iter_mut().enumerate() {
+            *n = Self::node(ohms, h * k as f64);
+        }
         let first = (1023 + 1) << Self::SUB;
-        let geometric = (0..=(Self::OCTAVES << Self::SUB))
-            .map(|k| Self::node(ohms, f64::from_bits(((first + k) as u64) << (52 - Self::SUB))))
-            .collect();
-        Self { ohms, uniform, geometric }
+        for (k, n) in self.geometric.iter_mut().enumerate() {
+            *n = Self::node(ohms, f64::from_bits(((first + k) as u64) << (52 - Self::SUB)));
+        }
+        self.ohms = ohms;
     }
 
     /// The current (A) with @p v volts across the diode and the resistance
@@ -965,7 +978,7 @@ impl Urei1176 {
     #[doc(hidden)]
     pub fn calibrate(&mut self, calibration: [f64; 7]) {
         self.calibration = calibration;
-        self.output_clip = super::dyn_fast::DriveClip::new(calibration[6]);
+        self.output_clip.refill(calibration[6]);
         let s = self.settings;
         self.settings.input = -1.0;
         self.set(&s);
@@ -1007,7 +1020,7 @@ impl Urei1176 {
         let bottom = (RELEASE_POT - top).max(POT_END);
         let release = top + R57 * bottom / (R57 + bottom);
         if attack != self.attack || self.diodes.ohms != attack {
-            self.diodes = DiodeTable::new(attack);
+            self.diodes.refill(attack);
         }
         self.attack = attack;
         self.release = release;
