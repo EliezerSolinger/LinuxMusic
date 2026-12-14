@@ -252,10 +252,73 @@ impl State {
     }
 }
 
-/// A soft clip: x / (1 + |x / v|^n)^(1/n)
+/// A soft clip: x / (1 + |x / v|^8)^(1/8), the eighth root by three square roots
 #[inline]
-fn clip(x: f64, v: f64, n: f64) -> f64 {
-    x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
+fn clip8(x: f64, inv_v: f64) -> f64 {
+    let u = x * inv_v;
+    let u2 = u * u;
+    let u4 = u2 * u2;
+    let u8 = u4 * u4;
+    x / (1.0 + u8).sqrt().sqrt().sqrt()
+}
+
+/// The clipper node's equation as a table. At the node w the capacitors' and resistors' current into it is
+/// c - (y1 + y2) w, the diodes take 2 IS sinh(w / NVT): so c = (y1 + y2) w + 2 IS sinh(w / NVT), odd and increasing, and
+/// known as c(w) (with its slope). Tabulated at uniform w as a cubic Hermite interpolation of w(c), so that a sample takes
+/// no exponential and no iteration; beyond the table's end `eval` answers `None` and Newton solves it
+#[derive(Debug)]
+struct Curve {
+    /// c at the nodes, w at the nodes, dw/dc at the nodes
+    c: Vec<f64>,
+    w: Vec<f64>,
+    slope: Vec<f64>,
+}
+
+const CURVE_NODES: usize = 2048;
+/// The table's last node (V)
+const CURVE_W_MAX: f64 = 0.9;
+
+impl Curve {
+    fn new(total: f64) -> Self {
+        let mut t = Self { c: Vec::new(), w: Vec::new(), slope: Vec::new() };
+        for k in 0..CURVE_NODES {
+            let w = CURVE_W_MAX * k as f64 / (CURVE_NODES - 1) as f64;
+            let e = w / DIODE_NVT;
+            let (ep, em) = (crate::math::exp(e), crate::math::exp(-e));
+            t.c.push(total * w + DIODE_IS * (ep - em));
+            t.w.push(w);
+            t.slope.push(1.0 / (total + DIODE_IS / DIODE_NVT * (ep + em)));
+        }
+        t
+    }
+
+    #[inline]
+    fn eval(&self, c: f64, hint: &mut usize) -> Option<f64> {
+        let a = c.abs();
+        let last = CURVE_NODES - 1;
+        if a >= self.c[last] {
+            return None;
+        }
+        let mut k = (*hint).min(last - 1);
+        if self.c[k] > a || self.c[k + 1] <= a {
+            if k > 0 && self.c[k - 1] <= a && self.c[k] > a {
+                k -= 1;
+            } else if k + 2 <= last && self.c[k + 1] <= a && self.c[k + 2] > a {
+                k += 1;
+            } else {
+                k = self.c.partition_point(|&v| v <= a).saturating_sub(1).min(last - 1);
+            }
+        }
+        *hint = k;
+        let h = self.c[k + 1] - self.c[k];
+        let t = (a - self.c[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let w = (2.0 * t3 - 3.0 * t2 + 1.0) * self.w[k]
+            + (t3 - 2.0 * t2 + t) * h * self.slope[k]
+            + (-2.0 * t3 + 3.0 * t2) * self.w[k + 1]
+            + (t3 - t2) * h * self.slope[k + 1];
+        Some(w.copysign(c))
+    }
 }
 
 /// A Klon Centaur, one channel
@@ -276,6 +339,14 @@ pub struct Klon {
     w: f64,
     c9: (f64, f64),
     c10: (f64, f64),
+    /// The clipper's table (for the trapezoid's conductances at this rate) and its last segment
+    curve: Curve,
+    hint: usize,
+    /// The capacitors' trapezoid resistances and the branches' conductances
+    k9: f64,
+    k10: f64,
+    y1: f64,
+    y2: f64,
     up: Upsampler<1>,
     down: Downsampler<1>,
     engaged: f32,
@@ -289,6 +360,9 @@ impl Klon {
         let rate = sample_rate * OVERSAMPLING as f64;
         let mut input = NetworkFilter::new(rate);
         input.set(&input_network());
+        let dt = 1.0 / rate;
+        let (k9, k10) = (dt / (2.0 * C9), dt / (2.0 * C10));
+        let (y1, y2) = (1.0 / (R11 + k9), 1.0 / (R12 + k10));
         let mut k = Self {
             rate,
             input,
@@ -304,6 +378,12 @@ impl Klon {
             w: 0.0,
             c9: (0.0, 0.0),
             c10: (0.0, 0.0),
+            curve: Curve::new(y1 + y2),
+            hint: 0,
+            k9,
+            k10,
+            y1,
+            y2,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             engaged: 1.0,
@@ -340,7 +420,6 @@ impl Klon {
     pub fn reset(&mut self) {
         self.input.reset();
         self.to_stage.reset();
-        self.clean.reset();
         self.from_clipper.reset();
         self.volume.reset();
         self.stage.z = [0.0; 3];
@@ -357,12 +436,12 @@ impl Klon {
     /// ground, C10 and R12 out (each capacitor a trapezoid), Newton's method from the last voltage
     #[inline]
     fn clipper(&mut self, source: f64) -> f64 {
-        let dt = 1.0 / self.rate;
-        let (k9, k10) = (dt / (2.0 * C9), dt / (2.0 * C10));
-        let (y1, y2) = (1.0 / (R11 + k9), 1.0 / (R12 + k10));
+        let (k9, k10, y1, y2) = (self.k9, self.k10, self.y1, self.y2);
         let (h1, h2) = (self.c9.0 + k9 * self.c9.1, self.c10.0 + k10 * self.c10.1);
-        let mut w = self.w;
-        for _ in 0..24 {
+        // the node's equation: (y1 + y2) w + 2 IS sinh(w / NVT) = y1 (source - h1) + y2 h2
+        let tabulated = self.curve.eval(y1 * (source - h1) + y2 * h2, &mut self.hint);
+        let mut w = tabulated.unwrap_or(self.w);
+        for _ in 0..if tabulated.is_some() { 0 } else { 24 } {
             let e = (w / DIODE_NVT).clamp(-40.0, 40.0);
             let ep = crate::math::exp(e);
             let em = 1.0 / ep;
@@ -390,16 +469,17 @@ impl Klon {
         let mut buffer = [0.0f32; 8];
         self.up.process(&mut buffer, *x);
         for sample in buffer.iter_mut().take(OVERSAMPLING) {
-            let buffered = self.input.process(f64::from(*sample) * VOLTS_PER_UNIT);
+            let buffered = self.input.process_fixed::<2>(f64::from(*sample) * VOLTS_PER_UNIT);
             // the gain stage: its input, the amplifier's gain, its swing; then the clipper
-            let z = self.to_stage.process(buffered);
-            let stage = clip(self.stage.run(z), SWING, 8.0);
+            // (the clean path is the same network read at the summing node: one set of states, two outputs)
+            let (z, clean) = self.to_stage.process_fixed_with::<8>(buffered, &self.clean);
+            let stage = clip8(self.stage.run(z), 1.0 / SWING);
             let w = self.clipper(stage);
             // the summing node's current, both paths, and the stage's pole
-            let current = (self.clean.process(buffered) + self.from_clipper.process(w)) / R_SUM;
+            let current = (clean + self.from_clipper.process_fixed::<8>(w)) / R_SUM;
             let summed = self.sum_state.run(&self.sum_pole, current);
             let tone = self.tone_state.run(&self.tone, summed);
-            let out = self.volume.process(tone);
+            let out = self.volume.process_fixed::<1>(tone);
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
         let wet = self.down.process(&mut buffer);

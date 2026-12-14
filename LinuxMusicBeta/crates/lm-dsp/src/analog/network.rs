@@ -324,6 +324,53 @@ impl NetworkFilter {
         y
     }
 
+    /// [`process`](Self::process) for a network of exactly `K` reactive parts (checked in debug builds): the loops have
+    /// a fixed length, so the compiler unrolls them and keeps the states in registers; the same arithmetic in the same
+    /// order, bit for bit
+    #[inline]
+    pub fn process_fixed<const K: usize>(&mut self, u: f64) -> f64 {
+        debug_assert_eq!(self.states, K);
+        let mut v = [0.0f64; K];
+        let mut y = self.d * u;
+        for e in 0..K {
+            let mut sum = self.p[e] * u;
+            for f in 0..K {
+                sum += self.k[e][f] * self.s[f];
+            }
+            v[e] = sum;
+            y += self.r[e] * self.s[e];
+        }
+        for e in 0..K {
+            let g = self.parts[e].2;
+            self.s[e] = if self.parts[e].3 { self.s[e] - 2.0 * g * v[e] } else { 2.0 * g * v[e] - self.s[e] };
+        }
+        y
+    }
+
+    /// [`process_fixed`](Self::process_fixed) that also gives the output of @p other, a filter of the same network read at
+    /// another node (same input, same parts, so the same states: `other` is only set, never run): `(self's, other's)`
+    #[inline]
+    pub fn process_fixed_with<const K: usize>(&mut self, u: f64, other: &NetworkFilter) -> (f64, f64) {
+        debug_assert!(self.states == K && other.states == K && other.p[..K] == self.p[..K]);
+        let mut v = [0.0f64; K];
+        let mut y = self.d * u;
+        let mut z = other.d * u;
+        for e in 0..K {
+            let mut sum = self.p[e] * u;
+            for f in 0..K {
+                sum += self.k[e][f] * self.s[f];
+            }
+            v[e] = sum;
+            y += self.r[e] * self.s[e];
+            z += other.r[e] * self.s[e];
+        }
+        for e in 0..K {
+            let g = self.parts[e].2;
+            self.s[e] = if self.parts[e].3 { self.s[e] - 2.0 * g * v[e] } else { 2.0 * g * v[e] - self.s[e] };
+        }
+        (y, z)
+    }
+
     /// The filter's response at @p f (its magnitude): its impulse response's, 0.5 s (for tests)
     pub fn magnitude(&self, f: f64) -> f64 {
         let mut copy = self.clone();
