@@ -61,6 +61,7 @@
 //! output's peak of each side (linear), and a zero.
 
 use lm_base::Result;
+use lm_dsp::math::{TanhTable, dot8 as dot};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
@@ -364,40 +365,39 @@ fn halfband_taps() -> [f32; 2 * HB_M] {
     out
 }
 
-/// The harmonic stage's oversampling, one signal: up, the curve on both points, down; `2 * HB_M` samples of delay
+/// The harmonic stage's oversampling, one signal: up, the curve on both points, down; `2 * HB_M` samples of delay.
+/// The histories are kept twice over (each sample written at `p` and at `p + 2 * HB_M`), so that the last `2 * HB_M`
+/// samples are always one slice, and the taps are given in reverse (oldest first)
 #[derive(Clone)]
 struct Halfband {
-    x: [f32; 2 * HB_M],
+    x: [f32; 4 * HB_M],
     xp: usize,
     even: [f32; 2 * HB_M],
-    odd: [f32; 2 * HB_M],
+    odd: [f32; 4 * HB_M],
     op: usize,
 }
 
 impl Halfband {
     fn new() -> Self {
-        Self { x: [0.0; 2 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 2 * HB_M], op: 0 }
+        Self { x: [0.0; 4 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 4 * HB_M], op: 0 }
     }
 
+    /// `taps` reversed, and the same halved (what the down-going sum uses)
     #[inline]
-    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
+    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], half_taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
         const M: usize = 2 * HB_M;
         self.xp = (self.xp + 1) % M;
         self.x[self.xp] = input;
-        let at = |p: usize, age: usize| (p + M - age) % M;
-        let mut odd = 0.0f32;
-        for (j, c) in taps.iter().enumerate() {
-            odd += c * self.x[at(self.xp, j)];
-        }
-        let even = self.x[at(self.xp, HB_M)];
+        self.x[self.xp + M] = input;
+        let odd = dot(taps, &self.x[self.xp + 1..self.xp + 1 + M]);
+        let even = self.x[self.xp + M - HB_M];
         self.even[self.xp] = curve(even);
         let odd = curve(odd);
-        let mut out = 0.5 * self.even[at(self.xp, HB_M)];
-        for (j, c) in taps.iter().enumerate() {
-            out += 0.5 * c * self.odd[(self.op + M - j) % M];
-        }
+        let mut out = 0.5 * self.even[(self.xp + M - HB_M) % M];
+        out += dot(half_taps, &self.odd[self.op + 1..self.op + 1 + M]);
         self.op = (self.op + 1) % M;
         self.odd[self.op] = odd;
+        self.odd[self.op + M] = odd;
         out
     }
 }
@@ -560,7 +560,7 @@ impl MaxWindow {
 /// One side of the limiter
 #[derive(Clone)]
 struct LimitSide {
-    history: [f32; TAPS],
+    history: [f32; 2 * TAPS],
     hp: usize,
     delay: Vec<f32>,
     dp: usize,
@@ -574,7 +574,7 @@ struct LimitSide {
 impl LimitSide {
     fn new(look: usize, boxed: usize, hold: usize) -> Self {
         Self {
-            history: [0.0; TAPS],
+            history: [0.0; 2 * TAPS],
             hp: 0,
             delay: vec![0.0; look],
             dp: 0,
@@ -634,6 +634,7 @@ struct Polish {
     character: Character,
     rate: f32,
     kernels: [[f32; TAPS]; 3],
+    /// The half-band's taps, reversed
     taps: [f32; 2 * HB_M],
     st: State,
 }
@@ -648,8 +649,15 @@ impl Polish {
         Self {
             character,
             rate,
-            kernels: detector_kernels(),
-            taps: halfband_taps(),
+            kernels: detector_kernels().map(|mut k| {
+                k.reverse();
+                k
+            }),
+            taps: {
+                let mut t = halfband_taps();
+                t.reverse();
+                t
+            },
             st: State {
                 bands: [Bands::new(rate); 2],
                 voices: [[(); 4].map(|()| Voice::new()), [(); 4].map(|()| Voice::new())],
@@ -696,17 +704,14 @@ impl Weighting {
     }
 }
 
-/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate
+/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate; `kernels` are the detector's, each
+/// reversed (oldest first), against the history written twice over (at `hp` and at `hp + TAPS`)
 #[inline]
 fn true_peak(side: &LimitSide, kernels: &[[f32; TAPS]; 3]) -> f32 {
-    let at = |age: usize| side.history[(side.hp + TAPS - age) % TAPS];
-    let mut peak = at(DETECTOR_DELAY).abs();
+    let window = &side.history[side.hp + 1..side.hp + 1 + TAPS];
+    let mut peak = window[TAPS - 1 - DETECTOR_DELAY].abs();
     for kernel in kernels {
-        let mut v = 0.0f32;
-        for (age, c) in kernel.iter().enumerate() {
-            v += c * at(age);
-        }
-        peak = peak.max(v.abs());
+        peak = peak.max(dot(kernel, window).abs());
     }
     peak
 }
@@ -753,6 +758,8 @@ impl Effect for Polish {
         let ceiling = lm_dsp::character::db(WALL_DB);
         let release = (-1.0 / (RELEASE_MS * 0.001 * rate)).exp();
         let (kernels, taps) = (self.kernels, self.taps);
+        let half_taps = taps.map(|c| 0.5 * c);
+        let tab = TanhTable::get();
         let st = &mut self.st;
         let full = st.ap[0].len();
         let look = st.limit[0].delay.len();
@@ -766,7 +773,7 @@ impl Effect for Polish {
             rel[b] = coefficient(st.cur[REL + b]);
             let bias = st.cur[BIAS + b];
             let tb = bias.tanh();
-            norm[b] = (lin(st.cur[DRIVE + b]) / CLIP, tb, 1.0 - tb * tb);
+            norm[b] = (lin(st.cur[DRIVE + b]) / CLIP, tb, 1.0 / (lin(st.cur[DRIVE + b]) / CLIP * (1.0 - tb * tb)));
         }
         for frame in frames.iter_mut() {
             for (c, g) in st.cur.iter_mut().zip(&goal) {
@@ -803,20 +810,20 @@ impl Effect for Polish {
                 let (m, s) = (0.5 * (l + r), 0.5 * (l - r) * st.cur[SIDE + b]);
                 let y = [m + s, m - s];
                 let mix = st.cur[SAT + b];
-                let (kk, tb, slope) = norm[b];
+                let (kk, tb, inv) = norm[b];
                 let b0 = st.cur[BIAS + b];
                 for ch in 0..2 {
                     let v = &mut st.voices[ch][b];
-                    let z = v.stage.run(y[ch], &taps, |u| {
+                    let z = v.stage.run(y[ch], &taps, &half_taps, |u| {
                         let w = u * kk;
-                        ((w + b0).tanh() - tb) / (kk * slope)
+                        (tab.tanh(w + b0) - tb) * inv
                     });
                     // (the blocker takes the offset the bias makes)
                     let blocked = z - v.dc_x + dc * v.dc_y;
                     v.dc_x = z;
                     v.dc_y = if blocked.abs() < 1e-20 { 0.0 } else { blocked };
                     let dry = std::mem::replace(&mut v.dry[v.dp], y[ch]);
-                    v.dp = (v.dp + 1) % v.dry.len();
+                    v.dp = if v.dp + 1 == 2 * HB_M { 0 } else { v.dp + 1 };
                     wet[ch] += dry + mix * (v.dc_y - dry);
                 }
             }
@@ -837,6 +844,7 @@ impl Effect for Polish {
                 side.dp = (side.dp + 1) % look;
                 side.hp = (side.hp + 1) % TAPS;
                 side.history[side.hp] = u;
+                side.history[side.hp + TAPS] = u;
                 let peak = true_peak(side, &kernels) * (1.0 + 1e-6) / ceiling;
                 out[ch] = delayed;
                 ask[ch] = if peak > 1.0 { peak.ln() } else { 0.0 };

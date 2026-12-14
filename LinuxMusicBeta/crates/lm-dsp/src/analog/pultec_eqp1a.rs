@@ -15,7 +15,7 @@
 
 use crate::circuit::{Circuit, Netlist, ResistorId};
 use crate::gain_stage::VOLTS_PER_UNIT;
-use crate::math::{exp, log, pow};
+use crate::math::pow;
 
 use super::network::{Network, NetworkFilter, Part};
 use super::pultec_eqp1a_fit as fit;
@@ -293,8 +293,11 @@ pub fn measure(s: &EqP1aSettings, frequencies: &[f64]) -> Vec<f64> {
 
 /// The amplifier's headroom: y = x / (1 + |x / V|^N)^(1/N) at the output (volts)
 fn clip(y: f64) -> f64 {
-    let r = (y / fit::CLIP_VOLTS).abs();
-    y / exp(log(1.0 + pow(r, fit::CLIP_ORDER)) / fit::CLIP_ORDER)
+    // (order 4: x / (1 + r^4)^(1/4) by two square roots)
+    const _: () = assert!(fit::CLIP_ORDER == 4.0);
+    let r = y / fit::CLIP_VOLTS;
+    let r2 = r * r;
+    y / (1.0 + r2 * r2).sqrt().sqrt()
 }
 
 /// The high boost's capacitor and inductor at each HIGH FREQUENCY (the netlist's)
@@ -466,7 +469,7 @@ impl EqP1a {
             let mut buffer = [0.0f32; 8];
             self.up[c].process(&mut buffer, *x);
             for v in buffer.iter_mut().take(4) {
-                let y = self.filters[c].process(f64::from(*v) * volts) * fit::AMP_GAIN;
+                let y = self.filters[c].process_sized(f64::from(*v) * volts) * fit::AMP_GAIN;
                 let st = &mut self.base_state[c];
                 let z = b.b0 * y + st[0];
                 st[0] = b.b1 * y - b.a1 * z + st[1];

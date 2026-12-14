@@ -50,6 +50,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, NOMINAL, db};
+use lm_dsp::math::TanhTable;
 use lm_dsp::noise::White;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
@@ -259,6 +260,8 @@ impl Effect for Phaser {
         let op_clip = NOMINAL * db(OP_AMP_HEADROOM);
         let (cell_noise, hiss) = (db(CELL_NOISE), db(HISS));
         let nyquist = rate2 * 0.4;
+        let tab = TanhTable::get();
+        let inv_cell_clip = 1.0 / cell_clip;
 
         for frame in frames.iter_mut() {
             self.rate_now += (t.rate - self.rate_now) * glide;
@@ -279,43 +282,63 @@ impl Effect for Phaser {
             let f0 = [sweep_hz(manual, self.depth, lfo[0]), sweep_hz(manual, self.depth, lfo[1])];
             self.shown = [f0[0], f0[1], lfo[0], lfo[1]];
 
+            // (the two sides run in step through the chain: their cells are independent, and each cell waits for the
+            // one before it, so side by side the processor has two chains of work to overlap)
+            let mut ups = [[0.0f32; 8]; 2];
+            let mut outs = [[0.0f32; 8]; 2];
+            let mut big_gs = [[0.0f32; CELLS]; 2];
             for ch in 0..2 {
-                let side = &mut self.sides[ch];
                 let x = if frame[ch].is_finite() { frame[ch] } else { 0.0 };
-                let mut up = [0.0f32; 8];
-                side.up.process(&mut up, x);
-                let mut out = [0.0f32; 8];
-                for k in 0..2 {
-                    // (the sweep's phase moves half a step between the two samples)
-                    let f = f0[ch].clamp(10.0, nyquist);
-                    let g = (std::f32::consts::PI * f / rate2).tan();
+                self.sides[ch].up.process(&mut ups[ch], x);
+                // (the sweep's frequency is the same for the two samples of the pair)
+                let f = f0[ch].clamp(10.0, nyquist);
+                let g = (std::f32::consts::PI * f / rate2).tan();
+                for (b, tol) in big_gs[ch].iter_mut().zip(TOLERANCE) {
+                    let gi = g * tol;
+                    *b = gi / (1.0 + gi);
+                }
+            }
+            for k in 0..2 {
+                let mut dry = [0.0f32; 2];
+                let mut v = [0.0f32; 2];
+                for ch in 0..2 {
+                    let side = &mut self.sides[ch];
                     // the input: coupling, op-amp
-                    side.coupling += (up[k] - side.coupling) * input_hp;
-                    let dry = Colour::OpAmp.shape((up[k] - side.coupling) / op_clip) * op_clip;
+                    side.coupling += (ups[ch][k] - side.coupling) * input_hp;
+                    dry[ch] = Colour::OpAmp.shape_fast(tab, (ups[ch][k] - side.coupling) / op_clip) * op_clip;
                     // the chain, driven: what comes back from the loop is summed in at its input
-                    let mut v = dry * self.drive + side.noise.next() * cell_noise + side.loop_out * self.feedback;
-                    let mut wet = 0.0f32;
-                    let mut tap = 0;
-                    for (i, s) in side.cells.iter_mut().enumerate() {
-                        let gi = g * TOLERANCE[i];
-                        let big_g = gi / (1.0 + gi);
-                        let step = big_g * Colour::Tube.shape((v - *s) / cell_clip) * cell_clip;
+                    v[ch] = dry[ch] * self.drive + side.noise.next() * cell_noise + side.loop_out * self.feedback;
+                }
+                let mut wet = [0.0f32; 2];
+                let mut tap = 0;
+                let [side0, side1] = &mut self.sides;
+                for i in 0..CELLS {
+                    for (ch, side) in [&mut *side0, &mut *side1].into_iter().enumerate() {
+                        let s = &mut side.cells[i];
+                        let step = big_gs[ch][i] * Colour::Tube.shape_fast(tab, (v[ch] - *s) * inv_cell_clip) * cell_clip;
                         let lp = step + *s;
                         *s = flush(lp + step);
-                        v = 2.0 * lp - v;
-                        if tap < 4 && i + 1 == TAPS[tap] {
-                            wet += self.weights[tap] * v;
-                            tap += 1;
-                        }
+                        v[ch] = 2.0 * lp - v[ch];
                     }
-                    side.loop_low += (wet - side.loop_low) * loop_hp;
-                    side.loop_out = flush(wet - side.loop_low);
-                    side.wet_low = flush(side.wet_low + (wet - side.wet_low) * input_hp);
-                    let wet = (wet - side.wet_low) / self.drive;
-                    let mixed = dry + (wet - dry) * self.mix;
-                    out[k] = Colour::OpAmp.shape(mixed / op_clip) * op_clip;
+                    if tap < 4 && i + 1 == TAPS[tap] {
+                        wet[0] += self.weights[tap] * v[0];
+                        wet[1] += self.weights[tap] * v[1];
+                        tap += 1;
+                    }
                 }
-                frame[ch] = side.down.process(&mut out) + side.hiss.next() * hiss;
+                for ch in 0..2 {
+                    let side = &mut self.sides[ch];
+                    side.loop_low += (wet[ch] - side.loop_low) * loop_hp;
+                    side.loop_out = flush(wet[ch] - side.loop_low);
+                    side.wet_low = flush(side.wet_low + (wet[ch] - side.wet_low) * input_hp);
+                    let w = (wet[ch] - side.wet_low) / self.drive;
+                    let mixed = dry[ch] + (w - dry[ch]) * self.mix;
+                    outs[ch][k] = Colour::OpAmp.shape_fast(tab, mixed / op_clip) * op_clip;
+                }
+            }
+            for ch in 0..2 {
+                let side = &mut self.sides[ch];
+                frame[ch] = side.down.process(&mut outs[ch]) + side.hiss.next() * hiss;
             }
         }
     }

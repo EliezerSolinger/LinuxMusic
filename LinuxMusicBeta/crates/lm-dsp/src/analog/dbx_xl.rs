@@ -194,6 +194,19 @@ impl Default for Channel {
     }
 }
 
+/// What a channel's settings, its parts and the rate fix (computed when they change, not at each sample)
+#[derive(Clone, Copy, Debug, Default)]
+struct Derived {
+    /// The compressor's detector step, and RELEASE's fall per sample (dB)
+    slow: f64,
+    fall: f64,
+    /// The gate opening's step, and what its closing takes: the 166XL's rate constant, the 266XL's step
+    open: f64,
+    close: f64,
+    /// The 166XL's PeakStop ceiling (V)
+    ceiling: f64,
+}
+
 /// A 166XL or a 266XL (both channels)
 #[derive(Debug)]
 pub struct DbxXl {
@@ -202,6 +215,7 @@ pub struct DbxXl {
     parts: [Parts; 2],
     channels: [Channel; 2],
     settings: Settings,
+    derived: [Derived; 2],
     shelf_coefficient: f64,
     gate_detector: f64,
     /// Each channel's own noise, and its sigma (volts)
@@ -224,12 +238,13 @@ impl DbxXl {
             Model::Xl166 => 0.0015,
             Model::Xl266 => 0.004,
         };
-        Self {
+        let mut unit = Self {
             model,
             rate: sample_rate,
             parts,
             channels: [Channel::default(); 2],
             settings: Settings::default(),
+            derived: [Derived::default(); 2],
             shelf_coefficient: coefficient(1.0 / (2.0 * core::f64::consts::PI * 100.0), sample_rate),
             gate_detector: coefficient(gate_time, sample_rate),
             noise: [
@@ -237,7 +252,9 @@ impl DbxXl {
                 super::noise::Noise::new(unit.unwrap_or(0x266) ^ super::noise::SALT ^ 0x9e37_79b9),
             ],
             noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, sample_rate),
-        }
+        };
+        unit.derive();
+        unit
     }
 
     pub fn model(&self) -> Model {
@@ -245,7 +262,38 @@ impl DbxXl {
     }
 
     pub fn set(&mut self, s: &Settings) {
-        self.settings = *s;
+        if *s != self.settings {
+            self.settings = *s;
+            self.derive();
+        }
+    }
+
+    fn derive(&mut self) {
+        for i in 0..2 {
+            let s = &self.settings.channels[i];
+            let parts = self.parts[i];
+            let (time, fall) = if s.auto {
+                (CLASSIC_TIME, f64::INFINITY)
+            } else {
+                (attack_time(s.attack) / ATTACK_PER_TAU, release_rate(s.release))
+            };
+            self.derived[i] = Derived {
+                slow: coefficient(time * parts.times, self.rate),
+                fall: fall / (parts.times * self.rate),
+                open: coefficient(
+                    match self.model {
+                        Model::Xl166 => 0.0001,
+                        Model::Xl266 => 0.00002,
+                    },
+                    self.rate,
+                ),
+                close: match self.model {
+                    Model::Xl166 => log(11.0) / (gate_release_time(s.gate_release) * parts.times),
+                    Model::Xl266 => coefficient(0.03 * parts.times, self.rate),
+                },
+                ceiling: 0.7746 * core::f64::consts::SQRT_2 * pow(10.0, s.peakstop_dbu.clamp(0.0, 20.0) / 20.0),
+            };
+        }
     }
 
     pub fn reset(&mut self) {
@@ -305,14 +353,10 @@ impl DbxXl {
             };
             let ch = &mut self.channels[c];
             // The compressor: the mean square, rising by ATTACK's time constant and falling by RELEASE's
-            let (time, fall) = if s.auto {
-                (CLASSIC_TIME, f64::INFINITY)
-            } else {
-                (attack_time(s.attack) / ATTACK_PER_TAU, release_rate(s.release))
-            };
-            ch.slow += coefficient(time * parts.times, self.rate) * (squares[c] - ch.slow);
+            let d = self.derived[if couple { 0 } else { c }];
+            ch.slow += d.slow * (squares[c] - ch.slow);
             let rms = 10.0 * log10((ch.slow / DBU_SQUARED).max(1e-14));
-            ch.level = rms.max(ch.level - fall / (parts.times * self.rate));
+            ch.level = rms.max(ch.level - d.fall);
             let level = ch.level;
             let over = level - s.threshold_dbu - parts.threshold_db;
             let compression = if s.over_easy {
@@ -348,20 +392,13 @@ impl DbxXl {
             };
             if target < ch.gate {
                 // Opening: under 500 us (166XL), 100 us (266XL) from its full depth
-                let open = match self.model {
-                    Model::Xl166 => 0.0001,
-                    Model::Xl266 => 0.00002,
-                };
-                ch.gate += coefficient(open, self.rate) * (target - ch.gate);
+                ch.gate += d.open * (target - ch.gate);
             } else {
                 ch.gate = match self.model {
                     // Closing at an accelerating rate: d/dt = a (g + 3 dB), 30 dB in the release time
-                    Model::Xl166 => {
-                        let a = log(11.0) / (gate_release_time(s.gate_release) * parts.times);
-                        (ch.gate + a * (ch.gate + 3.0) / self.rate).min(target)
-                    }
+                    Model::Xl166 => (ch.gate + d.close * (ch.gate + 3.0) / self.rate).min(target),
                     // Program-dependent: as its detector, a little slower
-                    Model::Xl266 => ch.gate + coefficient(0.03 * parts.times, self.rate) * (target - ch.gate),
+                    Model::Xl266 => ch.gate + d.close * (target - ch.gate),
                 };
             }
             let reduction = match self.model {
@@ -380,20 +417,15 @@ impl DbxXl {
             let mut y = g * (v + VCA_SECOND * (1.0 + gain_db.abs() / 20.0) * v * v / OUTPUT_SWING);
             if self.model == Model::Xl166 {
                 // PeakStop: soft at first, then hard
-                let ceiling = 0.7746 * core::f64::consts::SQRT_2 * pow(10.0, s.peakstop_dbu.clamp(0.0, 20.0) / 20.0);
-                let r = y / ceiling;
+                let r = y / d.ceiling;
                 if r.abs() > 0.9 {
                     ch.peakstop_hold = (0.05 * self.rate) as u32;
                 }
                 ch.peakstop_hold = ch.peakstop_hold.saturating_sub(1);
                 ch.peakstop = ch.peakstop_hold > 0;
-                let r2 = r * r;
-                y /= exp(log(1.0 + r2 * r2 * r2) / 6.0);
+                y = super::dyn_fast::clip6(y, d.ceiling);
             }
-            let r = y / OUTPUT_SWING;
-            let r2 = r * r;
-            let r8 = r2 * r2 * r2 * r2;
-            y /= exp(log(1.0 + r8) / 8.0);
+            y = super::dyn_fast::clip8(y, OUTPUT_SWING);
             y += self.noise[c].sample() * self.noise_sigma;
             frame[c] = (y / f64::from(VOLTS_PER_UNIT)) as f32;
         }

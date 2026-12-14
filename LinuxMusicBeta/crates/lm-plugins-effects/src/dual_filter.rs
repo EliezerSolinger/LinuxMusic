@@ -56,6 +56,7 @@ use std::sync::LazyLock;
 use lm_base::Result;
 use lm_dsp::basic_filters::{FilterType, MIN_FREQ, MIN_Q};
 use lm_dsp::character::{Colour, NOMINAL, db};
+use lm_dsp::math::{TanhTable, fast_tanhf};
 use lm_dsp::noise::White;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
@@ -124,7 +125,7 @@ const FORMANTS: [[f32; 2]; 6] =
 /// A signal's soft limit: the cell's transfer, unity for small signals, 1 at the clip level
 #[inline]
 fn sat(v: f32, clip: f32) -> f32 {
-    clip * (v / clip).tanh()
+    clip * fast_tanhf(v / clip)
 }
 
 /// The damping of a synth-style two-pole cell for a resonance knob of `q`: critical (2) at none, 0 at `SING_AT`, and
@@ -395,7 +396,9 @@ impl Effect for Dual {
         let mix = k.ramp(4);
         let want = [if k.on(0) { 1.0 } else { 0.0 }, if k.on(5) { 1.0 } else { 0.0 }];
         let noise = db(CELL_NOISE);
+        let tab = TanhTable::get();
         let fs2 = 2.0 * self.rate;
+        let mut last: [Option<(FilterType, f32, f32, Coef)>; 2] = [None; 2];
         for (f, frame) in frames.iter_mut().enumerate() {
             let second = ((mix.at(f, n) + 1.0) * 0.5).clamp(0.0, 1.0);
             let weight = [1.0 - second, second];
@@ -412,7 +415,16 @@ impl Effect for Dual {
                     continue;
                 }
                 let (cut, res) = (cutoff[i].at(f, n), resonance[i].at(f, n));
-                let c = Coef::new(self.sides[i].kind, cut, res, fs2, self.top);
+                // (the coefficients again only when what they come from has moved)
+                let kind = self.sides[i].kind;
+                let c = match last[i] {
+                    Some((k, ct, rs, c)) if k == kind && ct == cut && rs == res => c,
+                    _ => {
+                        let c = Coef::new(kind, cut, res, fs2, self.top);
+                        last[i] = Some((kind, cut, res, c));
+                        c
+                    }
+                };
                 let mut y = self.sides[i].run(*frame, &c, noise);
                 if self.fade[i] > 0.0 {
                     let cg = Coef::new(self.ghosts[i].kind, cut, res, fs2, self.top);
@@ -428,7 +440,7 @@ impl Effect for Dual {
                 out[1] += y[1] * w;
             }
             let clip = self.out_clip;
-            *frame = out.map(|v| Colour::OpAmp.shape(v / clip) * clip);
+            *frame = out.map(|v| Colour::OpAmp.shape_fast(tab, v / clip) * clip);
         }
         self.knobs.settle();
     }

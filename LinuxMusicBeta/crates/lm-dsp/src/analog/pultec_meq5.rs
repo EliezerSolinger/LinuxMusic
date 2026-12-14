@@ -431,7 +431,7 @@ impl Meq5 {
             let mut buffer = [0.0f32; 8];
             self.up[c].process(&mut buffer, *x);
             for v in buffer.iter_mut().take(4) {
-                *v = (self.filters[c].process(f64::from(*v)) * g) as f32;
+                *v = (self.filters[c].process_sized(f64::from(*v)) * g) as f32;
             }
             *x = self.down[c].process(&mut buffer);
         }

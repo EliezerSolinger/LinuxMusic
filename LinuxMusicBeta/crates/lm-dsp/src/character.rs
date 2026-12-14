@@ -7,6 +7,7 @@
 //! says how far above it it clips, as a real box's headroom is given. Every part works in place on stereo frames,
 //! allocates nothing after `new`, and is the same for any block size.
 
+use crate::math::{SinTable, TanhTable};
 use crate::noise::White;
 use crate::oversampling::{Downsampler, Upsampler};
 
@@ -61,6 +62,32 @@ impl Colour {
     }
 }
 
+impl Colour {
+    /// [`Colour::shape`] with the tanh from the shared table (within 1e-8 of the plain one) and the tube's constants
+    /// precomputed: for a loop that calls it per sample, with `tab` held outside the loop
+    #[inline]
+    pub fn shape_fast(self, tab: &TanhTable, u: f32) -> f32 {
+        match self {
+            Colour::Tube => {
+                const BIAS: f32 = 0.12;
+                const T0: f32 = 0.11942729853438588;
+                const INV: f32 = (1.0 / (0.8871634083283009f64)) as f32;
+                (tab.tanh(u * 0.9 + BIAS) - T0) * INV
+            }
+            Colour::Transformer => self.shape(u),
+            Colour::OpAmp => {
+                let a = u.abs();
+                if a <= 0.7 { u } else { (0.7 + 0.3 * tab.tanh((a - 0.7) / 0.3)).copysign(u) }
+            }
+            Colour::Tape => tab.tanh(u * 0.8) / 0.8,
+            Colour::Diode => {
+                let a = u.abs();
+                if a <= 0.9 { u } else { (0.9 + 0.1 * tab.tanh((a - 0.9) / 0.1)).copysign(u) }
+            }
+        }
+    }
+}
+
 /// An amplifying stage of unity gain that saturates as its [`Colour`] does, at twice the sample rate (its harmonics
 /// do not fold back below half the rate)
 #[derive(Clone, Debug)]
@@ -94,11 +121,12 @@ impl Stage {
         let k = drive.max(1e-6) / self.clip;
         let back = 1.0 / k;
         let mut buf = [0.0f32; 8];
+        let tab = TanhTable::get();
         for frame in frames.iter_mut() {
             for ch in 0..2 {
                 self.up[ch].process(&mut buf, frame[ch]);
                 for s in &mut buf[..2] {
-                    *s = self.colour.shape(*s * k) * back;
+                    *s = self.colour.shape_fast(tab, *s * k) * back;
                 }
                 frame[ch] = self.down[ch].process(&mut buf);
             }
@@ -140,9 +168,12 @@ impl Hum {
     /// Adds hum of `level_dbfs` peak (old tube gear: -80 to -66)
     pub fn add(&mut self, frames: &mut [[f32; 2]], level_dbfs: f32) {
         let a = db(level_dbfs);
+        let sines = SinTable::get();
         for frame in frames.iter_mut() {
             let p = self.phase;
-            let v = a * (p.sin() * 0.7 + (2.0 * p).sin() * 0.25 + (3.0 * p).sin() * 0.12);
+            // (by the sine table, in turns: its error is far under f32's rounding of the phase)
+            let t = p * (1.0 / std::f32::consts::TAU);
+            let v = a * (sines.sin_turns(t) * 0.7 + sines.sin_turns(2.0 * t) * 0.25 + sines.sin_turns(3.0 * t) * 0.12);
             frame[0] += v;
             frame[1] += v;
             self.phase += self.step;

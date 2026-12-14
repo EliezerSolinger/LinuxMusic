@@ -13,7 +13,7 @@
 //! The levels in dB of the panel are dBu. Levels are the desk's: a sample of 1 is [`VOLTS_PER_UNIT`] volts peak.
 
 use crate::gain_stage::VOLTS_PER_UNIT;
-use crate::math::{cos, exp, log, log10, pow, sin, tanh};
+use crate::math::{cos, exp, log10, pow, sin, tanh};
 
 /// The op-amps' swing (V peak: +21 dBu)
 const SWING: f64 = 12.3;
@@ -130,7 +130,16 @@ struct Channel {
 pub struct Mdx1400 {
     rate: f64,
     settings: Settings,
+    /// The one-pole steps the rate fixes (the detector's 1 ms, the expander's RMS 5 ms, its gate's 1 ms, 100 ms and 1 s,
+    /// AUTO's memory 1 s) and each channel's ATTACK's and RELEASE's (the settings')
+    steps: [f64; 6],
+    ballistics: [(f64, f64); 2],
     channels: [Channel; 2],
+}
+
+/// A time's one-pole step at @p rate
+fn step_of(t: f64, rate: f64) -> f64 {
+    1.0 - exp(-1.0 / (t.max(1e-5) * rate))
 }
 
 fn db(x: f64) -> f64 {
@@ -144,9 +153,7 @@ fn from_db(x: f64) -> f64 {
 /// An op-amp's swing: linear to near its rails, then flat
 #[inline]
 fn rails(v: f64) -> f64 {
-    let r = v / SWING;
-    let r2 = r * r;
-    v / exp(log(1.0 + r2 * r2 * r2 * r2) / 8.0)
+    super::dyn_fast::clip8(v, SWING)
 }
 
 /// The compressor's static law: the gain reduction (dB) for @p over dB over the threshold
@@ -178,17 +185,35 @@ impl Mdx1400 {
             meters: ChannelMeters { input_dbu: -100.0, output_dbu: -100.0, ..Default::default() },
             peaks: [0.0; 2],
         };
-        Self { rate: sample_rate, settings: Settings::default(), channels: [channel; 2] }
+        let steps = [0.001, 0.005, 0.001, 0.1, 1.0, 1.0].map(|t| step_of(t, sample_rate));
+        let mut u = Self {
+            rate: sample_rate,
+            settings: Settings::default(),
+            steps,
+            ballistics: [(0.0, 0.0); 2],
+            channels: [channel; 2],
+        };
+        u.derive();
+        u
     }
 
     pub fn set(&mut self, s: &Settings) {
-        self.settings = *s;
+        if *s != self.settings {
+            self.settings = *s;
+            self.derive();
+        }
+    }
+
+    fn derive(&mut self) {
+        let r = self.rate;
+        self.ballistics = self.settings.channels.map(|c| (step_of(c.attack, r), step_of(c.release, r)));
     }
 
     pub fn reset(&mut self) {
         let s = self.settings;
         *self = Self::new(self.rate);
         self.settings = s;
+        self.derive();
     }
 
     pub fn take_meters(&mut self, c: usize) -> ChannelMeters {
@@ -205,7 +230,8 @@ impl Mdx1400 {
     pub fn process(&mut self, frame: &mut [f32]) {
         let n = frame.len().min(2);
         let r = self.rate;
-        let k = |t: f64| 1.0 - exp(-1.0 / (t.max(1e-5) * r));
+        let k = |t: f64| step_of(t, r);
+        let [k_env, k_rms, k_gate_fast, k_gate_norm, k_gate_slow, k_memory] = self.steps;
         let volts = f64::from(VOLTS_PER_UNIT);
         let couple = n == 2 && self.settings.couple;
         let mut v = [0.0f64; 2];
@@ -217,7 +243,7 @@ impl Mdx1400 {
             v[c] = f64::from(frame[c]) * volts;
             ch.peaks[0] = ch.peaks[0].max(v[c].abs());
             let side = if s.sc_filter { ch.sc.run(v[c]) } else { v[c] };
-            ch.env += k(0.001) * (side.abs() - ch.env);
+            ch.env += k_env * (side.abs() - ch.env);
             target[c] = reduction(db(ch.env / AVERAGE_0DBU) - s.threshold, s.ratio, s.interactive);
         }
         if couple {
@@ -232,37 +258,39 @@ impl Mdx1400 {
                 continue;
             }
             // The expander/gate: true RMS (5 ms), 1:4 under its threshold, opening in 1 ms
-            let mut x = v[c];
+            let mut gain_db = 0.0;
             if s.exp_threshold > EXPANDER_OFF {
-                ch.exp_rms += k(0.005) * (x * x - ch.exp_rms);
+                ch.exp_rms += k_rms * (v[c] * v[c] - ch.exp_rms);
                 let level = 10.0 * log10((ch.exp_rms / (0.7746 * 0.7746)).max(1e-14));
                 let under = (s.exp_threshold - level).max(0.0);
                 ch.meters.under |= under > 0.0;
                 ch.meters.over |= under <= 0.0;
                 let want = (3.0 * under).min(60.0);
-                let t = if want < ch.exp_gr {
-                    0.001
+                let step = if want < ch.exp_gr {
+                    k_gate_fast
                 } else if s.exp_slow {
-                    1.0
+                    k_gate_slow
                 } else {
-                    0.1
+                    k_gate_norm
                 };
-                ch.exp_gr += k(t) * (want - ch.exp_gr);
-                x *= from_db(-ch.exp_gr);
+                ch.exp_gr += step * (want - ch.exp_gr);
+                gain_db -= ch.exp_gr;
             }
             // The compressor's ballistics: the set times, or AUTO's (the attack quicker and the release slower the
             // deeper the reduction: 20 ms to 2 ms, 0.15 s to 1.5 s with its memory)
-            let (attack, release) = if s.auto {
-                ch.memory += k(1.0) * (ch.gr - ch.memory);
+            let rising = target[c] > ch.gr;
+            let step = if s.auto {
+                ch.memory += k_memory * (ch.gr - ch.memory);
                 let depth = (ch.memory / 20.0).clamp(0.0, 1.0);
-                (0.02 * pow(0.1, depth), 0.15 * pow(10.0, depth))
+                k(if rising { 0.02 * pow(0.1, depth) } else { 0.15 * pow(10.0, depth) })
             } else {
-                (s.attack, s.release)
+                let (attack, release) = self.ballistics[if couple { 0 } else { c }];
+                if rising { attack } else { release }
             };
-            let t = if target[c] > ch.gr { attack } else { release };
-            ch.gr += k(t) * (target[c] - ch.gr);
+            ch.gr += step * (target[c] - ch.gr);
             ch.meters.reduction = ch.meters.reduction.max(ch.gr + ch.exp_gr);
-            x *= from_db(s.output_db - ch.gr);
+            // (the expander's and the compressor's gains, with OUTPUT, in one power of ten)
+            let mut x = v[c] * from_db(gain_db + s.output_db - ch.gr);
             // The enhancer: the band over 3 kHz through a soft curve (its harmonics), added in
             if s.process > 0.0 {
                 let band = ch.band.run(x);

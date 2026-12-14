@@ -494,6 +494,14 @@ pub struct La2a {
     noise_volts: f64,
     /// V4's swing: up, down, its order (the fit's)
     swing: (f64, f64, f64),
+    /// The soft clips' tables: V4's (its order the fit's) and the output stage's
+    swing_clip: super::dyn_fast::DriveClip,
+    output_clip: super::dyn_fast::DriveClip,
+    /// The settings' derived: R7, the sidechain's branch, GAIN's and PEAK REDUCTION's pot fractions
+    r7: f64,
+    branch: f64,
+    gain: f64,
+    peak: f64,
     settings: La2aSettings,
 }
 
@@ -502,6 +510,7 @@ impl La2a {
     #[doc(hidden)]
     pub fn set_swing(&mut self, up: f64, down: f64, order: f64) {
         self.swing = (up, down, order);
+        self.swing_clip.refill(order);
     }
 
     /// @p channels units (1, or 2 for a stereo pair) whose seed is @p unit (their T4s as built ones; `None`: the
@@ -545,6 +554,12 @@ impl La2a {
             ],
             noise_volts: super::noise::dbu_to_volts(NOISE_DBU) * NOISE_TO_INPUT,
             swing: (fit::SWING_UP, fit::SWING_DOWN, fit::SWING_ORDER),
+            swing_clip: super::dyn_fast::DriveClip::new(fit::SWING_ORDER),
+            output_clip: super::dyn_fast::DriveClip::new(OUTPUT_ORDER),
+            r7: R7_SHORTED,
+            branch: 0.0,
+            gain: 0.0,
+            peak: 0.0,
             settings: La2aSettings { gain: -1.0, ..Default::default() },
         };
         la2a.set(&La2aSettings::default());
@@ -564,6 +579,10 @@ impl La2a {
             self.emphasis = emphasis_filter(settings.emphasis, self.rate);
         }
         self.settings = *settings;
+        self.r7 = if settings.limit { R7 } else { R7_SHORTED };
+        self.branch = branch(settings.emphasis);
+        self.gain = audio_taper(settings.gain / 100.0);
+        self.peak = audio_taper(settings.peak_reduction / 100.0);
     }
 
     pub fn reset(&mut self) {
@@ -593,10 +612,7 @@ impl La2a {
         let n = self.t4.len().min(frame.len());
         let s = self.settings;
         let volts = f64::from(VOLTS_PER_UNIT);
-        let r7 = if s.limit { R7 } else { R7_SHORTED };
-        let branch = branch(s.emphasis);
-        let gain = audio_taper(s.gain / 100.0);
-        let peak = audio_taper(s.peak_reduction / 100.0);
+        let (r7, branch, gain, peak) = (self.r7, self.branch, self.gain, self.peak);
         // The sidechains to V3's plates, from the wipers (the transformer's EMF through the attenuator's node a, the
         // emphasis, the pot)
         let mut plates = [0.0f64; 2];
@@ -621,9 +637,8 @@ impl La2a {
             let unit = &mut self.units[u];
             let p = unit.plate[0].run(&self.plate[0], plates[u]);
             let p = unit.plate[1].run(&self.plate[1], p);
-            let (up, down, order) = self.swing;
-            let r = crate::math::pow((p / if p > 0.0 { up } else { down }).abs(), order);
-            let p = p * crate::math::exp(-crate::math::log(1.0 + r) / order);
+            let (up, down, _) = self.swing;
+            let p = self.swing_clip.clip(p, if p > 0.0 { up } else { down });
             let v = self.panels[u].process(p);
             let i = k * (v - unit.last_v) - unit.last_i;
             unit.last_v = v;
@@ -641,9 +656,7 @@ impl La2a {
             }
             // The output stage's second harmonic, and the output transformer that blocks its offset
             let y = v - SECOND_HARMONIC * v * v;
-            let y = y * crate::math::exp(
-                -crate::math::log(1.0 + crate::math::pow((y / OUTPUT_SWING).abs(), OUTPUT_ORDER)) / OUTPUT_ORDER,
-            );
+            let y = self.output_clip.clip(y, OUTPUT_SWING);
             let (last_in, last_out) = unit.blocker;
             let out = y - last_in + self.blocker_coefficient * last_out;
             unit.blocker = (y, out);

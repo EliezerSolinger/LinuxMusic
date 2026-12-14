@@ -655,8 +655,7 @@ const DIODE_N: f64 = 1.752;
 const THERMAL: f64 = 0.025_85;
 
 /// The current through a diode and @p ohms in series with @p volts across both (forward only: what leaks back is in
-/// the rest)
-#[inline]
+/// the rest): the equation solved, what [`DiodeTable`] tabulates
 fn diode_current(volts: f64, ohms: f64) -> f64 {
     if volts <= 0.0 {
         return 0.0;
@@ -682,6 +681,96 @@ const R57: f64 = 270e3;
 pub const LAW_FROM: f64 = -2.4;
 pub const LAW_STEP: f64 = 0.02;
 pub const LAW_POINTS: usize = 211;
+
+/// The rectifier diode's current as a table of the voltage across diode and resistance (the equation is explicit the
+/// other way round, and so is the slope: a cubic Hermite interpolation serves, error under 5e-9 of the current or of
+/// a microampere): uniform nodes a thirty-sixth of the diode's thermal voltage apart where the current rises
+/// exponentially, then a geometric grid (64 to the octave, found from the float's bits) out to [`DiodeTable::TOP`]
+/// volts, past which the current is solved the long way. Rebuilt when ATTACK moves the resistance
+#[derive(Clone, Debug)]
+struct DiodeTable {
+    ohms: f64,
+    /// (i, di/dv) at the uniform nodes, 0 to [`DiodeTable::KNEE`] volts, and at the geometric ones from there
+    uniform: Vec<[f64; 2]>,
+    geometric: Vec<[f64; 2]>,
+}
+
+impl DiodeTable {
+    const KNEE: f64 = 2.0;
+    const UNIFORM: usize = 1700;
+    const SUB: u32 = 6;
+    const OCTAVES: usize = 6;
+    const TOP: f64 = Self::KNEE * (1 << Self::OCTAVES) as f64;
+
+    fn node(ohms: f64, v: f64) -> [f64; 2] {
+        let nvt = DIODE_N * THERMAL;
+        let mut i = diode_current(v, ohms);
+        if i > 0.0 {
+            // (polished: the solver stops at 1e-12 A, a node must not)
+            for _ in 0..3 {
+                i -= (ohms * i + nvt * crate::math::log(1.0 + i / DIODE_IS) - v) / (ohms + nvt / (DIODE_IS + i));
+            }
+        }
+        [i, 1.0 / (ohms + nvt / (DIODE_IS + i))]
+    }
+
+    fn new(ohms: f64) -> Self {
+        let mut t = Self {
+            ohms,
+            uniform: vec![[0.0; 2]; Self::UNIFORM + 1],
+            geometric: vec![[0.0; 2]; (Self::OCTAVES << Self::SUB) + 1],
+        };
+        t.refill(ohms);
+        t
+    }
+
+    /// The table for resistance @p ohms, overwritten in place (no allocation)
+    fn refill(&mut self, ohms: f64) {
+        let h = Self::KNEE / Self::UNIFORM as f64;
+        for (k, n) in self.uniform.iter_mut().enumerate() {
+            *n = Self::node(ohms, h * k as f64);
+        }
+        let first = (1023 + 1) << Self::SUB;
+        for (k, n) in self.geometric.iter_mut().enumerate() {
+            *n = Self::node(ohms, f64::from_bits(((first + k) as u64) << (52 - Self::SUB)));
+        }
+        self.ohms = ohms;
+    }
+
+    /// The current (A) with @p v volts across the diode and the resistance
+    #[inline]
+    fn current(&self, v: f64) -> f64 {
+        if v <= 0.0 {
+            return 0.0;
+        }
+        let (nodes, k, h, t) = if v < Self::KNEE {
+            let x = v * (Self::UNIFORM as f64 / Self::KNEE);
+            let k = x as usize;
+            (&self.uniform, k, Self::KNEE / Self::UNIFORM as f64, x - k as f64)
+        } else if v < Self::TOP {
+            let bits = v.to_bits();
+            let k = (bits >> (52 - Self::SUB)) as usize - ((1023 + 1) << Self::SUB);
+            let node = f64::from_bits(bits & !((1u64 << (52 - Self::SUB)) - 1));
+            let octave = f64::from_bits(bits & (0x7ffu64 << 52));
+            // (the octave's power of two, exactly, and its inverse)
+            let inverse = f64::from_bits((2046u64 << 52).wrapping_sub(bits & (0x7ffu64 << 52)) & (0x7ffu64 << 52));
+            (
+                &self.geometric,
+                k,
+                octave * (1.0 / (1u32 << Self::SUB) as f64),
+                (v - node) * inverse * (1u32 << Self::SUB) as f64,
+            )
+        } else {
+            return diode_current(v, self.ohms);
+        };
+        let (a, b) = (nodes[k], nodes[k + 1]);
+        let (t2, t3) = (t * t, t * t * t);
+        (2.0 * t3 - 3.0 * t2 + 1.0) * a[0]
+            + (t3 - 2.0 * t2 + t) * h * a[1]
+            + (-2.0 * t3 + 3.0 * t2) * b[0]
+            + (t3 - t2) * h * b[1]
+    }
+}
 
 /// The input's passive network (the netlist's): the source's 50 ohms, INPUT's bridged T (620 and 620, R1A across, R1B
 /// to ground) into T1's primary, its magnetizing inductance and its secondary's load reflected (R4's 270 ohms over the
@@ -768,12 +857,6 @@ fn drain_curve(v: f64) -> f64 {
     x / (1.0 + p).max(0.2)
 }
 
-/// A soft clip: x / (1 + |x / v|^n)^(1/n)
-#[inline]
-fn clip(x: f64, v: f64, n: f64) -> f64 {
-    x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
-}
-
 /// A 1176LN by its equations, or a stereo pair of them on a 1176SA
 #[derive(Debug)]
 pub struct Urei1176 {
@@ -798,6 +881,11 @@ pub struct Urei1176 {
     /// depth and time, the output stage's swing and order; this ratio's gain
     calibration: [f64; 7],
     ratio_gain: f64,
+    /// The rectifier diode's current table at ATTACK's resistance, the output stage's clip table (its order the
+    /// calibration's), and the slow part's step (its time the calibration's)
+    diodes: DiodeTable,
+    output_clip: super::dyn_fast::DriveClip,
+    slow_step: f64,
     up: [Upsampler<1>; 2],
     down: [Downsampler<1>; 2],
     /// Each unit's own noise, and its sigma (volts, at the equations' rate)
@@ -857,6 +945,9 @@ impl Urei1176 {
                 fit::OUTPUT_ORDER,
             ],
             ratio_gain: 1.0,
+            diodes: DiodeTable::new(1.0),
+            output_clip: super::dyn_fast::DriveClip::new(fit::OUTPUT_ORDER),
+            slow_step: 0.0,
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
             noise: [
@@ -887,6 +978,7 @@ impl Urei1176 {
     #[doc(hidden)]
     pub fn calibrate(&mut self, calibration: [f64; 7]) {
         self.calibration = calibration;
+        self.output_clip.refill(calibration[6]);
         let s = self.settings;
         self.settings.input = -1.0;
         self.set(&s);
@@ -927,8 +1019,12 @@ impl Urei1176 {
         let top = ((7.0 - s.release.clamp(1.0, 7.0)) / 6.0 * RELEASE_POT).max(POT_END);
         let bottom = (RELEASE_POT - top).max(POT_END);
         let release = top + R57 * bottom / (R57 + bottom);
+        if attack != self.attack || self.diodes.ohms != attack {
+            self.diodes.refill(attack);
+        }
         self.attack = attack;
         self.release = release;
+        self.slow_step = 1.0 - crate::math::exp(-(1.0 / self.rate) / self.calibration[4].max(1e-3));
         self.settings = *s;
     }
 
@@ -989,10 +1085,10 @@ impl Urei1176 {
                 let lane = &mut self.lanes[u];
                 let x = lane.input.process(f64::from(buffers[u][k]) * volts);
                 let d = drain_curve(chain(&self.drain, &mut lane.drain, x) * gr);
-                let p = clip(chain(&self.preamp, &mut lane.preamp, d) * gain, fit::PREAMP_SWING, 4.0);
+                let p = super::dyn_fast::clip4(chain(&self.preamp, &mut lane.preamp, d) * gain, fit::PREAMP_SWING);
                 preamps[u] = p;
                 let w = p * self.output_share;
-                let y = clip(chain(&self.output, &mut lane.output, w), self.calibration[5], self.calibration[6]);
+                let y = self.output_clip.clip(chain(&self.output, &mut lane.output, w), self.calibration[5]);
                 let y = y + self.noise[u].sample() * self.noise_sigma;
                 buffers[u][k] = (y / volts) as f32;
             }
@@ -1007,8 +1103,8 @@ impl Urei1176 {
                 let p = preamps[u] * self.calibration[0] * self.ratio_gain;
                 let a = chain(&self.a2, &mut lane.a2, p);
                 let b = chain(&self.a3, &mut lane.a3, p);
-                currents[u] = diode_current(self.bias + a - lane.control, self.attack)
-                    + diode_current(self.bias + b - lane.control, self.attack);
+                currents[u] = self.diodes.current(self.bias + a - lane.control)
+                    + self.diodes.current(self.bias + b - lane.control);
             }
             let link = n == 2 && self.settings.link;
             let dt = 1.0 / self.rate;
@@ -1026,7 +1122,7 @@ impl Urei1176 {
                 }
             }
             // The slow part follows the control's excursion over its time
-            let k = 1.0 - crate::math::exp(-dt / self.calibration[4].max(1e-3));
+            let k = self.slow_step;
             for lane in self.lanes.iter_mut().take(n) {
                 lane.slow += k * (self.calibration[3] * (lane.control - self.rest) - lane.slow);
             }
@@ -1091,4 +1187,33 @@ pub fn drain_pairs(s: &Urei1176Settings, amplitude: f64) -> Vec<(f64, f64)> {
     let small = drain_run(s, 0.001);
     let big = drain_run(s, amplitude);
     small.iter().zip(&big).map(|(x, d)| (x * amplitude / 0.001, *d)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The diode's current table against the equation solved, for the attack resistances across ATTACK's range and the
+    /// volts across the sidechain's reach
+    #[test]
+    fn diode_table_matches_the_equation() {
+        let nvt = DIODE_N * THERMAL;
+        for ohms in [56.0, 300.0, 3_000.0, 25_000.0] {
+            let table = DiodeTable::new(ohms);
+            let mut worst = 0.0f64;
+            let mut v = 1e-4;
+            while v < DiodeTable::TOP * 1.2 {
+                let mut exact = diode_current(v, ohms);
+                for _ in 0..4 {
+                    exact -= (ohms * exact + nvt * crate::math::log(1.0 + exact / DIODE_IS) - v)
+                        / (ohms + nvt / (DIODE_IS + exact));
+                }
+                let e = (table.current(v) - exact).abs() / (exact + 1e-6);
+                worst = worst.max(e);
+                v *= 1.0021;
+            }
+            assert!(worst < 5e-9, "worst error {worst:e} at {ohms} ohms");
+            assert_eq!(table.current(-1.0), 0.0);
+        }
+    }
 }

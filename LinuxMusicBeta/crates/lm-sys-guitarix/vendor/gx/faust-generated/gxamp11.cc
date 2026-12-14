@@ -381,6 +381,10 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *outpu
 	double fSlow3 = 0.0010000000000000009 * double(fVslider1);
 	double fSlow4 = 1.000000000000001e-05 * double(fVslider2);
 	double fSlow5 = 0.0010000000000000009 * std::pow(1e+01, 0.05 * double(fVslider3));
+	gx_pow10_memo gx_pw1;
+	gx_pow10_memo gx_pw2;
+	gx_pow10_memo gx_pw3;
+	gx_pow10_memo gx_pw4;
 	for (int i0 = 0; i0 < ReCount; i0 = i0 + 1) {
 		fRec9[0] = 0.9302847925323914 * (fRec5[1] + fRec5[2]) - 0.8605695850647829 * fRec9[1];
 		fRec8[0] = fRec9[0] - (1.8405051250752198 * fRec8[1] + 0.8612942439318627 * fRec8[2]);
@@ -426,10 +430,10 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *outpu
 		fVec4[0] = fTemp18;
 		fRec26[0] = -(fConst49 * (fConst47 * fRec26[1] - fConst25 * (fTemp18 + fVec4[1])));
 		fRec25[0] = fRec26[0] - fConst18 * (fConst16 * fRec25[2] + fConst14 * fRec25[1]);
-		double fTemp19 = std::max<double>(-1.0, std::min<double>(1.0, fConst18 * (fRec25[2] + fRec25[0] + 2.0 * fRec25[1]) * std::pow(1e+01, 0.9 * fRec23[0])));
+		double fTemp19 = std::max<double>(-1.0, std::min<double>(1.0, fConst18 * (fRec25[2] + fRec25[0] + 2.0 * fRec25[1]) * gx_pw1(0.9 * fRec23[0])));
 		fRec38[0] = -(fConst49 * (fConst47 * fRec38[1] - fConst50 * (fTemp18 - fVec4[1])));
 		fRec37[0] = fRec38[0] - fConst18 * (fConst16 * fRec37[2] + fConst14 * fRec37[1]);
-		double fTemp20 = std::pow(1e+01, 2.0 * fRec23[0]);
+		double fTemp20 = gx_pw2(2.0 * fRec23[0]);
 		double fTemp21 = std::max<double>(-1.0, std::min<double>(1.0, fConst51 * fTemp20 * (fRec37[2] + (fRec37[0] - 2.0 * fRec37[1]))));
 		double fTemp22 = fConst14 * fRec39[1];
 		double fTemp23 = fConst21 * fRec40[1];
@@ -437,12 +441,12 @@ void always_inline Dsp::compute(int count, FAUSTFLOAT *input0, FAUSTFLOAT *outpu
 		fRec41[0] = fRec42[0] - fConst32 * (fConst30 * fRec41[2] + fConst28 * fRec41[1]);
 		fRec40[0] = fConst56 * (fRec41[2] + (fRec41[0] - 2.0 * fRec41[1])) - fConst55 * (fConst54 * fRec40[2] + fTemp23);
 		fRec39[0] = fRec40[2] + fConst55 * (fTemp23 + fConst54 * fRec40[0]) - fConst53 * (fConst52 * fRec39[2] + fTemp22);
-		double fTemp24 = std::max<double>(-1.0, std::min<double>(1.0, (fRec39[2] + fConst53 * (fTemp22 + fConst52 * fRec39[0])) * std::pow(1e+01, 0.8 * fRec23[0])));
+		double fTemp24 = std::max<double>(-1.0, std::min<double>(1.0, (fRec39[2] + fConst53 * (fTemp22 + fConst52 * fRec39[0])) * gx_pw3(0.8 * fRec23[0])));
 		double fTemp25 = fConst14 * fRec43[1];
 		fRec45[0] = -(fConst46 * (fConst44 * fRec45[1] - fConst57 * (fTemp17 - fVec3[1])));
 		fRec44[0] = fRec45[0] - fConst25 * (fConst23 * fRec44[2] + fConst21 * fRec44[1]);
 		fRec43[0] = fConst58 * (fRec44[2] + (fRec44[0] - 2.0 * fRec44[1])) - fConst53 * (fConst52 * fRec43[2] + fTemp25);
-		double fTemp26 = std::max<double>(-1.0, std::min<double>(1.0, (fRec43[2] + fConst53 * (fTemp25 + fConst52 * fRec43[0])) * std::pow(1e+01, 1.2 * fRec23[0])));
+		double fTemp26 = std::max<double>(-1.0, std::min<double>(1.0, (fRec43[2] + fConst53 * (fTemp25 + fConst52 * fRec43[0])) * gx_pw4(1.2 * fRec23[0])));
 		double fTemp27 = 1.333521432 * fTemp26 * (1.0 - 0.3333333333333333 * mydsp_faustpower2_f(fTemp26)) + 1.584893192 * (fTemp24 * (1.0 - 0.3333333333333333 * mydsp_faustpower2_f(fTemp24)) + fTemp21 * (1.0 - 0.3333333333333333 * mydsp_faustpower2_f(fTemp21))) + 1.2589412 * fTemp19 * (1.0 - 0.3333333333333333 * mydsp_faustpower2_f(fTemp19));
 		fVec5[0] = fTemp27;
 		fRec24[0] = -(fConst61 * (fConst60 * fRec24[1] - (fTemp27 + fVec5[1])));

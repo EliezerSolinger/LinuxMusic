@@ -63,6 +63,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Band, Colour, Hiss, Stage, db};
+use lm_dsp::math::TanhTable;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
@@ -145,12 +146,19 @@ fn curve(v: f32, bias: f32) -> f32 {
     ((v + bias).tanh() - t0) / (1.0 - t0 * t0)
 }
 
+/// [`curve`] with the tanh by the shared table
+#[inline]
+fn curve_fast(tab: &TanhTable, v: f32, bias: f32) -> f32 {
+    let t0 = bias.tanh();
+    (tab.tanh(v + bias) - t0) / (1.0 - t0 * t0)
+}
+
 /// The curve's antiderivative (before the normalisation by `1 - tanh(bias)^2`), the way `ln cosh` stays finite
 #[inline]
-fn area(v: f32, bias: f32) -> f32 {
+fn area(tab: &TanhTable, v: f32, bias: f32) -> f32 {
     let x = v + bias;
     let a = x.abs();
-    a + (-2.0 * a).exp().ln_1p() - std::f32::consts::LN_2 - bias.tanh() * v
+    a + tab.softplus2(a) - std::f32::consts::LN_2 - bias.tanh() * v
 }
 
 /// The fundamental of `curve(d sin)`: the sine's own part of it, for a sine of unit amplitude into the curve
@@ -260,7 +268,7 @@ impl Side {
             ms_low: 0.0,
             dc: 0.0,
             last: 0.0,
-            last_area: area(0.0, HIGH_BIAS),
+            last_area: area(TanhTable::get(), 0.0, HIGH_BIAS),
         }
     }
 }
@@ -382,6 +390,7 @@ impl Path {
         }
         self.input.process(frames, 1.0);
         let (slow, fast) = (self.slow, self.fast);
+        let tab = TanhTable::get();
         for frame in frames.iter_mut() {
             self.tune += (s.tune - self.tune) * slow;
             self.drive += (s.drive - self.drive) * slow;
@@ -420,11 +429,11 @@ impl Path {
                     // the curve by the first-order antiderivative method (the mean of the curve between the last
                     // sample and this one: the edges of a hard push do not alias as a plain curve's do), less
                     // what the band was, at the same place (the mean of the two): the fundamental cancels
-                    let a = area(*v, HIGH_BIAS);
+                    let a = area(tab, *v, HIGH_BIAS);
                     let step = *v - side.last;
                     let mean = 0.5 * (*v + side.last);
                     let made =
-                        if step.abs() < 1e-3 { curve(mean, HIGH_BIAS) } else { (a - side.last_area) / (step * norm) };
+                        if step.abs() < 1e-3 { curve_fast(tab, mean, HIGH_BIAS) } else { (a - side.last_area) / (step * norm) };
                     (side.last, side.last_area) = (*v, a);
                     *v = e * (made * self.inv_g - mean / self.gain);
                 }
@@ -438,7 +447,7 @@ impl Path {
                 }
                 let e = (2.0 * side.ms_low + self.floor2).sqrt();
                 let u = lp / e;
-                let made = e * (curve(u * LOW_PUSH, LOW_BIAS) * self.low_inv_g - u);
+                let made = e * (curve_fast(tab, u * LOW_PUSH, LOW_BIAS) * self.low_inv_g - u);
                 let (made, _) = side.low_post.run(&self.low_post_coef, made);
                 // (the DC the asymmetric curve makes, taken out: a one-pole high-pass at 10 Hz)
                 side.dc += (made - side.dc) * 0.001_3 * (48_000.0 / self.rate);

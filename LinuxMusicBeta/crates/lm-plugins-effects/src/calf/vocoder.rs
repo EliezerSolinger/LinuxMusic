@@ -410,6 +410,19 @@ struct Vocoder {
     rand: CRand,
     /// The frames since the build: the settings are refreshed at each run's start
     pos: u64,
+    /// The per-frame settings of each band as doubles, read from the knobs once per call
+    mix: [BandMix; BANDS_MAX],
+}
+
+/// A band's Noise, Vol, Dry, Solo, and its balance as the factors on the two sides (1 on the side it leaves alone)
+#[derive(Clone, Copy, Default)]
+struct BandMix {
+    noise: f64,
+    volume: f64,
+    dry: f64,
+    solo: bool,
+    pan_l: f64,
+    pan_r: f64,
 }
 
 impl Vocoder {
@@ -438,6 +451,7 @@ impl Vocoder {
             meters: [meter; 6],
             rand: CRand::default(),
             pos: 0,
+            mix: [BandMix::default(); BANDS_MAX],
         };
         // Calf's activation: the settings, then the filters
         unit.params_changed();
@@ -522,6 +536,22 @@ impl Vocoder {
         self.solo = (0..self.bands).any(|i| k.get(band(i, SOLO)) != 0.0);
     }
 
+    /// The bands' settings the frames read (the knobs only move between calls)
+    fn read_mix(&mut self) {
+        let k = &self.knobs;
+        for (i, m) in self.mix.iter_mut().enumerate() {
+            let pan = k.get(band(i, PAN));
+            *m = BandMix {
+                noise: f64::from(k.get(band(i, NOISE))),
+                volume: f64::from(k.get(band(i, VOLUME))),
+                dry: f64::from(k.get(band(i, DRY))),
+                solo: k.get(band(i, SOLO)) != 0.0,
+                pan_l: if pan > 0.0 { f64::from(-pan + 1.0) } else { 1.0 },
+                pan_r: if pan < 0.0 { f64::from(pan + 1.0) } else { 1.0 },
+            };
+        }
+    }
+
     /// One frame: the carrier (the channel's own signal) and the modulator (the key, silence when none)
     fn sample(&mut self, in_l: f32, in_r: f32, key: [f32; 2]) -> [f32; 2] {
         let k = &self.knobs;
@@ -537,12 +567,15 @@ impl Vocoder {
         let n_r = f64::from(self.rand.next() as f32 / RAND_MAX_F);
 
         let (mut p_l, mut p_r) = (0.0f64, 0.0f64);
+        let processed = f64::from(k.get(PROCESSED));
+        let level = (self.order as f32 / 2.0 + 4.0) as f64;
         for i in 0..self.bands {
             let mut ml = m_l;
             let mut mr = m_r;
-            let mut cl = c_l + n_l * f64::from(k.get(band(i, NOISE)));
-            let mut cr = c_r + n_r * f64::from(k.get(band(i, NOISE)));
-            if (self.solo && k.get(band(i, SOLO)) != 0.0) || !self.solo {
+            let mix = self.mix[i];
+            let mut cl = c_l + n_l * mix.noise;
+            let mut cr = c_r + n_r * mix.noise;
+            if (self.solo && mix.solo) || !self.solo {
                 for j in 0..self.order {
                     if link {
                         ml = self.detector[0][j][i].process(ml.max(mr));
@@ -555,22 +588,15 @@ impl Vocoder {
                     cr = self.modulator[1][j][i].process(cr);
                 }
                 // the level by the envelope, with the levelling of the stage count
-                let level = (self.order as f32 / 2.0 + 4.0) as f64;
                 cl *= self.env[0][i] * level * 4.0;
                 cr *= self.env[1][i] * level * 4.0;
-                cl *= f64::from(k.get(band(i, VOLUME)));
-                cr *= f64::from(k.get(band(i, VOLUME)));
-                cl += ml * f64::from(k.get(band(i, DRY)));
-                cr += mr * f64::from(k.get(band(i, DRY)));
-                // the balance
-                let pan = k.get(band(i, PAN));
-                if pan > 0.0 {
-                    cl *= f64::from(-pan + 1.0);
-                }
-                if pan < 0.0 {
-                    cr *= f64::from(pan + 1.0);
-                }
-                let processed = f64::from(k.get(PROCESSED));
+                cl *= mix.volume;
+                cr *= mix.volume;
+                cl += ml * mix.dry;
+                cr += mr * mix.dry;
+                // the balance (a factor of 1 leaves a side as it is)
+                cl *= mix.pan_l;
+                cr *= mix.pan_r;
                 p_l += cl * processed;
                 p_r += cr * processed;
             }
@@ -624,6 +650,7 @@ impl Effect for Vocoder {
     }
 
     fn process_keyed(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
+        self.read_mix();
         for (i, frame) in frames.iter_mut().enumerate() {
             if self.pos % RUN == 0 {
                 self.params_changed();

@@ -1103,6 +1103,36 @@ pub fn sine_table(n: usize, multiplier: f64) -> Vec<i32> {
 /// The bands of Calf's `dsp::crossover` as the four-band units use it (`init(2, 4, sr)`)
 pub const CROSSOVER_BANDS: usize = 4;
 
+/// [`Biquad::process`] then [`Biquad::sanitize`] on two sections at once (one per channel), the input and output
+/// rounded through f32 as the crossover does: the same operations in the same order on each lane, so the results are the
+/// single sections' own
+#[inline(always)]
+fn biquad_pair(a: &mut Biquad, b: &mut Biquad, x: [f32; 2]) -> [f32; 2] {
+    let sections = [&*a, &*b];
+    let c = |get: fn(&Biquad) -> f64| [get(sections[0]), get(sections[1])];
+    let (a0, a1, a2) = (c(|s| s.a0), c(|s| s.a1), c(|s| s.a2));
+    let (b1, b2) = (c(|s| s.b1), c(|s| s.b2));
+    let (w1, w2) = (c(|s| s.w1), c(|s| s.w2));
+    let mut out = [0.0f32; 2];
+    let mut n1 = [0.0f64; 2];
+    let mut n2 = [0.0f64; 2];
+    for l in 0..2 {
+        let v = f64::from(x[l]);
+        // not a normal number, or under 2^-24: zero
+        let n = if v.abs() >= SMALL && v.abs() < f64::INFINITY { v } else { 0.0 };
+        let (w1, w2) = (sanitize_d(w1[l]), sanitize_d(w2[l]));
+        let tmp = n - w1 * b1[l] - w2 * b2[l];
+        out[l] = (tmp * a0[l] + w1 * a1[l] + w2 * a2[l]) as f32;
+        n1[l] = sanitize_d(tmp);
+        n2[l] = sanitize_d(w1);
+    }
+    a.w1 = n1[0];
+    a.w2 = n2[0];
+    b.w1 = n1[1];
+    b.w2 = n2[1];
+    out
+}
+
 /// Calf's `dsp::crossover` (`audio_fx.cpp`) for two channels and four bands (the Multiband Compressor and Gate), or two
 /// to four (the X-Over units: [`Crossover::with_bands`]). The split frequencies are set one at a time, each clamped between its neighbours (the
 /// clamps read the values the other splits had at the time); the mode is 0 for LR2 (one section per split, Q 0.5),
@@ -1215,7 +1245,8 @@ impl Crossover {
         self.level[b] = l;
     }
 
-    /// `process`: splits one stereo sample into the bands (`out`)
+    /// `process`: splits one stereo sample into the bands (`out`). The two channels run side by side (two lanes, the
+    /// same arithmetic as [`Biquad::process`] followed by [`Biquad::sanitize`] on each)
     pub fn process(&mut self, data: [f32; 2]) {
         // `get_filter_count`: LR2 one section, LR4 two, LR8 four (the multiband units use LR4 and LR8 only)
         let count = match self.mode {
@@ -1223,22 +1254,21 @@ impl Crossover {
             1 => 2,
             _ => 1,
         };
-        for c in 0..2 {
-            for b in 0..self.bands {
-                let mut o = data[c];
-                for f in 0..count {
-                    if b + 1 < self.bands {
-                        o = self.lp[c][b][f].process(f64::from(o)) as f32;
-                        self.lp[c][b][f].sanitize();
-                    }
-                    if b >= 1 {
-                        o = self.hp[c][b - 1][f].process(f64::from(o)) as f32;
-                        self.hp[c][b - 1][f].sanitize();
-                    }
+        let [lp_l, lp_r] = &mut self.lp;
+        let [hp_l, hp_r] = &mut self.hp;
+        for b in 0..self.bands {
+            let mut o = data;
+            for f in 0..count {
+                if b + 1 < self.bands {
+                    o = biquad_pair(&mut lp_l[b][f], &mut lp_r[b][f], o);
                 }
-                // (the band's level: 1 for the units that never set it, which leaves the bits as they are)
-                self.out[c][b] = o * self.level[b];
+                if b >= 1 {
+                    o = biquad_pair(&mut hp_l[b - 1][f], &mut hp_r[b - 1][f], o);
+                }
             }
+            // (the band's level: 1 for the units that never set it, which leaves the bits as they are)
+            self.out[0][b] = o[0] * self.level[b];
+            self.out[1][b] = o[1] * self.level[b];
         }
     }
 

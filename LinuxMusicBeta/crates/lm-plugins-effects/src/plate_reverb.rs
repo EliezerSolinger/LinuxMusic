@@ -67,6 +67,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Band, Colour, Hiss, Hum, Stage, db};
+use lm_dsp::math::SinTable;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
@@ -409,6 +410,12 @@ struct Path {
     /// the decay the loop was last designed for
     designed: f32,
     send: [Svf; 2],
+    /// The send filters' corners the tangents were last worked out for, and the tangents
+    tan_hz: [f32; 2],
+    tan_g: [f32; 2],
+    /// the angle WIDTH's sine and cosine were last worked out for, and they
+    angle_at: f32,
+    angle_sc: (f32, f32),
     /// the first stage of the gains' two-stage glide
     first: Smooth,
     pre_speed: f32,
@@ -456,6 +463,10 @@ impl Path {
             tick: 0,
             designed: 0.0,
             send: [Svf::default(); 2],
+            tan_hz: [f32::NAN; 2],
+            tan_g: [0.0; 2],
+            angle_at: f32::NAN,
+            angle_sc: (0.0, 1.0),
             first: Smooth {
                 decay: init.decay,
                 lowcut: init.lowcut,
@@ -557,6 +568,7 @@ impl Path {
     /// One sample of the plate: the send in, the two pickups' raw signals out
     #[inline]
     fn plate(&mut self, x: f32) -> [f32; 2] {
+        let sines = SinTable::get();
         let mut dispersed = [0.0f32; 2];
         for (out, chain) in dispersed.iter_mut().zip(&mut self.chain) {
             let mut v = x;
@@ -568,7 +580,7 @@ impl Path {
         let injected = (dispersed[0] + dispersed[1]) * std::f32::consts::FRAC_1_SQRT_2 * 0.25;
         let mut out = [0.0f32; N];
         for (line, o) in self.lines.iter_mut().zip(out.iter_mut()) {
-            let delay = line.base + line.wander * line.phase.sin();
+            let delay = line.base + line.wander * sines.sin_turns(line.phase * (1.0 / std::f32::consts::TAU));
             line.phase += line.step;
             if line.phase > std::f32::consts::TAU {
                 line.phase -= std::f32::consts::TAU;
@@ -631,9 +643,16 @@ impl Path {
                 self.redesign();
             }
             // the send: high-pass, low-pass, the delay
-            let tan = |hz: f32| (std::f32::consts::PI * (hz / self.rate).clamp(1e-4, 0.45)).tan();
-            let high = self.send[0].run(frame[0], tan(self.now.lowcut)).1;
-            let mut x = self.send[1].run(high, tan(self.now.highcut)).0;
+            // (the tangents only when the corner has moved)
+            let hz = [self.now.lowcut, self.now.highcut];
+            for i in 0..2 {
+                if hz[i] != self.tan_hz[i] {
+                    self.tan_hz[i] = hz[i];
+                    self.tan_g[i] = (std::f32::consts::PI * (hz[i] / self.rate).clamp(1e-4, 0.45)).tan();
+                }
+            }
+            let high = self.send[0].run(frame[0], self.tan_g[0]).1;
+            let mut x = self.send[1].run(high, self.tan_g[1]).0;
             // the pre-delay moves at a speed that builds up and dies down (a straight slew would kink the sound)
             let target = (s.predelay * self.rate * 0.001).clamp(0.0, max_delay);
             let wanted = ((target - self.pre_delay) * PREDELAY_BRAKE).clamp(-PREDELAY_SLEW, PREDELAY_SLEW);
@@ -644,7 +663,11 @@ impl Path {
             let [l, r] = self.plate(x);
             // the pickups' mid and side, turned by WIDTH
             let (m, d) = ((l + r) * std::f32::consts::FRAC_1_SQRT_2, (l - r) * std::f32::consts::FRAC_1_SQRT_2);
-            let (sin, cos) = self.now.angle.sin_cos();
+            if self.now.angle != self.angle_at {
+                self.angle_at = self.now.angle;
+                self.angle_sc = self.now.angle.sin_cos();
+            }
+            let (sin, cos) = self.angle_sc;
             *frame = [cos * m + sin * d, cos * m - sin * d];
         }
         self.pickup.process(frames, 1.0);

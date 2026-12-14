@@ -123,6 +123,9 @@ pub struct MemoryMan {
     down: Downsampler<1>,
     /// The input amplifier's peak since the LED last read it (V)
     peak: f64,
+    /// The input amplifier's gain for the LEVEL it was computed at, and the rectifiers' step per sample
+    gain: (f64, f64),
+    step: f64,
 }
 
 impl MemoryMan {
@@ -146,6 +149,8 @@ impl MemoryMan {
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             peak: 0.0,
+            gain: (f64::NAN, 0.0),
+            step: 1.0 - exp(-1.0 / (RECTIFIER * sample_rate)),
         }
     }
 
@@ -207,7 +212,11 @@ impl MemoryMan {
             return;
         }
         // LEVEL: the input amplifier
-        let gain = pow(10.0, (-10.0 + 30.0 * s.level.clamp(0.0, 1.0)) / 20.0);
+        let level = s.level.clamp(0.0, 1.0);
+        if level != self.gain.0 {
+            self.gain = (level, pow(10.0, (-10.0 + 30.0 * level) / 20.0));
+        }
+        let gain = self.gain.1;
         let amp = SWING * tanh(gain * input / SWING);
         self.peak = self.peak.max(amp.abs());
         // The clock: DELAY's, moved by the LFO (a triangle)
@@ -217,7 +226,7 @@ impl MemoryMan {
         let clock = PERIODS as f64 / delay_at(s.delay) * (1.0 + DEPTH * s.depth.clamp(0.0, 1.0) * tri);
         // The compressor (2:1: its gain the root of the reference over its rectifier's average), the chain at twice
         // the rate, the expander (1:2: its gain its rectifier's average over the reference)
-        let k = 1.0 - exp(-1.0 / (RECTIFIER * self.rate));
+        let k = self.step;
         let into = amp + self.feedback;
         self.compressor += k * (into.abs() - self.compressor);
         let compressed = into * (REFERENCE / self.compressor.max(1e-4)).sqrt();

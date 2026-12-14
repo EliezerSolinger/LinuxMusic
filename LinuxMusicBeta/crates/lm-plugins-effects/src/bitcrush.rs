@@ -45,6 +45,7 @@
 //! harmonics -63 dB under it (legacy: -30 dB); the legacy 12 dB gain jump clicked 0.138 on a 0.1 tone, now 0.011.
 use lm_base::Result;
 use lm_dsp::character::{Band, Colour, Hiss, Stage, db};
+use lm_dsp::math::SinTable;
 use lm_dsp::noise::White;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_dsp::small_effects::Ramp;
@@ -260,6 +261,7 @@ impl Effect for Crush {
         let glide = 1.0 - (-1.0 / (GLIDE_MS * 0.001 * self.rate)).exp();
         let hiss = db(INPUT_HISS);
         let whine = db(WHINE);
+        let sines = SinTable::get();
 
         self.band.process(frames);
         for (f, frame) in frames.iter_mut().enumerate() {
@@ -311,7 +313,7 @@ impl Effect for Crush {
                             level = side.held + (new - side.held) * past;
                             side.held = new;
                         }
-                        y = level + whine * (std::f32::consts::TAU * side.phase).sin();
+                        y = level + whine * sines.sin_turns(side.phase);
                     }
                     *x = side.recon.run(y).clamp(-clip, clip);
                 }

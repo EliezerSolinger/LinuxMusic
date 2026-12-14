@@ -57,6 +57,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Band, Colour, Hiss, Hum, NOMINAL, Stage, db};
+use lm_dsp::math::SinTable;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
@@ -228,6 +229,27 @@ fn disperse(states: &mut [f32], a: f32, mut x: f32) -> f32 {
     x
 }
 
+/// `K` chains of all-pass sections run side by side, each its own `a`, input and states: the arithmetic of each is
+/// that of [`disperse`], but as the chains do not depend on each other the processor works on all of them at once
+/// instead of waiting for one section's result before the next (the common length together, then each one's rest)
+#[inline]
+fn disperse_many<const K: usize>(states: [&mut [f32]; K], a: [f32; K], mut x: [f32; K]) -> [f32; K] {
+    let common = states.iter().map(|s| s.len()).min().unwrap_or(0);
+    let mut states = states;
+    for i in 0..common {
+        for k in 0..K {
+            let s = &mut states[k][i];
+            let y = a[k] * x[k] + *s;
+            *s = x[k] - a[k] * y;
+            x[k] = y;
+        }
+    }
+    for k in 0..K {
+        x[k] = disperse(&mut states[k][common..], a[k], x[k]);
+    }
+    x
+}
+
 /// A delay of a whole number of samples
 #[derive(Clone, Debug)]
 struct Delay {
@@ -240,8 +262,14 @@ impl Delay {
         Self { line: vec![0.0; samples.max(1)], at: 0 }
     }
 
+    /// What the next `push` gives back: the sample put in a whole delay ago
     #[inline]
-    fn run(&mut self, x: f32) -> f32 {
+    fn peek(&self) -> f32 {
+        self.line[self.at]
+    }
+
+    #[inline]
+    fn push(&mut self, x: f32) -> f32 {
         let y = self.line[self.at];
         self.line[self.at] = x;
         self.at += 1;
@@ -306,15 +334,18 @@ impl Spring {
         self.feedback = 0.0;
     }
 
-    /// One step: `x` in, the pickup's signal out. `stiff` (0 to 1) is how hard the tank is hit, `target` which loop
-    /// gain the damper asks for, `glide` how fast the gain follows
+    /// The coefficient now, and the loop's gain glided one step
     #[inline]
-    fn run(&mut self, x: f32, stiff: f32, damped: bool, glide: f32) -> f32 {
-        let a = self.a - self.stiffen * stiff;
+    fn begin(&mut self, stiff: f32, damped: bool, glide: f32) -> f32 {
         self.gain += (self.gains[usize::from(damped)] - self.gain) * glide;
-        let v = x + self.feedback;
-        let p = self.delays[0].run(disperse(&mut self.states[0], a, v));
-        let q = self.delays[1].run(disperse(&mut self.states[1], a, p));
+        self.a - self.stiffen * stiff
+    }
+
+    /// After the legs' chains gave `c0` and `c1`: the delays, the damping, the feedback; the pickup's signal out
+    #[inline]
+    fn end(&mut self, c0: f32, c1: f32) -> f32 {
+        let p = self.delays[0].push(c0);
+        let q = self.delays[1].push(c1);
         self.memory += (q - self.memory) * self.damping;
         if self.memory.abs() < 1e-30 {
             self.memory = 0.0;
@@ -322,6 +353,26 @@ impl Spring {
         self.feedback = self.gain * self.memory;
         p
     }
+}
+
+/// One step of the three springs: `x` in, each pickup's signal out. `stiff` (0 to 1) is how hard the tank is hit,
+/// `damped` which loop gain the damper asks for, `glide` how fast the gain follows. The six legs' chains (the leg
+/// that follows takes what the first leg's delay gives, which was put in long ago) run side by side
+#[inline]
+fn run_springs(springs: &mut [Spring; 3], x: f32, stiff: f32, damped: bool, glide: f32) -> [f32; 3] {
+    let a = [0, 1, 2].map(|i| springs[i].begin(stiff, damped, glide));
+    let v = [0, 1, 2].map(|i| x + springs[i].feedback);
+    let p = [0, 1, 2].map(|i| springs[i].delays[0].peek());
+    let [s0, s1, s2] = springs;
+    let [s0a, s0b] = &mut s0.states;
+    let [s1a, s1b] = &mut s1.states;
+    let [s2a, s2b] = &mut s2.states;
+    let c = disperse_many(
+        [s0a.as_mut_slice(), s0b.as_mut_slice(), s1a.as_mut_slice(), s1b.as_mut_slice(), s2a.as_mut_slice(), s2b.as_mut_slice()],
+        [a[0], a[0], a[1], a[1], a[2], a[2]],
+        [v[0], p[0], v[1], p[1], v[2], p[2]],
+    );
+    [springs[0].end(c[0], c[1]), springs[1].end(c[2], c[3]), springs[2].end(c[4], c[5])]
 }
 
 /// The tank: the band-limited path down to the springs' rate, the springs, and the way back
@@ -400,8 +451,8 @@ impl Tank {
             self.leak += (band - self.leak) * self.leak_coeff;
             let drive = band + speck;
             let mut out = [LEAK * self.leak; 2];
-            for (spring, pan) in self.springs.iter_mut().zip(SPRINGS.iter().map(|s| s.pan)) {
-                let y = spring.run(drive, stiff, damped, self.glide);
+            let ys = run_springs(&mut self.springs, drive, stiff, damped, self.glide);
+            for (y, pan) in ys.into_iter().zip(SPRINGS.iter().map(|s| s.pan)) {
                 out[0] += pan[0] * y;
                 out[1] += pan[1] * y;
             }
@@ -483,6 +534,7 @@ impl SpringReverb {
         self.input.process(frames, 1.0);
         let (dwell, tilt, mix) = self.targets();
         let damped = self.knobs.on(3);
+        let sines = SinTable::get();
         // the drive: the two sides summed, DWELL's gain, the driver tube and the coil
         let mut drive = [[0.0f32; 2]; CHUNK];
         for (d, frame) in drive.iter_mut().zip(frames.iter()) {
@@ -510,8 +562,8 @@ impl SpringReverb {
         self.recovery.process(&mut wet[..n], 1.0);
         for (frame, w) in frames.iter_mut().zip(wet.iter()) {
             self.mix += (mix - self.mix) * self.glide;
-            let (dry_gain, wet_gain) =
-                ((self.mix * std::f32::consts::FRAC_PI_2).cos(), (self.mix * std::f32::consts::FRAC_PI_2).sin());
+            // (cos and sin of a quarter turn times MIX, by the sine table)
+            let (dry_gain, wet_gain) = (sines.sin_turns(0.25 + self.mix * 0.25), sines.sin_turns(self.mix * 0.25));
             for ch in 0..2 {
                 self.peaks[1 + ch] = self.peaks[1 + ch].max(w[ch].abs());
                 frame[ch] = frame[ch] * dry_gain + w[ch] * wet_gain;

@@ -213,6 +213,24 @@ int Resampler::process (void)
 		{
 		    float *c1 = _table->_ctab + hl * ph;
 		    float *c2 = _table->_ctab + hl * (np - ph);
+		    if (_nchan == 1 && (hl & 3) == 0 && !exact_sum)
+		    {
+			// LinuxMusic: four partial sums (lanes i mod 4), which the compiler turns into
+			// vector code; the products are the same, only the order of the additions of
+			// the filter's taps differs from the plain loop's (f32 rounding)
+			const float *q1 = p1;
+			const float *q2 = p2;
+			float s0 = 1e-20f, s1 = 1e-20f, s2 = 1e-20f, s3 = 1e-20f;
+			for (i = 0; i < hl; i += 4)
+			{
+			    s0 += q1 [i] * c1 [i] + q2 [-1 - (int) i] * c2 [i];
+			    s1 += q1 [i + 1] * c1 [i + 1] + q2 [-2 - (int) i] * c2 [i + 1];
+			    s2 += q1 [i + 2] * c1 [i + 2] + q2 [-3 - (int) i] * c2 [i + 2];
+			    s3 += q1 [i + 3] * c1 [i + 3] + q2 [-4 - (int) i] * c2 [i + 3];
+			}
+			*out_data++ = ((s0 + s1) + (s2 + s3)) - 4e-20f;
+		    }
+		    else
 		    for (c = 0; c < _nchan; c++)
 		    {
 			float *q1 = p1 + c;

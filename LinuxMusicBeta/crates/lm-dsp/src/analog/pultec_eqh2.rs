@@ -13,7 +13,6 @@
 
 use super::pultec_eqp1a::{EqP1a, EqP1aSettings};
 use crate::gain_stage::VOLTS_PER_UNIT;
-use crate::math::{exp, log};
 
 /// HIGH FREQUENCY (KCS) and the EQP-1A's switch positions for them
 pub const HIGH_FREQUENCIES: [f64; 5] = [3.0, 5.0, 8.0, 10.0, 12.0];
@@ -110,7 +109,8 @@ impl Eqh2 {
             let y = v + SECOND * v * v;
             let r = y / SWING;
             let r2 = r * r;
-            let y = y / exp(log(1.0 + r2 * r2 * r2 * r2) / 8.0);
+            let r4 = r2 * r2;
+            let y = y / (1.0 + r4 * r4).sqrt().sqrt().sqrt();
             *x = (y / volts) as f32;
         }
     }

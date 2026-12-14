@@ -56,8 +56,10 @@ static unsigned int gcd (unsigned int a, unsigned int b)
     return 1; 
 }
 
-void SimpleResampler::setup(int sampleRate, unsigned int fact)
+void SimpleResampler::setup(int sampleRate, unsigned int fact, bool exact_sum)
 {
+	r_up.exact_sum = exact_sum;
+	r_down.exact_sum = exact_sum;
 	assert(fact <= MAX_UPSAMPLE);
 	m_fact = fact;
 	const int qual = 16; // resulting in a total delay of 2*qual (0.7ms @44100)

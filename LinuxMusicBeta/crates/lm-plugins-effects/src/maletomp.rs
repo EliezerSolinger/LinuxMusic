@@ -56,6 +56,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Band, Colour, Hiss, Hum, NOMINAL, Stage, db};
+use lm_dsp::math::TanhTable;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
@@ -260,7 +261,10 @@ impl Iron {
 /// The gain of the vari-mu stage for a bias `c` (a fraction of cutoff)
 #[inline]
 fn mu(c: f32) -> f32 {
-    (1.0 - c).powf(EXPONENT)
+    // (EXPONENT is 1.5: x times its square root)
+    const { assert!(EXPONENT == 1.5) };
+    let b = 1.0 - c;
+    b * b.sqrt()
 }
 
 /// All the sound of the unit: what a rebuilt effect takes over from the old one
@@ -375,6 +379,7 @@ impl Path {
         }
         self.iron_in.process(chunk);
         let mut buf = [0.0f32; 8];
+        let tab = TanhTable::get();
         for frame in chunk.iter_mut() {
             self.scale += (s.scale - self.scale) * self.scale_glide;
             for ch in 0..2 {
@@ -395,7 +400,7 @@ impl Path {
                 let (back, g) = (1.0 / k, self.mu);
                 self.up[ch].process(&mut buf, x);
                 for v in &mut buf[..2] {
-                    *v = Colour::Tube.shape(*v * k) * back * g;
+                    *v = Colour::Tube.shape_fast(tab, *v * k) * back * g;
                 }
                 frame[ch] = self.down[ch].process(&mut buf);
             }
