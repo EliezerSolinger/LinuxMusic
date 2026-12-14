@@ -68,6 +68,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, Hiss, db};
+use lm_dsp::math::{TanhTable, dot8 as dot};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
@@ -224,43 +225,41 @@ fn halfband_taps() -> [f32; 2 * HB_M] {
 /// The character stage's oversampling, one side: up, the curve on both points, down; a delay of `2 * HB_M` samples
 #[derive(Clone)]
 struct Halfband {
-    x: [f32; 2 * HB_M],
+    x: [f32; 4 * HB_M],
     xp: usize,
     even: [f32; 2 * HB_M],
-    odd: [f32; 2 * HB_M],
+    odd: [f32; 4 * HB_M],
     op: usize,
 }
 
 impl Halfband {
     fn new() -> Self {
-        Self { x: [0.0; 2 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 2 * HB_M], op: 0 }
+        Self { x: [0.0; 4 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 4 * HB_M], op: 0 }
     }
 
     fn clear(&mut self) {
         *self = Self::new();
     }
 
+    /// `taps` are given reversed (oldest first) and `half_taps` the same halved; the histories `x` and `odd` are kept
+    /// twice over (each sample at `p` and at `p + 2 * HB_M`), so that the last `2 * HB_M` are always one slice
     #[inline]
-    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
+    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], half_taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
         const N: usize = 2 * HB_M;
         self.xp = (self.xp + 1) % N;
         self.x[self.xp] = input;
-        let at = |p: usize, age: usize| (p + N - age) % N;
-        let mut odd = 0.0f32;
-        for (j, c) in taps.iter().enumerate() {
-            odd += c * self.x[at(self.xp, j)];
-        }
-        let even = self.x[at(self.xp, HB_M)];
+        self.x[self.xp + N] = input;
+        let odd = dot(taps, &self.x[self.xp + 1..self.xp + 1 + N]);
+        let even = self.x[self.xp + N - HB_M];
         // the curve on both points; the even ones are kept for the centre tap of the down filter
         self.even[self.xp] = curve(even);
         let odd = curve(odd);
-        let mut out = 0.5 * self.even[at(self.xp, HB_M)];
+        let mut out = 0.5 * self.even[(self.xp + N - HB_M) % N];
         // the odd points before this one, the newest first
-        for (j, c) in taps.iter().enumerate() {
-            out += 0.5 * c * self.odd[(self.op + N - j) % N];
-        }
+        out += dot(half_taps, &self.odd[self.op + 1..self.op + 1 + N]);
         self.op = (self.op + 1) % N;
         self.odd[self.op] = odd;
+        self.odd[self.op + N] = odd;
         out
     }
 }
@@ -317,7 +316,7 @@ struct Side {
     pad: [f32; 2 * HB_M],
     pp: usize,
     // detector
-    history: [f32; TAPS],
+    history: [f32; 2 * TAPS],
     hp: usize,
     // the audio, delayed
     delay: Vec<f32>,
@@ -342,7 +341,7 @@ impl Side {
             stage: Halfband::new(),
             pad: [0.0; 2 * HB_M],
             pp: 0,
-            history: [0.0; TAPS],
+            history: [0.0; 2 * TAPS],
             hp: 0,
             delay: vec![0.0; look],
             dp: 0,
@@ -362,7 +361,7 @@ impl Side {
         self.dc_y = 0.0;
         self.stage.clear();
         self.pad = [0.0; 2 * HB_M];
-        self.history = [0.0; TAPS];
+        self.history = [0.0; 2 * TAPS];
         self.delay.fill(0.0);
         self.hold.clear();
         self.fast = 0.0;
@@ -392,6 +391,7 @@ struct PeakLimiter {
     character: Character,
     rate: f32,
     kernels: [[f32; TAPS]; 3],
+    /// The half-band's taps, reversed
     taps: [f32; 2 * HB_M],
     sides: [Side; 2],
     drive: f32,
@@ -426,8 +426,15 @@ impl PeakLimiter {
             knobs,
             character,
             rate,
-            kernels: detector_kernels(),
-            taps: halfband_taps(),
+            kernels: detector_kernels().map(|mut k| {
+                k.reverse();
+                k
+            }),
+            taps: {
+                let mut t = halfband_taps();
+                t.reverse();
+                t
+            },
             sides,
             drive,
             ceiling,
@@ -454,17 +461,14 @@ impl PeakLimiter {
     }
 }
 
-/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate
+/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate; `kernels` are the detector's, each
+/// reversed (oldest first), against the history written twice over (at `hp` and at `hp + TAPS`)
 #[inline]
 fn true_peak(side: &Side, kernels: &[[f32; TAPS]; 3]) -> f32 {
-    let at = |age: usize| side.history[(side.hp + TAPS - age) % TAPS];
-    let mut peak = at(DETECTOR_DELAY).abs();
+    let window = &side.history[side.hp + 1..side.hp + 1 + TAPS];
+    let mut peak = window[TAPS - 1 - DETECTOR_DELAY].abs();
     for kernel in kernels {
-        let mut v = 0.0f32;
-        for (age, c) in kernel.iter().enumerate() {
-            v += c * at(age);
-        }
-        peak = peak.max(v.abs());
+        peak = peak.max(dot(kernel, window).abs());
     }
     peak
 }
@@ -486,6 +490,8 @@ impl Effect for PeakLimiter {
         let curve = self.character.curve();
         let kernels = self.kernels;
         let taps = self.taps;
+        let half_taps = taps.map(|c| 0.5 * c);
+        let tab = TanhTable::get();
         let boxed = self.sides[0].window.len();
         for frame in frames.iter_mut() {
             self.drive += (set.drive - self.drive) * set.glide;
@@ -507,7 +513,7 @@ impl Effect for PeakLimiter {
                 let mut u = side.dc_y * self.drive;
                 if let Some((colour, level)) = curve {
                     let clip = level * self.ceiling;
-                    u = side.stage.run(u, &taps, |v| colour.shape(v / clip) * clip);
+                    u = side.stage.run(u, &taps, &half_taps, |v| colour.shape_fast(tab, v / clip) * clip);
                 } else {
                     std::mem::swap(&mut u, &mut side.pad[side.pp]);
                     side.pp = (side.pp + 1) % side.pad.len();
@@ -518,6 +524,7 @@ impl Effect for PeakLimiter {
                 side.dp = (side.dp + 1) % side.delay.len();
                 side.hp = (side.hp + 1) % TAPS;
                 side.history[side.hp] = u;
+                side.history[side.hp + TAPS] = u;
                 let peak = true_peak(side, &kernels) * (1.0 + 1e-6) / self.ceiling;
                 ask[ch] = if peak > 1.0 { peak.ln() } else { 0.0 };
             }

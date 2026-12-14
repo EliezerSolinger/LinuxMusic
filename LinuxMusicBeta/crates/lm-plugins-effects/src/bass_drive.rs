@@ -49,6 +49,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, Hiss, NOMINAL};
+use lm_dsp::math::TanhTable;
 use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
@@ -169,18 +170,31 @@ const BIAS: f32 = 0.5;
 /// The coefficients and the tilt's frequency are made again every this many samples while a split glides
 const EVERY: u32 = 8;
 
-fn shape(kind: Kind, s: f32, drive: f32) -> f32 {
+/// The cube root of an `x` of 1 or more: a bit-trick start and two Halley steps (cubic convergence: the start's 4 %
+/// error is 1e-13 after them, so f32's rounding is all that is left), against libm's `cbrt` per sample
+#[inline]
+fn cbrt_ge1(x: f32) -> f32 {
+    let mut y = f32::from_bits(x.to_bits() / 3 + 0x2a55_5555);
+    for _ in 0..2 {
+        let y3 = y * y * y;
+        y *= (y3 + 2.0 * x) / (2.0 * y3 + x);
+    }
+    y
+}
+
+/// tanh(0.5) and 1 / (1 - tanh(0.5)^2), the tube's bias and its gain back to one
+const T0: f32 = 0.462_117_16;
+const T0_GAIN: f32 = 1.0 / 0.786_447_73;
+
+fn shape(tab: &TanhTable, kind: Kind, s: f32, drive: f32) -> f32 {
     let u = s * drive / REF;
     match kind {
         Kind::Clean => s,
-        Kind::Tube => {
-            let t0 = BIAS.tanh();
-            ((u + BIAS).tanh() - t0) / (1.0 - t0 * t0) * REF
-        }
-        Kind::Transistor => u / (1.0 + u.abs().powi(3)).cbrt() * REF,
+        Kind::Tube => (tab.tanh(u + BIAS) - T0) * T0_GAIN * REF,
+        Kind::Transistor => u / cbrt_ge1(1.0 + u.abs().powi(3)) * REF,
         Kind::Fuzz => {
             let v = u.abs() - 0.1;
-            if v <= 0.0 { 0.0 } else { (5.0 * v).tanh().copysign(u) * REF }
+            if v <= 0.0 { 0.0 } else { tab.tanh(5.0 * v).copysign(u) * REF }
         }
     }
 }
@@ -429,6 +443,7 @@ impl Effect for BassDrive {
         let (k5, k60, k_dc) = (smooth(5.0), smooth(60.0), smooth(30.0));
         let (k_att, k_rel, k_tms) = (smooth(10.0), smooth(150.0), smooth(25.0));
         let fade_step = (1.0 / (0.040 * rate)) as f32;
+        let tab = TanhTable::get();
         let dc_r = 1.0 - std::f64::consts::TAU * 5.0 / rate;
 
         // The targets of this piece
@@ -556,8 +571,8 @@ impl Effect for BassDrive {
                         // brings it back to the clean level, by the share the drive has taken
                         let (mut sum, mut squares) = (0.0f64, 0.0f64);
                         for v in &mut buf[..8] {
-                            let new = shape(kind, *v, dg);
-                            let sh = if fade < 1.0 { before_mix(shape(before, *v, dg), new, fade) } else { new };
+                            let new = shape(tab, kind, *v, dg);
+                            let sh = if fade < 1.0 { before_mix(shape(tab, before, *v, dg), new, fade) } else { new };
                             sum += f64::from(sh);
                             squares += f64::from(sh) * f64::from(sh);
                             *v += w * (sh * gain - *v);
@@ -605,7 +620,7 @@ impl Effect for BassDrive {
                 up.process(&mut buf, dry_in[ch] as f32);
                 let dry = f64::from(down.process(&mut buf));
                 let mixed = (dry + self.s.blend * (wet[ch] - dry)) * self.s.output;
-                out[ch] = Colour::OpAmp.shape(mixed as f32 / RAILS) * RAILS;
+                out[ch] = Colour::OpAmp.shape_fast(tab, mixed as f32 / RAILS) * RAILS;
             }
             *frame = out;
         }
@@ -742,5 +757,23 @@ mod tests {
             worst = worst.max(n);
             assert_eq!(n, 0, "block {block}: {n} subnormal states");
         }
+    }
+}
+
+#[cfg(test)]
+mod fast_math_tests {
+    use super::*;
+
+    #[test]
+    fn cube_root_and_tube_constants_match_the_plain_ones() {
+        let mut worst = 0.0f32;
+        let mut x = 1.0f32;
+        while x < 1.0e6 {
+            worst = worst.max((cbrt_ge1(x) - x.cbrt()).abs() / x.cbrt());
+            x *= 1.0007;
+        }
+        assert!(worst < 2.5e-7, "cbrt off by {worst}");
+        let t0 = BIAS.tanh();
+        assert!((T0 - t0).abs() < 1e-7 && (T0_GAIN - 1.0 / (1.0 - t0 * t0)).abs() < 1e-6);
     }
 }

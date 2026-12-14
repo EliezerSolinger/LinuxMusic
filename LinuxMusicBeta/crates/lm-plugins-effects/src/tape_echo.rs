@@ -66,6 +66,7 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, Hiss, Stage, db};
+use lm_dsp::math::{SinTable, TanhTable};
 use lm_dsp::noise::White;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
@@ -332,6 +333,10 @@ struct Tape {
     flywheel: f32,
     phase: [f32; 3],
     wander: [f32; 2],
+    /// The two drifts' one-pole coefficient and the scale that brings them back to unit RMS
+    drifts: [(f32, f32); 2],
+    /// The speed (the exponential of `ln_speed`) and the `ln_speed` it was worked out for
+    speed_of: (f32, f32),
     noise: White,
     /// The glides: feedback, record, level, dry, tone, wow, flutter depths, heads
     glide: f32,
@@ -374,6 +379,11 @@ impl Tape {
             flywheel: follow(FLYWHEEL * 1000.0),
             phase: [0.0, 1.3, 4.1],
             wander: [0.0; 2],
+            drifts: [0.8f32, 14.0].map(|hz| {
+                let a = 1.0 - (-std::f32::consts::TAU * hz / rate).exp();
+                (a, ((2.0 - a) / a).sqrt())
+            }),
+            speed_of: (f32::NAN, 0.0),
             noise: White::new(seed ^ 0x7a9e),
             glide: follow(GLIDE_MS),
             feedback: 0.0,
@@ -415,11 +425,18 @@ impl Tape {
         (a % self.memory as u64) as usize
     }
 
+    /// The index after `i` in the memory
+    #[inline]
+    fn next(&self, i: usize) -> usize {
+        if i + 1 == self.memory { 0 } else { i + 1 }
+    }
+
     /// One Newton step on the stamps toward the index whose stamp is `q`, from `r`
     #[inline]
     fn locate(&self, r: f64, q: f64) -> f64 {
         let i = r.floor();
-        let (i0, i1) = (self.at(i as u64), self.at(i as u64 + 1));
+        let i0 = self.at(i as u64);
+        let i1 = self.next(i0);
         let (p0, p1) = (self.stamp[i0], self.stamp[i1]);
         let slope = (p1 - p0).max(1e-12);
         r + (q - (p0 + slope * (r - i))) / slope
@@ -427,14 +444,20 @@ impl Tape {
 
     /// The memory read at the absolute index `r` with a four-point cubic
     #[inline]
-    fn read(&self, ch: usize, r: f64) -> f32 {
+    fn read(&self, r: f64) -> [f32; 2] {
         let i = r.floor();
         let t = (r - i) as f32;
-        let i = i as u64;
-        let a = &self.audio[ch];
-        let (y0, y1, y2, y3) = (a[self.at(i - 1)], a[self.at(i)], a[self.at(i + 1)], a[self.at(i + 2)]);
-        let (c1, c2, c3) = (0.5 * (y2 - y0), y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3, 0.5 * (y3 - y0) + 1.5 * (y1 - y2));
-        ((c3 * t + c2) * t + c1) * t + y1
+        let i0 = self.at(i as u64 - 1);
+        let i1 = self.next(i0);
+        let i2 = self.next(i1);
+        let i3 = self.next(i2);
+        [0, 1].map(|ch| {
+            let a = &self.audio[ch];
+            let (y0, y1, y2, y3) = (a[i0], a[i1], a[i2], a[i3]);
+            let (c1, c2, c3) =
+                (0.5 * (y2 - y0), y0 - 2.5 * y1 + 2.0 * y2 - 0.5 * y3, 0.5 * (y3 - y0) + 1.5 * (y1 - y2));
+            ((c3 * t + c2) * t + c1) * t + y1
+        })
     }
 
     /// The capstan's relative deviation now: the wow and the flutter, with their drifts
@@ -450,14 +473,18 @@ impl Tape {
             }
         }
         // drifts: white noise through one pole, scaled back to about unit RMS
-        let drift = |state: &mut f32, hz: f32, white: f32| {
-            let a = 1.0 - (-TAU * hz / rate).exp();
+        let drift = |state: &mut f32, (a, scale): (f32, f32), white: f32| {
             *state += (white - *state) * a;
-            *state * ((2.0 - a) / a).sqrt()
+            *state * scale
         };
         let (w, f) = (self.noise.next(), self.noise.next());
-        let wow = 0.6 * self.phase[0].sin() + 0.4 * drift(&mut self.wander[0], 0.8, w);
-        let flutter = 0.5 * self.phase[1].sin() + 0.3 * self.phase[2].sin() + 0.3 * drift(&mut self.wander[1], 14.0, f);
+        // (the sines by the table, in turns; the drifts' one-pole coefficients are worked out once)
+        let sines = SinTable::get();
+        let turns = 1.0 / TAU;
+        let wow = 0.6 * sines.sin_turns(self.phase[0] * turns) + 0.4 * drift(&mut self.wander[0], self.drifts[0], w);
+        let flutter = 0.5 * sines.sin_turns(self.phase[1] * turns)
+            + 0.3 * sines.sin_turns(self.phase[2] * turns)
+            + 0.3 * drift(&mut self.wander[1], self.drifts[1], f);
         self.depth[0] * wow + self.depth[1] * flutter
     }
 
@@ -471,6 +498,7 @@ impl Tape {
 
     fn run(&mut self, frames: &mut [[f32; 2]], s: &Set) {
         let follow = self.glide;
+        let tab = TanhTable::get();
         for frame in frames.iter_mut() {
             self.feedback += (s.feedback - self.feedback) * follow;
             self.record += (s.record - self.record) * follow;
@@ -484,7 +512,10 @@ impl Tape {
             }
             // the capstan
             self.ln_speed += (s.ln_speed - self.ln_speed) * self.flywheel;
-            let speed = self.ln_speed.exp();
+            if self.ln_speed != self.speed_of.0 {
+                self.speed_of = (self.ln_speed, self.ln_speed.exp());
+            }
+            let speed = self.speed_of.1;
             let v = (speed * (1.0 + self.deviation())).max(0.05);
             if self.tick % COEFF_EVERY == 0 {
                 self.work_out(speed);
@@ -527,8 +558,9 @@ impl Tape {
                 self.reads[h] = r;
                 let gain = self.heads[h] * HEAD_GAIN[h];
                 if gain > 1e-6 {
-                    for (p, ch) in play.iter_mut().zip(0..2) {
-                        *p += gain * self.read(ch, r);
+                    let heard = self.read(r);
+                    for (p, v) in play.iter_mut().zip(heard) {
+                        *p += gain * v;
                     }
                 }
             }
@@ -557,7 +589,7 @@ impl Tape {
             let gain = self.level;
             let mut out = [0.0f32; 2];
             for ch in 0..2 {
-                out[ch] = Colour::OpAmp.shape(play[ch] * gain) + x[ch] * self.dry;
+                out[ch] = Colour::OpAmp.shape_fast(tab, play[ch] * gain) + x[ch] * self.dry;
             }
             self.peaks[1] = self.peaks[1].max(out[0].abs()).max(out[1].abs());
             *frame = out;
