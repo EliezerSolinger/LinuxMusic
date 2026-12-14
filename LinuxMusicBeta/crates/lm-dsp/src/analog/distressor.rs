@@ -19,7 +19,7 @@
 //! British Mode (the 1176's "all buttons in": a new curve in 1:1 and quicker times on every ratio).
 
 use crate::gain_stage::VOLTS_PER_UNIT;
-use crate::math::{cos, exp, log, log10, pow, sin, tan, tanh};
+use crate::math::{cos, exp, log10, pow, sin, tan, tanh};
 use crate::oversampling::{Downsampler, Upsampler};
 
 /// The ratio modes, in the RATIO button's order
@@ -119,9 +119,7 @@ fn from_db(x: f64) -> f64 {
 /// An op-amp's swing: linear to near its rails, then flat
 #[inline]
 fn rails(v: f64) -> f64 {
-    let r = v / SWING;
-    let r2 = r * r;
-    v / exp(log(1.0 + r2 * r2 * r2 * r2) / 8.0)
+    super::dyn_fast::clip8(v, SWING)
 }
 
 /// A knob's gain (INPUT and OUTPUT): unity on 5, @p per_step dB a number, fading out under 1
@@ -301,31 +299,82 @@ impl Channel {
     }
 }
 
+/// What the settings and the rate fix (computed when they change, not at each sample): the knobs' gains, the
+/// ballistics' times and their one-pole steps
+#[derive(Clone, Copy, Debug, Default)]
+struct Derived {
+    input: f64,
+    output: f64,
+    /// ATTACK's and RELEASE's times (s, British mode's quickening in) and their steps
+    release: f64,
+    k_attack: f64,
+    k_release: f64,
+    /// The detectors' and the memories' constant steps: Opto's average (10 ms), its memory (5 s), the generator's
+    /// energy window (20 ms), and the memory of the gain reduction's 20 ms
+    k_opto_level: f64,
+    k_memory: f64,
+    window: f64,
+    /// Opto: RELEASE's scale, the fast stage's step
+    opto_scale: f64,
+    k_opto_fast: f64,
+}
+
 /// A Distressor, or two strapped as a stereo pair (their settings alike)
 #[derive(Debug)]
 pub struct Distressor {
     rate: f64,
     settings: Settings,
+    derived: Derived,
     channels: [Channel; 2],
 }
 
 impl Distressor {
     pub fn new(sample_rate: f64) -> Self {
-        Self {
+        let mut d = Self {
             rate: sample_rate,
             settings: Settings::default(),
+            derived: Derived::default(),
             channels: [Channel::new(sample_rate), Channel::new(sample_rate)],
-        }
+        };
+        d.derive();
+        d
     }
 
     pub fn set(&mut self, s: &Settings) {
-        self.settings = *s;
+        if *s != self.settings {
+            self.settings = *s;
+            self.derive();
+        }
     }
 
     pub fn reset(&mut self) {
         let s = self.settings;
         *self = Self::new(self.rate);
         self.settings = s;
+        self.derive();
+    }
+
+    /// The settings' derived values
+    fn derive(&mut self) {
+        let s = self.settings;
+        let r = self.rate;
+        let k = |t: f64| 1.0 - exp(-1.0 / (t.max(1e-6) * r));
+        let quick = if s.british { 0.5 } else { 1.0 };
+        let scale = pow(4.0, s.release.clamp(0.0, 10.5) / 10.0);
+        let attack = attack_time(s.attack) * quick;
+        let release = release_time(s.release) * quick;
+        self.derived = Derived {
+            input: knob_gain(s.input, 6.0),
+            output: knob_gain(s.output, 4.0),
+            release,
+            k_attack: k(attack),
+            k_release: k(release),
+            k_opto_level: k(0.01),
+            k_memory: k(5.0),
+            window: 1.0 - exp(-1.0 / (0.02 * r)),
+            opto_scale: scale,
+            k_opto_fast: k(0.06 * scale * quick),
+        };
     }
 
     pub fn take_meters(&mut self, c: usize) -> Meters {
@@ -335,6 +384,7 @@ impl Distressor {
     /// The envelope of one channel: its target gain reduction (dB) to its envelope's
     fn envelope(&mut self, c: usize, level: f64, target: f64) -> f64 {
         let s = self.settings;
+        let d = self.derived;
         let r = self.rate;
         let k = |t: f64| 1.0 - exp(-1.0 / (t.max(1e-6) * r));
         let quick = if s.british { 0.5 } else { 1.0 };
@@ -342,23 +392,19 @@ impl Distressor {
         if s.ratio == Ratio::Opto {
             // Opto: its own detector (the average, 10 ms), the cell's two stages (the fast 60 ms, the slow 0.5 to 5 s
             // with its memory of the reduction), RELEASE lengthening both (to about 20 s on 10)
-            ch.opto_level += k(0.01) * (level - ch.opto_level);
+            ch.opto_level += d.k_opto_level * (level - ch.opto_level);
             let want = curve(Ratio::Opto, s.british, db(ch.opto_level / DBU_PEAK) - threshold(Ratio::Opto, s.british));
-            let scale = pow(4.0, s.release.clamp(0.0, 10.5) / 10.0);
-            ch.memory += k(5.0) * (ch.gr - ch.memory);
-            let slow = (0.5 + 0.45 * ch.memory.clamp(0.0, 10.0)) * scale;
-            let attack = attack_time(s.attack) * quick;
-            for (stage, release) in [(&mut ch.opto_fast, 0.06 * scale * quick), (&mut ch.opto_slow, slow * quick)] {
-                let t = if want > *stage { attack } else { release };
-                *stage += k(t) * (want - *stage);
-            }
+            ch.memory += d.k_memory * (ch.gr - ch.memory);
+            let slow = (0.5 + 0.45 * ch.memory.clamp(0.0, 10.0)) * d.opto_scale;
+            let fast = ch.opto_fast;
+            ch.opto_fast += (if want > fast { d.k_attack } else { d.k_opto_fast }) * (want - fast);
+            let stage = ch.opto_slow;
+            ch.opto_slow += (if want > stage { d.k_attack } else { k(slow * quick) }) * (want - stage);
             ch.gr = 0.5 * (ch.opto_fast + ch.opto_slow);
             return ch.gr;
         }
-        let attack = attack_time(s.attack) * quick;
-        let release = release_time(s.release) * quick;
         if target > ch.gr {
-            ch.gr += k(attack) * (target - ch.gr);
+            ch.gr += d.k_attack * (target - ch.gr);
         } else {
             // The release's shape: Nuke's (and 20:1's, less) "logarithmic" (quicker the deeper the reduction)
             let shape = match s.ratio {
@@ -366,8 +412,8 @@ impl Distressor {
                 Ratio::Twenty => 0.3,
                 _ => 0.0,
             };
-            let speed = pow((ch.gr / 10.0).max(0.1), shape);
-            ch.gr += k(release / speed) * (target - ch.gr);
+            let step = if shape == 0.0 { d.k_release } else { k(d.release / pow((ch.gr / 10.0).max(0.1), shape)) };
+            ch.gr += step * (target - ch.gr);
         }
         ch.gr
     }
@@ -378,8 +424,7 @@ impl Distressor {
         let n = frame.len().min(2);
         let s = self.settings;
         let volts = f64::from(VOLTS_PER_UNIT);
-        let input = knob_gain(s.input, 6.0);
-        let output = knob_gain(s.output, 4.0);
+        let (input, output) = (self.derived.input, self.derived.output);
         let mut x = [0.0f64; 2];
         let mut side = [0.0f64; 2];
         for c in 0..n {
@@ -410,8 +455,7 @@ impl Distressor {
             let most = gr[0].max(gr[1]);
             gr = [most; 2];
         }
-        let r = self.rate;
-        let window = 1.0 - exp(-1.0 / (0.02 * r));
+        let window = self.derived.window;
         for c in 0..n {
             let dry = f64::from(frame[c]);
             if s.bypass {

@@ -7,6 +7,7 @@ pub mod dbx160x;
 pub mod dbx160x_fit;
 pub mod dbx231;
 pub mod dd3;
+pub mod dyn_fast;
 pub mod dbx_xl;
 pub mod distressor;
 pub mod emt140;

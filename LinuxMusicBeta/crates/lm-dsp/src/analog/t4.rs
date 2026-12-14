@@ -167,7 +167,8 @@ impl T4 {
             let emission = p.release * trapped;
             let d_free = p.generation * self.light
                 - free / p.lifetime
-                - p.recombination * crate::math::pow(free, p.order)
+                - p.recombination
+                    * if p.order == 1.25 { free * free.sqrt().sqrt() } else { crate::math::pow(free, p.order) }
                 - p.bimolecular * free * free
                 - p.trap_capacity * (capture - emission);
             (d_free, capture - emission)
