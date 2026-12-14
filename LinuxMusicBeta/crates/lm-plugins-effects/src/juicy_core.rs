@@ -366,6 +366,7 @@ impl TruePeak {
 #[derive(Clone, Debug)]
 pub struct Brick {
     rate: f64,
+    /// The estimator's delay in use (0, or [`TP_DELAY`] for the true-peak estimate)
     e: usize,
     ring: Vec<[f32; 2]>,
     pos: usize,
@@ -377,12 +378,13 @@ pub struct Brick {
 }
 
 impl Brick {
-    /// Room for a look-ahead up to `max_d` samples and a hold up to `max_h`, an estimator delay of `e`
-    pub fn new(max_d: usize, max_h: usize, e: usize, rate: f64) -> Self {
+    /// Room for a look-ahead up to `max_d` samples and a hold up to `max_h`; the estimator's delay is 0 until
+    /// [`Brick::set_estimator`]
+    pub fn new(max_d: usize, max_h: usize, rate: f64) -> Self {
         Self {
             rate,
-            e,
-            ring: vec![[0.0; 2]; max_d + e + 2],
+            e: 0,
+            ring: vec![[0.0; 2]; max_d + TP_DELAY + 2],
             pos: 0,
             mins: Extreme::new(max_d + max_h),
             avg: Window::new(max_d, 1.0),
@@ -392,10 +394,16 @@ impl Brick {
         }
     }
 
+    /// The estimator's delay: 0 for the sample peak, [`TP_DELAY`] for the true-peak estimate (the caller must feed the
+    /// peak of the sample that far back). Changing it changes the latency; the caller keeps the state apart
+    pub fn set_estimator(&mut self, e: usize) {
+        self.e = e.min(TP_DELAY);
+    }
+
     /// The settings of a piece: look-ahead and hold in samples, the release in seconds with its CURVE, the ceiling
     /// as a linear level
     pub fn set(&mut self, d: usize, h: usize, release: f64, curve: usize, ceiling: f64) {
-        let d = d.min(self.ring.len() - self.e - 2);
+        let d = d.min(self.ring.len() - TP_DELAY - 2);
         self.d = d;
         self.mins.window = ((d + h) as u64).min(self.mins.max);
         self.avg.set_len(d);

@@ -8,11 +8,11 @@ lm_plugin::contract_tests!(lm_plugins_effects::juicy_limiter::DESCRIPTOR, "juicy
 
 use std::cell::RefCell;
 
-use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::testing::{Bench, Timed, test_resources};
 use lm_plugin::{BuildContext, Registry};
 use lm_plugins_effects::juicy_core::{Static, TruePeak, samples};
 use lm_plugins_effects::juicy_limiter::DESCRIPTOR;
-use lm_render::ProcessSpec;
+use lm_render::{EventKind, ProcessSpec};
 use lm_state::{PARAMS_KEY, Value};
 
 const RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
@@ -34,6 +34,17 @@ struct Run {
 
 /// The unit built at `rate` with `params` over its defaults, fed `src` on both sides, rendered for `frames`
 fn run(rate: u32, params: &[(&str, f64)], frames: usize, src: impl Fn(u64, usize) -> f32 + 'static) -> Run {
+    run_ev(rate, params, frames, &[], src)
+}
+
+/// [`run`] with parameters changing while it plays
+fn run_ev(
+    rate: u32,
+    params: &[(&str, f64)],
+    frames: usize,
+    events: &[Timed],
+    src: impl Fn(u64, usize) -> f32 + 'static,
+) -> Run {
     SOURCE.with(|s| *s.borrow_mut() = Some(Box::new(src)));
     let d = &DESCRIPTOR;
     let registry = Registry::new(&[d]).unwrap();
@@ -48,7 +59,7 @@ fn run(rate: u32, params: &[(&str, f64)], frames: usize, src: impl Fn(u64, usize
     let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap();
     let mut bench = Bench::effect(processor, spec, 2, 0, source);
-    let out = bench.render(frames, 256, &[], false);
+    let out = bench.render(frames, 256, events, false);
     // (the latency the host asks for after the blocks: the unit refreshes it as its look-ahead is set)
     let latency = bench.processor_mut().latency();
     Run { out, latency }
@@ -98,6 +109,12 @@ fn true_peak(x: &[f32]) -> f64 {
     m
 }
 
+/// A parameter of the unit taking `value` at frame `at`
+fn change(key: &str, value: f32, at: u64) -> Timed {
+    let index = DESCRIPTOR.schema().params.iter().position(|p| p.key == key).expect("a parameter");
+    Timed::new(at, EventKind::Param { index: index as u32, value })
+}
+
 /// The control's string of the given name for a limit ceiling (dB, linear)
 fn lin(db: f64) -> f64 {
     10f64.powf(db / 20.0)
@@ -115,7 +132,8 @@ fn t01_reset_is_a_delayed_wire_bit_exact() {
         let frames = (rate / 2) as usize;
         let r = run(rate, &[], frames, move |f, ch| amp * noise(f * 2 + ch as u64));
         let l = r.latency as usize;
-        assert_eq!(l, samples(2.0, f64::from(rate)) + 64 + 24, "latency at {rate}");
+        // (the defaults: ATT 2 ms, the true peak on, the saturator off)
+        assert_eq!(l, samples(2.0, f64::from(rate)) + 24, "latency at {rate}");
         for ch in 0..2 {
             for i in 0..frames - l {
                 let want = amp * noise(i as u64 * 2 + ch as u64);
@@ -559,3 +577,53 @@ fn cpu_per_sample() {
     }
 }
 
+
+// Test 14: zero latency. With LIMIT ATT 0, the true peak off and the saturator off, the unit reports zero latency and
+// passes its input bit for bit (the look-ahead, the estimator and the oversampler all at 0).
+#[test]
+fn t14_zero_latency_is_a_bit_exact_wire() {
+    for rate in RATES {
+        let amp = lin(-1.0) as f32;
+        let frames = (rate / 4) as usize;
+        let r = run(
+            rate,
+            &[("limitAttack", 0.0), ("truePeak", 0.0), ("sat", 0.0)],
+            frames,
+            move |f, ch| amp * noise(f * 2 + ch as u64),
+        );
+        assert_eq!(r.latency, 0, "rate {rate}: the reported latency");
+        for ch in 0..2 {
+            for i in 0..frames {
+                assert_eq!(r.out[ch][i], amp * noise(i as u64 * 2 + ch as u64), "rate {rate} ch {ch} sample {i}");
+            }
+        }
+    }
+}
+
+// Test 15: the switches. Each toggle of the true peak and of the saturator reports the latency of its new
+// configuration, and the sound does not click: a steady tone's largest sample-to-sample step across the switch stays
+// at the tone's own step (the crossfade blends two steady tones, it cannot jump).
+#[test]
+fn t15_switches_report_their_latency_and_do_not_click() {
+    for rate in RATES {
+        let frames = (rate / 2) as usize;
+        let at = u64::from(rate) / 4;
+        let att = 2.0;
+        let lat_att = samples(att, f64::from(rate));
+        let tone = move |f: u64, _: usize| sine(1000.0, 0.5, f, rate);
+        let own_step = 0.5 * std::f64::consts::TAU * 1000.0 / f64::from(rate);
+        let steps = |out: &[f32]| -> f64 {
+            let from = at as usize - 64;
+            let to = at as usize + 4_000;
+            out[from..to].windows(2).map(|w| f64::from((w[1] - w[0]).abs())).fold(0.0, f64::max)
+        };
+        // the true peak off at `at`, the saturator off throughout: the latency is the look-ahead alone
+        let r = run_ev(rate, &[("limitAttack", att), ("sat", 0.0)], frames, &[change("truePeak", 0.0, at)], tone);
+        assert_eq!(r.latency as usize, lat_att, "rate {rate}: TP off reports the look-ahead");
+        assert!(steps(&r.out[0]) < 1.5 * own_step + 1e-4, "rate {rate}: TP off clicks ({} against {own_step})", steps(&r.out[0]));
+        // the saturator on at `at` (gently: -12 dB) with the true peak on: the look-ahead, 24 and 64
+        let r = run_ev(rate, &[("limitAttack", att), ("truePeak", 1.0)], frames, &[change("sat", -12.0, at)], tone);
+        assert_eq!(r.latency as usize, lat_att + 24 + 64, "rate {rate}: SAT on reports 64 more");
+        assert!(steps(&r.out[0]) < 1.5 * own_step + 1e-4, "rate {rate}: SAT on clicks ({} against {own_step})", steps(&r.out[0]));
+    }
+}

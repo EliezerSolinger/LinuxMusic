@@ -45,6 +45,19 @@ fn run(
     src: impl Fn(u64, usize) -> f32 + 'static,
     key: Option<Box<dyn Fn(u64, usize) -> f32>>,
 ) -> Run {
+    run_tp(rate, params, ty, "off", frames, src, key)
+}
+
+/// [`run`] with the fixed limiter's `truePeak` switch (`off` or `on`)
+fn run_tp(
+    rate: u32,
+    params: &[(&str, f64)],
+    ty: &str,
+    true_peak: &str,
+    frames: usize,
+    src: impl Fn(u64, usize) -> f32 + 'static,
+    key: Option<Box<dyn Fn(u64, usize) -> f32>>,
+) -> Run {
     SOURCE.with(|s| *s.borrow_mut() = Some(Box::new(src)));
     KEY.with(|s| *s.borrow_mut() = key);
     let keyed = KEY.with(|s| s.borrow().is_some());
@@ -54,7 +67,7 @@ fn run(
     for (k, v) in params {
         p = p.with(k, Value::real(*v).unwrap());
     }
-    let state = Value::empty_object().with(PARAMS_KEY, p).with("type", Value::text(ty));
+    let state = Value::empty_object().with(PARAMS_KEY, p).with("type", Value::text(ty)).with("truePeak", Value::text(true_peak));
     let complete = registry.complete(d.id, &state).unwrap();
     let resources = test_resources(registry.schemas(), &d.type_name(), &complete, rate);
     let spec = ProcessSpec { sample_rate: rate, max_block: 256 };
@@ -272,4 +285,19 @@ fn cpu_per_sample() {
     let _ = run(48_000, &[("thresh", -20.0), ("gain", 6.0)], "vintager", frames, |f, ch| noise(f * 2 + ch as u64) * 0.5, None);
     let secs = t.elapsed().as_secs_f64();
     println!("juicy-compressor vintager: {:.1} ns per frame (two channels)", secs * 1e9 / frames as f64);
+}
+
+// Test 16: the fixed limiter's true-peak switch. On, the reconstructed peak stays under 0 dBTP + 0.1 dB at every rate,
+// the sample ceiling holds too, and the latency is the look-ahead and the estimator's 24 samples.
+#[test]
+fn t16_true_peak_switch_holds_0_dbtp() {
+    for rate in RATES {
+        let frames = (rate / 10) as usize;
+        let r = run_tp(rate, &[("gain", 30.0), ("thresh", -60.0)], "hard", "on", frames, |f, ch| noise(f * 2 + ch as u64) * 0.5, None);
+        assert_eq!(r.latency as usize, samples(1.45, f64::from(rate)) + 24, "rate {rate}: the latency with the true peak");
+        let out = &r.out[0];
+        assert!(peak(out) <= 1.0 + 1e-6, "rate {rate}: sample peak {}", peak(out));
+        let tp = true_peak(out);
+        assert!(tp <= lin(0.1) + 1e-6, "rate {rate}: reconstructed peak {:.3} dB against 0 dBTP", db(tp));
+    }
 }

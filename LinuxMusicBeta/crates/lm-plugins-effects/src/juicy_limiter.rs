@@ -5,18 +5,20 @@
 //! Flow: `in -> COMP -> GAIN -> LIMIT (with the gate) -> SAT -> out`, stereo-linked everywhere. The compressor's
 //! detector is a boxcar RMS over SUSTAIN (or the sample level at 0), taken from the sidechain when one is routed to
 //! the unit (the limiter and the gate keep listening to the signal). THRESH at 0 dB bypasses the compressor. The
-//! limiter is a look-ahead brickwall at CEIL: its look-ahead (LIMIT ATT) is the latency it reports, together with the
-//! estimator's 24 samples and the saturator's 64 (the saturator's path is always there, so switching it does not
-//! shift the sound; the reported latency is constant but for LIMIT ATT).
+//! limiter is a look-ahead brickwall at CEIL.
 //!
-//! Reset (THRESH 0, GAIN 0, CEIL 0, SAT off, GATE GAIN 100 %): the unit is a wire delayed by its latency.
+//! Latency is `LIMIT ATT + (TRUE PEAK on ? 24 : 0) + (SAT on ? 64 : 0)`, reported to the host as it changes; with
+//! ATT 0 and the two switches off the unit is a wire with zero latency. The look-ahead, the estimator and the
+//! saturator's oversampler are one [`Chain`] per configuration (ATT is a knob of both). A switch that changes the
+//! latency starts a crossfade: the new chain is built from the recent input (so it is warm when it starts), the
+//! two chains run side by side for 10 ms, and the output is the blend. The latency is reported when the fade starts.
 //!
 //! State, version 1: the controls of the spec in physical units (dB, ms, ratio, %), `compCurve`, `limitCurve` (1..8),
 //! `safety` and `truePeak` (switches). The window's live frame: 36 little-endian `f32`s: the input peaks of each side
-//! (linear, since the last frame), the output peaks, the RMS detector's level (dB, the last), the compressor's and the
-//! limiter's largest gain reduction since the last frame (dB), the gate's lowest gain (dB), then the transfer curve's
-//! parameters (THRESH, RATIO, the knee's width in dB, GAIN, CEIL, SAT in dB), and the gain reduction envelope: the
-//! largest reduction of each of the last 16 short frames of 256 samples, oldest first.
+//! (linear, since the last frame), the output peaks, the RMS detector's level (dB, the last one, while the compressor
+//! works), the compressor's and the limiter's largest gain reduction since the last frame (dB), the gate's lowest gain
+//! (dB), then the transfer curve's parameters (THRESH, RATIO, the knee's width in dB, GAIN, CEIL, SAT in dB), and the
+//! gain reduction envelope: the largest reduction of each of the last 16 short frames of 256 samples, oldest first.
 
 use lm_base::Result;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, TestHints, Velocity};
@@ -95,6 +97,11 @@ const GATE_HOLD_MS: f64 = 1.0;
 const GATE_FLOOR_DB: f64 = -80.0;
 /// A ratio at or above this is the infinite stop
 const INFINITE: f64 = 30.5;
+/// A switch that changes the latency crossfades over this long (ms)
+const FADE_MS: f64 = 10.0;
+/// What a new chain is primed with beyond its own latency (samples): the oversampler's and the estimator's
+/// histories and the gate's, so its first output is a steady one
+const PRIME_EXTRA: usize = OS_DELAY + TP_DELAY + 32;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -159,6 +166,13 @@ struct Set {
     tp: bool,
 }
 
+/// Which estimator and which saturator a chain runs
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Config {
+    tp: bool,
+    sat: bool,
+}
+
 /// The gate's state machine (section 6): opens at its threshold with a raised-cosine ramp, closes at 2 dB under it
 /// with a linear fall in dB to its floor over the release
 #[derive(Clone, Copy, Debug)]
@@ -200,11 +214,11 @@ impl Gate {
     }
 }
 
-/// Everything the unit keeps between samples (swapped as a whole when it adopts the sound of its predecessor)
+/// The look-ahead, estimator, gate and saturator in one configuration. Its delay is its latency: the look-ahead, the
+/// estimator's (when the true peak is on) and the oversampler's (when the saturator is on).
 #[derive(Clone, Debug)]
-struct State {
-    rms: [Window; 2],
-    comp: Cascade,
+struct Chain {
+    cfg: Config,
     brick: Brick,
     tp: [TruePeak; 2],
     gate: Gate,
@@ -212,10 +226,121 @@ struct State {
     gate_hist: [f64; TP_DELAY + 1],
     gate_pos: usize,
     os: [Os4; 2],
-    bypass: [[f32; 2]; OS_DELAY],
-    bypass_pos: usize,
-    /// Whether the saturator's oversampled path is running (it is primed from the bypass when it starts)
-    sat_on: bool,
+}
+
+/// What a chain gives for one sample
+#[derive(Clone, Copy)]
+struct Step {
+    out: [f32; 2],
+    lim_db: f64,
+    gate_db: f64,
+}
+
+impl Chain {
+    fn new(max_d: usize, max_h: usize, rate: f64) -> Self {
+        let win = samples(GATE_HOLD_MS, rate).max(1);
+        let mut gate_peak = Extreme::new(win);
+        gate_peak.window = win as u64;
+        Self {
+            cfg: Config { tp: false, sat: false },
+            brick: Brick::new(max_d, max_h, rate),
+            tp: [TruePeak::new(), TruePeak::new()],
+            gate: Gate::new(),
+            gate_peak,
+            gate_hist: [1.0; TP_DELAY + 1],
+            gate_pos: 0,
+            os: [Os4::new(), Os4::new()],
+        }
+    }
+
+    /// Takes the configuration (the estimator's delay); the state is cleared by [`Chain::clear`]
+    fn configure(&mut self, cfg: Config) {
+        self.cfg = cfg;
+        self.brick.set_estimator(if cfg.tp { TP_DELAY } else { 0 });
+    }
+
+    fn clear(&mut self) {
+        self.brick.clear();
+        for t in &mut self.tp {
+            t.clear();
+        }
+        self.gate = Gate::new();
+        self.gate_peak.clear();
+        self.gate_hist = [1.0; TP_DELAY + 1];
+        self.gate_pos = 0;
+        for o in &mut self.os {
+            o.clear();
+        }
+    }
+
+    /// The settings of the piece (the look-ahead and the ceiling, which the estimator and the gate read)
+    fn set(&mut self, set: &Set) {
+        self.brick.set(set.d, set.h, set.lim_rel, set.lim_curve, set.ceil);
+    }
+
+    /// The latency the chain adds, samples
+    fn latency(&self) -> usize {
+        self.brick.latency() + if self.cfg.sat { OS_DELAY } else { 0 }
+    }
+
+    #[inline]
+    fn process(&mut self, y: [f32; 2], set: &Set) -> Step {
+        let peak = if self.cfg.tp {
+            let mut p = 0.0f64;
+            for ch in 0..2 {
+                p = p.max(self.tp[ch].push(f64::from(y[ch]), false));
+            }
+            p
+        } else {
+            f64::from(y[0].abs().max(y[1].abs()))
+        };
+        let (delayed, lim) = self.brick.step(y, peak);
+        let lim_db = if lim < 1.0 { -to_db(lim) } else { 0.0 };
+        // the gate: its state from the held peak of the input, and the gain of a sample applied when the sample
+        // leaves the limiter (the estimator's delay later)
+        let held = -self.gate_peak.push_min(-f64::from(y[0].abs().max(y[1].abs())));
+        let gg = if set.gate_on {
+            self.gate.step(to_db(held), set.gate_thr, set.gate_floor, set.gate_rel, set.ramp)
+        } else {
+            1.0
+        };
+        let len = self.gate_hist.len();
+        self.gate_hist[self.gate_pos] = gg;
+        self.gate_pos = (self.gate_pos + 1) % len;
+        let e = if self.cfg.tp { TP_DELAY } else { 0 };
+        let gate_out = self.gate_hist[(self.gate_pos + len - 1 - e) % len];
+        let gate_db = if set.gate_on { to_db(gate_out) } else { 0.0 };
+        let g = (lim * gate_out) as f32;
+        let c = set.ceil as f32;
+        let out = [(delayed[0] * g).clamp(-c, c), (delayed[1] * g).clamp(-c, c)];
+        // the saturator, when the configuration has it: its threshold is the knob's (a passthrough when the knob has
+        // moved to 0 dB, so the latency stays the configuration's)
+        let out = if self.cfg.sat {
+            let t = set.sat.unwrap_or(1.0);
+            [self.os[0].run(out[0], Some(t)), self.os[1].run(out[1], Some(t))]
+        } else {
+            out
+        };
+        Step { out, lim_db, gate_db }
+    }
+}
+
+/// Everything the unit keeps between samples (swapped as a whole when it adopts the sound of its predecessor)
+#[derive(Clone, Debug)]
+struct State {
+    rms: [Window; 2],
+    comp: Cascade,
+    chains: [Chain; 2],
+    /// The chain that makes the sound, and the one a fade is taking over to (while one runs)
+    active: usize,
+    fade: Option<usize>,
+    fade_pos: usize,
+    fade_len: usize,
+    /// The recent input, a ring: what a new chain is primed with
+    hist: Vec<[f32; 2]>,
+    hp: usize,
+    /// The latency reported (the fade's target, from its start)
+    lat_now: usize,
     // the meters since the last frame
     in_peak: [f32; 2],
     out_peak: [f32; 2],
@@ -233,8 +358,6 @@ struct Limiter {
     knobs: Knobs<19>,
     rate: f64,
     st: State,
-    /// The look-ahead of the settings in force (the latency's part)
-    d_now: usize,
     /// The settings in force, for the display
     shown: [f32; 6],
 }
@@ -242,24 +365,20 @@ struct Limiter {
 impl State {
     fn new(rate: f64) -> Self {
         let max_d = samples(MAX_ATT_MS, rate);
-        let max_rms = samples(MAX_SUS_MS, rate).max(1);
+        let max_h = samples(MAX_SUS_MS, rate);
+        let max_rms = max_h.max(1);
+        let hist_len = max_d + TP_DELAY + OS_DELAY + PRIME_EXTRA + 1;
         Self {
             rms: [Window::new(max_rms, 0.0), Window::new(max_rms, 0.0)],
             comp: Cascade::curve(1, 0.0, 0.0, rate),
-            brick: Brick::new(max_d, samples(MAX_SUS_MS, rate), TP_DELAY, rate),
-            tp: [TruePeak::new(), TruePeak::new()],
-            gate: Gate::new(),
-            gate_peak: {
-                let mut e = Extreme::new(samples(GATE_HOLD_MS, rate).max(1));
-                e.window = samples(GATE_HOLD_MS, rate).max(1) as u64;
-                e
-            },
-            gate_hist: [1.0; TP_DELAY + 1],
-            gate_pos: 0,
-            os: [Os4::new(), Os4::new()],
-            bypass: [[0.0; 2]; OS_DELAY],
-            bypass_pos: 0,
-            sat_on: false,
+            chains: [Chain::new(max_d, max_h, rate), Chain::new(max_d, max_h, rate)],
+            active: 0,
+            fade: None,
+            fade_pos: 0,
+            fade_len: samples(FADE_MS, rate).max(1),
+            hist: vec![[0.0; 2]; hist_len],
+            hp: 0,
+            lat_now: 0,
             in_peak: [0.0; 2],
             out_peak: [0.0; 2],
             comp_gr: 0.0,
@@ -278,20 +397,13 @@ impl State {
             w.clear(0.0);
         }
         self.comp.reset();
-        self.brick.clear();
-        for t in &mut self.tp {
-            t.clear();
+        for c in &mut self.chains {
+            c.clear();
         }
-        self.gate = Gate::new();
-        self.gate_peak.clear();
-        self.gate_hist = [1.0; TP_DELAY + 1];
-        self.gate_pos = 0;
-        for o in &mut self.os {
-            o.clear();
-        }
-        self.bypass = [[0.0; 2]; OS_DELAY];
-        self.bypass_pos = 0;
-        self.sat_on = false;
+        self.fade = None;
+        self.fade_pos = 0;
+        self.hist.fill([0.0; 2]);
+        self.hp = 0;
         self.env = [0.0; ENVELOPE];
         self.env_pos = 0;
         self.env_acc = 0.0;
@@ -301,7 +413,16 @@ impl State {
 
 impl Limiter {
     fn new(knobs: Knobs<19>, rate: f64) -> Self {
-        Self { knobs, rate, st: State::new(rate), d_now: samples(2.0, rate), shown: [0.0; 6] }
+        let mut l = Self { knobs, rate, st: State::new(rate), shown: [0.0; 6] };
+        // the first configuration is the knobs': no fade at the start
+        let set = l.settings();
+        let cfg = Config { tp: set.tp, sat: set.sat.is_some() };
+        let c = &mut l.st.chains[0];
+        c.configure(cfg);
+        c.clear();
+        c.set(&set);
+        l.st.lat_now = l.st.chains[0].latency();
+        l
     }
 
     /// The settings of the piece, from the knobs' glides
@@ -349,23 +470,35 @@ impl Limiter {
     fn run(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
         let set = self.settings();
         let rate = self.rate;
-        // (the unit's sample rate is fixed at its build: every window below is in its samples)
-        self.d_now = set.d;
-        self.st.brick.set(set.d, set.h, set.lim_rel, set.lim_curve, set.ceil);
+        let target = Config { tp: set.tp, sat: set.sat.is_some() };
+        let hl = self.st.hist.len();
         for w in &mut self.st.rms {
             w.set_len(set.comp_win);
         }
         self.st.comp.set_curve(set.comp_curve, set.comp_att, set.comp_rel, rate);
-        // the saturator starts and stops here: a start primes its oversampler with the last samples of the bypass
-        let on = set.sat.is_some();
-        if on && !self.st.sat_on {
-            for j in 0..OS_DELAY {
-                let e = self.st.bypass[(self.st.bypass_pos + j) % OS_DELAY];
-                self.st.os[0].run(e[0], None);
-                self.st.os[1].run(e[1], None);
+        self.st.chains[0].set(&set);
+        self.st.chains[1].set(&set);
+        // a switch that changes the chain starts a fade: the other chain takes the new configuration, primed with the
+        // recent input so that it is steady when the fade reaches it
+        if self.st.fade.is_none() && target != self.st.chains[self.st.active].cfg {
+            let next = 1 - self.st.active;
+            let c = &mut self.st.chains[next];
+            c.configure(target);
+            c.clear();
+            c.set(&set);
+            let k = c.latency() + PRIME_EXTRA;
+            for j in 0..k {
+                let idx = (self.st.hp + hl - k + j) % hl;
+                let v = self.st.hist[idx];
+                self.st.chains[next].process(v, &set);
             }
+            self.st.fade = Some(next);
+            self.st.fade_pos = 0;
         }
-        self.st.sat_on = on;
+        self.st.lat_now = match self.st.fade {
+            Some(next) => self.st.chains[next].latency(),
+            None => self.st.chains[self.st.active].latency(),
+        };
         self.shown = [
             self.knobs.get(TH),
             self.knobs.get(RATIO),
@@ -377,7 +510,6 @@ impl Limiter {
         for (i, frame) in frames.iter_mut().enumerate() {
             let x = *frame;
             let kf = key.map_or(x, |k| k[i]);
-            // the compressor's detector: the RMS (or the sample) per side, the larger of the two
             // (the level is worked out while the compressor works on it: its windows run regardless)
             let mut level = f64::NEG_INFINITY;
             for ch in 0..2 {
@@ -411,48 +543,35 @@ impl Limiter {
             for ch in 0..2 {
                 self.st.in_peak[ch] = self.st.in_peak[ch].max(x[ch].abs());
             }
-            // the estimator reads the sample TP_DELAY back, the limiter's peak of the same sample
-            let mut peak = 0.0f64;
-            for ch in 0..2 {
-                peak = peak.max(self.st.tp[ch].push(f64::from(y[ch]), !set.tp));
-            }
-            let (delayed, lim) = self.st.brick.step(y, peak);
-            let lim_db = if lim < 1.0 { -to_db(lim) } else { 0.0 };
-            self.st.lim_gr = self.st.lim_gr.max(lim_db);
-            // the gate: its state from the held peak of the input, and the gain of a sample applied when the sample
-            // leaves the limiter (E samples later)
-            let held = -self.st.gate_peak.push_min(-f64::from(y[0].abs().max(y[1].abs())));
-            let gg = if set.gate_on {
-                self.st.gate.step(to_db(held), set.gate_thr, set.gate_floor, set.gate_rel, set.ramp)
-            } else {
-                1.0
+            self.st.hist[self.st.hp] = y;
+            self.st.hp = (self.st.hp + 1) % hl;
+            let a = self.st.chains[self.st.active].process(y, &set);
+            let out = match self.st.fade {
+                None => a.out,
+                Some(next) => {
+                    let b = self.st.chains[next].process(y, &set);
+                    let w = 0.5
+                        - 0.5 * (std::f64::consts::PI * self.st.fade_pos as f64 / self.st.fade_len as f64).cos();
+                    let w = w as f32;
+                    self.st.fade_pos += 1;
+                    if self.st.fade_pos >= self.st.fade_len {
+                        self.st.active = next;
+                        self.st.fade = None;
+                        self.st.fade_pos = 0;
+                    }
+                    [(1.0 - w) * a.out[0] + w * b.out[0], (1.0 - w) * a.out[1] + w * b.out[1]]
+                }
             };
-            let len = self.st.gate_hist.len();
-            self.st.gate_hist[self.st.gate_pos] = gg;
-            self.st.gate_pos = (self.st.gate_pos + 1) % len;
-            let gate_out = self.st.gate_hist[self.st.gate_pos];
+            self.st.lim_gr = self.st.lim_gr.max(a.lim_db);
             if set.gate_on {
-                self.st.gate_min = self.st.gate_min.min(to_db(gate_out));
+                self.st.gate_min = self.st.gate_min.min(a.gate_db);
             }
-            let gain_out = (lim * gate_out) as f32;
-            let c = set.ceil as f32;
-            let out = [(delayed[0] * gain_out).clamp(-c, c), (delayed[1] * gain_out).clamp(-c, c)];
-            // the saturator: off, the bypass delay of the same length gives the sound and nothing else runs; on, the
-            // oversampled path (primed from the bypass when it starts, so it starts in step with it)
-            let pos = self.st.bypass_pos;
-            let bypassed = self.st.bypass[pos];
-            self.st.bypass[pos] = out;
-            self.st.bypass_pos = (pos + 1) % OS_DELAY;
-            let fin = match set.sat {
-                Some(t) => [self.st.os[0].run(out[0], Some(t)), self.st.os[1].run(out[1], Some(t))],
-                None => bypassed,
-            };
             for ch in 0..2 {
-                self.st.out_peak[ch] = self.st.out_peak[ch].max(fin[ch].abs());
+                self.st.out_peak[ch] = self.st.out_peak[ch].max(out[ch].abs());
             }
-            *frame = fin;
+            *frame = out;
             // the gain reduction envelope: the largest total reduction of the short frame
-            let total = (gr_now + lim_db.max(0.0)) as f32;
+            let total = (gr_now + a.lim_db.max(0.0)) as f32;
             self.st.env_acc = self.st.env_acc.max(total);
             self.st.env_n += 1;
             if self.st.env_n == SHORT {
@@ -504,7 +623,7 @@ impl Effect for Limiter {
     }
 
     fn latency(&self) -> u32 {
-        (self.d_now + TP_DELAY + OS_DELAY) as u32
+        self.st.lat_now as u32
     }
 
     fn reset(&mut self) {
@@ -516,7 +635,6 @@ impl Effect for Limiter {
             return false;
         }
         std::mem::swap(&mut self.st, &mut old.st);
-        self.d_now = old.d_now;
         true
     }
 

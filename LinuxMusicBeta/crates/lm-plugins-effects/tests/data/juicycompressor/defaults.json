@@ -8,8 +8,9 @@
         "release": 200.0,
         "thresh": 0.0
       },
+      "truePeak": "off",
       "type": "hard"
     },
-    "version": 1
+    "version": 2
   }
 }

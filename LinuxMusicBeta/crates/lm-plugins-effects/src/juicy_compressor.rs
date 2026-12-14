@@ -8,9 +8,13 @@
 //! the release by the TCR law (two envelopes, the larger reduction). The limiter always clamps to 0 dBFS with a
 //! look-ahead of 1.45 ms (the latency reported), 50 ms release.
 //!
-//! State, version 1: `thresh` (-60..0 dB, 0), `ratio` (0.4..30, 4), `attack` (0..400 ms, 5), `release` (1..4000 ms,
+//! The fixed limiter's `truePeak` switch (field, `off` or `on`; off by default): off, the sample peak is clamped at 0
+//! dBFS (section 3.4 of the spec); on, the 4x true peak is held at 0 dBTP, and the unit reports the estimator's 24
+//! samples of latency too.
+//!
+//! State, version 2: `thresh` (-60..0 dB, 0), `ratio` (0.4..30, 4), `attack` (0..400 ms, 5), `release` (1..4000 ms,
 //! 200), `gain` (-30..30 dB, 0), field `type` (`hard`, `hardr`, `medium`, `mediumr`, `vintage`, `vintager`, `soft`,
-//! `softr`; `hard`). The window's live frame: 16 little-endian `f32`s: the input peaks of each side (linear, since the
+//! `softr`; `hard`), field `truePeak` (`off`; version 1 had no switch and is upgraded to `off`). The window's live frame: 16 little-endian `f32`s: the input peaks of each side (linear, since the
 //! last frame), the output peaks, the compressor's and the limiter's largest gain reduction since the last frame
 //! (dB), the threshold, the ratio, the knee's width (dB), the gain (dB), and the type's index.
 
@@ -20,7 +24,7 @@ use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
 use crate::effect::{Effect, EffectProcessor, Knobs, sidechain_ports};
-use crate::juicy_core::{Brick, Cascade, Q90, Static, from_db, samples, to_db};
+use crate::juicy_core::{Brick, Cascade, Q90, Static, TP_DELAY, TruePeak, from_db, samples, to_db};
 
 pub const ID: &str = "juicy-compressor";
 
@@ -40,6 +44,8 @@ const LIMIT_MS: f64 = 1.45;
 const LIMIT_RELEASE: f64 = 0.050;
 
 /// The types, in the choice's order
+const TRUE_PEAK_KEYS: [&str; 2] = ["off", "on"];
+
 const TYPES: [&str; 8] = ["hard", "hardr", "medium", "mediumr", "vintage", "vintager", "soft", "softr"];
 
 /// The knee width of a type (dB), whether it is the Vintage curve, and its TCR law
@@ -77,6 +83,21 @@ fn kind(index: usize) -> Kind {
     Kind { width, vintage, tcr }
 }
 
+fn true_peak_from_key(key: &str) -> Option<bool> {
+    match key {
+        "off" => Some(false),
+        "on" => Some(true),
+        _ => None,
+    }
+}
+
+fn upgrade_1(state: Value) -> Result<Value> {
+    if state.get("truePeak").is_none() {
+        return Ok(state.with("truePeak", Value::text("off")));
+    }
+    Ok(state)
+}
+
 fn type_from_key(key: &str) -> Option<usize> {
     TYPES.iter().position(|t| *t == key)
 }
@@ -95,19 +116,23 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:juicy-compressor", 1)
+        NodeSchema::new("plugin:juicy-compressor", 2)
             .param(ParamSpec::new(KEYS[TH], -60.0, 0.0, 0.0).unit("dB"))
             .param(ParamSpec::new(KEYS[RATIO], 0.4, 30.0, 4.0).scale(Scale::Log).unit(":1"))
             .param(ParamSpec::new(KEYS[ATT], 0.0, 400.0, 5.0).unit("ms"))
             .param(ParamSpec::new(KEYS[REL], 1.0, 4000.0, 200.0).scale(Scale::Log).unit("ms"))
             .param(ParamSpec::new(KEYS[GAIN], -30.0, 30.0, 0.0).unit("dB"))
-            .field(FieldSpec::choice("type", &TYPES, "hard")),
+            .field(FieldSpec::choice("type", &TYPES, "hard"))
+            .field(FieldSpec::choice("truePeak", &TRUE_PEAK_KEYS, "off"))
+            .upgrade(1, upgrade_1),
     ]
 }
 
 /// Everything the unit keeps between samples
 #[derive(Clone, Debug)]
 struct State {
+    /// The true-peak estimator of the fixed limiter (used while the switch is on)
+    tp: [TruePeak; 2],
     /// The compressor's envelope: one stage (plain), or the fast and the slow of a TCR type
     plain: Cascade,
     fast: Cascade,
@@ -131,14 +156,18 @@ struct Compressor {
     latency: usize,
     /// The threshold, ratio, knee and gain in force (the display's)
     shown: [f32; 4],
+    /// Whether the fixed limiter holds the true peak (a build-time choice: a change rebuilds the unit)
+    true_peak: bool,
 }
 
 impl State {
-    fn new(rate: f64) -> Self {
+    fn new(rate: f64, true_peak: bool) -> Self {
         let d = samples(LIMIT_MS, rate).max(1);
-        let mut limit = Brick::new(d, 0, 0, rate);
+        let mut limit = Brick::new(d, 0, rate);
+        limit.set_estimator(if true_peak { TP_DELAY } else { 0 });
         limit.set(d, 0, LIMIT_RELEASE, 1, 1.0);
         Self {
+            tp: [TruePeak::new(), TruePeak::new()],
             plain: Cascade::curve(1, 0.0, 0.0, rate),
             fast: Cascade::tau(0.0, 0.0, rate),
             slow: Cascade::tau(0.0, 0.0, rate),
@@ -151,6 +180,7 @@ impl State {
     }
 
     fn clear(&mut self) {
+        self.tp.iter_mut().for_each(TruePeak::clear);
         self.plain.reset();
         self.fast.reset();
         self.slow.reset();
@@ -159,10 +189,10 @@ impl State {
 }
 
 impl Compressor {
-    fn new(knobs: Knobs<5>, index: usize, rate: f64) -> Self {
-        let st = State::new(rate);
+    fn new(knobs: Knobs<5>, index: usize, rate: f64, true_peak: bool) -> Self {
+        let st = State::new(rate, true_peak);
         let latency = st.limit.latency();
-        Self { knobs, index, kind: kind(index), rate, st, latency, shown: [0.0; 4] }
+        Self { knobs, index, kind: kind(index), rate, st, latency, shown: [0.0; 4], true_peak }
     }
 
     fn run(&mut self, frames: &mut [[f32; 2]], key: Option<&[[f32; 2]]>) {
@@ -206,7 +236,15 @@ impl Compressor {
             for ch in 0..2 {
                 self.st.in_peak[ch] = self.st.in_peak[ch].max(x[ch].abs());
             }
-            let peak = f64::from(y[0].abs().max(y[1].abs()));
+            let peak = if self.true_peak {
+                let mut p = 0.0f64;
+                for ch in 0..2 {
+                    p = p.max(self.st.tp[ch].push(f64::from(y[ch]), false));
+                }
+                p
+            } else {
+                f64::from(y[0].abs().max(y[1].abs()))
+            };
             let (delayed, lim) = self.st.limit.step(y, peak);
             self.st.lim_gr = self.st.lim_gr.max(-to_db(lim));
             let out = [(delayed[0] * lim as f32).clamp(-1.0, 1.0), (delayed[1] * lim as f32).clamp(-1.0, 1.0)];
@@ -274,6 +312,7 @@ impl Effect for Compressor {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let index = StateView::new(state).choice("type", type_from_key)?;
+    let true_peak = StateView::new(state).choice("truePeak", true_peak_from_key)?;
     let rate = f64::from(cx.spec.sample_rate);
-    EffectProcessor::build(cx, || Ok(Compressor::new(knobs, index, rate)))
+    EffectProcessor::build(cx, || Ok(Compressor::new(knobs, index, rate, true_peak)))
 }
