@@ -1119,3 +1119,17 @@ Not done in this round: the PrecisionChain implementation of `FrettedBody` and t
 directives' parsing (lm-modeling); the ornamental slides of other kinds (only the slide into a note); the causal rules of
 4.6 beyond legato, mute and alternation (the pick by time, the held-note check, a note-off).
 
+### Round 4 as built: live note-offs and the reach cache (2026-12-14)
+
+- Live note-offs (2.2, 4.6): `Performer::live_note_off(key, now)` releases the live note held on that key. The family's
+  `release_live` lifts the finger at the note-off's time (release time: the profile's, Exato 0, Estudio 12 ms, Ao vivo 20,
+  Iniciante 35) and, outside Exato, damps the string after the profile's mid mute lag. Each live note has its own identity
+  (`ScoreNote::id` numbered per live note). The live legato needs the previous note still held: a released note cannot be
+  hammered on. A hammer or pull takes the previous finger over; that note's own note-off lifts nothing (the last eight taken
+  notes are remembered). Tested: the exact lift at the note-off, the studio's release and mute, no legato from a released
+  note, and the take-over with the first note-off lifting nothing.
+- The reach cache (4.2): the fret distances are tabled per geometry (`FRET_TABLE`), and the per-window reach spans are
+  computed once when the performer is made or its profile changes (`Family::prepare`), so a decision reads a table.
+  Bench (release, minimum of 15 runs of the dense phrase, this Mac, loaded): 16.6 microseconds per decision before the
+  cache, 13.6 after (the target was 13.4). The decision's own array setup is now the main cost.
+

@@ -25,8 +25,9 @@ use crate::core::humanize::Humaniser;
 use crate::core::profile::{Ornaments, Profile, ProfileId, Vibrato};
 use crate::core::rng::Stream;
 use crate::family::{ActionSink, Cost, Family, Step};
+use crate::score::ScoreNote;
 use crate::time::SampleTime;
-use crate::vocab::{Articulation, Curve, Finger};
+use crate::vocab::{Articulation, Curve, Finger, NoteRef};
 
 /// The live subset's windows (section 4.6, causal): a live note is legato with the previous live note within this long, and
 /// the previous live note still rings within `LIVE_RING_MS`; a live phrase starts on the index after `LIVE_REST_MS` of rest.
@@ -93,6 +94,8 @@ pub struct BassHabits {
     pub p_rake: f32,
     /// The length of an ornamental slide into a note, milliseconds (`[guess]`).
     pub ornament_slide_ms: f32,
+    /// How long the finger takes to leave a released note, milliseconds (`[guess]`; the exact profile leaves at once).
+    pub release_ms: f32,
 }
 
 /// The exact profile and the studio takes: the `Fingering` weights, the base timing terms.
@@ -123,11 +126,12 @@ const STUDIO: BassHabits = BassHabits {
     reach_mm: 170.0,
     p_rake: 0.0,
     ornament_slide_ms: 90.0,
+    release_ms: 12.0,
 };
 
 /// The exact profile: the planner at its full physical reach (a large hand, about 190 mm), so a four-fret window stands at any
 /// position of a 34-inch scale and the causal baseline of `Fingering` is unchanged.
-const EXACT: BassHabits = BassHabits { reach_mm: 190.0, ..STUDIO };
+const EXACT: BassHabits = BassHabits { reach_mm: 190.0, release_ms: 0.0, ..STUDIO };
 
 /// Live playing: more legato over a short gap, a little more ringing.
 const AO_VIVO: BassHabits =
@@ -143,6 +147,7 @@ const INICIANTE: BassHabits = BassHabits {
     w_mute: 0.8,
     ring_beats: 0.75,
     reach_mm: 150.0,
+    release_ms: 35.0,
     ..STUDIO
 };
 
@@ -171,6 +176,26 @@ pub struct BassState {
     pub free_at: [SampleTime; MAX_STRINGS],
     /// The lift of the note being committed is owed to the next note (its link decided that the finger stays down).
     pub owed: bool,
+    /// The notes whose finger a hammer or a pull took over (the last few): their note-off lifts nothing.
+    pub taken: [NoteRef; TAKEN_RING],
+    /// The next slot of `taken` to write.
+    pub taken_at: usize,
+}
+
+/// How many taken-over notes the state remembers (the live legato chains are short).
+const TAKEN_RING: usize = 8;
+
+impl BassState {
+    /// Note `id`'s finger was taken over by a hammer or a pull.
+    fn mark_taken(&mut self, id: NoteRef) {
+        self.taken[self.taken_at] = id;
+        self.taken_at = (self.taken_at + 1) % TAKEN_RING;
+    }
+
+    /// Whether note `id`'s finger was taken over.
+    fn was_taken(&self, id: NoteRef) -> bool {
+        self.taken.contains(&id)
+    }
 }
 
 impl Default for BassState {
@@ -182,6 +207,8 @@ impl Default for BassState {
             last_pluck: [SampleTime::MIN / 4; MAX_STRINGS],
             free_at: [SampleTime::MIN / 4; MAX_STRINGS],
             owed: false,
+            taken: [NoteRef(0); TAKEN_RING],
+            taken_at: 0,
         }
     }
 }
@@ -500,6 +527,10 @@ impl Family for BassFamily {
         habits_of(profile)
     }
 
+    fn prepare(setup: &mut FrettedGeometry, habits: &BassHabits) {
+        setup.cache_reach(habits.reach_mm);
+    }
+
     fn candidates(
         g: &FrettedGeometry,
         h: &BassHabits,
@@ -603,6 +634,38 @@ impl Family for BassFamily {
         };
     }
 
+    fn release_live(
+        _g: &FrettedGeometry,
+        h: &BassHabits,
+        st: &mut BassState,
+        n: &ScoreNote,
+        c: &BassCand,
+        now: SampleTime,
+        hum: &Humaniser,
+        sink: &mut ActionSink<'_, FrettedAction>,
+    ) {
+        let Some(p) = head(c) else { return };
+        let (el, id) = (p.string, Some(n.id));
+        if st.prev.id == n.id {
+            st.prev.held = false;
+        }
+        // a note whose finger a hammer or a pull took over is still sounding under the next finger: nothing is released
+        if st.was_taken(n.id) {
+            return;
+        }
+        if p.fret > 0 {
+            sink.push(now, el, id, FrettedAction::Lift { rest_pressure: 0.0, release_ms: h.release_ms });
+            free_after(st, el, now);
+        }
+        // the profile's muting: the string is damped after the release (the exact profile only lifts)
+        if !hum.exact() {
+            let (lo, hi) = hum.profile().mute_lag_ms;
+            let lag = hum.ms_to_samples((lo + hi) / 2.0);
+            let by = if el <= 1 { Damper::RightThumb } else { Damper::LeftFinger };
+            sink.push(now + lag, el, id, FrettedAction::Mute { by, amount: 1.0, ramp_ms: 4.0 });
+        }
+    }
+
     fn strings(c: &BassCand) -> u32 {
         c.used
     }
@@ -688,6 +751,10 @@ fn realise_step(
         if linked != Link::None && !technique::source_alive(snap, prev.string) {
             linked = Link::None;
         }
+    }
+    // a hammer, a pull or a slide takes the previous note's finger over: that note's note-off lifts nothing
+    if linked != Link::None {
+        st.mark_taken(prev.id);
     }
     // the lift the previous note still owes, unless this note hammers, pulls or slides on its string
     if prev.valid && prev.lift_pending && linked == Link::None && prev.fret > 0 {
@@ -1714,6 +1781,117 @@ where the note is three frets or more up and the press below stays inside the ha
     }
 
     #[test]
+    fn a_live_note_off_lifts_the_finger_at_the_note_off() {
+        let snap = FrettedSnap::default();
+        let secs = |s: f32| (s * 44_100.0) as SampleTime;
+        let mut p = performer(ProfileId::Exato);
+        assert!(p.live_note_on(40, 0.8, secs(0.0), &snap));
+        let on = drain(&mut p);
+        assert!(on.iter().any(|a| matches!(a.kind, FrettedAction::Press { .. })), "the press at the note-on");
+        assert!(!on.iter().any(|a| matches!(a.kind, FrettedAction::Lift { .. })), "no lift at the note-on");
+        assert!(p.live_note_off(40, secs(0.7)), "the note-off is for a held note");
+        let off = drain(&mut p);
+        // the exact profile lifts and nothing else
+        assert_eq!(off.len(), 1, "{off:?}");
+        assert_eq!(off[0].at, secs(0.7), "the lift is at the note-off");
+        assert!(matches!(off[0].kind, FrettedAction::Lift { release_ms, .. } if release_ms == 0.0));
+        assert!(off[0].note.is_some(), "the lift belongs to the live note");
+        assert!(!p.live_note_off(40, secs(0.8)), "a second note-off has no note to release");
+        assert!(!p.live_note_off(41, secs(0.8)), "an unknown key releases nothing");
+    }
+
+    #[test]
+    fn a_profile_mutes_the_string_after_the_release() {
+        let snap = FrettedSnap::default();
+        let secs = |s: f32| (s * 44_100.0) as SampleTime;
+        let mut p = performer(ProfileId::Estudio);
+        assert!(p.live_note_on(40, 0.8, secs(0.0), &snap));
+        drain(&mut p);
+        assert!(p.live_note_off(40, secs(0.5)));
+        let off = drain(&mut p);
+        let lift = off.iter().find(|a| matches!(a.kind, FrettedAction::Lift { .. })).expect("a lift");
+        assert_eq!(lift.at, secs(0.5));
+        assert!(
+            matches!(lift.kind, FrettedAction::Lift { release_ms, .. } if (release_ms - 12.0).abs() < 1e-6),
+            "the studio's release"
+        );
+        let mute = off.iter().find(|a| matches!(a.kind, FrettedAction::Mute { .. })).expect("the release mutes");
+        assert!(mute.at >= secs(0.5), "the mute comes after the lift");
+    }
+
+    #[test]
+    fn a_released_finger_cannot_hammer_on_but_a_held_one_can() {
+        let snap = FrettedSnap::default();
+        let secs = |s: f32| (s * 44_100.0) as SampleTime;
+        // A on a string, a half-second later B two frets up on the same string: legato while A is held, a pluck once A is up
+        let mut held = performer(ProfileId::Exato);
+        assert!(held.live_note_on(35, 0.8, secs(0.0), &snap));
+        let a = drain(&mut held)
+            .iter()
+            .find_map(|x| match x.kind {
+                FrettedAction::Press { .. } | FrettedAction::Pluck { .. } => Some(x.element),
+                _ => None,
+            })
+            .expect("A");
+        assert!(held.live_note_on(37, 0.8, secs(0.2), &snap));
+        let b = drain(&mut held);
+        if b.iter().any(|x| x.element == a) {
+            assert!(
+                b.iter().any(|x| matches!(x.kind, FrettedAction::Hammer { .. })),
+                "a held finger hammers on: {b:?}"
+            );
+        }
+        let mut up = performer(ProfileId::Exato);
+        assert!(up.live_note_on(35, 0.8, secs(0.0), &snap));
+        drain(&mut up);
+        assert!(up.live_note_off(35, secs(0.1)));
+        drain(&mut up);
+        assert!(up.live_note_on(37, 0.8, secs(0.2), &snap));
+        let c = drain(&mut up);
+        assert!(
+            !c.iter().any(|x| matches!(x.kind, FrettedAction::Hammer { .. } | FrettedAction::Pull { .. })),
+            "no legato from a released note: {c:?}"
+        );
+    }
+
+    #[test]
+    fn a_hammer_takes_the_finger_over_and_the_first_note_off_lifts_nothing() {
+        let snap = FrettedSnap::default();
+        let secs = |s: f32| (s * 44_100.0) as SampleTime;
+        let mut p = performer(ProfileId::Exato);
+        assert!(p.live_note_on(35, 0.8, secs(0.0), &snap));
+        let first = drain(&mut p);
+        let string = first
+            .iter()
+            .find_map(|x| match x.kind {
+                FrettedAction::Press { .. } | FrettedAction::Pluck { .. } => Some(x.element),
+                _ => None,
+            })
+            .expect("A");
+        assert!(p.live_note_on(37, 0.8, secs(0.2), &snap));
+        let hammer = drain(&mut p);
+        assert!(
+            hammer.iter().any(|x| matches!(x.kind, FrettedAction::Hammer { .. }) && x.element == string),
+            "B hammers on A's string: {hammer:?}"
+        );
+        // A is released: the finger it had is B's now, so no lift on the string at A's note-off
+        assert!(p.live_note_off(35, secs(0.3)));
+        let released = drain(&mut p);
+        assert!(
+            !released.iter().any(|x| matches!(x.kind, FrettedAction::Lift { .. }) && x.element == string),
+            "A's finger is B's: {released:?}"
+        );
+        // B is released: now the finger leaves
+        assert!(p.live_note_off(37, secs(0.5)));
+        let last = drain(&mut p);
+        assert!(
+            last.iter()
+                .any(|x| matches!(x.kind, FrettedAction::Lift { .. }) && x.element == string && x.at == secs(0.5)),
+            "B's lift at B's note-off: {last:?}"
+        );
+    }
+
+    #[test]
     fn a_profile_change_is_taken_by_the_next_decisions() {
         let notes = seeded_phrase(5, 20, 30, 50, BEAT);
         let mut p = performer(ProfileId::Exato);
@@ -2134,18 +2312,26 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
             }
         }
         let notes = notes_from_beats(&spec, BEAT);
-        let mut p = performer(ProfileId::AoVivo);
-        let start = std::time::Instant::now();
-        let acts = run(&mut p, &notes, &FrettedSnap::default(), 128);
-        let elapsed = start.elapsed();
-        let decisions = p.counters().decisions.max(1);
+        // the minimum of repeated runs: the least noisy estimate on a loaded machine
+        let mut best = f64::INFINITY;
+        let (mut decisions, mut acts_n, mut edges) = (1u32, 0usize, 0u32);
+        for _ in 0..15 {
+            let mut p = performer(ProfileId::AoVivo);
+            let start = std::time::Instant::now();
+            let acts = run(&mut p, &notes, &FrettedSnap::default(), 128);
+            let elapsed = start.elapsed().as_secs_f64() * 1e6;
+            decisions = p.counters().decisions.max(1);
+            acts_n = acts.len();
+            edges = p.counters().max_edges;
+            best = best.min(elapsed / f64::from(decisions));
+        }
         println!(
-            "bench: {} notes, {} decisions, {} actions, {:.1} us per decision on average, worst edges {}",
+            "bench: {} notes, {} decisions, {} actions, {:.1} us per decision (minimum of 15 runs), worst edges {}",
             notes.len(),
             decisions,
-            acts.len(),
-            elapsed.as_secs_f64() * 1e6 / f64::from(decisions),
-            p.counters().max_edges
+            acts_n,
+            best,
+            edges
         );
     }
 }

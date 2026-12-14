@@ -119,6 +119,10 @@ pub trait Family: Sized + 'static {
     /// The habits of the family for a musician profile.
     fn habits(profile: &Profile) -> Self::Habits;
 
+    /// Prepare the setup for the habits in force (called when the performer is made and when its profile changes): a
+    /// family caches what its decisions read per window. The default does nothing.
+    fn prepare(_setup: &mut Self::Setup, _habits: &Self::Habits) {}
+
     /// The candidates of `step` from the committed state `st`, written into `out` (at most [`RAW_CAND_CAP`] entries);
     /// returns how many were written. Zero means the step cannot be played: the core drops it and counts it.
     fn candidates(
@@ -153,6 +157,21 @@ pub trait Family: Sized + 'static {
     /// How many notes of the candidate are unplayable as written (folded an octave, or dropped), for the counters.
     fn unplayable(_c: &Self::Cand) -> u32 {
         0
+    }
+
+    /// A live note is released (its note-off, at `now`): the family ends the note's gestures on its own terms (the lift
+    /// and the muting of the profile). `n` and `c` are the note as it was played. The default does nothing.
+    #[allow(clippy::too_many_arguments)]
+    fn release_live(
+        _setup: &Self::Setup,
+        _habits: &Self::Habits,
+        _st: &mut Self::State,
+        _n: &ScoreNote,
+        _c: &Self::Cand,
+        _now: SampleTime,
+        _hum: &Humaniser,
+        _sink: &mut ActionSink<'_, Self::Action>,
+    ) {
     }
 
     /// Turn a committed candidate into timed actions. `st` is the state BEFORE the candidate (the previous note's

@@ -86,6 +86,10 @@ pub struct Performer<F: Family> {
     group: u32,
     last_live: Option<SampleTime>,
     counters: Counters,
+    /// The live notes still held, by MIDI key: the note as it was played and its placement (for its note-off).
+    live_held: [Option<(ScoreNote, F::Cand)>; 128],
+    /// The identity of the next live note (live notes are numbered: each has its own dice and its own gestures).
+    live_seq: u64,
 }
 
 impl<F: Family> fmt::Debug for Performer<F> {
@@ -111,9 +115,12 @@ impl<F: Family> Performer<F> {
     ) -> Self {
         assert!(F::MAX_CAND >= 1 && F::MAX_CAND <= CAND_CAP, "a family keeps 1 to CAND_CAP candidates per step");
         let hum = Humaniser::new(seed, profile.scaled(amount.value()), ornaments, amount.value(), sample_rate);
+        let mut setup = setup;
+        let habits = F::habits(hum.profile());
+        F::prepare(&mut setup, &habits);
         Self {
             setup,
-            habits: F::habits(hum.profile()),
+            habits,
             base: profile,
             amount,
             hum,
@@ -132,6 +139,8 @@ impl<F: Family> Performer<F> {
             group: 0,
             last_live: None,
             counters: Counters::default(),
+            live_held: [None; 128],
+            live_seq: 0,
         }
     }
 
@@ -178,6 +187,7 @@ impl<F: Family> Performer<F> {
         hum.set_technique(technique);
         hum.set_vibrato(vibrato);
         self.habits = F::habits(hum.profile());
+        F::prepare(&mut self.setup, &self.habits);
         self.hum = hum;
         self.base = profile;
         self.amount = amount;
@@ -282,11 +292,12 @@ impl<F: Family> Performer<F> {
             self.group = 0;
         }
         self.last_live = Some(now);
+        self.live_seq += 1;
         let mut step = Step { start: now, end: now, beat_len: 1, first: true, live: true, count: 1, ..Step::default() };
         step.forbidden = self.group;
         step.rest = self.committed_end.is_some_and(|e| now - e >= self.rest);
         step.notes[0] = ScoreNote {
-            id: NoteRef(0),
+            id: NoteRef(self.live_seq),
             lap: 0,
             start: now,
             len: 0,
@@ -308,6 +319,7 @@ impl<F: Family> Performer<F> {
             Some(c) => {
                 self.counters.unplayable = self.counters.unplayable.saturating_add(F::unplayable(&c));
                 self.group |= F::strings(&c);
+                self.live_held[usize::from(key & 127)] = Some((step.notes[0], c));
                 true
             }
             None => {
@@ -315,6 +327,18 @@ impl<F: Family> Performer<F> {
                 false
             }
         }
+    }
+
+    /// The note-off of a live note on `key` at `now`: the family lifts the note's finger and mutes the profile's way (a
+    /// hammer that took the finger over is not undone). A note-off with no live note held on the key does nothing and
+    /// returns `false`. Note-offs do not need the body's snapshot: the release is the player's, not the string's.
+    pub fn live_note_off(&mut self, key: u8, now: SampleTime) -> bool {
+        let Some((n, c)) = self.live_held[usize::from(key & 127)].take() else { return false };
+        let Performer { setup, habits, state, queue, counters, hum, .. } = self;
+        let mut sink = ActionSink::new(queue);
+        F::release_live(setup, habits, state, &n, &c, now, hum, &mut sink);
+        counters.refused = counters.refused.saturating_add(sink.refused());
+        true
     }
 
     /// A new generation (a seek, an edit, a stop and play): the queue of not-yet-due actions goes, the hand state

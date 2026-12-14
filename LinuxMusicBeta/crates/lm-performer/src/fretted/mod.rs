@@ -72,10 +72,18 @@ pub struct FrettedGeometry {
     pub frets: u8,
     /// The hand's span in frets (the most the hand may cover; the physical limit of a position is `physical_span`).
     pub span: u8,
-    /// The scale length in millimetres (the fret spacing follows from it: the fret `n` is `scale * (1 - 2^(-n/12))` from the
-    /// nut). The model passes its own; the default is a 34-inch bass.
-    pub scale_mm: f32,
+    /// The distance from the nut of fret `n`, millimetres, for `n` below [`FRET_TABLE`]: `scale * (1 - 2^(-n/12))`, computed
+    /// once when the geometry is made (the scale length is private: change it with [`FrettedGeometry::with_scale_mm`]).
+    fret_mm: [f32; FRET_TABLE],
+    /// The scale length in millimetres (a 34-inch bass by default).
+    scale_mm: f32,
+    /// The reach the span cache was made for, and the span of each window for it (see [`FrettedGeometry::cache_reach`]).
+    cached_reach: f32,
+    span_cache: [u8; FRET_TABLE],
 }
+
+/// The frets whose distance from the nut is tabled (a bass has 20 or 24; a capo adds to the count).
+pub const FRET_TABLE: usize = 64;
 
 /// The default scale length (34 inches).
 pub const DEFAULT_SCALE_MM: f32 = 864.0;
@@ -86,22 +94,76 @@ impl FrettedGeometry {
         let mut o = [0u8; MAX_STRINGS];
         let n = open.len().min(MAX_STRINGS);
         o[..n].copy_from_slice(&open[..n]);
-        Self { open: o, strings: n as u8, capo, frets, span: span.max(1), scale_mm: DEFAULT_SCALE_MM }
+        let mut g = Self {
+            open: o,
+            strings: n as u8,
+            capo,
+            frets,
+            span: span.max(1),
+            fret_mm: [0.0; FRET_TABLE],
+            scale_mm: DEFAULT_SCALE_MM,
+            cached_reach: f32::NAN,
+            span_cache: [0; FRET_TABLE],
+        };
+        g.fill_table();
+        g
     }
 
-    /// The distance of fret `n` (counted from the nut) from the nut, in millimetres.
-    fn fret_mm(&self, n: u32) -> f32 {
-        self.scale_mm * (1.0 - 2.0f32.powf(-(n as f32) / 12.0))
+    /// Fix the physical reach the per-window spans are read for: the span of every window from 0 to the last fret is
+    /// computed once here (a family calls it when its profile is set), so a decision reads a table, not a loop.
+    pub fn cache_reach(&mut self, reach_mm: f32) {
+        self.cached_reach = reach_mm;
+        for lo in 0..FRET_TABLE {
+            self.span_cache[lo] = self.physical_span_uncached(lo as u8, reach_mm);
+        }
+    }
+
+    /// The scale length of the geometry, millimetres.
+    pub fn scale_mm(&self) -> f32 {
+        self.scale_mm
+    }
+
+    /// The same geometry on a scale of `mm` (the fret table is rebuilt).
+    pub fn with_scale_mm(mut self, mm: f32) -> Self {
+        self.scale_mm = mm;
+        self.fill_table();
+        // the spans of a cached reach depend on the scale: recompute them for the same reach
+        if self.cached_reach.is_finite() {
+            let r = self.cached_reach;
+            self.cache_reach(r);
+        }
+        self
+    }
+
+    fn fill_table(&mut self) {
+        for (n, d) in self.fret_mm.iter_mut().enumerate() {
+            *d = self.scale_mm * (1.0 - 2.0f32.powf(-(n as f32) / 12.0));
+        }
+    }
+
+    /// The distance of fret `n` (counted from the nut) from the nut, in millimetres: from the table, or computed past it.
+    fn dist_mm(&self, n: u32) -> f32 {
+        match self.fret_mm.get(n as usize) {
+            Some(d) => *d,
+            None => self.scale_mm * (1.0 - 2.0f32.powf(-(n as f32) / 12.0)),
+        }
     }
 
     /// The most frets a hand can cover from fret `lo` (counted from the capo) without stretching beyond `reach_mm`: the
     /// largest `k` up to `span` with the distance from `lo` to `lo + k` at most `reach_mm`, and at least one. This is the
     /// HARD limit of section 4.2: a candidate window never covers more. The fret spacing is the geometry's scale length.
     pub fn physical_span(&self, lo: u8, reach_mm: f32) -> u8 {
+        if reach_mm == self.cached_reach && usize::from(lo) < FRET_TABLE {
+            return self.span_cache[usize::from(lo)];
+        }
+        self.physical_span_uncached(lo, reach_mm)
+    }
+
+    fn physical_span_uncached(&self, lo: u8, reach_mm: f32) -> u8 {
         let base = u32::from(self.capo) + u32::from(lo);
         let mut k = 1u8;
         while k < self.span && u32::from(lo) + u32::from(k) < u32::from(self.frets) {
-            let d = self.fret_mm(base + u32::from(k) + 1) - self.fret_mm(base);
+            let d = self.dist_mm(base + u32::from(k) + 1) - self.dist_mm(base);
             if d > reach_mm {
                 break;
             }

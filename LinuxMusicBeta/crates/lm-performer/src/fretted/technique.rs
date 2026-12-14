@@ -56,6 +56,8 @@ pub struct Prev {
     pub end: SampleTime,
     /// Its written velocity.
     pub velocity: f32,
+    /// The note still sounds (a live note is held until its note-off; a timeline note is always taken as held).
+    pub held: bool,
     /// Its finger is still owed a lift: the decision of the note after it (its link) said the finger stays down.
     pub lift_pending: bool,
 }
@@ -67,6 +69,7 @@ impl Prev {
             valid: true,
             id: n.id,
             key: n.key,
+            held: true,
             string: p.string,
             fret: p.fret,
             start: n.start,
@@ -107,7 +110,8 @@ pub fn link(hum: &Humaniser, h: &BassHabits, prev: &Prev, n: &ScoreNote, to: Pla
 /// The causal legato of a live note (section 4.6): a note on the same string, one to four frets from the previous live note,
 /// within `window` samples of it (the previous note is taken to still be held). No written overlap exists for a live note.
 pub fn link_live(_hum: &Humaniser, h: &BassHabits, prev: &Prev, n: &ScoreNote, to: Placed, window: SampleTime) -> Link {
-    if !prev.valid || to.string != prev.string {
+    // a finger that has left its string (the note-off) cannot hammer on: the causal legato needs the note still held
+    if !prev.valid || !prev.held || to.string != prev.string {
         return Link::None;
     }
     let df = to.fret.abs_diff(prev.fret);
