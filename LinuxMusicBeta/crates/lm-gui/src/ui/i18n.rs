@@ -128,6 +128,7 @@ const PLUGIN_NAMES: &[(&str, &str)] = &[
     ("crossovereq", "Crossover EQ"),
     ("dbx160x", "dbx 160X"),
     ("dbx166xl", "dbx 166XL"),
+    ("api2500", "API 2500+"),
     ("dbx231", "dbx 231"),
     ("dbx266xl", "dbx 266XL"),
     ("deesser", "De-esser"),

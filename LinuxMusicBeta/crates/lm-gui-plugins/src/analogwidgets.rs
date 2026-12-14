@@ -296,6 +296,43 @@ fn knurled(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled:
     c.fill_circle(dot.0, dot.1, 2.4, &Paint::Solid(color));
 }
 
+/// A silver pointer knob (the API 2500+'s): a round body with a tapered pointer out of it toward `angle`, a flat cap of
+/// `cap` colour inside
+fn silver_pointer(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, r, 0.8);
+    let dim = if enabled { 1.0 } else { 0.7 };
+    let shade = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
+    let paint = Paint::Radial {
+        cx: cx - r * 0.4,
+        cy: cy - r * 0.5,
+        radius: r * 2.0,
+        stops: vec![(0.0, shade(236.0)), (0.5, shade(168.0)), (1.0, shade(92.0))],
+    };
+    // The pointer: a wedge from the body's rim to a blunt tip beyond it
+    let tip = polar(center, angle, r * 1.32);
+    let wedge = [
+        polar(tip, angle - 90.0, r * 0.16),
+        polar(tip, angle + 90.0, r * 0.16),
+        polar(center, angle + 38.0, r * 0.98),
+        polar(center, angle - 38.0, r * 0.98),
+    ];
+    c.fill_polygon(&wedge, &paint);
+    c.fill_circle(cx, cy, r, &paint);
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 120));
+    // The cap, a step inside
+    let inner = r * 0.74;
+    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(40.0)));
+    let lift = |v: u8| ((f32::from(v) * 1.35).min(255.0) as u8);
+    let top = Rgba::rgb(lift((cap.r * 255.0) as u8), lift((cap.g * 255.0) as u8), lift((cap.b * 255.0) as u8));
+    c.fill_circle(
+        cx,
+        cy,
+        inner,
+        &Paint::Radial { cx: cx - inner * 0.35, cy: cy - inner * 0.45, radius: inner * 1.6, stops: vec![(0.0, top), (1.0, cap)] },
+    );
+}
+
 /// A black pointer knob: a round hub and a tapering bar, its tip at `angle`
 fn pointer(c: &mut Canvas, center: (f32, f32), size: f32, angle: f32, enabled: bool) {
     let (cx, cy) = center;
@@ -670,6 +707,15 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
         AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
         AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::Api2500Big => {
+            // Seven positions: the travel's seven stops, 35 degrees apart about the top
+            let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
+            silver_pointer(c, center, 12.0, -105.0 + 35.0 * stop, Rgba::rgb(22, 22, 24), enabled)
+        }
+        AnalogKnob::Api2500Small => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(98, 98, 100), enabled),
+        AnalogKnob::Api2500Thresh => silver_pointer(c, center, 9.5, -(angle as f32), Rgba::rgb(98, 98, 100), enabled),
+        AnalogKnob::Api2500Red => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(226, 40, 28), enabled),
+        AnalogKnob::Api2500Blue => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(30, 110, 235), enabled),
         AnalogKnob::Neve73Cap => {
             crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
         }
@@ -692,6 +738,21 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             pointer(c, center, 20.0, if right { 40.0 } else { -40.0 }, enabled);
         }
         AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
+        AnalogKnob::NeveThreshold
+        | AnalogKnob::NeveLimitThreshold
+        | AnalogKnob::NeveRecovery
+        | AnalogKnob::NeveGain
+        | AnalogKnob::NeveRatio => {
+            // The travel the unit's dial has, in place of the full 270 degrees
+            let half = match knob {
+                AnalogKnob::NeveThreshold => 120.0,
+                AnalogKnob::NeveLimitThreshold => 165.0,
+                AnalogKnob::NeveRecovery => 72.5,
+                AnalogKnob::NeveGain => 75.0,
+                _ => 63.0,
+            };
+            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
+        }
         AnalogKnob::Trim => {
             let (cx, cy) = center;
             c.fill_circle(cx, cy, 10.5, &Paint::Solid(Rgba::rgb(18, 19, 21)));
@@ -755,21 +816,6 @@ pub fn vu_ballistics(history: &[(f32, f32)]) -> f32 {
         let mut dt = ((age - a) / 1000.0).max(0.0);
         age = a;
         // Small steps, for stability whatever the frames' spacing
-        AnalogKnob::NeveThreshold
-        | AnalogKnob::NeveLimitThreshold
-        | AnalogKnob::NeveRecovery
-        | AnalogKnob::NeveGain
-        | AnalogKnob::NeveRatio => {
-            // The travel the unit's dial has, in place of the full 270 degrees
-            let half = match knob {
-                AnalogKnob::NeveThreshold => 120.0,
-                AnalogKnob::NeveLimitThreshold => 165.0,
-                AnalogKnob::NeveRecovery => 72.5,
-                AnalogKnob::NeveGain => 75.0,
-                _ => 63.0,
-            };
-            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
-        }
         while dt > 0.0 {
             let h = dt.min(0.004);
             let acc = omega * omega * (target - x) - 2.0 * zeta * omega * v;

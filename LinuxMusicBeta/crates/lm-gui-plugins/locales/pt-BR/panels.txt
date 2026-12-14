@@ -1694,6 +1694,7 @@ SWEEP = VARREDURA
 NOTE SETS PITCH, KEY FORCE SETS STRIKE = A NOTA DEFINE A AFINAÇÃO, A FORÇA DA TECLA DEFINE O ATAQUE
 Sweep = Varredura
 Frequency ratio: = Razão de frequência:
+
 # API 550A / 550B (lm-plugins-analog)
 Low gain = Ganho grave
 Low gain: = Ganho grave:
@@ -1714,6 +1715,22 @@ High-mid frequency = Frequência médio-aguda
 High-mid frequency: = Frequência médio-aguda:
 High-mid gain = Ganho médio-agudo
 High-mid gain: = Ganho médio-agudo:
+
+# API 2500+ (lm-plugins-analog)
+Variable release = Liberação variável
+Variable release: = Liberação variável:
+L/R link = Link E/D
+L/R link: = Link E/D:
+Make-up gain = Ganho de compensação
+Make-up gain: = Ganho de compensação:
+Manual make-up gain = Ganho de compensação manual
+Thrust = Thrust
+Over threshold = Acima do limiar
+VU meter = Medidor VU
+Output transformer (the 2500+'s) = Transformador de saída (o da 2500+)
+Type = Tipo
+dBu = dBu
+Output transformer = Transformador de saída
 
 # Neve 1073 / 1084 (the module's rear: its impedance switch, the output level, the 1084's mid range)
 MIC I/P Z = Z DE ENTRADA MIC

@@ -468,6 +468,21 @@ próximo.
         saída, LED de limiar por canal. Sem a entrada SIDE CHAIN externa (nenhum plugin analógico tem porta de sidechain
         ainda). A faixa de canal da mesa tem um "API 2500" COMPORTAMENTAL (`ChannelCompressor`, `dynamics.rs`): pode
         passar ao motor de verdade como fizeram o dbx, o 1176, o LA-2A e o 670 (`strip_units.rs`)
+  - Face: 2U cheio (760 x 140), `panels/api2500.rs` e `assets-src/api2500/faceplate.py`, em vetor a partir do desenho
+    do painel frontal nos manuais da API (o da 2500+, 23-01-09, seção 3.0, e o da 50th Anniversary, 19-07-18, que desenha
+    as mesmas seções: legendas e posições). Não há foto de licença livre (a Wikimedia Commons só tem a unidade em tomadas
+    amplas de racks), então nada foi copiado de foto: as proporções das seções ao longo da largura foram medidas do
+    desenho, que é mais baixo que o 2U real (as alturas foram espalhadas pelos 2U), e a marca "api" não é reproduzida.
+    COMPRESSOR (THRESH com a luz vermelha de limiar, ATTACK, RATIO, RELEASE e o botão VARIABLE), TONE (KNEE, THRUST e
+    TYPE com as luzes), LINK (L/R LINK, SHAPE), OUTPUT (MANUAL make-up GAIN, GAIN vermelho, IN, BYP, BLEND, MIX azul),
+    dois VU e o botão METER (GR, OUT, IN). Os botões de passos nas posições reais: ATTACK, RATIO, RELEASE e L/R LINK com
+    sete posições de -105 a +105 graus (35 em 35, a 4ª em cima; o botão encaixa), THRESH girando ao contrário (+20 à
+    esquerda), VARIABLE logarítmico de 50 ms a 3 s, GAIN (linear: as marcas do desenho não são uniformes, as daqui sim)
+    e MIX contínuos. Ao vivo: os dois VU (balística de VU; 0 VU = +4 dBu; em GR o ponteiro cai de 0 VU pelos dB de
+    redução, um canal em cada) e a luz de limiar; as luzes dos botões seguem os parâmetros. A 2500+ não tem as escadas
+    de LEDs de redução de ganho da 50th (o VU é quem mostra GR). Não fiel: TYPE tem uma 3ª posição (COMBO, as duas luzes)
+    que o aparelho (uma chave de duas) não tem; o aparelho não tem chave de TRANSFORMER nem de unidade de referência,
+    que ficam no verso (botão no canto superior direito); a fonte é a do sistema (o aparelho usa a da API)
   - Deduzido: o esquema todo (THRUST, joelho, saída: acima); o τ do 2252 e os tempos dos botões como constantes de
     tempo; o COMBO; SHAPE; o ganho de make-up
     antes do BLEND. Não casa: o THRUST discreto a 48 kHz acima de 12 kHz; o TILT (parafuso de ajuste interno) e o
@@ -636,6 +651,12 @@ próximo.
       elas), equações contra o circuito até 0,16 dB (contínuo) e o filtro tocado até 0,3 dB até 12,5 kHz e 1,1 dB acima
       (extremos como todos a -12), canto de 30 Hz (-0,09 dB), ruído -90,0/-95,0 dBu, clip em +28 dBu.
     - Custo: 0,72 % de um núcleo, estéreo a 48 kHz (`tests/api560_bench.rs`).
+    - Face: `assets-src/api560/faceplate.py`, `panels/api560.rs`; 2U largura inteira (760 x 140), o módulo da série 500
+      (1,5 x 5,25 pol.) deitado por decisão do usuário: dez cursores verticais da esquerda para a direita (31 Hz a
+      16 kHz, escala +12/+6/0/-6/-12 dB), chave IN com luz à direita; os cursores ligam em `g31`..`g16k` e a chave em
+      `in`. Fontes: só a descrição da API (apiaudio.com); não se achou foto nem desenho livre da face do 560 (Commons
+      não tem), então cor da chapa, estilo dos botões e posição exata das legendas NÃO são medidos da unidade; nada
+      traçado de foto.
     - Não igualado: o 2520 e o transformador de saída são só o que a especificação diz (sem não linearidade do circuito;
       o limite e o THD vêm da especificação), sem saturação do núcleo; a mesma incerteza do esquema vale para valores,
       curvas dos cursores (a marcação "resolução melhor em ±4 dB" da API não se reproduz: o cursor é calibrado em dB) e
@@ -664,12 +685,6 @@ próximo.
       curso dos pots (os do clone vão até o fim e dão 18,4 dB na LF, 17,2 na HF e 19,4 no mid; o painel marca ±16/±16/±18:
       o curso é calibrado para que a marca do fim seja o que o circuito dá lá; a HF no ganho a 12 kHz, a LF no platô, o mid
       no pico, por forma fechada); os transformadores (a Marinair não publica: lei do núcleo do motor, Lm 10 H, PHIS 0,05
-    - Face: `assets-src/api560/faceplate.py`, `panels/api560.rs`; 2U largura inteira (760 x 140), o módulo da série 500
-      (1,5 x 5,25 pol.) deitado por decisão do usuário: dez cursores verticais da esquerda para a direita (31 Hz a
-      16 kHz, escala +12/+6/0/-6/-12 dB), chave IN com luz à direita; os cursores ligam em `g31`..`g16k` e a chave em
-      `in`. Fontes: só a descrição da API (apiaudio.com); não se achou foto nem desenho livre da face do 560 (Commons
-      não tem), então cor da chapa, estilo dos botões e posição exata das legendas NÃO são medidos da unidade; nada
-      traçado de foto.
       V s na entrada de microfone com 250 Ω; 20 H/0,25 na de linha com 600 Ω; 5 H/0,30 na saída com 75 Ω; a 3ª harmônica
       sobe para os graves como o ferro faz: 0,001 % a 200 Hz, 0,07 % a 50 Hz, 0,56 % a 25 Hz com 3 V no de microfone);
       os estágios classe A (limite suave x/(1+(x/L)^8)^(1/8), L 31 V no positivo e 28 V no negativo, ajustados ao manual,
@@ -770,14 +785,6 @@ próximo.
     (0 a 20 dB; 0), `c_in` (ligado), `l_threshold` (0 a 11: +4 a +15 dBu; 4 = +8), `l_recovery` (0 a 5: 50, 100, 200,
     800 ms, AUTO 1, AUTO 2; 1), `l_attack` (0 lento, 1 rápido), `l_in` (desligado); `stereo` (ligado), `bypass`. Estado
     versão 1, mais `unit` e `reference`. Fora do `ALL`.
-  - Não igualado: a razão do limitador (manual: 0,1 ±0,1 dB para +10 dB de entrada; aqui 1,6 dB por 10 dB com o limite em
-    +8: a malha do circuito tem menos ganho que a do aparelho); o ataque do limitador (manual 2 ±1 ms rápido, 4 ±1 ms
-    lento: o circuito dá 4 e 9 ms, as equações 5 e 10); o desenho não traz as chaves do painel nem os enrolamentos (acima);
-    a resposta em frequência e a distorção (0,075 %/0,2 %/0,45 %) do circuito não foram medidas contra o manual além da
-    resposta plana; a proteção de saída do 10640 (D3/D4 e os resistores de 3,3 Ω com o limite de corrente) não está no
-    circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
-    até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
-    (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.
   - Face: 2U cheio (760 x 140), `panels/neve33609.rs` e `assets-src/neve33609/faceplate.py`, desenhada em vetor a partir do
     diagrama do painel frontal do próprio fabricante (a "Recall Sheet", página 24 do mesmo handbook 527-149 issue 3, da
     AMS Neve; sem fotografia): as duas linhas de canal (LIMIT: threshold dBu em 12 posições +4 a +15, recovery ms em 6,
@@ -790,3 +797,11 @@ próximo.
     conferida com foto do /J) e o logotipo da Neve (só o nome gravado em texto); EXT/INT e POWER não têm parâmetro e são
     arte fixa (INT e POWER acesos); os botões são nossos (capa escura de borda serrilhada com marca branca), o aparelho
     tem botões de outro desenho.
+  - Não igualado: a razão do limitador (manual: 0,1 ±0,1 dB para +10 dB de entrada; aqui 1,6 dB por 10 dB com o limite em
+    +8: a malha do circuito tem menos ganho que a do aparelho); o ataque do limitador (manual 2 ±1 ms rápido, 4 ±1 ms
+    lento: o circuito dá 4 e 9 ms, as equações 5 e 10); o desenho não traz as chaves do painel nem os enrolamentos (acima);
+    a resposta em frequência e a distorção (0,075 %/0,2 %/0,45 %) do circuito não foram medidas contra o manual além da
+    resposta plana; a proteção de saída do 10640 (D3/D4 e os resistores de 3,3 Ω com o limite de corrente) não está no
+    circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
+    até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
+    (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.

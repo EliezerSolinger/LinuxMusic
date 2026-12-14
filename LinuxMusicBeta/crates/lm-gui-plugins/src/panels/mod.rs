@@ -36,16 +36,17 @@ pub mod pultec_hlf3c;
 pub mod pultec_meq5;
 pub mod neve1073;
 pub mod neve1084;
+pub mod api2500;
 pub mod api550;
 pub mod re201;
 pub mod la2a;
 pub mod urei1176;
+pub mod neve33609;
 pub mod vx2000;
 pub mod lb302;
 pub mod lomm;
 pub mod mallets;
 pub mod mdx1400;
-pub mod neve33609;
 pub mod memoryman;
 pub mod monstro;
 pub mod multitapecho;
@@ -105,14 +106,15 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (la2a::ID, || &la2a::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
+    (api560::ID, || &api560::PANEL),
     (dbx231::ID, || &dbx231::PANEL),
     (dbx_xl::ID_166, || &dbx_xl::PANEL_166),
     (dbx_xl::ID_266, || &dbx_xl::PANEL_266),
     (pultec_eqp1a::ID, || &pultec_eqp1a::PANEL),
-    (api560::ID, || &api560::PANEL),
     (pultec_meq5::ID, || &pultec_meq5::PANEL),
     (neve1073::ID, || &neve1073::PANEL),
     (neve1084::ID, || &neve1084::PANEL),
+    (api2500::ID, || &api2500::PANEL),
     (api550::ID_A, || &api550::PANEL_A),
     (api550::ID_B, || &api550::PANEL_B),
     (pultec_eqh2::ID, || &pultec_eqh2::PANEL),
@@ -125,6 +127,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (mdx1400::ID, || &mdx1400::PANEL),
     (distressor::ID, || &distressor::PANEL),
     (urei1176::ID, || &urei1176::PANEL),
+    (neve33609::ID, || &neve33609::PANEL),
     (compressor::ID, || &compressor::PANEL),
     (eq::ID, || &eq::PANEL),
     (monstro::ID, || &monstro::PANEL),
@@ -136,7 +139,6 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (syndrum::ID, || &syndrum::PANEL),
     (slewdistortion::ID, || &slewdistortion::PANEL),
     (multitapecho::ID, || &multitapecho::PANEL),
-    (neve33609::ID, || &neve33609::PANEL),
     (oscilloscope::ID, || &oscilloscope::PANEL),
     (vectorscope::ID, || &vectorscope::PANEL),
     (spectrumanalyzer::ID, || &spectrumanalyzer::PANEL),
@@ -172,24 +174,26 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     la2a::ASSETS,
     fairchild670::ASSETS,
     dbx160x::ASSETS,
+    api560::ASSETS,
     dbx231::ASSETS,
     dbx_xl::ASSETS,
     pultec_eqp1a::ASSETS,
     pultec_meq5::ASSETS,
     neve1073::ASSETS,
     neve1084::ASSETS,
+    api2500::ASSETS,
     api550::ASSETS,
     pultec_eqh2::ASSETS,
     pultec_hlf3c::ASSETS,
     re201::ASSETS,
     emt140::ASSETS,
     fender6g15::ASSETS,
-    api560::ASSETS,
     memoryman::ASSETS,
     vx2000::ASSETS,
     mdx1400::ASSETS,
     distressor::ASSETS,
     urei1176::ASSETS,
+    neve33609::ASSETS,
     compressor::ASSETS,
     eq::ASSETS,
     monstro::ASSETS,
@@ -205,4 +209,3 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     shapers::DYNAMICS_ASSETS,
     shapers::WAVESHAPER_ASSETS,
 ];
-    neve33609::ASSETS,

@@ -883,16 +883,10 @@ fn pultec_meq5(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn neve1073(cx: &mut TestAppContext) {
-    effect(cx, &lm_plugins_analog::neve1073::DESCRIPTOR);
+fn api560(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::api560::DESCRIPTOR);
 }
 
-#[gpui::test]
-fn neve1084(cx: &mut TestAppContext) {
-    effect(cx, &lm_plugins_analog::neve1084::DESCRIPTOR);
-}
-
-#[gpui::test]
 #[gpui::test]
 fn api550a(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::api550a::DESCRIPTOR);
@@ -903,6 +897,22 @@ fn api550b(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::api550b::DESCRIPTOR);
 }
 
+#[gpui::test]
+fn api2500(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::api2500::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn neve1073(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::neve1073::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn neve1084(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::neve1084::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn dbx231(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::dbx231::DESCRIPTOR);
 }
