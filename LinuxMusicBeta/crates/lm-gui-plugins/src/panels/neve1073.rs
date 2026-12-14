@@ -149,7 +149,9 @@ fn gain_surface(x: f32) -> Control {
 // -- the buttons and the back's levers ---------------------------------------------------------------------------
 
 pub(crate) const STRIP: (f32, f32) = (13.0, 21.0);
-pub(crate) const HIQ: (f32, f32) = (14.0, 9.0);
+pub(crate) const HIQ: (f32, f32) = (6.0, 9.0);
+/// The Hi-Q button's centre height (left of the mid ring, as on the unit; the HF ring's OFF legend needs the room, so a little above the 30 mm of the photo)
+pub(crate) const HIQ_Y: f32 = 27.0;
 const LEVER: (f32, f32) = (24.0, 30.0);
 
 fn draw_strip_button(c: &mut Canvas, on: bool) {
@@ -227,7 +229,7 @@ pub(crate) fn hiq_button(controls: &mut Vec<Control>, x: f32) {
             Bind::Switch { param: "midQ" },
             "midQ",
             x - HIQ.0 / 2.0,
-            12.5 - HIQ.1 / 2.0,
+            HIQ_Y - HIQ.1 / 2.0,
             HIQ.0,
             HIQ.1,
             draw_hiq_button,
