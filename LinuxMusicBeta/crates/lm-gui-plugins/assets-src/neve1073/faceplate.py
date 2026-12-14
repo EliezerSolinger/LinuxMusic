@@ -136,7 +136,7 @@ def eq_ring(cx, kind):
         out += text(cx, CY + R + 9.0, bottom, 3.4)
     unit = {"low": "Hz", "mid": "KHz", "hf84": "KHz", "hf73": ""}[kind]
     if unit:
-        out += text(cx - 28.0, CY + 27.5, unit, anchor="middle")
+        out += text(cx - 28.0, CY + 27.5, unit, 4.2, anchor="middle")
     sym = {"low": "lf", "mid": "mid", "hf84": "hf", "hf73": "hf"}[kind]
     out += glyph(sym, cx + 28.0, CY + 20.0)
     return out
@@ -147,7 +147,7 @@ def hpf1073(cx):
     out = ""
     for a, t in [(90, "OFF"), (120, "50"), (150, "80"), (180, "160"), (210, "300")]:
         out += dot(c, a) + label(c, a, t, r=R + 2.4 + (2.4 if a == 180 else 0), size=3.0 if t == "OFF" else 3.4)
-    out += text(cx - 28.0, CY + 27.5, "Hz") + glyph("hpf", cx + 28.0, CY + 20.0)
+    out += text(cx - 28.0, CY + 27.5, "Hz", 4.2) + glyph("hpf", cx + 28.0, CY + 20.0)
     return out
 
 
@@ -171,8 +171,8 @@ def filters1084(cx):
         out += stacked(x - 1.6, y, t)
     out += dot(c, 180) + label(c, 180, "OFF", r=R + 4.8)
     # the Hz legend and the high-pass symbol upper left, the low-pass symbol and KHz upper right, above the ring
-    out += text(cx - 25.0, CY - 27.0, "Hz", anchor="middle") + glyph("hpf", cx - 14.0, CY - 28.0)
-    out += glyph("lpf", cx + 14.0, CY - 28.0) + text(cx + 25.0, CY - 27.0, "KHz", anchor="middle")
+    out += text(cx - 25.0, CY - 27.0, "Hz", 4.2, anchor="middle") + glyph("hpf", cx - 14.0, CY - 28.0)
+    out += glyph("lpf", cx + 14.0, CY - 28.0) + text(cx + 25.0, CY - 27.0, "KHz", 4.2, anchor="middle")
     return out
 
 
@@ -189,6 +189,13 @@ def button_plate(x, y, w, h, t, size=3.2, rotate=False):
             dy = (k - (len(lines) - 1) / 2.0) * size * 1.15
             out += text(x, y + dy + size * 0.36, line, size, fill="#111111", kerning=0.1)
     return out
+
+
+def phase_symbol(x, y, r=3.6):
+    """The phase symbol (a circle with a diagonal bar, as engraved on the 1073N's button) drawn as vector"""
+    d = r * 1.45 * 0.7071
+    return (f"fill none\nstroke '#111111'\nstroke-width {s(0.75)}\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
+            f"stroke-linecap round\nline {s(x - d)},{s(y + d)} {s(x + d)},{s(y - d)}\nstroke none\n")
 
 
 def hammer():
@@ -225,7 +232,7 @@ def front73():
     out = plate(EAR, W - EAR)
     out += gain_ring(X["gain"]) + eq_ring(X["hf"], "hf73") + eq_ring(X["mid"], "mid") + eq_ring(X["low"], "low")
     out += hpf1073(X["hpf"])
-    out += button_plate(X["strip"], CY + 10.5, 13.0, 21.0, "EQL") + button_plate(X["strip"], CY - 10.5, 13.0, 21.0, "PHASE", 2.7)
+    out += button_plate(X["strip"], CY + 10.5, 13.0, 21.0, "EQL") + button_plate(X["strip"], CY - 10.5, 13.0, 21.0, "") + phase_symbol(X["strip"], CY - 10.5)
     return out
 
 

@@ -134,7 +134,7 @@ pub fn draw_wing(c: &mut Canvas, center: (f32, f32), radius: f32, color: Rgba, a
     );
     c.arc(cx - radius + 0.5, cy - radius + 0.5, 2.0 * radius - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 120));
     // the wing: a rounded, elongated shape along the pointer
-    let (la, wb) = (radius * 0.78, radius * 0.5);
+    let (la, wb) = (radius * 0.78, radius * 0.425);
     let n = 40;
     let pts: Vec<(f32, f32)> = (0..n)
         .map(|i| {
