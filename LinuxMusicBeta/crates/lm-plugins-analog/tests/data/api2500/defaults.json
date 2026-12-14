@@ -1,0 +1,29 @@
+{
+  "plugin:api2500": {
+    "defaults": {
+      "params": {
+        "attack": 3.0,
+        "blend": 0.0,
+        "bypass": 0.0,
+        "gain": 0.0,
+        "in": 1.0,
+        "knee": 1.0,
+        "link": 1.0,
+        "linkShape": 1.0,
+        "manualGain": 0.0,
+        "meter": 0.0,
+        "mix": 0.5,
+        "ratio": 3.0,
+        "release": 3.0,
+        "releaseVar": 0.5,
+        "threshold": 0.0,
+        "thrust": 0.0,
+        "transformer": 1.0,
+        "type": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

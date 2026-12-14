@@ -1,0 +1,98 @@
+* API 2500 THRUST, LOUD: the filter before the RMS detector, a reconstruction. API publishes no schematic of it; what is
+* published is the response (the manual's graph: LOUD a straight line, 10 dB/decade, -15 dB at 20 Hz to +15 dB at 20 kHz, 0 dB at 632 Hz).
+* Ours: 8 inverting lead stages in cascade (each R1 parallel C1 in, RF parallel CF back: a zero and a pole a little above it), their corners and
+* the first stage's gain fitted to the graph (within 0.18 dB); each stage's op-amp: a transconductance of 1 S into 100 k (100 dB)
+* with its dominant pole (3 MHz of gain-bandwidth), a 50 ohm output, its output clamped about 1.5 V inside the +-12 V rails
+VIN in 0 0
+Vcp cp 0 DC 10.0
+Vcn cn 0 DC -10.0
+.model DCL D(IS=1e-14 N=1)
+R1_0 in n0 1.0024e+05
+C1_0 in n0 1.8918e-07
+RF_0 n0 o0 10000
+CF_0 n0 o0 1.0664e-06
+G0 0 i0 0 n0 1
+R0 i0 0 100k
+C0 i0 0 0.53n
+DP0 i0 cp DCL
+DN0 cn i0 DCL
+GO0 0 o0 i0 0 0.02
+RO0 o0 0 50
+R1_1 o0 n1 10000
+C1_1 o0 n1 5.9967e-07
+RF_1 n1 o1 10000
+CF_1 n1 o1 3.3722e-07
+G1 0 i1 0 n1 1
+R1 i1 0 100k
+C1 i1 0 0.53n
+DP1 i1 cp DCL
+DN1 cn i1 DCL
+GO1 0 o1 i1 0 0.02
+RO1 o1 0 50
+R1_2 o1 n2 10000
+C1_2 o1 n2 1.8963e-07
+RF_2 n2 o2 10000
+CF_2 n2 o2 1.0664e-07
+G2 0 i2 0 n2 1
+R2 i2 0 100k
+C2 i2 0 0.53n
+DP2 i2 cp DCL
+DN2 cn i2 DCL
+GO2 0 o2 i2 0 0.02
+RO2 o2 0 50
+R1_3 o2 n3 10000
+C1_3 o2 n3 5.9967e-08
+RF_3 n3 o3 10000
+CF_3 n3 o3 3.3722e-08
+G3 0 i3 0 n3 1
+R3 i3 0 100k
+C3 i3 0 0.53n
+DP3 i3 cp DCL
+DN3 cn i3 DCL
+GO3 0 o3 i3 0 0.02
+RO3 o3 0 50
+R1_4 o3 n4 10000
+C1_4 o3 n4 1.8963e-08
+RF_4 n4 o4 10000
+CF_4 n4 o4 1.0664e-08
+G4 0 i4 0 n4 1
+R4 i4 0 100k
+C4 i4 0 0.53n
+DP4 i4 cp DCL
+DN4 cn i4 DCL
+GO4 0 o4 i4 0 0.02
+RO4 o4 0 50
+R1_5 o4 n5 10000
+C1_5 o4 n5 5.9967e-09
+RF_5 n5 o5 10000
+CF_5 n5 o5 3.3722e-09
+G5 0 i5 0 n5 1
+R5 i5 0 100k
+C5 i5 0 0.53n
+DP5 i5 cp DCL
+DN5 cn i5 DCL
+GO5 0 o5 i5 0 0.02
+RO5 o5 0 50
+R1_6 o5 n6 10000
+C1_6 o5 n6 1.8963e-09
+RF_6 n6 o6 10000
+CF_6 n6 o6 1.0664e-09
+G6 0 i6 0 n6 1
+R6 i6 0 100k
+C6 i6 0 0.53n
+DP6 i6 cp DCL
+DN6 cn i6 DCL
+GO6 0 o6 i6 0 0.02
+RO6 o6 0 50
+R1_7 o6 n7 10000
+C1_7 o6 n7 5.9967e-10
+RF_7 n7 o7 10000
+CF_7 n7 o7 3.3722e-10
+G7 0 i7 0 n7 1
+R7 i7 0 100k
+C7 i7 0 0.53n
+DP7 i7 cp DCL
+DN7 cn i7 DCL
+GO7 0 o7 i7 0 0.02
+RO7 o7 0 50
+*@ output out o7 0

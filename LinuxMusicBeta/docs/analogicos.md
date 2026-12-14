@@ -422,6 +422,56 @@ próximo.
       os 6 dB do divisor são a perda de inserção do aparelho passivo. Algumas fontes dizem 12 dB/oitava; as seções
       em T e as indutâncias citadas são de 3ª ordem, 18. Uma posição nova zera os estados (as chaves rotativas
       cortam a rede: o estado antigo não serve à rede nova); desde 09/12 sobre `NetworkFilter` (as equações nodais). Plugin `pultec-hlf3c`, painel 2U
+- [x] API 2500 (14/12: o compressor estéreo de bus, com o BLEND/MIX e o transformador de saída da 2500+; id `api2500`).
+      Fontes: os manuais da API (o da 2500, 2018, e o da 2500+, 23-01-09: controles, faixas, passos, o diagrama de blocos,
+      os gráficos do THRUST e dos joelhos, a folha de especificações: máximo +32 dBu, 120 dB de sinal/ruído, ±0,5 dB de
+      20 Hz a 50 kHz; o folheto da 2500: clipa em +28 dBu) e as folhas de dados da THAT (2252: 6,1 mV/dB, τ = CT 0,0259 /
+      IT, 0 V em sqrt(IBIAS IT)/2,9; 2180/2181: 6,1 mV/dB, THD 0,0025 % a 0 dBV sem redução e 0,018 % a +10 dBV com 15 dB).
+      O esquema não é publicado (a API o esconde; fóruns citam só a ideia): tudo entre os chips é reconstrução nossa e
+      cada peça diz isso no código.
+  - [x] Circuitos de referência (`spice/api2500-thrust-med.cir`, `-thrust-loud.cir`, `-control.cir`, `-output.cir`),
+        op-amps por macromodelo como o 160X. THRUST: estágios inversores em cascata (R1 em paralelo com C1 na entrada,
+        RF em paralelo com CF na realimentação: um zero e um polo logo acima) cujos cantos foram ajustados aos gráficos
+        do manual: LOUD reta de 10 dB/década (-15 dB a 20 Hz, +15 dB a 20 kHz, 0 dB a 632 Hz) a 0,18 dB, 8 estágios; MED
+        15 dB/década abaixo de 200 Hz e acima de 2 kHz, plano no meio, a 1,3 dB dos cantos desenhados (a reta idealizada
+        do desenho não se faz com seções de 1ª ordem), 6 estágios. JOELHO: soma de retificadores de precisão de meia
+        onda com limiares espalhados na largura do joelho (HARD 1 em 0; MED 4 em 6 dB; SOFT 4 em 12 dB: larguras lidas do
+        desenho do manual, de grade sem escala, nossas), cada um com 1/N da inclinação: a inclinação sobe de 0 a 1, a
+        assíntota encontra 0 no limiar. (Uma 1ª versão com diodo em série, a lei exponencial, deixava a inclinação
+        acima do joelho 5 % abaixo de 1 aos 20 dB: a razão saía errada; abandonada.) SAÍDA: transformador 1:1
+        (L = 2 H, fonte de 40 ohms, núcleo saturando a 0,35 V s, 10 k de carga) deduzido, a API não o publica; o 2520 é
+        o clip de +28 dBu. A/B contra o ngspice (`tests/spice_ab.rs`, `LM_CASE=api2500`): THRUST -86 a -145 dB,
+        joelhos -98 a -100 dB, saída -106 e -137 dB (depois dos primeiros 5 ms: o transitório do arranque difere
+        alguns por cento entre os dois simuladores)
+  - [x] Por equações (`analog/api2500.rs`): o 2252 como média quadrática exponencial (CT 1,3 µF, IT 6,7 µA: 5 ms,
+        nossos), ATTACK e RELEASE como um RC depois dele (um passo de uma polo em dB: 6,1 mV/dB; τ = o rótulo da chave),
+        o THRUST como seções bilineares pré-distorcidas em cada canto, o joelho em forma fechada, o VCA 2181 com o ganho
+        exponencial e a 2ª harmônica da folha (cresce 0,23 por dB de redução), até 30 dB de redução (o manual), o
+        transformador pelo fluxo (integral da tensão; a corrente de magnetização linear mais o cubo do elemento `CORE`).
+        TYPE: NEW detector na entrada (inclinação (R-1)/R), OLD na saída do VCA, laço (R-1), COMBO o detector num VCA a
+        meia redução (a raiz do ganho; 2(R-1)/(R+1)), de modo que RATIO dá a mesma inclinação de saída nas três (testes
+        a 0,02 dB). LINK: cada canal com o seu detector, as tensões de controle misturadas (a 100 % os dois têm o mesmo
+        ganho); SHAPE (FAST/SLOW/BOTH da 2500+) é nosso: suavização do termo cruzado. GAIN: manual 0 a +24 dB ou automático
+        (o ganho que mantém +4 dBu na saída para +4 dBu na entrada, pela redução em regime de uma senoide de 1 kHz).
+        BLEND: cruzado (X) ou paralelo (||), o make-up só no caminho comprimido (o diagrama não diz; nossa escolha).
+        Ruído -88 dBu (120 dB abaixo de +32 dBu), 20 kHz. Contra o circuito: THRUST analógico 0,03 dB (discreto a 48 kHz
+        0,6 dB até 8 kHz e 1,3 dB a 16 kHz: os polos de 20 kHz e acima do bilinear), joelhos 0,008 dB, transformador
+        0,02 dB e 3ª harmônica a 0,1 dB (20 Hz a +28 dBu: 1,5 %). Contra o manual (`lm-dsp/tests/api2500.rs`): razões
+        1,5 a 10:1 nas três topologias a 0,02 dB, INF segura o limiar, atraques 63 % em ~1 a 32 ms e releases a 5 % do
+        rótulo, THRUST (50 Hz contra 8 kHz), link, ganho automático a 0,05 dB, mix, bypass, estabilidade do laço OLD com INF.
+        Custo 0,6 a 0,7 % de um núcleo estéreo a 48 kHz (o plugin: 1,1 %)
+  - [x] Plugin `api2500` (fora de `ALL`): chaves ratio 0 a 6 (1,5, 2, 3, 4, 6, 10, ∞), attack 0 a 6 (30 µs, 100 µs,
+        300 µs, 1, 3, 10, 30 ms), release 0 a 6 (50, 100, 200, 500 ms, 1, 2 s, 6 = VARIABLE) com releaseVar 0 a 1
+        (50 ms a 3 s), knee 0 a 2 (HARD, MED, SOFT), thrust 0 a 2 (NORM, MED, LOUD), type 0 a 2 (NEW, OLD, COMBO),
+        link 0 a 6 (IND, 50 a 100 %), linkShape 0 a 2, manualGain (liga) e gain 0 a 24 dB, blend 0 a 2 (off, X, ||) e mix,
+        in, bypass, transformer, meter 0 a 2 (GR, OUT, IN); threshold -20 a +20 dBu. Janela: GR, nível de entrada e de
+        saída, LED de limiar por canal. Sem a entrada SIDE CHAIN externa (nenhum plugin analógico tem porta de sidechain
+        ainda). A faixa de canal da mesa tem um "API 2500" COMPORTAMENTAL (`ChannelCompressor`, `dynamics.rs`): pode
+        passar ao motor de verdade como fizeram o dbx, o 1176, o LA-2A e o 670 (`strip_units.rs`)
+  - Deduzido: o esquema todo (THRUST, joelho, saída: acima); o τ do 2252 e os tempos dos botões como constantes de
+    tempo; o COMBO; SHAPE; o ganho de make-up
+    antes do BLEND. Não casa: o THRUST discreto a 48 kHz acima de 12 kHz; o TILT (parafuso de ajuste interno) e o
+    SIDE CHAIN externo não existem.
 - [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
       Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
       controles do manual diz 40 Hz e 18 dB/oitava); 31 picos de Q constante (1/3 de oitava entre os pontos 3 dB

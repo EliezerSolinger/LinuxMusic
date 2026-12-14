@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod api2500;
 pub mod api560;
 pub mod dbx160x;
 pub mod dbx231;
