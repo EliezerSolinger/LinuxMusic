@@ -87,6 +87,42 @@ impl T60Curve {
         libm::exp(libm::log(t0) + u * (libm::log(t1) - libm::log(t0)))
     }
 
+    /// The points `(Hz, seconds)` of the curve, ascending.
+    pub fn points(&self) -> impl Iterator<Item = (f32, f32)> + '_ {
+        self.hz.iter().copied().zip(self.s.iter().copied()).take(self.n as usize)
+    }
+
+    /// The curve with `f(hz, t60)` applied at its own points and at the extra frequencies `extra` (the union is
+    /// kept ascending; at most [`T60_POINTS`] points, the extras are dropped first when they do not fit). Used
+    /// to bend a curve by a smooth law of frequency (age) without losing the law between the original points.
+    pub fn mapped(&self, extra: &[f32], f: impl Fn(f32, f32) -> f32) -> Self {
+        let mut pts: [(f32, bool); 2 * T60_POINTS] = [(0.0, false); 2 * T60_POINTS];
+        let mut m = 0;
+        for (hz, _) in self.points() {
+            pts[m] = (hz, true);
+            m += 1;
+        }
+        let mut room = T60_POINTS.saturating_sub(m);
+        for &e in extra {
+            if room == 0 {
+                break;
+            }
+            if !self.points().any(|(h, _)| (h / e - 1.0).abs() < 0.02) && e > 0.0 {
+                pts[m] = (e, false);
+                m += 1;
+                room -= 1;
+            }
+        }
+        pts[..m].sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut out = Self { hz: [0.0; T60_POINTS], s: [0.0; T60_POINTS], n: m as u8 };
+        for i in 0..m {
+            let hz = pts[i].0;
+            out.hz[i] = hz;
+            out.s[i] = f(hz, self.at(f64::from(hz)) as f32).max(1e-3);
+        }
+        out
+    }
+
     /// Scale every T60 (the "strings new .. old" control scales the HF end only through the points).
     pub fn scaled(mut self, k: f32) -> Self {
         for v in &mut self.s {

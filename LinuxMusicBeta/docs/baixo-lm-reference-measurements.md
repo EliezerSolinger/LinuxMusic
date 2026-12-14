@@ -77,7 +77,7 @@ Values are B x 10^5 (median).
 
 ## 5. Per instrument x string x technique
 
-| Instr. | String | Tech. | Notes | Tuning (c, fret 0) | B (x10^-5) | Pluck beta | Tilt | Rise (ms) | Transient (ms) | T60 p1 | T60 p2 | T60 p5 | T60 p10 | T60 p20 | slope ln T60/ln n | double frac p1 |
+| Instr. | String | Tech. | Notes | Tuning (c, fret 0) | B (x10^-5) | Pluck beta | Tilt | Rise, peak minus onset on a 20 ms RMS (ms; NOT the attack estimator of section 9) | Transient (ms) | T60 p1 | T60 p2 | T60 p5 | T60 p10 | T60 p20 | slope ln T60/ln n | double frac p1 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | 1 | E1 | FS | 39 | -6.7 | 12.87 [1.69, 25.65] | 0.015 [0.003, 0.092] | -2.86 | 49.5 | 21 | 12.73 | 11.49 | 9.56 | 3.60 | 2.31 | -0.62 | 0.11 |
 | 1 | E1 | PK | 39 | -2.8 | 18.38 [12.61, 39.48] | 0.098 [0.005, 0.208] | -1.01 | 160.4 | 45 | 12.44 | 11.54 | 9.98 | 2.69 | 2.24 | -0.77 | 0.08 |
@@ -150,7 +150,7 @@ T60 in seconds, median; a dash means no note passed the 10 dB drop check at that
 - **Inharmonicity B.** Law f_n = n f0 sqrt(1 + B n^2) fitted by weighted regression on the accepted partials (`estimate_inharmonicity`). Reported: median and quartiles over the notes of each group.
 - **Initial partial amplitudes and plucking position.** Each partial up to order 20 is modelled as an exponentially decaying sinusoid (frequency from the partial search, decay from its own T60) fitted jointly by least squares on the sustain (`fit_sustain`) and extrapolated back to the onset. The initial amplitude A_n is the model value at the onset. For an ideal string plucked at fraction beta of its length, A_n is proportional to |sin(n pi beta)| / n^2 (a comb with notches at n = 1/beta, 2/beta, ...). The fit grid is beta in [0.0025, 0.5], with ln A_n = c + tilt ln n + ln|sin(n pi beta)|, c and tilt free; partials within 0.1 of a notch are left out. beta is therefore an *effective* position: pickup, body and the non-ideal (finger, pick, slap) excitation shape are all folded into the tilt and the residual, so read beta together with `pluck_fit_db`. beta and 1 - beta are indistinguishable (the bridge and nut sides give the same comb).
 - **T60 per partial.** `partial_t60` on the sustain (weighted log-linear fit of the envelope of each partial, double-exponential check by AIC). Kept only where the envelope falls at least 10 dB over the fit segment. `double_decay_fraction` is the share of notes where the double decay is preferred. The log-log slope of T60 against the partial order summarises how the loss grows with frequency: the loss-filter target.
-- **Attack.** `rise_ms`: envelope peak minus onset. `transient_ms`: the sustain model is subtracted from the note (`extract_transient`, 0.5 s) and the time from the onset until the residual envelope (2 ms RMS) falls 20 dB under its own maximum. This depends on the sustain model being good in the attack, so treat it as an upper-level indicator.
+- **Attack (old columns).** `rise_ms`: envelope peak minus onset of a 20 ms RMS envelope; it is not comparable with any render measured another way, the attack of record is section 9 (one estimator, `analysis::attack`, for recordings and renders). `transient_ms`: the sustain model is subtracted from the note (`extract_transient`, 0.5 s) and the time from the onset until the residual envelope (2 ms RMS) falls 20 dB under its own maximum. This depends on the sustain model being good in the attack, so treat it as an upper-level indicator.
 - **Muted technique.** Its faster decay appears directly in the T60 columns for MU (compare the same instrument and string with FS).
 - **Aggregation.** Median with the 25th and 75th percentiles; `n` is the count of notes that gave a value (T60 counts are smaller: partials with a drop under 10 dB are dropped).
 - **Analysis code.** Uses only `lm-modeling-lab::analysis` (wav, inharm, t60, transient). Nothing from the audio is stored: the JSON and the tables are aggregates.
@@ -168,3 +168,29 @@ T60 in seconds, median; a dash means no note passed the 10 dB drop check at that
 - **Licence: conflicting statements.** The description PDF shipped in the archive (IDMT-SMT-Bass-Description.pdf) says the dataset is provided for evaluation purposes under **CC BY-SA 4.0**. The earlier research note `docs/instrument-datasets.md` records **CC BY-NC-ND 4.0** as verified from the Zenodo record (7188892). The two must be resolved before any redistribution. Until then the stricter reading (NC-ND: no commercial use, no derivatives) is the one to respect. This document contains only aggregated numbers (medians and quartiles), no audio and no per-file data, and is used for private fitting and comparison.
 - **Attribution.** Abesser, J. (2011). IDMT-SMT-Bass, v1.1. Fraunhofer IDMT.
 
+
+## 9. Attack and brightness: one estimator for the recordings and the renders (2026-12-14)
+
+**Correction.** The "Rise" column of section 5 (peak minus onset on a 20 ms RMS envelope, median about 46 ms for fingerstyle and 82 ms for picks) and the bench's older rise (10 to 90 % of a 5 ms RMS envelope) were two different quantities; comparing them was apples to oranges. A 5 ms RMS window turns an instant attack into a 4.0 ms rise by itself (0.8 x the window), so a render "rise" of 3.8 ms was the floor of the window, not a measurement. The "about 22 ms" pick figure had no source in this document and is dropped.
+
+**Estimator** (`crates/lm-modeling-lab/src/analysis/attack.rs`, used by `bass_precision_v0 --measure` on both sides). Envelope: magnitude of the analytic signal (Hilbert, by FFT) of the first second, smoothed by a 1 ms mean (estimator floor 0.8 ms; a 41 Hz fundamental still cannot rise faster than about a quarter period, 6 ms). Levels are found backwards from the envelope peak: t10 is the last time under 10 % of the peak, t90 the first time at 90 %, the onset the last time under 2 %. Rise = t90 - t10; to-peak = peak - t10. Noise before the note and clicks cannot move it (unit tests: ramps of known 10-90 % time at 41 to 196 Hz, instant attack, noise). Brightness = mean level of partials 8 to 20 minus partials 1 to 3, 30 to 230 ms after the onset of the same estimator.
+
+IDMT-SMT-Bass, median [IQR], all four strings, frets 0 to 12, three basses and three pickup settings (468 notes per technique):
+
+| Technique | rise (ms) | to-peak (ms) | brightness 8-20 vs 1-3 (dB) |
+|---|---|---|---|
+| FS | 6.3 [3.3, 12.6] | 8.1 [4.2, 19.9] | -48.1 [-57.4, -41.3] |
+| PK | 2.9 [2.0, 4.4] | 3.6 [2.7, 5.1] | -32.9 [-42.1, -24.1] |
+| ST | 2.3 [2.0, 2.8] | 2.9 [2.5, 3.5] | -31.2 [-40.3, -24.7] |
+
+Per string (rise ms / brightness dB): FS E1 15.5 / -51.5, A1 5.0 / -49.7, D2 6.9 / -46.4, G2 4.4 / -45.9; PK E1 4.1 / -37.6, A1 3.0 / -32.1, D2 2.3 / -31.8, G2 1.9 / -31.7; ST E1 3.1 / -35.8, A1 2.4 / -32.1, D2 2.2 / -30.7, G2 2.0 / -27.9. Paired (same bass, pickup, string, fret) finger minus pick brightness: -14.8 [-18.3, -10.6] dB, the finger darker in 452 of 468 pairs. For E1 and A1 only (the set of the older bench): FS brightness -50.4 dB (the earlier -45.7 dB figure came from the 5 ms-RMS onset, which sits earlier on slow attacks and so moves the 30-230 ms window).
+
+Precision v0 renders, same estimator and the same strings and frets (velocity 0.7, playing noises off), after the P2/P3/P4 changes:
+
+| Technique | rise (ms) | to-peak (ms) | brightness (dB) | recorded brightness (dB) |
+|---|---|---|---|---|
+| finger | 6.3 [3.4, 10.7] | 8.9 [5.2, 20.3] | -46.9 [-48.8, -43.1] | -48.1 |
+| pick | 4.3 [2.9, 16.3] | 6.2 [4.2, 18.2] | -30.7 [-37.1, -24.8] | -32.9 |
+| slap | 5.1 [3.8, 7.8] | 6.2 [4.8, 8.9] | -32.6 [-36.3, -26.8] | -31.2 |
+
+Known gaps: the render's fingerstyle brightness falls with the string number (E1 -42.9, G2 -51.3) while the recordings are flat to slightly brighter on the high strings (-51.5 to -45.9); the pick's rise has a second mode near 16 ms (the 15 ms drag shows ahead of the strike on some notes) so its median 4.3 ms is above the recorded 2.9 ms; the slap's rise (5.1 ms) is twice the recorded 2.3 ms.

@@ -8,12 +8,17 @@
 
 #[path = "bass_audition/lines.rs"]
 mod lines;
+/// The one attack estimator, shared with the lab (analysis of IDMT-SMT-Bass recordings and of these renders)
+#[path = "../../lm-modeling-lab/src/analysis/attack.rs"]
+mod attack_est;
 
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use lines::{Art, Line, Note, all};
-use lm_modeling::control::{FrettingConfig, FrettingHand, Vibrato, VibratoKind};
+use lm_modeling::components::{FLATWOUND_SS, Winding};
+use lm_modeling::control::{FrettingConfig, FrettingHand, NoiseConfig, NoiseController, Vibrato, VibratoKind};
+use lm_modeling::excite::noise::{NoiseExciter, NoiseParams};
 use lm_modeling::chain::{Chain, ChainOps, ChainOut, ChainParams};
 use lm_modeling::components::{PRECISION_RIG, ROUNDWOUND_NICKEL_045_105};
 use lm_modeling::excite::{Pick, PickHit, PickParams, Pluck, PluckGesture, PluckParams, Slap, SlapHit, SlapParams};
@@ -36,6 +41,32 @@ const T60_FS: [(f32, f32); 6] = [(1.0, 15.0), (2.0, 11.0), (3.0, 8.7), (5.0, 5.3
 const BETA_FINGER: f32 = 0.09;
 const BETA_MUTED: f32 = 0.175;
 const MAX_FRET: i32 = 20;
+/// Outer diameters of the 045-105 roundwound set, E1 A1 D2 G2 (mm; `components::ROUNDWOUND_NICKEL_045_105`'s .105 is
+/// 2.667, the others by the set's gauges .085 .065 .045)
+const GAUGE_MM: [f32; 4] = [2.667, 2.159, 1.651, 1.143];
+
+thread_local! {
+    /// The playing-noise amount of the renders: the default 0.35; `--measure` and `--sweep` set 0 (they measure the
+    /// exciters, not the landing and squeak noises)
+    static NOISE_AMOUNT: std::cell::Cell<f32> = const { std::cell::Cell::new(0.35) };
+}
+
+/// The noise controllers of the four strings: roundwound
+fn noise_controllers() -> Vec<NoiseController> {
+    let amount = NOISE_AMOUNT.with(std::cell::Cell::get);
+    (0..4)
+        .map(|s| NoiseController::new(NoiseConfig { amount, ..NoiseConfig::for_string(if STRINGS.with(std::cell::Cell::get).0 { Winding::Flat } else { Winding::Round }, GAUGE_MM[s], BASS_SCALE_M) }))
+        .collect()
+}
+
+/// The noise exciter of string `s`'s voice
+fn noise_of(chain: &mut BassChain, s: usize) -> &mut NoiseExciter {
+    &mut chain.bank_mut().get_mut(s).expect("element").exciter.noise
+}
+
+/// Notes at or under this velocity that are marked muted are ghost notes: the left hand lies on the string (dead
+/// note), the right hand strikes it, and only the strike's thud sounds
+const GHOST_MAX_VEL: f32 = 0.35;
 /// Pick angle `0..=1` (0 flat and bright, 1 angled and mellow): a medium pick held angled **[guess]**
 const PICK_ANGLE: f32 = 0.6;
 /// Slap thumb speed range (default 0.8 to 4 m/s: lowered so a slap stays near the pickup's calibration)
@@ -48,6 +79,7 @@ struct VoiceParams {
     finger: PluckParams,
     pick: PickParams,
     slap: SlapParams,
+    noise: NoiseParams,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -55,6 +87,8 @@ enum Gesture {
     Finger(PluckGesture),
     Pick(PickHit),
     Slap(SlapHit),
+    /// No note force: only the playing noises (a ghost note's strike) sound
+    Silent,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -62,6 +96,7 @@ enum Mode {
     Finger,
     Pick,
     Slap,
+    Silent,
 }
 
 #[derive(Debug)]
@@ -69,6 +104,9 @@ struct Voice {
     finger: Pluck,
     pick: Pick,
     slap: Slap,
+    /// The playing noises of the string (squeak, fret clicks, landing, lift, ghost strike): their force adds to the
+    /// note's, driven by the string's `NoiseController`
+    noise: NoiseExciter,
     mode: Mode,
 }
 
@@ -79,6 +117,7 @@ impl Stage for Voice {
             finger: Pluck::new(&p.finger, rate),
             pick: Pick::new(&p.pick, rate),
             slap: Slap::new(&p.slap, rate),
+            noise: NoiseExciter::new(&p.noise, rate),
             mode: Mode::Finger,
         }
     }
@@ -86,14 +125,16 @@ impl Stage for Voice {
         self.finger.retune(&p.finger, rate);
         self.pick.retune(&p.pick, rate);
         self.slap.retune(&p.slap, rate);
+        self.noise.retune(&p.noise, rate);
     }
     fn reset(&mut self) {
         self.finger.reset();
         self.pick.reset();
         self.slap.reset();
+        self.noise.reset();
     }
     fn is_quiet(&self) -> bool {
-        self.finger.is_quiet() && self.slap.is_quiet()
+        self.finger.is_quiet() && self.slap.is_quiet() && self.noise.is_quiet()
     }
 }
 
@@ -113,6 +154,7 @@ impl Exciter for Voice {
                 self.mode = Mode::Slap;
                 self.slap.trigger(s);
             }
+            Gesture::Silent => self.mode = Mode::Silent,
         }
     }
     fn release(&mut self, v: f32) {
@@ -130,11 +172,13 @@ impl Exciter for Voice {
         let f = self.finger.force(fb);
         let p = self.pick.force(fb);
         let s = self.slap.force(fb);
-        match self.mode {
+        let note = match self.mode {
             Mode::Finger => f,
             Mode::Pick => p,
             Mode::Slap => s,
-        }
+            Mode::Silent => 0.0,
+        };
+        note + self.noise.next_force()
     }
 }
 
@@ -145,7 +189,24 @@ fn open_hz(string: usize) -> f32 {
     TuningGrid::EQUAL.key_hz(OPEN[string]) as f32
 }
 
+thread_local! {
+    /// The string set of the renders: (flatwound, age `0..=1`). Roundwound new strings by default.
+    static STRINGS: std::cell::Cell<(bool, f32)> = const { std::cell::Cell::new((false, 0.0)) };
+}
+
 fn string_params(string: usize) -> StringParams {
+    let base = string_params_new(string);
+    let (flat, age) = STRINGS.with(std::cell::Cell::get);
+    if !flat && age <= 0.0 {
+        return base;
+    }
+    // the string set's own change of loss, inharmonicity, pitch drift and false beats (`StringSet::string_params`)
+    let reference = ROUNDWOUND_NICKEL_045_105.try_resolve().expect("round set");
+    let set = if flat { FLATWOUND_SS.try_resolve().expect("flat set") } else { reference };
+    set.string_params(&base, &reference, age)
+}
+
+fn string_params_new(string: usize) -> StringParams {
     let f1 = open_hz(string);
     let pts: Vec<(f32, f32)> = T60_FS.iter().map(|&(n, t)| (n * f1, t)).collect();
     StringParams {
@@ -166,15 +227,33 @@ fn string_params(string: usize) -> StringParams {
 /// and goes to every exciter that plays the string
 fn voice_params(string: usize) -> VoiceParams {
     let z = ROUNDWOUND_NICKEL_045_105.try_resolve().expect("string set").impedance_at(BASS_SCALE_M, open_hz(string));
-    let finger = PluckParams::fingertip().with_scale_length(BASS_SCALE_M).with_impedance(z);
-    let pick = PickParams::bass_pick().with_impedance(z);
-    let mut slap = SlapParams::default();
+    let mut finger = PluckParams::fingertip().with_scale_length(BASS_SCALE_M).with_impedance(z);
+    let mut pick = PickParams::bass_pick().with_impedance(z);
+    // sweep overrides (`--sweep`): FP_* the fingertip, PK_* the pick; times in ms, lengths in mm
+    let e = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<f32>().ok());
+    if let Some(v) = e("FP_TRAVEL") { finger.pad_travel_m = v * 1e-3; }
+    if let Some(v) = e("FP_SOFT") { finger.pad_soft_travel = v; }
+    if let Some(v) = e("FP_STICK0") { finger.pad_stick_s[0] = v * 1e-3; }
+    if let Some(v) = e("FP_STICK1") { finger.pad_stick_s[1] = v * 1e-3; }
+    if let Some(v) = e("FP_REL") { finger.pad_release_s = v * 1e-3; }
+    if let Some(v) = e("FP_ENGAGE") { finger.pad_engage_s = v * 1e-3; }
+    if let Some(v) = e("FP_K") { finger.flesh_stiffness = v; }
+    if let Some(v) = e("FP_DAMP") { finger.flesh_damping = v; }
+    if let Some(v) = e("FP_WIDTH") { finger.pad_width_m = v * 1e-3; }
+    if let Some(v) = e("PK_TRAVEL") { pick.travel_m = v * 1e-3; }
+    if let Some(v) = e("PK_SOFT") { pick.soft_travel = v; }
+    if let Some(v) = e("PK_STICK0") { pick.stick_s[0] = v * 1e-3; }
+    if let Some(v) = e("PK_STICK1") { pick.stick_s[1] = v * 1e-3; }
+    if let Some(v) = e("PK_REL0") { pick.release_min_s = v * 1e-3; }
+    if let Some(v) = e("PK_REL1") { pick.release_max_s = v * 1e-3; }
+    if let Some(v) = e("PK_K") { pick.stiffness = v; }
+    if let Some(v) = e("PK_ENGAGE") { pick.engage_s = v * 1e-3; }
+    // thumb, hook and fret all take the string's impedance from the set
+    let mut slap = SlapParams::for_string(z);
     slap.thumb.v_min = THUMB_V.0;
     slap.thumb.v_max = THUMB_V.1;
-    slap.thumb.string_impedance = z;
-    slap.hook.string_impedance = z;
-    slap.fret.string_impedance = z;
-    VoiceParams { finger, pick, slap }
+    let noise = NoiseParams { string_impedance: z, ..NoiseParams::default() };
+    VoiceParams { finger, pick, slap, noise }
 }
 
 fn build(tone: f32) -> BassChain {
@@ -252,6 +331,8 @@ fn render_blocks(chain: &mut BassChain, hands: &mut [FrettingHand], out: &mut [f
 enum Tech {
     Finger,
     Pick,
+    /// every note a slap (`one_note` only: the lines carry their own slaps)
+    Slap,
 }
 
 /// Render a line: the pickup voltage, one channel
@@ -293,6 +374,7 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
             FrettingHand::new(FrettingConfig { open_hz: open_hz(s), vibrato, tension_cents: 3.0, ..FrettingConfig::default() }, RATE as f32)
         })
         .collect();
+    let mut nc = noise_controllers();
     let grid = TuningGrid::equal(440.0);
     let mut out = vec![0.0f32; total];
     let mut current: [Option<usize>; 4] = [None; 4];
@@ -313,8 +395,10 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
                 };
                 chain.damp(s, 0.0);
                 current[s] = Some(i);
+                let ghost = n.art == Art::Muted && n.vel <= GHOST_MAX_VEL;
                 let mut cfg = *hands[s].config();
                 cfg.fret = fret as u8;
+                cfg.dead = ghost;
                 hands[s].set_config(cfg);
                 let hz = grid.key_hz(i32::from(n.midi)) as f32;
                 // the pickup stays where it is while the fretted string is shorter: its fraction of the string grows
@@ -322,6 +406,7 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
                 let scaled: Vec<f32> = taps.iter().map(|t| t * k).collect();
                 chain.bank_mut().get_mut(s).expect("element").resonator.set_taps(&scaled);
                 let (g, press) = match n.art {
+                    Art::Muted if ghost => (Gesture::Silent, 1.0),
                     Art::Fingerstyle if tech == Tech::Pick => {
                         (Gesture::Pick(PickHit { velocity: n.vel, angle: PICK_ANGLE }), 0.0)
                     }
@@ -331,6 +416,14 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
                 };
                 chain.control(s, &ContinuousControl { pressure: press, ..ContinuousControl::default() });
                 hands[s].note_on(hz);
+                if ghost {
+                    // reset the controller's fret (no landing, no lift), then the strike into the dead string
+                    nc[s].note_on(noise_of(&mut chain, s), 0.0, 0.0, 0);
+                    nc[s].ghost(noise_of(&mut chain, s), n.vel);
+                } else {
+                    let pr = hands[s].pressure();
+                    nc[s].note_on(noise_of(&mut chain, s), n.vel, pr, fret as u8);
+                }
                 chain.note_on(s, hz, &g);
             }
             Ev::Retune(i) => {
@@ -343,6 +436,8 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
             Ev::Stop(i) => {
                 let Some((s, _)) = string_fret(i32::from(line.notes[i].midi)) else { continue };
                 if current[s] == Some(i) {
+                    let pr = hands[s].pressure();
+                    nc[s].note_off(noise_of(&mut chain, s), pr);
                     hands[s].note_off();
                     chain.note_off(s, 0.3);
                     chain.damp(s, 1.0);
@@ -351,6 +446,8 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
             Ev::Off(i) => {
                 let Some((s, _)) = string_fret(i32::from(line.notes[i].midi)) else { continue };
                 if current[s] == Some(i) {
+                    let pr = hands[s].pressure();
+                    nc[s].note_off(noise_of(&mut chain, s), pr);
                     hands[s].note_off();
                     chain.note_off(s, 0.3);
                     if line.notes[i].art == Art::Slap || tech == Tech::Pick {
@@ -366,6 +463,142 @@ fn render(line: &Line, tone: f32, tech: Tech) -> Vec<f32> {
         render_blocks(&mut chain, &mut hands, &mut out[pos..total]);
     }
     out
+}
+
+// ---- slides: the fretting hand moves along the string while the note rings ----
+
+/// A pluck of the slides line: string, fret, velocity, start and note-off times (seconds)
+struct SlidePluck {
+    s: usize,
+    fret: u8,
+    vel: f32,
+    on: f64,
+    off: f64,
+}
+
+/// A slide: string, start time, duration, fret from, fret to (fractional frets: the hand's position)
+struct SlideMove {
+    s: usize,
+    t0: f64,
+    dur: f64,
+    from: f32,
+    to: f32,
+}
+
+/// Slides between frets on every string: E1 string fret 5 (A1) up to fret 10 (D2) in 300 ms, a long slide down from
+/// fret 12 to 3 on the A string, a there-and-back on D, a quick and a long slide on G. The hand drives the string's pitch
+/// every block (`FrettingHand::set_pitch`) and the noise controller (`NoiseController::slide`): the squeak at
+/// speed over the winding pitch and a click at every fret crossed.
+fn slides_plan() -> (Vec<SlidePluck>, Vec<SlideMove>, f64) {
+    let plucks = vec![
+        SlidePluck { s: 0, fret: 5, vel: 0.8, on: 0.2, off: 1.9 },
+        SlidePluck { s: 1, fret: 12, vel: 0.8, on: 2.2, off: 4.7 },
+        SlidePluck { s: 2, fret: 5, vel: 0.8, on: 5.0, off: 6.6 },
+        SlidePluck { s: 3, fret: 3, vel: 0.8, on: 7.0, off: 9.0 },
+    ];
+    let moves = vec![
+        SlideMove { s: 0, t0: 0.9, dur: 0.30, from: 5.0, to: 10.0 },
+        SlideMove { s: 1, t0: 2.8, dur: 1.40, from: 12.0, to: 3.0 },
+        SlideMove { s: 2, t0: 5.4, dur: 0.15, from: 5.0, to: 9.0 },
+        SlideMove { s: 2, t0: 5.8, dur: 0.15, from: 9.0, to: 5.0 },
+        SlideMove { s: 3, t0: 7.4, dur: 0.08, from: 3.0, to: 5.0 },
+        SlideMove { s: 3, t0: 7.9, dur: 0.50, from: 5.0, to: 12.0 },
+    ];
+    (plucks, moves, 2.5)
+}
+
+/// Render the slides line; returns the samples and, per slide, the frame its motion ended at
+fn render_slides(tone: f32) -> (Vec<f32>, Vec<usize>) {
+    let (plucks, moves, tail) = slides_plan();
+    let rate = f64::from(RATE);
+    let mut chain = build(tone);
+    let mut hands: Vec<FrettingHand> = (0..4)
+        .map(|s| {
+            FrettingHand::new(FrettingConfig { open_hz: open_hz(s), tension_cents: 3.0, ..FrettingConfig::default() }, RATE as f32)
+        })
+        .collect();
+    let mut nc = noise_controllers();
+    let last = plucks.iter().map(|p| p.off).fold(0.0, f64::max);
+    let total = LEAD as usize + ((last + tail) * rate) as usize;
+    let mut out = vec![0.0f32; total];
+    let (mut started, mut stopped) = (vec![false; plucks.len()], vec![false; plucks.len()]);
+    let mut done = vec![0u8; moves.len()];
+    let taps: Vec<f32> = chain.pickup().tap_positions().to_vec();
+    let block = 64usize;
+    let mut pos = 0usize;
+    while pos < total {
+        let n = block.min(total - pos);
+        let t = (pos as f64 - LEAD as f64) / rate;
+        for (i, p) in plucks.iter().enumerate() {
+            let (s, hz) = (p.s, open_hz(p.s) * 2f32.powf(f32::from(p.fret) / 12.0));
+            if !started[i] && t >= p.on {
+                started[i] = true;
+                chain.damp(s, 0.0);
+                let mut cfg = *hands[s].config();
+                cfg.fret = p.fret;
+                cfg.dead = false;
+                hands[s].set_config(cfg);
+                let k = 2f32.powf(f32::from(p.fret) / 12.0);
+                let scaled: Vec<f32> = taps.iter().map(|t| t * k).collect();
+                chain.bank_mut().get_mut(s).expect("element").resonator.set_taps(&scaled);
+                chain.control(s, &ContinuousControl::default());
+                hands[s].set_pitch(hz, p.fret);
+                hands[s].note_on(hz);
+                let pr = hands[s].pressure();
+                nc[s].note_on(noise_of(&mut chain, s), p.vel, pr, p.fret);
+                chain.note_on(s, hz, &Gesture::Finger(PluckGesture { velocity: p.vel, position: BETA_FINGER, hz }));
+            }
+            if started[i] && !stopped[i] && t >= p.off {
+                stopped[i] = true;
+                let pr = hands[s].pressure();
+                nc[s].note_off(noise_of(&mut chain, s), pr);
+                hands[s].note_off();
+                chain.note_off(s, 0.3);
+            }
+        }
+        for (i, m) in moves.iter().enumerate() {
+            if done[i] >= 2 || t < m.t0 {
+                continue;
+            }
+            let u = ((t - m.t0) / m.dur).clamp(0.0, 1.0) as f32;
+            let fret = m.from + (m.to - m.from) * u * u * (3.0 - 2.0 * u);
+            let hz = open_hz(m.s) * 2f32.powf(fret / 12.0);
+            hands[m.s].set_pitch(hz, fret.round() as u8);
+            let pr = hands[m.s].pressure();
+            let dt = n as f32 / RATE as f32;
+            nc[m.s].slide(noise_of(&mut chain, m.s), fret, dt, pr);
+            if t >= m.t0 + m.dur {
+                // the next call is at the same fret: speed 0, the squeak stops
+                done[i] += 1;
+            }
+        }
+        render_blocks(&mut chain, &mut hands, &mut out[pos..pos + n]);
+        pos += n;
+    }
+    let ends = moves.iter().map(|m| LEAD as usize + ((m.t0 + m.dur) * rate) as usize).collect();
+    (out, ends)
+}
+
+/// Pitch (Hz) of the strongest line within `+-50` cents of `expect` over `[from, from + len)` samples
+fn pitch_near(x: &[f32], from: usize, len: usize, expect: f64) -> f64 {
+    let w = &x[from.min(x.len())..(from + len).min(x.len())];
+    let nn = w.len() as f64;
+    let (mut best, mut hz) = (0.0f64, expect);
+    for k in -500..=500 {
+        let f = expect * 2f64.powf(f64::from(k) / 10_000.0);
+        let (mut re, mut im) = (0.0, 0.0);
+        for (i, v) in w.iter().enumerate() {
+            let h = 0.5 - 0.5 * (2.0 * std::f64::consts::PI * i as f64 / nn).cos();
+            let ph = 2.0 * std::f64::consts::PI * f * i as f64 / f64::from(RATE);
+            re += h * f64::from(*v) * ph.cos();
+            im += h * f64::from(*v) * ph.sin();
+        }
+        if re * re + im * im > best {
+            best = re * re + im * im;
+            hz = f;
+        }
+    }
+    hz
 }
 
 /// Pitch of the first note by autocorrelation (0.5 s after the attack), cents from equal temperament
@@ -433,7 +666,7 @@ fn one_note(tech: Tech, midi: u8, vel: f32, len_s: f64) -> Vec<f32> {
         file: "",
         title: "",
         bpm: 60.0,
-        notes: vec![Note { midi, beat: 0.0, len: len_s, vel, art: Art::Fingerstyle }],
+        notes: vec![Note { midi, beat: 0.0, len: len_s, vel, art: if tech == Tech::Slap { Art::Slap } else { Art::Fingerstyle } }],
         tail_s: 0.3,
         listen: "",
     };
@@ -473,6 +706,34 @@ fn dump(dir: &Path, vel: f32) -> Result<(), String> {
         }
     }
     FORCE_STRING.with(|f| f.set(None));
+    STRINGS.with(|c| c.set((false, 0.0)));
+    // the slides line
+    {
+        let t0 = std::time::Instant::now();
+        let (out, ends) = render_slides(1.0);
+        let (peak, over) = write_wav24(&dir.join("slides_precision_v0.wav"), &out).map_err(|e| e.to_string())?;
+        let (_, moves, _) = slides_plan();
+        let checks: Vec<String> = moves
+            .iter()
+            .zip(&ends)
+            .map(|(m, &end)| {
+                // the pitch 60 to 260 ms after the slide ends against the target fret (plus the hand's 3 cents of tension)
+                let expect = f64::from(open_hz(m.s)) * 2f64.powf(f64::from(m.to) / 12.0);
+                let hz = pitch_near(&out, end + (0.06 * f64::from(RATE)) as usize, (0.2 * f64::from(RATE)) as usize, expect);
+                format!("{:+.1}", 1200.0 * (hz / expect).log2())
+            })
+            .collect();
+        println!(
+            "{:<44} {:6.2} s  peak {:6.2} dBFS ({:.4} V){}  pitch after each slide vs target (cents): {}  [{:.1} s to render]",
+            "slides_precision_v0.wav",
+            out.len() as f64 / f64::from(RATE),
+            20.0 * f64::from(peak).log10(),
+            peak,
+            if over > 0 { format!(" CLIPS {over}") } else { String::new() },
+            checks.join(" "),
+            t0.elapsed().as_secs_f64()
+        );
+    }
     Ok(())
 }
 
@@ -515,35 +776,10 @@ fn partials(midi: u8, vel: f32) {
 
 // ---- the attack measurements (`--measure`): the same functions on renders and on IDMT-SMT-Bass recordings ----
 
-/// 5 ms sliding RMS envelope
-fn envelope(x: &[f32], rate: f64) -> Vec<f64> {
-    let w = ((0.005 * rate) as usize).max(1);
-    let mut cum = vec![0.0f64; x.len() + 1];
-    for (i, v) in x.iter().enumerate() {
-        cum[i + 1] = cum[i] + f64::from(*v) * f64::from(*v);
-    }
-    (0..x.len()).map(|i| ((cum[(i + w).min(x.len())] - cum[i]) / w as f64).sqrt()).collect()
-}
-
-/// The attack of a note: (onset sample, 10-90 % rise time in ms of the 5 ms RMS envelope, high-frequency attack level
-/// in dB). The onset is the first sample where the envelope reaches 2 % of its maximum within the first 0.6 s; the
-/// rise is measured against the envelope's maximum within 0.4 s after the onset. The high-frequency level is the
-/// energy of 1 to 10 kHz in the 50 ms after the onset (Hann window, 20 Hz bins) over the energy of a window of
-/// the same length and shape at 0.2 s after the onset (the sustained note: equal loudness, mostly the fundamental).
-fn attack(x: &[f32], rate: f64) -> Option<(usize, f64, f64)> {
-    let env = envelope(x, rate);
-    let head = ((0.6 * rate) as usize).min(env.len());
-    let emax = env[..head].iter().copied().fold(0.0, f64::max);
-    if emax <= 0.0 {
-        return None;
-    }
-    let onset = env[..head].iter().position(|&e| e >= 0.02 * emax)?;
-    let stop = (onset + (0.4 * rate) as usize).min(env.len());
-    let (pk_at, pk) = env[onset..stop].iter().enumerate().fold((0, 0.0), |m, (i, &e)| if e > m.1 { (i, e) } else { m });
-    let pk_at = pk_at + onset;
-    let t10 = (onset..=pk_at).find(|&i| env[i] >= 0.1 * pk)?;
-    let t90 = (t10..=pk_at).find(|&i| env[i] >= 0.9 * pk)?;
-    let rise_ms = (t90 - t10) as f64 / rate * 1000.0;
+/// The high-frequency attack level in dB: the energy of 1 to 10 kHz in the 50 ms after `onset` (Hann window, 20 Hz
+/// bins) over the energy of a window of the same length and shape at 0.2 s after the onset (the sustained note:
+/// equal loudness, mostly the fundamental).
+fn hf_level(x: &[f32], rate: f64, onset: usize) -> Option<f64> {
     let n = (rate / 20.0).round() as usize; // 50 ms
     let sus_at = onset + (0.2 * rate) as usize;
     if sus_at + n > x.len() {
@@ -574,7 +810,7 @@ fn attack(x: &[f32], rate: f64) -> Option<(usize, f64, f64)> {
     if sus <= 0.0 || hf <= 0.0 {
         return None;
     }
-    Some((onset, rise_ms, 10.0 * (hf / sus).log10()))
+    Some(10.0 * (hf / sus).log10())
 }
 
 fn read_wav_mono(path: &Path) -> Option<(Vec<f32>, f64)> {
@@ -682,33 +918,75 @@ fn quartiles(v: &mut [f64]) -> (f64, f64, f64) {
     (g(v.len() / 2), g(v.len() / 4), g(3 * v.len() / 4))
 }
 
-/// rise (ms), 1-10 kHz level (dB), partial brightness (dB) of a note on string `s`, fret `fret`
-fn note_metrics(x: &[f32], rate: f64, s: usize, fret: i32) -> Option<(f64, f64, f64)> {
-    let (onset, rise, hf) = attack(x, rate)?;
-    let nominal = f64::from(open_hz(s)) * 2f64.powf(f64::from(fret) / 12.0);
-    Some((rise, hf, brightness(x, rate, onset, nominal, f64::from(B[s]))?))
+/// One note's numbers: 10-90 % rise, time to the envelope peak, 1-10 kHz attack level, partial brightness
+#[derive(Clone, Copy, Debug)]
+struct Metrics {
+    rise: f64,
+    to_peak: f64,
+    hf: f64,
+    bright: f64,
 }
 
-fn measure(idmt: &Path) {
-    println!("Attack of rendered notes and of IDMT-SMT-Bass recordings, E1 and A1 strings, frets 0 to 12");
-    println!("rise = 10-90 % of the 5 ms RMS envelope (ms); HF = 1-10 kHz energy of the first 50 ms re the sustained note (dB,");
-    println!("noise-limited in the recordings); bright = partials 8-20 minus partials 1-3, 30-230 ms after the onset (dB)");
-    // per technique: [(rise, hf, bright)] of the renders (velocity 0.7) and a keyed map of the recordings
-    let mut rendered: [Vec<(f64, f64, f64)>; 2] = [Vec::new(), Vec::new()];
-    for (ti, tech) in [Tech::Finger, Tech::Pick].into_iter().enumerate() {
-        for s in 0..2 {
-            FORCE_STRING.with(|f| f.set(Some(s)));
-            for fret in 0..=12 {
-                let x = one_note(tech, (OPEN[s] + fret) as u8, 0.7, 2.0);
-                if let Some(m) = note_metrics(&x, f64::from(RATE), s, fret) {
-                    rendered[ti].push(m);
-                }
+/// The attack and brightness of a note on string `s`, fret `fret`
+fn note_metrics(x: &[f32], rate: f64, s: usize, fret: i32) -> Option<Metrics> {
+    let a = attack_est::attack(x, rate)?;
+    let hf = hf_level(x, rate, a.onset)?;
+    let nominal = f64::from(open_hz(s)) * 2f64.powf(f64::from(fret) / 12.0);
+    Some(Metrics { rise: a.rise_ms, to_peak: a.to_peak_ms, hf, bright: brightness(x, rate, a.onset, nominal, f64::from(B[s]))? })
+}
+
+fn show(label: &str, v: &[Metrics]) {
+    let col = |f: fn(&Metrics) -> f64| quartiles(&mut v.iter().map(f).collect::<Vec<_>>());
+    let (r, t, h, b) = (col(|m| m.rise), col(|m| m.to_peak), col(|m| m.hf), col(|m| m.bright));
+    println!(
+        "  {label:<22} n={:<3} rise {:5.1} [{:.1}, {:.1}] ms  to-peak {:5.1} [{:.1}, {:.1}] ms  HF {:6.1} [{:.1}, {:.1}] dB  bright {:6.1} [{:.1}, {:.1}] dB",
+        v.len(), r.0, r.1, r.2, t.0, t.1, t.2, h.0, h.1, h.2, b.0, b.1, b.2
+    );
+}
+
+/// The renders of a technique on strings `0..strings`, frets 0 to 12, at velocity `vel`
+fn rendered_set(tech: Tech, strings: std::ops::Range<usize>, vel: f32) -> Vec<Metrics> {
+    let mut v = Vec::new();
+    for s in strings {
+        FORCE_STRING.with(|f| f.set(Some(s)));
+        for fret in 0..=12 {
+            let x = one_note(tech, (OPEN[s] + fret) as u8, vel, 2.0);
+            if let Some(m) = note_metrics(&x, f64::from(RATE), s, fret) {
+                v.push(m);
             }
         }
     }
     FORCE_STRING.with(|f| f.set(None));
-    let mut recorded: std::collections::BTreeMap<String, [Option<(f64, f64, f64)>; 2]> = Default::default();
-    for (ti, dir) in ["FS", "PK"].iter().enumerate() {
+    v
+}
+
+/// `--measure [IDMT_DIR] [VEL...]`: the attack estimator of the lab (`analysis::attack`) on the renders at each
+/// velocity (default 0.7; all four strings) and on the IDMT-SMT-Bass recordings of finger, pick and slap
+/// (all four strings, frets 0 to 12, three basses and three pickup settings)
+fn measure(idmt: &Path, vels: &[f32]) {
+    NOISE_AMOUNT.with(|n| n.set(0.0));
+    println!("Attack of rendered notes and of IDMT-SMT-Bass recordings, strings E1 A1 D2 G2, frets 0 to 12");
+    println!("rise = 10-90 % of the analytic-signal envelope (1 ms mean: floor 0.8 ms); to-peak = from the 10 % point to the peak;");
+    println!("HF = 1-10 kHz energy of the first 50 ms re the sustained note (dB, noise-limited in the recordings);");
+    println!("bright = partials 8-20 minus partials 1-3, 30-230 ms after the onset (dB)");
+    println!("\nrendered:");
+    let mut at_07: std::collections::BTreeMap<&str, Vec<Metrics>> = Default::default();
+    for (name, tech) in [("finger", Tech::Finger), ("pick", Tech::Pick), ("slap", Tech::Slap)] {
+        for &vel in vels {
+            let v = rendered_set(tech, 0..4, vel);
+            show(&format!("{name} vel {vel:.2}"), &v);
+            if (vel - 0.7).abs() < 1e-6 {
+                for st in 0..4 {
+                    show(&format!("  {name} {} vel 0.7", ["E1", "A1", "D2", "G2"][st]), &rendered_set(tech, st..st + 1, vel));
+                }
+            }
+            if (vel - 0.7).abs() < 1e-6 {
+                at_07.insert(name, v);
+            }
+        }
+    }
+    let mut recorded: std::collections::BTreeMap<String, [Option<Metrics>; 3]> = Default::default();
+    for (ti, dir) in ["FS", "PK", "ST"].iter().enumerate() {
         let folder = idmt.join("PS").join(dir);
         let Ok(rd) = std::fs::read_dir(&folder) else {
             println!("no folder {}", folder.display());
@@ -723,7 +1001,7 @@ fn measure(idmt: &Path) {
             else {
                 continue;
             };
-            if part.len() != 8 || !(1..=2).contains(&snum) {
+            if part.len() != 8 || !(1..=4).contains(&snum) {
                 continue;
             }
             let Some((x, rate)) = read_wav_mono(&f) else { continue };
@@ -732,33 +1010,50 @@ fn measure(idmt: &Path) {
             }
         }
     }
-    let show = |label: &str, v: &[(f64, f64, f64)]| {
-        let col = |f: fn(&(f64, f64, f64)) -> f64| quartiles(&mut v.iter().map(f).collect::<Vec<_>>());
-        let (r, h, b) = (col(|m| m.0), col(|m| m.1), col(|m| m.2));
-        println!(
-            "  {label:<18} n={:<3} rise {:5.1} [{:.1}, {:.1}] ms   HF {:6.1} [{:.1}, {:.1}] dB   bright {:6.1} [{:.1}, {:.1}] dB",
-            v.len(), r.0, r.1, r.2, h.0, h.1, h.2, b.0, b.1, b.2
-        );
-    };
-    println!("\nrendered, velocity 0.7:");
-    show("finger", &rendered[0]);
-    show("pick", &rendered[1]);
-    println!("IDMT recordings:");
-    let fs: Vec<_> = recorded.values().filter_map(|p| p[0]).collect();
-    let pk: Vec<_> = recorded.values().filter_map(|p| p[1]).collect();
-    show("fingerstyle", &fs);
-    show("picked", &pk);
-    let mut d: Vec<f64> = recorded.values().filter_map(|p| Some(p[0]?.2 - p[1]?.2)).collect();
+    println!("IDMT recordings (all strings):");
+    for (ti, name) in ["fingerstyle", "picked", "slap-thumb"].iter().enumerate() {
+        let v: Vec<Metrics> = recorded.values().filter_map(|p| p[ti]).collect();
+        show(name, &v);
+    }
+    println!("IDMT recordings per string:");
+    for (ti, name) in ["FS", "PK", "ST"].iter().enumerate() {
+        for st in 1..=4 {
+            let v: Vec<Metrics> = recorded.iter().filter(|(k, _)| k.split('_').nth(2) == Some(&st.to_string())).filter_map(|(_, p)| p[ti]).collect();
+            show(&format!("{name} {}", ["E1", "A1", "D2", "G2"][st - 1]), &v);
+        }
+    }
+    // the same strings and frets only: E1 and A1 (the older bench's set)
+    println!("IDMT recordings, E1 and A1 only:");
+    for (ti, name) in ["fingerstyle", "picked", "slap-thumb"].iter().enumerate() {
+        let v: Vec<Metrics> =
+            recorded.iter().filter(|(k, _)| matches!(k.split('_').nth(2), Some("1" | "2"))).filter_map(|(_, p)| p[ti]).collect();
+        show(name, &v);
+    }
+    let mut d: Vec<f64> = recorded.values().filter_map(|p| Some(p[0]?.bright - p[1]?.bright)).collect();
     let darker = d.iter().filter(|&&x| x < 0.0).count();
     let (m, lo, hi) = quartiles(&mut d);
     println!("  paired (same bass, pickup, string, fret) finger minus pick, bright: {m:+.1} [{lo:+.1}, {hi:+.1}] dB, finger darker in {darker} of {} pairs", d.len());
-    let db = |t: usize, k: usize| quartiles(&mut rendered[t].iter().map(|m| [m.0, m.1, m.2][k]).collect::<Vec<_>>()).0;
-    println!(
-        "rendered finger minus pick: bright {:+.1} dB, HF {:+.1} dB, rise {:+.1} ms",
-        db(0, 2) - db(1, 2),
-        db(0, 1) - db(1, 1),
-        db(0, 0) - db(1, 0)
-    );
+    if let (Some(f), Some(p)) = (at_07.get("finger"), at_07.get("pick")) {
+        let med = |v: &[Metrics], g: fn(&Metrics) -> f64| quartiles(&mut v.iter().map(g).collect::<Vec<_>>()).0;
+        println!(
+            "rendered (vel 0.7) finger minus pick: bright {:+.1} dB, HF {:+.1} dB, rise {:+.1} ms",
+            med(f, |m| m.bright) - med(p, |m| m.bright),
+            med(f, |m| m.hf) - med(p, |m| m.hf),
+            med(f, |m| m.rise) - med(p, |m| m.rise)
+        );
+    }
+}
+
+/// `--sweep finger|pick|slap [VEL...]`: the renders only (no recordings), with the FP_* / PK_* overrides of
+/// `voice_params`: the rise, the attack level and the brightness, and the pickup peak of the open strings
+fn sweep(tech: Tech, vels: &[f32]) {
+    NOISE_AMOUNT.with(|n| n.set(0.0));
+    for &vel in vels {
+        let v = rendered_set(tech, 0..4, vel);
+        let pk: Vec<f32> = OPEN.iter().map(|&m| peak(&one_note(tech, m as u8, vel, 1.0))).collect();
+        show(&format!("vel {vel:.2}"), &v);
+        println!("      peak V (E1 A1 D2 G2): {:.3} {:.3} {:.3} {:.3}", pk[0], pk[1], pk[2], pk[3]);
+    }
 }
 
 fn main() -> Result<(), String> {
@@ -776,11 +1071,23 @@ fn main() -> Result<(), String> {
         let v = args.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.7);
         return dump(Path::new(d), v);
     }
+    if args.first().map(String::as_str) == Some("--sweep") {
+        let tech = match args.get(1).map(String::as_str) {
+            Some("pick") => Tech::Pick,
+            Some("slap") => Tech::Slap,
+            _ => Tech::Finger,
+        };
+        let vels: Vec<f32> = args.iter().skip(2).filter_map(|v| v.parse().ok()).collect();
+        sweep(tech, &if vels.is_empty() { vec![0.3, 0.7, 1.0] } else { vels });
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--measure") {
-        let d = args.get(1).cloned().unwrap_or_else(|| {
+        let numeric = |v: &String| v.parse::<f32>().is_ok();
+        let d = args.get(1).filter(|v| !numeric(v)).cloned().unwrap_or_else(|| {
             "/Users/castrot1/Desktop/LinuxMusic/refs/datasets/IDMT-SMT-Bass/extracted".into()
         });
-        measure(Path::new(&d));
+        let vels: Vec<f32> = args.iter().skip(1).filter(|v| numeric(v)).filter_map(|v| v.parse().ok()).collect();
+        measure(Path::new(&d), &if vels.is_empty() { vec![0.7] } else { vels });
         return Ok(());
     }
     let dir = PathBuf::from(args.first().cloned().unwrap_or_else(|| "/Users/castrot1/Desktop/baixo-lm-audicao".into()));
@@ -797,7 +1104,18 @@ fn main() -> Result<(), String> {
         }
         jobs.push((format!("{name}_precision_v0.wav"), l, 1.0, Tech::Finger));
     }
-    for (file, line, tone, tech) in jobs {
+    // the strings' age and the flatwound set, on the ballad (the sustained notes show them best)
+    let ballad = || all().into_iter().find(|x| x.file == "ballad_whole_notes.wav").expect("ballad");
+    let mut sets: Vec<(String, (bool, f32))> = Vec::new();
+    sets.push(("ballad_age05_precision_v0.wav".into(), (false, 0.5)));
+    sets.push(("ballad_age1_precision_v0.wav".into(), (false, 1.0)));
+    sets.push(("ballad_flatwound_precision_v0.wav".into(), (true, 0.0)));
+    let mut jobs: Vec<(String, Line, f32, Tech, (bool, f32))> = jobs.into_iter().map(|(f, l, t, k)| (f, l, t, k, (false, 0.0))).collect();
+    for (f, set) in sets {
+        jobs.push((f, ballad(), 1.0, Tech::Finger, set));
+    }
+    for (file, line, tone, tech, set) in jobs {
+        STRINGS.with(|c| c.set(set));
         let t0 = std::time::Instant::now();
         let out = render(&line, tone, tech);
         let (peak, over) = write_wav24(&dir.join(&file), &out).map_err(|e| e.to_string())?;
@@ -818,6 +1136,34 @@ fn main() -> Result<(), String> {
             20.0 * f64::from(peak).log10(),
             peak,
             if over > 0 { format!(" CLIPS {over}") } else { String::new() },
+            t0.elapsed().as_secs_f64()
+        );
+    }
+    STRINGS.with(|c| c.set((false, 0.0)));
+    // the slides line
+    {
+        let t0 = std::time::Instant::now();
+        let (out, ends) = render_slides(1.0);
+        let (peak, over) = write_wav24(&dir.join("slides_precision_v0.wav"), &out).map_err(|e| e.to_string())?;
+        let (_, moves, _) = slides_plan();
+        let checks: Vec<String> = moves
+            .iter()
+            .zip(&ends)
+            .map(|(m, &end)| {
+                // the pitch 60 to 260 ms after the slide ends against the target fret (plus the hand's 3 cents of tension)
+                let expect = f64::from(open_hz(m.s)) * 2f64.powf(f64::from(m.to) / 12.0);
+                let hz = pitch_near(&out, end + (0.06 * f64::from(RATE)) as usize, (0.2 * f64::from(RATE)) as usize, expect);
+                format!("{:+.1}", 1200.0 * (hz / expect).log2())
+            })
+            .collect();
+        println!(
+            "{:<44} {:6.2} s  peak {:6.2} dBFS ({:.4} V){}  pitch after each slide vs target (cents): {}  [{:.1} s to render]",
+            "slides_precision_v0.wav",
+            out.len() as f64 / f64::from(RATE),
+            20.0 * f64::from(peak).log10(),
+            peak,
+            if over > 0 { format!(" CLIPS {over}") } else { String::new() },
+            checks.join(" "),
             t0.elapsed().as_secs_f64()
         );
     }

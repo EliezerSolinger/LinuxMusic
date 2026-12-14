@@ -4,10 +4,13 @@
 //!
 //! The fractional delay itself lives in `lm_dsp::fractional_delay`.
 
+pub mod age;
+pub mod dead_spots;
 pub mod dispersion;
 pub mod eks;
 pub mod loss;
 pub mod modal;
+pub mod polarisation;
 pub mod waveguide;
 
 pub use dispersion::{Dispersion, DispersionFit};
@@ -15,3 +18,6 @@ pub use eks::Eks;
 pub use loss::{LossFilter, LossFit, T60Curve};
 pub use modal::{MAX_MODES, ModalBank, ModalParams, ModeSpec};
 pub use waveguide::{DesignTable, LoopDesign, StringParams, TuningGrid, Waveguide, design_loop, design_loop_biquad};
+pub use age::{AgeLaw, BeatBank};
+pub use dead_spots::{DeadSpotTable, FLEISCHER_STYLE_EXAMPLE, NeckMode};
+pub use polarisation::PolarisationParams;

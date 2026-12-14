@@ -34,7 +34,7 @@ fn exciters_do_not_allocate() {
     play(&mut pluck, &mut w, &PluckGesture { velocity: 0.7, position: 0.2, hz: 220.0 });
     let mut pick = Pick::new(&PickParams::default(), rate);
     play(&mut pick, &mut w, &PickHit { velocity: 0.7, angle: 0.3 });
-    let mut slap = Slap::new(&SlapParams::default(), rate);
+    let mut slap = Slap::new(&SlapParams::for_string(1.5), rate);
     play(&mut slap, &mut w, &SlapHit { velocity: 0.9, pop: false });
     play(&mut slap, &mut w, &SlapHit { velocity: 0.9, pop: true });
     let mut bow = Bow::new(&BowParams::default(), rate);
@@ -50,6 +50,6 @@ fn exciters_do_not_allocate() {
     );
     assert_no_alloc(|| {
         hammer.retune(&HammerParams::mallet_rubber(), rate);
-        slap.retune(&SlapParams::default(), rate);
+        slap.retune(&SlapParams::for_string(1.5), rate);
     });
 }

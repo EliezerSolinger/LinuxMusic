@@ -8,6 +8,7 @@
 pub mod articulation;
 pub mod fretting;
 pub mod mpe;
+pub mod noises;
 pub mod pedal;
 
 pub use articulation::{
@@ -15,6 +16,7 @@ pub use articulation::{
 };
 pub use fretting::{FretState, FrettingConfig, FrettingHand, Vibrato, VibratoKind};
 pub use mpe::{CHANNELS, Expr, Fingered, FingeringPolicy, IdentityRouter, NoteSlot, NoteTable, StringChannels};
+pub use noises::{NoiseConfig, NoiseController, winding_pitch_m};
 pub use pedal::Pedals;
 
 pub use crate::resonate::TuningGrid;

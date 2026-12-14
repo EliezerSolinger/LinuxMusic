@@ -183,6 +183,51 @@ impl StringSet {
     }
 }
 
+impl StringSet {
+    /// The T60 ratio of this set to `reference` at the low and at the high anchor `(low, high)`.
+    pub fn t60_ratio_to(&self, reference: &StringSet) -> (f32, f32) {
+        (self.t60_low_s / reference.t60_low_s, self.t60_high_s / reference.t60_high_s)
+    }
+
+    /// The age law of this set: its own [`AgeCurve`] as loss at the anchors, its inharmonicity growth, and the
+    /// default drift and false-beat gate (`AgeLaw::USED_BASS`).
+    pub fn age_law(&self) -> crate::resonate::AgeLaw {
+        crate::resonate::AgeLaw::from_curve(&self.age)
+    }
+
+    /// The string parameters of this set at age `age` (0 new .. 1 very old), from the parameters of a *measured
+    /// or designed string of `reference`* (for the Precision bass: the roundwound set the v0 T60 was measured on).
+    ///
+    /// * **Variation** (flatwound against roundwound): the reference's T60 curve is bent by this set's T60 ratio to
+    ///   the reference, log-interpolated in frequency between the low (100 Hz) and high (5 kHz) anchors, and the
+    ///   inharmonicity scaled by the ratio of `inharm_scale`. For the reference itself it is the identity.
+    /// * **Age**: then aged along this set's own curve ([`StringSet::age_law`]); the waveguide applies the drift
+    ///   and the false beats from `age`.
+    ///
+    /// Only fields that the set changes are touched.
+    pub fn string_params(
+        &self,
+        base: &crate::resonate::StringParams,
+        reference: &StringSet,
+        age: f32,
+    ) -> crate::resonate::StringParams {
+        let law = self.age_law();
+        let mut p = *base;
+        let (lo, hi) = self.t60_ratio_to(reference);
+        if lo != 1.0 || hi != 1.0 {
+            let (ln_lo, ln_hi) = (libm::logf(lo.max(1e-3)), libm::logf(hi.max(1e-3)));
+            let (f_lo, f_hi) = (law.low_hz, law.high_hz);
+            let mid = libm::sqrtf(f_lo * f_hi);
+            p.t60 = base.t60.mapped(&[f_lo, mid, f_hi], |hz, t| {
+                let u = (libm::logf(hz.max(1.0) / f_lo) / libm::logf(f_hi / f_lo)).clamp(0.0, 1.0);
+                t * libm::expf(ln_lo * (1.0 - u) + ln_hi * u)
+            });
+            p.inharmonicity = base.inharmonicity * self.inharm_scale / reference.inharm_scale;
+        }
+        p.aged(age, &law)
+    }
+}
+
 /// Bass, 34 in (0.8636 m) scale, lowest string E1 = 41.203 Hz: `(2 L f)^2 = 5065` (m/s)^2.
 const BASS_E1_C2: f32 = 5065.0;
 
@@ -207,8 +252,14 @@ pub static ROUNDWOUND_NICKEL_045_105: Layer<StringSetO> = Layer::root(
     },
 );
 
-/// Flatwound stainless bass set (Chromes class, 45-100). Over the roundwound: same geometry, ground surface: much
-/// shorter high T60 and a stiffer feel **[guess]**; ages less because the smooth surface fouls less **[guess]**.
+/// Flatwound stainless bass set (Chromes class, 45-100). Over the roundwound: same geometry, ground surface. What
+/// separates flats from rounds is documented qualitatively (the ribbon's smooth surface and tighter wrap give a
+/// much higher damping of the highs, the "thud"; a stiffer string; no finger squeak) and has no published
+/// per-partial numbers that were found, so the values are **[guess]**: high T60 0.45 s against 1.4 s, low T60 7 s
+/// against 9 s, linear density +3 % (the ribbon fills the winding gaps: D'Addario Chromes unit weights are a bit
+/// above the XL nickel's **[verify]**) with the tension following Mersenne, inharmonicity scale 0.5 against 0.35
+/// (stiffer, flat ribbon over a hex or round core **[guess; the direction of B is not documented]**). Ages less
+/// because the smooth surface fouls less **[guess]**: its loss at the old end grows less.
 pub static FLATWOUND_SS: Layer<StringSetO> = Layer::over(
     "flatwound-ss",
     &ROUNDWOUND_NICKEL_045_105,

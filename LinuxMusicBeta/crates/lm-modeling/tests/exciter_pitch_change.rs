@@ -120,7 +120,7 @@ fn a_pluck_on_the_tick_of_a_pitch_drop_sounds_as_after_it() {
 fn a_slap_on_the_tick_of_a_pitch_drop_sounds_as_after_it() {
     check(
         "slap",
-        || Slap::new(&SlapParams::default(), SampleRate::new(FS)),
+        || Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS)),
         |e: &mut Slap, _lo| e.trigger(&SlapHit { velocity: 1.0, pop: false }),
         0.30,
         0.10,
@@ -169,7 +169,7 @@ fn a_pluck_on_a_sounding_string_does_not_click() {
 
 #[test]
 fn a_slap_on_a_sounding_string_does_not_click() {
-    restrike("slap", || Slap::new(&SlapParams::default(), SampleRate::new(FS)), |e: &mut Slap| {
+    restrike("slap", || Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS)), |e: &mut Slap| {
         e.trigger(&SlapHit { velocity: 1.0, pop: false })
     });
 }

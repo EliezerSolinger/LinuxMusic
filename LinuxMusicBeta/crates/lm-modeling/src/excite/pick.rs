@@ -42,6 +42,11 @@ pub struct PickParams {
     pub soft_travel: f32,
     /// String impedance `sqrt(T mu)`, kg/s.
     pub string_impedance: f32,
+    /// Sticking time (how long the tip drags the string before it slips) at velocity 0 and at velocity 1, seconds.
+    /// When `stick_s[0] > 0` the drag speed is `travel / sticking time`, so the *travel* is what grows with the
+    /// velocity (`soft_travel` to 1 of `travel_m`) and the sticking time is its own control; `[0, 0]` keeps the
+    /// drag speeds `speed_min`..`speed_max` (the time then shrinks as the speed grows).
+    pub stick_s: [f32; 2],
 }
 
 impl Default for PickParams {
@@ -56,19 +61,30 @@ impl Default for PickParams {
             engage_s: 0.0005,
             soft_travel: 0.35,
             string_impedance: 0.5,
+            stick_s: [0.0, 0.0],
         }
     }
 }
 
 impl PickParams {
-    /// A bass plectrum calibrated to the Precision rig's pickup: a drag of 0.8 mm at 0.06 to 0.4 m/s (the default
-    /// 2 mm at 0.15 to 1 m/s gives 1 to 3 V on the P pickup). Velocity 0.7 peaks near 0.6 V, 0.3 near 0.35 V and
-    /// 1.0 near 0.8 to 1 V: a pick is louder than a finger (about 0.22 V at 0.7). Targets are **[guess]**: a passive
-    /// bass pickup gives a few hundred millivolts, a pick a few dB to 8 dB more than a finger; no cited
-    /// measurement (see `examples/bass_precision_v0 --calibrate`). The drag is not made shorter than 0.8 mm: a
-    /// shorter drag lets go sooner and the pick turns bright (a snap), not just quieter.
+    /// A bass plectrum calibrated to the Precision rig's pickup. Sticking is the same at every velocity (the drag
+    /// of a plectrum lasts 8 to 15 ms whatever the loudness: Chadefaux et al. 2012 and the study's section 2; 15 ms,
+    /// the end of that range, because 8 and 11 ms left the drag as a 9 to 13 ms ramp ahead of the strike where the
+    /// recordings rise in 3 to 4 ms) and the *travel* grows with the velocity: 2.5 mm at velocity 1, 30 % of it at velocity 0 (the harder the stroke,
+    /// the farther the string is pulled before it slips off, so the louder). The release is the snap of a hard tip:
+    /// 0.3 ms flat to 0.6 ms angled (the guitar value in the same source is 0.4 ms). Velocity 0.7 peaks near
+    /// 0.5 V on the Precision pickup (`examples/bass_precision_v0 --calibrate`). Targets for level and brightness
+    /// are fitted to IDMT-SMT-Bass (`--measure`), the drag and release times to the literature; see the notes in
+    /// the sweep record `docs/baixo-lm-reference-measurements.md`.
     pub fn bass_pick() -> Self {
-        Self { travel_m: 0.0008, speed_min: 0.06, speed_max: 0.4, ..Self::default() }
+        Self {
+            travel_m: 0.0025,
+            soft_travel: 0.3,
+            stick_s: [0.015, 0.015],
+            release_min_s: 0.0003,
+            release_max_s: 0.0006,
+            ..Self::default()
+        }
     }
 
     /// The same constants for a string of impedance `z` (kg/s, `sqrt(T mu)`; see
@@ -152,8 +168,12 @@ impl PickCore {
         self.exponent = exponent.clamp(1.0, 3.0);
         self.damping = damping.max(0.0);
     }
+    /// The drag distance of a stroke of velocity `vel`, metres.
+    pub(crate) fn travel_at(&self, vel: f64) -> f64 {
+        self.travel * (self.soft_travel + (1.0 - self.soft_travel) * vel.clamp(0.0, 1.0))
+    }
     pub(crate) fn start(&mut self, speed: f64, angle: f64, vel: f64) {
-        self.travel_now = self.travel * (self.soft_travel + (1.0 - self.soft_travel) * vel.clamp(0.0, 1.0));
+        self.travel_now = self.travel_at(vel);
         self.yp = 0.0;
         self.ys = 0.0;
         self.speed = speed;
@@ -277,7 +297,13 @@ impl Stage for Pick {
 impl Exciter for Pick {
     type Gesture = PickHit;
     fn trigger(&mut self, g: &PickHit) {
-        let v = lerp_curve(g.velocity, self.p.speed_min, self.p.speed_max, 1.0);
+        let v = if self.p.stick_s[0] > 0.0 {
+            // the sticking time is the control: speed = travel / time
+            let t = lerp_curve(g.velocity, self.p.stick_s[0], self.p.stick_s[1], 1.0).max(1e-4);
+            (self.core.travel_at(f64::from(g.velocity)) / f64::from(t)) as f32
+        } else {
+            lerp_curve(g.velocity, self.p.speed_min, self.p.speed_max, 1.0)
+        };
         self.core.start(f64::from(v), f64::from(g.angle), f64::from(g.velocity));
         self.prev_wave = 0.0;
     }
@@ -339,6 +365,32 @@ mod tests {
         let (_, f) = run(&mut e, &mut w, 4800);
         assert!(f[4000..].iter().all(|&x| x == 0.0));
         assert!(f.iter().any(|&x| x != 0.0));
+    }
+
+    #[test]
+    fn bass_pick_sticks_the_same_time_at_every_velocity_and_travel_grows() {
+        let p = PickParams::bass_pick().with_impedance(1.9);
+        // the force is on while the tip drags (then the release): its length is the sticking time plus the release
+        let len = |vel: f32| {
+            let mut w = string(55.0, 0.09);
+            let mut e = Pick::new(&p, SampleRate::new(FS));
+            e.trigger(&PickHit { velocity: vel, angle: 0.6 });
+            let f = run(&mut e, &mut w, 4800).1;
+            let peak = f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            (f.iter().rposition(|v| v.abs() > 1e-6 * peak).unwrap_or(0) as f32 / FS, peak)
+        };
+        let (t_soft, f_soft) = len(0.2);
+        let (t_hard, f_hard) = len(1.0);
+        assert!((0.008..0.020).contains(&t_soft) && (0.008..0.020).contains(&t_hard), "{t_soft} {t_hard}");
+        assert!((t_soft - t_hard).abs() < 0.15 * t_hard, "sticking {t_soft} s soft, {t_hard} s hard");
+        assert!(f_hard > 1.5 * f_soft, "the travel grows with the velocity: {f_soft} {f_hard}");
+    }
+
+    #[test]
+    fn bass_pick_releases_in_the_guitar_range() {
+        let p = PickParams::bass_pick();
+        assert!((0.0003..=0.0006).contains(&p.release_min_s) && (0.0003..=0.0006).contains(&p.release_max_s));
+        assert!(p.stick_s[0] >= 0.008 && p.stick_s[1] <= 0.015);
     }
 
     #[test]

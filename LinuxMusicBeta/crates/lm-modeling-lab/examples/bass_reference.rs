@@ -352,7 +352,7 @@ const METHOD: &str = "\
 - **Inharmonicity B.** Law f_n = n f0 sqrt(1 + B n^2) fitted by weighted regression on the accepted partials (`estimate_inharmonicity`). Reported: median and quartiles over the notes of each group.
 - **Initial partial amplitudes and plucking position.** Each partial up to order 20 is modelled as an exponentially decaying sinusoid (frequency from the partial search, decay from its own T60) fitted jointly by least squares on the sustain (`fit_sustain`) and extrapolated back to the onset. The initial amplitude A_n is the model value at the onset. For an ideal string plucked at fraction beta of its length, A_n is proportional to |sin(n pi beta)| / n^2 (a comb with notches at n = 1/beta, 2/beta, ...). The fit grid is beta in [0.0025, 0.5], with ln A_n = c + tilt ln n + ln|sin(n pi beta)|, c and tilt free; partials within 0.1 of a notch are left out. beta is therefore an *effective* position: pickup, body and the non-ideal (finger, pick, slap) excitation shape are all folded into the tilt and the residual, so read beta together with `pluck_fit_db`. beta and 1 - beta are indistinguishable (the bridge and nut sides give the same comb).
 - **T60 per partial.** `partial_t60` on the sustain (weighted log-linear fit of the envelope of each partial, double-exponential check by AIC). Kept only where the envelope falls at least 10 dB over the fit segment. `double_decay_fraction` is the share of notes where the double decay is preferred. The log-log slope of T60 against the partial order summarises how the loss grows with frequency: the loss-filter target.
-- **Attack.** `rise_ms`: envelope peak minus onset. `transient_ms`: the sustain model is subtracted from the note (`extract_transient`, 0.5 s) and the time from the onset until the residual envelope (2 ms RMS) falls 20 dB under its own maximum. This depends on the sustain model being good in the attack, so treat it as an upper-level indicator.
+- **Attack (old columns).** `rise_ms`: envelope peak minus onset of a 20 ms RMS envelope; it is not comparable with any render measured another way, the attack of record is section 9 (one estimator, `analysis::attack`, for recordings and renders). `transient_ms`: the sustain model is subtracted from the note (`extract_transient`, 0.5 s) and the time from the onset until the residual envelope (2 ms RMS) falls 20 dB under its own maximum. This depends on the sustain model being good in the attack, so treat it as an upper-level indicator.
 - **Muted technique.** Its faster decay appears directly in the T60 columns for MU (compare the same instrument and string with FS).
 - **Aggregation.** Median with the 25th and 75th percentiles; `n` is the count of notes that gave a value (T60 counts are smaller: partials with a drop under 10 dB are dropped).
 - **Analysis code.** Uses only `lm-modeling-lab::analysis` (wav, inharm, t60, transient). Nothing from the audio is stored: the JSON and the tables are aggregates.
@@ -612,7 +612,7 @@ fn main() {
     let _ = writeln!(m, "\nValues are B x 10^5 (median). \n");
 
     let _ = writeln!(m, "## 5. Per instrument x string x technique\n");
-    let _ = writeln!(m, "| Instr. | String | Tech. | Notes | Tuning (c, fret 0) | B (x10^-5) | Pluck beta | Tilt | Rise (ms) | Transient (ms) | T60 p1 | T60 p2 | T60 p5 | T60 p10 | T60 p20 | slope ln T60/ln n | double frac p1 |");
+    let _ = writeln!(m, "| Instr. | String | Tech. | Notes | Tuning (c, fret 0) | B (x10^-5) | Pluck beta | Tilt | Rise, peak minus onset on a 20 ms RMS (ms; NOT the attack estimator of section 9) | Transient (ms) | T60 p1 | T60 p2 | T60 p5 | T60 p10 | T60 p20 | slope ln T60/ln n | double frac p1 |");
     let _ = writeln!(m, "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|");
     for k in 0..3 {
         for s in 0..4 {
@@ -655,6 +655,12 @@ fn main() {
     let _ = writeln!(m, "{METHOD}");
     let _ = writeln!(m, "{LIMITS}");
     let _ = writeln!(m, "{LICENCE}");
+    // section 9 (attack and brightness by the one estimator) is written by `bass_precision_v0 --measure` and kept by hand
+    if let Ok(old) = std::fs::read_to_string(&doc_path) {
+        if let Some(at) = old.find("\n## 9. ") {
+            m.push_str(&old[at..]);
+        }
+    }
     std::fs::write(&doc_path, &m).expect("write doc");
     eprintln!("wrote {} and {}", json_path.display(), doc_path.display());
 }

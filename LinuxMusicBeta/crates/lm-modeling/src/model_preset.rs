@@ -104,6 +104,28 @@ impl ControlSpec {
     };
 }
 
+/// The Fender Precision Bass (1960 class): split-coil pickup, alder body, maple neck, roundwound nickel strings.
+/// The first Baixo LM model; its variations inherit from it.
+pub static PRECISION_BASS: ModelPreset = ModelPreset {
+    maker: "Fender",
+    year: 1960,
+    blurb: "Split-coil single-pickup bass, 34 in scale.",
+    strings: Pick::Use(&crate::components::ROUNDWOUND_NICKEL_045_105),
+    pickups: Pick::Use(&crate::components::PRECISION_RIG),
+    body: Pick::Use(&crate::components::BODY_SOLID_ALDER_BASS),
+    neck: Pick::Use(&crate::components::NECK_MAPLE_BASS_34_20),
+    bridge: Pick::Use(&crate::components::BRIDGE_FENDER_BASS_STEEL),
+    controls: Some(ControlSpec::ELECTRIC),
+    ..ModelPreset::root("bass.precision", "Precision Bass", Family::Bass)
+};
+
+/// The Precision with flatwound strings: a variation of the model by the preset inheritance (only the strings
+/// change; the age control moves along the flatwound set's own, gentler, age curve).
+pub static PRECISION_BASS_FLATWOUND: ModelPreset = ModelPreset {
+    strings: Pick::Use(&crate::components::FLATWOUND_SS),
+    ..ModelPreset::over("bass.precision-flatwound", "Precision Bass, flatwounds", &PRECISION_BASS)
+};
+
 /// Ad-hoc tweaks on any component field at the model level.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ModelOverrides {
@@ -723,5 +745,27 @@ mod tests {
         let a = BASS.resolve();
         let b = a;
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn the_precision_flatwound_is_a_variation_that_changes_only_the_strings() {
+        let r = PRECISION_BASS.resolve();
+        let f = PRECISION_BASS_FLATWOUND.resolve();
+        assert_eq!(PRECISION_BASS_FLATWOUND.depth(), Some(2));
+        assert_eq!(f.strings.winding, Winding::Flat);
+        assert_eq!(r.strings.winding, Winding::Round);
+        assert!(f.strings.t60_high_s < 0.5 * r.strings.t60_high_s, "flats damp the highs more");
+        assert!(f.strings.t60_low_s < r.strings.t60_low_s);
+        assert_eq!(f.pickups, r.pickups);
+        assert_eq!(f.body, r.body);
+        assert_eq!(f.neck, r.neck);
+        assert_eq!(f.bridge, r.bridge);
+        // the age control moves along each set's own curve: the flats' highs have less left to lose
+        let age = |p: &'static ModelPreset| {
+            let p = p.resolve();
+            let c = Controls { strings: 1.0, ..Controls::default() };
+            p.tuned(&c).params.strings.t60_high_s / p.strings.t60_high_s
+        };
+        assert!(age(&PRECISION_BASS_FLATWOUND) > age(&PRECISION_BASS), "flats age less");
     }
 }

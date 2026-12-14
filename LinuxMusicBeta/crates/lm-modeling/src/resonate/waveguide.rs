@@ -28,6 +28,9 @@
 //! Cost of a retune: the design is one loss fit, one dispersion fit and a few trigonometric sweeps over at most 20
 //! partials, about 0.2 ms: done at note start, not per sample.
 
+use super::age::{AgeLaw, BEAT_PARTIALS, BeatBank};
+use super::dead_spots::{DeadSpotTable, EndAbsorber};
+use super::polarisation::{Plane, PolarisationParams};
 use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
 use std::sync::{Arc, Mutex, Weak};
 use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
@@ -117,6 +120,15 @@ pub struct StringParams {
     /// The pitch grid of the project (A4, temperament, stretch): the waveguide's design table has a node on every
     /// key of it, so a note-on at a key lands on a node.
     pub tuning: TuningGrid,
+    /// The second polarisation (off by default: single plane, bit for bit).
+    pub polarisation: PolarisationParams,
+    /// String age `0 ..= 1` (0 new): the waveguide applies the pitch drift and the false beats from it; the T60
+    /// curve and inharmonicity are aged by [`StringParams::aged`](StringParams::aged), which also sets this.
+    pub age: f32,
+    /// The law `age` follows.
+    pub age_law: AgeLaw,
+    /// Neck dead-spot table (`None`: no extra loss at the fretted end). Needs [`Waveguide::set_fret`].
+    pub dead_spots: Option<&'static DeadSpotTable>,
 }
 
 impl Default for StringParams {
@@ -135,6 +147,10 @@ impl Default for StringParams {
             glide_s: 0.005,
             length_m: 0.65,
             tuning: TuningGrid::EQUAL,
+            polarisation: PolarisationParams::OFF,
+            age: 0.0,
+            age_law: AgeLaw::NEW,
+            dead_spots: None,
         }
     }
 }
@@ -434,7 +450,7 @@ fn damper_nepers(f1: f64, damped_t60: f64) -> f64 {
 /// The fretted end's state: a smoothed gain, a unity-DC one-pole low-pass (the finger's flesh and the fret) and a
 /// one-sided limiter (rattle). Bypassed exactly (bit for bit) while `on` is false.
 #[derive(Debug)]
-struct FretEnd {
+pub(super) struct FretEnd {
     on: bool,
     g: f32,
     a: f32,
@@ -445,7 +461,7 @@ struct FretEnd {
     clear: f32,
     /// Displacement of the string a fret spacing from the fretted end (leaky integral of its velocity), tap units.
     disp: f32,
-    y: f32,
+    pub(super) y: f32,
     /// Peak envelope of the wave arriving at the fret (decays over ~40 ms at 48 kHz).
     env: f32,
     /// Phase delay of the low-pass at the sounding pitch, samples (the loop is shortened by it).
@@ -453,12 +469,25 @@ struct FretEnd {
 }
 
 impl FretEnd {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self { on: false, g: 1.0, a: 0.0, buzz: 0.0, gt: 1.0, at: 0.0, buzzt: 0.0, clear: f32::INFINITY, disp: 0.0, y: 0.0, env: 0.0, delay: 0.0 }
     }
 
+    /// The finger's targets (smoothed inside).
+    pub(super) fn set_target(&mut self, g: f32, a: f32, buzz: f32, clear: f32) {
+        let off = g >= 1.0 && a == 0.0 && buzz == 0.0;
+        if !off && !self.on {
+            self.y = 0.0;
+        }
+        self.on = !off;
+        self.gt = g;
+        self.at = a;
+        self.buzzt = buzz;
+        self.clear = clear;
+    }
+
     #[inline]
-    fn tick(&mut self, x: f32, vel: f32, pole: f32, gain: f32) -> f32 {
+    pub(super) fn tick(&mut self, x: f32, vel: f32, pole: f32, gain: f32) -> f32 {
         self.disp = flush(self.disp * pole + vel * gain);
         self.env = (self.env * 0.9995).max(x.abs());
         let env = self.env;
@@ -495,7 +524,7 @@ impl FretEnd {
         out
     }
 
-    fn settled_off(&self) -> bool {
+    pub(super) fn settled_off(&self) -> bool {
         !self.on && self.g == 1.0 && self.a == 0.0 && self.buzz == 0.0
     }
 }
@@ -564,7 +593,25 @@ pub struct Waveguide {
     /// The rails' lengths at construction (the open string, samples): the physical scale of the excitation point,
     /// the pickup and the taps, which are fixed on the string and do not move when the vibrating length changes.
     ref_tau: [f64; 2],
+    /// The horizontal plane (always allocated at construction, so enabling it never allocates), and whether it runs.
+    pol: Option<Box<Plane>>,
+    pol_on: bool,
+    /// Cosine and sine of the bridge rotation between the planes.
+    rot: (f32, f32),
+    /// Cosine and sine of the pluck's angle between the planes.
+    pluck: (f32, f32),
+    /// Parallel resonators of the false beats (polarisations off) and the ratio of each tap's mode shape at each
+    /// partial to the pickup's.
+    beat: BeatBank,
+    beat_tap: [[f32; BEAT_PARTIALS]; MAX_TAPS],
+    /// The fretted end's neck absorber (dead spots) and the fret it is set for.
+    absorber: EndAbsorber,
+    fret_n: u8,
 }
+
+/// The most the second plane's rails may differ from the first's, samples (the injection ages keep clear of the
+/// rail ends by 3).
+const PLANE_MAX_OFFSET: f64 = 2.5;
 
 /// Bends up to this many semitones (either way) from the designed pitch keep the loop's filters as designed; the
 /// rail lengths and reads move with the pitch, the filter phases are evaluated at the new pitch.
@@ -599,6 +646,16 @@ impl Waveguide {
             let b = f64::from(self.left.tap(n));
             e += b * b;
         }
+        if let (Some(pl), true) = (self.pol.as_deref(), self.pol_on) {
+            for n in 0..lr.min(pl.right.max_delay()) {
+                let a = f64::from(pl.right.tap(n));
+                e += a * a;
+            }
+            for n in 0..ll.min(pl.left.max_delay()) {
+                let b = f64::from(pl.left.tap(n));
+                e += b * b;
+            }
+        }
         e
     }
 
@@ -615,14 +672,20 @@ impl Waveguide {
     /// reads of the next tick are the rails one sample older, at one sample less of age, and nothing else
     /// touches them before the injection. No bookkeeping of past injections is needed.
     pub fn contact_state(&self) -> ContactState {
-        let free = self.right.read_linear(self.exc_age_r - 1.0)
+        let mut free = self.right.read_linear(self.exc_age_r - 1.0)
             + self.left.read_linear(self.exc_age_l - 1.0);
+        if let (Some(pl), true) = (self.pol.as_deref(), self.pol_on) {
+            // the pluck's force splits between the planes, the contact reads the same mix back
+            let fh = pl.right.read_linear(self.exc_age_r - 1.0) + pl.left.read_linear(self.exc_age_l - 1.0);
+            free = self.pluck.0 * free + self.pluck.1 * fh;
+        }
         // same-sample read-back of a linear split: each rail gets half the force at (1-f, f); the read is the
         // same two taps, so a rail returns half of (1-f)^2 + f^2 of it
         let s = |d: f64| {
             let f = d - d.floor();
             (1.0 - f) * (1.0 - f) + f * f
         };
+        // with two planes the read-back is the same: the force splits cos, sin and the contact reads cos, sin
         let coupling = 0.5 * (s(self.exc_age_r) + s(self.exc_age_l));
         ContactState { free_velocity: free, coupling: coupling as f32 }
     }
@@ -702,7 +765,16 @@ impl Waveguide {
         }
         self.wr = read3_weights(self.dr);
         self.wl = read3_weights(self.dl);
+        self.sync_plane_weights();
         self.positions();
+    }
+
+    /// The horizontal plane's read weights follow the vertical's by a constant offset.
+    fn sync_plane_weights(&mut self) {
+        if let (Some(pl), true) = (self.pol.as_deref_mut(), self.pol_on) {
+            pl.wr = read3_weights((self.dr + pl.read_off[0]).max(1.0));
+            pl.wl = read3_weights((self.dl + pl.read_off[1]).max(1.0));
+        }
     }
 
     /// Velocity gain of a rail read whose delay changes by `step` samples per sample (a termination that moves: the
@@ -725,6 +797,112 @@ impl Waveguide {
         let n = damper_nepers(self.pitch, f64::from(self.p.damped_t60_s));
         let g = f64::from(self.base_g) * libm::exp(-f64::from(self.damp) * n);
         self.loss.set_gain_target(g as f32);
+        if let Some(pl) = self.pol.as_deref_mut() {
+            pl.loss.set_gain_target(g as f32 * self.p.polarisation.loss_scale.clamp(0.0, 1.0));
+        }
+    }
+
+    /// Set the fret the string is pressed at (0 = open), for the neck dead-spot table. Control rate.
+    pub fn set_fret(&mut self, fret: u8) {
+        self.fret_n = fret;
+        self.absorber.set(self.p.dead_spots, fret, self.fs);
+        if let Some(pl) = self.pol.as_deref_mut() {
+            pl.absorber.set(self.p.dead_spots, fret, self.fs);
+        }
+    }
+
+    /// True while the horizontal plane runs.
+    pub fn polarisations_on(&self) -> bool {
+        self.pol_on
+    }
+
+    /// Pitch of the second plane relative to the first and the rotation at the bridge now, `(cents, coupling)`:
+    /// the polarisation parameters plus the false beats of the string's age.
+    pub fn plane_detune_and_coupling(&self) -> (f32, f32) {
+        let g = self.p.age_law.beat_gate(self.p.age);
+        let pp = &self.p.polarisation;
+        (pp.detune_cents + self.p.age_law.beat_cents * g, (pp.coupling + self.p.age_law.coupling_max * g).clamp(0.0, 0.5))
+    }
+
+    /// Horizontal plane: offsets of its rails against the first's for the pitch `hz` (the first's `tau`, `read`).
+    fn plane_offsets(&self, hz: f64) -> ([f64; 2], [f64; 2]) {
+        let (cents, _) = self.plane_detune_and_coupling();
+        let (t1, r1) = Self::loop_targets(self.fs, hz, &self.design);
+        let big = t1[0].max(t1[1]).max(1.0);
+        let lim = 1731.2 * PLANE_MAX_OFFSET / big;
+        let cents = f64::from(cents).clamp(-20.0, 20.0).clamp(-lim, lim);
+        let hz_h = hz * libm::pow(2.0, cents / 1200.0);
+        let (t1h, r1h) = Self::loop_targets(self.fs, hz_h, &self.design);
+        ([t1h[0] - t1[0], t1h[1] - t1[1]], [r1h[0] - r1[0], r1h[1] - r1[1]])
+    }
+
+    /// Everything the polarisations and the false beats derive from the parameters and the pitch: the second
+    /// plane (preallocated at construction), its offsets, the bridge rotation and the pluck split, the
+    /// beat bank and its tap ratios. Control rate.
+    fn retarget_planes(&mut self, hz: f64) {
+        let pp = self.p.polarisation;
+        let want = pp.enabled;
+        if want != self.pol_on {
+            let (g, a, bz, cl) = (self.fret.gt, self.fret.at, self.fret.buzzt, self.fret.clear);
+            if let Some(pl) = self.pol.as_deref_mut() {
+                pl.clear();
+                pl.fret.set_target(g, a, bz, cl);
+                pl.absorber.set(self.p.dead_spots, self.fret_n, self.fs);
+            }
+            self.pol_on = want;
+        }
+        if self.pol_on {
+            let (_, eps) = self.plane_detune_and_coupling();
+            let eps = eps.clamp(0.0, 0.5);
+            self.rot = (libm::sqrtf(1.0 - eps * eps), eps);
+            let th = pp.pluck_h.clamp(0.0, 1.0) * core::f32::consts::FRAC_PI_2;
+            self.pluck = if th == 0.0 { (1.0, 0.0) } else { (libm::cosf(th), libm::sinf(th)) };
+            let (to, ro) = self.plane_offsets(hz);
+            let bs = pp.bridge_scale.clamp(0.0, 1.0);
+            let (design, fs, bridge) = (self.design, self.fs, self.bridge_gain);
+            if let Some(pl) = self.pol.as_deref_mut() {
+                pl.tau_off = to;
+                pl.read_off = ro;
+                pl.bridge_gain = bridge * bs;
+                pl.disp.set(&design.biquad);
+                pl.loss.set(&design.loss, fs);
+            }
+            self.beat.design(self.fs, hz, 0.0, 0.0, 0.0, &self.p.t60);
+        } else {
+            let g = self.p.age_law.beat_gate(self.p.age);
+            let depth = self.p.age_law.beat_depth * g;
+            self.beat.design(
+                self.fs,
+                hz,
+                f64::from(self.p.inharmonicity),
+                self.p.age_law.beat_cents * g,
+                depth,
+                &self.p.t60,
+            );
+        }
+        self.sync_plane_weights();
+    }
+
+    /// Ratio of each beat resonator's mode shape at each tap to its shape at the pickup (`sin(k pi x)`, the
+    /// resonators are fed and read at the pickup).
+    fn beat_ratios(&mut self) {
+        if !self.beat.is_on() {
+            return;
+        }
+        let lr = self.tau_now[0].max(8.0);
+        let scale = self.ref_tau[1];
+        let frac = |d: f64| (d.clamp(3.0, lr - 3.0) / lr) as f32;
+        let xp = frac(f64::from(self.p.pickup_pos) * scale);
+        for i in 0..self.tap_count {
+            let xt = frac(self.tap_d[i]);
+            for j in 0..self.beat.len() {
+                let k = f32::from(self.beat.order[j]);
+                let sp = libm::sinf(k * core::f32::consts::PI * xp);
+                let st = libm::sinf(k * core::f32::consts::PI * xt);
+                let den = if sp < 0.0 { -sp.abs().max(0.25) } else { sp.max(0.25) };
+                self.beat_tap[i][j] = (st / den).clamp(-4.0, 4.0);
+            }
+        }
     }
 
     /// Re-terminate at `hz` with an explicit glide time (seconds); 0 jumps. A bend within [`BEND_RANGE`] of the
@@ -762,9 +940,12 @@ impl Waveguide {
     fn retermination_with(&mut self, hz: f32, glide_s: f32, force_design: bool) {
         let fs = self.fs;
         let hz_set = f64::from(hz).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        // string creep: the age lowers the sounding pitch, the nominal pitch is kept (a retune does not compound it)
+        let trim = self.p.age_law.pitch_ratio(self.p.age);
+        let hz_play = if trim == 1.0 { hz_set } else { hz_set * trim };
         // the fretted end's low-pass adds phase delay at the fundamental: the rails are shortened by it so the
         // string sounds at the pitch asked for
-        let hz = (fs / (fs / hz_set - self.fret.delay).max(4.0)).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        let hz = (fs / (fs / hz_play - self.fret.delay).max(4.0)).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
         // within the bend range, in semitones
         let near = (hz / self.design_hz).log2().abs() * 12.0 <= BEND_RANGE;
         if force_design || !near {
@@ -801,6 +982,7 @@ impl Waveguide {
         self.mot_gain = (TWO_PI * hz / fs) as f32;
         self.mot_pole = libm::exp(-TWO_PI * hz / fs / 8.0) as f32;
         self.tap_pole = libm::exp(-TWO_PI * hz / fs / 16.0) as f32;
+        self.retarget_planes(hz);
         self.apply_damp_gain();
         self.tau_target = tau;
         self.read_target = read;
@@ -823,7 +1005,9 @@ impl Waveguide {
             self.wr = read3_weights(self.dr);
             self.wl = read3_weights(self.dl);
         }
+        self.sync_plane_weights();
         self.positions();
+        self.beat_ratios();
     }
 }
 
@@ -898,8 +1082,18 @@ impl Stage for Waveguide {
             tau_step: [0.0; 2],
             read_target: design.read_delay,
             ref_tau: design.tau_eff,
+            // the second plane's rails are always allocated here: enabling the polarisations later only flips a flag
+            pol: Some(Box::new(Plane::new(&design, fs, cap + 64))),
+            pol_on: false,
+            rot: (1.0, 0.0),
+            pluck: (1.0, 0.0),
+            beat: BeatBank::off(),
+            beat_tap: [[0.0; BEAT_PARTIALS]; MAX_TAPS],
+            absorber: EndAbsorber::off(),
+            fret_n: 0,
         };
         w.retermination(p.pitch_hz, 0.0);
+        w.absorber.set(p.dead_spots, 0, fs);
         w
     }
 
@@ -912,6 +1106,8 @@ impl Stage for Waveguide {
         // full design at run time (counted): the model should hand over a new table first (`retune_with_table`)
         self.table_ok = self.table.matches(self.fs, p);
         self.retermination_with(self.pitch as f32, glide, true);
+        let n = self.fret_n;
+        self.set_fret(n);
     }
 
     fn reset(&mut self) {
@@ -920,6 +1116,11 @@ impl Stage for Waveguide {
         self.disp.reset();
         self.loss.reset();
         self.fret.y = 0.0;
+        self.absorber.reset();
+        self.beat.reset();
+        if let Some(pl) = self.pol.as_deref_mut() {
+            pl.clear();
+        }
         self.drive = 0.0;
         self.env = 0.0;
         self.mot = 0.0;
@@ -932,6 +1133,7 @@ impl Stage for Waveguide {
         self.tau_now = self.tau_target;
         self.wr = read3_weights(self.dr);
         self.wl = read3_weights(self.dl);
+        self.sync_plane_weights();
         self.positions();
     }
 
@@ -958,7 +1160,6 @@ impl Resonator for Waveguide {
     }
 
     fn set_fret_contact(&mut self, c: &FretContact) {
-        let f = &mut self.fret;
         let g = if c.gain.is_finite() { c.gain.clamp(0.0, 1.0) } else { 1.0 };
         let nyq_part = 0.45 * self.fs as f32;
         let a = if c.cutoff_hz.is_finite() && c.cutoff_hz < nyq_part {
@@ -967,15 +1168,12 @@ impl Resonator for Waveguide {
             0.0
         };
         let buzz = if c.buzz.is_finite() { c.buzz.clamp(0.0, 1.0) } else { 0.0 };
-        let off = g >= 1.0 && a == 0.0 && buzz == 0.0;
-        if !off && !f.on {
-            f.y = 0.0;
+        let clear = if c.clearance > 0.0 { c.clearance } else { f32::INFINITY };
+        self.fret.set_target(g, a, buzz, clear);
+        if let Some(pl) = self.pol.as_deref_mut() {
+            pl.fret.set_target(g, a, buzz, clear);
         }
-        f.on = !off;
-        f.gt = g;
-        f.at = a;
-        f.buzzt = buzz;
-        f.clear = if c.clearance > 0.0 { c.clearance } else { f32::INFINITY };
+        let f = &mut self.fret;
         let w = TWO_PI * self.pitch / self.fs;
         let delay = if a > 0.0 {
             let a = f64::from(a);
@@ -997,8 +1195,11 @@ impl Resonator for Waveguide {
 
     fn tick(&mut self, force_in: f32) -> ResonatorOut {
         let force_in = if force_in.is_finite() { force_in } else { 0.0 };
+        let dop_l = self.doppler(self.dl_step);
+        let dop_r = self.doppler(self.dr_step);
+        let two = self.pol_on && self.pol.is_some();
         // nut end: left rail out -> dispersion -> loss -> reflection -> right rail in
-        let b = self.doppler(self.dl_step) * self.left.read3_with(self.wl.0, &self.wl.1);
+        let b = dop_l * self.left.read3_with(self.wl.0, &self.wl.1);
         let d = self.disp.tick(b);
         let lo = self.loss.tick(d);
         let lo = if self.fret.settled_off() {
@@ -1011,36 +1212,109 @@ impl Resonator for Waveguide {
             let vel = self.right.read_linear(lr - d) + self.left.read_linear(d);
             self.fret.tick(lo, vel, self.tap_pole, self.tap_gain)
         };
+        let lo = if self.absorber.is_on() { self.absorber.tick(lo) } else { lo };
         let c = flush(self.nut_gain * lo);
         if !c.is_finite() {
             self.reset();
             return ResonatorOut::default();
         }
         self.right.write(c);
-        // bridge end
-        let a = self.doppler(self.dr_step) * self.right.read3_with(self.wr.0, &self.wr.1);
-        let vl = flush(self.bridge_gain * a + self.drive);
-        self.drive = 0.0;
-        self.left.write(vl);
-        // excitation, then what the contact and the pickup see
-        if force_in != 0.0 {
-            self.right.add_at(self.exc_age_r, 0.5 * force_in);
-            self.left.add_at(self.exc_age_l, 0.5 * force_in);
+        // the second plane's nut end
+        let mut bh = 0.0f32;
+        if two && let Some(pl) = self.pol.as_deref_mut() {
+            bh = dop_l * pl.left.read3_with(pl.wl.0, &pl.wl.1);
+            let dh = pl.disp.tick(bh);
+            let loh = pl.loss.tick(dh);
+            let loh = if pl.fret.settled_off() {
+                pl.fret.y = loh;
+                loh
+            } else {
+                let lr = self.tau_now[0];
+                let d = (lr * (1.0 - 1.0 / 18.0)).clamp(3.0, lr.min(self.tau_now[1]) - 4.0);
+                let vel = pl.right.read_linear(lr - d) + pl.left.read_linear(d);
+                pl.fret.tick(loh, vel, self.tap_pole, self.tap_gain)
+            };
+            let loh = if pl.absorber.is_on() { pl.absorber.tick(loh) } else { loh };
+            let ch = flush(self.nut_gain * loh);
+            pl.right.write(if ch.is_finite() { ch } else { 0.0 });
         }
-        let contact = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
-        let pick_v = self.right.read_linear(self.pick_age_r) + self.left.read_linear(self.pick_age_l);
+        // bridge end
+        let a = dop_r * self.right.read3_with(self.wr.0, &self.wr.1);
+        let mut ah = 0.0f32;
+        let bridge_force;
+        if two && let Some(pl) = self.pol.as_deref_mut() {
+            ah = dop_r * pl.right.read3_with(pl.wr.0, &pl.wr.1);
+            // the bridge couples the planes by a rotation (energy-preserving), then each reflects with its own gain
+            let (cr, sr) = self.rot;
+            let mv = cr * a + sr * ah;
+            let mh = cr * ah - sr * a;
+            let vl = flush(self.bridge_gain * mv + self.drive);
+            self.drive = 0.0;
+            self.left.write(vl);
+            pl.left.write(flush(pl.bridge_gain * mh));
+            bridge_force = a - self.bridge_gain * mv;
+        } else {
+            let vl = flush(self.bridge_gain * a + self.drive);
+            self.drive = 0.0;
+            self.left.write(vl);
+            bridge_force = a - self.bridge_gain * a;
+        }
+        // excitation, then what the contact and the pickup see
+        let contact;
+        if two && let Some(pl) = self.pol.as_deref_mut() {
+            if force_in != 0.0 {
+                let (fv, fh) = (self.pluck.0 * force_in, self.pluck.1 * force_in);
+                self.right.add_at(self.exc_age_r, 0.5 * fv);
+                self.left.add_at(self.exc_age_l, 0.5 * fv);
+                pl.right.add_at(self.exc_age_r, 0.5 * fh);
+                pl.left.add_at(self.exc_age_l, 0.5 * fh);
+            }
+            let cv = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
+            let ch = pl.right.read_linear(self.exc_age_r) + pl.left.read_linear(self.exc_age_l);
+            contact = self.pluck.0 * cv + self.pluck.1 * ch;
+        } else {
+            if force_in != 0.0 {
+                self.right.add_at(self.exc_age_r, 0.5 * force_in);
+                self.left.add_at(self.exc_age_l, 0.5 * force_in);
+            }
+            contact = self.right.read_linear(self.exc_age_r) + self.left.read_linear(self.exc_age_l);
+        }
+        let mut pick_v = self.right.read_linear(self.pick_age_r) + self.left.read_linear(self.pick_age_l);
+        if two && let Some(pl) = self.pol.as_deref() {
+            let rh = self.p.polarisation.read_h;
+            if rh > 0.0 {
+                let ph = pl.right.read_linear(self.pick_age_r) + pl.left.read_linear(self.pick_age_l);
+                pick_v += rh.min(1.0) * (ph - pick_v);
+            }
+        }
+        let mut beat_loud = false;
+        if self.beat.is_on() {
+            pick_v += self.beat.tick(pick_v);
+            beat_loud = !self.beat.is_quiet(crate::chain::SLEEP_LEVEL);
+        }
         self.mot = flush(self.mot * self.mot_pole + pick_v * self.mot_gain);
         let level = crate::chain::SLEEP_LEVEL;
-        let mut loud = [b, d, lo, a, force_in, contact, pick_v, self.mot].iter().any(|v| v.abs() >= level);
+        let mut loud = beat_loud
+            || [b, d, lo, a, force_in, contact, pick_v, self.mot, bh, ah].iter().any(|v| v.abs() >= level);
         for i in 0..self.tap_count {
-            let v = self.right.read_linear(self.tap_age_r[i]) + self.left.read_linear(self.tap_age_l[i]);
+            let mut v = self.right.read_linear(self.tap_age_r[i]) + self.left.read_linear(self.tap_age_l[i]);
+            if self.beat.is_on() {
+                for j in 0..self.beat.len() {
+                    v += self.beat.out[j] * self.beat_tap[i][j];
+                }
+            }
             self.tap_vel[i] = v;
             self.tap_disp[i] = flush(self.tap_disp[i] * self.tap_pole + v * self.tap_gain);
             loud |= v.abs() >= level || self.tap_disp[i].abs() >= level;
+            if two && let Some(pl) = self.pol.as_deref_mut() {
+                let vh = pl.right.read_linear(self.tap_age_r[i]) + pl.left.read_linear(self.tap_age_l[i]);
+                pl.tap_vel[i] = vh;
+                pl.tap_disp[i] = flush(pl.tap_disp[i] * self.tap_pole + vh * self.tap_gain);
+                loud |= vh.abs() >= level || pl.tap_disp[i].abs() >= level;
+            }
         }
         self.quiet_run = if loud { 0 } else { self.quiet_run.saturating_add(1) };
-        let bridge_force = a - self.bridge_gain * a;
-        self.env = (self.env * 0.9998).max(a.abs()).max(force_in.abs());
+        self.env = (self.env * 0.9998).max(a.abs()).max(ah.abs()).max(force_in.abs());
         // the glide moves the rails for the next sample: it is applied after this sample's reads, so the contact
         // state the exciter takes before the next tick (`contact_state`) is at the very ages that tick will use
         self.advance_glide();
@@ -1064,15 +1338,25 @@ impl Resonator for Waveguide {
         }
         self.tap_count = n;
         self.positions();
+        self.beat_ratios();
     }
 
-    /// Single polarisation: the horizontal displacement and motion are zero (the string moves in one plane).
+    /// Single polarisation (the default): the horizontal displacement and motion are zero. With
+    /// `polarisation.enabled` they are the second plane's taps.
     fn read_taps(&self, out: &mut TapReading) {
         out.count = self.tap_count as u8;
         out.displacement = self.tap_disp;
-        out.displacement_h = [0.0; MAX_TAPS];
         out.velocity = self.tap_vel;
-        out.motion_h = 0.0;
+        match self.pol.as_deref() {
+            Some(pl) if self.pol_on => {
+                out.displacement_h = pl.tap_disp;
+                out.motion_h = pl.tap_disp[0];
+            }
+            _ => {
+                out.displacement_h = [0.0; MAX_TAPS];
+                out.motion_h = 0.0;
+            }
+        }
     }
 }
 

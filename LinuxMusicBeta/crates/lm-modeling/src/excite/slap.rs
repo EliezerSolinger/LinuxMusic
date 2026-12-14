@@ -41,16 +41,12 @@ pub struct FretParams {
     pub oversample: u8,
 }
 
-impl Default for FretParams {
-    fn default() -> Self {
-        Self {
-            gap_m: 0.0012,
-            stiffness: 1.0e7,
-            exponent: 1.5,
-            damping: 0.5,
-            string_impedance: 1.5,
-            oversample: 2,
-        }
+impl FretParams {
+    /// The fret of a string of impedance `string_impedance` (`sqrt(T mu)`, kg/s): a gap of 1.2 mm, a Hunt-Crossley
+    /// contact of `K = 1e10` (peak penetration under 1 micron at 48 kHz; the earlier 1e7 sank 25 to 74 microns). There is no `Default`: a flat impedance guessed for every string made slaps sound alike
+    /// across the neck, so the caller names the string (`StringSet::impedance_at`).
+    pub fn for_string(string_impedance: f32) -> Self {
+        Self { gap_m: 0.0012, stiffness: 1.0e10, exponent: 1.5, damping: 0.5, string_impedance, oversample: 2 }
     }
 }
 
@@ -227,9 +223,10 @@ pub struct SlapParams {
     pub fret: FretParams,
 }
 
-impl Default for SlapParams {
-    fn default() -> Self {
-        let z = 1.5;
+impl SlapParams {
+    /// The slap of a string of impedance `z` (`sqrt(T mu)`, kg/s) for the thumb, the hook and the fret alike. There
+    /// is no `Default`: the impedance must come from the string set (see [`SlapParams::for_string_set`]).
+    pub fn for_string(z: f32) -> Self {
         Self {
             thumb: HammerParams {
                 mass_kg: 0.015,
@@ -253,9 +250,16 @@ impl Default for SlapParams {
                 engage_s: 0.002,
                 soft_travel: 0.5,
                 string_impedance: z,
+                stick_s: [0.0, 0.0],
             },
-            fret: FretParams { string_impedance: z, ..FretParams::default() },
+            fret: FretParams::for_string(z),
         }
+    }
+
+    /// The slap of the string of `set` that sounds `hz` on a scale of `scale_m` metres
+    /// (`StringSet::impedance_at`).
+    pub fn for_string_set(set: &crate::components::StringSet, scale_m: f32, hz: f32) -> Self {
+        Self::for_string(set.impedance_at(scale_m, hz))
     }
 }
 
@@ -370,7 +374,7 @@ mod tests {
 
     fn slap_run(vel: f32, pop: bool, n: usize) -> (Slap, Vec<f32>, Vec<f32>) {
         let mut w = string(98.0, 0.15);
-        let mut e = Slap::new(&SlapParams::default(), SampleRate::new(FS));
+        let mut e = Slap::new(&SlapParams::for_string(1.5), SampleRate::new(FS));
         e.trigger(&SlapHit { velocity: vel, pop });
         let (outs, forces) = run(&mut e, &mut w, n);
         (e, forces, outs.iter().map(|o| o.bridge_force).collect())
@@ -379,7 +383,7 @@ mod tests {
     #[test]
     fn slap_collision_is_bounded_and_only_happens_when_the_string_reaches_the_fret() {
         let mut w = string(98.0, 0.15);
-        let p = SlapParams { thumb: HammerParams { v_min: 0.02, ..SlapParams::default().thumb }, ..SlapParams::default() };
+        let p = SlapParams { thumb: HammerParams { v_min: 0.02, ..SlapParams::for_string(1.5).thumb }, ..SlapParams::for_string(1.5) };
         let mut e = Slap::new(&p, SampleRate::new(FS));
         e.trigger(&SlapHit { velocity: 0.0, pop: false });
         let (outs, _) = run(&mut e, &mut w, 48_000);
@@ -392,10 +396,60 @@ mod tests {
         assert!(hard.max_penetration_m() < 0.0012, "{}", hard.max_penetration_m());
     }
 
+    /// (velocity, pop, peak penetration in metres, contact samples, 3 to 6 kHz level of the bridge force) over the
+    /// velocities for a string of impedance `z`, pitch `hz` and fret stiffness `k`, at the 48 kHz of the bench
+    fn penetration(z: f32, hz: f32, k: f32) -> Vec<(f32, bool, f32, u64, f64)> {
+        let mut v = Vec::new();
+        for pop in [false, true] {
+            for vel in [0.1f32, 0.3, 0.5, 0.7, 0.85, 1.0] {
+                let mut p = SlapParams::for_string(z);
+                p.fret.stiffness = k;
+                // the pop reaches the fret only with a close one (its pull is 6 mm at most, the string swings back through)
+                p.fret.gap_m = if pop { 0.0004 } else { 0.0012 };
+                let mut w = string(hz, if pop { 0.4 } else { 0.15 });
+                let mut e = Slap::new(&p, SampleRate::new(FS));
+                e.trigger(&SlapHit { velocity: vel, pop });
+                let (outs, _) = run(&mut e, &mut w, 24_000);
+                let bf: Vec<f32> = outs.iter().map(|o| o.bridge_force).collect();
+                let hi = dtft(&bf[..4800], 3000.0) + dtft(&bf[..4800], 4500.0) + dtft(&bf[..4800], 6000.0);
+                v.push((vel, pop, e.max_penetration_m(), e.contact_samples(), hi));
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn fret_penetration_stays_under_a_micron_at_48_khz() {
+        // at K = 1e7 the string sank 25 to 74 microns (2 to 6 % of the 1.2 mm gap) into the fret; Bilbao and Torin's
+        // criterion for a collision is a spurious penetration far under the gap
+        for (z, hz) in [(2.5f32, 41.2f32), (1.9, 55.0), (1.4, 73.4), (1.0, 98.0)] {
+            let mut touched = 0;
+            for (vel, pop, pen, n, _) in penetration(z, hz, FretParams::for_string(z).stiffness) {
+                assert!(pen < 1.0e-6, "z {z} vel {vel} pop {pop}: penetration {pen} m");
+                touched += usize::from(n > 0);
+            }
+            assert!(touched >= 6, "z {z}: the fret is reached in only {touched} of 12 hits");
+        }
+    }
+
+    #[test]
+    fn the_slap_takes_its_impedance_from_the_string_set() {
+        use crate::components::ROUNDWOUND_NICKEL_045_105;
+        use crate::Resolve;
+        let set = ROUNDWOUND_NICKEL_045_105.try_resolve().expect("set");
+        for hz in [41.2f32, 55.0, 73.4, 98.0] {
+            let p = SlapParams::for_string_set(&set, 0.8636, hz);
+            let z = set.impedance_at(0.8636, hz);
+            assert_eq!([p.thumb.string_impedance, p.hook.string_impedance, p.fret.string_impedance], [z; 3]);
+        }
+        let (e, g) = (SlapParams::for_string_set(&set, 0.8636, 41.2), SlapParams::for_string_set(&set, 0.8636, 98.0));
+        assert!(e.fret.string_impedance > 2.0 * g.fret.string_impedance, "the strings differ");
+    }
+
     #[test]
     fn pop_pulls_then_hits_the_fret() {
         // the pop pulls the string 6 mm away and lets it snap back; it swings through to the fret side
-        let p = SlapParams { fret: FretParams { gap_m: 0.0003, ..SlapParams::default().fret }, ..SlapParams::default() };
+        let p = SlapParams { fret: FretParams { gap_m: 0.0003, ..SlapParams::for_string(1.5).fret }, ..SlapParams::for_string(1.5) };
         let mut w = string(98.0, 0.4);
         let mut e = Slap::new(&p, SampleRate::new(FS));
         e.trigger(&SlapHit { velocity: 1.0, pop: true });
@@ -408,7 +462,7 @@ mod tests {
     fn collision_adds_a_click_that_decays() {
         // same hit with the fret far away vs near: the near fret adds high-frequency energy, and the contact dies out
         let hit = |gap: f32| {
-            let p = SlapParams { fret: FretParams { gap_m: gap, ..SlapParams::default().fret }, ..SlapParams::default() };
+            let p = SlapParams { fret: FretParams { gap_m: gap, ..SlapParams::for_string(1.5).fret }, ..SlapParams::for_string(1.5) };
             let mut w = string(98.0, 0.15);
             let mut e = Slap::new(&p, SampleRate::new(FS));
             e.trigger(&SlapHit { velocity: 1.0, pop: false });
@@ -418,7 +472,7 @@ mod tests {
         let (near, e_near) = hit(0.0004);
         let (far, _) = hit(0.05);
         let hi = |x: &[f32]| dtft(&x[..9600], 4000.0) + dtft(&x[..9600], 5000.0) + dtft(&x[..9600], 6000.0);
-        assert!(hi(&near) > 1.5 * hi(&far), "{} {}", hi(&near), hi(&far));
+        assert!(hi(&near) > 1.25 * hi(&far), "{} {}", hi(&near), hi(&far));
         // decays: contacts happen early, not at the end
         let late = near[72_000..].iter().fold(0.0f32, |m, v| m.max(v.abs()));
         let early = near[..9600].iter().fold(0.0f32, |m, v| m.max(v.abs()));
@@ -435,7 +489,7 @@ mod tests {
             let rate = SampleRate::new(FS);
             let mut pl = Pluck::new(&PluckParams { peak_force_n: 8.0, string_impedance: 1.5, ..PluckParams::default() }, rate);
             pl.trigger(&PluckGesture { velocity: 1.0, position: 0.3, hz: 98.0 });
-            let mut c = FretContact::new(&FretParams { gap_m: gap, ..FretParams::default() }, rate);
+            let mut c = FretContact::new(&FretParams { gap_m: gap, ..FretParams::for_string(1.5) }, rate);
             let mut w: Waveguide = string(98.0, 0.2);
             let (mut v, mut prev_p) = (0.0f32, 0.0f32);
             let mut e0 = 0.0f64;

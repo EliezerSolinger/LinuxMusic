@@ -26,6 +26,7 @@
 
 pub mod bow;
 pub mod hammer;
+pub mod noise;
 pub mod pick;
 pub mod pluck;
 pub mod slap;

@@ -67,10 +67,15 @@ pub struct PluckParams {
     pub flesh_exponent: f32,
     /// Flesh damping on the compression rate, N s/m.
     pub flesh_damping: f32,
-    /// How far the pad drags the string before it slides off, metres.
+    /// How far the pad drags the string before it slides off at velocity 1, metres.
     pub pad_travel_m: f32,
-    /// Pad speed at velocity 0 and 1, m/s.
-    pub pad_speed: [f32; 2],
+    /// Share of `pad_travel_m` dragged at velocity 0 (the travel grows with the velocity).
+    pub pad_soft_travel: f32,
+    /// Sticking time of the pad (the string and the finger move together) at velocity 0 and at velocity 1, seconds.
+    /// The finger's speed is `travel / time`. A louder pluck sticks *longer* (Chadefaux et al. 2012: "the higher
+    /// the loudness, the longer the plucking"), which is what makes a finger dark: a long pull has little energy
+    /// above a few hundred hertz.
+    pub pad_stick_s: [f32; 2],
     /// How long the string takes to slide off the pad, seconds.
     pub pad_release_s: f32,
     /// The pad takes this long to come into full contact (the flesh meeting the string), seconds.
@@ -91,10 +96,11 @@ impl Default for PluckParams {
             scale_length_m: 0.65,
             flesh_stiffness: 1.0e5,
             flesh_exponent: 1.5,
-            flesh_damping: 2.0,
-            pad_travel_m: 0.002,
-            pad_speed: [0.04, 0.2],
-            pad_release_s: 0.003,
+            flesh_damping: 0.5,
+            pad_travel_m: 0.003,
+            pad_soft_travel: 0.2,
+            pad_stick_s: [0.012, 0.030],
+            pad_release_s: 0.002,
             pad_engage_s: 0.004,
         }
     }
@@ -236,8 +242,7 @@ impl Pluck {
             let pp = PickParams {
                 stiffness: p.flesh_stiffness,
                 travel_m: p.pad_travel_m,
-                speed_min: p.pad_speed[0],
-                speed_max: p.pad_speed[1],
+                soft_travel: p.pad_soft_travel,
                 release_min_s: p.pad_release_s,
                 release_max_s: p.pad_release_s,
                 engage_s: p.pad_engage_s,
@@ -266,8 +271,9 @@ impl Exciter for Pluck {
         self.pulse_on = true;
         if let Some(c) = &mut self.pad {
             // the pad: the speed of the finger, the mean over the pad's crossing time (wave speed 2 L f0)
-            let speed = lerp_curve(vel, self.p.pad_speed[0], self.p.pad_speed[1], 1.0);
-            c.start(f64::from(speed), 1.0, f64::from(vel));
+            let stick = f64::from(lerp_curve(vel, self.p.pad_stick_s[0], self.p.pad_stick_s[1], 1.0)).max(1e-4);
+            let speed = c.travel_at(f64::from(vel)) / stick;
+            c.start(speed, 1.0, f64::from(vel));
             let wave_speed = 2.0 * f64::from(self.p.scale_length_m.max(0.05)) * hz;
             self.pad_taps = (f64::from(self.p.pad_width_m) / wave_speed * self.fs).clamp(1.0, (PAD_HIST - 2) as f64);
             self.pad_hist = [0.0; PAD_HIST];
@@ -438,6 +444,50 @@ mod tests {
         assert!(tilt(&ff) < 0.5 * tilt(&pf), "{} {}", tilt(&ff), tilt(&pf));
         assert!(ff[9000..].iter().all(|&x| x == 0.0), "the pad lets go");
         assert!(f.is_quiet());
+    }
+
+    /// Force the fingertip gave a 55 Hz string, wave units
+    fn tip_force(p: &PluckParams, vel: f32, n: usize) -> Vec<f32> {
+        let mut w = string(55.0, 0.09);
+        let mut f = Pluck::new(p, SampleRate::new(FS));
+        f.trigger(&PluckGesture { velocity: vel, position: 0.09, hz: 55.0 });
+        run(&mut f, &mut w, n).1
+    }
+
+    #[test]
+    fn louder_fingertip_plucks_stick_longer() {
+        // Chadefaux et al. 2012: the higher the loudness, the longer the plucking
+        let p = PluckParams::fingertip().with_scale_length(0.8636).with_impedance(1.9);
+        let len = |vel: f32| {
+            let f = tip_force(&p, vel, 9600);
+            let peak = f.iter().fold(0.0f32, |m, v| m.max(v.abs()));
+            f.iter().rposition(|v| v.abs() > 1e-6 * peak).unwrap_or(0) as f32 / FS
+        };
+        let (soft, hard) = (len(0.2), len(1.0));
+        assert!(hard > 1.5 * soft, "soft {soft} s, hard {hard} s");
+        assert!(hard > 0.02 && soft > 0.008, "sticking is tens of ms: {soft} {hard}");
+    }
+
+    #[test]
+    fn a_snap_release_is_brighter_than_a_slide_off() {
+        // the string slides off the pad over a ms or two; letting go in 0.4 ms is a snap and much brighter
+        let tilt = |rel: f32| {
+            let p = PluckParams { pad_release_s: rel, ..PluckParams::fingertip().with_scale_length(0.8636).with_impedance(1.9) };
+            let f = tip_force(&p, 0.7, 9600);
+            dtft(&f, 800.0) / dtft(&f, 60.0)
+        };
+        assert!(tilt(0.0004) > 1.5 * tilt(0.002), "{} {}", tilt(0.0004), tilt(0.002));
+    }
+
+    #[test]
+    fn fingertip_velocity_does_not_get_brighter_with_loudness() {
+        // the old map (louder = faster, shorter pull) made loud plucks the bright ones; now the spectrum tilt holds
+        let p = PluckParams::fingertip().with_scale_length(0.8636).with_impedance(1.9);
+        let tilt = |vel: f32| {
+            let f = tip_force(&p, vel, 9600);
+            dtft(&f, 800.0) / dtft(&f, 60.0)
+        };
+        assert!(tilt(1.0) < 1.3 * tilt(0.3), "{} {}", tilt(1.0), tilt(0.3));
     }
 
     #[test]
