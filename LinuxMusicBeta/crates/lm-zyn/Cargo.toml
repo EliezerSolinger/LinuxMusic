@@ -1,0 +1,15 @@
+[package]
+name = "lm-zyn"
+description = "LinuxMusic: the DSP core of the ZynAddSubFX port (envelopes, LFOs, filters, unison, OscilGen, resonance), pure and deterministic"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+libm.workspace = true
+lm-dsp.workspace = true

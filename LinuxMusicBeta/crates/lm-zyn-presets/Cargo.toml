@@ -1,0 +1,16 @@
+[package]
+name = "lm-zyn-presets"
+description = "LinuxMusic: ZynAddSubFX 2.4.4 .xiz preset reader (gzip + XML) into a lossless generic JSON tree, plus the xiz2json converter and the bank inventory for curation (Z4)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1.1"
+roxmltree = "0.21"
+serde_json.workspace = true

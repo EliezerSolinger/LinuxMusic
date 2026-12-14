@@ -4258,6 +4258,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "lm-zyn"
+version = "0.1.0"
+dependencies = [
+ "libm",
+ "lm-dsp",
+]
+
+[[package]]
+name = "lm-zyn-presets"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "roxmltree 0.21.2",
+ "serde_json",
+]
+
+[[package]]
 name = "lock_api"
 version = "0.4.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
