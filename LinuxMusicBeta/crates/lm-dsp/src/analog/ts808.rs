@@ -159,6 +159,64 @@ impl State {
     }
 }
 
+/// An odd, increasing function y(x) known the other way round, x(y) with its slope: tabulated at uniform y as a cubic
+/// Hermite interpolation, so that evaluating it takes no exponential and no iteration. Past the table's last node `eval`
+/// answers `None` and the caller solves it the long way
+#[derive(Debug)]
+struct Curve {
+    x: Vec<f64>,
+    y: Vec<f64>,
+    /// dy/dx at the nodes
+    slope: Vec<f64>,
+}
+
+const CURVE_NODES: usize = 2048;
+
+impl Curve {
+    fn new() -> Self {
+        Self { x: vec![0.0; CURVE_NODES], y: vec![0.0; CURVE_NODES], slope: vec![0.0; CURVE_NODES] }
+    }
+
+    /// Fills the table (in place) from @p inverse, which gives x and dx/dy for a y; it runs from 0 to @p y_max
+    fn fill(&mut self, y_max: f64, inverse: impl Fn(f64) -> (f64, f64)) {
+        for k in 0..CURVE_NODES {
+            let y = y_max * k as f64 / (CURVE_NODES - 1) as f64;
+            let (x, dx) = inverse(y);
+            self.x[k] = x;
+            self.y[k] = y;
+            self.slope[k] = 1.0 / dx;
+        }
+    }
+
+    #[inline]
+    fn eval(&self, x: f64, hint: &mut usize) -> Option<f64> {
+        let a = x.abs();
+        let last = CURVE_NODES - 1;
+        if a >= self.x[last] {
+            return None;
+        }
+        let mut k = (*hint).min(last - 1);
+        if self.x[k] > a || self.x[k + 1] <= a {
+            if k > 0 && self.x[k - 1] <= a && self.x[k] > a {
+                k -= 1;
+            } else if k + 2 <= last && self.x[k + 1] <= a && self.x[k + 2] > a {
+                k += 1;
+            } else {
+                k = self.x.partition_point(|&v| v <= a).saturating_sub(1).min(last - 1);
+            }
+        }
+        *hint = k;
+        let h = self.x[k + 1] - self.x[k];
+        let t = (a - self.x[k]) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let y = (2.0 * t3 - 3.0 * t2 + 1.0) * self.y[k]
+            + (t3 - 2.0 * t2 + t) * h * self.slope[k]
+            + (-2.0 * t3 + 3.0 * t2) * self.y[k + 1]
+            + (t3 - t2) * h * self.slope[k + 1];
+        Some(y.copysign(x))
+    }
+}
+
 /// A TS808, one channel
 #[derive(Debug)]
 pub struct Ts808 {
@@ -175,6 +233,12 @@ pub struct Ts808 {
     ic: f64,
     pole: f64,
     pole_state: f64,
+    /// The feedback node's table (volts for the current the rest leaves to the diodes) and its last segment
+    curve: Curve,
+    hint: usize,
+    /// The 51 pF's trapezoid conductance, and the node's linear conductance with it
+    gc: f64,
+    g_total: f64,
     up: Upsampler<1>,
     down: Downsampler<1>,
     /// The footswitch's crossfade, 0 (bypassed) to 1 (in), and its step per sample
@@ -206,6 +270,10 @@ impl Ts808 {
             ic: 0.0,
             pole: 0.0,
             pole_state: 0.0,
+            curve: Curve::new(),
+            hint: 0,
+            gc: 2.0 * C4 * rate,
+            g_total: 0.0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             engaged: 1.0,
@@ -224,6 +292,13 @@ impl Ts808 {
             let noise_gain = 1.0 + self.feedback / R6;
             let f = (GBW / noise_gain).min(200e3);
             self.pole = 1.0 - crate::math::exp(-2.0 * core::f64::consts::PI * f / self.rate);
+            let total = 1.0 / self.feedback + self.gc;
+            self.g_total = total;
+            self.curve.fill(0.9, |v| {
+                let e = v / DIODE_NVT;
+                let (ep, em) = (crate::math::exp(e), crate::math::exp(-e));
+                (total * v + DIODE_IS * (ep - em), total + DIODE_IS / DIODE_NVT * (ep + em))
+            });
         }
         if s.tone != self.settings.tone {
             let (n, d) = tone_transfer(s.tone);
@@ -252,12 +327,12 @@ impl Ts808 {
     /// 51 pF (a trapezoid) and the diode pair, solved by Newton's method from the last voltage
     #[inline]
     fn solve(&mut self, ig: f64) -> f64 {
-        let dt = 1.0 / self.rate;
-        let gc = 2.0 * C4 / dt;
+        let gc = self.gc;
         let g = 1.0 / self.feedback;
-        let mut v = self.v;
         let constant = ig + gc * self.v + self.ic;
-        for _ in 0..24 {
+        let tabulated = self.curve.eval(constant, &mut self.hint);
+        let mut v = tabulated.unwrap_or(self.v);
+        for _ in 0..if tabulated.is_some() { 0 } else { 24 } {
             let e = (v / DIODE_NVT).clamp(-40.0, 40.0);
             let ep = crate::math::exp(e);
             let em = 1.0 / ep;
