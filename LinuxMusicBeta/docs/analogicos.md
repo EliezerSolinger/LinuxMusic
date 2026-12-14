@@ -304,7 +304,9 @@ próximo.
           release, varreduras a 110 Hz e o material de teste dos plugins (dente de serra).
         Contra o circuito: assentado a 0,2 dB (0,54 em DC 0,9 a +25 dBu), os primeiros 100 ms depois de cada degrau
         a 2,2 dB; 40 e 110 Hz como o circuito; igual em 44,1 a 192 kHz (tons a 0,08 dB). 2,8 % de um núcleo por
-        canal (o circuito: 52 %). Estado versão 2, sem modo econômico
+        canal (o circuito: 52 %); depois do corte da curva do 6973 (tabela em ordem geométrica) e da ponte (tabela
+        da corrente, uma por constante de tempo): plugin estéreo 2,3 % em repouso e 2,5 % limitando forte (antes
+        4,9 % e 6,7 %), erro das tabelas abaixo de 5e-9. Estado versão 2, sem modo econômico
   - [x] Plugin `fairchild670` (Dynamics; padrão: ganho unitário, a curva 3 de fábrica, constante 3), painel 8U fiel
         (das fotos CC BY 2.0 do Wikimedia: os dois medidores com METERING BAL/ZERO/BAL, INPUT GAIN em 20 degraus,
         THRESHOLD, TIME CONSTANT, a chave AGC; no fundo o DC THRESHOLD de cada canal e a unidade de referência),

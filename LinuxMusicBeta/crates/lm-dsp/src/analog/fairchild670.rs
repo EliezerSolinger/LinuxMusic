@@ -879,6 +879,128 @@ fn bridge_current(volts: f64, ohms: f64) -> f64 {
     i
 }
 
+/// The bridge's current as a table of the voltage across it (the diodes' equation through the bridge's resistance is
+/// explicit the other way round: the slope is, so a cubic Hermite interpolation serves, error under 5e-9 of the current or of a microampere): uniform
+/// nodes a thirty-second of the diodes' thermal voltage apart where the current rises exponentially, then a geometric
+/// grid (64 to the octave, found from the float's bits) out to [`BridgeTable::TOP`] volts, past which the current is
+/// solved the long way. One per time constant (the resistance is the capacitors' companion model's)
+#[derive(Debug)]
+struct BridgeTable {
+    ohms: f64,
+    /// (i, di/dv) at the uniform nodes, 0 to [`BridgeTable::KNEE`] volts, and at the geometric ones from there
+    uniform: Vec<[f64; 2]>,
+    geometric: Vec<[f64; 2]>,
+}
+
+impl BridgeTable {
+    /// The uniform grid's end and the geometric one's start (a power of two)
+    const KNEE: f64 = 2.0;
+    const UNIFORM: usize = 826;
+    const SUB: u32 = 6;
+    const OCTAVES: usize = 6;
+    const TOP: f64 = Self::KNEE * (1 << Self::OCTAVES) as f64;
+
+    fn node(ohms: f64, v: f64) -> [f64; 2] {
+        let nv = 2.0 * DIODE_N * THERMAL;
+        let mut i = bridge_current(v, ohms);
+        if i > 0.0 {
+            // (polished: the solver stops at 1e-12 A, a node must not)
+            for _ in 0..3 {
+                i -= (ohms * i + nv * crate::math::log(1.0 + i / DIODE_IS) - v) / (ohms + nv / (DIODE_IS + i));
+            }
+        }
+        [i, 1.0 / (ohms + 2.0 * DIODE_N * THERMAL / (DIODE_IS + i))]
+    }
+
+    fn new(ohms: f64) -> Self {
+        let h = Self::KNEE / Self::UNIFORM as f64;
+        let uniform = (0..=Self::UNIFORM).map(|k| Self::node(ohms, h * k as f64)).collect();
+        let first = (1023 + 1) << Self::SUB;
+        let geometric = (0..=(Self::OCTAVES << Self::SUB))
+            .map(|k| Self::node(ohms, f64::from_bits(((first + k) as u64) << (52 - Self::SUB))))
+            .collect();
+        Self { ohms, uniform, geometric }
+    }
+
+    /// The current (A) with @p v volts across the diodes and the resistance
+    #[inline]
+    fn current(&self, v: f64) -> f64 {
+        if v <= 0.0 {
+            return 0.0;
+        }
+        let (nodes, k, h, t) = if v < Self::KNEE {
+            let x = v * (Self::UNIFORM as f64 / Self::KNEE);
+            let k = x as usize;
+            (&self.uniform, k, Self::KNEE / Self::UNIFORM as f64, x - k as f64)
+        } else if v < Self::TOP {
+            let bits = v.to_bits();
+            let k = (bits >> (52 - Self::SUB)) as usize - ((1023 + 1) << Self::SUB);
+            let node = f64::from_bits(bits & !((1u64 << (52 - Self::SUB)) - 1));
+            let octave = f64::from_bits(bits & (0x7ffu64 << 52));
+            // (the octave's power of two, exactly, and its inverse)
+            let inverse = f64::from_bits((2046u64 << 52).wrapping_sub(bits & (0x7ffu64 << 52)) & (0x7ffu64 << 52));
+            (
+                &self.geometric,
+                k,
+                octave * (1.0 / (1u32 << Self::SUB) as f64),
+                (v - node) * inverse * (1u32 << Self::SUB) as f64,
+            )
+        } else {
+            return bridge_current(v, self.ohms);
+        };
+        let (a, b) = (nodes[k], nodes[k + 1]);
+        let (t2, t3) = (t * t, t * t * t);
+        (2.0 * t3 - 3.0 * t2 + 1.0) * a[0]
+            + (t3 - 2.0 * t2 + t) * h * a[1]
+            + (-2.0 * t3 + 3.0 * t2) * b[0]
+            + (t3 - t2) * h * b[1]
+    }
+}
+
+/// The time constants' companion model at @p rate for a switch position: (the capacitors' and RU-CU's and RV-CV's
+/// steps, the conductances of the two branches, the capacitance's, the whole), the last being what the bridge's output
+/// sees in series with its source resistance
+#[derive(Clone, Copy, Debug)]
+struct Companion {
+    au: f64,
+    av: f64,
+    gu: f64,
+    gv: f64,
+    cap: f64,
+    a: f64,
+}
+
+impl Companion {
+    fn new(rate: f64, capacitance: f64, conductance: f64, [bu, bv]: [bool; 2]) -> Self {
+        let dt = 1.0 / rate;
+        let (au, av) = (dt / (RU * CU), dt / (RV * CV));
+        let (gu, gv) = (if bu { 1.0 / (RU * (1.0 + au)) } else { 0.0 }, if bv { 1.0 / (RV * (1.0 + av)) } else { 0.0 });
+        let cap = capacitance / dt;
+        Self { au, av, gu, gv, cap, a: cap + conductance + gu + gv }
+    }
+
+    /// For a time constant position (1 to 6)
+    fn at(rate: f64, position: u8) -> Self {
+        let (capacitance, conductance, branches) = time_parts(position);
+        Self::new(rate, capacitance, conductance, branches)
+    }
+}
+
+/// A time constant position's capacitance and conductance across the bridge, and its RU-CU and RV-CV branches
+fn time_parts(position: u8) -> (f64, f64, [bool; 2]) {
+    let [ct2, ct4, r68, r470, u, v] = time_switches(position);
+    (
+        C109_CT + if ct2 { CT2 } else { 0.0 } + if ct4 { CT4 } else { 0.0 },
+        1.0 / R137 + if r68 { 1.0 / R141 } else { 0.0 } + if r470 { 1.0 / R138 } else { 0.0 },
+        [u, v],
+    )
+}
+
+/// The bridge's tables for the six time constants at @p rate and the bridge's source resistance @p source
+fn bridge_tables(rate: f64, source: f64) -> Vec<BridgeTable> {
+    (1..=6).map(|p| BridgeTable::new(source + 1.0 / Companion::at(rate, p).a)).collect()
+}
+
 /// A biquad's state
 #[derive(Clone, Copy, Debug, Default)]
 struct State([f64; 2]);
@@ -911,10 +1033,76 @@ fn lerp(t: &[f64], x: f64) -> f64 {
     t[i] + f * (t[i + 1] - t[i])
 }
 
-/// A soft clip: x / (1 + |x / v|^n)^(1/n)
-#[inline]
+/// A soft clip: x / (1 + |x / v|^n)^(1/n) (what [`DriveClip`] tabulates: the test's reference)
+#[cfg(test)]
 fn clip(x: f64, v: f64, n: f64) -> f64 {
     x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
+}
+
+/// [`clip`] of order 4: x / (1 + (x / v)^4)^(1/4), by multiplications and square roots
+#[inline]
+fn clip4(x: f64, v: f64) -> f64 {
+    let r = x / v;
+    let r2 = r * r;
+    x / (1.0 + r2 * r2).sqrt().sqrt()
+}
+
+/// The drive's soft clip as a table: v x / (1 + |x / v|^n)^(1/n) is v phi(x / v), phi(s) = s (1 + s^n)^(-1/n), odd,
+/// with its slope (1 + s^n)^(-1/n - 1) explicit: a cubic Hermite interpolation on a grid that is geometric (64 nodes
+/// to the octave, found from the float's own bits: no search, no logarithm, no power), 2^-16 to 2^16 (below, phi is s
+/// to 1e-12; above, 1 to 1e-12). The relative error is under 2e-9
+#[derive(Debug)]
+struct DriveClip {
+    /// (phi, phi') at the nodes
+    nodes: Vec<[f64; 2]>,
+}
+
+impl DriveClip {
+    const SUB: u32 = 6;
+    const OCTAVES: i32 = 16;
+
+    fn new(order: f64) -> Self {
+        let per = 1usize << Self::SUB;
+        let count = 2 * Self::OCTAVES as usize * per + 1;
+        let first = ((1023 - Self::OCTAVES) as u64) << Self::SUB;
+        let nodes = (0..count)
+            .map(|k| {
+                let s = f64::from_bits((first + k as u64) << (52 - Self::SUB));
+                let t = crate::math::pow(s, order);
+                [s * crate::math::pow(1.0 + t, -1.0 / order), crate::math::pow(1.0 + t, -1.0 / order - 1.0)]
+            })
+            .collect();
+        Self { nodes }
+    }
+
+    /// v phi(x / v)
+    #[inline]
+    fn clip(&self, x: f64, v: f64) -> f64 {
+        let s = (x / v).abs();
+        let low = f64::from_bits(((1023 - Self::OCTAVES) as u64) << 52);
+        let high = f64::from_bits(((1023 + Self::OCTAVES) as u64) << 52);
+        if s < low || s.is_nan() {
+            return x;
+        }
+        if s >= high {
+            return v.copysign(x);
+        }
+        let bits = s.to_bits();
+        let k = (bits >> (52 - Self::SUB)) as usize - (((1023 - Self::OCTAVES) as usize) << Self::SUB);
+        let node = f64::from_bits(bits & !((1u64 << (52 - Self::SUB)) - 1));
+        let octave = f64::from_bits(bits & (0x7ffu64 << 52));
+        // (the octave's power of two, exactly, and its inverse)
+        let inverse = f64::from_bits(((2046 << 52) - (bits & (0x7ffu64 << 52))) & (0x7ffu64 << 52));
+        let h = octave * (1.0 / (1u32 << Self::SUB) as f64);
+        let t = (s - node) * inverse * (1u32 << Self::SUB) as f64;
+        let (a, b) = (self.nodes[k], self.nodes[k + 1]);
+        let (t2, t3) = (t * t, t * t * t);
+        let phi = (2.0 * t3 - 3.0 * t2 + 1.0) * a[0]
+            + (t3 - 2.0 * t2 + t) * h * a[1]
+            + (-2.0 * t3 + 3.0 * t2) * b[0]
+            + (t3 - t2) * h * b[1];
+        v.copysign(x) * phi
+    }
 }
 
 /// An odd map's value (its table from 0 to its span) between two of its rows, @p row fractional
@@ -996,6 +1184,11 @@ pub struct Fairchild670 {
     /// (the 6973s' and T104's, loaded by the bridge), the 12BH7s' grids' conduction (V: their cathodes'), the current
     /// the 6973s can give the bridge (A, on its side)
     calibration: [f64; 6],
+    /// The drive's clip, tabulated at the calibration's order
+    drive: DriveClip,
+    /// The bridge's current by the time constant position (1 to 6), and each channel's position
+    bridge: Vec<BridgeTable>,
+    position: [u8; 2],
     /// (for the fit generator: DC THRESHOLD's gain held)
     dc_override: Option<f64>,
     /// Each channel's own noise, and its sigma (volts, at the equations' rate)
@@ -1054,6 +1247,9 @@ impl Fairchild670 {
                 fit::BRIDGE_AMPS,
             ],
             dc_override: None,
+            drive: DriveClip::new(fit::DRIVE_ORDER),
+            bridge: bridge_tables(rate, fit::BRIDGE_OHMS),
+            position: [3; 2],
             noise: [
                 super::noise::Noise::new(unit.unwrap_or(0x670) ^ super::noise::SALT),
                 super::noise::Noise::new(unit.unwrap_or(0x670) ^ super::noise::SALT ^ SECOND_CHANNEL),
@@ -1085,6 +1281,8 @@ impl Fairchild670 {
     #[doc(hidden)]
     pub fn calibrate(&mut self, calibration: [f64; 6]) {
         self.calibration = calibration;
+        self.drive = DriveClip::new(calibration[3]);
+        self.bridge = bridge_tables(self.rate, calibration[1]);
     }
 
     /// The controls; pots and switches move at once (call at block rate with smoothed values)
@@ -1103,10 +1301,11 @@ impl Fairchild670 {
                 Some(g) => g,
                 None => lerp(&fit::DC_GAIN, s.dc_threshold[c].clamp(0.0, 1.0) * (fit::DC_GAIN.len() - 1) as f64),
             };
-            let [ct2, ct4, r68, r470, u, v] = time_switches(s.time_constant[c]);
-            self.capacitance[c] = C109_CT + if ct2 { CT2 } else { 0.0 } + if ct4 { CT4 } else { 0.0 };
-            self.conductance[c] = 1.0 / R137 + if r68 { 1.0 / R141 } else { 0.0 } + if r470 { 1.0 / R138 } else { 0.0 };
-            self.branches[c] = [u, v];
+            let (capacitance, conductance, branches) = time_parts(s.time_constant[c]);
+            self.capacitance[c] = capacitance;
+            self.conductance[c] = conductance;
+            self.branches[c] = branches;
+            self.position[c] = s.time_constant[c].clamp(1, 6);
         }
         self.settings = *s;
     }
@@ -1159,10 +1358,9 @@ impl Fairchild670 {
             let lane = &mut self.lanes[c];
             let dt = 1.0 / self.rate;
             let [bu, bv] = self.branches[c];
-            let (au, av) = (dt / (RU * CU), dt / (RV * CV));
-            let (gu, gv) =
-                (if bu { 1.0 / (RU * (1.0 + au)) } else { 0.0 }, if bv { 1.0 / (RV * (1.0 + av)) } else { 0.0 });
-            let cap = self.capacitance[c] / dt;
+            let Companion { au, av, gu, gv, cap, a } =
+                Companion::new(self.rate, self.capacitance[c], self.conductance[c], self.branches[c]);
+            let bridge = &self.bridge[usize::from(self.position[c]) - 1];
             let k_c = dt / (2.0 * C101);
             let k_g = dt / C103;
             let side_gain = self.ac[c] * side * self.calibration[0] * self.dc_gain[c];
@@ -1203,13 +1401,12 @@ impl Fairchild670 {
                     grids[k] = half - q;
                 }
                 let p = grids[0] - grids[1];
-                let d = clip(chain(&self.back, &mut lane.back, p), self.calibration[2], self.calibration[3]);
+                let d = self.drive.clip(chain(&self.back, &mut lane.back, p), self.calibration[2]);
                 // (implicit: with the capacitors' companions, A·held = B + i; the diodes' current at the new voltage is
                 // the diodes' equation through R + 1/A from |d| - B/A)
-                let a = cap + self.conductance[c] + gu + gv;
                 let b = cap * lane.held + gu * lane.u + gv * lane.v;
                 // (the 6973s give so much: a narrow peak asks more of them than they have)
-                let i = clip(bridge_current(d.abs() - b / a, self.calibration[1] + 1.0 / a), self.calibration[5], 4.0);
+                let i = clip4(bridge.current(d.abs() - b / a), self.calibration[5]);
                 let held = (b + i) / a;
                 lane.held = held;
                 lane.u = if bu { (lane.u + au * held) / (1.0 + au) } else { lane.u };
@@ -1243,4 +1440,61 @@ fn transfer(ac: f64, dc: f64, u: f64) -> f64 {
     let at = |i: usize| odd(&[&fit::TRANSFER[i][j][..], &fit::TRANSFER[i][j + 1][..]], r - j as f64, TRANSFER_SPAN, u);
     let f = a - i as f64;
     at(i) * (1.0 - f) + at(i + 1) * f
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The drive's clip table against the formula, over every decade of its argument and both signs
+    #[test]
+    fn drive_clip_table_matches_the_formula() {
+        let order = fit::DRIVE_ORDER;
+        let table = DriveClip::new(order);
+        let v = fit::DRIVE_SWING;
+        let mut worst = 0.0f64;
+        let mut x = 1e-9;
+        while x < 1e9 {
+            for sign in [1.0, -1.0] {
+                let exact = clip(sign * x, v, order);
+                let got = table.clip(sign * x, v);
+                worst = worst.max(((got - exact) / exact).abs());
+            }
+            x *= 1.003_7;
+        }
+        assert!(worst < 2e-9, "worst relative error {worst:e}");
+        assert!(table.clip(f64::NAN, v).is_nan());
+        assert_eq!(table.clip(0.0, v), 0.0);
+    }
+
+    /// The bridge's current table against the diodes' equation solved, for every time constant, across the volts the
+    /// bridge sees
+    #[test]
+    fn bridge_table_matches_the_equation() {
+        for rate in [44_100.0 * 4.0, 192_000.0 * 4.0] {
+            for table in bridge_tables(rate, fit::BRIDGE_OHMS) {
+                let mut worst = 0.0f64;
+                let mut at = 0.0;
+                let mut v = 1e-7;
+                while v < BridgeTable::TOP * 1.2 {
+                    // (the diodes' equation solved to the last bit, by Newton in the current's logarithm's neighbourhood)
+                    let nv = 2.0 * DIODE_N * THERMAL;
+                    let mut exact = bridge_current(v, table.ohms);
+                    for _ in 0..8 {
+                        let f = table.ohms * exact + nv * crate::math::log(1.0 + exact / DIODE_IS) - v;
+                        exact -= f / (table.ohms + nv / (DIODE_IS + exact));
+                    }
+                    // (relative to the current, or to a microampere where it is smaller: below the solver's own 1e-12 A)
+                    let e = (table.current(v) - exact).abs() / (exact + 1e-6);
+                    if e > worst {
+                        worst = e;
+                        at = v;
+                    }
+                    v *= 1.000_9;
+                }
+                assert!(worst < 5e-9, "worst error {worst:e} at {at} V, {rate} Hz, {} ohms", table.ohms);
+                assert_eq!(table.current(-1.0), 0.0);
+            }
+        }
+    }
 }
