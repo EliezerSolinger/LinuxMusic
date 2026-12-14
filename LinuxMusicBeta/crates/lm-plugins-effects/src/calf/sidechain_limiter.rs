@@ -199,6 +199,12 @@ struct Sound {
     buffer_size: usize,
     pos: usize,
     sanitize: bool,
+    /// The frame's oversampled strips and their sum (scratch, kept so that no frame zeroes them; only the first
+    /// `over` values of each are read)
+    over_l: [[f64; 16]; STRIPS],
+    over_r: [[f64; 16]; STRIPS],
+    res_l: [f64; 16],
+    res_r: [f64; 16],
     asc_led: u32,
     /// The meters: In L, In R, S/C L, S/C R, Out L, Out R (the levels, with clip lights), then the five strips'
     /// attenuations (reverse)
@@ -253,6 +259,10 @@ impl Sound {
             buffer_size: 0,
             pos: 0,
             sanitize: false,
+            over_l: [[0.0; 16]; STRIPS],
+            over_r: [[0.0; 16]; STRIPS],
+            res_l: [0.0; 16],
+            res_r: [0.0; 16],
             asc_led: 0,
             meters,
             eff_release: [1.0; STRIPS],
@@ -445,8 +455,8 @@ impl Sound {
         sc_l *= level_sc;
 
         self.crossover.process([in_l, in_r]);
-        let mut over_l = [[0.0f64; 16]; STRIPS];
-        let mut over_r = [[0.0f64; 16]; STRIPS];
+        let over_l = &mut self.over_l;
+        let over_r = &mut self.over_r;
         for i in 0..STRIPS {
             let (l, r) = if i < BANDS {
                 (f64::from(self.crossover.out[0][i]), f64::from(self.crossover.out[1][i]))
@@ -462,8 +472,10 @@ impl Sound {
         }
 
         let mut asc_active = false;
-        let mut res_l = [0.0f64; 16];
-        let mut res_r = [0.0f64; 16];
+        let res_l = &mut self.res_l;
+        let res_r = &mut self.res_r;
+        res_l[..over].fill(0.0);
+        res_r[..over].fill(0.0);
         for o in 0..over {
             // the multiband coefficient: the limit over the weighted strips (each clipped to the limit), at most 1
             let mut tmp_l = 0.0f32;
