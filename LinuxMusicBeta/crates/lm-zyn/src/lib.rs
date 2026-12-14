@@ -28,7 +28,16 @@ pub mod resonance;
 pub mod rng;
 pub mod sv_filter;
 pub mod unison;
+pub mod add;
+pub mod kit;
+pub mod note;
+pub mod pad;
+pub mod pad_note;
+pub mod sub;
+pub mod params;
+pub mod util;
 pub mod waveshape;
+pub mod xiz;
 
 pub use analog_filter::AnalogFilter;
 pub use envelope::{Envelope, EnvelopeParams};
@@ -39,6 +48,8 @@ pub use oscil::{OscilGen, OscilParams};
 pub use resonance::Resonance;
 pub use rng::Rng;
 pub use sv_filter::SvFilter;
+pub use kit::{Built, Note};
+pub use note::{Controls, TICK};
 pub use unison::{Unison, UnisonVoices};
 
 /// The most points an envelope has (`MAX_ENVELOPE_POINTS`)

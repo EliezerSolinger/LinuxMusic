@@ -69,6 +69,13 @@ impl AnalogFilter {
         f
     }
 
+    /// Starts over: state cleared, the next frequency set at once
+    pub fn restart(&mut self) {
+        self.cleanup();
+        self.first = true;
+        self.phase = 0;
+    }
+
     /// Clears the state (`cleanup`)
     pub fn cleanup(&mut self) {
         self.hist = [Stage::default(); MAX_FILTER_STAGES + 1];

@@ -184,6 +184,19 @@ impl Filter {
         }
     }
 
+    /// Starts the filter over for a new note, with the parameters it was built from: no allocation
+    pub fn restart(&mut self, p: &FilterParams, sample_rate: f32) {
+        match self {
+            Filter::Formant(f) => f.restart(),
+            other => {
+                // the analog and state-variable filters are plain values
+                if let Filter::Analog(_) | Filter::Sv(_) = other {
+                    *other = Filter::new(p, sample_rate);
+                }
+            }
+        }
+    }
+
     pub fn cleanup(&mut self) {
         match self {
             Filter::Analog(f) => f.cleanup(),

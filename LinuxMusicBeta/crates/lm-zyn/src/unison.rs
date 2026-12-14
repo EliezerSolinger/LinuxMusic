@@ -47,12 +47,37 @@ pub struct UnisonVoices {
 }
 
 impl UnisonVoices {
+    /// Room for `capacity` sub-voices, none set up (`reset` does that without allocating)
+    pub fn with_capacity(capacity: usize) -> Self {
+        let c = capacity.max(1);
+        Self {
+            size: 1,
+            base_rap: Vec::with_capacity(c),
+            rap: Vec::with_capacity(c),
+            invert: Vec::with_capacity(c),
+            position: Vec::with_capacity(c),
+            step: Vec::with_capacity(c),
+            amplitude: 0.0,
+            stereo_spread: 0.0,
+        }
+    }
+
     pub fn new(p: &UnisonParams, rng: &mut Rng) -> Self {
+        let mut u = Self::with_capacity(p.size.max(1) as usize);
+        u.reset(p, rng);
+        u
+    }
+
+    /// Sets the sub-voices up for a note (the constructor's work of `ADnote`); allocation-free while
+    /// `p.size` stays within the capacity
+    pub fn reset(&mut self, p: &UnisonParams, rng: &mut Rng) {
         let n = (p.size as usize).max(1);
         let spread = spread_cents(p.frequency_spread);
         let real_spread = libm::powf(2.0, spread * 0.5 / 1200.0);
         let vib_a = p.vibrato as f32 / 127.0;
-        let mut base = vec![1.0f32; n];
+        self.base_rap.clear();
+        self.base_rap.resize(n, 1.0);
+        let base = &mut self.base_rap;
         match n {
             1 => {}
             2 => {
@@ -60,18 +85,18 @@ impl UnisonVoices {
                 base[1] = real_spread;
             }
             _ => {
-                let mut vals = vec![0.0f32; n];
                 let (mut min, mut max) = (-1.0e-6f32, 1.0e-6f32);
-                for (k, v) in vals.iter_mut().enumerate() {
+                // the raw values go into the ratios first, then are mapped in place
+                for (k, v) in base.iter_mut().enumerate() {
                     let step = (k as f32 / (n - 1) as f32) * 2.0 - 1.0; // more uniform than pure noise
                     *v = step + (rng.next_f32() * 2.0 - 1.0) / (n - 1) as f32;
                     min = min.min(*v);
                     max = max.max(*v);
                 }
                 let diff = max - min;
-                for (k, v) in vals.iter().enumerate() {
-                    // the lowest is -1 and the highest 1
-                    base[k] = libm::powf(2.0, spread * ((v - (max + min) * 0.5) / diff) / 1200.0);
+                for v in base.iter_mut() {
+                    // the lowest is -0.5 and the highest 0.5 (the original's comment says -1 and 1)
+                    *v = libm::powf(2.0, spread * ((*v - (max + min) * 0.5) / diff) / 1200.0);
                 }
             }
         }
@@ -81,47 +106,45 @@ impl UnisonVoices {
             }
         }
         let period0 = 0.25 * libm::powf(2.0, (1.0 - p.vibrato_speed as f32 / 127.0) * 4.0);
-        let mut position = vec![0.0f32; n];
-        let mut step = vec![0.0f32; n];
+        self.position.clear();
+        self.position.resize(n, 0.0);
+        self.step.clear();
+        self.step.resize(n, 0.0);
         for k in 0..n {
-            position[k] = rng.next_f32() * 1.8 - 0.9;
+            self.position[k] = rng.next_f32() * 1.8 - 0.9;
             // the period varies at random from 50% to 200% of the base
             let period = period0 * libm::powf(2.0, rng.next_f32() * 2.0 - 1.0);
             let m = 4.0 / period;
-            step[k] = if rng.next_f32() < 0.5 { -m } else { m };
+            self.step[k] = if rng.next_f32() < 0.5 { -m } else { m };
         }
         let mut amplitude = (real_spread - 1.0) * vib_a;
         if n == 1 {
-            step[0] = 0.0;
-            position[0] = 0.0;
+            self.step[0] = 0.0;
+            self.position[0] = 0.0;
             amplitude = 0.0;
         }
-        let mut invert = vec![false; n];
+        self.invert.clear();
+        self.invert.resize(n, false);
         if n != 1 {
             match p.invert_phase {
                 0 => {}
                 1 => {
-                    for v in invert.iter_mut() {
+                    for v in self.invert.iter_mut() {
                         *v = rng.next_f32() > 0.5;
                     }
                 }
                 m => {
-                    for (k, v) in invert.iter_mut().enumerate() {
+                    for (k, v) in self.invert.iter_mut().enumerate() {
                         *v = k % m as usize == 0;
                     }
                 }
             }
         }
-        Self {
-            size: n,
-            rap: base.clone(),
-            base_rap: base,
-            invert,
-            position,
-            step,
-            amplitude,
-            stereo_spread: p.stereo_spread as f32 / 127.0,
-        }
+        self.rap.clear();
+        self.rap.extend_from_slice(&self.base_rap);
+        self.size = n;
+        self.amplitude = amplitude;
+        self.stereo_spread = p.stereo_spread as f32 / 127.0;
     }
 
     pub fn size(&self) -> usize {

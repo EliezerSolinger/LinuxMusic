@@ -90,6 +90,20 @@ impl FormantFilter {
         }
     }
 
+    /// Starts over for a new note (state cleared, the first position set at once): no allocation
+    pub fn restart(&mut self) {
+        let cur = Formant { freq: 1000.0, amp: 1.0, q: 2.0 };
+        for f in &mut self.filters {
+            f.restart();
+        }
+        self.current = [cur; FF_MAX_FORMANTS];
+        self.target = [cur; FF_MAX_FORMANTS];
+        self.old_amp = [1.0; FF_MAX_FORMANTS];
+        self.qfactor = 1.0;
+        self.first = true;
+        self.phase = 0;
+    }
+
     /// Position in the vowel sequence (`setpos`): the target the formants glide to
     fn set_pos(&mut self, input: f32) {
         let mut pos = libm::fmodf(input * self.sequencestretch, 1.0);

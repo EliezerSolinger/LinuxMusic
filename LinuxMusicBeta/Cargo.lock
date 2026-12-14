@@ -4261,8 +4261,10 @@ dependencies = [
 name = "lm-zyn"
 version = "0.1.0"
 dependencies = [
+ "assert_no_alloc",
  "libm",
  "lm-dsp",
+ "serde_json",
 ]
 
 [[package]]

@@ -315,7 +315,7 @@ runs off the main *and* audio threads with an explicit loading state and never s
     the memory is large and every edit rebuilds all. Z2: build once off-thread, read cyclically with the framework's
     interpolation, keep the RMS normalisation (the presets' level depends on it), measure memory per quality setting.
 14. **Distortion and the shaper effects alias** with no oversampling; chorus/phaser LFOs run per buffer. Z3.
-15. **`AnalogFilter` peak/shelf dB knob acts at twice its label** (`gain = 10^(dB/20)` is fed as the cookbook's `A`
+15. **`AnalogFilter` peak/shelf dB knob acts at twice its label** (decision 2026-12-14: kept, but **the face must show the real value**: the knob is labelled with the actual gain in dB, `2 x` the stored dial, and the SV cutoff with the actual Hz, about `0.64 x` the dial's nominal frequency, never the original's misleading label) (`gain = 10^(dB/20)` is fed as the cookbook's `A`
     which is `10^(dB/40)`): *kept*, because the presets are voiced on it; the face shows the actual effect
     (`2 × dial`). Decision to revisit only with the user.
 16. **`SVFilter` cutoff law** `f = 4 fc / sr` puts the real cutoff at ≈ 0.64 of the dial: kept for the same reason.
@@ -343,3 +343,44 @@ spread edges / symmetry / vibrato bounds / invert patterns / delay-line invarian
 (1/k odd), triangle (1/k²), saw (1/k) and the others finite with equal RMS after normalisation, harmonics
 magnitude/phase/polarity/dB types, filter, waveshaper, modulation, shift, adaptive harmonics (identity at the base
 frequency, octave pull-down), Nyquist cut, randomness determinism, resonance colouring, PAD mode, custom base.
+
+## 9. Z2 status: the engines (`kit`, `add`, `sub`, `pad_note`, `pad`, `note`, `xiz`, `params`, `util`)
+
+**API.** `Instrument` (typed kit, `params.rs`, defaults component by component as the original) is read from the
+`xiz2json` tree by `xiz::read_instrument`. `Built::build(&instrument, &customs, sample_rate, seed, &key_hz, progress)`
+runs on the **build thread** and makes everything immutable (the ADD tables for the 128 keys, the PAD banks as
+`Arc<PadBank>`); the result is shared. `Note::new(&built)` pre-sizes a note (all `Vec`s, filters, envelopes);
+`Note::start(&built, key, hz, velocity, seed, time_s)`, `render(&built, freq_now, &Controls, left, right)` (any block
+length, overwrites), `release()`, `finished()` do not allocate (tested under `assert_no_alloc`, including start,
+release and restart). A note is given `&Built`, never an `Arc`, so the audio thread never drops the last reference; the
+framework's adopt crossfade plays old notes against the old `Built`. `Controls` carries the live controllers
+(mod wheel, cutoff offset, Q, bandwidth, FM amount). Z5 wraps this in `lm_plugin::Synth`.
+
+**ToneBank decision (measured, release build, Apple silicon).** `OscilGen::get` is 7-8 us per table; a rich preset
+needs up to 16 per note (8 voices + modulators), 130 us at note start and about 1 ms for an 8-note chord: too much
+for a 64-frame block (1.3 ms). So the tables are made **at build for all 128 keys** (rich instrument: 9.7 ms, 4 random
+variants only where phase/amplitude randomness is on) and a note only picks one: note start is a handful of
+assignments. PAD builds: default quality (2^17 points x 8 samples) 15 ms; the largest quality the dial allows
+(2^21 x 64) 2 s and 512 MB; the biggest of the 385 PAD presets is 33 MB (`samplesize 6, 8 samples`), so a build is
+well under a second for every shipped preset, but it always runs on the build thread with the loading state.
+
+**Fixed in Z2** (defects 10-12 of section 7): cubic wave-table reads; tables cut at 1.5x the nominal frequency (bend,
+glide, vibrato, unison; the original cut at the note-on frequency only); every control interpolated linearly across the
+32-sample control step (no per-buffer thresholds, no special 10-sample ramp); a ~1.5 ms raised-cosine fade-in on every
+voice and a one-step fade-out when an envelope ends. Also fixed: noise is counter-based (the same for any block size),
+negative FM offsets wrap (the original masked a negative index), the voice filters use `set_freq_and_q` for every
+category (the original's `setfreq` on a formant filter took Hz as a position). **Not done:** 2x oversampling of FM
+voices (aliasing of strong FM remains; FM presets rendered here are level and finite, not alias-free).
+
+**New defect found.** 18. *ADnote's pan law*: the original weights the **left** channel with `PPanning / 128` and the
+right with `1 - PPanning / 128` (voice and global), so a knob to the right pans left. The port uses the conventional
+direction (higher is right). Assumption from reading the code, not from listening to the original: revisit if the
+curated presets' stereo images need to match.
+
+**Verified by tests** (`tests/engines.rs`, in-crate tests): pitch of ADD within 2.5 cents over 7 octaves, detune,
+fixed frequency, SUB within 12 cents, PAD (discrete mode) within 4 cents; velocity curves (linear at 64, flat at 127,
+steeper below, flatter above, SUB likewise); **bit-identical renders for blocks of 1, 32, 100, 256, 441, 1024 and
+24,000** for all three engines together and each alone (rich preset with unison, FM of every kind, noise voices,
+LFOs, resonance, punch, delays, voice and global filters of the three categories); a note's end and release without
+jumps; start without a click; no allocation in start/render/release; no inharmonic energy on a high saw; four real
+presets (two basses, FM brass, choir pad) finite, non-silent, RMS 0.03-0.13, peak below 0.65.
