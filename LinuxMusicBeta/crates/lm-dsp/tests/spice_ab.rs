@@ -912,6 +912,77 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "v(vf)=25 v(brn)=30",
     },
+    // The Neve 1073's equalizer and filter: HF boosted, LF boosted at 110 Hz, the mid at 1.6 kHz boosted, the 160 Hz filter in
+    // (the clone's inductors, the amplifiers by their transconductance), at 1 kHz
+    Case {
+        name: "neve1073-eq",
+        netlist: "neve1073-eq.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 1.0,
+        frequency: 1600.0,
+        samples: 9600,
+        from: 2400,
+        tolerance_db: -75.0,
+        options: BIG,
+        edits: &[
+            ("RHa hf3 hw 5k", "RHa hf3 hw 1.5k"),
+            ("RHb hw hf1 5k", "RHb hw hf1 8.5k"),
+            ("RLa lf1 lw 25k", "RLa lf1 lw 8k"),
+            ("RLb lw lf3 25k", "RLb lw lf3 42k"),
+            ("RSLa0 lf1 la0 0.1", "RSLa0 lf1 la0 1e8"),
+            ("RSLb0 lf3 lb0 0.1", "RSLb0 lf3 lb0 1e8"),
+            ("RSLa2 lf1 la2 1e8", "RSLa2 lf1 la2 0.1"),
+            ("RSLb2 lf3 lb2 1e8", "RSLb2 lf3 lb2 0.1"),
+            ("RMa out1 mw 5k", "RMa out1 mw 1.2k"),
+            ("RMb mw out2 5k", "RMb mw out2 8.8k"),
+            ("RSM0 t mt0 0.1", "RSM0 t mt0 1e8"),
+            ("RSM2 t mt2 1e8", "RSM2 t mt2 0.1"),
+            ("RSBP hin bp 0.1", "RSBP hin bp 1e8"),
+            ("RSA2 hin ca2 1e8", "RSA2 hin ca2 0.1"),
+            ("RSB2 hout cb2 1e8", "RSB2 hout cb2 0.1"),
+        ],
+        dc: &[],
+        nodeset: "",
+    },
+    // The same at 120 Hz, in the low shelf's and the filter's slopes
+    Case {
+        name: "neve1073-eq-low",
+        netlist: "neve1073-eq.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 1.0,
+        frequency: 120.0,
+        samples: 19200,
+        from: 9600,
+        tolerance_db: -75.0,
+        options: BIG,
+        edits: &[
+            ("RLa lf1 lw 25k", "RLa lf1 lw 8k"),
+            ("RLb lw lf3 25k", "RLb lw lf3 42k"),
+            ("RSBP hin bp 0.1", "RSBP hin bp 1e8"),
+            ("RSA1 hin ca1 1e8", "RSA1 hin ca1 0.1"),
+            ("RSB1 hout cb1 1e8", "RSB1 hout cb1 0.1"),
+        ],
+        dc: &[],
+        nodeset: "",
+    },
+    // The 1073's input transformer core behind its source: saturating at 40 Hz
+    Case {
+        name: "neve1073-transformer",
+        netlist: "neve1073-transformer.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 8.0,
+        frequency: 40.0,
+        samples: 9600,
+        from: 2400,
+        tolerance_db: -80.0,
+        options: TIGHT,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // Its sidechain on 20:1, rectifying into C22
     Case {
         name: "1176-sidechain",
@@ -1018,7 +1089,9 @@ fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
 
 fn reference(case: &Case, netlist: &str) -> Vec<f32> {
     let path = spice_dir().join("refs").join(format!("{}.f32", case.name));
-    if std::env::var_os("LM_NGSPICE").is_some() {
+    // (LM_NGSPICE=1 makes every reference; LM_NGSPICE=name only the cases whose name contains it)
+    let make = std::env::var("LM_NGSPICE").is_ok_and(|v| v == "1" || case.name.contains(&v));
+    if make {
         let values = ngspice(case, netlist);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();

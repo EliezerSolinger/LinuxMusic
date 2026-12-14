@@ -25,6 +25,8 @@ pub mod re201;
 pub mod la2a;
 pub mod mdx1400;
 pub mod memoryman;
+pub mod neve1073;
+pub mod neve1084;
 pub mod dd3;
 pub mod ce2;
 pub mod klon;

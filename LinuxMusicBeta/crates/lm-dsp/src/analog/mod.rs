@@ -32,6 +32,7 @@ pub mod la2a_fit;
 pub mod mdx1400;
 pub mod memoryman;
 pub mod network;
+pub mod neve1073;
 pub mod noise;
 pub mod ocd;
 pub mod phase90;

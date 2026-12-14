@@ -1,0 +1,9 @@
+* A Neve 1073 transformer's core behind its winding: the source's resistance (the mic's 200 ohms and the winding's 50), the
+* primary's magnetizing inductance and the saturating core (the engine's core law, the same as the plugin's equations),
+* the secondary unloaded and referred to the primary (its turns ratio is the gain steps'). The Marinair mic input and output
+* transformers' data are not published: 10 H and 0.05 V s are our own (flat to 20 Hz at 250 ohms, THD at the manual's numbers).
+VIN in 0 0
+Rs in p 250
+L1 p 0 10
+XT1 p 0 CORE LM=10 PHIS=0.05
+*@ output out p 0

@@ -627,3 +627,62 @@ próximo.
       o limite e o THD vêm da especificação), sem saturação do núcleo; a mesma incerteza do esquema vale para valores,
       curvas dos cursores (a marcação "resolução melhor em ±4 dB" da API não se reproduz: o cursor é calibrado em dB) e
       larguras.
+- [x] Neve 1073 e 1084 (14/12: o módulo de canal, microfone/linha com EQ LC; ids `neve1073` e `neve1084`, um motor
+      (`analog::neve1073`, `Model::{N1073, N1084}`) com dois jogos de parâmetros e dois plugins, nomes originais como os
+      outros aparelhos: "Neve 1073", "Neve 1084").
+    - Fontes. Manual AMS Neve "1073 & 1084 User Manual", issue 5 (archive.org): entradas de microfone (300/1200 Ω, +20 a
+      +80 dB em passos de 5) e de linha (10 kΩ, +20 a -10 dB), EQ, filtros, máximo >+26 dBu em 600 Ω, saída de 75 Ω, THD
+      até 0,07 % de 50 Hz a 10 kHz a +20 dBu, ±0,5 dB de 20 Hz a 20 kHz e -3 dB em 40 kHz, ruído abaixo de -83 dBu, EIN
+      melhor que -125 dBu a 60 dB; "1073 fullpak" (archive.org: só os títulos das placas BA283, BA284, BA211, B182 e as
+      listas de peças truncadas, nenhum valor de EQ legível); o desenho da placa BA284 (Ben Mook: só a trilha, sem
+      esquema). Os valores do EQ vêm do clone "Nyan 1073 EQ" (R.-A. Vettel, CC BY-SA 4.0; esquema KiCad e LTspice):
+      a topologia e todos os resistores e capacitores, as indutâncias e resistências de enrolamento que ele toma das
+      tabelas de indutores EQ da Sowter (mid: 2 H/85 Ω, 1,1 H/59, 450 mH/35, 200 mH/32 nas três frequências altas; filtro:
+      10 H/1 k, 7 H/800, 3 H/490, 1,3 H/310). O clone troca os indutores por girators; o circuito de referência tem os
+      indutores de volta. Os amplificadores do EQ (três BC184C cada na BA284; só o desenho da placa é público) são
+      amplificadores inversores de ganho 1e5 e GBW de 10 MHz (transcondutância em 50 Ω com polo dominante).
+    - Lido de esquema (do clone): a rede HF (R 620, C 22 n, pot 10 k, C 15 n), a LF de Baxandall (6,8 k, pot 50 k, 12 k,
+      capacitores 200/100/47/15 n ao 12 k de retorno), o pico do mid (6,8 k, 8,2 k, 2,7 k, C 100 n a 2,42 n, pot 10 k), o
+      filtro (C série, L em paralelo, C série; fonte 1,2 k, carga 5,1 k, a terminação de 5 k do manual).
+    - Deduzido por nós: os passos do 1084 que o 1073 não tem (HF em 10/16 kHz: os três capacitores do HF escalados por
+      12 k/f; HPF em 45/70/360 Hz: L e C do filtro escalados pela razão dos passos do clone; o LPF de 18 dB/oitava em 6 a
+      18 kHz do 1084: Butterworth de 3ª ordem, o manual não dá o circuito; o "High Q": a resistência série do tanque (2,7
+      k) a 20 %, com o curso do pot refeito para o mesmo pico; o ±12 dB: o curso do pot); os limites de cada ponta do
+      curso dos pots (os do clone vão até o fim e dão 18,4 dB na LF, 17,2 na HF e 19,4 no mid; o painel marca ±16/±16/±18:
+      o curso é calibrado para que a marca do fim seja o que o circuito dá lá; a HF no ganho a 12 kHz, a LF no platô, o mid
+      no pico, por forma fechada); os transformadores (a Marinair não publica: lei do núcleo do motor, Lm 10 H, PHIS 0,05
+      V s na entrada de microfone com 250 Ω; 20 H/0,25 na de linha com 600 Ω; 5 H/0,30 na saída com 75 Ω; a 3ª harmônica
+      sobe para os graves como o ferro faz: 0,001 % a 200 Hz, 0,07 % a 50 Hz, 0,56 % a 25 Hz com 3 V no de microfone);
+      os estágios classe A (limite suave x/(1+(x/L)^8)^(1/8), L 31 V no positivo e 28 V no negativo, ajustados ao manual,
+      não a um circuito: não há esquema legível das BA283/BA284); a carga de 200 Ω que a chave de impedância faz no
+      microfone (1200 Ω: -1,3 dB, 300 Ω: -4,4 dB); ruído (EIN -125 dBu a qualquer ganho; piso de saída -83 dBu).
+    - O 1084 não tem "4 bandas": o manual (issue 5) dá três bandas (HF 10/12/16 kHz, mid 0,36 a 7,2 kHz com ±12/±18 dB e
+      High Q, LF 35/60/110/220 Hz) mais HPF 45/70/160/360 Hz e LPF 18 dB/oitava 6/8/10/14/18 kHz. O 1073: HF fixa em
+      12 kHz, mid ±18 dB de Q fixo, HPF 50/80/160/300 Hz, sem LPF.
+    - Circuito: `spice/neve1073-eq.cir` (EQ e filtro, a cadeia toda de uma vez; chaves como resistores) e
+      `spice/neve1073-transformer.cir` (o núcleo); refs ngspice `refs/neve1073-eq.f32`, `-eq-low.f32`, `-transformer.f32`
+      (casos em `spice_ab.rs`): -125,1, -141,0 e -138,5 dB abaixo do pico. (O `spice_ab.rs` agora aceita
+      `LM_NGSPICE=<parte do nome>` para refazer só as referências de um aparelho.)
+    - Equações (o que toca): o `AmpNet`/`AmpFilter` do `analog::neve1073` resolvem a rede com amplificadores ideais
+      (o nó inversor é terra virtual nas equações nodais) em espaço de estados a 4x a taxa: estágio A (HF e LF, 7 estados),
+      estágio B (mid, 3) e o filtro (3); a perda de 1,2 k/5,1 k e o ganho dos amplificadores em 1 kHz são divididos (cada
+      passo de ganho é exato). Tolerância por unidade: L e C ±5 % em três grupos (como a MEQ-5).
+    - Medidas (`tests/neve1073.rs`): equações contra o circuito até 0,05 dB (10 casos; o pior, o HPF de 300 Hz, 0,33 dB
+      pelo empenamento da bilinear em 192 kHz do circuito); HF +16,1/-17,1 dB em 12 kHz, LF platô +16,0 a +16,7 dB nos
+      quatro passos, mid +18,0 dB no pico dos seis passos (pico a menos de 8 % da frequência marcada); HPF a -3 dB em 39,
+      64, 136 e 271 Hz para os passos de 50, 80, 160 e 300 (o clone: o manual não diz se é -3 dB), 15 a 18 dB/oitava
+      acima do fim da banda de passagem; ganho do microfone e da linha em cada passo dentro de 0,02 dB; EQ fora plano
+      a 0,32 dB de 20 Hz a 20 kHz e -3,01 dB em 40 kHz; THD a +20 dBu: 0,062 % a 50 Hz, 0,008 % a 100 Hz, 0,002 % de 1 a
+      10 kHz (o manual: no máximo 0,07 %), +26 dBu passa com 0,5 %; ruído de linha -82,6 dBu (o manual: -83 em 22 kHz)
+      e EIN -125,1 dBu a 60 dB; o núcleo do transformador contra o motor de circuito (o mesmo núcleo: 1e-10 V).
+    - Custo: 2,4 a 2,7 % de um núcleo, estéreo a 48 kHz (a máquina carregada; `tests/neve1073.rs` `cost`).
+    - Parâmetros do plugin: `source` (0 microfone, 1 linha), `micGain` (0 a 12: +20 a +80 dB), `lineGain` (0 a 6: -10 a +20
+      dB), `micImpedance` (0 300 Ω, 1 1200 Ω), `eqIn`, `highGain`/`lowGain` (-16 a +16 dB), `midGain` (-18 a +18),
+      `lowFrequency` (0 a 3), `midFrequency` (0 a 5), `highPass` (0 desligado, 1 a 4), `phase`, `output` (-40 a 0 dB); o 1084
+      acrescenta `highFrequency` (0 a 2), `midRange` (0 ±18, 1 ±12), `midQ` e `lowPass` (0 desligado, 1 a 5). Estado
+      versão 1, mais `unit` e `reference`. Fora do `ALL`.
+    - Não igualado: os estágios de transistores (misturador/linha BA283 e os amplificadores da BA284), os transformadores
+      da Marinair e os passos extras do 1084 (LPF, High Q, passos de HF e HPF) não têm esquema legível: são só o que o
+      manual diz, sem circuito de referência próprio (a não linearidade vem do manual e do núcleo, o resto é o esquema do
+      clone); a LF/HF/mid do clone dá 1,4 a 2,4 dB a mais no fim do curso do que o manual (o curso foi calibrado); o HPF
+      do clone cai um pouco mais cedo que as marcas.
