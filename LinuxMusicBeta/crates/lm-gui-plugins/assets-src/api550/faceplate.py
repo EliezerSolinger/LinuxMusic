@@ -3,7 +3,7 @@
 their size and wrapped in SVG files GPUI draws at the screen's scale.
 
 Sources. The maker's product pages (apiaudio.com, 550A and 550B): the module is 1.5 in x 5.25 in (one 500-series slot,
-3U); the 550A has three bands, LF 50/100/200/300/400 Hz, MF 0.4/0.8/1.5/3/5 kHz, HF 5/7/10/12.5/15 kHz, stepped
+3U); the 550A has three bands, LF 30/40/50/100/200/300/400 Hz, MF .2/.4/.6/.8/1.5/3/5 kHz, HF 2.5/5/7/10/12.5/15/20 kHz (the photo of the panel on the page), stepped
 boost/cut of 2/4/6/9/12 dB, peak/shelf on the low and high bands, a band-pass filter switch and an IN switch; the
 550B has four bands (LF 30/40/50/100/200/300/400, LMF 75/150/180/240/500/700/1k, HMF 0.8/1.5/3/5/8/10/12.5k, HF
 2.5/5/7/10/12.5/15/20k). No photograph with a free licence (Wikimedia Commons CC0 / CC BY / CC BY-SA) of a module's
@@ -43,9 +43,9 @@ LAYOUT = {"a": (110.0, 160.0, 640.0, 700.0), "b": (100.0, 152.0, None, 738.0)}
 # name, unit, frequency labels
 BANDS = {
     "a": [
-        ("LF", "Hz", ["50", "100", "200", "300", "400"], True),
-        ("MF", "kHz", [".4", ".8", "1.5", "3", "5"], False),
-        ("HF", "kHz", ["5", "7", "10", "12.5", "15"], True),
+        ("LF", "Hz", ["30", "40", "50", "100", "200", "300", "400"], True),
+        ("MF", "kHz", [".2", ".4", ".6", ".8", "1.5", "3", "5"], False),
+        ("HF", "kHz", ["2.5", "5", "7", "10", "12.5", "15", "20"], True),
     ],
     "b": [
         ("LF", "Hz", ["30", "40", "50", "100", "200", "300", "400"], True),

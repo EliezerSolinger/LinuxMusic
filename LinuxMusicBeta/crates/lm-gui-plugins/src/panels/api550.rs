@@ -39,9 +39,9 @@ const BUTTON: (f32, f32) = (24.0, 30.0);
 type Band = (&'static str, &'static str, f64, &'static str, Option<&'static str>);
 
 const BANDS_A: [Band; 3] = [
-    ("Low", "lowFrequency", 4.0, "lowGain", Some("lowShelf")),
-    ("Mid", "midFrequency", 4.0, "midGain", None),
-    ("High", "highFrequency", 4.0, "highGain", Some("highShelf")),
+    ("Low", "lowFrequency", 6.0, "lowGain", Some("lowShelf")),
+    ("Mid", "midFrequency", 6.0, "midGain", None),
+    ("High", "highFrequency", 6.0, "highGain", Some("highShelf")),
 ];
 const BANDS_B: [Band; 4] = [
     ("Low", "lowFrequency", 6.0, "lowGain", Some("lowShelf")),
