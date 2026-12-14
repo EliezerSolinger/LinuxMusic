@@ -1,4 +1,4 @@
-//! API 2500+ stereo bus compressor (lm-plugins-analog `api2500`): the unit as it is, a 2U rack panel (the artwork:
+//! API 2500+ stereo bus compressor (lm-plugins-analog `api2500`): the unit as it is, a 1U rack panel (the artwork:
 //! `assets-src/api2500/faceplate.py`, from the front-panel drawing in API's 2500+ manual). COMPRESSOR: THRESH (and
 //! its red over-threshold light), ATTACK, RATIO, RELEASE and its VARIABLE knob; TONE: the KNEE, THRUST and TYPE
 //! buttons, each with its lights; LINK: L/R LINK and SHAPE; OUTPUT: MANUAL make-up GAIN, GAIN, IN, BYP, BLEND and MIX;
@@ -31,21 +31,22 @@ pub static ASSETS: &[&Asset] = &[&FRONT, &BACK, &FLIP, &FLIP_LIT];
 static VIEWS: [&Asset; 2] = [&FRONT, &BACK];
 
 /// The places (faceplate.py's output)
-const THRESH: (f32, f32) = (28.0, 91.2);
-const ATTACK: (f32, f32) = (74.7, 90.1);
-const RATIO: (f32, f32) = (123.0, 91.2);
-const RELEASE: (f32, f32) = (171.3, 90.1);
-const VARIABLE: (f32, f32) = (219.6, 91.2);
-const LINK: (f32, f32) = (358.1, 88.5);
-const GAIN: (f32, f32) = (453.1, 92.2);
-const MIX: (f32, f32) = (514.2, 92.2);
-const THRESHOLD_LED: (f32, f32) = (27.0, 40.8);
-const VU_FACES: [(f32, f32); 2] = [(544.8, 11.7), (637.2, 11.7)];
-const VU_FACE: (f32, f32) = (80.0, 64.0);
-/// The needle's pivot below the face's middle, and the arc's radius
-const PIVOT_BELOW: f32 = 18.0;
-const RADIUS: f32 = 56.0;
-const BUTTON: f32 = 13.0;
+const THRESH: (f32, f32) = (53.9, 43.0);
+const ATTACK: (f32, f32) = (93.2, 42.5);
+const RATIO: (f32, f32) = (132.5, 42.5);
+const RELEASE: (f32, f32) = (172.6, 42.5);
+const VARIABLE: (f32, f32) = (211.9, 43.7);
+const LINK: (f32, f32) = (330.2, 40.4);
+const GAIN: (f32, f32) = (407.0, 45.1);
+const MIX: (f32, f32) = (458.9, 45.1);
+const THRESHOLD_LED: (f32, f32) = (60.4, 20.0);
+const VU_FACES: [(f32, f32); 2] = [(483.3, 4.5), (561.3, 4.5)];
+const VU_FACE: (f32, f32) = (68.8, 32.0);
+/// The needle's pivot below the face's bottom edge, the arc's radius and half sweep (degrees)
+const PIVOT_BELOW: f32 = 14.0;
+const RADIUS: f32 = 38.0;
+const SWEEP: f32 = 42.0;
+const BUTTON: f32 = 12.0;
 
 #[derive(Clone, Copy)]
 enum Light {
@@ -72,8 +73,8 @@ static SWITCHES: [Switch; 9] = [
         key: "knee",
         name: "Knee",
         positions: 3,
-        at: (264.7, 95.4),
-        lights: &[((260.5, 41.3), Light::Red), ((260.5, 57.8), Light::Orange), ((260.5, 74.2), Light::Green)],
+        at: (252.3, 47.4),
+        lights: &[((250.3, 20.0), Light::Red), ((250.3, 28.2), Light::Orange), ((250.3, 36.1), Light::Green)],
         lit: &[0b001, 0b010, 0b100],
         tint: None,
     },
@@ -81,8 +82,8 @@ static SWITCHES: [Switch; 9] = [
         key: "thrust",
         name: "Thrust",
         positions: 3,
-        at: (290.4, 95.4),
-        lights: &[((287.9, 41.3), Light::Red), ((287.9, 57.8), Light::Orange), ((287.9, 74.2), Light::Green)],
+        at: (275.0, 47.4),
+        lights: &[((272.5, 20.0), Light::Red), ((272.5, 28.2), Light::Orange), ((272.5, 36.1), Light::Green)],
         // NORM (0) the green, MED the orange, LOUD the red
         lit: &[0b100, 0b010, 0b001],
         tint: None,
@@ -91,8 +92,8 @@ static SWITCHES: [Switch; 9] = [
         key: "type",
         name: "Type",
         positions: 3,
-        at: (317.8, 95.4),
-        lights: &[((315.6, 57.8), Light::Orange), ((315.6, 74.2), Light::Green)],
+        at: (297.2, 47.4),
+        lights: &[((295.0, 28.2), Light::Orange), ((295.0, 36.1), Light::Green)],
         // NEW the orange, OLD the green, COMBO both
         lit: &[0b01, 0b10, 0b11],
         tint: None,
@@ -101,21 +102,21 @@ static SWITCHES: [Switch; 9] = [
         key: "linkShape",
         name: "Shape",
         positions: 3,
-        at: (396.7, 95.4),
-        lights: &[((393.7, 56.7), Light::Green), ((393.7, 73.7), Light::Green)],
+        at: (360.4, 47.4),
+        lights: &[((358.1, 28.2), Light::Green), ((358.1, 35.6), Light::Green)],
         // FAST the first, SLOW the second, BOTH both
         lit: &[0b01, 0b10, 0b11],
         tint: None,
     },
-    Switch { key: "manualGain", name: "Manual make-up gain", positions: 2, at: (424.1, 95.4), lights: &[], lit: &[0, 0], tint: Some(Light::Red) },
-    Switch { key: "in", name: "In", positions: 2, at: (485.3, 30.2), lights: &[], lit: &[0, 0], tint: Some(Light::Green) },
-    Switch { key: "bypass", name: "Bypass", positions: 2, at: (511.0, 30.2), lights: &[], lit: &[0, 0], tint: Some(Light::Red) },
+    Switch { key: "manualGain", name: "Manual make-up gain", positions: 2, at: (383.4, 47.4), lights: &[], lit: &[0, 0], tint: Some(Light::Red) },
+    Switch { key: "in", name: "In", positions: 2, at: (433.3, 13.0), lights: &[], lit: &[0, 0], tint: Some(Light::Green) },
+    Switch { key: "bypass", name: "Bypass", positions: 2, at: (453.7, 13.0), lights: &[], lit: &[0, 0], tint: Some(Light::Red) },
     Switch {
         key: "blend",
         name: "Blend",
         positions: 3,
-        at: (485.3, 95.4),
-        lights: &[((483.7, 56.7), Light::Green), ((483.7, 73.7), Light::Green)],
+        at: (432.9, 47.4),
+        lights: &[((430.9, 28.2), Light::Green), ((430.9, 36.1), Light::Green)],
         // off, X (crossfade), || (parallel)
         lit: &[0b00, 0b01, 0b10],
         tint: None,
@@ -124,8 +125,8 @@ static SWITCHES: [Switch; 9] = [
         key: "meter",
         name: "Meter",
         positions: 3,
-        at: (738.7, 95.4),
-        lights: &[((736.5, 41.3), Light::Red), ((736.5, 57.2), Light::Orange), ((736.5, 73.7), Light::Green)],
+        at: (642.9, 47.7),
+        lights: &[((639.8, 19.7), Light::Red), ((639.8, 27.8), Light::Orange), ((639.8, 36.0), Light::Green)],
         // GR, OUT, IN
         lit: &[0b001, 0b010, 0b100],
         tint: None,
@@ -135,20 +136,23 @@ static SWITCHES: [Switch; 9] = [
 fn light_color(l: Light, on: bool) -> Rgba {
     let (r, g, b) = match l {
         Light::Red => (240, 50, 36),
-        Light::Orange => (255, 160, 30),
-        Light::Green => (70, 220, 80),
+        Light::Orange => (255, 176, 30),
+        Light::Green => (70, 224, 80),
     };
-    if on { Rgba::rgb(r, g, b) } else { Rgba::rgb(r / 7 + 8, g / 7 + 8, b / 7 + 8) }
+    if on { Rgba::rgb(r, g, b) } else { Rgba::rgb(r / 6 + 14, g / 6 + 14, b / 6 + 14) }
 }
 
+/// A lamp as the real unit's: a dark well with a ring of its colour, the lens lit from the parameter
 fn draw_light(c: &mut Canvas, at: (f32, f32), l: Light, on: bool) {
+    let ring = light_color(l, true);
     if on {
-        c.fill_circle(at.0, at.1, 4.2, &Paint::Solid(Rgba { a: 0.22, ..light_color(l, true) }));
+        c.fill_circle(at.0, at.1, 4.4, &Paint::Solid(Rgba { a: 0.20, ..ring }));
     }
-    c.fill_circle(at.0, at.1, 2.5, &Paint::Solid(Rgba::rgb(10, 10, 10)));
-    c.fill_circle(at.0, at.1, 2.0, &Paint::Solid(light_color(l, on)));
+    c.fill_circle(at.0, at.1, 2.7, &Paint::Solid(Rgba { a: if on { 0.95 } else { 0.55 }, ..ring }));
+    c.fill_circle(at.0, at.1, 2.2, &Paint::Solid(Rgba::rgb(8, 8, 9)));
+    c.fill_circle(at.0, at.1, 1.8, &Paint::Solid(light_color(l, on)));
     if on {
-        c.fill_circle(at.0 - 0.6, at.1 - 0.7, 0.7, &Paint::Solid(Rgba::alpha(255, 255, 255, 170)));
+        c.fill_circle(at.0 - 0.5, at.1 - 0.6, 0.6, &Paint::Solid(Rgba::alpha(255, 255, 255, 170)));
     }
 }
 
@@ -158,7 +162,7 @@ fn bounds(s: &Switch) -> (f32, f32, f32, f32) {
     let (mut x1, mut y1) = (s.at.0 + BUTTON / 2.0 + 1.0, s.at.1 + BUTTON / 2.0 + 1.0);
     for ((x, y), _) in s.lights {
         x0 = x0.min(x - 5.0);
-        y0 = y0.min(y - 5.0);
+        y0 = y0.min(y - 5.0).max(0.0);
         x1 = x1.max(x + 5.0);
         y1 = y1.max(y + 5.0);
     }
@@ -176,17 +180,26 @@ fn draw_switch(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     for (i, (at, l)) in s.lights.iter().enumerate() {
         draw_light(c, (at.0 - ox, at.1 - oy), *l, s.lit[p] >> i & 1 == 1);
     }
-    // The button: a light grey square, tinted when it is lit
+    // The button: a square rounded translucent cap in a dark socket. The tone buttons are cream with an orange
+    // underglow; MANUAL is red-pink, IN green (lit when engaged), BYP red (lit when in bypass)
     let (x, y) = (s.at.0 - ox, s.at.1 - oy);
     let half = BUTTON / 2.0;
-    c.fill_rect(x - half - 0.8, y - half - 0.8, BUTTON + 1.6, BUTTON + 1.6, Rgba::rgb(60, 60, 62));
-    let face = match s.tint {
-        Some(l) if p == 1 => light_color(l, true),
-        _ => Rgba::rgb(196, 196, 194),
+    c.fill_rrect(x - half - 0.9, y - half - 0.9, BUTTON + 1.8, BUTTON + 1.8, 2.0, &Paint::Solid(Rgba::rgb(8, 8, 9)));
+    let (face, glow) = match (s.tint, s.key) {
+        (Some(Light::Green), _) => {
+            (if p == 1 { Rgba::rgb(120, 244, 150) } else { Rgba::rgb(70, 150, 90) }, Rgba::rgb(60, 220, 90))
+        }
+        (Some(Light::Red), "manualGain") => {
+            (if p == 1 { Rgba::rgb(255, 130, 140) } else { Rgba::rgb(226, 112, 122) }, Rgba::rgb(255, 80, 90))
+        }
+        (Some(_), _) => (if p == 1 { Rgba::rgb(255, 90, 96) } else { Rgba::rgb(160, 60, 66) }, Rgba::rgb(255, 50, 50)),
+        _ => (Rgba::rgb(0xe6, 0xd8, 0xc4), Rgba::rgb(255, 150, 40)),
     };
-    c.fill_rect(x - half, y - half, BUTTON, BUTTON, face);
-    c.fill_rect(x - half, y - half, BUTTON, 1.2, Rgba::alpha(255, 255, 255, 110));
-    c.fill_rect(x - half, y + half - 1.2, BUTTON, 1.2, Rgba::alpha(0, 0, 0, 60));
+    c.fill_rrect(x - half, y - half, BUTTON, BUTTON, 1.8, &Paint::Solid(face));
+    let lit = s.tint.is_none() || p == 1;
+    c.fill_rect(x - half + 1.2, y + half - 2.0, BUTTON - 2.4, 1.6, Rgba { a: if lit { 0.85 } else { 0.4 }, ..glow });
+    c.fill_rect(x - half + 1.0, y - half + 0.6, BUTTON - 2.0, 1.1, Rgba::alpha(255, 255, 255, 120));
+    c.fill_rect(x - half, y - half, BUTTON, 0.6, Rgba::alpha(255, 255, 255, 60));
 }
 
 fn switch_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
@@ -262,13 +275,13 @@ fn draw_vu(c: &mut Canvas, cx: &SurfaceCx<'_>) {
         .chain([(0.0, reading(cx.frame, ch, meter))])
         .collect();
     let f = crate::analogwidgets::vu_ballistics(&history);
-    let angle = (-42.0 + 84.0 * f).to_radians();
+    let angle = (-SWEEP + 2.0 * SWEEP * f).to_radians();
     let pivot = (cx.w / 2.0, cx.h + PIVOT_BELOW);
     let at = |r: f32| (pivot.0 + r * angle.sin(), pivot.1 - r * angle.cos());
     let from = PIVOT_BELOW / angle.cos().max(0.2) - 1.0;
     let (p, q) = (at(from), at(RADIUS + 1.0));
-    c.line((p.0 + 1.0, p.1 + 1.4), (q.0 + 1.0, q.1 + 1.4), 0.9, Cap::Round, &Paint::Solid(Rgba::alpha(60, 45, 20, 70)));
-    c.line(p, q, 0.8, Cap::Round, &Paint::Solid(Rgba::rgb(206, 40, 28)));
+    c.line((p.0 + 0.8, p.1 + 1.0), (q.0 + 0.8, q.1 + 1.0), 0.8, Cap::Round, &Paint::Solid(Rgba::alpha(60, 45, 20, 70)));
+    c.line(p, q, 0.6, Cap::Round, &Paint::Solid(Rgba::rgb(14, 14, 14)));
     c.fill_polygon(
         &[(0.0, 0.0), (cx.w * 0.42, 0.0), (cx.w * 0.18, cx.h), (0.0, cx.h)],
         &Paint::Solid(Rgba::alpha(255, 255, 255, 18)),
@@ -390,25 +403,25 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     }
     // The back
     controls.push(
-        led(Bind::Switch { param: "transformer" }, "transformer", 160.0, 104.0, LedColor::Green, "", "Output transformer")
+        led(Bind::Switch { param: "transformer" }, "transformer", 160.0, 30.0, LedColor::Green, "", "Output transformer")
             .in_view_n(1),
     );
     controls.push(
-        led(Bind::Flag { field: "reference" }, "reference", 420.0, 122.0, LedColor::Yellow, "", "Reference unit")
+        led(Bind::Flag { field: "reference" }, "reference", 420.0, 46.0, LedColor::Yellow, "", "Reference unit")
             .in_view_n(1),
     );
-    controls.push(button(Bind::View(1), "rear", 733.0, 2.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0));
-    controls.push(button(Bind::View(0), "front", 733.0, 2.0, &FLIP_LIT, &FLIP, "Front panel").in_view_n(1));
+    controls.push(button(Bind::View(1), "rear", 722.0, 2.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0));
+    controls.push(button(Bind::View(0), "front", 722.0, 2.0, &FLIP_LIT, &FLIP, "Front panel").in_view_n(1));
     PanelSpec {
         plugin: ID,
-        size: rack_size(2, RackWidth::Full),
+        size: rack_size(1, RackWidth::Full),
         background: Some(&FRONT),
         view_backgrounds: &VIEWS,
         fill: 0x0e0e0f,
         controls,
         labels: vec![
-            back_label(180.0, 103.0, "Output transformer (the 2500+'s)"),
-            back_label(440.0, 121.0, "Reference unit (every part at its value)"),
+            back_label(180.0, 29.0, "Output transformer (the 2500+'s)"),
+            back_label(440.0, 45.0, "Reference unit (every part at its value)"),
         ],
         file_drop: None,
     }
