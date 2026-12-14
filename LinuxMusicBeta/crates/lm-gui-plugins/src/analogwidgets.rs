@@ -45,6 +45,35 @@ pub enum AnalogKnob {
     /// The Distressor's huge knobs: a cream dial numbered 0 to 10 that turns with the knob (read at the top), a black
     /// ring, a cream cap
     Distressor,
+    /// The Neve 33609/J's selectors: a dark knurled skirt under a dark cap with a white line, each over its own travel
+    /// (the compressor threshold's 16 positions, the limiter threshold's 12, the recoveries' 6, the gain, the ratio's 5)
+    NeveThreshold,
+    NeveLimitThreshold,
+    NeveRecovery,
+    NeveGain,
+    NeveRatio,
+    /// The API 2500+'s big knobs (ATTACK, RATIO, RELEASE, L/R LINK): a silver pointer knob with a black cap; its seven
+    /// positions at -105 to +105 degrees, 35 apart (the knob snaps to them)
+    Api2500Big,
+    /// Its THRESH and VARIABLE release: the same, small, a grey cap (THRESH is drawn turned the other way: +20 dB
+    /// at the left)
+    Api2500Small,
+    Api2500Thresh,
+    /// Its make-up GAIN (a red cap) and MIX (a blue cap): small
+    Api2500Red,
+    Api2500Blue,
+    /// The API 500-series EQs' gain knob: a black knurled knob with a white line
+    ApiLarge,
+    /// Their frequency selector: the same, smaller
+    ApiSmall,
+    /// The Neve 1073/1084's EQ gain knob (grey, fluted; zero at the bottom, 240 degrees of travel), the coloured
+    /// frequency rings under it (the low shelf's four steps, the mid's six, the 1084's high shelf's three) and the
+    /// 1073's high-pass wing knob (five steps)
+    Neve73Cap,
+    Neve73RingLow,
+    Neve73RingMid,
+    Neve73RingHigh,
+    Neve73Wing,
 }
 
 impl AnalogKnob {
@@ -67,6 +96,21 @@ impl AnalogKnob {
             AnalogKnob::FenderBrown => (34.0, 34.0),
             AnalogKnob::EhxDark => (48.0, 48.0),
             AnalogKnob::Distressor => (58.0, 58.0),
+            AnalogKnob::NeveThreshold
+            | AnalogKnob::NeveLimitThreshold
+            | AnalogKnob::NeveRecovery
+            | AnalogKnob::NeveGain
+            | AnalogKnob::NeveRatio => (26.0, 26.0),
+            AnalogKnob::Api2500Big => (34.0, 34.0),
+            AnalogKnob::Api2500Small | AnalogKnob::Api2500Thresh | AnalogKnob::Api2500Red | AnalogKnob::Api2500Blue => {
+                (28.0, 28.0)
+            }
+            AnalogKnob::ApiLarge => (40.0, 40.0),
+            AnalogKnob::ApiSmall => (30.0, 30.0),
+            AnalogKnob::Neve73Cap => (26.0, 26.0),
+            // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
+            AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
+            AnalogKnob::Neve73Wing => (40.0, 40.0),
         }
     }
 }
@@ -250,6 +294,43 @@ fn knurled(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled:
     let dot = polar(center, angle, cap * 0.72);
     let color = Rgba { a: if enabled { 1.0 } else { 0.6 }, ..Rgba::hex(0xf0ece2) };
     c.fill_circle(dot.0, dot.1, 2.4, &Paint::Solid(color));
+}
+
+/// A silver pointer knob (the API 2500+'s): a round body with a tapered pointer out of it toward `angle`, a flat cap of
+/// `cap` colour inside
+fn silver_pointer(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, r, 0.8);
+    let dim = if enabled { 1.0 } else { 0.7 };
+    let shade = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
+    let paint = Paint::Radial {
+        cx: cx - r * 0.4,
+        cy: cy - r * 0.5,
+        radius: r * 2.0,
+        stops: vec![(0.0, shade(236.0)), (0.5, shade(168.0)), (1.0, shade(92.0))],
+    };
+    // The pointer: a wedge from the body's rim to a blunt tip beyond it
+    let tip = polar(center, angle, r * 1.32);
+    let wedge = [
+        polar(tip, angle - 90.0, r * 0.16),
+        polar(tip, angle + 90.0, r * 0.16),
+        polar(center, angle + 38.0, r * 0.98),
+        polar(center, angle - 38.0, r * 0.98),
+    ];
+    c.fill_polygon(&wedge, &paint);
+    c.fill_circle(cx, cy, r, &paint);
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 120));
+    // The cap, a step inside
+    let inner = r * 0.74;
+    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(40.0)));
+    let lift = |v: u8| ((f32::from(v) * 1.35).min(255.0) as u8);
+    let top = Rgba::rgb(lift((cap.r * 255.0) as u8), lift((cap.g * 255.0) as u8), lift((cap.b * 255.0) as u8));
+    c.fill_circle(
+        cx,
+        cy,
+        inner,
+        &Paint::Radial { cx: cx - inner * 0.35, cy: cy - inner * 0.45, radius: inner * 1.6, stops: vec![(0.0, top), (1.0, cap)] },
+    );
 }
 
 /// A black pointer knob: a round hub and a tapering bar, its tip at `angle`
@@ -624,6 +705,32 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::EhxDark => capped(c, center, 21.0, Rgba::rgb(36, 40, 56), angle as f32, enabled),
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
+        AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::Api2500Big => {
+            // Seven positions: the travel's seven stops, 35 degrees apart about the top
+            let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
+            silver_pointer(c, center, 12.0, -105.0 + 35.0 * stop, Rgba::rgb(22, 22, 24), enabled)
+        }
+        AnalogKnob::Api2500Small => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(98, 98, 100), enabled),
+        AnalogKnob::Api2500Thresh => silver_pointer(c, center, 9.5, -(angle as f32), Rgba::rgb(98, 98, 100), enabled),
+        AnalogKnob::Api2500Red => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(226, 40, 28), enabled),
+        AnalogKnob::Api2500Blue => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(30, 110, 235), enabled),
+        AnalogKnob::Neve73Cap => {
+            crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
+        }
+        AnalogKnob::Neve73RingLow => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::RED, Some(crate::neve73::on_face(angle as f32, 120.0, 210.0)), enabled)
+        }
+        AnalogKnob::Neve73RingMid => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::BLUE, Some(crate::neve73::on_face(angle as f32, 120.0, 270.0)), enabled)
+        }
+        AnalogKnob::Neve73RingHigh => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::RED, Some(crate::neve73::on_face(angle as f32, 180.0, 120.0)), enabled)
+        }
+        AnalogKnob::Neve73Wing => {
+            crate::neve73::draw_wing(c, center, 17.5, crate::neve73::BLUE, crate::neve73::on_face(angle as f32, 90.0, 210.0), enabled)
+        }
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright
@@ -631,6 +738,21 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             pointer(c, center, 20.0, if right { 40.0 } else { -40.0 }, enabled);
         }
         AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
+        AnalogKnob::NeveThreshold
+        | AnalogKnob::NeveLimitThreshold
+        | AnalogKnob::NeveRecovery
+        | AnalogKnob::NeveGain
+        | AnalogKnob::NeveRatio => {
+            // The travel the unit's dial has, in place of the full 270 degrees
+            let half = match knob {
+                AnalogKnob::NeveThreshold => 120.0,
+                AnalogKnob::NeveLimitThreshold => 165.0,
+                AnalogKnob::NeveRecovery => 72.5,
+                AnalogKnob::NeveGain => 75.0,
+                _ => 63.0,
+            };
+            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
+        }
         AnalogKnob::Trim => {
             let (cx, cy) = center;
             c.fill_circle(cx, cy, 10.5, &Paint::Solid(Rgba::rgb(18, 19, 21)));

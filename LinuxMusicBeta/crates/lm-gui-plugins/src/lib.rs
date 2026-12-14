@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analogwidgets;
+pub mod neve73;
 pub mod rackkit;
 pub mod rackkit_catalogue;
 pub mod rackkit_extra;
@@ -261,12 +262,15 @@ mod rack_tests {
         for id in plugins_with_panels() {
             let unit = match id {
                 "la2a" => Some((3, RackWidth::Full)),
-                "urei1176" => Some((2, RackWidth::Full)),
+                "urei1176" | "neve33609" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" | "vx2000" | "mdx1400" | "distressor" => Some((1, RackWidth::Full)),
                 "pultec-eqp1a" | "pultec-meq5" | "fender6g15" => Some((3, RackWidth::Full)),
-                "dbx231" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" => Some((2, RackWidth::Full)),
+                "api2500" | "dbx231" | "pultec-eqh2" | "pultec-hlf3c" | "emt140" => Some((2, RackWidth::Full)),
+                "api560" => Some((2, RackWidth::Full)),
                 "re201" => Some((4, RackWidth::Full)),
+                "neve1073" | "neve1084" => Some((1, RackWidth::Half)),
+                "api550a" | "api550b" => Some((2, RackWidth::Full)),
                 "memoryman" => Some((4, RackWidth::Half)),
                 // every Guitarix unit is one, of whatever size its legacy window asks (or a pedal on its tray)
                 _ if id.starts_with("gx-") => {

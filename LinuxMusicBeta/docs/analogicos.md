@@ -468,6 +468,21 @@ próximo.
         saída, LED de limiar por canal. Sem a entrada SIDE CHAIN externa (nenhum plugin analógico tem porta de sidechain
         ainda). A faixa de canal da mesa tem um "API 2500" COMPORTAMENTAL (`ChannelCompressor`, `dynamics.rs`): pode
         passar ao motor de verdade como fizeram o dbx, o 1176, o LA-2A e o 670 (`strip_units.rs`)
+  - Face: 2U cheio (760 x 140), `panels/api2500.rs` e `assets-src/api2500/faceplate.py`, em vetor a partir do desenho
+    do painel frontal nos manuais da API (o da 2500+, 23-01-09, seção 3.0, e o da 50th Anniversary, 19-07-18, que desenha
+    as mesmas seções: legendas e posições). Não há foto de licença livre (a Wikimedia Commons só tem a unidade em tomadas
+    amplas de racks), então nada foi copiado de foto: as proporções das seções ao longo da largura foram medidas do
+    desenho, que é mais baixo que o 2U real (as alturas foram espalhadas pelos 2U), e a marca "api" não é reproduzida.
+    COMPRESSOR (THRESH com a luz vermelha de limiar, ATTACK, RATIO, RELEASE e o botão VARIABLE), TONE (KNEE, THRUST e
+    TYPE com as luzes), LINK (L/R LINK, SHAPE), OUTPUT (MANUAL make-up GAIN, GAIN vermelho, IN, BYP, BLEND, MIX azul),
+    dois VU e o botão METER (GR, OUT, IN). Os botões de passos nas posições reais: ATTACK, RATIO, RELEASE e L/R LINK com
+    sete posições de -105 a +105 graus (35 em 35, a 4ª em cima; o botão encaixa), THRESH girando ao contrário (+20 à
+    esquerda), VARIABLE logarítmico de 50 ms a 3 s, GAIN (linear: as marcas do desenho não são uniformes, as daqui sim)
+    e MIX contínuos. Ao vivo: os dois VU (balística de VU; 0 VU = +4 dBu; em GR o ponteiro cai de 0 VU pelos dB de
+    redução, um canal em cada) e a luz de limiar; as luzes dos botões seguem os parâmetros. A 2500+ não tem as escadas
+    de LEDs de redução de ganho da 50th (o VU é quem mostra GR). Não fiel: TYPE tem uma 3ª posição (COMBO, as duas luzes)
+    que o aparelho (uma chave de duas) não tem; o aparelho não tem chave de TRANSFORMER nem de unidade de referência,
+    que ficam no verso (botão no canto superior direito); a fonte é a do sistema (o aparelho usa a da API)
   - Deduzido: o esquema todo (THRUST, joelho, saída: acima); o τ do 2252 e os tempos dos botões como constantes de
     tempo; o COMBO; SHAPE; o ganho de make-up
     antes do BLEND. Não casa: o THRUST discreto a 48 kHz acima de 12 kHz; o TILT (parafuso de ajuste interno) e o
@@ -584,6 +599,19 @@ próximo.
       frequência), passa-faixa (-16 dB a 20 Hz, -3 dB a 50 Hz e a 15 kHz), THD 0,034 % a +18 dBu (circuito 0,036 %; limite da
       folha 0,07 %), 40 V na entrada segura a 19,7 V, ruído -98,0 dBu, alinhamento +4 dBu = -18 dBFS.
     - Custo: 0,33 % de um núcleo parado, 0,70 % com todas as bandas ligadas, estéreo a 48 kHz (`tests/api550_bench.rs`).
+    - Face: `panels/api550.rs`, arte em `assets-src/api550/faceplate.py` (vetor, ImageMagick). O módulo real é alto e
+      estreito (1,5 pol x 5,25 pol, uma vaga da série 500); por decisão do usuário ele é desenhado na horizontal, como
+      uma pessoa o poria num painel largo e baixo: Full x 2U (760 x 140 px), as duas unidades do mesmo tamanho, as bandas
+      da esquerda para a direita. Por banda um seletor de FREQ (botão com as frequências impressas em volta, posições
+      uniformes) e um botão GAIN (13 posições de -12 a +12 em passos de 2; o plugin arredonda para 0, 2, 4, 6, 9, 12,
+      então 8 e 10 dão ambos 9 dB: a unidade real tem 11 posições); alavanca SHELF/PEAK nas bandas de baixo e de cima,
+      alavanca BAND PASS (só na 550A) e botão IN com lâmpada. Sem medidor e sem verso (o módulo não tem). Fontes:
+      apiaudio.com (páginas da 550A e 550B: dimensões, frequências, controles). NENHUMA fotografia de licença livre da
+      frente do módulo se achou (no Commons só fotos de rack de longe, sem licença confirmada), então nada foi copiado
+      nem traçado: a cor da placa (azul API), as capas pretas dos botões e a disposição das legendas são leitura nossa,
+      não medida. Não igualado: os botões reais são CONCÊNTRICOS (frequência e ganho no mesmo eixo); aqui são dois botões
+      separados por banda (decisão do usuário; cada escala fica legível); a cor e o tipo dos botões e a lâmpada do IN não
+      foram conferidos com uma foto. "API" e os nomes são texto gravado, não o logotipo.
     - Não igualado: a THD do circuito sobe mais depressa que a do limite estático (1,2 % a 12 V na saída contra 0,43 %; 3,6 contra
       1,3 a 14 V; 6,2 contra 3,1 a 16 V), porque no circuito vem do ganho de laço e depende da frequência; o nível fica a 0,1 dB
       até 16 V; acima o circuito satura mais cedo e mais mole (1,2 dB a 30 V). A corcova da prateleira, a entrada bridging de
@@ -623,6 +651,12 @@ próximo.
       elas), equações contra o circuito até 0,16 dB (contínuo) e o filtro tocado até 0,3 dB até 12,5 kHz e 1,1 dB acima
       (extremos como todos a -12), canto de 30 Hz (-0,09 dB), ruído -90,0/-95,0 dBu, clip em +28 dBu.
     - Custo: 0,72 % de um núcleo, estéreo a 48 kHz (`tests/api560_bench.rs`).
+    - Face: `assets-src/api560/faceplate.py`, `panels/api560.rs`; 2U largura inteira (760 x 140), o módulo da série 500
+      (1,5 x 5,25 pol.) deitado por decisão do usuário: dez cursores verticais da esquerda para a direita (31 Hz a
+      16 kHz, escala +12/+6/0/-6/-12 dB), chave IN com luz à direita; os cursores ligam em `g31`..`g16k` e a chave em
+      `in`. Fontes: só a descrição da API (apiaudio.com); não se achou foto nem desenho livre da face do 560 (Commons
+      não tem), então cor da chapa, estilo dos botões e posição exata das legendas NÃO são medidos da unidade; nada
+      traçado de foto.
     - Não igualado: o 2520 e o transformador de saída são só o que a especificação diz (sem não linearidade do circuito;
       o limite e o THD vêm da especificação), sem saturação do núcleo; a mesma incerteza do esquema vale para valores,
       curvas dos cursores (a marcação "resolução melhor em ±4 dB" da API não se reproduz: o cursor é calibrado em dB) e
@@ -686,6 +720,23 @@ próximo.
       manual diz, sem circuito de referência próprio (a não linearidade vem do manual e do núcleo, o resto é o esquema do
       clone); a LF/HF/mid do clone dá 1,4 a 2,4 dB a mais no fim do curso do que o manual (o curso foi calibrado); o HPF
       do clone cai um pouco mais cedo que as marcas.
+    - Face (14/12): painel fiel do módulo na posição horizontal (o 1073 e o 1084 do manual "1073 & 1084 User Manual",
+      issue 5, AMS Neve, archive.org `neve_Neve_1073_1084_User_Manual_Issue5`, folhas de recall das págs. 10 e 12, e o
+      manual do 1073N issue 1.4 do ams-neve.com para o tamanho 45 x 222 mm e a disposição horizontal): `assets-src/neve1073/faceplate.py`
+      (um script para os dois), `panels/neve1073.rs`, `panels/neve1084.rs`, `neve73.rs` (botões). Half x 1U (380 x 70).
+      Medido das folhas (sem foto, sem logotipo; só o texto "NEVE" gravado): posições dos botões ao longo do módulo,
+      os pontos de cada anel (a cada 15 graus), as legendas, os símbolos, os botões EQL/PHASE (e Hi-Q). Desenhado ao vivo:
+      o botão de ganho (uma só roda de 13 passos de microfone e 7 de linha, `source` segue a posição), os anéis de
+      frequência, os botões de ganho do EQ (zero embaixo, 240 graus), a asa do HPF, o botão único de HPF/LPF do 1084
+      (um filtro por vez, como no aparelho; o plugin tem os dois independentes: com os dois ligados por automação a
+      face mostra o HPF), EQL, PHASE e Hi-Q. Atrás (o botão de virar): impedância do microfone, nível de saída (o do
+      fader do console no aparelho), a chave de faixa do médio do 1084 (interna no aparelho) e a unidade de referência.
+      Não fiel / não confirmado: (1) as cores não estão nas folhas (são desenho de linhas): cinza nos botões internos e
+      azul no HPF vêm de descrições de resenhas, o vermelho do ganho e a atribuição vermelho/azul dos anéis não foram
+      confirmados por foto livre (nenhuma foto livre do módulo no Wikimedia Commons); (2) as distâncias ao longo do
+      módulo são esticadas 9 % (1,64 px/mm contra 1,5) para as legendas não se tocarem; (3) o 1084 mostra 0.36 kHz
+      (o manual: 0.36 no texto, 0.35 na folha); (4) o Hi-Q fica acima do anel (na folha, entre os anéis); (5) o botão de
+      virar fica no lugar do furo redondo da parte de baixo; (6) as legendas têm 3 a 3,4 px (o tamanho real, 1:1 a 1,5 px/mm).
 
 - [x] Neve 33609/J (limitador/compressor estéreo, 14/12)
   - Fontes: manual técnico da AMS Neve, 33609/J Technical Handbook 527-149 issue 3 (2002), do site
@@ -734,6 +785,18 @@ próximo.
     (0 a 20 dB; 0), `c_in` (ligado), `l_threshold` (0 a 11: +4 a +15 dBu; 4 = +8), `l_recovery` (0 a 5: 50, 100, 200,
     800 ms, AUTO 1, AUTO 2; 1), `l_attack` (0 lento, 1 rápido), `l_in` (desligado); `stereo` (ligado), `bypass`. Estado
     versão 1, mais `unit` e `reference`. Fora do `ALL`.
+  - Face: 2U cheio (760 x 140), `panels/neve33609.rs` e `assets-src/neve33609/faceplate.py`, desenhada em vetor a partir do
+    diagrama do painel frontal do próprio fabricante (a "Recall Sheet", página 24 do mesmo handbook 527-149 issue 3, da
+    AMS Neve; sem fotografia): as duas linhas de canal (LIMIT: threshold dBu em 12 posições +4 a +15, recovery ms em 6,
+    LIMIT IN, attack fast/slow; COMPRESS: threshold dBu em 16 posições -20 a +10, recovery ms em 6 com α1/α2, gain,
+    ratio em 5 posições 1.5:1 a 6:1, COMPRESS IN), as chaves iluminadas BY PASS/IN e MONO/STEREO (`bypass`, `stereo`),
+    os dois medidores gain reduction 0 a 20 db escalonados e as chaves EXT/INT e POWER; os cursos de cada botão e os
+    ângulos da escala foram medidos do diagrama. Ao vivo: os botões, os balancins, as chaves iluminadas e as duas agulhas
+    (a redução de ganho de cada canal do quadro, com a balística de um medidor de bobina móvel; os quadrados médios do
+    quadro não têm medidor no aparelho). Não fiel: a cor e o acabamento da placa (cinza escuro, escolha nossa, não
+    conferida com foto do /J) e o logotipo da Neve (só o nome gravado em texto); EXT/INT e POWER não têm parâmetro e são
+    arte fixa (INT e POWER acesos); os botões são nossos (capa escura de borda serrilhada com marca branca), o aparelho
+    tem botões de outro desenho.
   - Não igualado: a razão do limitador (manual: 0,1 ±0,1 dB para +10 dB de entrada; aqui 1,6 dB por 10 dB com o limite em
     +8: a malha do circuito tem menos ganho que a do aparelho); o ataque do limitador (manual 2 ±1 ms rápido, 4 ±1 ms
     lento: o circuito dá 4 e 9 ms, as equações 5 e 10); o desenho não traz as chaves do painel nem os enrolamentos (acima);
