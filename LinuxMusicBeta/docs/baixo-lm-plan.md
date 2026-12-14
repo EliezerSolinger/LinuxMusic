@@ -65,3 +65,24 @@ Data to fix: components::JAZZ_SETUP pickup spacing (138 mm → 91 mm), JAZZ_WIRI
 with 0.047 µF), PRECISION_SETUP position (0.2 → 0.165 per the Precision doc).
 Front mockup: /Users/castrot1/Desktop/baixo-lm-audicao/front-mockup/ (awaiting the user's approval); add Höfner and
 Siodoni to the model selector; an amount knob appears when stage feedback is on.
+
+## Front, approved rules (2026-12-14)
+Knobs only for the real instrument's knobs (volume, tone, the model's pots); every other option is a select with a
+few named choices (string age nova/usada/velha; pluck position; hand firmness; vibrato; playing noises; stage
+feedback; technique). Models not yet sounding appear dimmed "em breve". The drawing is INTERACTIVE: click a string at
+a fret → that note plays (string + fret; where you click inside the fret space can set the press/pluck); the
+instrument's own knobs and switches turn/flip on the drawing (same parameters as the panel). Drawings get more
+realistic in the implementation.
+
+## In flight (2026-12-14, afternoon) — redo any whose agent is gone
+- Baixo LM plugin (Sonnet): Precision voice → library model; plugin `baixo-lm` in lm-plugins-modeling with schema
+  (volume/tone knobs 0..10; choices technique, string_age, pluck_position, hand_firmness, vibrato, playing_noises,
+  stage_feedback; model + strings fields), off-thread table build with a loading status, contract/golden tests,
+  registration.
+- Haiku pieces (own files each): couple/stage_feedback.rs (internal amp→string loop, Off/Gentle/Strong, bounded);
+  components/model_preset/presets/preamp (data fixes, preamp slot + StingRay 9 V, shared tone, NeckDef nut/radius,
+  ebony, gut/steel/nylon-mixed sets, Höfner switches); acoustic/ (plate + cavity + radiation + up to 4 mics via
+  lm-microfones, DI); control/{fingering,strum,tremolo}.rs (guitar); couple/unison.rs + control/{damper,piano_pedals}.rs
+  (piano).
+- After the plugin: the Baixo LM face (approved mockup rules above, interactive drawing: click a fret → note; knobs
+  and switches on the drawing).
