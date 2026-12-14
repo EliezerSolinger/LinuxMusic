@@ -324,6 +324,23 @@ impl NetworkFilter {
         y
     }
 
+    /// The number of reactive parts (states) the network has
+    pub fn states(&self) -> usize {
+        self.states
+    }
+
+    /// [`process`](Self::process) through [`process_fixed`](Self::process_fixed) when the network has one of the sizes
+    /// the Pultec equalizers have (3: OUT, 8 and 9: IN), otherwise the general loop; bit for bit the same
+    #[inline]
+    pub fn process_sized(&mut self, u: f64) -> f64 {
+        match self.states {
+            3 => self.process_fixed::<3>(u),
+            8 => self.process_fixed::<8>(u),
+            9 => self.process_fixed::<9>(u),
+            _ => self.process(u),
+        }
+    }
+
     /// [`process`](Self::process) for a network of exactly `K` reactive parts (checked in debug builds): the loops have
     /// a fixed length, so the compiler unrolls them and keeps the states in registers; the same arithmetic in the same
     /// order, bit for bit
