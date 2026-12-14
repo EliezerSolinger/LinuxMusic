@@ -27,10 +27,44 @@ const H_MIN_FRAC: f64 = 0.05;
 /// the rest gap. Smaller is a sharper contact; this one spans about 0.15 mm on a 3 mm gap. **[guess]**
 const SOFT_FRAC: f64 = 0.05;
 
-/// `ln(1 + e^z)`, stable for any `z`.
+/// `exp(-z)` for `z >= EXP_FAST_FROM`: a degree-7 polynomial of the fractional power of two (relative error under
+/// 1e-10; the value it multiplies is below 1e-3 and enters the flux added to terms of order one, so the effect is
+/// below 1e-13) and an exponent built from the bits. Beyond `z = 37` the result is below the rounding of every
+/// term it is added to and is exactly 0 there.
+const EXP_FAST_FROM: f64 = 7.0;
 #[inline]
-fn softplus(z: f64) -> f64 {
-    if z > 0.0 { z + libm::log1p(libm::exp(-z)) } else { libm::log1p(libm::exp(z)) }
+fn exp_neg_fast(z: f64) -> f64 {
+    if z > 37.0 {
+        return 0.0;
+    }
+    let t = -z * core::f64::consts::LOG2_E;
+    let k = (t + 0.5).floor();
+    let f = (t - k) * core::f64::consts::LN_2;
+    // Taylor of e^f on |f| <= ln(2)/2
+    let p = 1.0 + f * (1.0 + f * (0.5 + f * (1.0 / 6.0 + f * (1.0 / 24.0 + f * (1.0 / 120.0 + f * (1.0 / 720.0 + f * (1.0 / 5040.0)))))));
+    p * f64::from_bits(((k as i64 + 1023) as u64) << 52)
+}
+
+/// `ln(1 + e)` for `0 <= e < 1e-3`: the series to the cubic term (error below 1e-13 e)
+#[inline]
+fn log1p_small(e: f64) -> f64 {
+    e * (1.0 - e * (0.5 - e * (1.0 / 3.0)))
+}
+
+/// The soft contact's `(softplus(z), logistic(z))` with `softplus = ln(1 + e^z)`, sharing one exponential: for a
+/// free string (`z` large, the usual case) the exponential `e^-z` is tiny and both come from it by series
+#[inline]
+fn softplus_logistic(z: f64) -> (f64, f64) {
+    if z >= EXP_FAST_FROM {
+        let e = exp_neg_fast(z);
+        (z + log1p_small(e), 1.0 / (1.0 + e))
+    } else if z > 0.0 {
+        let e = libm::exp(-z);
+        (z + libm::log1p(e), 1.0 / (1.0 + e))
+    } else {
+        let e = libm::exp(z);
+        (libm::log1p(e), e / (1.0 + e))
+    }
 }
 
 /// A pole at one gap.
@@ -95,7 +129,14 @@ impl PoleMap {
     #[inline]
     fn height(&self, x: f64) -> (f64, f64) {
         let z = (self.gap - x - self.h_min) / self.soft;
-        (self.h_min + self.soft * softplus(z), 1.0 / (1.0 + libm::exp(-z)))
+        let (sp, sigma) = softplus_logistic(z);
+        (self.h_min + self.soft * sp, sigma)
+    }
+
+    /// The soft contact's height at displacement `x`: compute it once per sample and pass it to the `_at` methods
+    #[inline]
+    pub fn contact_height(&self, x: f64) -> f64 {
+        self.height(x).0
     }
 
     /// `r^2 / (h^2 + r^2)^(3/2)`, with one square root.
@@ -116,7 +157,12 @@ impl PoleMap {
     /// The antiderivative of [`PoleMap::flux`] in `x`, exact: `norm (big(h(x)) - big(h0)) - norm phi0 x`.
     #[inline]
     pub fn antiderivative(&self, x: f64) -> f64 {
-        let (h, _) = self.height(x);
+        self.antiderivative_at(x, self.height(x).0)
+    }
+
+    /// [`PoleMap::antiderivative`] with the contact height `h` of `x` already computed
+    #[inline]
+    pub fn antiderivative_at(&self, x: f64, h: f64) -> f64 {
         self.norm * ((self.big(h) - self.big0) - self.phi0 * x)
     }
 
@@ -124,7 +170,12 @@ impl PoleMap {
     /// in `y` (the string leaves the axis), zero at `y = 0`.
     #[inline]
     pub fn lateral(&self, x: f64, y: f64) -> f64 {
-        let (h, _) = self.height(x);
+        self.lateral_at(self.height(x).0, y)
+    }
+
+    /// [`PoleMap::lateral`] with the contact height `h` already computed
+    #[inline]
+    pub fn lateral_at(&self, h: f64, y: f64) -> f64 {
         let q = h * h + self.r2;
         self.norm * (h / sqrt(q) - h / sqrt(q + y * y))
     }
@@ -132,7 +183,12 @@ impl PoleMap {
     /// The pull slope relative to rest: `S(h)/S(gap) - 1` (0 at rest, positive when the string is nearer the pole).
     #[inline]
     pub fn pull_ratio(&self, x: f64) -> f64 {
-        let (h, _) = self.height(x);
+        self.pull_ratio_at(self.height(x).0)
+    }
+
+    /// [`PoleMap::pull_ratio`] with the contact height `h` already computed
+    #[inline]
+    pub fn pull_ratio_at(&self, h: f64) -> f64 {
         self.stiffness(h) / self.s_rest - 1.0
     }
 }
@@ -154,7 +210,13 @@ impl Adaa {
     /// The anti-aliased flux for the new input `x`.
     #[inline]
     pub fn step(&mut self, pole: &PoleMap, x: f64) -> f64 {
-        let f = pole.antiderivative(x);
+        self.step_at(pole, x, pole.contact_height(x))
+    }
+
+    /// [`Adaa::step`] with the contact height `h` of `x` already computed
+    #[inline]
+    pub fn step_at(&mut self, pole: &PoleMap, x: f64, h: f64) -> f64 {
+        let f = pole.antiderivative_at(x, h);
         let dx = x - self.x1;
         let y = if dx.abs() > 1e-10 { (f - self.f1) / dx } else { pole.flux(0.5 * (x + self.x1)) };
         self.x1 = x;

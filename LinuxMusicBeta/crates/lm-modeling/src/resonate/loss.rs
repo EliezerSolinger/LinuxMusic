@@ -195,18 +195,38 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
     for k in 0..n {
         lk[k] = (-libm::log(targets[k].1.clamp(1e-12, 1.0 - 1e-12))).max(1e-9);
     }
-    let eval = |p1: f64, p2: f64| -> (f64, f64) {
-        let (mut num, mut den) = (0.0, 0.0);
+    // the loss of one pole at every target (`onepole_loss_nepers`, with the cosines and the `ln(1 - p)` shared:
+    // identical values, the same operations in the same order)
+    let mut cw = [0.0f64; 64];
+    for k in 0..n {
+        cw[k] = libm::cos(targets[k].0);
+    }
+    let pole_loss = |p: f64, out: &mut [f64; 64]| {
+        let l1p = libm::log(1.0 - p);
         for k in 0..n {
-            let mu = onepole_loss_nepers(p1, targets[k].0) + onepole_loss_nepers(p2, targets[k].0);
-            let om = 1.0 / (lk[k] * lk[k]);
-            num += om * (lk[k] - mu);
-            den += om;
+            out[k] = 0.5 * libm::log(1.0 - 2.0 * p * cw[k] + p * p) - l1p;
+        }
+    };
+    let weight = {
+        let mut om = [0.0f64; 64];
+        for k in 0..n {
+            om[k] = 1.0 / (lk[k] * lk[k]);
+        }
+        om
+    };
+    // the cost of a pair of poles given their per-target losses
+    let eval = |m1: &[f64; 64], m2: &[f64; 64]| -> (f64, f64) {
+        let (mut num, mut den) = (0.0, 0.0);
+        let mut mu = [0.0f64; 64];
+        for k in 0..n {
+            mu[k] = m1[k] + m2[k];
+            num += weight[k] * (lk[k] - mu[k]);
+            den += weight[k];
         }
         let lambda = (num / den).max(MIN_LOSS * 1.5);
         let mut cost = 0.0;
         for k in 0..n {
-            let m = lambda + onepole_loss_nepers(p1, targets[k].0) + onepole_loss_nepers(p2, targets[k].0);
+            let m = lambda + mu[k];
             let e = (m - lk[k]) / lk[k];
             cost += e * e;
         }
@@ -219,10 +239,14 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
         p_max * u * u
     };
     // scan pairs p1 <= p2 on a grid denser near 0
+    let mut grid = [[0.0f64; 64]; STEPS + 1];
+    for (i, row) in grid.iter_mut().enumerate() {
+        pole_loss(at(i), row);
+    }
     let (mut bi, mut bj, mut bc) = (0usize, 0usize, f64::INFINITY);
     for i in 0..=STEPS {
         for j in i..=STEPS {
-            let (c, _) = eval(at(i), at(j));
+            let (c, _) = eval(&grid[i], &grid[j]);
             if c < bc {
                 bc = c;
                 bi = i;
@@ -231,6 +255,7 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
         }
     }
     let (mut p1, mut p2) = (at(bi), at(bj));
+    let (mut m1, mut m2) = (grid[bi], grid[bj]);
     let gr = 0.618_033_988_749_894_9;
     for _round in 0..3 {
         for which in 0..2 {
@@ -238,11 +263,14 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
             let idx = |p: f64| (libm::sqrt(p / p_max.max(1e-12)) * STEPS as f64) as usize;
             let k = idx(cur);
             let (mut lo, mut hi) = (at(k.saturating_sub(1)), at(k + 1));
+            let mut ma = [0.0f64; 64];
+            let mut mb = [0.0f64; 64];
             for _ in 0..30 {
                 let x1 = hi - gr * (hi - lo);
                 let x2 = lo + gr * (hi - lo);
-                let (c1, c2) =
-                    if which == 0 { (eval(x1, p2).0, eval(x2, p2).0) } else { (eval(p1, x1).0, eval(p1, x2).0) };
+                pole_loss(x1, &mut ma);
+                pole_loss(x2, &mut mb);
+                let (c1, c2) = if which == 0 { (eval(&ma, &m2).0, eval(&mb, &m2).0) } else { (eval(&m1, &ma).0, eval(&m1, &mb).0) };
                 if c1 < c2 {
                     hi = x2;
                 } else {
@@ -250,17 +278,21 @@ pub fn fit_loss(targets: &[(f64, f64)], p_max: f64) -> LossFit {
                 }
             }
             let x = 0.5 * (lo + hi);
-            let better = if which == 0 { eval(x, p2).0 <= eval(p1, p2).0 } else { eval(p1, x).0 <= eval(p1, p2).0 };
+            let mut mx = [0.0f64; 64];
+            pole_loss(x, &mut mx);
+            let better = if which == 0 { eval(&mx, &m2).0 <= eval(&m1, &m2).0 } else { eval(&m1, &mx).0 <= eval(&m1, &m2).0 };
             if better {
                 if which == 0 {
                     p1 = x;
+                    m1 = mx;
                 } else {
                     p2 = x;
+                    m2 = mx;
                 }
             }
         }
     }
-    let (cost, lambda) = eval(p1, p2);
+    let (cost, lambda) = eval(&m1, &m2);
     LossFit { g: libm::exp(-lambda).min(1.0 - MIN_LOSS), p: [p1, p2], rms_rel_err: libm::sqrt(cost / n as f64) }
 }
 

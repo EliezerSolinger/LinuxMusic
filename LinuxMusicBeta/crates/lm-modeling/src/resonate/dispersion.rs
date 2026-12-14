@@ -476,14 +476,33 @@ fn radius_theta(p: &[f64], j: usize, ws: f64) -> (f64, f64) {
 /// Residuals (cents, to first order) of partials `1..n` for the sections `p[..2k]`, `res[0]` the delay-share
 /// penalty. With `jac`, the Gauss-Newton Jacobian `d res / d p` (the derivative of the weight `1 / (w L')` is
 /// neglected: it multiplies the residual, which the fit drives to zero).
-fn evaluate(t: &Target, p: &[f64], k: usize, res: &mut [f64], mut jac: Option<&mut Jac>) {
+fn evaluate(t: &Target, p: &[f64], k: usize, res: &mut [f64], jac: Option<&mut Jac>) {
     let n = t.n;
     let mut phi = [0.0f64; MAX_FIT_PARTIALS];
     let mut gd = [0.0f64; MAX_FIT_PARTIALS];
-    let mut dphi = [[0.0f64; NP]; MAX_FIT_PARTIALS];
     for i in 0..n {
         phi[i] = 2.0 * t.w[i] * k as f64;
     }
+    let Some(jac) = jac else {
+        // residuals only (the trial points of the line search): no derivative storage to clear
+        for j in 0..k {
+            let (r, th) = radius_theta(p, j, t.ws);
+            let (st, ct) = (libm::sin(th), libm::cos(th));
+            let r2 = r * r;
+            for i in 0..n {
+                let (sw, cw) = (t.sw[i], t.cw[i]);
+                for sgn in [-1.0, 1.0] {
+                    let (s, c) = (sw * ct - sgn * cw * st, cw * ct + sgn * sw * st);
+                    let d = 1.0 + r2 - 2.0 * r * c;
+                    phi[i] += 2.0 * libm::atan2(r * s, 1.0 - r * c);
+                    gd[i] += (1.0 - r2) / d;
+                }
+            }
+        }
+        residuals(t, &phi, &gd, res);
+        return;
+    };
+    let mut dphi = [[0.0f64; NP]; MAX_FIT_PARTIALS];
     for j in 0..k {
         let (r, th) = radius_theta(p, j, t.ws);
         let (st, ct) = (libm::sin(th), libm::cos(th));
@@ -496,15 +515,20 @@ fn evaluate(t: &Target, p: &[f64], k: usize, res: &mut [f64], mut jac: Option<&m
                 let d = 1.0 + r2 - 2.0 * r * c;
                 phi[i] += 2.0 * libm::atan2(r * s, 1.0 - r * c);
                 gd[i] += (1.0 - r2) / d;
-                if jac.is_some() {
-                    dp_r += 2.0 * s / d;
-                    dp_th -= sgn * 2.0 * r * (c - r) / d;
-                }
+                dp_r += 2.0 * s / d;
+                dp_th -= sgn * 2.0 * r * (c - r) / d;
             }
             dphi[i][2 * j] = dp_r * dr;
             dphi[i][2 * j + 1] = dp_th * dth;
         }
     }
+    residuals(t, &phi, &gd, res);
+    jacobian(t, &phi, &gd, &dphi, k, jac);
+}
+
+/// The residuals from the summed phases `phi` and group delays `gd`
+fn residuals(t: &Target, phi: &[f64; MAX_FIT_PARTIALS], gd: &[f64; MAX_FIT_PARTIALS], res: &mut [f64]) {
+    let n = t.n;
     let w1 = t.w[0];
     let line = (TWO_PI - w1 * t.other[0] - phi[0]) / w1;
     for i in 0..n {
@@ -513,20 +537,36 @@ fn evaluate(t: &Target, p: &[f64], k: usize, res: &mut [f64], mut jac: Option<&m
         let lp = line + t.other[i] + w * t.slope[i] + gd[i];
         let scale = CENTS_PER_NEPER / (w * lp);
         res[i] = scale * rho;
-        if let Some(j) = jac.as_deref_mut() {
-            for q in 0..2 * k {
-                j[i][q] = scale * (dphi[i][q] - (w / w1) * dphi[0][q]);
-            }
-        }
     }
     // the share penalty replaces partial 1's residual (exact by construction)
     let share = phi[0] / TWO_PI;
     let over = share - BIQUAD_DELAY_SHARE;
     res[0] = if over > 0.0 { 1.0e4 * over } else { 0.0 };
-    if let Some(j) = jac.as_deref_mut() {
+}
+
+/// The Jacobian `d res / d p` from the per-section phase derivatives `dphi`
+fn jacobian(
+    t: &Target,
+    phi: &[f64; MAX_FIT_PARTIALS],
+    gd: &[f64; MAX_FIT_PARTIALS],
+    dphi: &[[f64; NP]; MAX_FIT_PARTIALS],
+    k: usize,
+    j: &mut Jac,
+) {
+    let n = t.n;
+    let w1 = t.w[0];
+    let line = (TWO_PI - w1 * t.other[0] - phi[0]) / w1;
+    for i in 0..n {
+        let w = t.w[i];
+        let lp = line + t.other[i] + w * t.slope[i] + gd[i];
+        let scale = CENTS_PER_NEPER / (w * lp);
         for q in 0..2 * k {
-            j[0][q] = if over > 0.0 { 1.0e4 * dphi[0][q] / TWO_PI } else { 0.0 };
+            j[i][q] = scale * (dphi[i][q] - (w / w1) * dphi[0][q]);
         }
+    }
+    let over = phi[0] / TWO_PI - BIQUAD_DELAY_SHARE;
+    for q in 0..2 * k {
+        j[0][q] = if over > 0.0 { 1.0e4 * dphi[0][q] / TWO_PI } else { 0.0 };
     }
 }
 

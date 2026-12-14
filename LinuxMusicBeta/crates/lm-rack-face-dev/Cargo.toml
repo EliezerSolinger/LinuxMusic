@@ -16,3 +16,6 @@ lm-plugin.workspace = true
 lm-plugins-effects.workspace = true
 lm-plugins-analog.workspace = true
 lm-plugins-ampandir.workspace = true
+
+# The front mockup of Baixo LM draws its texts with a system font (a picture for approval, not a face)
+ttf-parser = "0.25"

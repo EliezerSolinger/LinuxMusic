@@ -55,3 +55,13 @@ In flight: excitation (estimator, fingertip by pulse duration, pick, slap impeda
 polarisations off by default, age with false beats near very old, flatwound variation, dead-spot data off);
 noises (squeak at v/p, fret crossings, finger land/lift, clatter, ghosts; one amount control).
 Next: internal stage feedback; then the Baixo LM plugin.
+
+## After the models study (docs/baixo-lm-models.md, 2026-12-14)
+Framework gaps to close before the other models sound right: a preamp slot in ModelPreset (StingRay; resolve 9 V vs
+18 V), a hollow-body stage (Höfner: air cavity, top plate, radiation), the acoustic stage + mic slot (upright,
+guitarrón), gut/steel/mixed string sets, nut width and fingerboard radius in NeckDef, a shared tone control in
+WiringSchematic (Jazz vol-vol-tone), Höfner switches (bass on/off, rhythm/solo), ebony in Wood.
+Data to fix: components::JAZZ_SETUP pickup spacing (138 mm → 91 mm), JAZZ_WIRING (22 nF selector → '60s vol-vol-tone
+with 0.047 µF), PRECISION_SETUP position (0.2 → 0.165 per the Precision doc).
+Front mockup: /Users/castrot1/Desktop/baixo-lm-audicao/front-mockup/ (awaiting the user's approval); add Höfner and
+Siodoni to the model selector; an amount knob appears when stage feedback is on.

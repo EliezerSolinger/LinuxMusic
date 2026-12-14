@@ -3996,6 +3996,7 @@ dependencies = [
  "lm-plugins-ampandir",
  "lm-plugins-analog",
  "lm-plugins-effects",
+ "ttf-parser",
 ]
 
 [[package]]

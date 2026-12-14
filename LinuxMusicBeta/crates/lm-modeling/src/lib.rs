@@ -24,6 +24,7 @@ pub mod element;
 pub mod excite;
 pub mod golden;
 pub mod model_preset;
+pub mod models;
 pub mod numeric;
 pub mod pickup;
 pub mod preset;

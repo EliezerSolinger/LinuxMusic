@@ -231,18 +231,19 @@ impl CoilBank {
                     (f64::from(inp.motion), f64::from(inp.motion_h))
                 };
                 let pole = &self.poles[c][s];
-                let lat = if coil.pol_h > 0.0 { f64::from(coil.pol_h) * pole.lateral(x, y) } else { 0.0 };
+                let h = pole.contact_height(x);
+                let lat = if coil.pol_h > 0.0 { f64::from(coil.pol_h) * pole.lateral_at(h, y) } else { 0.0 };
                 if self.fresh[c] {
                     self.adaa[c][s].start(pole, x);
                     self.prev_flux[c][s] = flush64(pole.flux(x));
                     self.prev_lat[c][s] = flush64(lat);
                 }
-                let flux = self.adaa[c][s].step(pole, x);
+                let flux = self.adaa[c][s].step_at(pole, x, h);
                 sum += w * fs * ((flux - self.prev_flux[c][s]) + (lat - self.prev_lat[c][s]));
                 self.prev_flux[c][s] = flush64(flux);
                 self.prev_lat[c][s] = flush64(lat);
                 if coil.pull_n != 0.0 {
-                    pull[s] += w * f64::from(coil.pull_n) * pole.pull_ratio(x);
+                    pull[s] += w * f64::from(coil.pull_n) * pole.pull_ratio_at(h);
                 }
             }
             self.fresh[c] = false;
