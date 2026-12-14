@@ -5,6 +5,9 @@
 #![forbid(unsafe_code)]
 
 pub mod api2500;
+mod api550_plugin;
+pub mod api550a;
+pub mod api550b;
 pub mod api560;
 pub mod dbx160x;
 pub mod dbx231;

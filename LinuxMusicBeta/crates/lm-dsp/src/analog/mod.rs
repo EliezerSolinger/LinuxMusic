@@ -3,6 +3,7 @@
 
 pub mod api2500;
 pub mod api560;
+pub mod api550;
 pub mod bd2;
 pub mod ce2;
 pub mod dbx160x;

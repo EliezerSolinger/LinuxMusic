@@ -539,6 +539,56 @@ próximo.
       RELEASE 0,05–4 s ou AUTO pelo programa, SC FILTER passa-altas em 150 Hz no detector, OUTPUT ±20), enhancer
       (PROCESS: harmônicos da banda acima de 3 kHz), IN/OUT, I/O METER; COUPLE (o canal 2 segue o 1, redução
       comum). SC EXT/SC MON desenhados mas parados (sem side chain). Plugin `mdx1400`, painel 1U da vista frontal
+- [x] API 550A (3 bandas) e 550B (4 bandas) (14/12): ids `api550a` e `api550b`, um motor (`analog::api550`) e dois plugins.
+  Parâmetros do painel: por banda `…Frequency` (índice da chave, 0 a 4 na 550A, 0 a 6 na 550B), `…Gain` (dB nos passos do
+  painel: 0, ±2, ±4, ±6, ±9, ±12; um valor no meio vai para o passo mais próximo) e, na primeira e na última banda,
+  `lowShelf`/`highShelf` (PEAK/SHELF); a 550A tem ainda `bandPass` (o filtro passa-faixa de 50 Hz a 15 kHz); `in`
+  (IN/OUT, liga; fora = fio). 550A: `lowFrequency` `lowGain` `lowShelf`, `midFrequency` `midGain`, `highFrequency`
+  `highGain` `highShelf`, `bandPass`, `in`. 550B: `lowFrequency` `lowGain` `lowShelf`, `lowMidFrequency` `lowMidGain`,
+  `highMidFrequency` `highMidGain`, `highFrequency` `highGain` `highShelf`, `in`. Campos `unit` e `reference` como os
+  outros. Mono ou par estéreo casado.
+    - Fontes (o que se leu e o que não): da API (folhetos `br550a.pdf` e `550b` do apiaudio.com) vêm: reciprocidade, "Proportional
+      Q" (a largura de banda estreita nos extremos de reforço ou corte), o op-amp 2520, ±12 dB, 12 dB/oitava, as bandas 1
+      e 3 (550A) e 1 e 4 (550B) com chave pico/prateleira, o filtro passa-faixa independente da 550A, e da 550B as
+      frequências (grave 30, 40, 50, 100, 200, 300, 400 Hz; médio-grave 75, 150, 180, 240, 500, 700 Hz, 1 kHz; médio-agudo
+      800, 1,5k, 3k, 5k, 8k, 10k, 12,5k; agudo 2,5k, 5k, 7k, 10k, 12,5k, 15k, 20 kHz), a entrada 18,5 kΩ, a saída abaixo de
+      75 Ω, o clipping em +30 dBu a ±16 V, a resposta +0/-0,3 dB de 30 Hz a 20 kHz, o ruído < -98 dBu (20 Hz a 20 kHz) e a
+      distorção máxima 0,07 % a +18 dBu. As frequências da 550A (grave 50, 100, 200, 300, 400 Hz; médio 400, 800, 1,5k, 3k,
+      5 kHz; agudo 5k, 7k, 10k, 12,5k, 15 kHz) e os passos de ganho (2, 4, 6, 9, 12 dB) são da tabela do manual do plugin
+      da UAD (que reproduz a unidade; a única fonte com a tabela inteira que se achou, lida por um resumo de busca, a
+      página recusou o acesso): o folheto da API só diz "cinco passos de reforço" e "15 pontos". O ESQUEMA DA API NÃO
+      SE ACHOU (não é publicado legível): a topologia é a da descrição (um 2520 inversor, cada banda um ramo LC
+      comutado, em paralelo com o resistor de entrada para reforçar e com o de realimentação para cortar); os valores
+      das peças são dedução nossa. Também nossos: o resistor de referência R de 1 kΩ, o ramo de pico L = 3R/ω₀ e C =
+      1/(3Rω₀) (Q 4,5 a 12 dB, 0,7 a 2 dB), indutores de Q 40 no centro, a prateleira grave um L (0,8R/ω) e a aguda um C
+      (1/(0,667Rω)) sem sobressinal (a API faz uma pequena corcova na prateleira: não igualado), o passa-faixa como Butterworth de 2ª ordem
+      (12 dB/oitava, 50 Hz e 15 kHz), os 2520 como estágio de 5e5 V/V a 3 MHz, o inversor de saída ideal. A entrada
+      balanceada de 18,5 kΩ e o transformador de entrada/saída do console (o "2510" é um amplificador do console, não parte
+      do módulo 550) não estão: o módulo 550 não tem transformador, e a entrada é de tensão.
+    - Circuito: `spice/api550a.cir` e `spice/api550b.cir` (geradas por um script; refs ngspice em `spice/refs/`, casos
+      `api550a` (grave 100 Hz pico +12 dB: -126 dB abaixo do pico, 11,9 V) e `api550b` (médio-agudo 3 kHz -12 dB com o agudo 10 kHz
+      +6 dB, as duas bandas no mesmo amplificador: -95 dB abaixo do pico, 0,77 V) em `spice_ab.rs`). O 2520 em dois estágios: um
+      de 5 mS em 20 kΩ cujos diodos antiparalelos (IS 3e-10) tiram o ganho de laço com o nível (a distorção "gentil
+      sob esforço" que a API descreve), outro de 100 MΩ com o polo de 3 MHz; diodos no limite de ±16 V.
+    - Equações (o que toca): o ganho das bandas é `(1 + soma dos reforços)/(1 + soma dos cortes)` com cada ramo `R/Zb` um
+      biquad (bilinear a 4x a taxa, pré-distorcido no centro), o laço sem atraso resolvido algebricamente (um reforço
+      olha a entrada, um corte a saída): as bandas se falam pelo amplificador comum, não em cascata. Passos exatos: o
+      resistor série do ramo vale `R/(G-1)` (a resistência do indutor incluída), por isso o Q segue o ganho. Depois o
+      limite do 2520, `v/(1+(|v|/16)^8)^(1/8)` ajustado à curva do circuito, o passa-faixa da 550A e o ruído -98 dBu.
+      Tolerância por unidade: L e C de cada banda ±5 %.
+    - Medidas (tests/api550.rs): equações contra o circuito sobre todas as posições (cada banda, cada frequência, +12 e -12
+      dB, prateleiras): até 0,5 dB, até 0,8 dB nos picos de 15 a 20 kHz (os dois discretizados empenam o pico estreito); as
+      combinações (reforços e cortes juntos) 0,5 dB; centro do pico na frequência marcada (4 %), ganho do centro igual ao
+      passo (0,2 dB) em toda banda e frequência, reciprocidade exata (1e-6 dB), Q proporcional (a meio ganho em dB: 0,69
+      a 2 dB, 1,39, 2,11, 3,23, 4,46 a 12; corte igual), prateleiras (+11,8 dB a uma década abaixo, 0,1 dB acima, 5 dB na
+      frequência), passa-faixa (-16 dB a 20 Hz, -3 dB a 50 Hz e a 15 kHz), THD 0,034 % a +18 dBu (circuito 0,036 %; limite da
+      folha 0,07 %), 40 V na entrada segura a 19,7 V, ruído -98,0 dBu, alinhamento +4 dBu = -18 dBFS.
+    - Custo: 0,33 % de um núcleo parado, 0,70 % com todas as bandas ligadas, estéreo a 48 kHz (`tests/api550_bench.rs`).
+    - Não igualado: a THD do circuito sobe mais depressa que a do limite estático (1,2 % a 12 V na saída contra 0,43 %; 3,6 contra
+      1,3 a 14 V; 6,2 contra 3,1 a 16 V), porque no circuito vem do ganho de laço e depende da frequência; o nível fica a 0,1 dB
+      até 16 V; acima o circuito satura mais cedo e mais mole (1,2 dB a 30 V). A corcova da prateleira, a entrada bridging de
+      18,5 kΩ, a fase (o circuito e as equações não invertem), as larguras reais da API (o Q de 4,5 a 12 dB é nosso), os
+      passos de ganho da 550B (os da 550A), os dois passa-faixa em um filtro só: nada disso se pôde medir sem o esquema.
 - [x] API 560, equalizador gráfico de 10 bandas (14/12): id `api560`; parâmetros `g31`, `g63`, `g125`, `g250`, `g500`,
   `g1k`, `g2k`, `g4k`, `g8k`, `g16k` (cursores em dB, -12 a +12, 0) e `in` (IN/OUT, liga; fora = bypass silencioso, 10 ms
   de fusão); campos `unit` e `reference` como os outros. Mono ou par estéreo casado.

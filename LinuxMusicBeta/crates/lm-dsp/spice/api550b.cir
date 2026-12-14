@@ -1,0 +1,244 @@
+* API 550B equalizer (one channel): four reciprocal bands round one inverting discrete op-amp (API 2520 class),
+* each band a series resonant branch (peak) or an inductive / capacitive branch (shelf) of impedance Zb, in
+* parallel with the input resistor to boost (gain 1 + R/Zb at the branch) or with the feedback resistor to cut
+* (gain 1/(1 + R/Zb)): the same branch both ways, so boost and cut undo each other exactly (reciprocal). The branch's
+* series gain resistor RG is what the boost/cut step sets, and its value against R moves the resonance's damping with the
+* gain: proportional Q. A RECONSTRUCTION: API's own drawing of the 550B is not published readable; the topology is
+* the published description (reciprocal, proportional Q, 2520, switched LC frequencies), the part values are ours
+* (R 1 k; peak L = 3 R / w0, C = 1/(3 R w0); inductors of Q 40; low shelf L = 0.8 R / w, high shelf C = 1/(0.667 R w)).
+* The op-amp (API 2520 class) by what it does, as the TS808's and the API 560's: 5e5 volts per volt with a gain-bandwidth of
+* 3 MHz, in two stages (see below) so that its loop gain falls with the output level (the distortion of a unit that is
+* "gentle under duress"); diodes clamp the output near +-16 V (the data sheet: clipping +30 dBu at +-16 V).
+*
+* The controls (as the Pultec's): RG* the gain resistor of each band (set with the step), RBa*/RBm*/RCm*/RCo* the
+* boost and cut connections (0.1 made, 100 Meg open), RSL*/RSC* the frequency banks, RLS*/RCS* the shorts of the
+* shelves' unused element. IN/OUT is the program's (the unit bypassed is a wire).
+VIN in 0 0
+Rsrc in a 0.1
+Rin a m 1000
+Rf m ob 1000
+Vp vp 0 DC 15.4
+Vn vn 0 DC -15.4
+* the amplifier in two stages: a transconductance of 5 mS into 20 k (gain 100) whose output swing, tens of millivolts at
+* full output, meets the antiparallel diodes DA/DB (the open-loop gain's compression with level: the amplifier's
+* distortion), then a transconductance into 100 Meg with the pole of the compensation (5e5 volts per volt in all, a
+* gain-bandwidth of 3 MHz), then a buffer
+Gu 0 p1 0 m 5m
+Rp1 p1 0 20k
+DA p1 0 SOFT
+DB 0 p1 SOFT
+Gu2 0 p p1 0 50u
+Rp p 0 100meg
+Cp p 0 265p
+Gb 0 ob p ob 10
+D1 ob vp CLIP
+D2 vn ob CLIP
+* the output stage: a unity inverter (the 550's second 2520 stage, which restores the phase), 10 ohm output
+Ginv out0 0 ob 0 1m
+Rinv out0 0 1k
+Rout out0 out 10
+Rload out 0 1meg
+.model CLIP D(IS=1e-12 N=1.1)
+.model SOFT D(IS=3e-10 N=1)
+* LOW
+RBa0 a bp0 1e8
+RBm0 m bq0 1e8
+RCm0 m bp0 1e8
+RCo0 ob bq0 1e8
+RG0 bp0 g0 1
+RSLp0_0 g0 lk0p0 1e8
+Lp0_0 lk0p0 lr0p0 15.9155
+Rdp0_0 lr0p0 x0 75
+RSLp0_1 g0 lk0p1 1e8
+Lp0_1 lk0p1 lr0p1 11.9366
+Rdp0_1 lr0p1 x0 75
+RSLp0_2 g0 lk0p2 1e8
+Lp0_2 lk0p2 lr0p2 9.5493
+Rdp0_2 lr0p2 x0 75
+RSLp0_3 g0 lk0p3 1e8
+Lp0_3 lk0p3 lr0p3 4.77465
+Rdp0_3 lr0p3 x0 75
+RSLp0_4 g0 lk0p4 1e8
+Lp0_4 lk0p4 lr0p4 2.38732
+Rdp0_4 lr0p4 x0 75
+RSLp0_5 g0 lk0p5 1e8
+Lp0_5 lk0p5 lr0p5 1.59155
+Rdp0_5 lr0p5 x0 75
+RSLp0_6 g0 lk0p6 1e8
+Lp0_6 lk0p6 lr0p6 1.19366
+Rdp0_6 lr0p6 x0 75
+RSLs0_0 g0 lk0s0 1e8
+Ls0_0 lk0s0 lr0s0 4.24413
+Rds0_0 lr0s0 x0 20
+RSLs0_1 g0 lk0s1 1e8
+Ls0_1 lk0s1 lr0s1 3.1831
+Rds0_1 lr0s1 x0 20
+RSLs0_2 g0 lk0s2 1e8
+Ls0_2 lk0s2 lr0s2 2.54648
+Rds0_2 lr0s2 x0 20
+RSLs0_3 g0 lk0s3 1e8
+Ls0_3 lk0s3 lr0s3 1.27324
+Rds0_3 lr0s3 x0 20
+RSLs0_4 g0 lk0s4 1e8
+Ls0_4 lk0s4 lr0s4 0.63662
+Rds0_4 lr0s4 x0 20
+RSLs0_5 g0 lk0s5 1e8
+Ls0_5 lk0s5 lr0s5 0.424413
+Rds0_5 lr0s5 x0 20
+RSLs0_6 g0 lk0s6 1e8
+Ls0_6 lk0s6 lr0s6 0.31831
+Rds0_6 lr0s6 x0 20
+RSCp0_0 x0 cc0p0 1e8
+Cp0_0 cc0p0 bq0 1.76839e-06
+RSCp0_1 x0 cc0p1 1e8
+Cp0_1 cc0p1 bq0 1.32629e-06
+RSCp0_2 x0 cc0p2 1e8
+Cp0_2 cc0p2 bq0 1.06103e-06
+RSCp0_3 x0 cc0p3 1e8
+Cp0_3 cc0p3 bq0 5.30516e-07
+RSCp0_4 x0 cc0p4 1e8
+Cp0_4 cc0p4 bq0 2.65258e-07
+RSCp0_5 x0 cc0p5 1e8
+Cp0_5 cc0p5 bq0 1.76839e-07
+RSCp0_6 x0 cc0p6 1e8
+Cp0_6 cc0p6 bq0 1.32629e-07
+RCS0 x0 bq0 1e8
+* LMF
+RBa1 a bp1 1e8
+RBm1 m bq1 1e8
+RCm1 m bp1 1e8
+RCo1 ob bq1 1e8
+RG1 bp1 g1 1
+RSLp1_0 g1 lk1p0 1e8
+Lp1_0 lk1p0 lr1p0 6.3662
+Rdp1_0 lr1p0 x1 75
+RSLp1_1 g1 lk1p1 1e8
+Lp1_1 lk1p1 lr1p1 3.1831
+Rdp1_1 lr1p1 x1 75
+RSLp1_2 g1 lk1p2 1e8
+Lp1_2 lk1p2 lr1p2 2.65258
+Rdp1_2 lr1p2 x1 75
+RSLp1_3 g1 lk1p3 1e8
+Lp1_3 lk1p3 lr1p3 1.98944
+Rdp1_3 lr1p3 x1 75
+RSLp1_4 g1 lk1p4 1e8
+Lp1_4 lk1p4 lr1p4 0.95493
+Rdp1_4 lr1p4 x1 75
+RSLp1_5 g1 lk1p5 1e8
+Lp1_5 lk1p5 lr1p5 0.682093
+Rdp1_5 lr1p5 x1 75
+RSLp1_6 g1 lk1p6 1e8
+Lp1_6 lk1p6 lr1p6 0.477465
+Rdp1_6 lr1p6 x1 75
+RSCp1_0 x1 cc1p0 1e8
+Cp1_0 cc1p0 bq1 7.07355e-07
+RSCp1_1 x1 cc1p1 1e8
+Cp1_1 cc1p1 bq1 3.53678e-07
+RSCp1_2 x1 cc1p2 1e8
+Cp1_2 cc1p2 bq1 2.94731e-07
+RSCp1_3 x1 cc1p3 1e8
+Cp1_3 cc1p3 bq1 2.21049e-07
+RSCp1_4 x1 cc1p4 1e8
+Cp1_4 cc1p4 bq1 1.06103e-07
+RSCp1_5 x1 cc1p5 1e8
+Cp1_5 cc1p5 bq1 7.57881e-08
+RSCp1_6 x1 cc1p6 1e8
+Cp1_6 cc1p6 bq1 5.30516e-08
+* HMF
+RBa2 a bp2 1e8
+RBm2 m bq2 1e8
+RCm2 m bp2 1e8
+RCo2 ob bq2 1e8
+RG2 bp2 g2 1
+RSLp2_0 g2 lk2p0 1e8
+Lp2_0 lk2p0 lr2p0 0.596831
+Rdp2_0 lr2p0 x2 75
+RSLp2_1 g2 lk2p1 1e8
+Lp2_1 lk2p1 lr2p1 0.31831
+Rdp2_1 lr2p1 x2 75
+RSLp2_2 g2 lk2p2 1e8
+Lp2_2 lk2p2 lr2p2 0.159155
+Rdp2_2 lr2p2 x2 75
+RSLp2_3 g2 lk2p3 1e8
+Lp2_3 lk2p3 lr2p3 0.095493
+Rdp2_3 lr2p3 x2 75
+RSLp2_4 g2 lk2p4 1e8
+Lp2_4 lk2p4 lr2p4 0.0596831
+Rdp2_4 lr2p4 x2 75
+RSLp2_5 g2 lk2p5 1e8
+Lp2_5 lk2p5 lr2p5 0.0477465
+Rdp2_5 lr2p5 x2 75
+RSLp2_6 g2 lk2p6 1e8
+Lp2_6 lk2p6 lr2p6 0.0381972
+Rdp2_6 lr2p6 x2 75
+RSCp2_0 x2 cc2p0 1e8
+Cp2_0 cc2p0 bq2 6.63146e-08
+RSCp2_1 x2 cc2p1 1e8
+Cp2_1 cc2p1 bq2 3.53678e-08
+RSCp2_2 x2 cc2p2 1e8
+Cp2_2 cc2p2 bq2 1.76839e-08
+RSCp2_3 x2 cc2p3 1e8
+Cp2_3 cc2p3 bq2 1.06103e-08
+RSCp2_4 x2 cc2p4 1e8
+Cp2_4 cc2p4 bq2 6.63146e-09
+RSCp2_5 x2 cc2p5 1e8
+Cp2_5 cc2p5 bq2 5.30516e-09
+RSCp2_6 x2 cc2p6 1e8
+Cp2_6 cc2p6 bq2 4.24413e-09
+* HIGH
+RBa3 a bp3 1e8
+RBm3 m bq3 1e8
+RCm3 m bp3 1e8
+RCo3 ob bq3 1e8
+RG3 bp3 g3 1
+RSLp3_0 g3 lk3p0 1e8
+Lp3_0 lk3p0 lr3p0 0.190986
+Rdp3_0 lr3p0 x3 75
+RSLp3_1 g3 lk3p1 1e8
+Lp3_1 lk3p1 lr3p1 0.095493
+Rdp3_1 lr3p1 x3 75
+RSLp3_2 g3 lk3p2 1e8
+Lp3_2 lk3p2 lr3p2 0.0682093
+Rdp3_2 lr3p2 x3 75
+RSLp3_3 g3 lk3p3 1e8
+Lp3_3 lk3p3 lr3p3 0.0477465
+Rdp3_3 lr3p3 x3 75
+RSLp3_4 g3 lk3p4 1e8
+Lp3_4 lk3p4 lr3p4 0.0381972
+Rdp3_4 lr3p4 x3 75
+RSLp3_5 g3 lk3p5 1e8
+Lp3_5 lk3p5 lr3p5 0.031831
+Rdp3_5 lr3p5 x3 75
+RSLp3_6 g3 lk3p6 1e8
+Lp3_6 lk3p6 lr3p6 0.0238732
+Rdp3_6 lr3p6 x3 75
+RLS3 g3 x3 1e8
+RSCp3_0 x3 cc3p0 1e8
+Cp3_0 cc3p0 bq3 2.12207e-08
+RSCp3_1 x3 cc3p1 1e8
+Cp3_1 cc3p1 bq3 1.06103e-08
+RSCp3_2 x3 cc3p2 1e8
+Cp3_2 cc3p2 bq3 7.57881e-09
+RSCp3_3 x3 cc3p3 1e8
+Cp3_3 cc3p3 bq3 5.30516e-09
+RSCp3_4 x3 cc3p4 1e8
+Cp3_4 cc3p4 bq3 4.24413e-09
+RSCp3_5 x3 cc3p5 1e8
+Cp3_5 cc3p5 bq3 3.53678e-09
+RSCp3_6 x3 cc3p6 1e8
+Cp3_6 cc3p6 bq3 2.65258e-09
+RSCs3_0 x3 cc3s0 1e8
+Cs3_0 cc3s0 bq3 9.54452e-08
+RSCs3_1 x3 cc3s1 1e8
+Cs3_1 cc3s1 bq3 4.77226e-08
+RSCs3_2 x3 cc3s2 1e8
+Cs3_2 cc3s2 bq3 3.40876e-08
+RSCs3_3 x3 cc3s3 1e8
+Cs3_3 cc3s3 bq3 2.38613e-08
+RSCs3_4 x3 cc3s4 1e8
+Cs3_4 cc3s4 bq3 1.9089e-08
+RSCs3_5 x3 cc3s5 1e8
+Cs3_5 cc3s5 bq3 1.59075e-08
+RSCs3_6 x3 cc3s6 1e8
+Cs3_6 cc3s6 bq3 1.19307e-08
+*@ output out out 0

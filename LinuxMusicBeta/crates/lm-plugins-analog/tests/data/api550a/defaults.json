@@ -1,0 +1,21 @@
+{
+  "plugin:api550a": {
+    "defaults": {
+      "params": {
+        "bandPass": 0.0,
+        "highFrequency": 2.0,
+        "highGain": 0.0,
+        "highShelf": 0.0,
+        "in": 1.0,
+        "lowFrequency": 1.0,
+        "lowGain": 0.0,
+        "lowShelf": 0.0,
+        "midFrequency": 2.0,
+        "midGain": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
