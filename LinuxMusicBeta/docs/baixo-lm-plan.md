@@ -100,3 +100,9 @@ realistic in the implementation.
   (felt release highs first, keys ≥ 90 undamped), control/piano_pedals.rs (sustain/half/sostenuto/una corda, sympathetic
   ×42 with sustain). Needed later: a damper termination at the hammer side of the waveguide (today set_fret_contact acts
   at the nut end), calibrate the thump force.
+
+## Performer (instrumentist) — next, before bowed strings (user decision 14/12)
+Rounds 1–2 decisions: interpreter only (notes → physical gestures); its own crate `lm-performer` used inside the
+modelled instruments; lookahead from the timeline in playback (engine gives a window of upcoming notes ≈1–2 s), causal
+live; profiles (Iniciante/Estúdio/Ao vivo/Exato) + amount, fixed seed. Bass decisions: string/fret, hammer-on/pull-off,
+slides, muting and ghost fills, finger alternation and pick direction. Bowed strings come after the performer.
