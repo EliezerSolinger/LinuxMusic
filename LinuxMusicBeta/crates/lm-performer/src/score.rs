@@ -18,7 +18,7 @@ pub struct ExprSummary {
 }
 
 /// One written note.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScoreNote {
     /// The note's identity (see [`NoteRef`]): the same written note on every loop pass.
     pub id: NoteRef,

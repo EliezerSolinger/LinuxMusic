@@ -115,7 +115,7 @@ pub struct Ramp {
 /// hash of the item key and the note number `n` ONLY, never of the loop lap: the lap travels separately
 /// (`ScoreNote::lap`, `Window::lap`) and is folded into the dice together with this id (section 2.1). A live note has
 /// no `NoteRef` and takes the causal path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct NoteRef(pub u64);
 
 /// A pedal move, for the family that has pedals (piano): which pedal and where it goes.

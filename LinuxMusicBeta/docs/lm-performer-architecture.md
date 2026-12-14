@@ -1,8 +1,11 @@
 # LM Performer: the instrumentist (a performance interpreter for the physically modelled instruments)
 
-Status: design, 2026-12-14; step P1 in code (`crates/lm-performer`, 2026-12-14): the vocabulary, time, the score input,
-the action queue, the counter-based dice, the profiles, the fretted placement costs, chord solver and strum planner, and
-the test kit. The planner (horizon, techniques, the family and the humaniser, P2 onwards) is still design only. Builds on `docs/lm-modeling-architecture.md` (2.3 elements and routing, 2.5 MPE and
+Status: design, 2026-12-14; steps P1 to P3 in code (`crates/lm-performer`, 2026-12-14): the vocabulary, time, the score
+input, the action queue, the counter-based dice, the profiles, the fretted placement costs, chord solver and strum planner,
+the test kit; and the planner core (the family trait, the rolling horizon with Viterbi and commit, the bounds, the seeded
+phrases, the no-allocation tests) with the bass family's placement (candidates, costs, causal fallback, goldens 1 to 3
+and 8). The techniques (P5), the humaniser and the four profiles' dice (P6) and the engine's execution (P4) are still
+design only. What was built and where it departs from this text: section 8, "P2 and P3 as built". Builds on `docs/lm-modeling-architecture.md` (2.3 elements and routing, 2.5 MPE and
 articulations, 4.17 fretting), `docs/baixo-lm-plan.md` (section "Performer"), and the code as it is today
 (`lm-modeling/src/control/*`, `models/precision.rs`, `lm-plugin/src/element_instrument.rs`, `lm-render`).
 
@@ -90,24 +93,24 @@ crates/lm-performer/src/
   [x] score.rs        ScoreNote (with its lap), ScoreMidi, Window (with the current lap), ExprSummary (the input of 2.1)
   [x] action.rs       Action<A>, ActionQueue (fixed-capacity sorted ring); the family action enums come with P3
   [x] core/mod.rs     the family-independent core (the modules below)
-  [ ] core/mod.rs     Performer<F: Family>: owns queue, horizon, humaniser, state; the public step API (P2)
-  [ ] core/horizon.rs rolling-horizon planner: fixed arrays, beam, Viterbi, commit (P2)
+  [x] core/mod.rs     Performer<F: Family>: owns queue, horizon, state; the public step API (P2; humaniser still P6)
+  [x] core/horizon.rs rolling-horizon planner: fixed arrays, beam, Viterbi, commit (P2)
   [x] core/rng.rs     counter-based dice keyed by (seed, note, stream, sub, lap); splitmix64
   [x] core/profile.rs Profile, Amount, Ornaments, the four system profiles as consts
   [ ] core/humanize.rs Humaniser: timing/velocity/technique models on top of the dice (P6)
   [ ] core/snapshot.rs BodySnapshot helpers (family snapshot trait) (P4)
-  [ ] family.rs       trait Family (section 6.1) (P2)
+  [x] family.rs       trait Family (section 6.1), Step, ActionSink (P2)
   [x] fretted/mod.rs  FrettedSetup (the open strings, capo, frets, span; at most MAX_STRINGS = 32), Placed
   [x] fretted/cost.rs transition/placement cost terms (from fingering.rs weights)
   [x] fretted/chord.rs place_chord (moved): bounded search, MAX_EVALUATIONS budget
   [x] fretted/strum.rs strum timing (moved)
   [ ] fretted/technique.rs legato / slide / mute / ghost / finger-or-stroke assignment (P5)
-  [ ] fretted/action.rs FrettedAction (P3)
-  [ ] fretted/bass.rs BassHabits (per-profile numbers specific to bass) (P3)
+  [x] fretted/action.rs FrettedAction (P3)
+  [x] fretted/bass.rs BassFamily: candidates, costs, causal fallback, realisation; BassHabits per profile (P3)
   [ ] keyboard/      later: piano (section 6.3)
   [ ] bowed/         later: violin family (section 6.4)
-  [x] testkit/mod.rs  plan dump (golden format); behind the `testkit` feature for other crates, always on for this
-                      crate's tests; the seeded phrase generator comes with P2 (7.2)
+  [x] testkit/mod.rs  plan dump (golden format), the seeded phrase generator (7.2, P2), `run` (the blocks of an engine);
+                      behind the `testkit` feature for other crates, always on for this crate's tests
 ```
 
 ## 2. Data model
@@ -844,8 +847,8 @@ Effort in focused days of one agent/engineer, including tests; `[guess]`.
 |---|---|---|
 | P0 | This design reviewed; user answers Q1 to Q9 | 0.5 d (the user) |
 | P1 | `lm-performer` skeleton: vocab, time, score, action queue, counter-based RNG, profile consts, testkit dump format; moves of `strum.rs`, `fingering.rs` weights and `place_chord`, `Articulation` into it, `lm-modeling` re-exports; all current tests green | 3 d |
-| P2 | Core: horizon + Viterbi + commit + state, generic over `Family`; the toy family test; bounds and no-alloc tests | 3 d |
-| P3 | `fretted` family for bass: candidates, costs, causal fallback (reproduces `Fingering` behaviour), placement goldens 1 to 3 and 8 | 3 d |
+| P2 | Core: horizon + Viterbi + commit + state, generic over `Family`; the toy family test; bounds and no-alloc tests | 3 d. **Done 2026-12-14** |
+| P3 | `fretted` family for bass: candidates, costs, causal fallback (reproduces `Fingering` behaviour), placement goldens 1 to 3 and 8 | 3 d. **Done 2026-12-14** |
 | P4 | `FrettedBody` in `PrecisionChain`: split `note_on` into press/pluck/lift; `hammer`, `pull`, `mute`, `slide` ops; pick direction in `PickHit`; snapshot; bit-identical migration test | 4 d |
 | P5 | Technique layer: legato, slides, muting (with snapshot), alternation, pick direction, written ghosts; `Performed` router; the synth schedule inside `render`; goldens 4 to 7 | 5 d |
 | P6 | Humaniser and the four profiles; amount; Exato guarantees; properties 7.2 (1 to 8) | 4 d |
@@ -863,6 +866,56 @@ is after P5 + P7: about 3 weeks of one worker, or about 2 with the engine part i
 Risks: the cost weights (they decide musicality: mitigated by goldens and the user's ear); the refactor of `note_on` in
 `precision.rs` (mitigated by the bit-identity test); a note effect upstream silently disabling lookahead (mitigated by a
 panel indicator); `guard` of 250 ms making humanising controls laggy under automation (documented).
+
+### P2 and P3 as built (2026-12-14)
+
+What is in code: `family.rs` (the trait, `Step`, `ActionSink`), `core/horizon.rs` (the notes as steps, the beam, the
+Viterbi, the commit, the warm-up), `core/mod.rs` (`Performer<F>`: `feed` for the timeline, `live_note_on` for live notes,
+`jump` on a generation change, `Counters`), `fretted/{action,bass}.rs`, `testkit` (`seeded_phrase`, `run`, `notes_from_beats`),
+`src/alloc_guard.rs` (the test-only allocation trap). Tests: 57 in the crate, green with and without `--features testkit`,
+clippy clean. Goldens 1, 2, 3 and 8 are in `tests/golden/`, each with its expectation in the header; they were generated by
+the planner and checked by reading them against the header (golden 3's header was corrected where the plan showed a
+different, reasonable choice). The ear review of 7.6 item 1 is still the user's.
+
+Where the build departs from the text above (each is a choice made to keep the design's rule; listed so they can be
+overturned):
+1. `Family::habits(&Profile)` replaces the `&Profile` argument of the cost functions (the habits are the profile's
+   numbers for the family, computed once per profile). `realise` has no `Humaniser` argument yet (P6).
+2. Candidates of a single note are `(string, window)` pairs, one per string that can sound the note. The window is the
+   cheapest for the note from the committed hand on the first step (exactly `Fingering`'s search, so a horizon of one step
+   is its placement: tested on 400 random geometries and 200 live notes each) and the window's centre on later steps. The
+   doc's "anchor derived from the candidate" (4.3) is this centre rule. Candidates keep the (window, string) order, the order
+   `Fingering`'s search breaks ties in.
+3. A chord has ONE candidate: the cheapest assignment of `place_chord` from the committed hand (the top-8 assignments of 4.5
+   come with the techniques, P5). On later steps it is taken from the committed hand, not the predecessor's: an
+   approximation, deterministic.
+4. The horizon's reach and the crossing speed are in BEATS, not seconds: the leaf has no sample rate, and a beat is what the
+   note carries (`beat_len`). The terms are therefore tempo-free by construction (7.2.11 holds exactly); "0.1 s" is written
+   as `cross_floor = 0.2` beats, correct at 120 bpm only.
+5. The causal fallback (4.6) pays the movement from the committed hand and the busy strings on the first step, and nothing
+   else: the transition terms of 4.2 (shift with reach, crossing, legato, slide, mute, repeat) are horizon terms between
+   two steps. The committed note is not yet a step, so the legato or muting that follows a committed note is not priced on
+   the next step (the state holds only the hand's window; P5 adds the previous note to it).
+6. Out-of-range notes fold UP an octave (section 10) on the live path too. `Fingering` drops them. This is the only
+   difference of the live path from `Fingering`; the equivalence test uses keys in range. A note blocked only by the live
+   chord group is not folded (dropped, as `Fingering` drops it).
+7. `Pluck`, `Vibrato` and the tremolo carry rates per BEAT (the performer does not know Hz; the doc's `hz_hint` is gone).
+   `VibratoKind { Finger, Bend }` is added (the doc names the type without listing it). `Damper`, `FrettedAction` as in 2.2.
+8. `Counters::unplayable` counts a dropped step as one unplayable note, and a folded or chord-dropped note by the family.
+9. `Stream::Phrase` (tag 9) is added to the dice for the test phrases only. `Performer` keeps the decided point as the start
+   of the last decided step: a note that starts within the chord window of it is part of that step.
+10. The allocation trap is `assert_no_alloc` as a DEV-dependency (the workspace's crate, used by the other crates' tests).
+    It is test-only; the normal build stays dependency-free. Its trap aborts the process rather than unwinding, so the
+    no-allocation tests fail by aborting (checked once: an allocation inside the guard aborts).
+11. Not measured: the worst-decision time of 7.5 (no bench yet; the bound is 31 steps x 8 x 8 = 1984 edges per decision,
+    each a few float operations) and the ThinkPad run.
+
+A conflict in the text, reported and not resolved here: 7.2 property 10 (and 3.3) says that after a seek with a rest at least
+as long as the look-behind the plan equals the continuous plan exactly. A seek resets the hand state (the window's lowest
+fret) to its start value and the look-behind replay restores it only from notes inside the look-behind, so the first note
+after such a rest pays a shift from a state the continuous plan does not have. Exact equality needs either the hand's
+window carried through the seek (a state the engine would have to keep) or the first note's movement priced as free after
+a jump. Which of the two the user wants is a choice of the design owner.
 
 ## 9. Open questions for the user (with recommendations)
 

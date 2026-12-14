@@ -2,6 +2,8 @@
 //! from `lm-modeling::control`: the placement costs ([`cost`]), the chord solver ([`chord`]) and the strum planner
 //! ([`strum`]). The planner (horizon, techniques, actions) comes with steps P2 to P5.
 
+pub mod action;
+pub mod bass;
 pub mod chord;
 pub mod cost;
 pub mod strum;
@@ -45,12 +47,48 @@ impl FrettedSetup<'_> {
 }
 
 /// Where one key of a chord was placed: the string (element index) and the fret counted from the capo.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Placed {
     /// The string, index 0 the lowest.
     pub string: u8,
     /// The fret counted from the capo (0 = open).
     pub fret: u8,
+}
+
+/// The owned geometry of a fretted instrument: a `Copy` setup a family can hold (the borrowed [`FrettedSetup`] is made
+/// from it on each call). Strings beyond [`MAX_STRINGS`] are cut, as in [`FrettedSetup::strings`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FrettedGeometry {
+    /// The open strings' keys, index 0 the lowest; only the first `strings` are used.
+    pub open: [u8; MAX_STRINGS],
+    /// Number of strings in use.
+    pub strings: u8,
+    /// The capo's fret (0 for none).
+    pub capo: u8,
+    /// The last fret.
+    pub frets: u8,
+    /// The hand's span in frets.
+    pub span: u8,
+}
+
+impl FrettedGeometry {
+    /// The geometry of `open` (index 0 the lowest), at most [`MAX_STRINGS`] of them.
+    pub fn new(open: &[u8], capo: u8, frets: u8, span: u8) -> Self {
+        let mut o = [0u8; MAX_STRINGS];
+        let n = open.len().min(MAX_STRINGS);
+        o[..n].copy_from_slice(&open[..n]);
+        Self { open: o, strings: n as u8, capo, frets, span: span.max(1) }
+    }
+
+    /// The borrowed setup the placement functions take.
+    pub fn setup(&self) -> FrettedSetup<'_> {
+        FrettedSetup {
+            open: &self.open[..usize::from(self.strings)],
+            capo: self.capo,
+            frets: self.frets,
+            span: self.span,
+        }
+    }
 }
 
 #[cfg(test)]

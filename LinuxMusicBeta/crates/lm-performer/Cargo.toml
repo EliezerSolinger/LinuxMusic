@@ -17,3 +17,7 @@ workspace = true
 # its dev-dependencies (none does yet). It is not part of the shipping build.
 [features]
 testkit = []
+
+# The allocation guard of this crate's tests (no unsafe code here: the allocator is the crate's own).
+[dev-dependencies]
+assert_no_alloc.workspace = true

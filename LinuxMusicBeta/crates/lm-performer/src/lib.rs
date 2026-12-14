@@ -16,6 +16,7 @@
 
 pub mod action;
 pub mod core;
+pub mod family;
 pub mod fretted;
 pub mod score;
 #[cfg(any(test, feature = "testkit"))]
@@ -23,9 +24,15 @@ pub mod testkit;
 pub mod time;
 pub mod vocab;
 
+#[cfg(test)]
+mod alloc_guard;
+
 pub use crate::core::profile::{Amount, Profile, ProfileId};
 pub use crate::core::rng::{Dice, Stream};
 pub use action::{Action, ActionQueue, QueueFull};
+pub use core::Performer;
+pub use core::horizon::MAX_HORIZON;
+pub use family::{Family, Step};
 pub use score::{ExprSummary, ScoreMidi, ScoreNote, Window};
 pub use time::{SampleTime, TempoView};
 pub use vocab::{Articulation, Curve, Direction, Directive, Finger, NoteRef, PedalMove, Ramp};

@@ -35,6 +35,8 @@ pub enum Stream {
     Pressure = 7,
     /// The Iniciante mistakes: late shifts and forgotten mutes.
     Mistake = 8,
+    /// The seeded phrase generator of the test kit (never used by the performer's own decisions).
+    Phrase = 9,
 }
 
 /// The dice of one project seed. Build one per instrument node; it holds no state.

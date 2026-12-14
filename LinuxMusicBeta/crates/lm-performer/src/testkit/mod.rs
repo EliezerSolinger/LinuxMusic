@@ -13,6 +13,11 @@
 
 use std::fmt;
 
+use crate::action::Action;
+use crate::core::Performer;
+use crate::core::rng::{Dice, Stream};
+use crate::family::Family;
+use crate::score::{ExprSummary, ScoreNote, Window};
 use crate::time::SampleTime;
 use crate::vocab::NoteRef;
 
@@ -152,6 +157,80 @@ pub fn format(lines: &[DumpLine]) -> String {
 /// Read a whole dump; blank lines and lines starting with `#` (comments) are skipped.
 pub fn parse(text: &str) -> Result<Vec<DumpLine>, DumpError> {
     text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).map(DumpLine::parse).collect()
+}
+
+// ---- the phrases and the runner (section 7.2) ------------------------------------------------------------------------
+
+/// Written notes from `(start, key, length)` triples in beats, at `beat_len` samples per beat (4/4). Note `i` gets the
+/// identity `NoteRef(i + 1)`, velocity 0.8 and lap 0.
+pub fn notes_from_beats(spec: &[(f32, u8, f32)], beat_len: u32) -> Vec<ScoreNote> {
+    spec.iter()
+        .enumerate()
+        .map(|(i, &(start, key, len))| ScoreNote {
+            id: NoteRef(i as u64 + 1),
+            lap: 0,
+            start: (f64::from(start) * f64::from(beat_len)).round() as SampleTime,
+            len: (f64::from(len) * f64::from(beat_len)).round() as u32,
+            key,
+            channel: 0,
+            velocity: 0.8,
+            beat_pos: start % 4.0,
+            beat_len,
+            bar_beats: 4,
+            bend: ExprSummary::default(),
+        })
+        .collect()
+}
+
+/// A uniform number in `[0, 1)` for purpose `sub` of note `id` (the phrase stream).
+fn unit_of(d: &Dice, id: NoteRef, sub: u8) -> f64 {
+    (d.bits(id, Stream::Phrase, sub, 0) >> 11) as f64 * (1.0 / (1u64 << 53) as f64)
+}
+
+/// A seeded phrase of `count` notes between the keys `lo` and `hi`: a stepwise line (steps of up to seven semitones),
+/// rhythms of quarters, eighths and sixteenths, and a fifth of the notes written overlapping (a legato). The same seed
+/// always gives the same phrase; the dice are the performer's own counter-based ones on a stream of their own.
+pub fn seeded_phrase(seed: u64, count: usize, lo: u8, hi: u8, beat_len: u32) -> Vec<ScoreNote> {
+    let d = Dice::new(seed);
+    let mut key = i32::from(lo) + (i32::from(hi) - i32::from(lo)) / 2;
+    let mut t = 0.0f32;
+    let mut spec = Vec::with_capacity(count);
+    for i in 0..count {
+        let id = NoteRef(i as u64 + 1);
+        let step = (unit_of(&d, id, 1) * 15.0 - 7.0) as i32;
+        key = (key + step).clamp(i32::from(lo), i32::from(hi));
+        let len = [0.25f32, 0.5, 1.0][(d.bits(id, Stream::Phrase, 2, 0) % 3) as usize];
+        let overlap = unit_of(&d, id, 3) < 0.2;
+        spec.push((t, key as u8, if overlap { len * 1.25 } else { len }));
+        t += len;
+    }
+    notes_from_beats(&spec, beat_len)
+}
+
+/// Run a performer over a whole phrase in blocks of `block` samples, as an engine would: each block gives the window
+/// (the whole phrase ahead, no look-behind, generation 0) and the performer decides what is due. Returns every action in
+/// time order.
+pub fn run<F: Family>(
+    perf: &mut Performer<F>,
+    notes: &[ScoreNote],
+    snap: &F::Snapshot,
+    block: SampleTime,
+) -> Vec<Action<F::Action>> {
+    let last = notes.iter().map(|n| n.start).max().unwrap_or(0);
+    let mut from: SampleTime = 0;
+    loop {
+        let w = Window { from, behind: &[], ahead: notes, midi: &[], generation: 0, lap: 0, truncated: false };
+        perf.feed(&w, from + block, snap);
+        if from + block > last {
+            break;
+        }
+        from += block;
+    }
+    let mut out = Vec::new();
+    while let Some(a) = perf.pop_due(SampleTime::MAX) {
+        out.push(a);
+    }
+    out
 }
 
 #[cfg(test)]
