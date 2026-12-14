@@ -24,6 +24,7 @@ mod guitarix_units;
 mod guitarix_looks;
 pub mod kicker;
 pub mod dbx160x;
+pub mod api560;
 pub mod dbx231;
 pub mod dbx_xl;
 pub mod distressor;
@@ -105,6 +106,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (dbx_xl::ID_166, || &dbx_xl::PANEL_166),
     (dbx_xl::ID_266, || &dbx_xl::PANEL_266),
     (pultec_eqp1a::ID, || &pultec_eqp1a::PANEL),
+    (api560::ID, || &api560::PANEL),
     (pultec_meq5::ID, || &pultec_meq5::PANEL),
     (pultec_eqh2::ID, || &pultec_eqh2::PANEL),
     (pultec_hlf3c::ID, || &pultec_hlf3c::PANEL),
@@ -172,6 +174,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     re201::ASSETS,
     emt140::ASSETS,
     fender6g15::ASSETS,
+    api560::ASSETS,
     memoryman::ASSETS,
     vx2000::ASSETS,
     mdx1400::ASSETS,

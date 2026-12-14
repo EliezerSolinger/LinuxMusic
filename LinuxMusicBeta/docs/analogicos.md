@@ -651,6 +651,12 @@ próximo.
       curso dos pots (os do clone vão até o fim e dão 18,4 dB na LF, 17,2 na HF e 19,4 no mid; o painel marca ±16/±16/±18:
       o curso é calibrado para que a marca do fim seja o que o circuito dá lá; a HF no ganho a 12 kHz, a LF no platô, o mid
       no pico, por forma fechada); os transformadores (a Marinair não publica: lei do núcleo do motor, Lm 10 H, PHIS 0,05
+    - Face: `assets-src/api560/faceplate.py`, `panels/api560.rs`; 2U largura inteira (760 x 140), o módulo da série 500
+      (1,5 x 5,25 pol.) deitado por decisão do usuário: dez cursores verticais da esquerda para a direita (31 Hz a
+      16 kHz, escala +12/+6/0/-6/-12 dB), chave IN com luz à direita; os cursores ligam em `g31`..`g16k` e a chave em
+      `in`. Fontes: só a descrição da API (apiaudio.com); não se achou foto nem desenho livre da face do 560 (Commons
+      não tem), então cor da chapa, estilo dos botões e posição exata das legendas NÃO são medidos da unidade; nada
+      traçado de foto.
       V s na entrada de microfone com 250 Ω; 20 H/0,25 na de linha com 600 Ω; 5 H/0,30 na saída com 75 Ω; a 3ª harmônica
       sobe para os graves como o ferro faz: 0,001 % a 200 Hz, 0,07 % a 50 Hz, 0,56 % a 25 Hz com 3 V no de microfone);
       os estágios classe A (limite suave x/(1+(x/L)^8)^(1/8), L 31 V no positivo e 28 V no negativo, ajustados ao manual,
