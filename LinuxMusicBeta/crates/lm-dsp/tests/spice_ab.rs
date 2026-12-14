@@ -666,6 +666,27 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The API 560 with its 1 kHz slider at +12 dB and its 250 Hz one at -12 dB: the resonators, the 2520, the transformer
+    Case {
+        name: "api560",
+        netlist: "api560.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 3.0,
+        frequency: 1000.0,
+        samples: 9600,
+        from: 2400,
+        tolerance_db: -60.0,
+        options: BIG,
+        edits: &[
+            ("RA6 in w6 5k", "RA6 in w6 150"),
+            ("RB6 w6 o 5k", "RB6 w6 o 9.85k"),
+            ("RA4 in w4 5k", "RA4 in w4 9k"),
+            ("RB4 w4 o 5k", "RB4 w4 o 1k"),
+        ],
+        dc: &[],
+        nodeset: "",
+    },
     // The RE-201's BASS and TREBLE at their middles: the Baxandall network, the amplifier by its transconductance
     Case {
         name: "re201-tone",
