@@ -422,6 +422,56 @@ próximo.
       os 6 dB do divisor são a perda de inserção do aparelho passivo. Algumas fontes dizem 12 dB/oitava; as seções
       em T e as indutâncias citadas são de 3ª ordem, 18. Uma posição nova zera os estados (as chaves rotativas
       cortam a rede: o estado antigo não serve à rede nova); desde 09/12 sobre `NetworkFilter` (as equações nodais). Plugin `pultec-hlf3c`, painel 2U
+- [x] API 2500 (14/12: o compressor estéreo de bus, com o BLEND/MIX e o transformador de saída da 2500+; id `api2500`).
+      Fontes: os manuais da API (o da 2500, 2018, e o da 2500+, 23-01-09: controles, faixas, passos, o diagrama de blocos,
+      os gráficos do THRUST e dos joelhos, a folha de especificações: máximo +32 dBu, 120 dB de sinal/ruído, ±0,5 dB de
+      20 Hz a 50 kHz; o folheto da 2500: clipa em +28 dBu) e as folhas de dados da THAT (2252: 6,1 mV/dB, τ = CT 0,0259 /
+      IT, 0 V em sqrt(IBIAS IT)/2,9; 2180/2181: 6,1 mV/dB, THD 0,0025 % a 0 dBV sem redução e 0,018 % a +10 dBV com 15 dB).
+      O esquema não é publicado (a API o esconde; fóruns citam só a ideia): tudo entre os chips é reconstrução nossa e
+      cada peça diz isso no código.
+  - [x] Circuitos de referência (`spice/api2500-thrust-med.cir`, `-thrust-loud.cir`, `-control.cir`, `-output.cir`),
+        op-amps por macromodelo como o 160X. THRUST: estágios inversores em cascata (R1 em paralelo com C1 na entrada,
+        RF em paralelo com CF na realimentação: um zero e um polo logo acima) cujos cantos foram ajustados aos gráficos
+        do manual: LOUD reta de 10 dB/década (-15 dB a 20 Hz, +15 dB a 20 kHz, 0 dB a 632 Hz) a 0,18 dB, 8 estágios; MED
+        15 dB/década abaixo de 200 Hz e acima de 2 kHz, plano no meio, a 1,3 dB dos cantos desenhados (a reta idealizada
+        do desenho não se faz com seções de 1ª ordem), 6 estágios. JOELHO: soma de retificadores de precisão de meia
+        onda com limiares espalhados na largura do joelho (HARD 1 em 0; MED 4 em 6 dB; SOFT 4 em 12 dB: larguras lidas do
+        desenho do manual, de grade sem escala, nossas), cada um com 1/N da inclinação: a inclinação sobe de 0 a 1, a
+        assíntota encontra 0 no limiar. (Uma 1ª versão com diodo em série, a lei exponencial, deixava a inclinação
+        acima do joelho 5 % abaixo de 1 aos 20 dB: a razão saía errada; abandonada.) SAÍDA: transformador 1:1
+        (L = 2 H, fonte de 40 ohms, núcleo saturando a 0,35 V s, 10 k de carga) deduzido, a API não o publica; o 2520 é
+        o clip de +28 dBu. A/B contra o ngspice (`tests/spice_ab.rs`, `LM_CASE=api2500`): THRUST -86 a -145 dB,
+        joelhos -98 a -100 dB, saída -106 e -137 dB (depois dos primeiros 5 ms: o transitório do arranque difere
+        alguns por cento entre os dois simuladores)
+  - [x] Por equações (`analog/api2500.rs`): o 2252 como média quadrática exponencial (CT 1,3 µF, IT 6,7 µA: 5 ms,
+        nossos), ATTACK e RELEASE como um RC depois dele (um passo de uma polo em dB: 6,1 mV/dB; τ = o rótulo da chave),
+        o THRUST como seções bilineares pré-distorcidas em cada canto, o joelho em forma fechada, o VCA 2181 com o ganho
+        exponencial e a 2ª harmônica da folha (cresce 0,23 por dB de redução), até 30 dB de redução (o manual), o
+        transformador pelo fluxo (integral da tensão; a corrente de magnetização linear mais o cubo do elemento `CORE`).
+        TYPE: NEW detector na entrada (inclinação (R-1)/R), OLD na saída do VCA, laço (R-1), COMBO o detector num VCA a
+        meia redução (a raiz do ganho; 2(R-1)/(R+1)), de modo que RATIO dá a mesma inclinação de saída nas três (testes
+        a 0,02 dB). LINK: cada canal com o seu detector, as tensões de controle misturadas (a 100 % os dois têm o mesmo
+        ganho); SHAPE (FAST/SLOW/BOTH da 2500+) é nosso: suavização do termo cruzado. GAIN: manual 0 a +24 dB ou automático
+        (o ganho que mantém +4 dBu na saída para +4 dBu na entrada, pela redução em regime de uma senoide de 1 kHz).
+        BLEND: cruzado (X) ou paralelo (||), o make-up só no caminho comprimido (o diagrama não diz; nossa escolha).
+        Ruído -88 dBu (120 dB abaixo de +32 dBu), 20 kHz. Contra o circuito: THRUST analógico 0,03 dB (discreto a 48 kHz
+        0,6 dB até 8 kHz e 1,3 dB a 16 kHz: os polos de 20 kHz e acima do bilinear), joelhos 0,008 dB, transformador
+        0,02 dB e 3ª harmônica a 0,1 dB (20 Hz a +28 dBu: 1,5 %). Contra o manual (`lm-dsp/tests/api2500.rs`): razões
+        1,5 a 10:1 nas três topologias a 0,02 dB, INF segura o limiar, atraques 63 % em ~1 a 32 ms e releases a 5 % do
+        rótulo, THRUST (50 Hz contra 8 kHz), link, ganho automático a 0,05 dB, mix, bypass, estabilidade do laço OLD com INF.
+        Custo 0,6 a 0,7 % de um núcleo estéreo a 48 kHz (o plugin: 1,1 %)
+  - [x] Plugin `api2500` (fora de `ALL`): chaves ratio 0 a 6 (1,5, 2, 3, 4, 6, 10, ∞), attack 0 a 6 (30 µs, 100 µs,
+        300 µs, 1, 3, 10, 30 ms), release 0 a 6 (50, 100, 200, 500 ms, 1, 2 s, 6 = VARIABLE) com releaseVar 0 a 1
+        (50 ms a 3 s), knee 0 a 2 (HARD, MED, SOFT), thrust 0 a 2 (NORM, MED, LOUD), type 0 a 2 (NEW, OLD, COMBO),
+        link 0 a 6 (IND, 50 a 100 %), linkShape 0 a 2, manualGain (liga) e gain 0 a 24 dB, blend 0 a 2 (off, X, ||) e mix,
+        in, bypass, transformer, meter 0 a 2 (GR, OUT, IN); threshold -20 a +20 dBu. Janela: GR, nível de entrada e de
+        saída, LED de limiar por canal. Sem a entrada SIDE CHAIN externa (nenhum plugin analógico tem porta de sidechain
+        ainda). A faixa de canal da mesa tem um "API 2500" COMPORTAMENTAL (`ChannelCompressor`, `dynamics.rs`): pode
+        passar ao motor de verdade como fizeram o dbx, o 1176, o LA-2A e o 670 (`strip_units.rs`)
+  - Deduzido: o esquema todo (THRUST, joelho, saída: acima); o τ do 2252 e os tempos dos botões como constantes de
+    tempo; o COMBO; SHAPE; o ganho de make-up
+    antes do BLEND. Não casa: o THRUST discreto a 48 kHz acima de 12 kHz; o TILT (parafuso de ajuste interno) e o
+    SIDE CHAIN externo não existem.
 - [x] dbx 231 (09/12, a Série 2: dois canais de 31 bandas). Por equações desde o início: a dbx não publicou esquema.
       Cada canal: INPUT GAIN de -12 a +12 dB; LOW CUT de 50 Hz a 12 dB/oitava (a tabela de especificações; a página de
       controles do manual diz 40 Hz e 18 dB/oitava); 31 picos de Q constante (1/3 de oitava entre os pontos 3 dB
@@ -489,3 +539,206 @@ próximo.
       RELEASE 0,05–4 s ou AUTO pelo programa, SC FILTER passa-altas em 150 Hz no detector, OUTPUT ±20), enhancer
       (PROCESS: harmônicos da banda acima de 3 kHz), IN/OUT, I/O METER; COUPLE (o canal 2 segue o 1, redução
       comum). SC EXT/SC MON desenhados mas parados (sem side chain). Plugin `mdx1400`, painel 1U da vista frontal
+- [x] API 550A (3 bandas) e 550B (4 bandas) (14/12): ids `api550a` e `api550b`, um motor (`analog::api550`) e dois plugins.
+  Parâmetros do painel: por banda `…Frequency` (índice da chave, 0 a 4 na 550A, 0 a 6 na 550B), `…Gain` (dB nos passos do
+  painel: 0, ±2, ±4, ±6, ±9, ±12; um valor no meio vai para o passo mais próximo) e, na primeira e na última banda,
+  `lowShelf`/`highShelf` (PEAK/SHELF); a 550A tem ainda `bandPass` (o filtro passa-faixa de 50 Hz a 15 kHz); `in`
+  (IN/OUT, liga; fora = fio). 550A: `lowFrequency` `lowGain` `lowShelf`, `midFrequency` `midGain`, `highFrequency`
+  `highGain` `highShelf`, `bandPass`, `in`. 550B: `lowFrequency` `lowGain` `lowShelf`, `lowMidFrequency` `lowMidGain`,
+  `highMidFrequency` `highMidGain`, `highFrequency` `highGain` `highShelf`, `in`. Campos `unit` e `reference` como os
+  outros. Mono ou par estéreo casado.
+    - Fontes (o que se leu e o que não): da API (folhetos `br550a.pdf` e `550b` do apiaudio.com) vêm: reciprocidade, "Proportional
+      Q" (a largura de banda estreita nos extremos de reforço ou corte), o op-amp 2520, ±12 dB, 12 dB/oitava, as bandas 1
+      e 3 (550A) e 1 e 4 (550B) com chave pico/prateleira, o filtro passa-faixa independente da 550A, e da 550B as
+      frequências (grave 30, 40, 50, 100, 200, 300, 400 Hz; médio-grave 75, 150, 180, 240, 500, 700 Hz, 1 kHz; médio-agudo
+      800, 1,5k, 3k, 5k, 8k, 10k, 12,5k; agudo 2,5k, 5k, 7k, 10k, 12,5k, 15k, 20 kHz), a entrada 18,5 kΩ, a saída abaixo de
+      75 Ω, o clipping em +30 dBu a ±16 V, a resposta +0/-0,3 dB de 30 Hz a 20 kHz, o ruído < -98 dBu (20 Hz a 20 kHz) e a
+      distorção máxima 0,07 % a +18 dBu. As frequências da 550A (grave 50, 100, 200, 300, 400 Hz; médio 400, 800, 1,5k, 3k,
+      5 kHz; agudo 5k, 7k, 10k, 12,5k, 15 kHz) e os passos de ganho (2, 4, 6, 9, 12 dB) são da tabela do manual do plugin
+      da UAD (que reproduz a unidade; a única fonte com a tabela inteira que se achou, lida por um resumo de busca, a
+      página recusou o acesso): o folheto da API só diz "cinco passos de reforço" e "15 pontos". O ESQUEMA DA API NÃO
+      SE ACHOU (não é publicado legível): a topologia é a da descrição (um 2520 inversor, cada banda um ramo LC
+      comutado, em paralelo com o resistor de entrada para reforçar e com o de realimentação para cortar); os valores
+      das peças são dedução nossa. Também nossos: o resistor de referência R de 1 kΩ, o ramo de pico L = 3R/ω₀ e C =
+      1/(3Rω₀) (Q 4,5 a 12 dB, 0,7 a 2 dB), indutores de Q 40 no centro, a prateleira grave um L (0,8R/ω) e a aguda um C
+      (1/(0,667Rω)) sem sobressinal (a API faz uma pequena corcova na prateleira: não igualado), o passa-faixa como Butterworth de 2ª ordem
+      (12 dB/oitava, 50 Hz e 15 kHz), os 2520 como estágio de 5e5 V/V a 3 MHz, o inversor de saída ideal. A entrada
+      balanceada de 18,5 kΩ e o transformador de entrada/saída do console (o "2510" é um amplificador do console, não parte
+      do módulo 550) não estão: o módulo 550 não tem transformador, e a entrada é de tensão.
+    - Circuito: `spice/api550a.cir` e `spice/api550b.cir` (geradas por um script; refs ngspice em `spice/refs/`, casos
+      `api550a` (grave 100 Hz pico +12 dB: -126 dB abaixo do pico, 11,9 V) e `api550b` (médio-agudo 3 kHz -12 dB com o agudo 10 kHz
+      +6 dB, as duas bandas no mesmo amplificador: -95 dB abaixo do pico, 0,77 V) em `spice_ab.rs`). O 2520 em dois estágios: um
+      de 5 mS em 20 kΩ cujos diodos antiparalelos (IS 3e-10) tiram o ganho de laço com o nível (a distorção "gentil
+      sob esforço" que a API descreve), outro de 100 MΩ com o polo de 3 MHz; diodos no limite de ±16 V.
+    - Equações (o que toca): o ganho das bandas é `(1 + soma dos reforços)/(1 + soma dos cortes)` com cada ramo `R/Zb` um
+      biquad (bilinear a 4x a taxa, pré-distorcido no centro), o laço sem atraso resolvido algebricamente (um reforço
+      olha a entrada, um corte a saída): as bandas se falam pelo amplificador comum, não em cascata. Passos exatos: o
+      resistor série do ramo vale `R/(G-1)` (a resistência do indutor incluída), por isso o Q segue o ganho. Depois o
+      limite do 2520, `v/(1+(|v|/16)^8)^(1/8)` ajustado à curva do circuito, o passa-faixa da 550A e o ruído -98 dBu.
+      Tolerância por unidade: L e C de cada banda ±5 %.
+    - Medidas (tests/api550.rs): equações contra o circuito sobre todas as posições (cada banda, cada frequência, +12 e -12
+      dB, prateleiras): até 0,5 dB, até 0,8 dB nos picos de 15 a 20 kHz (os dois discretizados empenam o pico estreito); as
+      combinações (reforços e cortes juntos) 0,5 dB; centro do pico na frequência marcada (4 %), ganho do centro igual ao
+      passo (0,2 dB) em toda banda e frequência, reciprocidade exata (1e-6 dB), Q proporcional (a meio ganho em dB: 0,69
+      a 2 dB, 1,39, 2,11, 3,23, 4,46 a 12; corte igual), prateleiras (+11,8 dB a uma década abaixo, 0,1 dB acima, 5 dB na
+      frequência), passa-faixa (-16 dB a 20 Hz, -3 dB a 50 Hz e a 15 kHz), THD 0,034 % a +18 dBu (circuito 0,036 %; limite da
+      folha 0,07 %), 40 V na entrada segura a 19,7 V, ruído -98,0 dBu, alinhamento +4 dBu = -18 dBFS.
+    - Custo: 0,33 % de um núcleo parado, 0,70 % com todas as bandas ligadas, estéreo a 48 kHz (`tests/api550_bench.rs`).
+    - Não igualado: a THD do circuito sobe mais depressa que a do limite estático (1,2 % a 12 V na saída contra 0,43 %; 3,6 contra
+      1,3 a 14 V; 6,2 contra 3,1 a 16 V), porque no circuito vem do ganho de laço e depende da frequência; o nível fica a 0,1 dB
+      até 16 V; acima o circuito satura mais cedo e mais mole (1,2 dB a 30 V). A corcova da prateleira, a entrada bridging de
+      18,5 kΩ, a fase (o circuito e as equações não invertem), as larguras reais da API (o Q de 4,5 a 12 dB é nosso), os
+      passos de ganho da 550B (os da 550A), os dois passa-faixa em um filtro só: nada disso se pôde medir sem o esquema.
+- [x] API 560, equalizador gráfico de 10 bandas (14/12): id `api560`; parâmetros `g31`, `g63`, `g125`, `g250`, `g500`,
+  `g1k`, `g2k`, `g4k`, `g8k`, `g16k` (cursores em dB, -12 a +12, 0) e `in` (IN/OUT, liga; fora = bypass silencioso, 10 ms
+  de fusão); campos `unit` e `reference` como os outros. Mono ou par estéreo casado.
+    - Fontes (o que se leu e o que não): da API (apiaudio.com, "560 Graphic EQ in detail") vêm as especificações: bandas
+      de oitava em 31, 63, 125, 250, 500 Hz e 1, 2, 4, 8, 16 kHz, ±12 dB, "Proportional Q" (larga nos ajustes pequenos,
+      estreita nos grandes, igual em corte e reforço), 12 dB/oitava nos extremos, entrada 20 kΩ balanceada, saída abaixo
+      de 85 Ω, op-amp 2520 e transformador de saída próprio, clipping acima de +28 dBu, THD máximo 0,05 % a +20 dBu,
+      ruído -95 dBu (EQ fora) e -90 dBu (EQ dentro), resposta +0/-0,25 dB de 30 Hz a 20 kHz. O ESQUEMA NÃO SE ACHOU (a
+      API não o publica; os desenhos de 1969 não estão na rede; a página do GroupDIY "API 560 Schematic??" recusou o
+      acesso): a topologia é reconstruída pela descrição e pela família do circuito (o gráfico clássico de ressonadores
+      L-C em série): o 2520 inversor (R1 de entrada e R2 de realimentação de 10 kΩ), cada cursor (10 kΩ) da entrada à
+      saída do 2520 com o contato ligado por um ressonador série (R, L com a sua resistência, C) ao nó somador. No meio o
+      ressonador puxa igual da entrada e da saída e nada faz; para cima soma à condutância da entrada (reforço), para
+      baixo à da realimentação (corte): o corte é exatamente o inverso do reforço. A resistência do próprio contato
+      amortece o laço, e é isso que dá o Q proporcional. Dedução nossa: o R de cada ressonador (1,3 kΩ com a resistência do
+      indutor: 60 Ω vezes a raiz dos henries, como na MEQ-5), o Q de 2,4 (escolhidos para um cursor no fim do curso, os
+      outros no meio, dar +12,5 dB numa oitava de largura a meio ganho), L e C dali, o estágio de entrada balanceado (não
+      desenhado: uma entrada unitária), o transformador (1,5 H de magnetização, 1:1, 0,05 % de dispersão, carga de 10 kΩ,
+      sem saturação do núcleo), o 2520 como estágio de 100 dB e 10 MHz.
+    - Circuito: `spice/api560.cir` (ref ngspice em `spice/refs/api560.f32`, caso `api560` em `spice_ab.rs`: -118 dB
+      abaixo do pico, cursores de 1 kHz em +12 e de 250 Hz em -12).
+    - Equações (o que toca): o 2520 ideal resolve em forma fechada, `Vout = -(Gin Vin + sum I_k) / Gf`, com
+      `I_k = F_k (Ga_k Vin + Gb_k Vout)` e `F_k = 1/(1 + G_k Z_k)` um passa-faixa por banda: dez biquads (bilineares,
+      pré-distorcidos no centro da banda, a 4x a taxa atrás de filtros de meia banda) cuja laço sem atraso se resolve
+      algebricamente; as bandas só se falam pela soma e pela saída, o que dá a interação entre vizinhas. Depois: o canto
+      grave do transformador (4,2 Hz), o limite suave do 2520 (u/(1+u^6)^(1/6), tabela, a +28 dBu; THD 0,023 % a
+      +20 dBu) e o ruído nos níveis da API. As marcas em dB dos cursores são o que a rede toda dá (o cursor sozinho, os
+      outros no meio: leva em conta a carga dos vizinhos). Tolerância por unidade: L e C ±2 %, resistores ±1 %.
+    - Medidas (tests/api560.rs): resposta plana (menos de 0,1 dB), +-12 dB no centro de cada banda (0,3 dB), pico a
+      menos de 0,1 oitava do centro, marcas de -9 a +10 dB (0,3 dB), Q proporcional (largura a meio ganho 1,58 oitava a
+      3 dB, 1,37 a 6, 1,00 a 12; reforço e corte iguais), interação (duas vizinhas a +12 dão mais de 3 dB a mais entre
+      elas), equações contra o circuito até 0,16 dB (contínuo) e o filtro tocado até 0,3 dB até 12,5 kHz e 1,1 dB acima
+      (extremos como todos a -12), canto de 30 Hz (-0,09 dB), ruído -90,0/-95,0 dBu, clip em +28 dBu.
+    - Custo: 0,72 % de um núcleo, estéreo a 48 kHz (`tests/api560_bench.rs`).
+    - Não igualado: o 2520 e o transformador de saída são só o que a especificação diz (sem não linearidade do circuito;
+      o limite e o THD vêm da especificação), sem saturação do núcleo; a mesma incerteza do esquema vale para valores,
+      curvas dos cursores (a marcação "resolução melhor em ±4 dB" da API não se reproduz: o cursor é calibrado em dB) e
+      larguras.
+- [x] Neve 1073 e 1084 (14/12: o módulo de canal, microfone/linha com EQ LC; ids `neve1073` e `neve1084`, um motor
+      (`analog::neve1073`, `Model::{N1073, N1084}`) com dois jogos de parâmetros e dois plugins, nomes originais como os
+      outros aparelhos: "Neve 1073", "Neve 1084").
+    - Fontes. Manual AMS Neve "1073 & 1084 User Manual", issue 5 (archive.org): entradas de microfone (300/1200 Ω, +20 a
+      +80 dB em passos de 5) e de linha (10 kΩ, +20 a -10 dB), EQ, filtros, máximo >+26 dBu em 600 Ω, saída de 75 Ω, THD
+      até 0,07 % de 50 Hz a 10 kHz a +20 dBu, ±0,5 dB de 20 Hz a 20 kHz e -3 dB em 40 kHz, ruído abaixo de -83 dBu, EIN
+      melhor que -125 dBu a 60 dB; "1073 fullpak" (archive.org: só os títulos das placas BA283, BA284, BA211, B182 e as
+      listas de peças truncadas, nenhum valor de EQ legível); o desenho da placa BA284 (Ben Mook: só a trilha, sem
+      esquema). Os valores do EQ vêm do clone "Nyan 1073 EQ" (R.-A. Vettel, CC BY-SA 4.0; esquema KiCad e LTspice):
+      a topologia e todos os resistores e capacitores, as indutâncias e resistências de enrolamento que ele toma das
+      tabelas de indutores EQ da Sowter (mid: 2 H/85 Ω, 1,1 H/59, 450 mH/35, 200 mH/32 nas três frequências altas; filtro:
+      10 H/1 k, 7 H/800, 3 H/490, 1,3 H/310). O clone troca os indutores por girators; o circuito de referência tem os
+      indutores de volta. Os amplificadores do EQ (três BC184C cada na BA284; só o desenho da placa é público) são
+      amplificadores inversores de ganho 1e5 e GBW de 10 MHz (transcondutância em 50 Ω com polo dominante).
+    - Lido de esquema (do clone): a rede HF (R 620, C 22 n, pot 10 k, C 15 n), a LF de Baxandall (6,8 k, pot 50 k, 12 k,
+      capacitores 200/100/47/15 n ao 12 k de retorno), o pico do mid (6,8 k, 8,2 k, 2,7 k, C 100 n a 2,42 n, pot 10 k), o
+      filtro (C série, L em paralelo, C série; fonte 1,2 k, carga 5,1 k, a terminação de 5 k do manual).
+    - Deduzido por nós: os passos do 1084 que o 1073 não tem (HF em 10/16 kHz: os três capacitores do HF escalados por
+      12 k/f; HPF em 45/70/360 Hz: L e C do filtro escalados pela razão dos passos do clone; o LPF de 18 dB/oitava em 6 a
+      18 kHz do 1084: Butterworth de 3ª ordem, o manual não dá o circuito; o "High Q": a resistência série do tanque (2,7
+      k) a 20 %, com o curso do pot refeito para o mesmo pico; o ±12 dB: o curso do pot); os limites de cada ponta do
+      curso dos pots (os do clone vão até o fim e dão 18,4 dB na LF, 17,2 na HF e 19,4 no mid; o painel marca ±16/±16/±18:
+      o curso é calibrado para que a marca do fim seja o que o circuito dá lá; a HF no ganho a 12 kHz, a LF no platô, o mid
+      no pico, por forma fechada); os transformadores (a Marinair não publica: lei do núcleo do motor, Lm 10 H, PHIS 0,05
+      V s na entrada de microfone com 250 Ω; 20 H/0,25 na de linha com 600 Ω; 5 H/0,30 na saída com 75 Ω; a 3ª harmônica
+      sobe para os graves como o ferro faz: 0,001 % a 200 Hz, 0,07 % a 50 Hz, 0,56 % a 25 Hz com 3 V no de microfone);
+      os estágios classe A (limite suave x/(1+(x/L)^8)^(1/8), L 31 V no positivo e 28 V no negativo, ajustados ao manual,
+      não a um circuito: não há esquema legível das BA283/BA284); a carga de 200 Ω que a chave de impedância faz no
+      microfone (1200 Ω: -1,3 dB, 300 Ω: -4,4 dB); ruído (EIN -125 dBu a qualquer ganho; piso de saída -83 dBu).
+    - O 1084 não tem "4 bandas": o manual (issue 5) dá três bandas (HF 10/12/16 kHz, mid 0,36 a 7,2 kHz com ±12/±18 dB e
+      High Q, LF 35/60/110/220 Hz) mais HPF 45/70/160/360 Hz e LPF 18 dB/oitava 6/8/10/14/18 kHz. O 1073: HF fixa em
+      12 kHz, mid ±18 dB de Q fixo, HPF 50/80/160/300 Hz, sem LPF.
+    - Circuito: `spice/neve1073-eq.cir` (EQ e filtro, a cadeia toda de uma vez; chaves como resistores) e
+      `spice/neve1073-transformer.cir` (o núcleo); refs ngspice `refs/neve1073-eq.f32`, `-eq-low.f32`, `-transformer.f32`
+      (casos em `spice_ab.rs`): -125,1, -141,0 e -138,5 dB abaixo do pico. (O `spice_ab.rs` agora aceita
+      `LM_NGSPICE=<parte do nome>` para refazer só as referências de um aparelho.)
+    - Equações (o que toca): o `AmpNet`/`AmpFilter` do `analog::neve1073` resolvem a rede com amplificadores ideais
+      (o nó inversor é terra virtual nas equações nodais) em espaço de estados a 4x a taxa: estágio A (HF e LF, 7 estados),
+      estágio B (mid, 3) e o filtro (3); a perda de 1,2 k/5,1 k e o ganho dos amplificadores em 1 kHz são divididos (cada
+      passo de ganho é exato). Tolerância por unidade: L e C ±5 % em três grupos (como a MEQ-5).
+    - Medidas (`tests/neve1073.rs`): equações contra o circuito até 0,05 dB (10 casos; o pior, o HPF de 300 Hz, 0,33 dB
+      pelo empenamento da bilinear em 192 kHz do circuito); HF +16,1/-17,1 dB em 12 kHz, LF platô +16,0 a +16,7 dB nos
+      quatro passos, mid +18,0 dB no pico dos seis passos (pico a menos de 8 % da frequência marcada); HPF a -3 dB em 39,
+      64, 136 e 271 Hz para os passos de 50, 80, 160 e 300 (o clone: o manual não diz se é -3 dB), 15 a 18 dB/oitava
+      acima do fim da banda de passagem; ganho do microfone e da linha em cada passo dentro de 0,02 dB; EQ fora plano
+      a 0,32 dB de 20 Hz a 20 kHz e -3,01 dB em 40 kHz; THD a +20 dBu: 0,062 % a 50 Hz, 0,008 % a 100 Hz, 0,002 % de 1 a
+      10 kHz (o manual: no máximo 0,07 %), +26 dBu passa com 0,5 %; ruído de linha -82,6 dBu (o manual: -83 em 22 kHz)
+      e EIN -125,1 dBu a 60 dB; o núcleo do transformador contra o motor de circuito (o mesmo núcleo: 1e-10 V).
+    - Custo: 2,4 a 2,7 % de um núcleo, estéreo a 48 kHz (a máquina carregada; `tests/neve1073.rs` `cost`).
+    - Parâmetros do plugin: `source` (0 microfone, 1 linha), `micGain` (0 a 12: +20 a +80 dB), `lineGain` (0 a 6: -10 a +20
+      dB), `micImpedance` (0 300 Ω, 1 1200 Ω), `eqIn`, `highGain`/`lowGain` (-16 a +16 dB), `midGain` (-18 a +18),
+      `lowFrequency` (0 a 3), `midFrequency` (0 a 5), `highPass` (0 desligado, 1 a 4), `phase`, `output` (-40 a 0 dB); o 1084
+      acrescenta `highFrequency` (0 a 2), `midRange` (0 ±18, 1 ±12), `midQ` e `lowPass` (0 desligado, 1 a 5). Estado
+      versão 1, mais `unit` e `reference`. Fora do `ALL`.
+    - Não igualado: os estágios de transistores (misturador/linha BA283 e os amplificadores da BA284), os transformadores
+      da Marinair e os passos extras do 1084 (LPF, High Q, passos de HF e HPF) não têm esquema legível: são só o que o
+      manual diz, sem circuito de referência próprio (a não linearidade vem do manual e do núcleo, o resto é o esquema do
+      clone); a LF/HF/mid do clone dá 1,4 a 2,4 dB a mais no fim do curso do que o manual (o curso foi calibrado); o HPF
+      do clone cai um pouco mais cedo que as marcas.
+
+- [x] Neve 33609/J (limitador/compressor estéreo, 14/12)
+  - Fontes: manual técnico da AMS Neve, 33609/J Technical Handbook 527-149 issue 3 (2002), do site
+    barryrudolph.com/recall/manuals/neve33609.pdf: **lido do esquema** (desenho EX11475 issue 3, placa 11475, a imagem
+    do PDF): todos os valores da placa (T2/T1/T3 só como blocos; o padrão R47 a R49, R11, a ponte de diodos D14 a D17, os
+    seguidores J109 TR16/TR17 com TR3/TR4, RV1, o limitador TR6/TR10/TR11/TR7/TR12/TR13, o compressor TR2/TR15/TR5/TR8/TR9,
+    TR1 e o divisor R36/RV2/R45/R29/D10, as fontes R42/R43/R44/R9); o amplificador 10640 pelo desenho do seu esquema
+    (R1 a R8, C1 a C6, D1 a D4, TR1/TR2 BC441/BC461; o IC1 é um amplificador operacional de dois estágios com
+    compensação nos pinos 5 e 8: modelado como um G com polo em 100 Hz e saída presa nos trilhos); a especificação (ruído,
+    nível de limite +4 a +15 dBu, ataque rápido 2 ms e lento 4 ms, recuperação do limitador 50/100/200/800 ms e AUTO 1
+    1500 ms, AUTO 2 3000 ms, recuperação do compressor 100/400/800/1500 ms e AUTO 1 800 ms, AUTO 2 1500 ms, a tabela de razões
+    1,5/2/3/4/5(6):1 com a mudança de saída por 10 dB de entrada, make-up 0 a 20 dB, distorção, resposta 20 Hz a 20 kHz
+    ±0,5 dB). **Dedução nossa** (o manual não desenha): os resistores das chaves do painel (limiar de compressão, razão,
+    make-up, nível de limite, recuperações, redes AUTO: a razão e o limiar foram achados contra a tabela do manual, o nível
+    de limite contra o nível de saída com +20 dBu na entrada, a recuperação como 2,2 constantes de tempo de C13/C14,
+    AUTO como um resistor lento e um rápido atrás de diodo), os enrolamentos dos transformadores (T2 1:0,5, T1 1:2, T3 2:1
+    subindo, indutâncias e dispersão para a resposta plana; as marcas -6/-31/-25/-8 dB do desenho conferem até o T3,
+    que aqui dá -6 dB no amplificador), o zener D12/D13 como diodo mais bateria de 2,1 V, o RV5 a 25 k, RV2 a 2,5 k,
+    RV4 a 100 Ω, RV1 no meio, os modelos dos transistores (o BF do MJE371 em 12, achado para a faixa de razões da tabela) e
+    um resistor de 100 MΩ no nó de saída do amplificador (o ponto de operação CC do solver precisa de um caminho).
+  - Circuito `spice/neve33609.cir` (um canal inteiro, ~130 elementos; `*@ exact` nas chaves), a 4x a taxa do host na
+    referência (a 2x a malha do limitador oscila no motor), refs ngspice `refs/neve33609-audio.f32`, `-compress.f32`,
+    `-limit.f32` (casos em `spice_ab.rs`; opções `SHUNTED`: ngspice só resolve o transitório com tolerâncias folgadas e
+    um shunt de 1 TΩ nos nós): -51,0, -35,3 e -58,7 dB abaixo do pico (a malha de realimentação do compressor amplifica as
+    diferenças entre os dois simuladores).
+  - Equações (o que toca), `analog::neve33609`: ganho de áudio = UNITY x make-up x a ponte de diodos em função da tensão de
+    controle (tabela medida no circuito, `neve33609_fit.rs`, gerada por `tests/neve33609_fit.rs`) com a saída limitada
+    (22,7 V de pico); a linha de controle (TR9/TR13/TR1/divisor) como tabela de C13 e C14 contra a tensão de controle; o
+    compressor como as equações das peças: o amplificador de limiar (1 + R/Rth vezes 0,5175 e a saturação de TR15, C5 como
+    passa-altas), C7/R59/D1 prendendo os picos negativos contra TR5 (nó resolvido por Newton, exponencial de TR5), a rede
+    de razão (zener + 4 diodos + R26 + chave contra R60) em tabela explícita, TR8 carregando C13 por R31, a recuperação
+    para a referência D11; o limitador: o divisor R39 e a chave, o separador de fase e o retificador (ganho 6,0 e
+    deslocamento 0,30 V do circuito), TR11/TR7/D9 em tabela do circuito, TR12 carregando C14 por R28 (mais R30 no lento).
+    Estéreo: a chave STEREO (RL3) liga as linhas de controle: aqui vale a maior das duas. Ruído -75 dBu (-55 dBu com o
+    make-up em 20 dB).
+  - Medidas (`tests/neve33609.rs`): tabela de razões do manual (mudança da saída por +10 dB, limiar -20): 6,83 / 5,10 /
+    3,34 / 2,24 / 1,30 dB (manual 6,5/5/3,5 ±1, 2,5/1,5 ±0,5); make-up 0, 5, 10, 20 dB dentro de 0,1 dB; limiar do
+    compressor (1 dB de redução) a 1 dB do marcado de -20 a +10; nível de limite com +20 dBu na entrada: 4,2 / 7,9 / 14,4
+    dBu para as marcas +4 / +8 / +15; recuperações dentro de 5 % (2,2 constantes de tempo); AUTO cai rápido enquanto a
+    redução é funda e devagar no fim; resposta do circuito 20 Hz a 20 kHz dentro de 0,26 dB; equações contra o circuito
+    (6 pontos, 2:1 em -20 e limite +8): até 0,31 dB; ruído -74,2 e -54,2 dBu.
+  - Custo: 1,6 a 1,7 % de um núcleo, estéreo a 48 kHz, compressor e limitador ligados (`tests/neve33609.rs` `cost`; a
+    máquina carregada chegou a 3,7 %).
+  - Parâmetros do plugin `neve33609` (por canal, o segundo com sufixo `2`): `c_threshold` (0 a 15: -20 a +10 dBu de 2 em 2;
+    10), `c_ratio` (0 a 4: 1,5, 2, 3, 4, 6; 1), `c_recovery` (0 a 5: 100, 400, 800, 1500 ms, AUTO 1, AUTO 2; 1), `c_gain`
+    (0 a 20 dB; 0), `c_in` (ligado), `l_threshold` (0 a 11: +4 a +15 dBu; 4 = +8), `l_recovery` (0 a 5: 50, 100, 200,
+    800 ms, AUTO 1, AUTO 2; 1), `l_attack` (0 lento, 1 rápido), `l_in` (desligado); `stereo` (ligado), `bypass`. Estado
+    versão 1, mais `unit` e `reference`. Fora do `ALL`.
+  - Não igualado: a razão do limitador (manual: 0,1 ±0,1 dB para +10 dB de entrada; aqui 1,6 dB por 10 dB com o limite em
+    +8: a malha do circuito tem menos ganho que a do aparelho); o ataque do limitador (manual 2 ±1 ms rápido, 4 ±1 ms
+    lento: o circuito dá 4 e 9 ms, as equações 5 e 10); o desenho não traz as chaves do painel nem os enrolamentos (acima);
+    a resposta em frequência e a distorção (0,075 %/0,2 %/0,45 %) do circuito não foram medidas contra o manual além da
+    resposta plana; a proteção de saída do 10640 (D3/D4 e os resistores de 3,3 Ω com o limite de corrente) não está no
+    circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
+    até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
+    (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.

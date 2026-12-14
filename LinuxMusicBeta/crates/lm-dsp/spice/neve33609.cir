@@ -1,0 +1,225 @@
+* Neve 33609/J limiter/compressor, one channel: the limiter/compressor board 11475 (Neve drawing EX11475 issue 3,
+* the 33609/J technical handbook 527-149 issue 3), with the 10640 power amplifier (its own drawing) and the output
+* transformer. Read from the schematic: every value of the board; deduced (not drawn in the handbook): the front panel's
+* switch networks (RTH, RRAT, RMK, RLIM, RRECC, RRECL, the AUTO ones), the transformers' windings, the transistors' and
+* diodes' models, the 10640's IC (a 5534-style two stage op-amp: its pin 5/8 compensation capacitor C3 22p).
+*
+* Signal: T2 (TF10016; 1:0.5, "-6 dB" on the drawing) into the pad R48 R49 (47 k) R11 (5.6 k) with R47 (2.2 k) and
+* C19 R54 across the winding ("-31 dB"), the gain reduction bridge D14 to D17 on the pad's output, the J109 followers
+* TR16 TR17 with their PNP loads TR3 TR4, T1 (TF10015; 1:2, "-25 dB"), the PRESET GAIN RV1 and R53 R33 R34 loads,
+* the 10640 (gain 1 + R4 / (R40 || the make-up)), C16 and T3 (TF12009; 2:1 up, the drawing marks -8 dB at the amplifier: here -6) with R23, R41.
+* Sidechains: the compressor from RV1's wiper (TR2 TR15 the threshold amplifier, TR5 the threshold detector, the
+* ratio network D12 D3 to D6 R26, TR8 charging C13, TR9) and the limiter from T3's primary (TR6 TR10 the phase
+* splitter, D7 D8, TR11 the threshold detector, TR7, TR12 charging C14, TR13), TR1 the control current into R36 RV2 R45
+* R29 D10 and the bridge. The control line: TR9 or TR13, the larger. A zener is a diode and a battery (D12, D13).
+*
+.model N441 NPN(IS=2e-14 BF=100 BR=4 VAF=100)
+.model N184 NPN(IS=1e-14 BF=500 BR=4 VAF=100)
+.model P214 PNP(IS=1e-14 BF=400 BR=3 VAF=80)
+.model P461 PNP(IS=2e-14 BF=100 BR=3 VAF=80)
+.model P371 PNP(IS=5e-14 BF=12 BR=3 VAF=80)
+.model D4148 D(IS=2.52n N=1.752)
+.model D4153 D(IS=2.52n N=1.752)
+.model J109 NJF(VTO=-3.5 BETA=3.5m LAMBDA=2m IS=33.57f)
+*
+VIN in 0 0
+Rsrc in i1 50
+* T2: 20 H primary, 5 H secondary
+L1 i1 0 20
+L2 sa sb 5
+K1 L1 L2 0.9998
+C19 sa zb 100p
+R54 zb sb 11k
+R47 sa sb 2.2k
+R48 sa nt 47k
+R49 sb nb 47k
+R11 nt nb 5.6k
+C20 nt 0 100p
+C21 nb 0 100p
+* The bridge: the control line into D15 D14 (D19's pair) and out through D17 D16 (D18's) to ground
+D15 ctl nt D4153
+D14 ctl nb D4153
+D17 nt 0 D4153
+D16 nb 0 D4153
+* The followers
+J16 d16 nt s16 J109
+R55 vf d16 11k
+Q3 s16 d16 vf P214
+R37 s16 0 1.1k
+J17 d17 nb s17 J109
+R56 vf d17 11k
+Q4 s17 d17 vf P214
+R38 s17 0 1.1k
+C2 s16 pa 470u
+C1 s17 pb 470u
+C6 vf 0 100u
+R42 vamp vf 820
+* T1: 10 H primary, 40 H secondary (leakage small enough to be flat to 20 kHz)
+L3 pa pb 10
+L4 ta 0 40
+K2 L3 L4 0.99995
+R53 ta c23 4.3k
+C23 c23 0 3n
+R33 ta 0 7.5k
+RV1a ta w1 2.5k
+RV1b w1 r34 2.5k
+R34 r34 0 7.5k
+* The 10640: IC1 (G, 100 Hz pole), the bias divider R1 R3 (C2 of the board), the output pair TR1 TR2
+Cin w1 b1 10u
+R2 b1 vb 47k
+R1 vamp vb 47k
+R3 vb 0 47k
+C2a vb 0 22u
+Gic 0 icout b1 inv 0.1
+Ric icout 0 1meg
+Cic icout 0 1.6n
+* (the IC's output stays within its rails)
+Dic1 icout vamp D4153
+Dic2 0 icout D4153
+R4 inv amp 15k
+C4 inv amp 10p
+C18 inv gb 470u
+R40 gb 0 1.3k
+RMK gb 0 1e12
+Q1a vamp icout e1 N441
+R7 e1 amp 3.3
+Dq1 icout bq1 D4153
+Dq2 bq1 bq D4153
+C5 icout bq 47u
+R5 bq j56 3.9k
+R6 j56 0 1k
+Q2a 0 bq e2 P461
+R8 e2 amp 3.3
+* (100 Mohm: the amplifier's output node has no DC path but the loop's; the operating point solver needs one)
+Rdc amp 0 100meg
+* T3 and its loads
+C16 amp pr 470u
+R23 pr 0 300
+L5 pr 0 5
+L6 so1 so2 20
+K3 L5 L6 0.99999
+R41 so1 so2 1.2k
+Rload so1 so2 600
+* (the secondary's LO end to ground: the output measured from HI to it)
+Rgnd so2 0 0.1
+*
+* The supplies: +24 V by R44 and R43 (10 ohms) with C17 C15 (470 uF), the compressor's R9 (100) and C3
+V24 v24 0 DC 24
+R44 v24 vamp 10
+C17 vamp 0 470u
+R43 v24 vs 10
+C15 vs 0 470u
+R9 vs vl 100
+C3 vl 0 100u
+*
+* Compressor sidechain: RV1's wiper through C12 into TR2 (PNP, base 220 k and 1 M, emitter on R1 and RV5 to TR15's
+* collector, the threshold switch RTH to ground through C5), TR15 (collector on R58 from the decoupled rail),
+* TR5 detecting what C7 and R59 bring against D1 D2 (the reference), the ratio chain into R60 and TR8's base R51
+RCIN w1 cin 0.1
+C12 cin b2 33u
+R46 e2c b2 220k
+R57 b2 0 1meg
+C22 b2 c2 100p
+Q2 c2 b2 e2c P214
+R14 c2 0 4.7k
+Q15 oc c2 0 N441
+R58 vl oc 680
+RV5 oc r1 25k
+R1c r1 e2c 10k
+C5c e2c th 100u
+RTH th 0 1k
+C7 oc c7 33u
+R59 c7 tt 430
+D1 vs tt D4148
+D2 vs bd D4148
+R50 bd 0 47k
+Q5 cc bd tt P214
+D12 cc z1 D4148
+Vz1 z1 z2 DC 2.1
+D3 z2 z3 D4148
+D4 z3 z4 D4148
+D5 z4 z5 D4148
+D6 z5 z6 D4148
+R26 z6 rr 47
+RRAT rr 0 1k
+R60 cc 0 62k
+R51 cc b8 47k
+Q8 vs b8 e8 N184
+R31 e8 c13 560
+C13 c13 0 10u
+RRECC c13 vref 10k
+RAUTOC c13 qc 1e12
+DAUTOC qc vref D4148
+* the ref
+R8r vs vref 24k
+D11 vref 0 D4148
+*
+* Limiter sidechain: T3's primary through the limit level switch RLIM, R39 and C11 into TR6 (R13 R18 bias, R3 and
+* C10 RV4 R12 the emitter's gain), TR10 splitting to D7 D8 (C9 C8 R5s R4 R21), TR11 against the zener D13 (R25 R22),
+* TR7 (R17 R24 R27 R19 C24), D9 and TR12 charging C14 through R28 (R30 in series, shorted when fast), TR13
+RLIM pr i39 1k
+R39 i39 0 1.1k
+C11 i39 b6 33u
+Q6 c6 b6 e6 P214
+R13 v2 b6 33k
+R18 e10 b6 120k
+R3l v2 e6 10k
+C10 v2 n10 33u
+RV4 n10 n12 100
+R12 n12 e6 5.6k
+R7l c6 0 24k
+Q10 c10 c6 e10 N184
+R15 v2 c10 4.7k
+R16 e10 0 4.7k
+C9 c10 a9 33u
+C8 e10 a8 33u
+R5l a9 0 10k
+R4l a8 0 10k
+D7 a9 rb D4148
+D8 a8 rb D4148
+R21 rb 0 100k
+Q11 c11 rb e11 N184
+R22 e11 zz 150
+R25 vs zz 12k
+Vz2 zz zq DC 2.1
+D13 zq 0 D4148
+R17 vs b7 4.7k
+R24 b7 c11 16k
+C24 c11 c7l 330p
+Q7 c7l b7 e7 P214
+R27 vs e7 47
+R19 c7l 0 120k
+D9 c7l b12 D4148
+R20 b12 0 120k
+Q12 vs b12 e12 N184
+R28 e12 j28 1.6k
+R30 j28 c14 1.6k
+RATTL j28 c14 1e12
+C14 c14 0 10u
+RRECL c14 vref 10k
+RAUTOL c14 ql 1e12
+DAUTOL ql vref D4148
+R10 vs v2 240
+C4l v2 0 100u
+*
+* The control: TR9 from C13 (R52, R6), TR13 from C14, node A on R2 and TR1's base, TR1 and R61 into X, the divider
+R52 c13 b9 47k
+Q9 a b9 e9 N184
+R6c e9 0 24k
+R2c vs a 10k
+Q13 a c14 x N184
+Q1 xc a vs P371
+R61 xc x 240
+R36 x r36 1k
+RV2 r36 ctl 2.5k
+R45 ctl d29 220
+R29 d29 0 3.3k
+D10 d29 0 D4148
+* End of the channel
+*@ output out so1 0
+*@ output wiper w1 0
+*@ output tap pr 0
+*@ output ctl ctl 0
+*@ output c13 c13 0
+*@ output c14 c14 0
+*@ exact Rsrc Rload Rgnd RCIN RTH RRAT RMK RLIM RRECC RRECL RATTL RAUTOC RAUTOL RV1a RV1b RV5 RV4 RV2

@@ -1,0 +1,130 @@
+//! Neve 1073: the plugin contract, and what the plugin adds to lm-dsp's (the controls' mapping, the channels)
+
+#![allow(clippy::print_stderr)]
+
+lm_plugin::contract_tests!(lm_plugins_analog::neve1073::DESCRIPTOR, "neve1073");
+
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use lm_plugin::testing::{Bench, test_resources};
+use lm_plugin::{BuildContext, Registry};
+use lm_render::ProcessSpec;
+use lm_state::Value;
+
+const RATE: u32 = 48000;
+
+/// The tests share the sine's amplitude: one renders at a time
+static BENCH: Mutex<()> = Mutex::new(());
+static AMPLITUDE: AtomicU32 = AtomicU32::new(0);
+
+/// A 1 kHz sine on channel 0 (channel 1 silent)
+fn sine(frame: u64, channel: usize, rate: u32) -> f32 {
+    if channel > 0 {
+        return 0.0;
+    }
+    f32::from_bits(AMPLITUDE.load(Ordering::Relaxed))
+        * lm_dsp::math::sinf(2.0 * std::f32::consts::PI * 1000.0 * frame as f32 / rate as f32)
+}
+
+/// Each channel's output peak over the last quarter of 1.5 s, for a sine of @p level dBFS peak on channel 0
+fn peak(state: Value, channels: u16, level: f32) -> Vec<f32> {
+    let d = &lm_plugins_analog::neve1073::DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    let complete = registry.complete(d.id, &state).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels, offline: false };
+    let processor = registry.build(d.id, &state, &cx).unwrap();
+    let _turn = BENCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    AMPLITUDE.store(lm_dsp::math::powf(10.0, level / 20.0).to_bits(), Ordering::Relaxed);
+    let mut bench = Bench::effect(processor, spec, usize::from(channels), 1, sine);
+    let total = RATE as usize * 3 / 2;
+    let out = bench.render(total, 256, &[], false);
+    out.iter().map(|ch| ch[3 * total / 4..].iter().fold(0.0f32, |m, v| m.max(v.abs()))).collect()
+}
+
+fn state(params: &[(&str, f64)]) -> Value {
+    let mut p = Value::empty_object();
+    for (k, v) in params {
+        p = p.with(k, Value::real(*v).unwrap());
+    }
+    Value::empty_object().with("params", p).with("reference", Value::bool(true))
+}
+
+fn db(x: f32, level: f32) -> f64 {
+    20.0 * lm_dsp::math::log10(f64::from(x) / f64::from(lm_dsp::math::powf(10.0, level / 20.0)))
+}
+
+/// At rest (line, 0 dB, flat) it is unity
+#[test]
+fn unity_at_rest() {
+    let g = db(peak(state(&[]), 1, -20.0)[0], -20.0);
+    eprintln!("unity: {g:.2} dB");
+    assert!(g.abs() < 0.3, "{g}");
+}
+
+/// The gain steps: mic 20 dB and line +10 dB at 1 kHz (the 1200 ohm input's loading of the microphone included)
+#[test]
+fn gain_steps_map() {
+    let line = db(peak(state(&[("lineGain", 4.0)]), 1, -30.0)[0], -30.0);
+    eprintln!("line +10: {line:.2} dB");
+    assert!((line - 10.0).abs() < 0.3, "{line}");
+    let mic = db(peak(state(&[("source", 0.0), ("micGain", 0.0)]), 1, -50.0)[0], -50.0);
+    eprintln!("mic +20: {mic:.2} dB");
+    assert!((mic - (20.0 + 20.0 * lm_dsp::math::log10(1200.0 / 1400.0))).abs() < 0.4, "{mic}");
+}
+
+/// The mid peak at 1.6 kHz takes the 1.6 kHz tone up by the knob; EQ out takes it away; the filter takes the lows down
+#[test]
+fn mid_boost_eq_out_and_filter() {
+    let on = db(peak(state(&[("midFrequency", 2.0), ("midGain", 18.0)]), 1, -30.0)[0], -30.0);
+    let out = db(peak(state(&[("midFrequency", 2.0), ("midGain", 18.0), ("eqIn", 0.0)]), 1, -30.0)[0], -30.0);
+    eprintln!("1 kHz in a 1.6 kHz boost: {on:.2} dB; EQ out {out:.2} dB");
+    assert!(on > 6.0, "{on}");
+    assert!(out.abs() < 0.5, "{out}");
+}
+
+/// A stereo channel: a pair, channel 2 silent stays silent
+#[test]
+fn stereo() {
+    let p = peak(state(&[]), 2, -6.0);
+    assert_eq!(p.len(), 2);
+    assert!(p[0] > 0.1 && p[1].abs() < 1e-3, "{p:?}");
+}
+
+/// The plugin's cost in real time (percent of one core, stereo, 48 kHz, a saw input): `cargo test --release -p
+/// lm-plugins-analog --test neve1073 cost -- --ignored --nocapture`. (Not in `ALL`, so not in the session's cost list.)
+#[test]
+#[ignore]
+fn cost() {
+    use lm_plugin::testing::test_input;
+    let d = &lm_plugins_analog::neve1073::DESCRIPTOR;
+    let registry = Registry::new(&[d]).unwrap();
+    for (name, params) in [
+        ("default", state(&[])),
+        (
+            "all in",
+            state(&[
+                ("source", 0.0),
+                ("micGain", 8.0),
+                ("highGain", 8.0),
+                ("midGain", 9.0),
+                ("lowGain", 8.0),
+                ("highPass", 2.0),
+            ]),
+        ),
+    ] {
+        let complete = registry.complete(d.id, &params).unwrap();
+        let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+        let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+        let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
+        let processor = registry.build(d.id, &complete, &cx).unwrap();
+        let mut bench = Bench::effect(processor, spec, 2, 0, test_input);
+        let _ = bench.render(RATE as usize / 4, 256, &[], false);
+        let frames = RATE as usize * 4;
+        let t = std::time::Instant::now();
+        let _ = bench.render(frames, 256, &[], false);
+        eprintln!("COST {name}: {:.2} % of a core", 100.0 * t.elapsed().as_secs_f64() / 4.0);
+    }
+}

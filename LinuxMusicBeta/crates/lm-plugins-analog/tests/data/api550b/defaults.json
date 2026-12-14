@@ -1,0 +1,22 @@
+{
+  "plugin:api550b": {
+    "defaults": {
+      "params": {
+        "highFrequency": 3.0,
+        "highGain": 0.0,
+        "highMidFrequency": 2.0,
+        "highMidGain": 0.0,
+        "highShelf": 0.0,
+        "in": 1.0,
+        "lowFrequency": 3.0,
+        "lowGain": 0.0,
+        "lowMidFrequency": 3.0,
+        "lowMidGain": 0.0,
+        "lowShelf": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

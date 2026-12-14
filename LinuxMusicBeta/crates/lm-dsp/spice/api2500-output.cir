@@ -1,0 +1,14 @@
+* API 2500+: the output transformer into the balanced output (the 2520 discrete amplifier drives it; the manual says "audio
+* circuit uses 2510 and 2520 discrete op amps with transformer output", +32 dBu maximum, flat +-0.5 dB 20 Hz to 50 kHz).
+* API publishes neither the transformer nor its drive: ours. A 1:1 with a 2 H primary (a corner at 3 Hz behind the 40 ohm
+* of the amplifier's build-out and the winding), tight coupling (0.2 mH of leakage), a core that begins to saturate
+* in the flux of a +28 dBu sine at 20 Hz (0.22 V s), into the 10 k a bridging input shows. The amplifier itself, ideal
+* here: its swing (the +28 dBu clip of the 2500's brochure) is the unit's equations
+VIN w 0 0
+Rs w p 40
+L1 p 0 2
+L2 s 0 2
+K1 L1 L2 0.9999
+XC p 0 CORE LM=2 PHIS=0.35
+Rl s 0 10k
+*@ output out s 0

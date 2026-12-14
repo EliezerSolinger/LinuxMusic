@@ -1,0 +1,28 @@
+{
+  "plugin:neve1084": {
+    "defaults": {
+      "params": {
+        "eqIn": 1.0,
+        "highFrequency": 1.0,
+        "highGain": 0.0,
+        "highPass": 0.0,
+        "lineGain": 2.0,
+        "lowFrequency": 1.0,
+        "lowGain": 0.0,
+        "lowPass": 0.0,
+        "micGain": 4.0,
+        "micImpedance": 1.0,
+        "midFrequency": 2.0,
+        "midGain": 0.0,
+        "midQ": 0.0,
+        "midRange": 0.0,
+        "output": 0.0,
+        "phase": 0.0,
+        "source": 1.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
