@@ -1,0 +1,106 @@
+* API 560 ten-band graphic equalizer (one channel, mono). Topology from what API's own descriptions give of the unit
+* (apiaudio.com "560 Graphic EQ in detail": ten octave bands 31 Hz to 16 kHz, +-12 dB, "proportional Q" so that a band
+* is wide at small settings and narrow at large ones, boost and cut alike, 12 dB per octave at the extremes, input 20 k
+* balanced, the 2520 op-amp, output transformer, output under 85 ohms, clipping over +28 dBu) and the classic
+* inductor-resonator graphic: the 2520 as an inverting stage (R1 10 k in, R2 10 k feedback), each slider (10 k) from the
+* input (top, boost) to the 2520's output (bottom, cut) with its wiper through a series L-C-R resonator to the summing
+* node. At the middle the resonator draws as much from the input as from the output and does nothing; toward the
+* top it adds to the input's conductance (boost), toward the bottom to the feedback's (cut). The series loop damps at the
+* wiper's own resistance, which is what makes the Q proportional to the setting. THE SCHEMATIC ITSELF WAS NOT TO BE HAD
+* (API publishes none and the 1969 service drawings are not online): the topology is a reconstruction from the
+* description above and the circuit family, the resonator values our own deduction: R(arm) = 1.3 k in all
+* (a band at full travel, the others at their middles: +12.5 dB over about an octave), the inductor's resistance 60 ohms times the root of its henries
+* (a deduction as the Pultec MEQ-5's), the inductance for an arm Q of 2.4 at the band's center (a half-boost width of
+* one octave at full travel), the capacitor from it. The balanced input stage (20 k) is a unity stage not drawn: the
+* source drives R1 directly.
+*
+* The 2520 by what it does, as the TS808's: 100 dB of gain with a 10 MHz gain-bandwidth behind 40 milliohms; its output through 40
+* ohms (wiring and the transformer's primary resistance) into the output transformer (1.5 H, 1:1, 0.05 % leakage,
+* reversed to restore the phase) and a 10 k bridging load. Its core's saturation is not in the circuit.
+*
+* The sliders as two resistors at their wipers: RAn (top to wiper) and RBn (wiper to bottom), 5 k each at the middle.
+VIN in 0 0
+R1 in sm 10k
+R2 sm o 10k
+* band 1: 31.25 Hz (L 15.89 H, C 1.63236e-06 F)
+RA1 in w1 5k
+RB1 w1 o 5k
+RS1 w1 a1 1060.83
+L1 a1 b1 15.89
+RD1 b1 c1 239.174
+C1 c1 sm 1.63236e-06
+* band 2: 62.5 Hz (L 7.94501 H, C 8.16179e-07 F)
+RA2 in w2 5k
+RB2 w2 o 5k
+RS2 w2 a2 1130.88
+L2 a2 b2 7.94501
+RD2 b2 c2 169.121
+C2 c2 sm 8.16179e-07
+* band 3: 125 Hz (L 3.97251 H, C 4.0809e-07 F)
+RA3 in w3 5k
+RB3 w3 o 5k
+RS3 w3 a3 1180.41
+L3 a3 b3 3.97251
+RD3 b3 c3 119.587
+C3 c3 sm 4.0809e-07
+* band 4: 250 Hz (L 1.98625 H, C 2.04045e-07 F)
+RA4 in w4 5k
+RB4 w4 o 5k
+RS4 w4 a4 1215.44
+L4 a4 b4 1.98625
+RD4 b4 c4 84.5607
+C4 c4 sm 2.04045e-07
+* band 5: 500 Hz (L 0.993127 H, C 1.02022e-07 F)
+RA5 in w5 5k
+RB5 w5 o 5k
+RS5 w5 a5 1240.21
+L5 a5 b5 0.993127
+RD5 b5 c5 59.7934
+C5 c5 sm 1.02022e-07
+* band 6: 1000 Hz (L 0.496563 H, C 5.10112e-08 F)
+RA6 in w6 5k
+RB6 w6 o 5k
+RS6 w6 a6 1257.72
+L6 a6 b6 0.496563
+RD6 b6 c6 42.2804
+C6 c6 sm 5.10112e-08
+* band 7: 2000 Hz (L 0.248282 H, C 2.55056e-08 F)
+RA7 in w7 5k
+RB7 w7 o 5k
+RS7 w7 a7 1270.1
+L7 a7 b7 0.248282
+RD7 b7 c7 29.8967
+C7 c7 sm 2.55056e-08
+* band 8: 4000 Hz (L 0.124141 H, C 1.27528e-08 F)
+RA8 in w8 5k
+RB8 w8 o 5k
+RS8 w8 a8 1278.86
+L8 a8 b8 0.124141
+RD8 b8 c8 21.1402
+C8 c8 sm 1.27528e-08
+* band 9: 8000 Hz (L 0.0620704 H, C 6.3764e-09 F)
+RA9 in w9 5k
+RB9 w9 o 5k
+RS9 w9 a9 1285.05
+L9 a9 b9 0.0620704
+RD9 b9 c9 14.9484
+C9 c9 sm 6.3764e-09
+* band 10: 16000 Hz (L 0.0310352 H, C 3.1882e-09 F)
+RA10 in w10 5k
+RB10 w10 o 5k
+RS10 w10 a10 1289.43
+L10 a10 b10 0.0310352
+RD10 b10 c10 10.5701
+C10 c10 sm 3.1882e-09
+* the 2520
+Gu 0 p 0 sm 1m
+Rp p 0 100meg
+Cp p 0 16p
+Gb 0 o p o 25
+Rox o xp 40
+Lp xp 0 1.5
+Ls 0 xs 1.5
+K1 Lp Ls 0.9995
+Rld xs 0 10k
+*@ output out xs 0
+*@ exact R1 R2 Rox Rld

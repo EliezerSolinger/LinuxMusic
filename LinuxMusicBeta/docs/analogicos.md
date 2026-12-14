@@ -489,3 +489,41 @@ próximo.
       RELEASE 0,05–4 s ou AUTO pelo programa, SC FILTER passa-altas em 150 Hz no detector, OUTPUT ±20), enhancer
       (PROCESS: harmônicos da banda acima de 3 kHz), IN/OUT, I/O METER; COUPLE (o canal 2 segue o 1, redução
       comum). SC EXT/SC MON desenhados mas parados (sem side chain). Plugin `mdx1400`, painel 1U da vista frontal
+- [x] API 560, equalizador gráfico de 10 bandas (14/12): id `api560`; parâmetros `g31`, `g63`, `g125`, `g250`, `g500`,
+  `g1k`, `g2k`, `g4k`, `g8k`, `g16k` (cursores em dB, -12 a +12, 0) e `in` (IN/OUT, liga; fora = bypass silencioso, 10 ms
+  de fusão); campos `unit` e `reference` como os outros. Mono ou par estéreo casado.
+    - Fontes (o que se leu e o que não): da API (apiaudio.com, "560 Graphic EQ in detail") vêm as especificações: bandas
+      de oitava em 31, 63, 125, 250, 500 Hz e 1, 2, 4, 8, 16 kHz, ±12 dB, "Proportional Q" (larga nos ajustes pequenos,
+      estreita nos grandes, igual em corte e reforço), 12 dB/oitava nos extremos, entrada 20 kΩ balanceada, saída abaixo
+      de 85 Ω, op-amp 2520 e transformador de saída próprio, clipping acima de +28 dBu, THD máximo 0,05 % a +20 dBu,
+      ruído -95 dBu (EQ fora) e -90 dBu (EQ dentro), resposta +0/-0,25 dB de 30 Hz a 20 kHz. O ESQUEMA NÃO SE ACHOU (a
+      API não o publica; os desenhos de 1969 não estão na rede; a página do GroupDIY "API 560 Schematic??" recusou o
+      acesso): a topologia é reconstruída pela descrição e pela família do circuito (o gráfico clássico de ressonadores
+      L-C em série): o 2520 inversor (R1 de entrada e R2 de realimentação de 10 kΩ), cada cursor (10 kΩ) da entrada à
+      saída do 2520 com o contato ligado por um ressonador série (R, L com a sua resistência, C) ao nó somador. No meio o
+      ressonador puxa igual da entrada e da saída e nada faz; para cima soma à condutância da entrada (reforço), para
+      baixo à da realimentação (corte): o corte é exatamente o inverso do reforço. A resistência do próprio contato
+      amortece o laço, e é isso que dá o Q proporcional. Dedução nossa: o R de cada ressonador (1,3 kΩ com a resistência do
+      indutor: 60 Ω vezes a raiz dos henries, como na MEQ-5), o Q de 2,4 (escolhidos para um cursor no fim do curso, os
+      outros no meio, dar +12,5 dB numa oitava de largura a meio ganho), L e C dali, o estágio de entrada balanceado (não
+      desenhado: uma entrada unitária), o transformador (1,5 H de magnetização, 1:1, 0,05 % de dispersão, carga de 10 kΩ,
+      sem saturação do núcleo), o 2520 como estágio de 100 dB e 10 MHz.
+    - Circuito: `spice/api560.cir` (ref ngspice em `spice/refs/api560.f32`, caso `api560` em `spice_ab.rs`: -118 dB
+      abaixo do pico, cursores de 1 kHz em +12 e de 250 Hz em -12).
+    - Equações (o que toca): o 2520 ideal resolve em forma fechada, `Vout = -(Gin Vin + sum I_k) / Gf`, com
+      `I_k = F_k (Ga_k Vin + Gb_k Vout)` e `F_k = 1/(1 + G_k Z_k)` um passa-faixa por banda: dez biquads (bilineares,
+      pré-distorcidos no centro da banda, a 4x a taxa atrás de filtros de meia banda) cuja laço sem atraso se resolve
+      algebricamente; as bandas só se falam pela soma e pela saída, o que dá a interação entre vizinhas. Depois: o canto
+      grave do transformador (4,2 Hz), o limite suave do 2520 (u/(1+u^6)^(1/6), tabela, a +28 dBu; THD 0,023 % a
+      +20 dBu) e o ruído nos níveis da API. As marcas em dB dos cursores são o que a rede toda dá (o cursor sozinho, os
+      outros no meio: leva em conta a carga dos vizinhos). Tolerância por unidade: L e C ±2 %, resistores ±1 %.
+    - Medidas (tests/api560.rs): resposta plana (menos de 0,1 dB), +-12 dB no centro de cada banda (0,3 dB), pico a
+      menos de 0,1 oitava do centro, marcas de -9 a +10 dB (0,3 dB), Q proporcional (largura a meio ganho 1,58 oitava a
+      3 dB, 1,37 a 6, 1,00 a 12; reforço e corte iguais), interação (duas vizinhas a +12 dão mais de 3 dB a mais entre
+      elas), equações contra o circuito até 0,16 dB (contínuo) e o filtro tocado até 0,3 dB até 12,5 kHz e 1,1 dB acima
+      (extremos como todos a -12), canto de 30 Hz (-0,09 dB), ruído -90,0/-95,0 dBu, clip em +28 dBu.
+    - Custo: 0,72 % de um núcleo, estéreo a 48 kHz (`tests/api560_bench.rs`).
+    - Não igualado: o 2520 e o transformador de saída são só o que a especificação diz (sem não linearidade do circuito;
+      o limite e o THD vêm da especificação), sem saturação do núcleo; a mesma incerteza do esquema vale para valores,
+      curvas dos cursores (a marcação "resolução melhor em ±4 dB" da API não se reproduz: o cursor é calibrado em dB) e
+      larguras.
