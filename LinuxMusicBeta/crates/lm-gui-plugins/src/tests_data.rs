@@ -223,7 +223,10 @@ fn snapshots() {
                     Kind::Toggle(t) => (t.draw)(&mut one, extreme),
                     Kind::Slider(s) => {
                         let ph = crate::assets::image(s.handle).height() as f32;
-                        let top = ((s.a + s.b) / 2.0 - ph / 2.0).trunc() - ctl.y;
+                        let p = schema.find_param(s.param).unwrap();
+                        let v = if extreme { if hi { p.max } else { p.min } } else { p.def };
+                        let t = if p.max > p.min { ((v - p.min) / (p.max - p.min)) as f32 } else { 0.0 };
+                        let top = (s.a + (s.b - s.a) * t - ph / 2.0).trunc() - ctl.y;
                         one.pixmap(crate::assets::image(s.handle), 0.0, top, false);
                     }
                     Kind::Readout(_) | Kind::TextEdit(_) | Kind::List(_) => {}
