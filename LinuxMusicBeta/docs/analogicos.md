@@ -742,3 +742,15 @@ próximo.
     circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
     até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
     (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.
+  - Face: 2U cheio (760 x 140), `panels/neve33609.rs` e `assets-src/neve33609/faceplate.py`, desenhada em vetor a partir do
+    diagrama do painel frontal do próprio fabricante (a "Recall Sheet", página 24 do mesmo handbook 527-149 issue 3, da
+    AMS Neve; sem fotografia): as duas linhas de canal (LIMIT: threshold dBu em 12 posições +4 a +15, recovery ms em 6,
+    LIMIT IN, attack fast/slow; COMPRESS: threshold dBu em 16 posições -20 a +10, recovery ms em 6 com α1/α2, gain,
+    ratio em 5 posições 1.5:1 a 6:1, COMPRESS IN), as chaves iluminadas BY PASS/IN e MONO/STEREO (`bypass`, `stereo`),
+    os dois medidores gain reduction 0 a 20 db escalonados e as chaves EXT/INT e POWER; os cursos de cada botão e os
+    ângulos da escala foram medidos do diagrama. Ao vivo: os botões, os balancins, as chaves iluminadas e as duas agulhas
+    (a redução de ganho de cada canal do quadro, com a balística de um medidor de bobina móvel; os quadrados médios do
+    quadro não têm medidor no aparelho). Não fiel: a cor e o acabamento da placa (cinza escuro, escolha nossa, não
+    conferida com foto do /J) e o logotipo da Neve (só o nome gravado em texto); EXT/INT e POWER não têm parâmetro e são
+    arte fixa (INT e POWER acesos); os botões são nossos (capa escura de borda serrilhada com marca branca), o aparelho
+    tem botões de outro desenho.

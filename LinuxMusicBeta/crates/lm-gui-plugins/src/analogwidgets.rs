@@ -45,6 +45,35 @@ pub enum AnalogKnob {
     /// The Distressor's huge knobs: a cream dial numbered 0 to 10 that turns with the knob (read at the top), a black
     /// ring, a cream cap
     Distressor,
+    /// The Neve 33609/J's selectors: a dark knurled skirt under a dark cap with a white line, each over its own travel
+    /// (the compressor threshold's 16 positions, the limiter threshold's 12, the recoveries' 6, the gain, the ratio's 5)
+    NeveThreshold,
+    NeveLimitThreshold,
+    NeveRecovery,
+    NeveGain,
+    NeveRatio,
+    /// The API 2500+'s big knobs (ATTACK, RATIO, RELEASE, L/R LINK): a silver pointer knob with a black cap; its seven
+    /// positions at -105 to +105 degrees, 35 apart (the knob snaps to them)
+    Api2500Big,
+    /// Its THRESH and VARIABLE release: the same, small, a grey cap (THRESH is drawn turned the other way: +20 dB
+    /// at the left)
+    Api2500Small,
+    Api2500Thresh,
+    /// Its make-up GAIN (a red cap) and MIX (a blue cap): small
+    Api2500Red,
+    Api2500Blue,
+    /// The API 500-series EQs' gain knob: a black knurled knob with a white line
+    ApiLarge,
+    /// Their frequency selector: the same, smaller
+    ApiSmall,
+    /// The Neve 1073/1084's EQ gain knob (grey, fluted; zero at the bottom, 240 degrees of travel), the coloured
+    /// frequency rings under it (the low shelf's four steps, the mid's six, the 1084's high shelf's three) and the
+    /// 1073's high-pass wing knob (five steps)
+    Neve73Cap,
+    Neve73RingLow,
+    Neve73RingMid,
+    Neve73RingHigh,
+    Neve73Wing,
 }
 
 impl AnalogKnob {
@@ -67,6 +96,20 @@ impl AnalogKnob {
             AnalogKnob::FenderBrown => (34.0, 34.0),
             AnalogKnob::EhxDark => (48.0, 48.0),
             AnalogKnob::Distressor => (58.0, 58.0),
+            AnalogKnob::NeveThreshold
+            | AnalogKnob::NeveLimitThreshold
+            | AnalogKnob::NeveRecovery
+            | AnalogKnob::NeveGain
+            | AnalogKnob::NeveRatio => (26.0, 26.0),
+            AnalogKnob::Api2500Big => (34.0, 34.0),
+            AnalogKnob::Api2500Small | AnalogKnob::Api2500Thresh | AnalogKnob::Api2500Red | AnalogKnob::Api2500Blue => {
+                (28.0, 28.0)
+            }
+            AnalogKnob::ApiLarge => (40.0, 40.0),
+            AnalogKnob::ApiSmall => (30.0, 30.0),
+            AnalogKnob::Neve73Cap => (26.0, 26.0),
+            AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (38.0, 38.0),
+            AnalogKnob::Neve73Wing => (40.0, 40.0),
         }
     }
 }
@@ -694,6 +737,21 @@ pub fn vu_ballistics(history: &[(f32, f32)]) -> f32 {
         let mut dt = ((age - a) / 1000.0).max(0.0);
         age = a;
         // Small steps, for stability whatever the frames' spacing
+        AnalogKnob::NeveThreshold
+        | AnalogKnob::NeveLimitThreshold
+        | AnalogKnob::NeveRecovery
+        | AnalogKnob::NeveGain
+        | AnalogKnob::NeveRatio => {
+            // The travel the unit's dial has, in place of the full 270 degrees
+            let half = match knob {
+                AnalogKnob::NeveThreshold => 120.0,
+                AnalogKnob::NeveLimitThreshold => 165.0,
+                AnalogKnob::NeveRecovery => 72.5,
+                AnalogKnob::NeveGain => 75.0,
+                _ => 63.0,
+            };
+            capped(c, center, 10.5, Rgba::rgb(40, 41, 45), angle as f32 / 135.0 * half, enabled)
+        }
         while dt > 0.0 {
             let h = dt.min(0.004);
             let acc = omega * omega * (target - x) - 2.0 * zeta * omega * v;

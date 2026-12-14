@@ -41,6 +41,7 @@ pub mod lb302;
 pub mod lomm;
 pub mod mallets;
 pub mod mdx1400;
+pub mod neve33609;
 pub mod memoryman;
 pub mod monstro;
 pub mod multitapecho;
@@ -126,6 +127,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (syndrum::ID, || &syndrum::PANEL),
     (slewdistortion::ID, || &slewdistortion::PANEL),
     (multitapecho::ID, || &multitapecho::PANEL),
+    (neve33609::ID, || &neve33609::PANEL),
     (oscilloscope::ID, || &oscilloscope::PANEL),
     (vectorscope::ID, || &vectorscope::PANEL),
     (spectrumanalyzer::ID, || &spectrumanalyzer::PANEL),
@@ -190,3 +192,4 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     shapers::DYNAMICS_ASSETS,
     shapers::WAVESHAPER_ASSETS,
 ];
+    neve33609::ASSETS,

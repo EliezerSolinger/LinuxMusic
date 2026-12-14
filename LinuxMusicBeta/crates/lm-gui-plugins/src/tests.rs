@@ -848,6 +848,11 @@ fn urei1176(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn neve33609(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::neve33609::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn fairchild670(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
 }
