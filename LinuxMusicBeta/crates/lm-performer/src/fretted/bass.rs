@@ -15,17 +15,30 @@
 //! The realisation (sections 4.4 and 4.8): the technique of each note (legato, slide, muting, ghosts, finger alternation,
 //! the pick stroke) and the humaniser's deviations (timing, velocity, mistakes), applied to the committed placement.
 
-use super::action::{Damper, FrettedAction, Pluck};
+use super::action::{Damper, FrettedAction, Pluck, VibratoKind};
 use super::chord::{MAX_CHORD, Solver};
 use super::cost::{FingeringWeights, movement_cost, note_cost};
 use super::snapshot::{FrettedSnapshot, ringing_for};
 use super::technique::{self, GHOST_FILL_VELOCITY, GHOST_VELOCITY, Link, Prev};
 use super::{FrettedGeometry, MAX_STRINGS, Placed};
 use crate::core::humanize::Humaniser;
-use crate::core::profile::{Ornaments, Profile, ProfileId};
+use crate::core::profile::{Ornaments, Profile, ProfileId, Vibrato};
+use crate::core::rng::Stream;
 use crate::family::{ActionSink, Cost, Family, Step};
 use crate::time::SampleTime;
 use crate::vocab::{Articulation, Curve, Finger};
+
+/// The live subset's windows (section 4.6, causal): a live note is legato with the previous live note within this long, and
+/// the previous live note still rings within `LIVE_RING_MS`; a live phrase starts on the index after `LIVE_REST_MS` of rest.
+const LIVE_LEGATO_MS: f32 = 250.0;
+const LIVE_RING_MS: f32 = 500.0;
+const LIVE_REST_MS: f32 = 1000.0;
+
+/// The tremolo picking rate (strokes per beat, `[guess]`) and the vibrato of the long notes (section 4.4 item 8, `[guess]`).
+const TREMOLO_RATE: f32 = 4.0;
+const VIBRATO_ONSET_MS: f32 = 250.0;
+const VIBRATO_DEPTH: f32 = 0.25;
+const VIBRATO_RATE: f32 = 5.0;
 
 /// Where the bass plucks, as a fraction of the string length from the bridge (`[guess]`, section 4.4 item 8).
 const PLUCK_POSITION: f32 = 0.12;
@@ -73,6 +86,13 @@ pub struct BassHabits {
     pub fold_cost: f32,
     /// The shortest and the longest slide, milliseconds (`[guess]`).
     pub slide_ms: (f32, f32),
+    /// The stretch the hand can make between its first and last finger, millimetres (`[guess]`: a large hand about 190,
+    /// a small one about 150). The window of a position covers no more frets than this reaches (the hard limit).
+    pub reach_mm: f32,
+    /// The chance that a string crossing of one adjacent string keeps the same finger (a rake), `[guess]`, times the amount.
+    pub p_rake: f32,
+    /// The length of an ornamental slide into a note, milliseconds (`[guess]`).
+    pub ornament_slide_ms: f32,
 }
 
 /// The exact profile and the studio takes: the `Fingering` weights, the base timing terms.
@@ -100,10 +120,18 @@ const STUDIO: BassHabits = BassHabits {
     w_unplayable: 10.0,
     fold_cost: 1.0,
     slide_ms: (40.0, 250.0),
+    reach_mm: 170.0,
+    p_rake: 0.0,
+    ornament_slide_ms: 90.0,
 };
 
+/// The exact profile: the planner at its full physical reach (a large hand, about 190 mm), so a four-fret window stands at any
+/// position of a 34-inch scale and the causal baseline of `Fingering` is unchanged.
+const EXACT: BassHabits = BassHabits { reach_mm: 190.0, ..STUDIO };
+
 /// Live playing: more legato over a short gap, a little more ringing.
-const AO_VIVO: BassHabits = BassHabits { w_legato: 1.0, legato_gap: 0.5, w_mute: 0.4, ..STUDIO };
+const AO_VIVO: BassHabits =
+    BassHabits { w_legato: 1.0, legato_gap: 0.5, w_mute: 0.4, reach_mm: 180.0, p_rake: 0.3, ..STUDIO };
 
 /// A beginner: a stiffer hand (smaller reach), open strings preferred more strongly, no gap trick, late mutes.
 const INICIANTE: BassHabits = BassHabits {
@@ -114,6 +142,7 @@ const INICIANTE: BassHabits = BassHabits {
     legato_gap: 0.0,
     w_mute: 0.8,
     ring_beats: 0.75,
+    reach_mm: 150.0,
     ..STUDIO
 };
 
@@ -121,7 +150,8 @@ const INICIANTE: BassHabits = BassHabits {
 pub fn habits_of(profile: &Profile) -> BassHabits {
     match profile.id {
         ProfileId::Iniciante => INICIANTE,
-        ProfileId::Estudio | ProfileId::Exato => STUDIO,
+        ProfileId::Estudio => STUDIO,
+        ProfileId::Exato => EXACT,
         ProfileId::AoVivo => AO_VIVO,
     }
 }
@@ -194,18 +224,23 @@ fn busy(h: &BassHabits, step: &Step, snap: &FrettedSnap, s: usize) -> f32 {
     if (ringing_for(snap, step) >> s) & 1 == 1 { h.w.busy } else { 0.0 }
 }
 
+/// The span a window may cover: the physical limit of the hand at that position, HARD (section 4.2 and property 8).
+fn span_for(g: &FrettedGeometry, h: &BassHabits, lo: u8) -> u8 {
+    g.physical_span(lo, h.reach_mm)
+}
+
 /// The window of a fretted note on a string, the cheapest for it: from the committed hand when the step plans from it
 /// (the causal rule), from the window's own centre otherwise. Ties keep the lowest window, as `Fingering` does.
 fn window_for(g: &FrettedGeometry, h: &BassHabits, cur: u8, committed: bool, rel: u8, busy: f32) -> u8 {
     let mut best: Option<(f32, u8)> = None;
     for win in 0..=g.frets {
         let v = if committed {
-            match note_cost(&h.w, g.span, win, cur, busy, rel) {
+            match note_cost(&h.w, span_for(g, h, win), win, cur, busy, rel) {
                 Some(c) => c + movement_cost(&h.w, cur, win),
                 None => continue,
             }
         } else {
-            match note_cost(&h.w, g.span, win, win, 0.0, rel) {
+            match note_cost(&h.w, span_for(g, h, win), win, win, 0.0, rel) {
                 Some(c) => c,
                 None => continue,
             }
@@ -293,7 +328,7 @@ fn assignment_cost(
     let mut total = 0.0f32;
     for p in placed.iter().flatten() {
         let s = usize::from(p.string);
-        if let Some(v) = note_cost(&h.w, g.span, win, cur, busy(h, step, snap, s), p.fret) {
+        if let Some(v) = note_cost(&h.w, span_for(g, h, win), win, cur, busy(h, step, snap, s), p.fret) {
             total += v;
         }
     }
@@ -362,9 +397,20 @@ fn chord(
     if group.used == 0 {
         return 0;
     }
-    let placed_n = placed.iter().filter(|p| p.is_some()).count();
-    out[0] =
-        BassCand { lo: group.hand.unwrap_or(lo), shift: 0, dropped: (m - placed_n) as u8, used: group.used, placed };
+    // the solver measures its window in frets only: a fretted key beyond the hand's physical reach is dropped here, so the
+    // hard limit holds on every path (section 4.2)
+    let hand = group.hand.unwrap_or(lo);
+    let reach = span_for(g, h, hand);
+    let mut dropped = m - placed.iter().filter(|p| p.is_some()).count();
+    let mut used = group.used;
+    for slot in placed.iter_mut() {
+        if let Some(p) = slot.filter(|p| p.fret.saturating_sub(hand) > reach) {
+            used &= !(1u32 << p.string);
+            *slot = None;
+            dropped += 1;
+        }
+    }
+    out[0] = BassCand { lo: hand, shift: 0, dropped: dropped as u8, used, placed };
     1
 }
 
@@ -403,7 +449,9 @@ impl Walk<'_, '_> {
             }
             let Some(rel) = self.setup.rel(s, self.keys[i]) else { continue };
             // the window must hold the note (the same test the solver makes)
-            if note_cost(&self.h.w, self.g.span, self.win, self.win, 0.0, rel).is_none() && rel != 0 {
+            if note_cost(&self.h.w, span_for(self.g, self.h, self.win), self.win, self.win, 0.0, rel).is_none()
+                && rel != 0
+            {
                 continue;
             }
             self.pick[i] = Some(Placed { string: s as u8, fret: rel });
@@ -493,7 +541,7 @@ impl Family for BassFamily {
         let mut total = 0.0f32;
         for p in c.placed.iter().flatten() {
             let s = usize::from(p.string);
-            if let Some(v) = note_cost(&h.w, g.span, c.lo, cur, busy(h, step, snap, s), p.fret) {
+            if let Some(v) = note_cost(&h.w, span_for(g, h, c.lo), c.lo, cur, busy(h, step, snap, s), p.fret) {
                 total += v;
             }
         }
@@ -546,7 +594,7 @@ impl Family for BassFamily {
         let owed = st.owed;
         st.owed = false;
         st.prev = match (step.count, step.live, c.placed[0]) {
-            (1, false, Some(p)) => {
+            (1, _, Some(p)) => {
                 let mut prev = Prev::of(&step.notes[0], p);
                 prev.lift_pending = owed;
                 prev
@@ -618,17 +666,23 @@ fn realise_step(
     hum: &Humaniser,
     sink: &mut ActionSink<'_, FrettedAction>,
 ) {
-    let single = step.count == 1 && !step.live;
+    let single = step.count == 1;
+    let live = step.live;
     let prev = st.prev;
     let exact = hum.exact();
     let beat = SampleTime::from(step.beat_len.max(1));
     let spacing = hum.ms_to_samples(hum.profile().min_spacing_ms);
+    // a live note has no lookahead: its own rest and ring are measured in time, not beats
+    let rest_reset = if live { hum.ms_to_samples(LIVE_REST_MS) } else { beat };
+    let ring = if live { hum.ms_to_samples(LIVE_RING_MS) } else { (h.ring_beats * beat as f32) as SampleTime };
 
-    // the link of this single note to the previous one, on its committed placement
+    // the link of this single note to the previous one, on its committed placement. A timeline link needs the previous
+    // finger still down (the lift owed to this note); a live link needs only the causal window (section 4.6)
     let mut linked = Link::None;
     if let Some(p) = c.placed[0].filter(|_| single) {
-        // a hammer or a pull needs the previous finger still down: its lift was owed to this note, not emitted
-        if prev.lift_pending {
+        if live {
+            linked = technique::link_live(hum, h, &prev, &step.notes[0], p, hum.ms_to_samples(LIVE_LEGATO_MS));
+        } else if prev.lift_pending {
             linked = technique::link(hum, h, &prev, &step.notes[0], p);
         }
         if linked != Link::None && !technique::source_alive(snap, prev.string) {
@@ -641,8 +695,8 @@ fn realise_step(
         free_after(st, prev.string, prev.end);
     }
     st.owed = false;
-    // a phrase starts on the index finger after a beat of rest
-    if single && prev.valid && step.notes[0].start - prev.end >= beat {
+    // a phrase starts on the index finger after a rest
+    if single && prev.valid && step.notes[0].start - prev.end >= rest_reset {
         st.finger = 0;
     }
 
@@ -652,18 +706,24 @@ fn realise_step(
         let id = step.note_ref(i);
         let el = p.string;
         let fretted = p.fret > 0;
-        let (ioi_prev, ioi_next) = if single {
-            let ip = if prev.valid { hum.samples_to_ms(n.start - prev.start) } else { f32::INFINITY };
-            let inx = match next {
-                Some((ns, _)) => hum.samples_to_ms(ns.start - n.start),
-                None => f32::INFINITY,
-            };
-            (ip, inx)
+        let first = single && i == 0;
+        // the timing of the note: the humaniser's, or none for a live note (a delay is latency, section 4.6)
+        let mut at = if live {
+            n.start
         } else {
-            (f32::INFINITY, f32::INFINITY)
+            let (ioi_prev, ioi_next) = if first {
+                let ip = if prev.valid { hum.samples_to_ms(n.start - prev.start) } else { f32::INFINITY };
+                let inx = match next {
+                    Some((ns, _)) => hum.samples_to_ms(ns.start - n.start),
+                    None => f32::INFINITY,
+                };
+                (ip, inx)
+            } else {
+                (f32::INFINITY, f32::INFINITY)
+            };
+            n.start + hum.timing(&n, ioi_prev, ioi_next)
         };
-        let mut at = n.start + hum.timing(&n, ioi_prev, ioi_next);
-        if i == 0 && single && c.lo != st.lo {
+        if first && !live && c.lo != st.lo {
             at += hum.late_shift(&n);
         }
         let link_i = if i == 0 { linked } else { Link::None };
@@ -693,25 +753,63 @@ fn realise_step(
                             FrettedAction::Mute { by: Damper::LeftFinger, amount: 0.5, ramp_ms: 2.0 },
                         );
                     }
-                    let how = Pluck::Dead;
                     sink.push(
                         at,
                         el,
                         id,
-                        FrettedAction::Pluck { how, velocity: hum.velocity(&n), position: PLUCK_POSITION },
+                        FrettedAction::Pluck { how: Pluck::Dead, velocity: hum.velocity(&n), position: PLUCK_POSITION },
                     );
                 } else {
-                    let finger = st.finger;
+                    // the technique of the note: slap and pop (the technique asks), the tremolo of a long note, the rake of
+                    // a crossing, an ornamental slide into the note (timeline only, ornaments on)
+                    let slap = if first && !live && hum.technique() == Articulation::Slap {
+                        technique::slap_or_pop(&n, &prev, el, p.fret)
+                    } else {
+                        None
+                    };
+                    let tremolo =
+                        first && !live && hum.technique() == Articulation::Tremolo && SampleTime::from(n.len) >= beat;
+                    let ornament_from = if first
+                        && !live
+                        && !exact
+                        && hum.ornaments() != Ornaments::Nenhum
+                        && p.fret >= 3
+                        && hum.ornament_roll(&n)
+                    {
+                        let k = if hum.uniform(&n, Stream::Ornament, 1) < 0.5 { 2 } else { 3 };
+                        let from = p.fret - k;
+                        (from >= c.lo.max(1)).then_some(from)
+                    } else {
+                        None
+                    };
+                    let rake = first
+                        && !live
+                        && prev.valid
+                        && prev.string.abs_diff(el) == 1
+                        && hum.uniform(&n, Stream::Finger, 1) < f64::from(h.p_rake * hum.amount());
+                    let finger = if rake { 1 - st.finger } else { st.finger };
                     let middle = finger == 1;
                     let mut pluck_at = at + if middle { hum.middle_bias() } else { 0 };
                     pluck_at = pluck_at.max(st.last_pluck[usize::from(el)] + spacing).max(st.free_at[usize::from(el)]);
                     st.last_pluck[usize::from(el)] = pluck_at;
+                    let press_fret = ornament_from.unwrap_or(p.fret);
+                    let press_finger = if slap.is_some() { Finger::Thumb as u8 } else { finger };
                     if fretted {
-                        sink.push(pluck_at, el, id, FrettedAction::Press { fret: p.fret, pressure: 1.0, finger });
+                        let pressure = hum.pressure(&n);
+                        sink.push(
+                            pluck_at,
+                            el,
+                            id,
+                            FrettedAction::Press { fret: press_fret, pressure, finger: press_finger },
+                        );
                     }
                     let vel = hum.velocity(&n) * if middle { hum.middle_factor() } else { 1.0 };
                     let pos = PLUCK_POSITION + if middle { MIDDLE_POSITION * hum.amount() } else { 0.0 };
-                    let how = if hum.technique() == Articulation::Pick {
+                    let how = if let Some(sp) = slap {
+                        sp
+                    } else if tremolo {
+                        Pluck::Tremolo { rate_per_beat: TREMOLO_RATE }
+                    } else if hum.technique() == Articulation::Pick && !live {
                         let ioi_beats = match next {
                             Some((ns, _)) if single => (ns.start - n.start).max(0) as f32 / beat as f32,
                             _ => f32::INFINITY,
@@ -721,13 +819,42 @@ fn realise_step(
                         Pluck::Finger { which: if middle { Finger::Middle } else { Finger::Index } }
                     };
                     sink.push(pluck_at, el, id, FrettedAction::Pluck { how, velocity: vel, position: pos });
-                    st.finger = 1 - finger;
+                    if let Some(from) = ornament_from {
+                        let slide = FrettedAction::Slide {
+                            from: f32::from(from),
+                            to: f32::from(p.fret),
+                            ms: h.ornament_slide_ms,
+                            curve: Curve::EaseIn,
+                            pressure: 1.0,
+                        };
+                        sink.push(pluck_at, el, id, slide);
+                    }
+                    if first
+                        && !live
+                        && !exact
+                        && fretted
+                        && hum.vibrato() == Vibrato::Longas
+                        && SampleTime::from(n.len) >= beat + beat / 2
+                    {
+                        let onset = hum.ms_to_samples(VIBRATO_ONSET_MS);
+                        let vib = FrettedAction::Vibrato {
+                            kind: VibratoKind::Finger,
+                            depth: VIBRATO_DEPTH * hum.amount(),
+                            rate_per_beat: VIBRATO_RATE,
+                            onset_ms: VIBRATO_ONSET_MS,
+                        };
+                        sink.push(pluck_at + onset, el, id, vib);
+                    }
+                    // the slap's thumb is not the alternation's finger
+                    if slap.is_none() {
+                        st.finger = 1 - finger;
+                    }
                 }
                 // the muting of the strings (after the pluck it belongs to, so the lag counts from it)
                 let anchor = if n.velocity <= GHOST_VELOCITY { at } else { st.last_pluck[usize::from(el)] };
                 let lag = hum.mute_lag(&n);
                 // the previous string is damped only while it can still ring: after a rest the strings are silent
-                let rings = single && prev.valid && n.start - prev.end < (h.ring_beats * beat as f32) as SampleTime;
+                let rings = single && prev.valid && n.start - prev.end < ring;
                 if rings && prev.string != el && !exact && !hum.forget_mute(&n) {
                     let by = if prev.string <= 1 { Damper::RightThumb } else { Damper::LeftFinger };
                     sink.push(anchor + lag, prev.string, id, FrettedAction::Mute { by, amount: 1.0, ramp_ms: 4.0 });
@@ -745,15 +872,15 @@ fn realise_step(
             }
         }
         // the lift of this note's finger at its end, unless the next note hammers or slides on the same string
-        if !step.live {
+        if !live {
             let mut end = n.start + SampleTime::from(n.len) + (at - n.start);
             // a lift never comes after the next note on its string (a rounding overlap of the score is not a legato)
             let same_string_next =
-                next.filter(|_| single && i == 0).filter(|(_, nc)| nc.placed[0].is_some_and(|q| q.string == el));
+                next.filter(|_| first).filter(|(_, nc)| nc.placed[0].is_some_and(|q| q.string == el));
             if let Some((ns, _)) = same_string_next {
                 end = end.min(ns.start);
             }
-            if single && i == 0 && next_links(hum, h, &n, p, next) {
+            if first && next_links(hum, h, &n, p, next) {
                 st.owed = true;
             } else if fretted {
                 sink.push(end, el, id, FrettedAction::Lift { rest_pressure: 0.0, release_ms: 0.0 });
@@ -761,7 +888,7 @@ fn realise_step(
             }
         }
         // the ghost fills of the ornaments (never in Exato, off by default): a dead pluck in the rest after the note
-        if let Some((ns, nc)) = next.filter(|_| single && i == 0 && !exact && hum.ornaments() != Ornaments::Nenhum) {
+        if let Some((ns, nc)) = next.filter(|_| first && !exact && hum.ornaments() != Ornaments::Nenhum) {
             let written_end = n.start + SampleTime::from(n.len);
             let gap = ns.start - written_end;
             let next_string = nc.placed[0].map(|q| q.string);
@@ -787,7 +914,13 @@ pub fn dump(actions: &[crate::action::Action<FrettedAction>]) -> Vec<crate::test
         .iter()
         .filter_map(|a| {
             let (kind, value) = match a.kind {
-                FrettedAction::Pluck { velocity, .. } => (Kind::Pluck, velocity),
+                FrettedAction::Pluck { how, velocity, .. } => match how {
+                    Pluck::Slap => (Kind::Slap, velocity),
+                    Pluck::Pop => (Kind::Pop, velocity),
+                    Pluck::Tremolo { rate_per_beat } => (Kind::Tremolo, rate_per_beat),
+                    Pluck::Dead => (Kind::Dead, velocity),
+                    _ => (Kind::Pluck, velocity),
+                },
                 FrettedAction::Press { fret, .. } => (Kind::Press, f32::from(fret)),
                 FrettedAction::Lift { release_ms, .. } => (Kind::Lift, release_ms),
                 FrettedAction::Mute { amount, .. } => (Kind::Mute, amount),
@@ -807,6 +940,7 @@ mod tests {
     use super::*;
     use crate::core::Performer;
     use crate::core::horizon::{DECISIONS_PER_BLOCK_WARN, MAX_HORIZON};
+    use crate::core::profile::Vibrato;
     use crate::core::profile::{Amount, EXATO, Ornaments, ProfileId};
     use crate::core::rng::splitmix64;
     use crate::family::CAND_CAP;
@@ -815,7 +949,7 @@ mod tests {
     use crate::score::{ScoreNote, Window};
     use crate::testkit::{DumpLine, format, notes_from_beats, parse, run, seeded_phrase};
     use crate::time::{SampleTime, ms_to_samples};
-    use crate::vocab::{Articulation, Direction, NoteRef};
+    use crate::vocab::{Articulation, Direction, Finger, NoteRef};
 
     /// The sample rate of the tests (44.1 kHz) and a beat at 120 bpm.
     const SR: f32 = 44_100.0;
@@ -967,7 +1101,9 @@ can sound even folded (66, 64) is dropped and counted as unplayable; the others 
         let base = [28u8, 33, 38, 43, 48, 53];
         let open: Vec<u8> = base[..nstr].to_vec();
         let capo = if next() % 3 == 0 { 2 } else { 0 };
-        let span = 4 + (next() % 2) as u8;
+        // a four-fret span: the causal baseline (`Fingering`) is defined for it. A five-fret span on a 34-inch scale is
+        // beyond a 190 mm hand at the nut, and the hard limit (section 4.2) narrows it there: tested by the reach tests
+        let span = 4;
         let g = FrettedGeometry::new(&open, capo, 20, span);
         let lo = open[0] + capo;
         let hi = open[nstr - 1] + capo + 20;
@@ -1011,12 +1147,25 @@ can sound even folded (66, 64) is dropped and counted as unplayable; the others 
                 match out[0] {
                     Some(pl) => {
                         assert!(played, "case {case}: key {key} placed by Fingering");
+                        // the placement: the string of the note's pluck, hammer or pull, and the fret of its press (or of the
+                        // hammer or pull, which lands on the fret)
                         let fret = acts.iter().find_map(|a| match a.kind {
-                            FrettedAction::Press { fret, .. } => Some(fret),
+                            FrettedAction::Press { fret, .. }
+                            | FrettedAction::Hammer { to_fret: fret, .. }
+                            | FrettedAction::Pull { to_fret: fret, .. } => Some(fret),
                             _ => None,
                         });
-                        let plucked =
-                            acts.iter().find(|a| matches!(a.kind, FrettedAction::Pluck { .. })).map(|a| a.element);
+                        let plucked = acts
+                            .iter()
+                            .find(|a| {
+                                matches!(
+                                    a.kind,
+                                    FrettedAction::Pluck { .. }
+                                        | FrettedAction::Hammer { .. }
+                                        | FrettedAction::Pull { .. }
+                                )
+                            })
+                            .map(|a| a.element);
                         assert_eq!(plucked, Some(pl.string), "case {case}: string of key {key}");
                         assert_eq!(fret.unwrap_or(0), pl.fret, "case {case}: fret of key {key}");
                     }
@@ -1214,6 +1363,354 @@ can sound even folded (66, 64) is dropped and counted as unplayable; the others 
         assert_eq!(dirs[0], Direction::Down);
         assert_eq!(dirs[1], Direction::Up, "the off-beat strokes up");
         assert_eq!(dirs[2], Direction::Down);
+    }
+
+    #[test]
+    fn the_hand_never_stretches_beyond_its_physical_reach() {
+        // property 8 of section 7.2 (the hard limit of section 4.2): after every live note, a fretted note lies within the
+        // window it chose, and the window covers no more frets than the hand reaches from there; and a single note is
+        // always playable (the planner always finds a feasible path)
+        let mut st = 0x9e37_79b9_7f4a_7c15u64;
+        for profile in [ProfileId::Iniciante, ProfileId::Estudio, ProfileId::AoVivo, ProfileId::Exato] {
+            for capo in [0u8, 2] {
+                let g = FrettedGeometry::new(&[28, 33, 38, 43], capo, 20, 5);
+                let reach = habits_of(Profile::system(profile)).reach_mm;
+                let mut p =
+                    Performer::<BassFamily>::new(g, *Profile::system(profile), Amount::Forte, Ornaments::Nenhum, SR, 2);
+                let mut t: SampleTime = 0;
+                let (lo_key, hi_key) = (28 + capo, 43 + capo + 20);
+                for _ in 0..400 {
+                    st = splitmix64(st);
+                    t += [4_000, 30_000, 120_000][(st % 3) as usize];
+                    let key = lo_key + ((st >> 16) % u64::from(hi_key - lo_key + 1)) as u8;
+                    let snap = FrettedSnap::from_sounding(u128::from(st >> 40));
+                    assert!(p.live_note_on(key, 0.8, t, &snap), "{profile:?}: key {key} has a feasible placement");
+                    let lo = p.state().lo;
+                    let fret = drain(&mut p)
+                        .iter()
+                        .find_map(|a| match a.kind {
+                            FrettedAction::Press { fret, .. } => Some(fret),
+                            _ => None,
+                        })
+                        .unwrap_or(0);
+                    assert!(
+                        fret == 0 || (fret >= lo && fret - lo <= g.physical_span(lo, reach)),
+                        "{profile:?} capo {capo}: fret {fret} from window {lo}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_note_phrases_are_always_playable_on_the_physical_limit() {
+        // the planner always finds a feasible path: a phrase of single notes in range is never dropped, at any profile, on a
+        // five-fret span, with or without a capo
+        for profile in [ProfileId::Iniciante, ProfileId::Estudio, ProfileId::AoVivo, ProfileId::Exato] {
+            for seed in 0..20u64 {
+                let notes = seeded_phrase(seed, 48, 28, 63, BEAT);
+                let g = FrettedGeometry::new(&[28, 33, 38, 43], 0, 20, 5);
+                let mut p =
+                    Performer::<BassFamily>::new(g, *Profile::system(profile), Amount::Forte, Ornaments::Nenhum, SR, 2);
+                let acts = run(&mut p, &notes, &FrettedSnap::default(), 512);
+                assert_eq!(p.counters().dropped, 0, "{profile:?} seed {seed}");
+                assert_eq!(sounded(&acts, &notes).iter().filter(|x| x.is_some()).count(), notes.len());
+            }
+        }
+    }
+
+    /// The golden of a phrase played with a performer built by `make` (the techniques and the choices of the golden).
+    fn check_golden_made(
+        name: &str,
+        header: &str,
+        text: &str,
+        notes: &[ScoreNote],
+        make: impl FnOnce(&mut Performer<BassFamily>),
+    ) -> Vec<DumpLine> {
+        let mut p = performer(ProfileId::Exato);
+        make(&mut p);
+        let actions = run(&mut p, notes, &FrettedSnap::default(), 512);
+        let lines = dump(&actions);
+        if std::env::var_os("LM_PERFORMER_WRITE_GOLDEN").is_some() {
+            let mut out = String::new();
+            for h in header.lines() {
+                out.push_str("# ");
+                out.push_str(h);
+                out.push('\n');
+            }
+            out.push_str(&format(&lines));
+            let path = format!("{}/tests/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+            std::fs::write(path, out).expect("the golden is written");
+            return lines;
+        }
+        assert_eq!(parse(text).expect("the golden parses"), lines, "golden {name} differs from the plan");
+        lines
+    }
+
+    fn slap_phrase() -> Vec<ScoreNote> {
+        // a slap line: the thumb on the low strings and on the downbeat, the pop on the octaves and the high notes
+        let spec: [(f32, u8, f32); 8] = [
+            (0.0, 28, 0.5),
+            (0.5, 40, 0.5),
+            (1.0, 52, 0.5),
+            (1.5, 45, 0.5),
+            (2.0, 33, 0.5),
+            (2.5, 47, 0.5),
+            (3.0, 28, 0.5),
+            (3.5, 40, 0.5),
+        ];
+        notes_from_beats(&spec, BEAT)
+    }
+
+    #[test]
+    fn golden_9_slap_and_pop() {
+        let header = "Golden 9 (section 4.4 item 7): a slap line with the technique asked for the slap, the exact profile.\n\
+Expectation: the notes on the two lowest strings and the downbeats are a SLAP (the thumb, no alternation); a note an octave\n\
+from the previous one, or on the twelfth fret or higher, is a POP; the other notes are plucked with the finger as usual.";
+        check_golden_made(
+            "bass_9_slap_and_pop",
+            header,
+            include_str!("../../tests/golden/bass_9_slap_and_pop.txt"),
+            &slap_phrase(),
+            |p| p.set_technique(Articulation::Slap),
+        );
+    }
+
+    fn ornament_phrase() -> Vec<ScoreNote> {
+        // notes three frets or more up the strings, a beat and a half apart (the rests the ornaments need)
+        let keys = [52u8, 47, 55, 50, 57, 45, 52, 59];
+        let spec: Vec<(f32, u8, f32)> = keys.iter().enumerate().map(|(i, &k)| (i as f32 * 1.5, k, 0.5)).collect();
+        notes_from_beats(&spec, BEAT)
+    }
+
+    #[test]
+    fn golden_10_ornamental_slides() {
+        let header = "Golden 10 (section 4.4 item 6): ornamental slides into the notes, the ornaments choice on (many), the studio.\n\
+Expectation: a slide into a note from two or three frets below it (press low, pluck, slide up to the note in 90 ms), only\n\
+where the note is three frets or more up and the press below stays inside the hand; the other notes are plain.";
+        check_golden_made(
+            "bass_10_ornamental_slides",
+            header,
+            include_str!("../../tests/golden/bass_10_ornamental_slides.txt"),
+            &ornament_phrase(),
+            |p| {
+                *p = Performer::<BassFamily>::new(
+                    bass(),
+                    *Profile::system(ProfileId::Estudio),
+                    Amount::Forte,
+                    Ornaments::Muitos,
+                    SR,
+                    3,
+                );
+            },
+        );
+    }
+
+    fn make_with(profile: ProfileId, ornaments: Ornaments) -> Performer<BassFamily> {
+        Performer::new(bass(), *Profile::system(profile), Amount::Forte, ornaments, SR, 5)
+    }
+
+    #[test]
+    fn ornamental_slides_come_only_with_the_choice_and_never_in_exato() {
+        let notes = ornament_phrase();
+        let slides = |acts: &[crate::action::Action<FrettedAction>]| {
+            acts.iter()
+                .filter_map(|a| match a.kind {
+                    FrettedAction::Slide { from, to, ms, .. } if (ms - 90.0).abs() < 1e-3 => Some((from, to)),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        let muitos =
+            slides(&run(&mut make_with(ProfileId::Estudio, Ornaments::Muitos), &notes, &FrettedSnap::default(), 512));
+        assert!(!muitos.is_empty(), "the choice adds ornamental slides");
+        for (from, to) in muitos {
+            assert!(
+                from < to && (to - from == 2.0 || to - from == 3.0),
+                "a slide from two or three frets below: {from} to {to}"
+            );
+        }
+        assert!(
+            slides(&run(&mut make_with(ProfileId::Estudio, Ornaments::Nenhum), &notes, &FrettedSnap::default(), 512))
+                .is_empty()
+        );
+        assert!(
+            slides(&run(&mut make_with(ProfileId::Exato, Ornaments::Muitos), &notes, &FrettedSnap::default(), 512))
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn slap_and_pop_follow_their_rules() {
+        let mut p = make_with(ProfileId::Exato, Ornaments::Nenhum);
+        p.set_technique(Articulation::Slap);
+        let acts = run(&mut p, &slap_phrase(), &FrettedSnap::default(), 512);
+        let how = |id: u64| {
+            acts.iter().find_map(|a| match a.kind {
+                FrettedAction::Pluck { how, .. } if a.note == Some(NoteRef(id)) => Some(how),
+                _ => None,
+            })
+        };
+        assert_eq!(how(1), Some(Pluck::Slap), "the low string on the downbeat: the thumb");
+        assert_eq!(how(2), Some(Pluck::Pop), "an octave above the previous note");
+        assert_eq!(how(3), Some(Pluck::Pop), "an octave above the previous note, and high");
+        assert_eq!(how(5), Some(Pluck::Pop), "the twelfth fret or higher");
+    }
+
+    #[test]
+    fn tremolo_picks_the_long_notes_and_only_when_asked() {
+        let spec: Vec<(f32, u8, f32)> = vec![(0.0, 40, 2.0), (2.0, 40, 0.5)];
+        let notes = notes_from_beats(&spec, BEAT);
+        let mut p = make_with(ProfileId::Exato, Ornaments::Nenhum);
+        p.set_technique(Articulation::Tremolo);
+        let acts = run(&mut p, &notes, &FrettedSnap::default(), 512);
+        let plucks: Vec<Pluck> = acts
+            .iter()
+            .filter_map(|a| match a.kind {
+                FrettedAction::Pluck { how, .. } => Some(how),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(plucks[0], Pluck::Tremolo { rate_per_beat: 4.0 }, "the long note is tremolo-picked");
+        assert!(matches!(plucks[1], Pluck::Finger { .. }), "the short note is plucked");
+    }
+
+    #[test]
+    fn vibrato_comes_on_the_long_notes_with_the_choice() {
+        let spec: Vec<(f32, u8, f32)> = vec![(0.0, 40, 2.0), (2.5, 40, 0.5)];
+        let notes = notes_from_beats(&spec, BEAT);
+        let vibratos = |profile: ProfileId, choice: Vibrato| {
+            let mut p = make_with(profile, Ornaments::Nenhum);
+            p.set_vibrato(choice);
+            run(&mut p, &notes, &FrettedSnap::default(), 512)
+                .iter()
+                .filter(|a| matches!(a.kind, FrettedAction::Vibrato { .. }))
+                .count()
+        };
+        assert_eq!(vibratos(ProfileId::Estudio, Vibrato::Longas), 1, "the long note only");
+        assert_eq!(vibratos(ProfileId::Estudio, Vibrato::Nenhum), 0, "off by default");
+        assert_eq!(vibratos(ProfileId::Exato, Vibrato::Longas), 0, "the exact profile adds none");
+    }
+
+    #[test]
+    fn rakes_keep_the_finger_on_an_adjacent_crossing_with_ao_vivo_only() {
+        // a crossing of one adjacent string with the same finger (a rake): counted on the plucks of a seeded phrase
+        let notes = seeded_phrase(31, 96, 30, 55, BEAT);
+        let rakes = |profile: ProfileId| {
+            let acts = plan(&notes, profile, 4);
+            let mut prev: Option<(u8, Finger)> = None;
+            let mut n = 0;
+            for a in &acts {
+                if let FrettedAction::Pluck { how: Pluck::Finger { which }, .. } = a.kind {
+                    if let Some((s, f)) = prev.filter(|(s, f)| s.abs_diff(a.element) == 1 && *f == which) {
+                        let _ = (s, f);
+                        n += 1;
+                    }
+                    prev = Some((a.element, which));
+                }
+            }
+            n
+        };
+        assert!(rakes(ProfileId::AoVivo) > 0, "the live profile rakes some crossings");
+        assert_eq!(rakes(ProfileId::Exato), 0, "the exact profile does not");
+    }
+
+    #[test]
+    fn the_live_subset_is_legato_mute_and_alternation_only() {
+        let snap = FrettedSnap::default();
+        let secs = |s: f32| (s * 44_100.0) as SampleTime;
+        // legato: a live note on the same string, two frets up, 0.1 s after the last: a hammer; after 2 s: a pluck
+        let mut p = performer(ProfileId::Exato);
+        assert!(p.live_note_on(33, 0.8, secs(0.0), &snap));
+        assert!(p.live_note_on(35, 0.8, secs(0.1), &snap));
+        let a: Vec<_> = drain(&mut p);
+        assert!(a.iter().any(|x| matches!(x.kind, FrettedAction::Hammer { to_fret: 2, .. })), "a live hammer");
+        assert!(p.live_note_on(35, 0.8, secs(2.5), &snap));
+        let b: Vec<_> = drain(&mut p);
+        assert!(
+            b.iter().any(|x| matches!(x.kind, FrettedAction::Pluck { .. }))
+                && !b.iter().any(|x| matches!(x.kind, FrettedAction::Hammer { .. })),
+            "no legato after a rest"
+        );
+        // no timing: the live actions are at the note's own time
+        let mut q = performer(ProfileId::Iniciante);
+        assert!(q.live_note_on(40, 0.8, secs(1.0), &snap));
+        for x in drain(&mut q) {
+            assert_eq!(x.at, secs(1.0), "a live note is not humanised in time");
+        }
+        // the subset: no ornaments, slaps, tremolos or vibratos on the live path
+        let mut r = Performer::<BassFamily>::new(
+            bass(),
+            *Profile::system(ProfileId::Estudio),
+            Amount::Forte,
+            Ornaments::Muitos,
+            SR,
+            1,
+        );
+        r.set_technique(Articulation::Slap);
+        r.set_vibrato(Vibrato::Longas);
+        let mut t = 0;
+        for k in 0..30u8 {
+            t += secs(1.5);
+            assert!(r.live_note_on(52 + k % 5, 0.8, t, &snap));
+        }
+        for x in drain(&mut r) {
+            assert!(
+                !matches!(x.kind, FrettedAction::Slide { ms, .. } if (ms - 90.0).abs() < 1e-3),
+                "no live ornaments"
+            );
+            assert!(!matches!(x.kind, FrettedAction::Vibrato { .. }), "no live vibrato");
+            assert!(
+                !matches!(x.kind, FrettedAction::Pluck { how: Pluck::Slap | Pluck::Pop | Pluck::Tremolo { .. }, .. }),
+                "no live slap, pop or tremolo"
+            );
+        }
+        // alternation: live plucks alternate the index and the middle finger
+        let mut s = performer(ProfileId::Exato);
+        let mut t2 = 0;
+        let mut fingers = Vec::new();
+        for k in 0..6u8 {
+            t2 += secs(0.3);
+            s.live_note_on(40 + k, 0.8, t2, &snap);
+            for x in drain(&mut s) {
+                if let FrettedAction::Pluck { how: Pluck::Finger { which }, .. } = x.kind {
+                    fingers.push(which);
+                }
+            }
+        }
+        assert!(fingers.windows(2).all(|w| w[0] != w[1]), "the fingers alternate: {fingers:?}");
+        // mutes: a string change within half a second mutes the previous string; after 1.5 s it does not
+        let mut m = performer(ProfileId::Estudio);
+        assert!(m.live_note_on(40, 0.8, secs(0.0), &snap));
+        drain(&mut m);
+        assert!(m.live_note_on(55, 0.8, secs(0.3), &snap));
+        assert!(
+            drain(&mut m).iter().any(|x| matches!(x.kind, FrettedAction::Mute { .. })),
+            "a live mute of the ringing string"
+        );
+        let mut n2 = performer(ProfileId::Estudio);
+        assert!(n2.live_note_on(40, 0.8, secs(0.0), &snap));
+        drain(&mut n2);
+        assert!(n2.live_note_on(55, 0.8, secs(1.5), &snap));
+        assert!(!drain(&mut n2).iter().any(|x| matches!(x.kind, FrettedAction::Mute { .. })), "no mute after a rest");
+    }
+
+    #[test]
+    fn the_pressure_is_humanised_on_the_dice_and_exact_in_exato() {
+        let notes = seeded_phrase(41, 80, 30, 45, BEAT);
+        let pressures = |profile: ProfileId| {
+            let acts = plan(&notes, profile, 6);
+            acts.iter()
+                .filter_map(|a| match a.kind {
+                    FrettedAction::Press { pressure, .. } => Some(pressure),
+                    _ => None,
+                })
+                .collect::<Vec<f32>>()
+        };
+        let weak = pressures(ProfileId::Iniciante);
+        assert!(weak.iter().all(|&p| (0.5..=1.0).contains(&p)));
+        assert!(weak.iter().any(|&p| p < 0.95), "some presses are weaker");
+        assert!(pressures(ProfileId::Exato).iter().all(|&p| p == 1.0), "the exact profile presses fully");
     }
 
     #[test]
@@ -1566,25 +2063,25 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
     }
 
     #[test]
-    fn a_tempo_twice_as_fast_keeps_the_placements_of_isolated_notes() {
-        // property 11 of section 7.2, for the notes the horizon does not join: the costs are in beats, so a note alone (a
-        // rest on each side, in both tempi) is placed the same at any tempo. The horizon is one second of time, so a phrase
-        // of contiguous notes sees twice the beats ahead at double tempo: that is the design (section 3.2), not invariant,
-        // and it is reported as a finding against 7.2 property 11.
-        let spec_of = |beats_gap: f32| -> Vec<(f32, u8, f32)> {
-            [40u8, 45, 33, 52, 38, 47, 43, 50]
-                .iter()
-                .enumerate()
-                .map(|(i, &k)| (i as f32 * beats_gap, k, 1.0))
-                .collect()
-        };
-        // slow: 8 x BEAT per beat, fast: 4 x BEAT: notes four beats apart are 16 s and 8 s apart, a rest in both
-        let slow = notes_from_beats(&spec_of(4.0), 8 * BEAT);
-        let fast = notes_from_beats(&spec_of(4.0), 4 * BEAT);
-        let a = sounded(&plan(&slow, ProfileId::Exato, 0), &slow);
-        let b = sounded(&plan(&fast, ProfileId::Exato, 0), &fast);
-        assert!(a.iter().all(|x| x.is_some()));
-        assert_eq!(a, b);
+    fn a_tempo_twice_as_fast_keeps_the_placements_of_a_contiguous_phrase() {
+        // property 11 of section 7.2: the horizon, the costs, the legato gap and the rings are all in beats, so a phrase
+        // played twice as fast is placed the same, note for note, contiguous or not (the rest rule is in seconds, and a
+        // phrase of contiguous notes has no rest)
+        for seed in [4u64, 8, 15, 23] {
+            let slow = seeded_phrase(seed, 32, 30, 55, 8 * BEAT);
+            let fast = seeded_phrase(seed, 32, 30, 55, 4 * BEAT);
+            let a = sounded(&plan(&slow, ProfileId::Exato, 0), &slow);
+            let b = sounded(&plan(&fast, ProfileId::Exato, 0), &fast);
+            assert!(a.iter().all(|x| x.is_some()));
+            assert_eq!(a, b, "seed {seed}");
+        }
+        // and with the humanising on (Estudio), the same plan of placements and the same legato decisions
+        let slow = seeded_phrase(9, 32, 30, 55, 8 * BEAT);
+        let fast = seeded_phrase(9, 32, 30, 55, 4 * BEAT);
+        assert_eq!(
+            sounded(&plan(&slow, ProfileId::Estudio, 1), &slow),
+            sounded(&plan(&fast, ProfileId::Estudio, 1), &fast)
+        );
     }
 
     #[test]

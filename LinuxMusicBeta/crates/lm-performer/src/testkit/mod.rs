@@ -40,12 +40,32 @@ pub enum Kind {
     Slide,
     /// A vibrato.
     Vibrato,
+    /// A slap with the thumb.
+    Slap,
+    /// A pop.
+    Pop,
+    /// A tremolo-picked note.
+    Tremolo,
+    /// A dead (ghost) pluck into a damped string.
+    Dead,
 }
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 8] =
-        [Kind::Press, Kind::Lift, Kind::Pluck, Kind::Mute, Kind::Hammer, Kind::Pull, Kind::Slide, Kind::Vibrato];
+    pub const ALL: [Kind; 12] = [
+        Kind::Press,
+        Kind::Lift,
+        Kind::Pluck,
+        Kind::Mute,
+        Kind::Hammer,
+        Kind::Pull,
+        Kind::Slide,
+        Kind::Vibrato,
+        Kind::Slap,
+        Kind::Pop,
+        Kind::Tremolo,
+        Kind::Dead,
+    ];
 
     /// The token of the kind in a dump.
     pub const fn token(self) -> &'static str {
@@ -58,6 +78,10 @@ impl Kind {
             Kind::Pull => "PULL",
             Kind::Slide => "SLIDE",
             Kind::Vibrato => "VIBRATO",
+            Kind::Slap => "SLAP",
+            Kind::Pop => "POP",
+            Kind::Tremolo => "TREMOLO",
+            Kind::Dead => "DEAD",
         }
     }
 
@@ -280,7 +304,7 @@ mod tests {
         assert_eq!(DumpLine::parse("x s0 - PLUCK 1"), Err(DumpError::At));
         assert_eq!(DumpLine::parse("1 0 - PLUCK 1"), Err(DumpError::Element));
         assert_eq!(DumpLine::parse("1 s0 12 PLUCK 1"), Err(DumpError::Note));
-        assert_eq!(DumpLine::parse("1 s0 - SLAP 1"), Err(DumpError::Kind));
+        assert_eq!(DumpLine::parse("1 s0 - STRUM 1"), Err(DumpError::Kind));
         assert_eq!(DumpLine::parse("1 s0 - PLUCK loud"), Err(DumpError::Value));
         assert_eq!(DumpLine::parse("1 s0 - PLUCK 1 extra"), Err(DumpError::Fields));
     }

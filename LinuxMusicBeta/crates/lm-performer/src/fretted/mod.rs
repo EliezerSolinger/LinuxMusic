@@ -60,7 +60,7 @@ pub struct Placed {
 
 /// The owned geometry of a fretted instrument: a `Copy` setup a family can hold (the borrowed [`FrettedSetup`] is made
 /// from it on each call). Strings beyond [`MAX_STRINGS`] are cut, as in [`FrettedSetup::strings`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrettedGeometry {
     /// The open strings' keys, index 0 the lowest; only the first `strings` are used.
     pub open: [u8; MAX_STRINGS],
@@ -70,9 +70,15 @@ pub struct FrettedGeometry {
     pub capo: u8,
     /// The last fret.
     pub frets: u8,
-    /// The hand's span in frets.
+    /// The hand's span in frets (the most the hand may cover; the physical limit of a position is `physical_span`).
     pub span: u8,
+    /// The scale length in millimetres (the fret spacing follows from it: the fret `n` is `scale * (1 - 2^(-n/12))` from the
+    /// nut). The model passes its own; the default is a 34-inch bass.
+    pub scale_mm: f32,
 }
+
+/// The default scale length (34 inches).
+pub const DEFAULT_SCALE_MM: f32 = 864.0;
 
 impl FrettedGeometry {
     /// The geometry of `open` (index 0 the lowest), at most [`MAX_STRINGS`] of them.
@@ -80,7 +86,28 @@ impl FrettedGeometry {
         let mut o = [0u8; MAX_STRINGS];
         let n = open.len().min(MAX_STRINGS);
         o[..n].copy_from_slice(&open[..n]);
-        Self { open: o, strings: n as u8, capo, frets, span: span.max(1) }
+        Self { open: o, strings: n as u8, capo, frets, span: span.max(1), scale_mm: DEFAULT_SCALE_MM }
+    }
+
+    /// The distance of fret `n` (counted from the nut) from the nut, in millimetres.
+    fn fret_mm(&self, n: u32) -> f32 {
+        self.scale_mm * (1.0 - 2.0f32.powf(-(n as f32) / 12.0))
+    }
+
+    /// The most frets a hand can cover from fret `lo` (counted from the capo) without stretching beyond `reach_mm`: the
+    /// largest `k` up to `span` with the distance from `lo` to `lo + k` at most `reach_mm`, and at least one. This is the
+    /// HARD limit of section 4.2: a candidate window never covers more. The fret spacing is the geometry's scale length.
+    pub fn physical_span(&self, lo: u8, reach_mm: f32) -> u8 {
+        let base = u32::from(self.capo) + u32::from(lo);
+        let mut k = 1u8;
+        while k < self.span && u32::from(lo) + u32::from(k) < u32::from(self.frets) {
+            let d = self.fret_mm(base + u32::from(k) + 1) - self.fret_mm(base);
+            if d > reach_mm {
+                break;
+            }
+            k += 1;
+        }
+        k
     }
 
     /// The borrowed setup the placement functions take.

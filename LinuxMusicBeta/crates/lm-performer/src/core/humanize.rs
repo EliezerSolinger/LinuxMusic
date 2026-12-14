@@ -5,7 +5,7 @@
 //! Exato draws nothing: every function returns the written value (section 4.8, "What Exato means precisely").
 //! The profile handed in is ALREADY scaled by the amount (`Profile::scaled`), so every number here is the amount's.
 
-use crate::core::profile::{Ornaments, Profile, ProfileId};
+use crate::core::profile::{Ornaments, Profile, ProfileId, Vibrato};
 use crate::core::rng::{Dice, Stream, unit_of_bits};
 use crate::score::ScoreNote;
 use crate::time::{SampleTime, ms_to_samples, samples_to_ms, tempo_capped_sigma_ms};
@@ -20,6 +20,7 @@ pub struct Humaniser {
     ornaments: Ornaments,
     amount: f32,
     technique: Articulation,
+    vibrato: Vibrato,
     sample_rate: f32,
 }
 
@@ -42,6 +43,7 @@ impl Humaniser {
             ornaments,
             amount: amount.clamp(0.0, 1.0),
             technique: Articulation::Fingerstyle,
+            vibrato: Vibrato::Nenhum,
             sample_rate,
         }
     }
@@ -69,6 +71,22 @@ impl Humaniser {
     /// The plucking technique asked for (fingerstyle by default; pick by a directive, `Articulation::Pick`).
     pub fn technique(&self) -> Articulation {
         self.technique
+    }
+
+    /// The vibrato choice.
+    pub fn vibrato(&self) -> Vibrato {
+        self.vibrato
+    }
+
+    /// Ask for the vibrato choice from here on (zero effect in Exato).
+    pub fn set_vibrato(&mut self, v: Vibrato) {
+        self.vibrato = v;
+    }
+
+    /// Whether an ornamental slide is taken for this note: the ornaments' density times the amount (never in Exato).
+    pub fn ornament_roll(&self, n: &ScoreNote) -> bool {
+        let density = self.profile.ornament_density(self.ornaments) * self.amount;
+        self.uniform(n, Stream::Ornament, 0) < f64::from(density)
     }
 
     /// Ask for another plucking technique from here on.
@@ -173,6 +191,16 @@ impl Humaniser {
         }
         let (lo, hi) = LATE_SHIFT_MS;
         self.ms_to_samples(lo + (hi - lo) * self.uniform(n, Stream::Mistake, 4) as f32)
+    }
+
+    /// The pressure of a press, `0.5..=1` (1 is the full press): a Gaussian of the profile's firmness around the full press,
+    /// clamped so a press never fails outright (section 4.8, fretting firmness).
+    pub fn pressure(&self, n: &ScoreNote) -> f32 {
+        if self.exact() {
+            return 1.0;
+        }
+        let g = self.dice.gauss(n.id, Stream::Pressure, n.lap) as f32;
+        (1.0 + g * self.profile.pressure_sigma).clamp(0.5, 1.0)
     }
 
     /// Whether an unwritten short-gap legato is taken (the profile's probability).

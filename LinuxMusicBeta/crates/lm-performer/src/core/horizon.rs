@@ -22,8 +22,19 @@ pub const MAX_BEHIND: usize = 32;
 /// The commit guard: a note is decided this long before it starts (section 3.2), in milliseconds.
 pub const GUARD_MS: f32 = 250.0;
 
-/// The horizon: the notes this long after a decided note are looked at, in milliseconds (section 3.2).
-pub const HORIZON_MS: f32 = 1000.0;
+/// The horizon in BEATS: the notes within this many beats after a decided note are looked at (section 3.2). Musicians plan
+/// in beats, so a phrase at double tempo sees the same notes ahead (property 11).
+pub const HORIZON_BEATS: f32 = 2.0;
+
+/// The safety floor of the horizon, in milliseconds: at a very fast tempo the beats would be a few milliseconds, so the
+/// horizon is never shorter than this.
+pub const HORIZON_FLOOR_MS: f32 = 250.0;
+
+/// The horizon of a decision in samples: `HORIZON_BEATS` beats of the note's tempo, never less than `floor` samples.
+pub fn horizon_span(beat_len: u32, floor: SampleTime) -> SampleTime {
+    let beats = (HORIZON_BEATS * beat_len as f32).round() as SampleTime;
+    beats.max(floor)
+}
 
 /// The look-behind of a seek, and the rest that makes the next move free (section 3.3, the seek rule), milliseconds.
 pub const REST_MS: f32 = 2000.0;
@@ -83,7 +94,7 @@ impl<'a> Notes<'a> {
         (step, j)
     }
 
-    /// The steps from `idx` on: at most `MAX_HORIZON`, and none starting `span` samples or more after the first. Writes
+    /// The steps from `idx` on: at most `MAX_HORIZON` (the cap in notes), and none starting `span` samples or more after the first. Writes
     /// them into `out` and returns how many.
     pub(crate) fn fill_horizon(
         &self,
@@ -335,6 +346,15 @@ mod tests {
     }
 
     #[test]
+    fn the_horizon_is_in_beats_with_a_seconds_floor() {
+        // two beats of the note's tempo, and never less than the floor (a very fast tempo)
+        let floor = ms_to_samples(HORIZON_FLOOR_MS, 44100.0);
+        assert_eq!(horizon_span(22050, floor), 44100, "two beats at 120 bpm");
+        assert_eq!(horizon_span(11025, floor), 22050, "two beats at 240 bpm: the same notes ahead, in beats");
+        assert_eq!(horizon_span(100, floor), floor, "the floor at an extreme tempo");
+    }
+
+    #[test]
     fn the_viterbi_commits_the_first_step_of_the_best_path() {
         // many random horizons of up to five steps with up to four candidates: the commit equals the brute-force best
         for seed in 0..60u64 {
@@ -345,14 +365,14 @@ mod tests {
             let mut p = Performer::<Toy>::new(k, EXATO, Amount::Forte, Ornaments::Nenhum, 44100.0, 1);
             let acts = run(&mut p, &notes, &(), 1 << 20);
             let got = acts.first().expect("the first note is decided").kind;
-            let want = brute_first(&notes, k, ms_to_samples(HORIZON_MS, 44100.0));
+            let want = brute_first(&notes, k, horizon_span(22050, ms_to_samples(HORIZON_FLOOR_MS, 44100.0)));
             assert_eq!(got, want, "seed {seed}: {n} steps, {k} candidates");
         }
     }
 
     #[test]
-    fn the_horizon_is_one_second_on_the_timeline() {
-        // notes 2 s apart never see each other: the first decision is the same whatever comes two seconds later
+    fn the_horizon_is_two_beats_on_the_timeline() {
+        // notes four beats apart never see each other: the first decision is the same whatever comes four beats later
         let near = toy_notes(&[0.0, 0.5]);
         let mut with_far = toy_notes(&[0.0, 0.5, 4.0]);
         with_far[2].key = 60;
@@ -363,7 +383,7 @@ mod tests {
         let one = run(&mut a, &near, &(), 1 << 20);
         let two = run(&mut b, &with_far, &(), 1 << 20);
         assert_eq!(one[0], two[0]);
-        let span = ms_to_samples(HORIZON_MS, 44100.0);
+        let span = horizon_span(22050, ms_to_samples(HORIZON_FLOOR_MS, 44100.0));
         assert_eq!(brute_first(&with_far, 3, span), one[0].kind, "the brute force cut agrees with the planner");
     }
 

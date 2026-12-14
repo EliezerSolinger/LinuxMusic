@@ -69,6 +69,8 @@ pub struct Profile {
     pub p_forget_mute: f32,
     /// Probability that a hand shift arrives late (a mistake), `0..=1`.
     pub p_late_shift: f32,
+    /// Standard deviation of the fretting firmness (the pressure of each press, relative), `0..=1`: a weak press now and then.
+    pub pressure_sigma: f32,
     /// Two plucks on one string are never closer than this, ms (property: no two notes sound on one string at once).
     pub min_spacing_ms: f32,
 }
@@ -86,6 +88,7 @@ pub const EXATO: Profile = Profile {
     mute_lag_ms: (0.0, 0.0),
     p_forget_mute: 0.0,
     p_late_shift: 0.0,
+    pressure_sigma: 0.0,
     min_spacing_ms: 4.0,
 };
 
@@ -103,6 +106,7 @@ pub const ESTUDIO: Profile = Profile {
     mute_lag_ms: (0.0, 10.0),
     p_forget_mute: 0.0,
     p_late_shift: 0.0,
+    pressure_sigma: 0.03,
     min_spacing_ms: 4.0,
 };
 
@@ -119,6 +123,7 @@ pub const AO_VIVO: Profile = Profile {
     mute_lag_ms: (0.0, 15.0),
     p_forget_mute: 0.05,
     p_late_shift: 0.01,
+    pressure_sigma: 0.06,
     min_spacing_ms: 4.0,
 };
 
@@ -136,6 +141,7 @@ pub const INICIANTE: Profile = Profile {
     mute_lag_ms: (20.0, 60.0),
     p_forget_mute: 0.25,
     p_late_shift: 0.08,
+    pressure_sigma: 0.12,
     min_spacing_ms: 4.0,
 };
 
@@ -154,7 +160,7 @@ impl Profile {
     /// field:
     ///
     /// * scaled (random or stylistic, so `Nenhum` turns them off): `timing_sigma_ms`, `drift_ms`, `velocity_sigma`,
-    ///   `accent_depth`, `p_legato`, `p_forget_mute`, `p_late_shift`;
+    ///   `accent_depth`, `p_legato`, `p_forget_mute`, `p_late_shift`, `pressure_sigma`;
     /// * scaled (a range the dice or the gap test use, so zero means none): `legato_gap_ms` (the gap that may be taken
     ///   as legato), `mute_lag_ms` (both ends of the lag range);
     /// * NOT scaled: `min_spacing_ms` (a physical guard: two plucks on one string never closer than this, whatever the
@@ -175,6 +181,7 @@ impl Profile {
             mute_lag_ms: (self.mute_lag_ms.0 * a, self.mute_lag_ms.1 * a),
             p_forget_mute: self.p_forget_mute * a,
             p_late_shift: self.p_late_shift * a,
+            pressure_sigma: self.pressure_sigma * a,
             ..*self
         }
     }
@@ -185,6 +192,17 @@ impl Profile {
     pub fn ornament_density(&self, ornaments: Ornaments) -> f32 {
         if self.id == ProfileId::Exato { 0.0 } else { ornaments.density() }
     }
+}
+
+/// The vibrato choice (section 4.4): off, or on the long notes (a note of at least a beat and a half). Its own select, off by
+/// default; the exact profile never adds it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Vibrato {
+    /// None (the default).
+    #[default]
+    Nenhum,
+    /// On the notes a beat and a half or longer.
+    Longas,
 }
 
 /// The ornaments choice (section 10): ghost fills and ornamental slides ADD notes that are not in the score. Its own

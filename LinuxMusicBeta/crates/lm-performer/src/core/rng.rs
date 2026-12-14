@@ -42,6 +42,8 @@ pub enum Stream {
     Mistake = 8,
     /// The seeded phrase generator of the test kit (never used by the performer's own decisions).
     Phrase = 9,
+    /// Whether an ornamental slide is taken, and from how far (section 4.4 item 6).
+    Ornament = 10,
 }
 
 /// The dice of one project seed. Build one per instrument node; it holds no state.

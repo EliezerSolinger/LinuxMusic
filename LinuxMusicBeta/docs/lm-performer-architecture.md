@@ -1040,8 +1040,8 @@ timeline for notes with a rest on each side). NOT done: 8 (the hand's planned sh
 hard limit needs a decision on the costs, not a test).
 
 Findings and departures (for the user to overturn):
-1. Property 11 (tempo) does not hold for contiguous phrases. The horizon is one SECOND of time (3.2), so at double tempo the
-   planner sees twice as many beats ahead. The property is tested for notes with a rest on each side in both tempi, where
+1. (RESOLVED in round 3, see below: the horizon is in beats now.) Property 11 (tempo) did not hold for contiguous phrases. The
+   horizon was one SECOND of time (3.2), so at double tempo the planner saw twice as many beats ahead. The property is tested for notes with a rest on each side in both tempi, where
    the placements are equal. This is the design's own horizon, and the fix (a horizon in beats, or in notes) is a choice
    for the user.
 2. The rest rule uses the look-behind in seconds (2 s), a fixed time, as the design does for the look-behind; a rest of
@@ -1061,3 +1061,61 @@ Findings and departures (for the user to overturn):
    timed one by one; the 150 microsecond acceptance of 7.5 is not measured on the ThinkPad.
 10. Not done in this crate: the `PrecisionChain` implementation of `FrettedBody` and the `Performed` router (lm-modeling), and
     the directives' parsing (lm-modeling). The executor and the trait are tested against a recording body.
+
+### Round 3 as built: the horizon in beats, the hard reach, the pressure, the techniques, the live subset (2026-12-14)
+
+Decisions of the coordinator, all built:
+
+- Horizon (3.2): HORIZON_BEATS = 2 beats of the note's tempo (`core/horizon.rs::horizon_span`), never less than a 250 ms
+  floor (`HORIZON_FLOOR_MS`, the safety floor for very fast tempi), and the cap in notes is `MAX_HORIZON` = 32. The unwritten
+  legato gap is in beats too (`link` reads the habits' beats, not milliseconds). Property 11 holds for contiguous phrases:
+  seeded phrases at 8 x BEAT and 4 x BEAT give the same placements, with and without humanising (tested). What stays in
+  seconds on purpose: the chord window (15 ms), the commit guard (250 ms), the look-behind and the rest (2 s), the minimum
+  spacing (4 ms), the humaniser's jitter and mute lags. These are physical or musically absolute, not planning.
+- Hard reach (4.2, property 8): `FrettedGeometry` carries the scale length (`scale_mm`, default 864 = 34 in) and
+  `physical_span(lo, reach_mm)`: the most frets a hand covers from a window without stretching beyond `reach_mm`, at most the
+  geometry's span, at least one. The fret `n` is `scale * (1 - 2^(-n/12))` from the nut, counted from the capo. Each profile
+  has its reach in millimetres (`BassHabits::reach_mm`): Exato 190 (a large hand), Estudio 170, Ao vivo 180, Iniciante 150.
+  The limit is HARD: a window never covers more frets than that, in the candidates, the node and edge costs, and the chord
+  top eight. A window at lo = rel always exists, so every single note has a feasible placement (tested: the planner never
+  drops a single note on a five-fret span, for any profile, with or without a capo; the live stream checks every fretted
+  note against its window's reach). The soft costs still shape the choice inside the span.
+  Departures: the chord fallback (the solver's partial placement, used only when no full assignment fits) is checked after
+  the solver and drops a fretted key beyond the reach; the equivalence tests with `Fingering` use a four-fret span, because
+  a five-fret span on a 34-inch scale is beyond a 190 mm hand at the nut, which is exactly the case the hard limit changes.
+  The distance uses `powf` (a float): the boundary of the reach could differ by one fret across platforms in principle.
+- Pressure (4.8): `Profile::pressure_sigma` (Exato 0, Estudio 0.03, Ao vivo 0.06, Iniciante 0.12, scaled by the amount) and
+  `Humaniser::pressure`: `clamp(1 + gauss * sigma, 0.5, 1)` on `Stream::Pressure`, the press's pressure (tested: Iniciante
+  presses vary, Exato presses fully).
+- Techniques (4.4), each with a test or a golden:
+  - Ornamental slides (ornaments on, not Exato): a press two or three frets below the note (inside the hand's window, at
+    least the first fret), the note plucked, then a 90 ms ease-in slide up to the note; `Stream::Ornament` decides. Tested
+    (only with the choice, only 2 or 3 frets, never in Exato) and golden 10.
+  - Rakes: a crossing to an adjacent string keeps the same finger with `p_rake * amount` (Ao vivo 0.3, the others 0), on
+    `Stream::Finger`. Tested (Ao vivo only).
+  - Slap and pop (when the technique is slap, any profile): a POP on an octave from the previous note (12 or 24 semitones) or
+    on the twelfth fret or higher; a SLAP with the thumb on the two lowest strings or on the downbeat of a bar; the thumb is
+    not the alternation's finger. The rule is `technique::slap_or_pop`. Tested and golden 9. The dump has SLAP, POP,
+    TREMOLO and DEAD kinds now (the golden format, and golden 4 changed only in those names).
+  - Tremolo picking (when the technique is tremolo): a note of a beat or longer is `Pluck::Tremolo` at 4 strokes per beat.
+    Tested.
+  - Vibrato (the vibrato choice `Vibrato::Longas`, on a note of a beat and a half or longer, not Exato): a vibrato of depth
+    0.25 x amount, 5 per beat, from 250 ms after the pluck. The choice is `Performer::set_vibrato`; off by default. Tested.
+- Live subset (4.6, causal): timing is off (the live action is at the note's own time: tested), legato only as the causal
+  window (a same-string hammer or pull, one to four frets, within 250 ms of the previous live note, no written overlap
+  needed), muting of a string change when the previous live note rings (500 ms), alternation of index and middle with a
+  reset after a second of rest, pressure and velocity as usual. No ornamental slides, rakes, slaps, pops, tremolos or
+  vibratos on the live path (tested). Live notes have no lift (a note-off does not reach the performer yet; the lift of a
+  live note is the host's), so the live legato is taken on the causal window alone.
+- Equivalence and the causal baseline: the live path still places each note as `Fingering` does (tested over 400 geometries
+  x 200 notes); a live hammer on a continuing same-string run has the placement of the plucked note, read in the test from the
+  hammer, pull or pluck.
+
+Bench (release, this Mac): 17.2 microseconds on average per decision over the dense phrase (was 13.4): the physical span is
+now computed per window, which costs a `powf` per fret step. Still inside the 1984-edge bound (the worst decision used 133).
+A cache of the fret distances (a table per geometry, computed once) is the obvious next step if the ThinkPad bench needs it.
+
+Not done in this round: the PrecisionChain implementation of `FrettedBody` and the `Performed` router (P8, lm-modeling); the
+directives' parsing (lm-modeling); the ornamental slides of other kinds (only the slide into a note); the causal rules of
+4.6 beyond legato, mute and alternation (the pick by time, the held-note check, a note-off).
+

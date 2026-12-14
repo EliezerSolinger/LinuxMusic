@@ -44,6 +44,8 @@ pub struct Prev {
     pub valid: bool,
     /// Its identity (the actions it owns carry it).
     pub id: NoteRef,
+    /// Its key (the octave rule of the slap and the pop reads it).
+    pub key: u8,
     /// Its string.
     pub string: u8,
     /// Its fret.
@@ -64,6 +66,7 @@ impl Prev {
         Prev {
             valid: true,
             id: n.id,
+            key: n.key,
             string: p.string,
             fret: p.fret,
             start: n.start,
@@ -87,7 +90,9 @@ pub fn link(hum: &Humaniser, h: &BassHabits, prev: &Prev, n: &ScoreNote, to: Pla
     }
     let overlap = prev.end > n.start;
     let gap = n.start - prev.end;
-    if !overlap && !(gap <= hum.legato_gap_samples() && hum.legato_roll(n)) {
+    // the unwritten gap is in beats of the note's tempo (the same at any tempo, property 11)
+    let gap_limit = (h.legato_gap * n.beat_len as f32) as SampleTime;
+    if !overlap && !(gap <= gap_limit && hum.legato_roll(n)) {
         return Link::None;
     }
     if df <= LEGATO_MAX_FRETS {
@@ -99,10 +104,41 @@ pub fn link(hum: &Humaniser, h: &BassHabits, prev: &Prev, n: &ScoreNote, to: Pla
     }
 }
 
+/// The causal legato of a live note (section 4.6): a note on the same string, one to four frets from the previous live note,
+/// within `window` samples of it (the previous note is taken to still be held). No written overlap exists for a live note.
+pub fn link_live(_hum: &Humaniser, h: &BassHabits, prev: &Prev, n: &ScoreNote, to: Placed, window: SampleTime) -> Link {
+    if !prev.valid || to.string != prev.string {
+        return Link::None;
+    }
+    let df = to.fret.abs_diff(prev.fret);
+    if !(1..=LEGATO_MAX_FRETS).contains(&df) || n.start - prev.start > window {
+        return Link::None;
+    }
+    if n.velocity > h.legato_loud * prev.velocity {
+        return Link::None;
+    }
+    if to.fret > prev.fret { Link::Hammer } else { Link::Pull }
+}
+
 /// Whether a hammer or a pull may be taken from `string`: the body's snapshot says the source still rings. A nearly dead
 /// source turns the legato into a plain pluck (section 4.4 item 3, the tactical check).
 pub fn source_alive(snap: &FrettedSnapshot, string: u8) -> bool {
     !snap.reported || snap.energy(usize::from(string)) >= DEAD_SOURCE_DB
+}
+
+/// The slap or the pop of a note when the technique asks for slap (section 4.4 item 7, the rules of this step): a POP on an
+/// octave above or below the previous note (12 or 24 semitones) or on a high note (the twelfth fret or higher); a SLAP with
+/// the thumb on the two lowest strings or on the downbeat of a bar; otherwise `None` (a finger plucks).
+pub fn slap_or_pop(n: &ScoreNote, prev: &Prev, string: u8, fret: u8) -> Option<crate::fretted::action::Pluck> {
+    use crate::fretted::action::Pluck;
+    let octave = prev.valid && matches!((i16::from(n.key) - i16::from(prev.key)).abs(), 12 | 24);
+    if octave || fret >= 12 {
+        return Some(Pluck::Pop);
+    }
+    let bar = f32::from(n.bar_beats.max(1));
+    let b = n.beat_pos.rem_euclid(bar);
+    let downbeat = b.fract() < 1e-3 && b.floor() == 0.0;
+    if string <= 1 || downbeat { Some(Pluck::Slap) } else { None }
 }
 
 /// The pick stroke of a note from its metric position (section 4.4 item 7): a long interval (`ioi_beats` at least 0.75 of a
@@ -170,7 +206,7 @@ mod tests {
     #[test]
     fn a_short_gap_is_linked_only_with_the_profile_and_the_dice() {
         let h = habits_of(&ESTUDIO);
-        let (a, b) = two_notes(0.1, 1.0);
+        let (a, b) = two_notes(0.4, 1.0); // 0.4 beat: over the studio's 0.25-beat gap
         let u = hum(ESTUDIO);
         let prev = Prev::of(&a, Placed { string: 1, fret: 0 });
         let linked = (0..400)
@@ -181,7 +217,7 @@ mod tests {
             })
             .filter(|l| *l != Link::None)
             .count();
-        // Estudio: p_legato 0.2 of the gap-legato under 40 ms; the gap here is 0.1 beats = 0.05 s, over the 40 ms gap
+        // Estudio: the gap-legato is under 0.25 beat; the gap here is 0.4 beat
         assert_eq!(linked, 0, "over the profile's gap no short legato is taken");
     }
 

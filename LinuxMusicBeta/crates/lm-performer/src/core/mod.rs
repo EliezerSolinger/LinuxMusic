@@ -11,8 +11,8 @@ use std::fmt;
 
 use crate::action::{Action, ActionQueue};
 use crate::core::horizon::{
-    CHORD_WINDOW_MS, DECISIONS_PER_BLOCK_WARN, GUARD_MS, HORIZON_MS, MAX_HORIZON, MAX_WARM_PER_BLOCK, Notes, REST_MS,
-    decide,
+    CHORD_WINDOW_MS, DECISIONS_PER_BLOCK_WARN, GUARD_MS, HORIZON_FLOOR_MS, MAX_HORIZON, MAX_WARM_PER_BLOCK, Notes,
+    REST_MS, decide, horizon_span,
 };
 use crate::core::humanize::Humaniser;
 use crate::core::profile::{Amount, Ornaments, Profile};
@@ -80,7 +80,7 @@ pub struct Performer<F: Family> {
     committed_end: Option<SampleTime>,
     warming: bool,
     guard: SampleTime,
-    span: SampleTime,
+    horizon_floor: SampleTime,
     chord: SampleTime,
     rest: SampleTime,
     group: u32,
@@ -126,7 +126,7 @@ impl<F: Family> Performer<F> {
             committed_end: None,
             warming: false,
             guard: ms_to_samples(GUARD_MS, sample_rate),
-            span: ms_to_samples(HORIZON_MS, sample_rate),
+            horizon_floor: ms_to_samples(HORIZON_FLOOR_MS, sample_rate),
             chord: ms_to_samples(CHORD_WINDOW_MS, sample_rate),
             rest: ms_to_samples(REST_MS, sample_rate),
             group: 0,
@@ -165,11 +165,18 @@ impl<F: Family> Performer<F> {
         self.hum.set_technique(t);
     }
 
+    /// Ask for the vibrato choice (off by default; on the long notes when `Longas`).
+    pub fn set_vibrato(&mut self, v: crate::core::profile::Vibrato) {
+        self.hum.set_vibrato(v);
+    }
+
     fn rebuild(&mut self, profile: Profile, amount: Amount, ornaments: Ornaments) {
         let technique = self.hum.technique();
+        let vibrato = self.hum.vibrato();
         let mut hum =
             Humaniser::new(self.seed, profile.scaled(amount.value()), ornaments, amount.value(), self.sample_rate);
         hum.set_technique(technique);
+        hum.set_vibrato(vibrato);
         self.habits = F::habits(hum.profile());
         self.hum = hum;
         self.base = profile;
@@ -235,7 +242,8 @@ impl<F: Family> Performer<F> {
             } else if first.start - self.guard >= block_end {
                 break;
             }
-            let n = notes.fill_horizon(idx, self.chord, self.span, &mut horizon);
+            let span = horizon_span(first.beat_len, self.horizon_floor);
+            let n = notes.fill_horizon(idx, self.chord, span, &mut horizon);
             // the seek rule: a rest of the look-behind (or nothing decided before) makes the first move free
             horizon[0].rest = self.committed_end.is_none_or(|e| first.start - e >= self.rest);
             let committed_at = first.notes()[first.count - 1].start;
