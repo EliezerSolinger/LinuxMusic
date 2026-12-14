@@ -1,0 +1,44 @@
+# Baixo LM — consolidated plan after the three studies (2026-12-14)
+
+Sources: `baixo-lm-study-excitation-noise.md`, `baixo-lm-study-ends-aging.md`, `baixo-lm-study-feedback-plugin.md`,
+`baixo-lm-precision.md`, `baixo-lm-reference-measurements.md`. State: the Precision v0 voice (string, fingertip/pick/
+slap, fretting hand, split coil, 250k/250k/0.1 µF network) renders the audition set at ~8 % of one core.
+
+## Decisions already taken (user)
+- Real model names and drawn logos; no user presets in LM instruments (system models and variations only).
+- Body wood is NOT a timbre filter; body/neck act only through the string's end admittance (sustain, dead spots).
+  (Measurable wood differences exist in one study — Jasiński et al. 2021 — but are small; not modelled as timbre.)
+- Amp→player feedback enters very gently, default off.
+- Fretting-hand pressure shapes the whole note (done), with vibratos (done).
+
+## Order of work
+1. **Measurement first (P1).** One attack estimator for recordings and renders (10–90 % rise on a 5 ms RMS envelope
+   is floored at ~4 ms; the reference doc used peak−onset on 20 ms RMS). Re-measure IDMT and renders with the same
+   one; drop the unsupported "22 ms pick" figure.
+2. **Fingertip (P2, biggest audible gain).** Darkness is pulse duration, not pad width: louder = longer sticking
+   (Chadefaux 2012). Re-map velocity to travel; sweep sticking 10–50 ms and release 0.4–3 ms to reach the measured
+   −45.7 dB brightness.
+3. **Pick (P3).** Sticking 8–15 ms at all velocities, travel grows with velocity, release 0.3–0.6 ms.
+4. **Slap (P4–P5).** Per-string impedance as the library default (caller supplies sqrt(T·μ)); check fret penetration
+   vs the 1.2 mm gap at 48 kHz.
+5. **String age control.** One `age` 0..1 moving loss (anchor: Segura Alcaraz 2024, ×9 loss after 96 h sweat —
+   to verify), pitch drift and B; false beats only near "very old", as gated parallel resonators (Bank), ~1 % CPU.
+6. **Noises (P6, biggest realism gain).** Wound-string squeak as a micro-pluck train at f = v/p (winding pitch
+   needed), fret crossing, finger lift, palm clatter, ghost notes — synthesised, MIDI-mapped (no recorded noise from
+   IDMT: licence).
+7. **Ends and dead spots.** Neck-conductance loss table per fret (off by default; needs one measured bass), then a
+   2–3-mode passive end admittance.
+8. **Baixo LM plugin.** Precision as the first model: 8 general controls (technique, string age, volume, tone,
+   pluck position, fret firmness, vibrato amount, stage feedback), keyswitch/CC articulations, string/fret policy,
+   golden renders, table build off the main thread with a loading state (~7 s today), the drawing as the card.
+9. **Stage feedback.** Engine change: a "lagged feed" edge (reads the previous block, outside the topological
+   sort) so a track can feed its own instrument; one block = the distance floor (256 frames ≈ 1.8 m); loop gain
+   ≤ 0.3 by default (≈ +3 dB sustain), soft-limited; an optional strong mode only if wanted.
+10. Performance pass on the ThinkPad; then Jazz Bass and the next models.
+
+## Open questions for the user
+- A real bass to measure (dead spots, end admittance, winding pitch)? Recordings of old strings?
+- Feedback: approve the engine's lagged-feed edge? Keep the optional strong "microfonia" mode?
+- Flatwound strings as a variation of each model or a separate setting?
+- Age as one control, or split (brightness loss vs false beats)?
+- Two string polarisations for the bass (needed for horizontal plucks and real false beats) — worth the CPU?
