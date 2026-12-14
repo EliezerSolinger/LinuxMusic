@@ -41,7 +41,7 @@ class SimpleResampler {
     int m_fact;
  public:
     SimpleResampler(): r_up(), r_down(), m_fact() {}
-    void setup(int sampleRate, unsigned int fact);
+    void setup(int sampleRate, unsigned int fact, bool exact_sum = false);
     void up(int count, float *input, float *output);
     void down(int count, float *input, float *output);
 };

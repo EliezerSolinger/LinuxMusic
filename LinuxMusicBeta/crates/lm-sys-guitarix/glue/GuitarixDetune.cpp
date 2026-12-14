@@ -160,7 +160,7 @@ private:
 		osamp2 = 2. * Pi * osamp1;
 		mpi = (1. / (2. * Pi)) * osamp;
 		mpi1 = 1. / Pi;
-		resamp.setup(sampleRate, 4);
+		resamp.setup(sampleRate, 4, true); // (its phase vocoder: the taps summed as zita sums them)
 		gRover = inFifoLatency;
 		return true;
 	}

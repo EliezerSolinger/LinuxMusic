@@ -46,6 +46,10 @@ public:
     void   clear (void);
     int    reset (void);
     int    nchan (void) const { return _nchan; }
+
+    // LinuxMusic: true = the filter's taps summed one after the other, as zita-resampler does (bit for bit);
+    // false (the default) = four partial sums, faster, equal to f32 rounding
+    bool   exact_sum = false;
     int    filtlen (void) const { return inpsize (); } // Deprecated
     int    inpsize (void) const;
     double inpdist (void) const; 
