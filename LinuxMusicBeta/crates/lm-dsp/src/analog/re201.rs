@@ -255,6 +255,9 @@ pub struct Re201 {
     tank: Tank,
     settings: Re201Settings,
     last: f64,
+    /// Per-sample constants: the motor's steps (lengthening, shortening), the wow's low-pass step, the input gain
+    steps: (f64, f64, f64),
+    input_gain: f64,
     /// The input's peak since the meters last read it (V), and whether it drove the tape past its knee
     peak: f64,
     over: bool,
@@ -278,6 +281,12 @@ impl Re201 {
             tank: Tank::new(&TANK, sample_rate),
             settings: Re201Settings::default(),
             last: 0.0,
+            steps: (
+                1.0 - exp(-1.0 / (LENGTHEN * sample_rate)),
+                1.0 - exp(-1.0 / (SHORTEN * sample_rate)),
+                1.0 - exp(-2.0 * core::f64::consts::PI / sample_rate),
+            ),
+            input_gain: 1.0,
             peak: 0.0,
             over: false,
         };
@@ -290,6 +299,9 @@ impl Re201 {
         self.target = HEAD1.1 + (HEAD1.0 - HEAD1.1) * s.repeat_rate.clamp(0.0, 1.0);
         if s.bass != self.settings.bass || s.treble != self.settings.treble {
             self.tone.set(s.bass, s.treble);
+        }
+        if s.input_db != self.settings.input_db {
+            self.input_gain = pow(10.0, s.input_db / 20.0);
         }
         self.settings = *s;
     }
@@ -341,12 +353,12 @@ impl Re201 {
         let dry = f64::from(*x) * volts;
         // (the preamplifier's gain on all of it below)
         // The motor: toward REPEAT RATE's speed with its ballistics, its wow and flutter
-        let tau = if self.target > self.delay { LENGTHEN } else { SHORTEN };
-        self.delay += (self.target - self.delay) * (1.0 - exp(-1.0 / (tau * self.rate)));
+        let step = if self.target > self.delay { self.steps.0 } else { self.steps.1 };
+        self.delay += (self.target - self.delay) * step;
         let (w1, w2, seed) = &mut self.wow;
         *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
         let noise = ((*seed >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0;
-        let k = 1.0 - exp(-2.0 * core::f64::consts::PI / self.rate);
+        let k = self.steps.2;
         *w1 += k * (noise * 12.0 - *w1);
         *w2 += k * (*w1 - *w2);
         self.phase = (self.phase + FLUTTER_HZ / self.rate).fract();
@@ -364,7 +376,7 @@ impl Re201 {
             }
         }
         // The record head: the input and INTENSITY's feedback, saturating on the tape
-        let input = dry * pow(10.0, s.input_db / 20.0);
+        let input = dry * self.input_gain;
         let record = input + 1.25 * s.intensity.clamp(0.0, 1.0) * echo;
         self.peak = self.peak.max(input.abs());
         self.over |= record.abs() > 0.8 * TAPE_KNEE;
