@@ -296,35 +296,40 @@ fn knurled(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled:
     c.fill_circle(dot.0, dot.1, 2.4, &Paint::Solid(color));
 }
 
-/// A silver pointer knob (the API 2500+'s): a round body with a tapered pointer out of it toward `angle`, a flat cap of
-/// `cap` colour inside
-fn silver_pointer(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, enabled: bool) {
+/// The API 2500+'s fluted silver knob: a grey-silver skirt with a pointer fin toward `angle` and a centre cap of
+/// `cap` (the big knobs a black insert, THRESH and VARIABLE a pale blue one, the output knobs coloured caps)
+fn api_fluted(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba, cap_frac: f32, enabled: bool) {
     let (cx, cy) = center;
     shadow(c, cx, cy, r, 0.8);
     let dim = if enabled { 1.0 } else { 0.7 };
     let shade = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
     let paint = Paint::Radial {
-        cx: cx - r * 0.4,
-        cy: cy - r * 0.5,
+        cx: cx - r * 0.35,
+        cy: cy - r * 0.45,
         radius: r * 2.0,
-        stops: vec![(0.0, shade(236.0)), (0.5, shade(168.0)), (1.0, shade(92.0))],
+        stops: vec![(0.0, shade(232.0)), (0.5, shade(176.0)), (1.0, shade(104.0))],
     };
-    // The pointer: a wedge from the body's rim to a blunt tip beyond it
-    let tip = polar(center, angle, r * 1.32);
-    let wedge = [
-        polar(tip, angle - 90.0, r * 0.16),
-        polar(tip, angle + 90.0, r * 0.16),
-        polar(center, angle + 38.0, r * 0.98),
-        polar(center, angle - 38.0, r * 0.98),
+    // the fin: a broad wedge from the skirt to a blunt tip beyond it
+    let tip = polar(center, angle, r * 1.28);
+    let fin = [
+        polar(tip, angle - 90.0, r * 0.26),
+        polar(tip, angle + 90.0, r * 0.26),
+        polar(center, angle + 52.0, r * 0.98),
+        polar(center, angle - 52.0, r * 0.98),
     ];
-    c.fill_polygon(&wedge, &paint);
+    c.fill_polygon(&fin, &paint);
     c.fill_circle(cx, cy, r, &paint);
-    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 120));
-    // The cap, a step inside
-    let inner = r * 0.74;
-    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(40.0)));
-    let lift = |v: u8| ((f32::from(v) * 1.35).min(255.0) as u8);
-    let top = Rgba::rgb(lift((cap.r * 255.0) as u8), lift((cap.g * 255.0) as u8), lift((cap.b * 255.0) as u8));
+    // the flutes: faint ribs round the skirt
+    for i in 0..12 {
+        let a = i as f32 * 30.0 + 15.0;
+        c.line(polar(center, a, r * 0.78), polar(center, a, r * 0.97), 0.5, Cap::Flat, &Paint::Solid(Rgba::alpha(60, 60, 64, 70)));
+    }
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 70.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 130));
+    // the cap, a step inside
+    let inner = r * cap_frac;
+    c.fill_circle(cx, cy, inner + 0.7, &Paint::Solid(shade(48.0)));
+    let lift = |v: f32| (v * 1.3).min(1.0);
+    let top = Rgba { r: lift(cap.r), g: lift(cap.g), b: lift(cap.b), a: 1.0 };
     c.fill_circle(
         cx,
         cy,
@@ -760,17 +765,17 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::FenderBrown => capped(c, center, 15.0, Rgba::rgb(104, 62, 36), angle as f32, enabled),
         AnalogKnob::EhxDark => capped(c, center, 21.0, Rgba::rgb(36, 40, 56), angle as f32, enabled),
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
-        AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
-        AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::ApiLarge => api_knob(c, center, 16.5, angle as f32, enabled),
+        AnalogKnob::ApiSmall => api_knob(c, center, 12.0, angle as f32, enabled),
         AnalogKnob::Api2500Big => {
             // Seven positions: the travel's seven stops, 35 degrees apart about the top
             let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
-            silver_pointer(c, center, 12.0, -105.0 + 35.0 * stop, Rgba::rgb(22, 22, 24), enabled)
+            api_fluted(c, center, 12.5, -105.0 + 35.0 * stop, Rgba::rgb(14, 14, 16), 0.68, enabled)
         }
-        AnalogKnob::Api2500Small => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(98, 98, 100), enabled),
-        AnalogKnob::Api2500Thresh => silver_pointer(c, center, 9.5, -(angle as f32), Rgba::rgb(98, 98, 100), enabled),
-        AnalogKnob::Api2500Red => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(226, 40, 28), enabled),
-        AnalogKnob::Api2500Blue => silver_pointer(c, center, 9.5, angle as f32, Rgba::rgb(30, 110, 235), enabled),
+        AnalogKnob::Api2500Small => api_fluted(c, center, 10.0, angle as f32, Rgba::rgb(138, 160, 200), 0.62, enabled),
+        AnalogKnob::Api2500Thresh => api_fluted(c, center, 10.0, -(angle as f32), Rgba::rgb(138, 160, 200), 0.62, enabled),
+        AnalogKnob::Api2500Red => api_fluted(c, center, 9.5, angle as f32, Rgba::rgb(0xd8, 0x32, 0x3a), 0.68, enabled),
+        AnalogKnob::Api2500Blue => api_fluted(c, center, 9.5, angle as f32, Rgba::rgb(0x2f, 0x6f, 0xd6), 0.68, enabled),
         AnalogKnob::Neve73Cap => {
             crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
         }
