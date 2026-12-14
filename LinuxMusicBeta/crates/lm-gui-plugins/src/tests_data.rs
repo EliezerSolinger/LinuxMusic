@@ -165,6 +165,8 @@ fn snapshots() {
                             }
                             Bind::Flag { .. } | Bind::Press(_) | Bind::Momentary { .. } | Bind::Open { .. } | Bind::Action { .. } => false,
                             Bind::View(n) => n == 0,
+                            Bind::Local { def, .. } => def,
+                            Bind::LocalStep { def, .. } => def,
                         };
                         one.pixmap(crate::assets::image(if on { b.active } else { b.inactive }), 0.0, 0.0, false);
                     }
@@ -217,6 +219,8 @@ fn snapshots() {
                             base: &param,
                             hover: None,
                             bypass: false,
+                            local: &|_| None,
+                            dragging: None,
                         };
                         (sf.draw)(&mut one, &sc);
                     }

@@ -1830,3 +1830,19 @@ By-pass = Bypass
 Mono / stereo = Mono / estéreo
 Gain reduction 1 = Redução de ganho 1
 Gain reduction 2 = Redução de ganho 2
+
+# The Juicy units' rack faces (the silk legends, drawn through the same table)
+Curve = Curva
+Ceiling = Teto
+Saturation = Saturação
+Look-ahead = Antecipação
+Latency = Latência
+Transfer curve = Curva de transferência
+Markers = Marcadores
+Safety = Segurança
+True peak = Pico real
+Reduction = Redução
+Gain reduction = Redução de ganho
+Compressor, limiter and gate = Compressor, limitador e gate
+Hard = Rígido
+On = Ligado

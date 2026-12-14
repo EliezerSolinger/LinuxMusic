@@ -91,7 +91,8 @@ struct Opened<'a> {
 fn open<'a>(cx: &'a mut TestAppContext, plugins: &[(&Descriptor, bool)], plugin: &str) -> Opened<'a> {
     let (port, node) = host(plugins, plugin);
     let host = cx.new(|_| Host { port, gestures: Default::default(), errors: Vec::new() });
-    let spec = panels::spec(plugin).expect("the plugin has a panel");
+    // a unit with no panel of its own opens its rack face (as the rack does)
+    let spec = panels::spec(plugin).or_else(|| crate::rack_face(plugin)).expect("the plugin has a panel");
     let h = host.clone();
     let (panel, vcx) = cx.add_window_view(move |_, cx| PluginPanel::new(h, node, spec, cx));
     vcx.run_until_parked();
@@ -239,6 +240,13 @@ fn exercise(o: &mut Opened<'_>) {
             Kind::Toggle(t) => Some(t.bind),
             _ => None,
         };
+        if let Some(Bind::Local { .. } | Bind::LocalStep { .. }) = view_bind {
+            // a switch of the panel's own state: nothing in the plugin's state moves
+            let before = o.state();
+            o.click(id, MouseButton::Left);
+            assert_eq!(o.state(), before, "{id}: the panel's own switch is not saved in the plugin");
+            continue;
+        }
         if let Some(Bind::View(n)) = view_bind {
             // a view selector: panel-local, nothing in the plugin's state
             let before = o.state();
@@ -615,6 +623,12 @@ fn check_bind(o: &mut Opened<'_>, id: &'static str, bind: Bind) {
         Bind::Momentary { param } => {
             o.click(id, MouseButton::Left);
             assert_eq!(o.param(param), 0.0, "{id}: back to 0 when released");
+        }
+        Bind::Local { key, .. } | Bind::LocalStep { key, .. } => {
+            // the panel's own switch: no plugin field or parameter moves; the picture's pause is the panel's
+            let before = o.panel.read_with(o.cx, |p, _| p.local(key));
+            o.click(id, MouseButton::Left);
+            assert_ne!(o.panel.read_with(o.cx, |p, _| p.local(key)), before, "{id}: changes {key}");
         }
         Bind::Press(_) | Bind::View(_) | Bind::Open { .. } | Bind::Action { .. } => {}
     }
@@ -1026,6 +1040,36 @@ fn eq(cx: &mut TestAppContext) {
     o.cx.simulate_mouse_move(at, None, Modifiers::none());
     o.settle();
     assert_eq!(o.panel.read_with(o.cx, |p, _| p.hovered_handle()), Some((curve, 2)), "the hovered handle");
+}
+
+#[gpui::test]
+fn juicy_limiter(cx: &mut TestAppContext) {
+    let d = &lm_plugins_effects::juicy_limiter::DESCRIPTOR;
+    let mut o = open(cx, &[(d, false)], d.id);
+    exercise(&mut o);
+}
+
+/// The limiter's screen pauses with a click on it and resumes with its button: the panel's own switch, not a change of
+/// the plugin's state
+#[gpui::test]
+fn juicy_limiter_screen_pauses(cx: &mut TestAppContext) {
+    let d = &lm_plugins_effects::juicy_limiter::DESCRIPTOR;
+    let mut o = open(cx, &[(d, false)], d.id);
+    let paused = |o: &Opened<'_>| o.panel.read_with(o.cx, |p, _| p.local(crate::spec::PAUSE));
+    assert_eq!(paused(&o), None, "the screen runs at first");
+    let before = o.state();
+    o.click("pause-screen", MouseButton::Left);
+    assert_eq!(paused(&o), Some(1.0), "a click on the screen pauses it");
+    o.click("pause", MouseButton::Left);
+    assert_eq!(paused(&o), Some(0.0), "the pause button resumes it");
+    assert_eq!(o.state(), before, "the pause is not saved in the plugin");
+}
+
+#[gpui::test]
+fn juicy_compressor(cx: &mut TestAppContext) {
+    let d = &lm_plugins_effects::juicy_compressor::DESCRIPTOR;
+    let mut o = open(cx, &[(d, false)], d.id);
+    exercise(&mut o);
 }
 
 #[gpui::test]

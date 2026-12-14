@@ -817,6 +817,8 @@ fn with_cx<R>(s: &SurfaceSpec, state: &State<'_>, f: impl FnOnce(&SurfaceCx<'_>)
         base: state.value,
         hover: None,
         bypass: false,
+        local: &|_| None,
+        dragging: None,
     };
     f(&sc)
 }

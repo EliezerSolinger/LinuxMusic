@@ -69,6 +69,8 @@ mod tests {
             base: &param,
             hover: None,
             bypass,
+            local: &|_| None,
+            dragging: None,
         };
         draw_face(&mut c, &cx);
         c

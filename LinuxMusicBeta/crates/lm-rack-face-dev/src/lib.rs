@@ -14,6 +14,8 @@
 use std::path::PathBuf;
 
 pub use lm_gui_plugins;
+
+pub mod juicy;
 use lm_gui_plugins::rackkit;
 use lm_gui_plugins::spec::PanelSpec;
 

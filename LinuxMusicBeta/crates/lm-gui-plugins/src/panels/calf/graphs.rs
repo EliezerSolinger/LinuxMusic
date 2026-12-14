@@ -549,6 +549,8 @@ pub fn tests_scene(unit: &str, param: &str, set: &[(&str, f64)], fields: &[(&str
         base: &value,
         hover: None,
         bypass: false,
+        local: &|_| None,
+        dragging: None,
     };
     (hook(unit, param).unwrap_or_else(|| panic!("no hook for {unit} {param}")).0)(&cx, &wd)
 }

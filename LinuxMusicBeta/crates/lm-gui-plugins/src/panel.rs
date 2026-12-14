@@ -209,6 +209,10 @@ pub struct PluginPanel<H: PortHost> {
     /// A live surface's frames of the last seconds, and its zoom (the wheel over a `SURFACE_ZOOM` one)
     history: HashMap<usize, std::collections::VecDeque<(std::time::Instant, Vec<f32>)>>,
     zooms: HashMap<usize, f32>,
+    /// The panel's own switches and values (`Bind::Local`, `Bind::LocalStep`), by key: not saved in the plugin
+    locals: HashMap<&'static str, f64>,
+    /// When the panel was paused (the `PAUSE` local): the live surfaces' history is drawn at this time
+    paused_at: Option<std::time::Instant>,
     /// The handle of a surface under the mouse: (the surface's control, the handle)
     surf_hover: Option<(usize, usize)>,
     /// The last x drawn on each graph (`m_lastCursorX`, for Shift+click lines)
@@ -277,6 +281,8 @@ impl<H: PortHost> PluginPanel<H> {
             listed: HashMap::new(),
             history: HashMap::new(),
             zooms: HashMap::new(),
+            locals: HashMap::new(),
+            paused_at: None,
             surf_hover: None,
             graph_last_x: HashMap::new(),
             pressed: None,
@@ -548,6 +554,10 @@ impl<H: PortHost> PluginPanel<H> {
             Bind::Step { param, value } => (self.param(param, cx) - value).abs() < 0.5,
             Bind::Flag { field } => self.field(field, cx).as_bool() == Some(true),
             Bind::View(n) => self.view == n,
+            Bind::Local { key, def } => self.local(key).unwrap_or(f64::from(u8::from(def))) >= 0.5,
+            Bind::LocalStep { key, value, def } => {
+                (self.local(key).unwrap_or(f64::from(u8::from(def))) - value).abs() < 0.5
+            }
             Bind::Press(_) | Bind::Momentary { .. } | Bind::Open { .. } | Bind::Action { .. } => false,
         }
     }
@@ -1045,6 +1055,25 @@ impl<H: PortHost> PluginPanel<H> {
         cx.notify();
     }
 
+    /// The panel's own value under `key`, when one is set
+    pub fn local(&self, key: &str) -> Option<f64> {
+        self.locals.get(key).copied()
+    }
+
+    fn set_local(&mut self, key: &'static str, value: f64, cx: &mut Context<Self>) {
+        self.locals.insert(key, value);
+        cx.notify();
+    }
+
+    /// The parameter of the knob being dragged, if one is
+    fn dragged_param(&self) -> Option<&'static str> {
+        let d = self.drag.as_ref()?;
+        match &self.spec.controls[d.ctrl].kind {
+            Kind::Knob(k) => Some(k.param),
+            _ => None,
+        }
+    }
+
     /// Runs `f` with what a surface sees of the plugin
     fn with_surface<R>(
         &self,
@@ -1057,6 +1086,8 @@ impl<H: PortHost> PluginPanel<H> {
         let Kind::Surface(s) = &self.spec.controls[ctrl].kind else { return None };
         let param = |k: &str| self.param(k, cx);
         let field = |k: &str| self.field(k, cx);
+        let local = |k: &str| self.local(k);
+        let dragging = self.dragged_param();
         let range = |k: &str| self.schema.as_ref().and_then(|s| s.find_param(k)).map_or((0.0, 1.0), |p| (p.min, p.max));
         let wave = self.waves.get(&ctrl);
         let (press, held) = match &self.surf {
@@ -1084,6 +1115,8 @@ impl<H: PortHost> PluginPanel<H> {
             base: &base,
             hover,
             bypass: self.bypassed(cx),
+            local: &local,
+            dragging,
         };
         Some(f(s, &sc))
     }
@@ -1450,7 +1483,16 @@ impl<H: PortHost> PluginPanel<H> {
         }
         let press = match &c.kind {
             Kind::Button(ButtonSpec { bind, .. }) | Kind::Toggle(ToggleSpec { bind, .. }) => {
-                matches!(bind, Bind::Press(_) | Bind::Momentary { .. } | Bind::View(_) | Bind::Open { .. } | Bind::Action { .. })
+                matches!(
+                    bind,
+                    Bind::Press(_)
+                        | Bind::Momentary { .. }
+                        | Bind::View(_)
+                        | Bind::Local { .. }
+                        | Bind::LocalStep { .. }
+                        | Bind::Open { .. }
+                        | Bind::Action { .. }
+                )
             }
             _ => false,
         };
@@ -1547,6 +1589,15 @@ impl<H: PortHost> PluginPanel<H> {
                 self.set(ctrl, Value::bool(!on), cx);
             }
             Bind::View(n) => self.set_view(n, cx),
+            Bind::Local { key, .. } => {
+                let on = self.is_on(bind, cx);
+                self.set_local(key, if on { 0.0 } else { 1.0 }, cx);
+            }
+            Bind::LocalStep { key, value, .. } => {
+                if !self.is_on(bind, cx) {
+                    self.set_local(key, value, cx);
+                }
+            }
             Bind::Open { field, action, extensions } => {
                 self.pressed = Some(ctrl);
                 self.open_file(ctrl, field, action, extensions, cx);
@@ -2647,6 +2698,14 @@ impl<H: PortHost> PluginPanel<H> {
                 let frame = if sf.live { self.display_frame(cx) } else { Vec::new() };
                 // the frames of the last seconds, for a surface that scrolls them
                 let now = std::time::Instant::now();
+                // paused: no new frames, and the history is drawn at the time of the pause
+                let paused = self.local(crate::spec::PAUSE).is_some_and(|v| v >= 0.5);
+                let now = if paused {
+                    *self.paused_at.get_or_insert(now)
+                } else {
+                    self.paused_at = None;
+                    now
+                };
                 let fading = sf.tag & crate::spec::SURFACE_FADE != 0;
                 let history: Vec<(f32, Vec<f32>)> = if fading && !frame.is_empty() {
                     // only the frames that changed, over the last 700 ms (at least the newest)
@@ -2662,7 +2721,9 @@ impl<H: PortHost> PluginPanel<H> {
                     h.iter().map(|(t, f)| (now.duration_since(*t).as_secs_f32() * 1000.0, f.clone())).collect()
                 } else if sf.live && !frame.is_empty() {
                     let h = self.history.entry(ctrl).or_default();
-                    h.push_back((now, frame.clone()));
+                    if !paused {
+                        h.push_back((now, frame.clone()));
+                    }
                     while h.front().is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_secs(6)) {
                         h.pop_front();
                     }
@@ -2688,6 +2749,10 @@ impl<H: PortHost> PluginPanel<H> {
                     sf.reads.iter().map(|k| (*k, self.param(k, cx), range_of(k))).collect();
                 let fields: Vec<(&'static str, Value)> =
                     sf.field_reads.iter().map(|k| (*k, self.field(k, cx))).collect();
+                // the panel's own values, in a fixed order (the picture is drawn again when one moves)
+                let mut locals: Vec<(&'static str, f64)> = self.locals.iter().map(|(k, v)| (*k, *v)).collect();
+                locals.sort_by(|a, b| a.0.cmp(b.0));
+                let dragging = self.dragged_param();
                 let mut h = std::hash::DefaultHasher::new();
                 use std::hash::{Hash, Hasher};
                 for (_, v, _) in &params {
@@ -2703,6 +2768,12 @@ impl<H: PortHost> PluginPanel<H> {
                 bypass.hash(&mut h);
                 zoom.to_bits().hash(&mut h);
                 hover.map(|(x, y)| (x.to_bits(), y.to_bits())).hash(&mut h);
+                for (k, v) in &locals {
+                    k.hash(&mut h);
+                    v.to_bits().hash(&mut h);
+                }
+                dragging.hash(&mut h);
+                paused.hash(&mut h);
                 if fading {
                     // a light that fades: drawn again every 33 ms while the last change is recent
                     if history.last().is_some_and(|(age, _)| *age < 700.0) {
@@ -2723,6 +2794,7 @@ impl<H: PortHost> PluginPanel<H> {
                         let param = |k: &str| params.iter().find(|p| p.0 == k).map_or(0.0, |p| p.1);
                         let range = |k: &str| params.iter().find(|p| p.0 == k).map_or((0.0, 1.0), |p| p.2);
                         let field = |k: &str| fields.iter().find(|p| p.0 == k).map_or(Value::NULL, |p| p.1.clone());
+                        let local = |k: &str| locals.iter().find(|p| p.0 == k).map(|p| p.1);
                         let sc = SurfaceCx {
                             w: sf.w,
                             h: sf.h,
@@ -2742,6 +2814,8 @@ impl<H: PortHost> PluginPanel<H> {
                             base: &param,
                             hover,
                             bypass,
+                            local: &local,
+                            dragging,
                         };
                         (sf.draw)(cv, &sc);
                     }),

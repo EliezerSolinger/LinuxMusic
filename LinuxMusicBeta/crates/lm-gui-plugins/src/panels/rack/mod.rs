@@ -49,6 +49,8 @@ pub mod graphiceqfamily;
 pub mod harmonicgen;
 pub mod hermesfilter;
 pub mod isolator;
+pub mod juicy_compressor;
+pub mod juicy_limiter;
 pub mod klon;
 pub mod lomm;
 pub mod maletomp;
@@ -144,6 +146,8 @@ pub static FACES: &[(&str, SpecFn)] = &[
     (graphiceqfamily::ID, || &graphiceqfamily::FACE),
     (harmonicgen::ID, || &harmonicgen::FACE),
     (isolator::ID, || &isolator::FACE),
+    (juicy_compressor::ID, || &juicy_compressor::FACE),
+    (juicy_limiter::ID, || &juicy_limiter::FACE),
     (klon::ID, || &klon::FACE),
     (lomm::ID, || &lomm::FACE),
     (maletomp::ID, || &maletomp::FACE),

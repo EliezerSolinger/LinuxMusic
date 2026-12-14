@@ -177,6 +177,8 @@ fn preview(
                     base: &value,
                     hover: None,
                     bypass: false,
+                    local: &|_| None,
+                    dragging: None,
                 };
                 (s.draw)(&mut c, &cx);
                 out.composite(&c, control.x, control.y);

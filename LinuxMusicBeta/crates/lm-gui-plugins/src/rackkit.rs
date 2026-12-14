@@ -243,9 +243,37 @@ const O: Stroke = &[(1, 0), (3, 0), (4, 1), (4, 5), (3, 6), (1, 6), (0, 5), (0, 
 const P: Stroke = &[(0, 6), (0, 0), (3, 0), (4, 1), (4, 2), (3, 3), (0, 3)];
 
 /// A character's strokes on a grid 4 wide (its second number) and 6 high, the baseline at 6
+/// The marks of the accented capitals of Portuguese (above the cap, or under it for the cedilla), in the cell's units
+const ACUTE: Stroke = &[(1, -1), (3, -3)];
+const GRAVE: Stroke = &[(1, -3), (3, -1)];
+const CIRCUMFLEX: Stroke = &[(1, -1), (2, -3), (3, -1)];
+const TILDE: Stroke = &[(0, -2), (1, -3), (2, -2), (3, -3), (4, -2)];
+const CEDILLA: Stroke = &[(2, 6), (2, 7), (1, 7), (0, 7)];
+
+/// A letter of the stroke font as its base letter (capital, ASCII) and its mark: an accented capital of Portuguese is
+/// its letter with the mark drawn over it, so a legend keeps its accents. Any other character is its own capital
+fn decompose(ch: char) -> (char, &'static [Stroke]) {
+    let up = ch.to_uppercase().next().unwrap_or(ch);
+    match up {
+        'Á' => ('A', &[ACUTE]),
+        'À' => ('A', &[GRAVE]),
+        'Â' => ('A', &[CIRCUMFLEX]),
+        'Ã' => ('A', &[TILDE]),
+        'É' => ('E', &[ACUTE]),
+        'Ê' => ('E', &[CIRCUMFLEX]),
+        'Í' => ('I', &[ACUTE]),
+        'Ó' => ('O', &[ACUTE]),
+        'Ô' => ('O', &[CIRCUMFLEX]),
+        'Õ' => ('O', &[TILDE]),
+        'Ú' => ('U', &[ACUTE]),
+        'Ç' => ('C', &[CEDILLA]),
+        _ => (up, &[]),
+    }
+}
+
 fn glyph(ch: char) -> (&'static [Stroke], f32) {
     let wide = |s: &'static [Stroke]| (s, 4.0);
-    match ch.to_ascii_uppercase() {
+    match decompose(ch).0.to_ascii_uppercase() {
         'A' => wide(&[&[(0, 6), (0, 2), (2, 0), (4, 2), (4, 6)], &[(0, 4), (4, 4)]]),
         'B' => wide(&[&[(0, 0), (0, 6), (3, 6), (4, 5), (4, 4), (3, 3), (0, 3)], &[(0, 0), (3, 0), (4, 1), (4, 2), (3, 3)]]),
         'C' => wide(&[&[(4, 1), (3, 0), (1, 0), (0, 1), (0, 5), (1, 6), (3, 6), (4, 5)]]),
@@ -299,6 +327,7 @@ fn glyph(ch: char) -> (&'static [Stroke], f32) {
         ]]),
         '9' => wide(&[&[(1, 6), (3, 6), (4, 5), (4, 1), (3, 0), (1, 0), (0, 1), (0, 2), (1, 3), (4, 3)]]),
         '-' => wide(&[&[(1, 3), (3, 3)]]),
+        '∞' => wide(&[&[(0, 3), (1, 1), (2, 3), (3, 5), (4, 3), (3, 1), (2, 3), (1, 5), (0, 3)]]),
         '+' => wide(&[&[(0, 3), (4, 3)], &[(2, 1), (2, 5)]]),
         '=' => wide(&[&[(0, 2), (4, 2)], &[(0, 4), (4, 4)]]),
         '/' => wide(&[&[(4, 0), (0, 6)]]),
@@ -447,7 +476,8 @@ fn text_in(c: &mut Canvas, x: f32, y: f32, s: &str, size: f32, color: Rgba, alig
         let paint = Paint::Solid(col);
         for ch in s.chars() {
             let (strokes, w) = glyph(ch);
-            for stroke in strokes {
+            let marks = decompose(ch).1;
+            for stroke in strokes.iter().chain(marks) {
                 if stroke.len() == 1 || (stroke.len() == 2 && stroke[0] == stroke[1]) {
                     c.fill_circle(at + f32::from(stroke[0].0) * u, y + f32::from(stroke[0].1) * u, width * 0.62, &paint);
                     continue;
@@ -1601,13 +1631,31 @@ pub fn held(cx: &SurfaceCx<'_>, i: usize, fall: f32) -> f32 {
 /// What a preview knows of a parameter: its value, its minimum and its maximum
 pub type ParamOf<'a> = &'a dyn Fn(&str) -> (f64, f64, f64);
 
+/// What a picture of a face shows of the plugin's state beyond its parameters: the live frame and its history (newest
+/// last, the ages in ms), the panel's own values ([`Bind::Local`]), the choices of the fields, and the knob dragged
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Shown<'a> {
+    /// The view (tab) drawn: its controls, and the views' selectors in their state
+    pub view: u8,
+    pub frame: &'a [f32],
+    pub history: &'a [(f32, Vec<f32>)],
+    pub locals: &'a [(&'static str, f64)],
+    pub fields: &'a [(&'static str, &'static str)],
+    pub dragging: Option<&'static str>,
+}
+
 /// Draws a whole face as it looks with the parameters at `params` and the live frame `frame`, at `scale` device
 /// pixels per pixel, without a window: its surfaces, knobs and the other controls in their state at `params` (the
 /// graphs, lists and text fields are left out). The faces' tests save it as a PNG to be looked at
 pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32) -> Canvas {
+    preview_shown(spec, params, &Shown { frame, ..Shown::default() }, scale)
+}
+
+/// [`preview`] with the rest of what the faces show ([`Shown`]): a screen's history, the switches of the panel's own
+pub fn preview_shown(spec: &PanelSpec, params: ParamOf<'_>, shown: &Shown<'_>, scale: f32) -> Canvas {
     let mut out = Canvas::new(spec.size.0, spec.size.1, scale);
     out.fill_rect(0.0, 0.0, spec.size.0, spec.size.1, Rgba::hex(spec.fill));
-    paint_controls(&mut out, spec, params, frame);
+    paint_shown(&mut out, spec, params, shown);
     out
 }
 
@@ -1615,17 +1663,28 @@ pub fn preview(spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32], scale: f32)
 /// a switch is on when its parameter is 1 or more, a choice is at its first position, a control that exists only for
 /// one choice is left out
 pub(crate) fn paint_controls(out: &mut Canvas, spec: &PanelSpec, params: ParamOf<'_>, frame: &[f32]) {
+    paint_shown(out, spec, params, &Shown { frame, ..Shown::default() });
+}
+
+/// [`paint_controls`] with what the faces show beyond their parameters ([`Shown`])
+pub(crate) fn paint_shown(out: &mut Canvas, spec: &PanelSpec, params: ParamOf<'_>, shown: &Shown<'_>) {
     use crate::spec::Bind;
     let scale = out.scale;
+    let frame = shown.frame;
     let value = |k: &str| params(k).0;
     let range = |k: &str| (params(k).1, params(k).2);
-    let field = |_: &str| Value::default();
+    let field = |k: &str| shown.fields.iter().find(|p| p.0 == k).map_or(Value::default(), |p| Value::text(p.1));
+    let local = |k: &str| shown.locals.iter().find(|p| p.0 == k).map(|p| p.1);
     let on = |b: Bind| match b {
         Bind::Switch { param } => value(param) >= 0.5,
         Bind::Step { param, value: v } => (value(param) - v).abs() < 0.5,
+        Bind::Choice { field: f, key } => field(f).as_text() == Some(key),
+        Bind::View(n) => shown.view == n,
+        Bind::Local { key, def } => local(key).unwrap_or(f64::from(u8::from(def))) >= 0.5,
+        Bind::LocalStep { key, value: v, def } => (local(key).unwrap_or(f64::from(u8::from(def))) - v).abs() < 0.5,
         _ => false,
     };
-    for control in spec.controls.iter().filter(|c| c.in_view(0) && c.only.is_none()) {
+    for control in spec.controls.iter().filter(|c| c.in_view(shown.view) && c.only.is_none()) {
         if let Some((param, wanted)) = control.when
             && (value(param) >= 0.5) != wanted
         {
@@ -1649,11 +1708,13 @@ pub(crate) fn paint_controls(out: &mut Canvas, spec: &PanelSpec, params: ParamOf
                     primary: s.primary,
                     tag: s.tag,
                     zoom: crate::spec::zoom_of(s.tag).0,
-                    history: &[],
+                    history: shown.history,
                     press: (0.0, 0.0),
                     base: &value,
                     hover: None,
                     bypass: false,
+                    local: &local,
+                    dragging: shown.dragging,
                 };
                 (s.draw)(&mut c, &cx);
                 out.composite(&c, control.x, control.y);

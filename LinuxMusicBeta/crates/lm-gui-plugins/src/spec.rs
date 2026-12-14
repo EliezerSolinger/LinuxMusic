@@ -99,14 +99,27 @@ pub enum Bind {
     Open { field: &'static str, action: Option<&'static str>, extensions: &'static [&'static str] },
     /// A push button that runs a core action of the plugin with `{node}` (SlicerT's "find slices")
     Action { action: &'static str },
+    /// A switch of the panel's own state under `key` (not saved in the plugin, like [`Bind::View`]): on when the
+    /// value is 1 or more, or `def` while nothing is set. A click toggles it. A live surface reads it through
+    /// [`SurfaceCx::local`]; the key [`PAUSE`] freezes the surfaces' history
+    Local { key: &'static str, def: bool },
+    /// One button of a group of the panel's own state under `key`: on when the value is `value`, or `def` while
+    /// nothing is set; a click sets it
+    LocalStep { key: &'static str, value: f64, def: bool },
 }
+
+/// The panel-local switch that freezes the live surfaces: while it is on, a live surface keeps the history it has and
+/// draws it at the time it was paused (the analysis screens' pause)
+pub const PAUSE: &str = "pause";
 
 impl Bind {
     pub fn target(&self) -> Target {
         match *self {
             Bind::Choice { field, .. } | Bind::Flag { field } => Target::Field(field),
             Bind::Switch { param } | Bind::Momentary { param } | Bind::Step { param, .. } => Target::Param(param),
-            Bind::Press(_) | Bind::View(_) | Bind::Action { .. } => Target::Field(""),
+            Bind::Press(_) | Bind::View(_) | Bind::Action { .. } | Bind::Local { .. } | Bind::LocalStep { .. } => {
+                Target::Field("")
+            }
             Bind::Open { field, .. } => Target::Field(field),
         }
     }
@@ -343,6 +356,10 @@ pub struct SurfaceCx<'a> {
     /// The unit is bypassed (the node's `bypass`): a face may show it (a pedal's status LED, a POWER lamp); false
     /// where the drawing has no node (thumbnails, tests)
     pub bypass: bool,
+    /// The panel's own switches and values ([`Bind::Local`], [`Bind::LocalStep`]), by key; `None` while unset
+    pub local: &'a dyn Fn(&str) -> Option<f64>,
+    /// The parameter of the knob being dragged, if one is (a face may show what that knob does while it moves)
+    pub dragging: Option<&'static str>,
 }
 
 /// A bit of [`SurfaceSpec::tag`]: the wheel over the surface changes a panel-local zoom value (`SurfaceCx::zoom`, not
