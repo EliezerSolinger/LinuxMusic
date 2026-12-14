@@ -34,6 +34,8 @@ pub mod pultec_eqp1a;
 pub mod pultec_eqh2;
 pub mod pultec_hlf3c;
 pub mod pultec_meq5;
+pub mod neve1073;
+pub mod neve1084;
 pub mod api550;
 pub mod re201;
 pub mod la2a;
@@ -109,6 +111,8 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (pultec_eqp1a::ID, || &pultec_eqp1a::PANEL),
     (api560::ID, || &api560::PANEL),
     (pultec_meq5::ID, || &pultec_meq5::PANEL),
+    (neve1073::ID, || &neve1073::PANEL),
+    (neve1084::ID, || &neve1084::PANEL),
     (api550::ID_A, || &api550::PANEL_A),
     (api550::ID_B, || &api550::PANEL_B),
     (pultec_eqh2::ID, || &pultec_eqh2::PANEL),
@@ -172,6 +176,8 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     dbx_xl::ASSETS,
     pultec_eqp1a::ASSETS,
     pultec_meq5::ASSETS,
+    neve1073::ASSETS,
+    neve1084::ASSETS,
     api550::ASSETS,
     pultec_eqh2::ASSETS,
     pultec_hlf3c::ASSETS,

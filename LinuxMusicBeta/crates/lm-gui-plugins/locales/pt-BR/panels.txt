@@ -1714,3 +1714,18 @@ High-mid frequency = Frequência médio-aguda
 High-mid frequency: = Frequência médio-aguda:
 High-mid gain = Ganho médio-agudo
 High-mid gain: = Ganho médio-agudo:
+
+# Neve 1073 / 1084 (the module's rear: its impedance switch, the output level, the 1084's mid range)
+MIC I/P Z = Z DE ENTRADA MIC
+1200 = 1200
+300 = 300
+Output level (the fader's) = Nível de saída (o do fader)
+Output level: = Nível de saída:
+Mic impedance = Impedância do microfone
+MID RANGE = FAIXA DO MÉDIO
+±12 dB = ±12 dB
+±18 dB = ±18 dB
+Mid range = Faixa do médio
+Filters = Filtros
+High Q = Q alto
+31 Hz = 31 Hz

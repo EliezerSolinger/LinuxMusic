@@ -705,6 +705,23 @@ próximo.
       manual diz, sem circuito de referência próprio (a não linearidade vem do manual e do núcleo, o resto é o esquema do
       clone); a LF/HF/mid do clone dá 1,4 a 2,4 dB a mais no fim do curso do que o manual (o curso foi calibrado); o HPF
       do clone cai um pouco mais cedo que as marcas.
+    - Face (14/12): painel fiel do módulo na posição horizontal (o 1073 e o 1084 do manual "1073 & 1084 User Manual",
+      issue 5, AMS Neve, archive.org `neve_Neve_1073_1084_User_Manual_Issue5`, folhas de recall das págs. 10 e 12, e o
+      manual do 1073N issue 1.4 do ams-neve.com para o tamanho 45 x 222 mm e a disposição horizontal): `assets-src/neve1073/faceplate.py`
+      (um script para os dois), `panels/neve1073.rs`, `panels/neve1084.rs`, `neve73.rs` (botões). Half x 1U (380 x 70).
+      Medido das folhas (sem foto, sem logotipo; só o texto "NEVE" gravado): posições dos botões ao longo do módulo,
+      os pontos de cada anel (a cada 15 graus), as legendas, os símbolos, os botões EQL/PHASE (e Hi-Q). Desenhado ao vivo:
+      o botão de ganho (uma só roda de 13 passos de microfone e 7 de linha, `source` segue a posição), os anéis de
+      frequência, os botões de ganho do EQ (zero embaixo, 240 graus), a asa do HPF, o botão único de HPF/LPF do 1084
+      (um filtro por vez, como no aparelho; o plugin tem os dois independentes: com os dois ligados por automação a
+      face mostra o HPF), EQL, PHASE e Hi-Q. Atrás (o botão de virar): impedância do microfone, nível de saída (o do
+      fader do console no aparelho), a chave de faixa do médio do 1084 (interna no aparelho) e a unidade de referência.
+      Não fiel / não confirmado: (1) as cores não estão nas folhas (são desenho de linhas): cinza nos botões internos e
+      azul no HPF vêm de descrições de resenhas, o vermelho do ganho e a atribuição vermelho/azul dos anéis não foram
+      confirmados por foto livre (nenhuma foto livre do módulo no Wikimedia Commons); (2) as distâncias ao longo do
+      módulo são esticadas 9 % (1,64 px/mm contra 1,5) para as legendas não se tocarem; (3) o 1084 mostra 0.36 kHz
+      (o manual: 0.36 no texto, 0.35 na folha); (4) o Hi-Q fica acima do anel (na folha, entre os anéis); (5) o botão de
+      virar fica no lugar do furo redondo da parte de baixo; (6) as legendas têm 3 a 3,4 px (o tamanho real, 1:1 a 1,5 px/mm).
 
 - [x] Neve 33609/J (limitador/compressor estéreo, 14/12)
   - Fontes: manual técnico da AMS Neve, 33609/J Technical Handbook 527-149 issue 3 (2002), do site

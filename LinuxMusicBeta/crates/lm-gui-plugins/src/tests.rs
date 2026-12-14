@@ -883,6 +883,16 @@ fn pultec_meq5(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn neve1073(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::neve1073::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn neve1084(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::neve1084::DESCRIPTOR);
+}
+
+#[gpui::test]
 #[gpui::test]
 fn api550a(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::api550a::DESCRIPTOR);

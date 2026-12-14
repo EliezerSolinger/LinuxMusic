@@ -108,7 +108,8 @@ impl AnalogKnob {
             AnalogKnob::ApiLarge => (40.0, 40.0),
             AnalogKnob::ApiSmall => (30.0, 30.0),
             AnalogKnob::Neve73Cap => (26.0, 26.0),
-            AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (38.0, 38.0),
+            // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
+            AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
             AnalogKnob::Neve73Wing => (40.0, 40.0),
         }
     }
@@ -669,6 +670,21 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
         AnalogKnob::ApiLarge => capped(c, center, 16.5, Rgba::rgb(40, 40, 43), angle as f32, enabled),
         AnalogKnob::ApiSmall => capped(c, center, 12.0, Rgba::rgb(40, 40, 43), angle as f32, enabled),
+        AnalogKnob::Neve73Cap => {
+            crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
+        }
+        AnalogKnob::Neve73RingLow => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::RED, Some(crate::neve73::on_face(angle as f32, 120.0, 210.0)), enabled)
+        }
+        AnalogKnob::Neve73RingMid => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::BLUE, Some(crate::neve73::on_face(angle as f32, 120.0, 270.0)), enabled)
+        }
+        AnalogKnob::Neve73RingHigh => {
+            crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::RED, Some(crate::neve73::on_face(angle as f32, 180.0, 120.0)), enabled)
+        }
+        AnalogKnob::Neve73Wing => {
+            crate::neve73::draw_wing(c, center, 17.5, crate::neve73::BLUE, crate::neve73::on_face(angle as f32, 90.0, 210.0), enabled)
+        }
         AnalogKnob::FairchildPointer => pointer(c, center, 20.0, angle as f32, enabled),
         AnalogKnob::FairchildMode => {
             // Two positions, 40 degrees either side of upright
