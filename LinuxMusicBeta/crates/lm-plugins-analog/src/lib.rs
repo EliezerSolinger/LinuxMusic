@@ -4,8 +4,8 @@
 
 #![forbid(unsafe_code)]
 
-pub mod api2500;
 mod api550_plugin;
+pub mod api2500;
 pub mod api550a;
 pub mod api550b;
 pub mod api560;
@@ -25,6 +25,7 @@ pub mod re201;
 pub mod la2a;
 pub mod mdx1400;
 pub mod memoryman;
+pub mod neve33609;
 pub mod neve1073;
 pub mod neve1084;
 pub mod dd3;

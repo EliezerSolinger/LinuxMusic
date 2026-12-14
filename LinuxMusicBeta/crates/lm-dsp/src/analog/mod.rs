@@ -2,8 +2,8 @@
 //! what no netlist holds (an optical cell, a tape, a spring) modeled from its physics beside it.
 
 pub mod api2500;
-pub mod api560;
 pub mod api550;
+pub mod api560;
 pub mod bd2;
 pub mod ce2;
 pub mod dbx160x;
@@ -33,6 +33,8 @@ pub mod mdx1400;
 pub mod memoryman;
 pub mod network;
 pub mod neve1073;
+pub mod neve33609;
+pub mod neve33609_fit;
 pub mod noise;
 pub mod ocd;
 pub mod phase90;

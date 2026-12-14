@@ -42,6 +42,9 @@ struct Case {
 
 const TIGHT: &str = "reltol=1e-7 abstol=1e-14 vntol=1e-10 chgtol=1e-18 trtol=1";
 const BIG: &str = "reltol=3e-5 abstol=1e-12 vntol=1e-9";
+/// With a shunt on every node (a transformer between two coupling capacitors floats at DC, which ngspice's operating
+/// point cannot solve; the engine's gmin does) and tolerances that let its J109 followers' transient through
+const SHUNTED: &str = "reltol=1e-3 abstol=1e-10 vntol=1e-6 rshunt=1e12 gmin=1e-10 itl4=200";
 /// Where both simulators meet on a big circuit, from 8 times its rate up: ngspice's looser tolerance, and the slow
 /// modes (a supply's 0.7 s, an output transformer's 4 Hz resonance) that a fine step puts next to 1 in the state
 /// matrix's eigenvalues
@@ -999,129 +1002,6 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
-];
-
-/// How much finer than the case's rate both run
-const OVERSAMPLING: usize = 16;
-
-fn spice_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
-}
-
-/// The netlist with its first input as a sine, the others at their DC volts
-fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> String {
-    let mut inputs = 0;
-    netlist
-        .lines()
-        .map(|line| {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
-                inputs += 1;
-                if inputs == 1 {
-                    format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
-                } else {
-                    format!("{} {} {} DC {}\n", words[0], words[1], words[2], dc[inputs - 2])
-                }
-            } else {
-                format!("{line}\n")
-            }
-        })
-        .collect()
-}
-
-/// The case's netlist, edited
-fn edited(case: &Case, netlist: &str) -> String {
-    let mut text = netlist.to_string();
-    for (from, to) in case.edits {
-        assert!(text.contains(from), "{}: no {from}", case.name);
-        text = text.replace(from, to);
-    }
-    text
-}
-
-fn probe_nodes(netlist: &str, probe: &str) -> (String, String) {
-    for line in netlist.lines() {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        if words.len() >= 3 && words[0] == "*@" && words[1] == "output" && words[2] == probe {
-            return (words[3].to_string(), words.get(4).unwrap_or(&"0").to_string());
-        }
-    }
-    panic!("no probe {probe}");
-}
-
-fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice");
-    std::fs::create_dir_all(&dir).unwrap();
-    let library = dir.join("library.lib");
-    std::fs::write(&library, spice_library()).unwrap();
-    let data = dir.join(format!("{}.data", case.name));
-    let period = 1.0 / case.rate;
-    let stop = period * (case.samples - 1) as f64;
-    let (a, b) = probe_nodes(netlist, case.probe);
-    let vector = if b == "0" { format!("v({a})") } else { format!("v({a},{b})") };
-    let deck = format!(
-        "* {name}\n.include {library}\n{body}.options method=trap {options}\n{nodeset}.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
-         wrdata {data} {vector}\nquit\n.endc\n.end\n",
-        name = case.name,
-        options = case.options,
-        nodeset = if case.nodeset.is_empty() { String::new() } else { format!(".nodeset {}\n", case.nodeset) },
-        step = period / OVERSAMPLING as f64,
-        library = library.display(),
-        body = with_sine(netlist, case.amplitude, case.frequency, case.dc),
-        data = data.display(),
-    );
-    let deck_path = dir.join(format!("{}.cir", case.name));
-    std::fs::write(&deck_path, deck).unwrap();
-    let out = std::process::Command::new("ngspice").arg("-b").arg(&deck_path).output().expect("ngspice");
-    assert!(out.status.success(), "ngspice: {}", String::from_utf8_lossy(&out.stderr));
-    let text = std::fs::read_to_string(&data).unwrap();
-    let values: Vec<f32> = text
-        .lines()
-        .filter_map(|line| {
-            let mut words = line.split_whitespace();
-            words.next()?.parse::<f64>().ok()?;
-            words.next()?.parse::<f64>().ok().map(|v| v as f32)
-        })
-        .collect();
-    assert_eq!(values.len(), case.samples, "{}: ngspice gave {} points", case.name, values.len());
-    values
-}
-
-fn reference(case: &Case, netlist: &str) -> Vec<f32> {
-    let path = spice_dir().join("refs").join(format!("{}.f32", case.name));
-    // (LM_NGSPICE=1 makes every reference; LM_NGSPICE=name only the cases whose name contains it)
-    let make = std::env::var("LM_NGSPICE").is_ok_and(|v| v == "1" || case.name.contains(&v));
-    if make {
-        let values = ngspice(case, netlist);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
-        std::fs::write(&path, bytes).unwrap();
-        values
-    } else {
-        let bytes = std::fs::read(&path).unwrap_or_else(|_| panic!("{} (make it with LM_NGSPICE=1)", path.display()));
-        bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
-    }
-}
-
-fn run(case: &Case, netlist: &str) -> Vec<f32> {
-    let rate = case.rate * OVERSAMPLING as f64;
-    let mut circuit = Circuit::from_text(netlist, rate).unwrap();
-    let mut inputs = vec![0.0; 1 + case.dc.len()];
-    inputs[1..].copy_from_slice(case.dc);
-    if !case.dc.is_empty() {
-        // (ngspice's operating point is the one with the DC inputs in)
-        circuit.settle(&inputs).unwrap();
-    }
-    let probe = circuit.probe(case.probe).unwrap();
-    let mut out = vec![0.0; circuit.probes()];
-    (0..(case.samples - 1) * OVERSAMPLING + 1)
-        .filter_map(|n| {
-            let t = n as f64 / rate;
-            inputs[0] = case.amplitude * sin(2.0 * std::f64::consts::PI * case.frequency * t);
-            circuit.step(&inputs, &mut out);
-            (n % OVERSAMPLING == 0).then_some(out[probe] as f32)
-        })
-        .collect()
     // The API 2500's THRUST filters (the reconstruction of the manual's graphs), its knees and its output transformer
     Case {
         name: "api2500-thrust-med-100",
@@ -1258,12 +1138,188 @@ fn run(case: &Case, netlist: &str) -> Vec<f32> {
         dc: &[],
         nodeset: "",
     },
+    // The Neve 33609/J's channel (board 11475, the 10640 and the transformers), the compressor out: the audio path at +4 dBu
+    // through T2, the pad, the bridge, the followers, T1, the amplifier and T3
+    Case {
+        name: "neve33609-audio",
+        netlist: "neve33609.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 1.5,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -48.0,
+        options: SHUNTED,
+        edits: &[("RCIN w1 cin 0.1", "RCIN w1 cin 1e12")],
+        dc: &[],
+        nodeset: "",
+    },
+    // The compressor at 2:1 with its threshold at -20 dBu, an input 12 dB over it: the sidechain charging C13
+    Case {
+        name: "neve33609-compress",
+        netlist: "neve33609.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.3,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 2400,
+        tolerance_db: -32.0,
+        options: SHUNTED,
+        edits: &[("RTH th 0 1k", "RTH th 0 243"), ("RRAT rr 0 1k", "RRAT rr 0 433"), ("RRECC c13 vref 10k", "RRECC c13 vref 4.5k")],
+        dc: &[],
+        nodeset: "",
+    },
+    // The limiter alone (compressor out) driven well over its level: the splitter, the rectifier, TR11 and TR7, TR12 into C14
+    Case {
+        name: "neve33609-limit",
+        netlist: "neve33609.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 4.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 2400,
+        tolerance_db: -55.0,
+        options: SHUNTED,
+        edits: &[("RCIN w1 cin 0.1", "RCIN w1 cin 1e12"), ("RLIM pr i39 1k", "RLIM pr i39 400"), ("RRECL c14 vref 10k", "RRECL c14 vref 2.3k")],
+        dc: &[],
+        nodeset: "",
+    },
+];
+
+/// How much finer than the case's rate both run
+const OVERSAMPLING: usize = 16;
+
+fn spice_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
+}
+
+/// The netlist with its first input as a sine, the others at their DC volts
+fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> String {
+    let mut inputs = 0;
+    netlist
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
+                inputs += 1;
+                if inputs == 1 {
+                    format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
+                } else {
+                    format!("{} {} {} DC {}\n", words[0], words[1], words[2], dc[inputs - 2])
+                }
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}
+
+/// The case's netlist, edited
+fn edited(case: &Case, netlist: &str) -> String {
+    let mut text = netlist.to_string();
+    for (from, to) in case.edits {
+        assert!(text.contains(from), "{}: no {from}", case.name);
+        text = text.replace(from, to);
+    }
+    text
+}
+
+fn probe_nodes(netlist: &str, probe: &str) -> (String, String) {
+    for line in netlist.lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        if words.len() >= 3 && words[0] == "*@" && words[1] == "output" && words[2] == probe {
+            return (words[3].to_string(), words.get(4).unwrap_or(&"0").to_string());
+        }
+    }
+    panic!("no probe {probe}");
+}
+
+fn ngspice(case: &Case, netlist: &str) -> Vec<f32> {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("spice");
+    std::fs::create_dir_all(&dir).unwrap();
+    let library = dir.join("library.lib");
+    std::fs::write(&library, spice_library()).unwrap();
+    let data = dir.join(format!("{}.data", case.name));
+    let period = 1.0 / case.rate;
+    let stop = period * (case.samples - 1) as f64;
+    let (a, b) = probe_nodes(netlist, case.probe);
+    let vector = if b == "0" { format!("v({a})") } else { format!("v({a},{b})") };
+    let deck = format!(
+        "* {name}\n.include {library}\n{body}.options method=trap {options}\n{nodeset}.control\ntran {period:e} {stop:e} 0 {step:e}\nlinearize {vector}\nset wr_singlescale\n\
+         wrdata {data} {vector}\nquit\n.endc\n.end\n",
+        name = case.name,
+        options = case.options,
+        nodeset = if case.nodeset.is_empty() { String::new() } else { format!(".nodeset {}\n", case.nodeset) },
+        step = period / OVERSAMPLING as f64,
+        library = library.display(),
+        body = with_sine(netlist, case.amplitude, case.frequency, case.dc),
+        data = data.display(),
+    );
+    let deck_path = dir.join(format!("{}.cir", case.name));
+    std::fs::write(&deck_path, deck).unwrap();
+    let out = std::process::Command::new("ngspice").arg("-b").arg(&deck_path).output().expect("ngspice");
+    assert!(out.status.success(), "ngspice: {}", String::from_utf8_lossy(&out.stderr));
+    let text = std::fs::read_to_string(&data).unwrap();
+    let values: Vec<f32> = text
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            words.next()?.parse::<f64>().ok()?;
+            words.next()?.parse::<f64>().ok().map(|v| v as f32)
+        })
+        .collect();
+    assert_eq!(values.len(), case.samples, "{}: ngspice gave {} points", case.name, values.len());
+    values
+}
+
+fn reference(case: &Case, netlist: &str) -> Vec<f32> {
+    let path = spice_dir().join("refs").join(format!("{}.f32", case.name));
+    // (LM_NGSPICE=1 makes every reference; LM_NGSPICE=name only the cases whose name contains it)
+    let make = std::env::var("LM_NGSPICE").is_ok_and(|v| v == "1" || case.name.contains(&v));
+    if make {
+        let values = ngspice(case, netlist);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(&path, bytes).unwrap();
+        values
+    } else {
+        let bytes = std::fs::read(&path).unwrap_or_else(|_| panic!("{} (make it with LM_NGSPICE=1)", path.display()));
+        bytes.as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
+    }
+}
+
+fn run(case: &Case, netlist: &str) -> Vec<f32> {
+    let rate = case.rate * OVERSAMPLING as f64;
+    let mut circuit = Circuit::from_text(netlist, rate).unwrap();
+    let mut inputs = vec![0.0; 1 + case.dc.len()];
+    inputs[1..].copy_from_slice(case.dc);
+    if !case.dc.is_empty() {
+        // (ngspice's operating point is the one with the DC inputs in)
+        circuit.settle(&inputs).unwrap();
+    }
+    let probe = circuit.probe(case.probe).unwrap();
+    let mut out = vec![0.0; circuit.probes()];
+    (0..(case.samples - 1) * OVERSAMPLING + 1)
+        .filter_map(|n| {
+            let t = n as f64 / rate;
+            inputs[0] = case.amplitude * sin(2.0 * std::f64::consts::PI * case.frequency * t);
+            circuit.step(&inputs, &mut out);
+            (n % OVERSAMPLING == 0).then_some(out[probe] as f32)
+        })
+        .collect()
 }
 
 #[test]
 fn circuits_match_ngspice() {
     let mut failures = Vec::new();
     for case in CASES {
+        // (LM_CASE=prefix: only the cases whose name starts so, to remake a few references)
+        if std::env::var("LM_CASE").is_ok_and(|f| !case.name.starts_with(&f)) {
+            continue;
+        }
         let netlist = edited(case, &std::fs::read_to_string(spice_dir().join(case.netlist)).unwrap());
         let expected = reference(case, &netlist);
         let got = run(case, &netlist);
@@ -1283,7 +1339,3 @@ fn circuits_match_ngspice() {
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
-        // (LM_CASE=prefix: only the cases whose name starts so, to remake a few references)
-        if std::env::var("LM_CASE").is_ok_and(|f| !case.name.starts_with(&f)) {
-            continue;
-        }

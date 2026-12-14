@@ -686,3 +686,59 @@ próximo.
       manual diz, sem circuito de referência próprio (a não linearidade vem do manual e do núcleo, o resto é o esquema do
       clone); a LF/HF/mid do clone dá 1,4 a 2,4 dB a mais no fim do curso do que o manual (o curso foi calibrado); o HPF
       do clone cai um pouco mais cedo que as marcas.
+
+- [x] Neve 33609/J (limitador/compressor estéreo, 14/12)
+  - Fontes: manual técnico da AMS Neve, 33609/J Technical Handbook 527-149 issue 3 (2002), do site
+    barryrudolph.com/recall/manuals/neve33609.pdf: **lido do esquema** (desenho EX11475 issue 3, placa 11475, a imagem
+    do PDF): todos os valores da placa (T2/T1/T3 só como blocos; o padrão R47 a R49, R11, a ponte de diodos D14 a D17, os
+    seguidores J109 TR16/TR17 com TR3/TR4, RV1, o limitador TR6/TR10/TR11/TR7/TR12/TR13, o compressor TR2/TR15/TR5/TR8/TR9,
+    TR1 e o divisor R36/RV2/R45/R29/D10, as fontes R42/R43/R44/R9); o amplificador 10640 pelo desenho do seu esquema
+    (R1 a R8, C1 a C6, D1 a D4, TR1/TR2 BC441/BC461; o IC1 é um amplificador operacional de dois estágios com
+    compensação nos pinos 5 e 8: modelado como um G com polo em 100 Hz e saída presa nos trilhos); a especificação (ruído,
+    nível de limite +4 a +15 dBu, ataque rápido 2 ms e lento 4 ms, recuperação do limitador 50/100/200/800 ms e AUTO 1
+    1500 ms, AUTO 2 3000 ms, recuperação do compressor 100/400/800/1500 ms e AUTO 1 800 ms, AUTO 2 1500 ms, a tabela de razões
+    1,5/2/3/4/5(6):1 com a mudança de saída por 10 dB de entrada, make-up 0 a 20 dB, distorção, resposta 20 Hz a 20 kHz
+    ±0,5 dB). **Dedução nossa** (o manual não desenha): os resistores das chaves do painel (limiar de compressão, razão,
+    make-up, nível de limite, recuperações, redes AUTO: a razão e o limiar foram achados contra a tabela do manual, o nível
+    de limite contra o nível de saída com +20 dBu na entrada, a recuperação como 2,2 constantes de tempo de C13/C14,
+    AUTO como um resistor lento e um rápido atrás de diodo), os enrolamentos dos transformadores (T2 1:0,5, T1 1:2, T3 2:1
+    subindo, indutâncias e dispersão para a resposta plana; as marcas -6/-31/-25/-8 dB do desenho conferem até o T3,
+    que aqui dá -6 dB no amplificador), o zener D12/D13 como diodo mais bateria de 2,1 V, o RV5 a 25 k, RV2 a 2,5 k,
+    RV4 a 100 Ω, RV1 no meio, os modelos dos transistores (o BF do MJE371 em 12, achado para a faixa de razões da tabela) e
+    um resistor de 100 MΩ no nó de saída do amplificador (o ponto de operação CC do solver precisa de um caminho).
+  - Circuito `spice/neve33609.cir` (um canal inteiro, ~130 elementos; `*@ exact` nas chaves), a 4x a taxa do host na
+    referência (a 2x a malha do limitador oscila no motor), refs ngspice `refs/neve33609-audio.f32`, `-compress.f32`,
+    `-limit.f32` (casos em `spice_ab.rs`; opções `SHUNTED`: ngspice só resolve o transitório com tolerâncias folgadas e
+    um shunt de 1 TΩ nos nós): -51,0, -35,3 e -58,7 dB abaixo do pico (a malha de realimentação do compressor amplifica as
+    diferenças entre os dois simuladores).
+  - Equações (o que toca), `analog::neve33609`: ganho de áudio = UNITY x make-up x a ponte de diodos em função da tensão de
+    controle (tabela medida no circuito, `neve33609_fit.rs`, gerada por `tests/neve33609_fit.rs`) com a saída limitada
+    (22,7 V de pico); a linha de controle (TR9/TR13/TR1/divisor) como tabela de C13 e C14 contra a tensão de controle; o
+    compressor como as equações das peças: o amplificador de limiar (1 + R/Rth vezes 0,5175 e a saturação de TR15, C5 como
+    passa-altas), C7/R59/D1 prendendo os picos negativos contra TR5 (nó resolvido por Newton, exponencial de TR5), a rede
+    de razão (zener + 4 diodos + R26 + chave contra R60) em tabela explícita, TR8 carregando C13 por R31, a recuperação
+    para a referência D11; o limitador: o divisor R39 e a chave, o separador de fase e o retificador (ganho 6,0 e
+    deslocamento 0,30 V do circuito), TR11/TR7/D9 em tabela do circuito, TR12 carregando C14 por R28 (mais R30 no lento).
+    Estéreo: a chave STEREO (RL3) liga as linhas de controle: aqui vale a maior das duas. Ruído -75 dBu (-55 dBu com o
+    make-up em 20 dB).
+  - Medidas (`tests/neve33609.rs`): tabela de razões do manual (mudança da saída por +10 dB, limiar -20): 6,83 / 5,10 /
+    3,34 / 2,24 / 1,30 dB (manual 6,5/5/3,5 ±1, 2,5/1,5 ±0,5); make-up 0, 5, 10, 20 dB dentro de 0,1 dB; limiar do
+    compressor (1 dB de redução) a 1 dB do marcado de -20 a +10; nível de limite com +20 dBu na entrada: 4,2 / 7,9 / 14,4
+    dBu para as marcas +4 / +8 / +15; recuperações dentro de 5 % (2,2 constantes de tempo); AUTO cai rápido enquanto a
+    redução é funda e devagar no fim; resposta do circuito 20 Hz a 20 kHz dentro de 0,26 dB; equações contra o circuito
+    (6 pontos, 2:1 em -20 e limite +8): até 0,31 dB; ruído -74,2 e -54,2 dBu.
+  - Custo: 1,6 a 1,7 % de um núcleo, estéreo a 48 kHz, compressor e limitador ligados (`tests/neve33609.rs` `cost`; a
+    máquina carregada chegou a 3,7 %).
+  - Parâmetros do plugin `neve33609` (por canal, o segundo com sufixo `2`): `c_threshold` (0 a 15: -20 a +10 dBu de 2 em 2;
+    10), `c_ratio` (0 a 4: 1,5, 2, 3, 4, 6; 1), `c_recovery` (0 a 5: 100, 400, 800, 1500 ms, AUTO 1, AUTO 2; 1), `c_gain`
+    (0 a 20 dB; 0), `c_in` (ligado), `l_threshold` (0 a 11: +4 a +15 dBu; 4 = +8), `l_recovery` (0 a 5: 50, 100, 200,
+    800 ms, AUTO 1, AUTO 2; 1), `l_attack` (0 lento, 1 rápido), `l_in` (desligado); `stereo` (ligado), `bypass`. Estado
+    versão 1, mais `unit` e `reference`. Fora do `ALL`.
+  - Não igualado: a razão do limitador (manual: 0,1 ±0,1 dB para +10 dB de entrada; aqui 1,6 dB por 10 dB com o limite em
+    +8: a malha do circuito tem menos ganho que a do aparelho); o ataque do limitador (manual 2 ±1 ms rápido, 4 ±1 ms
+    lento: o circuito dá 4 e 9 ms, as equações 5 e 10); o desenho não traz as chaves do painel nem os enrolamentos (acima);
+    a resposta em frequência e a distorção (0,075 %/0,2 %/0,45 %) do circuito não foram medidas contra o manual além da
+    resposta plana; a proteção de saída do 10640 (D3/D4 e os resistores de 3,3 Ω com o limite de corrente) não está no
+    circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
+    até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
+    (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.
