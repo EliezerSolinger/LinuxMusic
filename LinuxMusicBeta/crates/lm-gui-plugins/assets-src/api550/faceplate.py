@@ -19,7 +19,7 @@ module's controls re-arranged on that plate (a horizontal layout, not the module
 
 What moves is drawn live by the panel (panels/api550.rs, analogwidgets.rs): the knobs, the SHELF levers, the
 band-pass lever and the IN button. The places here are shared with it (they are repeated in the panel's file).
-The real knobs are concentric (frequency and gain on one shaft); here each band has a separate FREQ knob and GAIN knob.
+Each band's knob is concentric as on the real module (gain on the outer white knob, frequency on the grey disc).
 
 Run from this folder: python3 faceplate.py (writes ../../assets/api550a/ and api550b/).
 """
@@ -36,7 +36,7 @@ INK = "#eef1f3"
 BLUE = "#3aa0e0"
 
 CY = 72.0  # the knobs' centre line
-FREQ_DX, GAIN_DX, MID_DX = -41.0, 41.0, -1.0  # from the band's centre
+KNOB_DX, MID_DX = -22.0, 54.0  # from the band's centre: the concentric knob, the shelf switch
 # per model: the first band's left edge, the band's width, the centres of the band-pass lever and the IN button
 LAYOUT = {"a": (110.0, 160.0, 640.0, 700.0), "b": (100.0, 152.0, None, 738.0)}
 
@@ -96,29 +96,30 @@ def tick(center, angle, r0, r1, width=0.7, ink=INK):
 
 
 def freq_scale(center, labels):
+    """The blue frequency figures on the outer arc, one per disc position"""
     out = ""
     n = len(labels) - 1
     for k, label in enumerate(labels):
         a = -135.0 + 270.0 * k / n
-        out += tick(center, a, 14.5, 17.5, 0.8, BLUE)
-        x, y = at(center, a, 24.5)
-        out += text(x, y + 2.1, label, 5.8, fill=BLUE)
+        x, y = at(center, a, 43.0 if abs(abs(a) - 90) < 1 else 40.5)
+        out += text(x, y + 2.2, label, 6.2, fill=BLUE)
     return out
 
 
 def gain_scale(center):
+    """The white gain figures on the inner arc (13 ticks), - and + at the ends of the travel"""
     out = ""
     for k in range(13):
         v = -12 + 2 * k
         a = -135.0 + 270.0 * k / 12.0
-        out += tick(center, a, 19.0, 22.5 if abs(v) % 4 == 0 or v == 0 else 21.5, 0.8)
+        out += tick(center, a, 21.0, 23.5 if abs(v) % 4 == 0 or v == 0 else 22.5, 0.8)
         label = GAIN_LABELS.get(abs(v))
         if label is not None and abs(v) != 10:
-            x, y = at(center, a, 29.0)
+            x, y = at(center, a, 29.5)
             out += text(x, y + 2.1, label, 5.8)
-    # cut at the left, boost at the right
-    out += text(center[0] - 6, center[1] - 25.0, "-", 7.0)
-    out += text(center[0] + 6, center[1] - 25.0, "+", 7.0)
+    for sign, a in (("-", -158.0), ("+", 158.0)):
+        x, y = at(center, a, 29.0)
+        out += text(x, y + 2.4, sign, 7.0)
     return out
 
 
@@ -132,10 +133,11 @@ def face(model):
     for i, (name, unit, labels, shelf) in enumerate(BANDS[model]):
         bx = x0 + i * bw
         c = bx + bw / 2
-        out += text(c, 20, name, 7.0, kerning=1.0)
-        out += freq_scale((c + FREQ_DX, CY), labels)
-        out += text(c + FREQ_DX, CY + 38.0, unit, 4.8, fill=BLUE, kerning=0.3)
-        out += gain_scale((c + GAIN_DX, CY))
+        k = (c + KNOB_DX, CY)
+        out += text(k[0], 19, name, 7.0, kerning=1.0)
+        out += freq_scale(k, labels)
+        out += text(k[0], CY + 42.0, unit, 4.8, fill=BLUE, kerning=0.3)
+        out += gain_scale(k)
         if shelf:
             tag = "LF" if i == 0 else "HF"
             if model == "a":

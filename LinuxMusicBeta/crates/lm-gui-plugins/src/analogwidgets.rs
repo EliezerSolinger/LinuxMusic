@@ -66,6 +66,12 @@ pub enum AnalogKnob {
     ApiLarge,
     /// Their frequency selector: the same, smaller
     ApiSmall,
+    /// The 550A/550B's concentric control, outer part: the white winged pointer knob with its blue ring (the GAIN).
+    /// Its box is wider than the knob (drawn at the box's left) so that the box's centre is on the wing and not under
+    /// the inner disc's box (the topmost control under a point wins the click)
+    ApiConcGain,
+    /// The same control's inner part: the grey disc (the FREQUENCY), a dark pointer line on it
+    ApiConcFreq,
     /// The Neve 1073/1084's EQ gain knob (grey, fluted; zero at the bottom, 240 degrees of travel), the coloured
     /// frequency rings under it (the low shelf's four steps, the mid's six, the 1084's high shelf's three) and the
     /// 1073's high-pass wing knob (five steps)
@@ -107,6 +113,8 @@ impl AnalogKnob {
             }
             AnalogKnob::ApiLarge => (40.0, 40.0),
             AnalogKnob::ApiSmall => (30.0, 30.0),
+            AnalogKnob::ApiConcGain => (66.0, 40.0),
+            AnalogKnob::ApiConcFreq => (22.0, 22.0),
             AnalogKnob::Neve73Cap => (26.0, 26.0),
             // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
@@ -530,6 +538,68 @@ fn api_knob(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled
     c.fill_circle(q.0, q.1, radius * 0.17, &Paint::Solid(blue));
 }
 
+/// The 550's concentric control: the knob's centre in the gain box's own coordinates, the wing's radius
+pub const CONC_GAIN_CENTER: (f32, f32) = (20.0, 20.0);
+pub const CONC_R: f32 = 17.5;
+
+/// The grey disc inside the blue ring (the frequency selector), with a dark pointer line at `angle` if given
+fn api_conc_disc(c: &mut Canvas, center: (f32, f32), radius: f32, angle: Option<f32>, enabled: bool) {
+    let (cx, cy) = center;
+    let a = if enabled { 1.0 } else { 0.6 };
+    let r = radius * 0.52;
+    c.fill_circle(cx, cy, r + 0.6, &Paint::Solid(Rgba { a, ..Rgba::rgb(36, 64, 140) }));
+    c.fill_circle(
+        cx,
+        cy,
+        r,
+        &Paint::Radial {
+            cx: cx - r * 0.3,
+            cy: cy - r * 0.35,
+            radius: r * 1.6,
+            stops: vec![(0.0, Rgba { a, ..Rgba::rgb(204, 208, 210) }), (1.0, Rgba { a, ..Rgba::rgb(150, 154, 158) })],
+        },
+    );
+    if let Some(angle) = angle {
+        c.line(polar(center, angle, r * 0.25), polar(center, angle, r * 0.92), 1.3, Cap::Round, &Paint::Solid(Rgba { a, ..Rgba::rgb(40, 44, 52) }));
+    }
+}
+
+/// The gain part of the 550's concentric control: a white body with a long pointer fin at `angle`, a blue cloverleaf
+/// ring on its back side and the grey disc in the middle
+fn api_conc_gain(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, cx, cy, radius * 0.9, 0.8);
+    let a = if enabled { 1.0 } else { 0.6 };
+    let body = Rgba { a, ..Rgba::rgb(236, 236, 232) };
+    let edge = Rgba { a, ..Rgba::rgb(150, 152, 154) };
+    let blue = Rgba { a, ..Rgba::rgb(44, 88, 186) };
+    // the fin: long, tapering to a blunt tip
+    let tip = polar(center, angle, radius * 1.08);
+    let (l, r) = (polar(center, angle - 90.0, radius * 0.40), polar(center, angle + 90.0, radius * 0.40));
+    let (tl, tr) = (polar(tip, angle - 90.0, radius * 0.09), polar(tip, angle + 90.0, radius * 0.09));
+    c.fill_polygon(&[l, tl, tr, r], &Paint::Solid(edge));
+    let (l2, r2) = (polar(center, angle - 90.0, radius * 0.36), polar(center, angle + 90.0, radius * 0.36));
+    let (tl2, tr2) = (polar(tip, angle - 90.0, radius * 0.05), polar(tip, angle + 90.0, radius * 0.05));
+    c.fill_polygon(&[l2, tl2, tr2, r2], &Paint::Solid(body));
+    // the body: a disc and three back lobes
+    c.fill_circle(cx, cy, radius * 0.84, &Paint::Solid(edge));
+    c.fill_circle(cx, cy, radius * 0.8, &Paint::Solid(body));
+    for k in [120.0, 180.0, 240.0] {
+        let p = polar(center, angle + k, radius * 0.66);
+        c.fill_circle(p.0, p.1, radius * 0.3, &Paint::Solid(edge));
+        c.fill_circle(p.0, p.1, radius * 0.27, &Paint::Solid(body));
+    }
+    // the blue ring with its lobes on the back, a lobe of it on the fin's root
+    c.fill_circle(cx, cy, radius * 0.64, &Paint::Solid(blue));
+    for k in [130.0, 180.0, 230.0] {
+        let p = polar(center, angle + k, radius * 0.62);
+        c.fill_circle(p.0, p.1, radius * 0.17, &Paint::Solid(blue));
+    }
+    let q = polar(center, angle, radius * 0.66);
+    c.fill_circle(q.0, q.1, radius * 0.12, &Paint::Solid(blue));
+    api_conc_disc(c, center, radius, None, enabled);
+}
+
 /// The digits as strokes (a box 1 wide and 1 high, y down): each a list of polylines
 const DIGITS: [&[&[(f32, f32)]]; 10] = [
     &[&[
@@ -767,6 +837,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::Distressor => dial(c, center, 28.0, angle as f32, enabled),
         AnalogKnob::ApiLarge => api_knob(c, center, 16.5, angle as f32, enabled),
         AnalogKnob::ApiSmall => api_knob(c, center, 12.0, angle as f32, enabled),
+        AnalogKnob::ApiConcGain => api_conc_gain(c, (CONC_GAIN_CENTER.0, CONC_GAIN_CENTER.1), CONC_R, angle as f32, enabled),
+        AnalogKnob::ApiConcFreq => api_conc_disc(c, center, CONC_R, Some(angle as f32), enabled),
         AnalogKnob::Api2500Big => {
             // Seven positions: the travel's seven stops, 35 degrees apart about the top
             let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
