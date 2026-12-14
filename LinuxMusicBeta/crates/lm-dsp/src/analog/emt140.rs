@@ -87,6 +87,9 @@ impl OnePole {
     }
 }
 
+/// The modes processed together
+const LANES: usize = 32;
+
 /// A plate
 #[derive(Debug)]
 pub struct Emt140 {
@@ -98,8 +101,9 @@ pub struct Emt140 {
     left: Vec<f32>,
     right: Vec<f32>,
     radius: Vec<f32>,
-    cos: Vec<f32>,
-    sin: Vec<f32>,
+    /// The poles' real and imaginary parts (radius times cosine and sine), padded to a multiple of LANES
+    pre: Vec<f32>,
+    pim: Vec<f32>,
     re: Vec<f32>,
     im: Vec<f32>,
     decay: f64,
@@ -135,18 +139,23 @@ impl Emt140 {
         }
         modes.sort_by(|a, b| a.0.total_cmp(&b.0));
         let count = modes.len();
+        let padded = count.div_ceil(LANES) * LANES;
+        let pad = |mut v: Vec<f32>| {
+            v.resize(padded, 0.0);
+            v
+        };
         let w = |f: f64| 2.0 * core::f64::consts::PI * f / sample_rate;
         let mut u = Self {
             rate: sample_rate,
             omega: modes.iter().map(|m| w(m.0)).collect(),
-            drive: modes.iter().map(|m| m.1 as f32).collect(),
-            left: modes.iter().map(|m| m.2 as f32).collect(),
-            right: modes.iter().map(|m| m.3 as f32).collect(),
+            drive: pad(modes.iter().map(|m| m.1 as f32).collect()),
+            left: pad(modes.iter().map(|m| m.2 as f32).collect()),
+            right: pad(modes.iter().map(|m| m.3 as f32).collect()),
             radius: vec![0.0; count],
-            cos: modes.iter().map(|m| cos(w(m.0)) as f32).collect(),
-            sin: modes.iter().map(|m| sin(w(m.0)) as f32).collect(),
-            re: vec![0.0; count],
-            im: vec![0.0; count],
+            pre: vec![0.0; padded],
+            pim: vec![0.0; padded],
+            re: vec![0.0; padded],
+            im: vec![0.0; padded],
             decay: 0.0,
             // (calibrated: a steady noise comes out at its own level with the damper at 2.5 s, a longer decay louder as
             // on the plate; a resonator gathers in proportion to the rate: 48 kHz the reference)
@@ -173,10 +182,13 @@ impl Emt140 {
         if t == self.decay {
             return;
         }
-        for (r, w) in self.radius.iter_mut().zip(&self.omega) {
+        for (i, (r, w)) in self.radius.iter_mut().zip(&self.omega).enumerate() {
             let f = w * self.rate / (2.0 * core::f64::consts::PI);
             // -60 dB over T60: r^(T60 rate) = 10^-3
-            *r = pow(10.0, -3.0 / (t60(t, f) * self.rate)) as f32;
+            let k = pow(10.0, -3.0 / (t60(t, f) * self.rate));
+            *r = k as f32;
+            self.pre[i] = (k * cos(*w)) as f32;
+            self.pim[i] = (k * sin(*w)) as f32;
         }
         self.decay = t;
     }
@@ -193,19 +205,26 @@ impl Emt140 {
     /// One sample in (the driver), the two pickups' out
     #[inline]
     pub fn process(&mut self, input: f64) -> (f64, f64) {
-        let x = self.bands[0].run(input) as f32;
-        let (mut l, mut r) = (0.0f32, 0.0f32);
-        for i in 0..self.re.len() {
-            // s = r e^{iw} s + drive x
-            let (re, im) = (self.re[i], self.im[i]);
-            let k = self.radius[i];
-            let nre = k * (self.cos[i] * re - self.sin[i] * im) + self.drive[i] * x;
-            let nim = k * (self.sin[i] * re + self.cos[i] * im);
-            self.re[i] = nre;
-            self.im[i] = nim;
-            l += self.left[i] * nim;
-            r += self.right[i] * nim;
+        // (a tiny constant keeps the decayed states out of the denormals, 1e-20 being 400 dB under the signal)
+        let x = self.bands[0].run(input) as f32 + 1e-20;
+        let (mut l, mut r) = ([0.0f32; LANES], [0.0f32; LANES]);
+        // (first the states: elementwise, so the compiler vectorizes it; then the pickups, LANES partial sums each)
+        for ((((re, im), pr), pi), dr) in
+            self.re.iter_mut().zip(self.im.iter_mut()).zip(&self.pre).zip(&self.pim).zip(&self.drive)
+        {
+            let (a, b) = (*re, *im);
+            *re = pr * a - pi * b + dr * x;
+            *im = pi * a + pr * b;
         }
+        for ((im, lf), rt) in
+            self.im.chunks_exact(LANES).zip(self.left.chunks_exact(LANES)).zip(self.right.chunks_exact(LANES))
+        {
+            for j in 0..LANES {
+                l[j] += lf[j] * im[j];
+                r[j] += rt[j] * im[j];
+            }
+        }
+        let (l, r) = (l.iter().sum::<f32>(), r.iter().sum::<f32>());
         let g = self.gain;
         (self.bands[1].run(f64::from(l) * g), self.bands[2].run(f64::from(r) * g))
     }
