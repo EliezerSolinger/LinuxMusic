@@ -1,6 +1,7 @@
 {
   "plugin:re201": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "bass": 0.5,
         "echo": 0.6,
@@ -12,6 +13,6 @@
         "volume": 0.5
       }
     },
-    "version": 1
+    "version": 2
   }
 }

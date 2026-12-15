@@ -1,7 +1,8 @@
 //! Roland RE-201 Space Echo (`lm_dsp::analog::re201`): MODE SELECTOR, REPEAT RATE, INTENSITY, ECHO and REVERB
 //! VOLUME, BASS, TREBLE and INSTRUMENT VOLUME.
 //!
-//! State, version 1: `mode` (0–11: the dial's 1 to 12; 3), `repeatRate`, `intensity`, `echo`, `reverb` (0–1, the dials'
+//! State, version 2 (version 1 without `lowLatency`; "off" by default, "on" runs the unit at the host's rate:
+//! `with_low_latency`): `mode` (0–11: the dial's 1 to 12; 3), `repeatRate`, `intensity`, `echo`, `reverb` (0–1, the dials'
 //! 0 to 10; 0.5, 0.3, 0.6, 0.4), `bass`, `treble` (0–1; 0.5 flat), `volume` (INSTRUMENT VOLUME, 0–1: -20 to +20 dB;
 //! 0.5).
 //!
@@ -15,6 +16,7 @@ use lm_base::Result;
 use lm_dsp::analog::re201::{Re201, Re201Settings};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, Ports, StateView, TestHints, Velocity};
+use crate::lowlat::{self, Fade};
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};
 use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
@@ -48,11 +50,11 @@ fn no_ports(_: &Value) -> Ports {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:re201", 1);
+    let mut s = NodeSchema::new("plugin:re201", 2).upgrade(1, lowlat::upgrade);
     for (key, min, max, def, scale) in PARAMS {
         s = s.param(ParamSpec::new(key, min, max, def).scale(scale));
     }
-    vec![s]
+    vec![s.field(lowlat::field())]
 }
 
 fn settings(k: &[f32; 8]) -> Re201Settings {
@@ -71,6 +73,10 @@ fn settings(k: &[f32; 8]) -> Re201Settings {
 struct Re201Processor {
     units: Vec<Re201>,
     knobs: [f32; 8],
+    low_latency: bool,
+    /// The units of the processor this one took over from in the other mode, fading out
+    old: Vec<Re201>,
+    fade: Fade,
 }
 
 impl std::fmt::Debug for Re201Processor {
@@ -101,10 +107,24 @@ impl Re201Processor {
     }
 
     fn run(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
+        let fading = self.fade.active() && self.old.len() == self.units.len();
         for (c, unit) in self.units.iter_mut().enumerate() {
-            for x in &mut cx.buffers.in_out(c)[at..at + n] {
+            let buffer = &mut cx.buffers.in_out(c)[at..at + n];
+            if fading {
+                let old = self.fade.scratch(buffer);
+                for x in old {
+                    self.old[c].process(x);
+                }
+            }
+            for x in &mut *buffer {
                 unit.process(x);
             }
+            if fading {
+                self.fade.mix(buffer);
+            }
+        }
+        if fading {
+            self.fade.advance(n);
         }
     }
 }
@@ -155,7 +175,13 @@ impl Processor for Re201Processor {
         if old.units.len() != self.units.len() {
             return Adopted::No;
         }
-        std::mem::swap(&mut self.units, &mut old.units);
+        if old.low_latency == self.low_latency {
+            std::mem::swap(&mut self.units, &mut old.units);
+        } else {
+            // the modes' units differ in structure: the old ones fade out under the new ones
+            std::mem::swap(&mut self.old, &mut old.units);
+            self.fade.start();
+        }
         self.apply();
         Adopted::Yes
     }
@@ -172,8 +198,10 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         *k = view.param_f32(key)?;
     }
     let rate = f64::from(cx.spec.sample_rate);
-    let units = (0..usize::from(cx.channels).max(1)).map(|_| Re201::new(rate)).collect();
-    let mut p = Re201Processor { units, knobs };
+    let low_latency = lowlat::read(&view)?;
+    let units = (0..usize::from(cx.channels).max(1)).map(|_| Re201::with_low_latency(rate, low_latency)).collect();
+    let fade = Fade::new(cx.spec.max_block, cx.spec.sample_rate);
+    let mut p = Re201Processor { units, knobs, low_latency, old: Vec::new(), fade };
     p.apply();
     Ok(Box::new(p))
 }

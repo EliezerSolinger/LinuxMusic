@@ -101,3 +101,63 @@ pub fn impulse_peak(d: &'static Descriptor, state: &Value) -> usize {
     let out = render(d, state, imp, 2000);
     out[0].iter().enumerate().fold((0, 0.0f32), |m, (i, v)| if v.abs() > m.1 { (i, v.abs()) } else { m }).0 - 100
 }
+
+/// The response to a small impulse (channel 0, @p frames long)
+pub fn impulse_response(d: &'static Descriptor, state: &Value, frames: usize) -> Vec<f32> {
+    fn imp(frame: u64, _: usize, _: u32) -> f32 {
+        if frame == 0 { 0.01 } else { 0.0 }
+    }
+    render(d, state, imp, frames).swap_remove(0)
+}
+
+/// The smoothed magnitude spectrum (dB, a power average over a third of an octave) at 48 log-spaced frequencies from
+/// 100 Hz to 10 kHz, of a response, over its first @p seconds
+pub fn smoothed_spectrum(h: &[f32], seconds: f64) -> Vec<f64> {
+    let n = ((seconds * f64::from(RATE)) as usize).min(h.len());
+    (0..48)
+        .map(|k| {
+            let centre = 100.0 * (100.0f64).powf(k as f64 / 47.0);
+            let mut power = 0.0;
+            let taps = 9;
+            for j in 0..taps {
+                let f = centre * 2.0f64.powf((j as f64 / (taps - 1) as f64 - 0.5) / 3.0);
+                let w = 2.0 * std::f64::consts::PI * f / f64::from(RATE);
+                let (mut re, mut im) = (0.0, 0.0);
+                for (i, v) in h[..n].iter().enumerate() {
+                    re += f64::from(*v) * (w * i as f64).cos();
+                    im += f64::from(*v) * (w * i as f64).sin();
+                }
+                power += re * re + im * im;
+            }
+            10.0 * (power / taps as f64 + 1e-30).log10()
+        })
+        .collect()
+}
+
+/// The energy decay curve (dB re the total, Schroeder's backward integral) every @p step seconds up to @p seconds
+pub fn decay_curve(h: &[f32], seconds: f64, step: f64) -> Vec<f64> {
+    let total: f64 = h.iter().map(|v| f64::from(*v).powi(2)).sum();
+    let mut tail = total;
+    let mut out = Vec::new();
+    let every = (step * f64::from(RATE)) as usize;
+    for (i, v) in h.iter().enumerate() {
+        if i % every == 0 && (i as f64) / f64::from(RATE) <= seconds {
+            out.push(10.0 * (tail / total + 1e-30).log10());
+        }
+        tail -= f64::from(*v).powi(2);
+    }
+    out
+}
+
+/// The largest and the mean absolute difference of two curves
+pub fn curve_distance(a: &[f64], b: &[f64]) -> (f64, f64) {
+    let d: Vec<f64> = a.iter().zip(b).map(|(x, y)| (x - y).abs()).collect();
+    (d.iter().fold(0.0, |m: f64, v| m.max(*v)), d.iter().sum::<f64>() / d.len() as f64)
+}
+
+/// The time (s) a response's energy decay curve takes to go from -10 dB to -40 dB, as a decay time over 60 dB (T30 x 2)
+pub fn decay_time(h: &[f32]) -> f64 {
+    let curve = decay_curve(h, h.len() as f64 / f64::from(RATE), 0.01);
+    let at = |db: f64| curve.iter().position(|c| *c <= db).unwrap_or(curve.len()) as f64 * 0.01;
+    2.0 * (at(-40.0) - at(-10.0))
+}

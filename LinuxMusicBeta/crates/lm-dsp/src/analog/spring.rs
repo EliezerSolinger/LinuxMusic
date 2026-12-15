@@ -172,6 +172,26 @@ pub struct Tank {
 impl Tank {
     /// Allocates: never on the audio thread
     pub fn new(spec: &TankSpec, sample_rate: f64) -> Self {
+        Self::with_stages(spec, sample_rate, LOW_STAGES, HIGH_STAGES)
+    }
+
+    /// The low-latency mode's tank: half of the dispersion cascades' stages (30 and 6 instead of 60 and 12), their
+    /// coefficients stretched so that the low frequencies' total delay (the chirp's length) stays what it was
+    pub fn light(spec: &TankSpec, sample_rate: f64) -> Self {
+        Self::with_stages(spec, sample_rate, LOW_STAGES / 2, HIGH_STAGES / 2)
+    }
+
+    /// A tank with @p low and @p high stages in the dispersion cascades; the allpass coefficient is rescaled so that
+    /// each cascade's delay at low frequencies, stages x (1 - a) / (1 + a), is the one of the full number of stages
+    fn with_stages(spec: &TankSpec, sample_rate: f64, low: usize, high: usize) -> Self {
+        let stretch = |a: f64, stages: usize, full: usize| {
+            if stages == full {
+                return a;
+            }
+            let r = (1.0 - a) / (1.0 + a) * full as f64 / stages as f64;
+            (1.0 - r) / (1.0 + r)
+        };
+        let (a_low, a_high) = (stretch(spec.dispersion, low, LOW_STAGES), stretch(-spec.dispersion, high, HIGH_STAGES));
         let k = sample_rate / (2.0 * spec.cutoff);
         let count = spec.springs.clamp(1, 3);
         let springs = spec.transits[..count]
@@ -191,8 +211,8 @@ impl Tank {
             .collect();
         Self {
             springs,
-            lows: (0..count).map(|_| Cascade::new(LOW_STAGES, k, spec.dispersion)).collect(),
-            highs: (0..count).map(|_| Cascade::new(HIGH_STAGES, 1.0, -spec.dispersion)).collect(),
+            lows: (0..count).map(|_| Cascade::new(low, k, a_low)).collect(),
+            highs: (0..count).map(|_| Cascade::new(high, 1.0, a_high)).collect(),
         }
     }
 
