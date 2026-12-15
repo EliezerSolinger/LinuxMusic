@@ -63,10 +63,6 @@ pub mod peak_limiter;
 pub mod polish;
 pub mod phase_lab;
 pub mod phaser;
-#[doc(hidden)]
-pub mod phaser_old; // TEMP-NEVE
-#[doc(hidden)]
-pub mod bass_drive_old; // TEMP-NEVE
 pub mod pitch_family;
 pub mod plate_family;
 pub mod plate_reverb;
