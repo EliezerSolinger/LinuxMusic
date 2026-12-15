@@ -166,7 +166,7 @@ fn state_of(model: &str) -> (impl Fn(&str) -> f64, impl Fn(&str) -> Value) {
         "pickup_select" => Value::text("rhythm"),
         "bass_switch" => Value::text("off"),
         "performer_profile" => Value::text("studio"),
-        "performer_ornaments" => Value::bool(false),
+        "performer_ornaments" => Value::text("none"),
         _ => Value::default(),
     };
     (pots, field)
