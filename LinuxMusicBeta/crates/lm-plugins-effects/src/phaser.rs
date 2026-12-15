@@ -43,7 +43,12 @@
 //!
 //! Every knob glides over 30 ms (the rate and the manual frequency in the logarithm), so a turned knob never clicks.
 //!
-//! State, version 1: parameters `rate` (0.02-12 Hz, 0.5), `depth` (0-100 %, 70), `manual` (80-3200 Hz, 800),
+//! LOW LATENCY (field `lowLatency`, off): the chain runs at the engine's rate instead of twice it (no half-band pair:
+//! the latency is 0 instead of `LATENCY`; the cells' harmonics fold back more, and the feedback's one sample of delay is
+//! twice as long) and only the cells up to the tap in use are computed (the crossfade of a change of STAGES keeps the
+//! two taps' cells running). Measured in `docs/analogicos.md`.
+//!
+//! State, version 2 (1 had no `lowLatency`): parameters `rate` (0.02-12 Hz, 0.5), `depth` (0-100 %, 70), `manual` (80-3200 Hz, 800),
 //! `feedback` (-100 to 100 %, 0), `stereo` (0-180 degrees, 0: the sides sweep together, as a mono phaser does), `mix`
 //! (0-100 %, 50), `drive` (0-18 dB, 0); field `stages` (a choice: `4`, `6`, `8`, `12`; `6`). A change of STAGES rebuilds the unit, which adopts the old one's chain, loop and glides, so the taps still crossfade over 30 ms. The window's live frame: the stages' frequency `f0` in Hz and the LFO's
 //! value (-1 to 1) of each side, four little-endian `f32` (left f0, right f0, left LFO, right LFO).
@@ -56,6 +61,8 @@ use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
+
+use crate::low_latency;
 
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
 
@@ -74,12 +81,14 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: 16 }),
     build,
-    tests: TestHints::new(),
+    // (the two modes' converters differ: a change of mode replaces the processor, the engine crossfades)
+    tests: TestHints { no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:phaser", 1)
+        NodeSchema::new("plugin:phaser", 2)
+            .upgrade(1, low_latency::upgrade)
             .param(ParamSpec::new("rate", 0.02, 12.0, 0.5).scale(Scale::Log).unit("Hz"))
             .param(ParamSpec::new("depth", 0.0, 100.0, 70.0).unit("%"))
             .param(ParamSpec::new("manual", 80.0, 3200.0, 800.0).scale(Scale::Log).unit("Hz"))
@@ -87,7 +96,8 @@ fn schemas() -> Vec<NodeSchema> {
             .param(ParamSpec::new("stereo", 0.0, 180.0, 0.0).unit("°"))
             .param(ParamSpec::new("mix", 0.0, 100.0, 50.0).unit("%"))
             .param(ParamSpec::new("drive", 0.0, 18.0, 0.0).unit("dB"))
-            .field(FieldSpec::choice("stages", &STAGE_KEYS, STAGE_KEYS[DEFAULT_STAGES])),
+            .field(FieldSpec::choice("stages", &STAGE_KEYS, STAGE_KEYS[DEFAULT_STAGES]))
+            .field(low_latency::field()),
     ]
 }
 
@@ -127,8 +137,8 @@ fn flush(v: f32) -> f32 {
 /// One side: its half-band pair, the cells' memories and the loop's
 #[derive(Clone)]
 struct Side {
-    up: Upsampler<1>,
-    down: Downsampler<1>,
+    /// The half-band pair (none in the low latency mode: the chain runs at the engine's rate)
+    pair: Option<(Upsampler<1>, Downsampler<1>)>,
     coupling: f32,
     /// The wet side's coupling capacitor's memory (the cells' curve is lopsided, and a DC builds up along the chain)
     wet_low: f32,
@@ -141,10 +151,9 @@ struct Side {
 }
 
 impl Side {
-    fn new(rate: f32, seed: u64) -> Self {
+    fn new(rate: f32, seed: u64, doubled: bool) -> Self {
         Self {
-            up: Upsampler::new(rate),
-            down: Downsampler::new(rate),
+            pair: doubled.then(|| (Upsampler::new(rate), Downsampler::new(rate))),
             coupling: 0.0,
             wet_low: 0.0,
             cells: [0.0; CELLS],
@@ -156,8 +165,10 @@ impl Side {
     }
 
     fn reset(&mut self) {
-        self.up.reset();
-        self.down.reset();
+        if let Some((up, down)) = self.pair.as_mut() {
+            up.reset();
+            down.reset();
+        }
         self.coupling = 0.0;
         self.wet_low = 0.0;
         self.cells = [0.0; CELLS];
@@ -170,8 +181,10 @@ struct Phaser {
     knobs: Knobs<7>,
     /// The tap in use (an index of `TAPS`), the field `stages`
     stage: usize,
-    /// The doubled rate the chain runs at
+    /// The rate the chain runs at (twice the engine's; the engine's in the low latency mode) and the factor
     rate: f32,
+    factor: usize,
+    low_latency: bool,
     sides: [Side; 2],
     /// Followed from the knobs, sample by sample: the sweep's rate, its depth, ln of MANUAL, the feedback, the
     /// stereo angle (radians), the mix, the drive, and each tap's weight
@@ -201,13 +214,19 @@ struct Targets {
 }
 
 impl Phaser {
-    fn new(knobs: Knobs<7>, stage: usize, rate: f32, seed: u64) -> Self {
+    fn new(knobs: Knobs<7>, stage: usize, rate: f32, seed: u64, low_latency: bool) -> Self {
         let t = Self::targets(&knobs, stage);
+        let factor = if low_latency { 1 } else { 2 };
         Self {
             knobs,
             stage,
-            rate: rate * 2.0,
-            sides: [Side::new(rate, seed), Side::new(rate, seed.rotate_left(17) ^ 0x51ed_270b)],
+            rate: rate * factor as f32,
+            factor,
+            low_latency,
+            sides: [
+                Side::new(rate, seed, !low_latency),
+                Side::new(rate, seed.rotate_left(17) ^ 0x51ed_270b, !low_latency),
+            ],
             rate_now: t.rate,
             depth: t.depth,
             ln_manual: t.ln_manual,
@@ -242,7 +261,7 @@ impl Effect for Phaser {
     const MONO_REST: &'static [(usize, f32)] = &[(4, 0.0)];
 
     fn latency(&self) -> u32 {
-        LATENCY
+        if self.low_latency { 0 } else { LATENCY }
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -252,7 +271,8 @@ impl Effect for Phaser {
     fn process(&mut self, frames: &mut [[f32; 2]]) {
         let t = Self::targets(&self.knobs, self.stage);
         // (the glide is per sample at the engine's rate)
-        let glide = 1.0 - (-1.0 / (GLIDE_MS * 0.001 * self.rate * 0.5)).exp();
+        let factor = self.factor;
+        let glide = 1.0 - (-1.0 / (GLIDE_MS * 0.001 * self.rate / factor as f32)).exp();
         let rate2 = self.rate;
         let input_hp = 1.0 - (-std::f32::consts::TAU * INPUT_COUPLING / rate2).exp();
         let loop_hp = 1.0 - (-std::f32::consts::TAU * LOOP_COUPLING / rate2).exp();
@@ -274,7 +294,7 @@ impl Effect for Phaser {
             for (w, to) in self.weights.iter_mut().zip(t.weights) {
                 *w += (to - *w) * glide;
             }
-            self.phase = (self.phase + f64::from(self.rate_now) * std::f64::consts::TAU * 2.0 / f64::from(rate2))
+            self.phase = (self.phase + f64::from(self.rate_now) * std::f64::consts::TAU * factor as f64 / f64::from(rate2))
                 % std::f64::consts::TAU;
 
             let lfo = [self.phase.sin() as f32, (self.phase + f64::from(self.offset)).sin() as f32];
@@ -289,7 +309,10 @@ impl Effect for Phaser {
             let mut big_gs = [[0.0f32; CELLS]; 2];
             for ch in 0..2 {
                 let x = if frame[ch].is_finite() { frame[ch] } else { 0.0 };
-                self.sides[ch].up.process(&mut ups[ch], x);
+                match self.sides[ch].pair.as_mut() {
+                    Some((up, _)) => up.process(&mut ups[ch], x),
+                    None => ups[ch][0] = x,
+                }
                 // (the sweep's frequency is the same for the two samples of the pair)
                 let f = f0[ch].clamp(10.0, nyquist);
                 let g = (std::f32::consts::PI * f / rate2).tan();
@@ -298,7 +321,13 @@ impl Effect for Phaser {
                     *b = gi / (1.0 + gi);
                 }
             }
-            for k in 0..2 {
+            // (the low latency mode computes the cells up to the highest tap that is heard, with a margin of the glide)
+            let cells = if self.low_latency {
+                (0..4).filter(|t| self.weights[*t] > 1e-5).map(|t| TAPS[t]).max().unwrap_or(0)
+            } else {
+                CELLS
+            };
+            for k in 0..factor {
                 let mut dry = [0.0f32; 2];
                 let mut v = [0.0f32; 2];
                 for ch in 0..2 {
@@ -312,7 +341,7 @@ impl Effect for Phaser {
                 let mut wet = [0.0f32; 2];
                 let mut tap = 0;
                 let [side0, side1] = &mut self.sides;
-                for i in 0..CELLS {
+                for i in 0..cells {
                     for (ch, side) in [&mut *side0, &mut *side1].into_iter().enumerate() {
                         let s = &mut side.cells[i];
                         let step = big_gs[ch][i] * Colour::Tube.shape_fast(tab, (v[ch] - *s) * inv_cell_clip) * cell_clip;
@@ -338,7 +367,11 @@ impl Effect for Phaser {
             }
             for ch in 0..2 {
                 let side = &mut self.sides[ch];
-                frame[ch] = side.down.process(&mut outs[ch]) + side.hiss.next() * hiss;
+                let y = match side.pair.as_mut() {
+                    Some((_, down)) => down.process(&mut outs[ch]),
+                    None => outs[ch][0],
+                };
+                frame[ch] = y + side.hiss.next() * hiss;
             }
         }
     }
@@ -374,10 +407,11 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let stage = StateView::new(state).choice("stages", |k| STAGE_KEYS.iter().position(|s| *s == k))?;
     let rate = cx.spec.sample_rate as f32;
+    let low = low_latency::read(state)?;
     // (each pair of a wide channel has its own noise)
     let mut seed = 0x9ba5_e711u64;
     EffectProcessor::build(cx, || {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        Ok(Phaser::new(knobs, stage, rate, seed))
+        Ok(Phaser::new(knobs, stage, rate, seed, low))
     })
 }

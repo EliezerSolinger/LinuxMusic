@@ -732,8 +732,7 @@ mod fit {
 /// The input transformer's turns ratio as a gain (dB): the mic's step-up is in the gain steps, so the transformer
 /// itself is unity here and only shapes the low end and the saturation
 struct Channel {
-    up: Upsampler<2>,
-    down: Downsampler<2>,
+    converters: Converters,
     a: (AmpNet, AmpFilter),
     b: (AmpNet, AmpFilter),
     h: (AmpNet, AmpFilter),
@@ -743,6 +742,36 @@ struct Channel {
     low_pass: Option<(OnePole, Biquad)>,
     bandwidth: Biquad,
     noise: Noise,
+}
+
+/// The oversampling converters: 4 times (two half-band stages), or 2 times in the low latency mode (the first stage
+/// alone: half the internal rate, half the work, one stage's delay less)
+enum Converters {
+    Four(Upsampler<2>, Downsampler<2>),
+    Two(Upsampler<1>, Downsampler<1>),
+}
+
+impl Converters {
+    fn new(sample_rate: f64, low_latency: bool) -> Self {
+        if low_latency {
+            Self::Two(Upsampler::new(sample_rate as f32), Downsampler::new(sample_rate as f32))
+        } else {
+            Self::Four(Upsampler::new(sample_rate as f32), Downsampler::new(sample_rate as f32))
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Self::Four(u, d) => {
+                u.reset();
+                d.reset();
+            }
+            Self::Two(u, d) => {
+                u.reset();
+                d.reset();
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for Channel {
@@ -756,6 +785,8 @@ impl std::fmt::Debug for Channel {
 pub struct Neve {
     model: Model,
     rate: f64,
+    /// The oversampling factor: 4, or 2 in the low latency mode
+    factor: usize,
     channels: Vec<Channel>,
     parts: Parts,
     settings: Option<NeveSettings>,
@@ -778,6 +809,19 @@ impl Neve {
     /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates: never on the audio
     /// thread
     pub fn new(model: Model, sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
+        Self::with_low_latency(model, sample_rate, unit, channels, false)
+    }
+
+    /// As [`Neve::new`]; @p low_latency runs the whole nonlinear chain at 2 times instead of 4: half the cost and one
+    /// half-band stage's delay less, with the aliasing of the saturating parts a little higher
+    pub fn with_low_latency(
+        model: Model,
+        sample_rate: f64,
+        unit: Option<u64>,
+        channels: usize,
+        low_latency: bool,
+    ) -> Self {
+        let factor = if low_latency { 2 } else { 4 };
         let n = channels.clamp(1, 2);
         let parts = match unit {
             Some(seed) => {
@@ -791,15 +835,15 @@ impl Neve {
             }
             None => [1.0; 3],
         };
-        let rate = 4.0 * sample_rate;
+        let rate = factor as f64 * sample_rate;
         let seed_base = unit.unwrap_or(0x1073);
         let mut u = Self {
             model,
             rate: sample_rate,
+            factor,
             channels: (0..n)
                 .map(|c| Channel {
-                    up: Upsampler::new(sample_rate as f32),
-                    down: Downsampler::new(sample_rate as f32),
+                    converters: Converters::new(sample_rate, low_latency),
                     a: (AmpNet::new(NODES_A, 1, 7), AmpFilter::new(rate)),
                     b: (AmpNet::new(NODES_B, 1, 3), AmpFilter::new(rate)),
                     h: (AmpNet::new(NODES_H, 1, 3), AmpFilter::new(rate)),
@@ -852,8 +896,7 @@ impl Neve {
 
     pub fn reset(&mut self) {
         for c in &mut self.channels {
-            c.up.reset();
-            c.down.reset();
+            c.converters.reset();
             c.a.1.reset();
             c.b.1.reset();
             c.h.1.reset();
@@ -875,7 +918,7 @@ impl Neve {
         }
         let model = self.model;
         let parts = self.parts;
-        let rate = 4.0 * self.rate;
+        let rate = self.factor as f64 * self.rate;
         for c in &mut self.channels {
             stage_a(model, s, parts, &mut c.a.0);
             c.a.1.set(&c.a.0);
@@ -906,7 +949,7 @@ impl Neve {
     /// The equalizer chain's response (dB) at @p f with the controls at @p s: shelves, mid and filter, the rest's loading
     /// divided out (for tests; at four times the rate)
     pub fn response_db(&self, s: &NeveSettings, f: f64) -> f64 {
-        let rate = 4.0 * self.rate;
+        let rate = self.factor as f64 * self.rate;
         let mut total = 1.0;
         let mut net = AmpNet::new(NODES_A, 1, 7);
         let mut filter = AmpFilter::new(rate);
@@ -939,14 +982,19 @@ impl Neve {
         let makeup = if self.eq_in { 1.0 / (self.rest * self.rest_eq) } else { 1.0 / self.rest };
         let (mic_loading, eq_in, line) = (self.mic_loading, self.eq_in, self.line);
         let (ein, floor) = (self.ein, self.floor);
+        let factor = self.factor;
+        let kick_scale = (factor as f64).sqrt();
         for (c, x) in frame.iter_mut().enumerate().take(self.channels.len()) {
             let ch = &mut self.channels[c];
             let mut buffer = [0.0f32; 8];
-            ch.up.process(&mut buffer, *x);
+            match &mut ch.converters {
+                Converters::Four(up, _) => up.process(&mut buffer, *x),
+                Converters::Two(up, _) => up.process(&mut buffer, *x),
+            }
             // the microphone input's own noise: one draw a sample, an impulse among the four (twice its sigma: the same
             // density), shaped by what follows
-            let mut kick = if line { 0.0 } else { 2.0 * ein * ch.noise.sample() };
-            for v in buffer.iter_mut().take(4) {
+            let mut kick = if line { 0.0 } else { kick_scale * ein * ch.noise.sample() };
+            for v in buffer.iter_mut().take(factor) {
                 let mut s = f64::from(*v) * volts;
                 // the input transformer (the microphone loaded by the input switch)
                 s = if line { ch.line.process(s) } else { ch.mic.process(s * mic_loading) + kick };
@@ -967,7 +1015,11 @@ impl Neve {
                 *v = (ch.bandwidth.process(s) * out_gain / volts) as f32;
             }
             // the output's own noise (white: after the downsampler, at the rate it runs at)
-            *x = ch.down.process(&mut buffer) + (floor * ch.noise.sample() / volts) as f32;
+            let down = match &mut ch.converters {
+                Converters::Four(_, down) => down.process(&mut buffer),
+                Converters::Two(_, down) => down.process(&mut buffer),
+            };
+            *x = down + (floor * ch.noise.sample() / volts) as f32;
         }
     }
 }

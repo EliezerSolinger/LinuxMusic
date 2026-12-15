@@ -140,3 +140,29 @@ fn cost() {
         eprintln!("COST {name}: {:.2} % of a core", 100.0 * t.elapsed().as_secs_f64() / 4.0);
     }
 }
+
+/// LOW LATENCY (tables and roots in place of the circuit's exponentials; the latency is 0 in both modes): the settled
+/// output level of a compressing, limiting unit stays within 0.1 dB of the exact mode's from -30 to 0 dBFS
+#[test]
+fn low_latency_deviation_is_measured_and_small() {
+    let params = [("c_ratio", 3.0), ("c_threshold", 6.0), ("c_gain", 6.0), ("l_in", 1.0)];
+    let low = state(&params).with("lowLatency", Value::text("on"));
+    let exact = state(&params);
+    let mut worst = 0.0f64;
+    for level in [-30.0, -18.0, -10.0, -6.0, 0.0] {
+        let a = db(peak(exact.clone(), 1, level, false)[0], level);
+        let b = db(peak(low.clone(), 1, level, false)[0], level);
+        eprintln!("{level} dBFS: off {a:.3} dB, on {b:.3} dB, difference {:+.3}", b - a);
+        worst = worst.max((b - a).abs());
+    }
+    assert!(worst < 0.1, "{worst}");
+    let d = &lm_plugins_analog::neve33609::DESCRIPTOR;
+    for st in [exact, low] {
+        let registry = Registry::new(&[d]).unwrap();
+        let complete = registry.complete(d.id, &st).unwrap();
+        let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+        let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+        let cx = BuildContext { spec, resources: &resources, channels: 1, offline: false };
+        assert_eq!(registry.build(d.id, &st, &cx).unwrap().latency(), 0);
+    }
+}

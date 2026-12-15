@@ -128,3 +128,98 @@ fn cost() {
         eprintln!("COST {name}: {:.2} % of a core", 100.0 * t.elapsed().as_secs_f64() / 4.0);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// LOW LATENCY
+
+use lm_plugin::testing::Bench as LlBench;
+use lm_plugin::Descriptor;
+
+fn ll_state(params: &[(&str, f64)], low: bool) -> Value {
+    let s = state(params);
+    if low { s.with("lowLatency", Value::text("on")) } else { s }
+}
+
+static LL_TONE: Mutex<(f64, f32)> = Mutex::new((1000.0, 0.5));
+
+fn ll_tone(frame: u64, channel: usize, rate: u32) -> f32 {
+    if channel > 0 {
+        return 0.0;
+    }
+    let (f, a) = *LL_TONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    a * (2.0 * std::f64::consts::PI * f * frame as f64 / f64::from(rate)).sin() as f32
+}
+
+fn ll_impulse(frame: u64, channel: usize, _rate: u32) -> f32 {
+    if channel == 0 && frame == 100 { 0.5 } else { 0.0 }
+}
+
+fn ll_render(d: &'static Descriptor, st: &Value, f: fn(u64, usize, u32) -> f32, seconds: f32) -> (Vec<f32>, u32) {
+    let registry = Registry::new(&[d]).unwrap();
+    let complete = registry.complete(d.id, st).unwrap();
+    let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+    let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+    let cx = BuildContext { spec, resources: &resources, channels: 1, offline: false };
+    let processor = registry.build(d.id, st, &cx).unwrap();
+    let latency = processor.latency();
+    let mut bench = LlBench::effect(processor, spec, 1, 1, f);
+    (bench.render((RATE as f32 * seconds) as usize, 256, &[], false).remove(0), latency)
+}
+
+/// The gain (dB) and what is not the tone (dB under it) over the last second of a 2 s render
+fn ll_tone_gain_and_residual(d: &'static Descriptor, st: &Value, f: f64, amplitude: f32) -> (f64, f64) {
+    let _turn = BENCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    *LL_TONE.lock().unwrap() = (f, amplitude);
+    let (out, _) = ll_render(d, st, ll_tone, 2.0);
+    let x = &out[RATE as usize..];
+    let (mut i, mut q) = (0.0, 0.0);
+    let w = |k: usize| 2.0 * std::f64::consts::PI * f * (k + RATE as usize) as f64 / f64::from(RATE);
+    for (k, v) in x.iter().enumerate() {
+        i += f64::from(*v) * w(k).sin();
+        q += f64::from(*v) * w(k).cos();
+    }
+    let (i, q) = (2.0 * i / x.len() as f64, 2.0 * q / x.len() as f64);
+    let amp = (i * i + q * q).sqrt();
+    let residual: f64 = x.iter().enumerate().map(|(k, v)| (f64::from(*v) - i * w(k).sin() - q * w(k).cos()).powi(2)).sum();
+    let residual = residual / x.len() as f64 / (amp * amp / 2.0);
+    (20.0 * amp.log10(), 10.0 * residual.log10())
+}
+
+/// The latency reported is the impulse's peak, in both modes, and the low latency mode's is shorter
+#[test]
+fn low_latency_reports_the_delay_it_has() {
+    let d = &lm_plugins_analog::neve1073::DESCRIPTOR;
+    let _turn = BENCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut reported = Vec::new();
+    for low in [false, true] {
+        let (out, latency) = ll_render(d, &ll_state(&[], low), ll_impulse, 0.05);
+        let peak = (0..out.len()).max_by(|a, b| out[*a].abs().total_cmp(&out[*b].abs())).unwrap();
+        eprintln!("lowLatency {low}: reports {latency}, impulse peak +{}", peak - 100);
+        assert_eq!(peak - 100, latency as usize);
+        reported.push(latency);
+    }
+    assert!(reported[1] < reported[0]);
+}
+
+/// What the low latency mode costs in sound: the gain and the distortion and aliasing under a tone, clean and driven
+#[test]
+fn low_latency_deviation_is_measured_and_small() {
+    let d = &lm_plugins_analog::neve1073::DESCRIPTOR;
+    // clean (line at unity, half scale): the gain within 0.02 dB up to 10 kHz, 0.15 dB at 18 kHz, nothing added
+    for (f, tolerance) in [(100.0, 0.02), (1000.0, 0.02), (5000.0, 0.02), (10000.0, 0.02), (15000.0, 0.08), (18000.0, 0.15)] {
+        let (g_off, r_off) = ll_tone_gain_and_residual(d, &ll_state(&[], false), f, 0.5);
+        let (g_on, r_on) = ll_tone_gain_and_residual(d, &ll_state(&[], true), f, 0.5);
+        eprintln!("clean {f} Hz: gain {:+.3} dB, residual off {r_off:.1} on {r_on:.1} dB", g_on - g_off);
+        assert!((g_on - g_off).abs() < tolerance, "{f}: {}", g_on - g_off);
+        assert!(r_on < -85.0, "{f}: {r_on}");
+    }
+    // driven (+20 dB into the saturation, 15 kHz): the first overtones alias; the mode keeps them under -35 dB
+    let driven = [("lineGain", 6.0)];
+    for (f, floor) in [(10000.0, -30.0), (15000.0, -38.0)] {
+        let (g_off, r_off) = ll_tone_gain_and_residual(d, &ll_state(&driven, false), f, 0.5);
+        let (g_on, r_on) = ll_tone_gain_and_residual(d, &ll_state(&driven, true), f, 0.5);
+        eprintln!("driven {f} Hz: gain {:+.3} dB, residual off {r_off:.1} on {r_on:.1} dB", g_on - g_off);
+        assert!((g_on - g_off).abs() < 0.4, "{f}: {}", g_on - g_off);
+        assert!(r_on < floor, "{f}: {r_on}");
+    }
+}

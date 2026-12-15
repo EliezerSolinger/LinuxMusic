@@ -12,6 +12,10 @@
 //! ±18 dB, 1 ±12 dB; 0), `midQ` (switch, high Q; off) and `lowPass` (0 off, 1–5: 18, 14, 10, 8, 6 kHz; 0), and its
 //! `highPass` steps are 45, 70, 160, 360 Hz.
 //!
+//! Version 2 adds the field `lowLatency` (choice, off: the sound as it was). On, the nonlinear chain runs at 2 times the
+//! rate instead of 4: half the cost and one half-band stage's delay less, with the saturating parts' aliasing a little
+//! higher (see `docs/analogicos.md`).
+//!
 //! A mono channel is one amplifier; a stereo one a matched pair (the same controls); more channels, pairs and a last unit.
 
 use std::any::Any;
@@ -63,12 +67,31 @@ pub(crate) fn no_ports(_: &Value) -> Ports {
 
 /// The schema of a model's plugin: its type name and parameters
 pub(crate) fn schema(type_name: &'static str, params: &[Param]) -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new(type_name, 1);
+    let mut s = NodeSchema::new(type_name, 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale) in params {
         s = s.param(ParamSpec::new(key, *min, *max, *def).scale(*scale));
     }
-    vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false))]
+    vec![
+        s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn())
+            .field(FieldSpec::bool("reference", false))
+            .field(FieldSpec::choice("lowLatency", LOW_LATENCY, "off")),
+    ]
 }
+
+/// The choices of the `lowLatency` field
+pub(crate) const LOW_LATENCY: &[&str] = &["off", "on"];
+
+/// Version 1 had no low latency switch: it is off
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(state.with("lowLatency", Value::text("off")))
+}
+
+/// The latency (frames) at 4 times and at 2 times the rate
+const LATENCY: u32 = 6;
+const LATENCY_LOW: u32 = 5;
+
+/// The length of the crossfade when the mode changes under a running signal
+const FADE_SECONDS: f64 = 0.010;
 
 fn schemas() -> Vec<NodeSchema> {
     schema("plugin:neve1073", &PARAMS)
@@ -143,6 +166,11 @@ pub(crate) struct NeveProcessor {
     channels: usize,
     knobs: Knobs,
     unit: Option<u64>,
+    low_latency: bool,
+    /// The units of the other mode that were running when this one took over, and the frames of the fade done: they
+    /// fade out while the new ones fade in (the two modes' states cannot be exchanged)
+    fading: Option<(Vec<Neve>, usize)>,
+    fade_length: usize,
 }
 
 impl std::fmt::Debug for NeveProcessor {
@@ -175,19 +203,36 @@ impl NeveProcessor {
 
     fn run(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
         let mut channel = 0;
-        for unit in &mut self.units {
+        let fade_length = self.fade_length;
+        for (k, unit) in self.units.iter_mut().enumerate() {
             let width = unit.channels();
             for i in at..at + n {
                 let mut frame = [0.0f32; 2];
                 for (c, x) in frame.iter_mut().enumerate().take(width) {
                     *x = cx.buffers.in_out(channel + c)[i];
                 }
-                unit.process(&mut frame[..width]);
+                if let Some((old, done)) = self.fading.as_mut() {
+                    let mut kept = frame;
+                    old[k].process(&mut kept[..width]);
+                    unit.process(&mut frame[..width]);
+                    let w = ((*done + i - at) as f32 / fade_length as f32).min(1.0);
+                    for (x, o) in frame.iter_mut().zip(kept).take(width) {
+                        *x = *x * w + o * (1.0 - w);
+                    }
+                } else {
+                    unit.process(&mut frame[..width]);
+                }
                 for (c, x) in frame.iter().enumerate().take(width) {
                     cx.buffers.in_out(channel + c)[i] = *x;
                 }
             }
             channel += width;
+        }
+        if let Some((_, done)) = self.fading.as_mut() {
+            *done += n;
+            if *done >= fade_length {
+                self.fading = None;
+            }
         }
     }
 }
@@ -218,6 +263,13 @@ impl Processor for NeveProcessor {
 
     fn reset(&mut self) {
         self.units.iter_mut().for_each(Neve::reset);
+        self.fading = None;
+    }
+
+    /// The oversampling converters' delay and the chain's, as an impulse shows it (the peak of the response): 6 frames
+    /// at 4 times, 5 at 2 times
+    fn latency(&self) -> u32 {
+        if self.low_latency { LATENCY_LOW } else { LATENCY }
     }
 
     fn adopt(&mut self, old: &mut dyn Processor) -> Adopted {
@@ -227,6 +279,15 @@ impl Processor for NeveProcessor {
             || old.units.first().map(Neve::model) != self.units.first().map(Neve::model)
         {
             return Adopted::No;
+        }
+        if old.low_latency != self.low_latency {
+            // the other mode's units keep running for the length of a short fade, the new ones start at rest
+            let mut units = std::mem::take(&mut old.units);
+            let s = self.knobs.settings();
+            units.iter_mut().for_each(|u| u.set(&s));
+            self.fading = Some((units, 0));
+            self.apply();
+            return Adopted::Yes;
         }
         std::mem::swap(&mut self.units, &mut old.units);
         self.apply();
@@ -252,6 +313,7 @@ pub(crate) fn build_model(
             knobs.values[slot] = view.param_f32(key)?;
         }
     }
+    let low_latency = view.choice("lowLatency", |k| LOW_LATENCY.iter().position(|c| *c == k))? == 1;
     let unit = if view.boolean("reference")? { None } else { Some(view.int("unit")? as u64) };
     let channels = usize::from(cx.channels).max(1);
     let rate = f64::from(cx.spec.sample_rate);
@@ -261,11 +323,12 @@ pub(crate) fn build_model(
     while left > 0 {
         let width = left.min(2);
         let seed = unit.map(|u| u.wrapping_add(index.wrapping_mul(0x9e37_79b9_7f4a_7c15)));
-        units.push(Neve::new(model, rate, seed, width));
+        units.push(Neve::with_low_latency(model, rate, seed, width, low_latency));
         left -= width;
         index += 1;
     }
-    let mut p = NeveProcessor { params, units, channels, knobs, unit };
+    let fade_length = ((FADE_SECONDS * rate) as usize).max(1);
+    let mut p = NeveProcessor { params, units, channels, knobs, unit, low_latency, fading: None, fade_length };
     p.apply();
     Ok(Box::new(p))
 }

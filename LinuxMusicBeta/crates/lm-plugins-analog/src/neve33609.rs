@@ -2,7 +2,10 @@
 //! THRESHOLD, RATIO, RECOVERY, GAIN, IN; LIMIT THRESHOLD, RECOVERY, ATTACK, IN), STEREO (the control lines tied) and
 //! BY-PASS.
 //!
-//! State, version 1: per channel (the second channel's keys end in `2`): `c_threshold` (0 to 15: -20 to +10 dBu in
+//! State, version 2 (version 1 without `lowLatency`): the field `lowLatency` (choice, off) trades a little of the
+//! circuit's fidelity for less CPU (tables and roots where the circuit has exponentials; the latency is 0 either way).
+//!
+//! Parameters: per channel (the second channel's keys end in `2`): `c_threshold` (0 to 15: -20 to +10 dBu in
 //! steps of 2; 10 is 0 dBu), `c_ratio` (0 to 4: 1.5, 2, 3, 4, 6; 1), `c_recovery` (0 to 5: 100, 400, 800, 1500 ms,
 //! AUTO 1, AUTO 2; 1), `c_gain` (0 to 20 dB; 0), `c_in` (on), `l_threshold` (0 to 11: +4 to +15 dBu; 4 is +8),
 //! `l_recovery` (0 to 5: 50, 100, 200, 800 ms, AUTO 1, AUTO 2; 1), `l_attack` (0 slow, 1 fast; 0), `l_in` (off); `stereo`
@@ -84,11 +87,23 @@ fn params() -> Vec<(&'static str, f64, f64, f64, Scale)> {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:neve33609", 1);
+    let mut s = NodeSchema::new("plugin:neve33609", 2).upgrade(1, upgrade_1);
     for (key, min, max, def, scale) in params() {
         s = s.param(ParamSpec::new(key, min, max, def).scale(scale));
     }
-    vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false))]
+    vec![
+        s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn())
+            .field(FieldSpec::bool("reference", false))
+            .field(FieldSpec::choice("lowLatency", LOW_LATENCY, "off")),
+    ]
+}
+
+/// The choices of the `lowLatency` field
+const LOW_LATENCY: &[&str] = &["off", "on"];
+
+/// Version 1 had no low latency switch: it is off
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(state.with("lowLatency", Value::text("off")))
 }
 
 struct Neve33609Processor {
@@ -99,6 +114,7 @@ struct Neve33609Processor {
     squares: [f64; 2],
     count: usize,
     unit: Option<u64>,
+    low_latency: bool,
 }
 
 impl std::fmt::Debug for Neve33609Processor {
@@ -137,6 +153,7 @@ impl Neve33609Processor {
         let s = settings(&self.knobs);
         for unit in &mut self.units {
             unit.set(&s);
+            unit.set_low_latency(self.low_latency);
         }
     }
 
@@ -241,6 +258,7 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         *k = view.param_f32(key)?;
     }
     let ranges = list.iter().map(|p| (p.1 as f32, p.2 as f32)).collect();
+    let low_latency = view.choice("lowLatency", |k| LOW_LATENCY.iter().position(|c| *c == k))? == 1;
     let unit = if view.boolean("reference")? { None } else { Some(view.int("unit")? as u64) };
     let channels = usize::from(cx.channels).max(1);
     let rate = f64::from(cx.spec.sample_rate);
@@ -254,7 +272,7 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         left -= width;
         index += 1;
     }
-    let mut p = Neve33609Processor { units, channels, knobs, ranges, squares: [0.0; 2], count: 0, unit };
+    let mut p = Neve33609Processor { units, channels, knobs, ranges, squares: [0.0; 2], count: 0, unit, low_latency };
     p.apply();
     Ok(Box::new(p))
 }

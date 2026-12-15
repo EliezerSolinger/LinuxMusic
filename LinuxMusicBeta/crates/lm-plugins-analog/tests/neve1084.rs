@@ -128,3 +128,35 @@ fn cost() {
         eprintln!("COST {name}: {:.2} % of a core", 100.0 * t.elapsed().as_secs_f64() / 4.0);
     }
 }
+
+fn ll_impulse(frame: u64, channel: usize, _rate: u32) -> f32 {
+    if channel == 0 && frame == 100 { 0.5 } else { 0.0 }
+}
+
+/// LOW LATENCY: the latency reported is the impulse's peak in both modes, and the mode's is shorter
+#[test]
+fn low_latency_reports_the_delay_it_has() {
+    let d = &lm_plugins_analog::neve1084::DESCRIPTOR;
+    let _turn = BENCH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut reported = Vec::new();
+    for low in [false, true] {
+        let mut st = state(&[]);
+        if low {
+            st = st.with("lowLatency", Value::text("on"));
+        }
+        let registry = Registry::new(&[d]).unwrap();
+        let complete = registry.complete(d.id, &st).unwrap();
+        let resources = test_resources(registry.schemas(), &d.type_name(), &complete, RATE);
+        let spec = ProcessSpec { sample_rate: RATE, max_block: 256 };
+        let cx = BuildContext { spec, resources: &resources, channels: 1, offline: false };
+        let processor = registry.build(d.id, &st, &cx).unwrap();
+        let latency = processor.latency();
+        let mut bench = Bench::effect(processor, spec, 1, 1, ll_impulse);
+        let out = bench.render(2400, 256, &[], false).remove(0);
+        let peak = (0..out.len()).max_by(|a, b| out[*a].abs().total_cmp(&out[*b].abs())).unwrap();
+        eprintln!("lowLatency {low}: reports {latency}, impulse peak +{}", peak - 100);
+        assert_eq!(peak - 100, latency as usize);
+        reported.push(latency);
+    }
+    assert!(reported[1] < reported[0]);
+}

@@ -36,7 +36,12 @@
 //!   (default 100: the clean low end is the low band's own); the OUTPUT level; an op-amp curve at 2.0 (24 dB over 0
 //!   VU, clean up to 70 % of it) so that nothing goes past the rails, and the box's floor, a hiss at -100 dBFS.
 //!
-//! State, version 1: per band `n` (1 to 3) the parameters `drive<n>` (0-40 dB; 0, 15, 14), `tone<n>` (-100 to 100 %, 0),
+//! LOW LATENCY (field `lowLatency`, off): the shapers run at twice the engine's rate instead of eight times (the dry
+//! side too, so the paths stay aligned): a shorter half-band delay (`LATENCY_LOW` samples), a third of the converters'
+//! work and a quarter of the shapers', and more of the shapers' harmonics folded back above 8 kHz (measured in
+//! `docs/analogicos.md`).
+//!
+//! State, version 2 (1 had no `lowLatency`): per band `n` (1 to 3) the parameters `drive<n>` (0-40 dB; 0, 15, 14), `tone<n>` (-100 to 100 %, 0),
 //! `level<n>` (-24 to 12 dB, 0), the switches `solo<n>` and `mute<n>` (off) and the field `type<n>` (a choice: `clean`,
 //! `tube`, `transistor`, `fuzz`; `clean`, `tube`, `transistor`); then `lowSplit` (50-400 Hz, 150), `highSplit`
 //! (500-5000 Hz, 1500), `blend` (0-100 %, 100), the switch `lowTight` (off), `tightAmount` (0-100 %, 50) and `output`
@@ -54,6 +59,8 @@ use lm_dsp::oversampling::{Downsampler, Upsampler};
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
+
+use crate::low_latency;
 
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
 
@@ -129,12 +136,13 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: 16 }),
     build,
-    tests: TestHints::new(),
+    // (the two modes' converters differ: a change of mode replaces the processor, the engine crossfades)
+    tests: TestHints { no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     const DRIVES: [f64; BANDS] = [0.0, 15.0, 14.0];
-    let mut s = NodeSchema::new("plugin:bassdrive", 1);
+    let mut s = NodeSchema::new("plugin:bassdrive", 2).upgrade(1, low_latency::upgrade);
     for (b, drive) in DRIVES.into_iter().enumerate() {
         let n = b + 1;
         let key = |name: &str| -> &'static str { Box::leak(format!("{name}{n}").into_boxed_str()) };
@@ -156,7 +164,7 @@ fn schemas() -> Vec<NodeSchema> {
         let default = [Kind::Clean, Kind::Tube, Kind::Transistor][b];
         s = s.field(FieldSpec::choice(key, &KIND_KEYS, default.key()));
     }
-    vec![s]
+    vec![s.field(low_latency::field())]
 }
 
 /// The shaper's clip: the curve's unit is two times 0 VU
@@ -166,6 +174,9 @@ const RAILS: f32 = NOMINAL * 15.848_932;
 const HISS: f32 = -100.0;
 /// The oversampling's delay, in samples
 pub const LATENCY: u32 = 8;
+/// The same at two times (the low latency mode): where a click's peak comes out at the default splits (4 to 8 at the
+/// wide ones, the crossover's all-pass being most of it)
+pub const LATENCY_LOW: u32 = 6;
 const BIAS: f32 = 0.5;
 /// The coefficients and the tilt's frequency are made again every this many samples while a split glides
 const EVERY: u32 = 8;
@@ -263,11 +274,65 @@ impl SplitSide {
     }
 }
 
+/// A path's oversampling converters: 8 times, or 2 times in the low latency mode
+#[derive(Clone)]
+enum Conv {
+    Eight(Upsampler<3>, Downsampler<3>),
+    Two(Upsampler<1>, Downsampler<1>),
+}
+
+impl Conv {
+    fn new(rate: f32, low: bool) -> Self {
+        if low {
+            Self::Two(Upsampler::new(rate), Downsampler::new(rate))
+        } else {
+            Self::Eight(Upsampler::new(rate), Downsampler::new(rate))
+        }
+    }
+
+    /// The samples a sample becomes
+    #[inline]
+    fn factor(&self) -> usize {
+        match self {
+            Self::Eight(..) => 8,
+            Self::Two(..) => 2,
+        }
+    }
+
+    #[inline]
+    fn up(&mut self, out: &mut [f32; 8], x: f32) {
+        match self {
+            Self::Eight(u, _) => u.process(out, x),
+            Self::Two(u, _) => u.process(out, x),
+        }
+    }
+
+    #[inline]
+    fn down(&mut self, buf: &mut [f32; 8]) -> f32 {
+        match self {
+            Self::Eight(_, d) => d.process(buf),
+            Self::Two(_, d) => d.process(buf),
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Self::Eight(u, d) => {
+                u.reset();
+                d.reset();
+            }
+            Self::Two(u, d) => {
+                u.reset();
+                d.reset();
+            }
+        }
+    }
+}
+
 /// What a band keeps of each side
 #[derive(Clone)]
 struct BandSide {
-    up: Upsampler<3>,
-    down: Downsampler<3>,
+    conv: Conv,
     dc: [f64; 2],
     /// The mean of the shaper's output, for the compensation
     dcm: f64,
@@ -275,13 +340,12 @@ struct BandSide {
 }
 
 impl BandSide {
-    fn new(rate: f32) -> Self {
-        Self { up: Upsampler::new(rate), down: Downsampler::new(rate), dc: [0.0; 2], dcm: 0.0, tilt: 0.0 }
+    fn new(rate: f32, low: bool) -> Self {
+        Self { conv: Conv::new(rate, low), dc: [0.0; 2], dcm: 0.0, tilt: 0.0 }
     }
 
     fn reset(&mut self) {
-        self.up.reset();
-        self.down.reset();
+        self.conv.reset();
         self.dc = [0.0; 2];
         self.dcm = 0.0;
         self.tilt = 0.0;
@@ -300,7 +364,7 @@ struct Sound {
     tilt_set: [f64; BANDS],
     tick: u32,
     bands: [[BandSide; 2]; BANDS],
-    dry: [(Upsampler<3>, Downsampler<3>); 2],
+    dry: [Conv; 2],
     // smoothed knobs
     drive: [f64; BANDS],
     tone: [f64; BANDS],
@@ -322,7 +386,7 @@ struct Sound {
 }
 
 impl Sound {
-    fn new(rate: f32, seed: u64) -> Self {
+    fn new(rate: f32, seed: u64, low: bool) -> Self {
         Self {
             primed: false,
             xo: [SplitSide::default(); 2],
@@ -331,8 +395,8 @@ impl Sound {
             tilt_c: [[1.0, 0.0, 0.0]; BANDS],
             tilt_set: [f64::NAN; BANDS],
             tick: 0,
-            bands: std::array::from_fn(|_| [BandSide::new(rate), BandSide::new(rate)]),
-            dry: std::array::from_fn(|_| (Upsampler::new(rate), Downsampler::new(rate))),
+            bands: std::array::from_fn(|_| [BandSide::new(rate, low), BandSide::new(rate, low)]),
+            dry: std::array::from_fn(|_| Conv::new(rate, low)),
             drive: [1.0; BANDS],
             tone: [0.0; BANDS],
             level: [1.0; BANDS],
@@ -359,6 +423,8 @@ struct BassDrive {
     before: [Kind; BANDS],
     fade: [f32; BANDS],
     rate: f64,
+    /// The low latency mode (2 times oversampling instead of 8)
+    low: bool,
     s: Sound,
 }
 
@@ -367,8 +433,16 @@ fn lin(db: f64) -> f64 {
 }
 
 impl BassDrive {
-    fn new(knobs: Knobs<COUNT>, kinds: [Kind; BANDS], rate: f32, seed: u64) -> Self {
-        Self { knobs, kinds, before: kinds, fade: [1.0; BANDS], rate: f64::from(rate), s: Sound::new(rate, seed) }
+    fn new(knobs: Knobs<COUNT>, kinds: [Kind; BANDS], rate: f32, seed: u64, low: bool) -> Self {
+        Self {
+            knobs,
+            kinds,
+            before: kinds,
+            fade: [1.0; BANDS],
+            rate: f64::from(rate),
+            low,
+            s: Sound::new(rate, seed, low),
+        }
     }
 
     /// The two splits' target frequencies: the high one at least a half octave over the low one
@@ -430,7 +504,7 @@ impl BassDrive {
 
 impl Effect for BassDrive {
     fn latency(&self) -> u32 {
-        LATENCY
+        if self.low { LATENCY_LOW } else { LATENCY }
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -565,12 +639,13 @@ impl Effect for BassDrive {
                     let side = &mut self.s.bands[b][ch];
                     let xin = raw[b][ch] as f32;
                     let mut buf = [0.0f32; 8];
-                    side.up.process(&mut buf, xin);
+                    side.conv.up(&mut buf, xin);
+                    let n = side.conv.factor();
                     if shaped {
                         // the shaper's own output (what the compensation measures) goes in, times the gain that
                         // brings it back to the clean level, by the share the drive has taken
                         let (mut sum, mut squares) = (0.0f64, 0.0f64);
-                        for v in &mut buf[..8] {
+                        for v in &mut buf[..n] {
                             let new = shape(tab, kind, *v, dg);
                             let sh = if fade < 1.0 { before_mix(shape(tab, before, *v, dg), new, fade) } else { new };
                             sum += f64::from(sh);
@@ -578,10 +653,10 @@ impl Effect for BassDrive {
                             *v += w * (sh * gain - *v);
                         }
                         // (the power without the DC a lopsided curve makes, which a 5 Hz blocker takes out)
-                        side.dcm = flush(side.dcm + (sum / 8.0 - side.dcm) * k_dc);
-                        ey += squares / 8.0 - 2.0 * side.dcm * sum / 8.0 + side.dcm * side.dcm;
+                        side.dcm = flush(side.dcm + (sum / n as f64 - side.dcm) * k_dc);
+                        ey += squares / n as f64 - 2.0 * side.dcm * sum / n as f64 + side.dcm * side.dcm;
                     }
-                    let mut y = f64::from(side.down.process(&mut buf));
+                    let mut y = f64::from(side.conv.down(&mut buf));
                     if dc_on {
                         let out = flush(y - side.dc[0] + dc_r * side.dc[1]);
                         side.dc = [flush(y), out];
@@ -615,10 +690,10 @@ impl Effect for BassDrive {
             // the dry side (the same delay), the blend, the output stage
             let mut out = [0.0f32; 2];
             for ch in 0..2 {
-                let (up, down) = &mut self.s.dry[ch];
+                let conv = &mut self.s.dry[ch];
                 let mut buf = [0.0f32; 8];
-                up.process(&mut buf, dry_in[ch] as f32);
-                let dry = f64::from(down.process(&mut buf));
+                conv.up(&mut buf, dry_in[ch] as f32);
+                let dry = f64::from(conv.down(&mut buf));
                 let mixed = (dry + self.s.blend * (wet[ch] - dry)) * self.s.output;
                 out[ch] = Colour::OpAmp.shape_fast(tab, mixed as f32 / RAILS) * RAILS;
             }
@@ -634,9 +709,8 @@ impl Effect for BassDrive {
         for side in s.bands.iter_mut().flatten() {
             side.reset();
         }
-        for (up, down) in &mut s.dry {
-            up.reset();
-            down.reset();
+        for conv in &mut s.dry {
+            conv.reset();
         }
         s.ms_in = [0.0; BANDS];
         s.ms_out = [0.0; BANDS];
@@ -650,6 +724,10 @@ impl Effect for BassDrive {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
+        // (the two modes' converters differ: the engine's replacement crossfade covers a change of mode)
+        if old.low != self.low {
+            return false;
+        }
         self.knobs.adopt(&old.knobs);
         std::mem::swap(&mut self.s, &mut old.s);
         // (the old sound's smoothed knobs are where the glide starts; its curves crossfade into the new ones)
@@ -689,10 +767,11 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         *kind = view.choice(key, Kind::from_key)?;
     }
     let rate = cx.spec.sample_rate as f32;
+    let low = low_latency::read(state)?;
     let mut seed = 0xba55_d21eu64;
     EffectProcessor::build(cx, || {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        Ok(BassDrive::new(knobs.clone(), kinds, rate, seed))
+        Ok(BassDrive::new(knobs.clone(), kinds, rate, seed, low))
     })
 }
 
@@ -737,7 +816,7 @@ mod tests {
         now[BLEND] = 100.0;
         now[TIGHT] = 1.0;
         now[AMOUNT] = 50.0;
-        let mut d = BassDrive::new(Knobs::from_values(now), [Kind::Tube, Kind::Fuzz, Kind::Transistor], 48_000.0, 1);
+        let mut d = BassDrive::new(Knobs::from_values(now), [Kind::Tube, Kind::Fuzz, Kind::Transistor], 48_000.0, 1, false);
         let mut frames = vec![[0.0f32; 2]; 256];
         let mut t = 0u64;
         for _ in 0..188 {

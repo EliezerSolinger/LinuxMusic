@@ -740,6 +740,15 @@ próximo.
       10 kHz (o manual: no máximo 0,07 %), +26 dBu passa com 0,5 %; ruído de linha -82,6 dBu (o manual: -83 em 22 kHz)
       e EIN -125,1 dBu a 60 dB; o núcleo do transformador contra o motor de circuito (o mesmo núcleo: 1e-10 V).
     - Custo: 2,4 a 2,7 % de um núcleo, estéreo a 48 kHz (a máquina carregada; `tests/neve1073.rs` `cost`).
+    - Chave LOW LATENCY (15/12; campo `lowLatency`, `off` por padrão, estado versão 2; vale para o 1073 e o 1084): ligada, a
+      cadeia não linear roda a 2x a taxa em vez de 4x (um só estágio de meia banda): latência 5 quadros (0,10 ms) em vez de
+      6 (0,125 ms), conferida com um impulso; CPU 0,9 a 1,05 % em vez de 2,1 a 2,4 % de um núcleo (estéreo, 48 kHz, 2,3x
+      menos). Perda medida (`tests/neve1073.rs`, `low_latency_*`): linha limpa, ganho dentro de 0,003 dB até 10 kHz,
+      -0,04 dB em 15 kHz, -0,09 dB em 18 kHz, resíduo (tudo que não é o tom) -98 dB nos dois modos; com +20 dB de ganho
+      (saturando) o 15 kHz perde 0,25 dB e o resíduo sobe de -60 para -40 dB (o aliasing do limite suave e dos núcleos),
+      10 kHz -0,06 dB e -34,6 para -33,6 dB. Desligada o som é idêntico bit a bit ao anterior. Mudar a chave sob som troca
+      as unidades com um fade de 10 ms (as duas estruturas não trocam memória). Falta a chave na face
+      (`panels/neve1073.rs`, `panels/neve1084.rs`).
     - Parâmetros do plugin: `source` (0 microfone, 1 linha), `micGain` (0 a 12: +20 a +80 dB), `lineGain` (0 a 6: -10 a +20
       dB), `micImpedance` (0 300 Ω, 1 1200 Ω), `eqIn`, `highGain`/`lowGain` (-16 a +16 dB), `midGain` (-18 a +18),
       `lowFrequency` (0 a 3), `midFrequency` (0 a 5), `highPass` (0 desligado, 1 a 4), `phase`, `output` (-40 a 0 dB); o 1084
@@ -810,6 +819,14 @@ próximo.
     (6 pontos, 2:1 em -20 e limite +8): até 0,31 dB; ruído -74,2 e -54,2 dBu.
   - Custo: 1,6 a 1,7 % de um núcleo, estéreo a 48 kHz, compressor e limitador ligados (`tests/neve33609.rs` `cost`; a
     máquina carregada chegou a 3,7 %).
+  - Chave LOW LATENCY (15/12; campo `lowLatency`, `off` por padrão, estado versão 2): ligada, a exponencial da ponte vira
+    tabela (4x a resolução do ajuste, em ganho), o limite suave do estágio de saída usa raízes, o Newton do detector cai
+    de 4 para 3 passos e o índice da rede de razão sai da tensão da junção (sem exp nem log). Latência 0 nos dois modos
+    (o aparelho não tem filtro que atrase). CPU 1,0 % em vez de 1,8 a 2,3 % de um núcleo (estéreo, 48 kHz; só o DSP,
+    `process`: 2,0x mais rápido). Perda medida (compressor 3:1, limitador ligado, degraus de -26 a -6 dBFS): erro da
+    saída -59,5 dB (ESR) contra o modo exato, o pior desvio instantâneo da redução 0,15 dB (nos ataques), no regime
+    0,01 a 0,02 dB; nível assentado de -30 a 0 dBFS igual a 0,001 dB. Desligada é idêntica bit a bit. O estado é o mesmo
+    nos dois modos: trocar a chave não faz clique. Falta a chave na face (`panels/neve33609.rs`).
   - Parâmetros do plugin `neve33609` (por canal, o segundo com sufixo `2`): `c_threshold` (0 a 15: -20 a +10 dBu de 2 em 2;
     10), `c_ratio` (0 a 4: 1,5, 2, 3, 4, 6; 1), `c_recovery` (0 a 5: 100, 400, 800, 1500 ms, AUTO 1, AUTO 2; 1), `c_gain`
     (0 a 20 dB; 0), `c_in` (ligado), `l_threshold` (0 a 11: +4 a +15 dBu; 4 = +8), `l_recovery` (0 a 5: 50, 100, 200,
@@ -835,3 +852,51 @@ próximo.
     circuito; o ganho do estágio do limiar do compressor tem um fator achado (0,5175) e uma saturação (74 para 56 de ganho
     até +10 dBu na entrada) em vez de equações do estágio de TR2/TR15; a ligação estéreo vale a maior das duas linhas
     (o aparelho soma as correntes de TR1 nos dois divisores) e não foi confrontada com um circuito de dois canais.
+
+## Chave LOW LATENCY: phaser e bassdrive (efeitos, 15/12)
+
+Campo `lowLatency` (`off`/`on`, `off` por padrão; estado versão 2, a versão 1 sobe com `off`). Desligada o som é idêntico
+bit a bit ao de antes. Mudar a chave sob som troca o processador (as conversões diferem) e o motor faz o fade da troca.
+Faltam as chaves nas faces (`panels/rack/phaser.rs` e `panels/rack/bassdrive.rs`).
+
+- **phaser** (KELVARD PS-12): ligada, a cadeia roda à taxa do motor em vez de 2x (sem o par de meia banda) e só as células
+  até a derivação ouvida são calculadas. Latência 0 em vez de 4 quadros (0,083 ms; medida pela fase 300/600 Hz: 0,42 e
+  4,17); CPU 0,6 a 1,3 % em vez de 2,4 % de um núcleo (estéreo, 48 kHz). Perda (varredura parada, MIX 100 %, tom
+  -12 dBFS): ganho -0,006 dB; resíduo (harmônicas das células dobradas) igual até 3 kHz, 6 kHz -49,5 contra -46,9 dB,
+  10 kHz -49 contra -58 dB, 15 kHz -32,5 contra -70 dB; com DRIVE 18 dB e sinal quente o 200 Hz muda 1,3 dB; com
+  realimentação de 70 % o atraso de uma amostra do laço dobra: 8 estágios, o ganho muda +1,4 dB em 10 kHz e -4,5 dB em
+  15 kHz.
+- **bassdrive** (ROADWORTHY BD-3): ligada, os formatadores rodam a 2x (e o lado seco, para ficar alinhado) em vez de 8x.
+  Latência anunciada 6 em vez de 8 quadros (o pico do clique nos cortes padrão: 6 e 8; nos cortes extremos 4 a 8 contra
+  8 a 9; o all-pass do divisor é a maior parte); CPU 0,9 % em vez de 2,0 % de um núcleo (estéreo, 48 kHz). Perda (DRIVE
+  30 dB nas bandas 2 e 3, tom -10 dBFS): ganho até 0,12 dB (3 kHz), resíduo (as harmônicas do formatador mais o que
+  dobra) igual a 0,5 dB até 6 kHz; 10 kHz -14,5 contra -31 dB e 15 kHz -12 contra -27 dB (tubo/transistor; fuzz -14 contra
+  -26 e -11 contra -24).
+
+- [x] Chave LOW LATENCY dos sete pedais e aparelhos pesados (15/12): o campo `lowLatency` ("off" por padrão, "on") baixa a
+      latência e a CPU com os métodos mais leves; "off" é o som de antes, idêntico bit a bit (teste `low_latency_off_is_the_old_sound`,
+      com os hashes de antes da chave). Trocar o modo tocando refaz o processador, que mantém as unidades velhas 15 ms e faz
+      um fade cruzado (sem clique; o eco da fita do RE-201 e a cauda dos reverbs recomeçam vazios). Esquema com a versão
+      seguinte e `upgrade` que põe "off" (fixture de cada versão anterior). Custo em % de um núcleo (estéreo, 48 kHz, estado
+      padrão, `plugin_costs`) e latência em quadros, off -> on:
+  - `dynacomp`: 2x -> 1x. CPU 3,39 -> 1,80 %; latência 4 -> 0 (0,083 ms -> 0); ESR com o atraso alinhado -25,5 dB (material
+    do teste de custo) e -29,0 dB (frase de guitarra); curva de compressão a 1 kHz (-46, -26, -6 dBFS) dentro de 0,002 dB;
+    perde o antialias: a dobra de um seno de 3,3 kHz (-12 dBFS) em 18,3 kHz fica a -83 dBc contra -134 dBc.
+  - `ce2`: 2x -> 1x. CPU 2,16 -> 1,21 %; latência 4 -> 0; ESR -24,5 e -27,3 dB; nível dentro de 0,03 dB até 8 kHz e -0,25 dB
+    a 12 kHz (o trapézio dos estágios a 48 kHz).
+  - `dd3`: 4x -> 2x e o clipe do somador com uma potência em vez de potência, log e exp. CPU 2,32 -> 0,86 %; a latência
+    anunciada continua 0 (o seco passa direto; o eco sai uma amostra mais cedo); ESR só do molhado -34,0 e -28,0 dB; nível
+    dentro de 0,07 dB até 4 kHz, -0,41 dB a 8 kHz e -1,48 dB a 12 kHz (já 50 dB abaixo nos filtros do pedal).
+  - `re201` e `fender6g15`: o tanque de molas leve (`Tank::light`: 30 e 6 estágios de dispersão por mola em vez de 60 e 12,
+    com o coeficiente do all-pass esticado para o mesmo atraso nos graves, o comprimento do chirp); o 6G15 também roda o
+    driver a 2x em vez de 4x. CPU RE-201 3,03 -> 1,98 %, 6G15 2,68 -> 1,71 %; latência 0 -> 0 (o seco passa direto). Perda
+    (resposta a um impulso, espectro suavizado em terço de oitava de 100 Hz a 10 kHz): RE-201 1,00 dB de média (máx. 2,9),
+    tempo de decaimento 1,98 s nos dois; 6G15 1,34 dB de média (máx. 7,6), decaimento 1,54 -> 1,80 s (as molas leves
+    ecoam um pouco mais "em pico"); corrente da bobina do 6G15 dentro de 0,16 dB (200 Hz a 9 kHz, até 2 V).
+  - `emt140`: um terço dos modos (1304 em vez de cerca de 3400: o desbaste passa de 600/f a 200/f acima de 200 Hz, os
+    mesmos modos escolhidos pelo mesmo hash, a mesma lei de decaimento). CPU 3,30 -> 1,49 %; latência 0 -> 0 (o seco
+    passa direto); espectro suavizado 2,3 dB de média (a placa cheia já tem essa dispersão), decaimento 2,26 -> 2,22 s.
+  - `fairchild670`: o motor por equações a 2x em vez de 4x. CPU 2,45 -> 1,28 %; latência 5 -> 4 quadros; ESR -27,6 e -31,6 dB
+    (atraso alinhado); nível a 1 kHz dentro de 0,05 dB em -30, -12 e -3 dBFS (a compressão não muda); 8 kHz +0,30 dB;
+    dobras de um seno de 3,3 kHz (-3 dBFS) a -83 e -79 dBc contra -101 e -103 dBc.
+  - As caras ainda precisam da chave: `crates/lm-gui-plugins/src/panels/rack/{dynacomp,ce2,dd3,re201,fender6g15,emt140,fairchild670}.rs`.

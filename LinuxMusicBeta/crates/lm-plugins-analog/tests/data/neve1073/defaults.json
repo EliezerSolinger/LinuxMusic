@@ -1,6 +1,7 @@
 {
   "plugin:neve1073": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "eqIn": 1.0,
         "highGain": 0.0,
@@ -19,6 +20,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

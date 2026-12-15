@@ -1,0 +1,26 @@
+{
+  "params": {
+    "bypass": 0.0,
+    "c_gain": 0.0,
+    "c_gain2": 0.0,
+    "c_in": 1.0,
+    "c_in2": 1.0,
+    "c_ratio": 1.0,
+    "c_ratio2": 1.0,
+    "c_recovery": 1.0,
+    "c_recovery2": 1.0,
+    "c_threshold": 10.0,
+    "c_threshold2": 10.0,
+    "l_attack": 0.0,
+    "l_attack2": 0.0,
+    "l_in": 0.0,
+    "l_in2": 0.0,
+    "l_recovery": 1.0,
+    "l_recovery2": 1.0,
+    "l_threshold": 4.0,
+    "l_threshold2": 4.0,
+    "stereo": 1.0
+  },
+  "reference": false,
+  "unit": 0
+}
