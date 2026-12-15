@@ -250,12 +250,13 @@ impl Core {
     }
 
     /// Whether the project, the preferences, the status or the interface's own state is another one than when the
-    /// interface was last told (an O(1) identity check: an edit makes a new node)
+    /// interface was last told (an identity check, then equality for the small trees a port rebuilds)
     fn state_changed(&mut self) -> bool {
         let now = [self.port.root(), self.port.preferences(), self.port.status(), self.port.ui()];
         let mut any = false;
         for (i, (a, b)) in now.iter().zip(&self.seen).enumerate() {
-            if !a.same_node(b) {
+            // (identity first: an edit makes a new node; the session also rebuilds its status tree every pump, equal)
+            if !a.same_node(b) && **a != *b {
                 self.state_hits[i] += 1;
                 any = true;
             }

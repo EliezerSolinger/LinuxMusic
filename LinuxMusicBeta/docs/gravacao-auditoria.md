@@ -118,3 +118,26 @@ segue o cursor.
       explodir/cortar, nudge de milissegundos, fades, deslizar o conteúdo, dez sobreposições pela interface): o núcleo
       está coberto por testes de sessão (punch, loop em camadas, dez sobreposições, mute/solo, latência), mas só o
       cenário do músico acima foi escrito na interface.
+
+
+## Estado final (15/12, rodadas 3 a 5)
+
+Feito, com teste:
+- Take ativo no item ("Violao-1 · take 2/3") com botões ‹ › que trocam o take; o take novo fica selecionado ao parar.
+- Faixa armada evidente (cabeçalho avermelhado, raia tingida, mais forte gravando); entrada no cabeçalho ("Ent. 1", "Ent. 1-2",
+  "Sem entrada"), clicável; menu do botão de armar nas faixas de áudio (abre o menu E/S).
+- Régua: duas faixas rotuladas (LOOP verde, PUNCH vermelho) na própria tira, abaixo dos números dos compassos, abreviadas
+  quando estreitas; nas raias só um tom leve do loop e as duas bordas do punch.
+- Cortar para o take ativo e separar os takes em faixas novas (ações `clip.crop_to_take`, `clip.explode_takes`, no menu do
+  item). Nudge de 10 ms e 1 ms (Alt+setas, Shift+Alt+setas). Slip por teclas (Alt+, e Alt+.) e pelo mouse (Alt+arrastar
+  dentro de um item de áudio: o som desliza, o item fica, sem grade, um passo de desfazer, cursor de redimensionar).
+- Punch com pré-roll no meio de um take, no cenário da interface; dez sobreposições; salvar e reabrir.
+- "Do projeto" da Biblioteca mostra o nome legível do take (`<chave>.name`); sidecars não aparecem.
+- Memória: take longo fica no disco; carregamento fora da thread principal; teste de longa duração.
+
+O que resta:
+- Pré-roll e contagem passam por 0, 1, 2, 4 compassos; um campo para outro número ainda não existe.
+- A interface não mostra qual é o dispositivo de entrada (só o canal); a escolha do dispositivo está nas configurações.
+- Menu de armar das faixas de áudio é o menu E/S (sem modos de gravação próprios para áudio).
+- Latência por bloco de um dispositivo remoto: a API existe (`BlockQuality`), falta o dispositivo de rede chamá-la.
+- Revisão visual com olhos humanos das imagens em `~/Desktop/ui-checks/recording/` (o cursor do slip não aparece em imagem).
