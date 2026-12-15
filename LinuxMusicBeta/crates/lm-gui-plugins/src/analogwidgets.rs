@@ -76,6 +76,8 @@ pub enum AnalogKnob {
     /// frequency rings under it (the low shelf's four steps, the mid's six, the 1084's high shelf's three) and the
     /// 1073's high-pass wing knob (five steps)
     Neve73Cap,
+    /// The high shelf's gain knob: the same grey knob on a black skirt, bigger (the photos' size)
+    Neve73Hf,
     Neve73RingLow,
     Neve73RingMid,
     Neve73RingHigh,
@@ -113,9 +115,10 @@ impl AnalogKnob {
             }
             AnalogKnob::ApiLarge => (40.0, 40.0),
             AnalogKnob::ApiSmall => (30.0, 30.0),
-            AnalogKnob::ApiConcGain => (66.0, 40.0),
+            AnalogKnob::ApiConcGain => (90.0, 64.0),
             AnalogKnob::ApiConcFreq => (22.0, 22.0),
             AnalogKnob::Neve73Cap => (26.0, 26.0),
+            AnalogKnob::Neve73Hf => (44.0, 44.0),
             // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
             AnalogKnob::Neve73Wing => (40.0, 40.0),
@@ -539,8 +542,8 @@ fn api_knob(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled
 }
 
 /// The 550's concentric control: the knob's centre in the gain box's own coordinates, the wing's radius
-pub const CONC_GAIN_CENTER: (f32, f32) = (20.0, 20.0);
-pub const CONC_R: f32 = 17.5;
+pub const CONC_GAIN_CENTER: (f32, f32) = (32.0, 32.0);
+pub const CONC_R: f32 = 18.0;
 
 /// The grey disc inside the blue ring (the frequency selector), with a dark pointer line at `angle` if given
 fn api_conc_disc(c: &mut Canvas, center: (f32, f32), radius: f32, angle: Option<f32>, enabled: bool) {
@@ -564,39 +567,47 @@ fn api_conc_disc(c: &mut Canvas, center: (f32, f32), radius: f32, angle: Option<
     }
 }
 
-/// The gain part of the 550's concentric control: a white body with a long pointer fin at `angle`, a blue cloverleaf
-/// ring on its back side and the grey disc in the middle
+/// The gain part of the 550's concentric control: a white body with a long tapered wing at `angle` (it reaches
+/// about 1.65 radii, between the first gain figures as in the photos), a blue cloverleaf ring on its back side and the
+/// grey disc in the middle
 fn api_conc_gain(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f32, enabled: bool) {
     let (cx, cy) = center;
-    shadow(c, cx, cy, radius * 0.9, 0.8);
+    shadow(c, cx, cy, radius * 0.95, 0.8);
     let a = if enabled { 1.0 } else { 0.6 };
-    let body = Rgba { a, ..Rgba::rgb(236, 236, 232) };
-    let edge = Rgba { a, ..Rgba::rgb(150, 152, 154) };
+    let body = Rgba { a, ..Rgba::rgb(238, 238, 234) };
+    let edge = Rgba { a, ..Rgba::rgb(140, 142, 146) };
     let blue = Rgba { a, ..Rgba::rgb(44, 88, 186) };
-    // the fin: long, tapering to a blunt tip
-    let tip = polar(center, angle, radius * 1.08);
-    let (l, r) = (polar(center, angle - 90.0, radius * 0.40), polar(center, angle + 90.0, radius * 0.40));
-    let (tl, tr) = (polar(tip, angle - 90.0, radius * 0.09), polar(tip, angle + 90.0, radius * 0.09));
-    c.fill_polygon(&[l, tl, tr, r], &Paint::Solid(edge));
-    let (l2, r2) = (polar(center, angle - 90.0, radius * 0.36), polar(center, angle + 90.0, radius * 0.36));
-    let (tl2, tr2) = (polar(tip, angle - 90.0, radius * 0.05), polar(tip, angle + 90.0, radius * 0.05));
-    c.fill_polygon(&[l2, tl2, tr2, r2], &Paint::Solid(body));
+    // the wing: long, tapering from the body to a rounded tip
+    let reach = radius * 1.62;
+    let tip = polar(center, angle, reach);
+    let (base_w, tip_w) = (radius * 0.46, radius * 0.17);
+    let wing = |grow: f32| {
+        let (l, r) = (polar(center, angle - 90.0, base_w + grow), polar(center, angle + 90.0, base_w + grow));
+        let (tl, tr) = (polar(tip, angle - 90.0, tip_w + grow), polar(tip, angle + 90.0, tip_w + grow));
+        [l, tl, tr, r]
+    };
+    c.fill_polygon(&wing(0.7), &Paint::Solid(edge));
+    c.fill_circle(tip.0, tip.1, tip_w + 0.7, &Paint::Solid(edge));
+    c.fill_polygon(&wing(0.0), &Paint::Solid(body));
+    c.fill_circle(tip.0, tip.1, tip_w, &Paint::Solid(body));
+    // a light edge along the wing's left side
+    c.line(polar(center, angle - 90.0, base_w * 0.55), polar(tip, angle - 90.0, tip_w * 0.5), 0.8, Cap::Round, &Paint::Solid(Rgba { a: a * 0.9, ..Rgba::rgb(255, 255, 255) }));
     // the body: a disc and three back lobes
-    c.fill_circle(cx, cy, radius * 0.84, &Paint::Solid(edge));
-    c.fill_circle(cx, cy, radius * 0.8, &Paint::Solid(body));
+    c.fill_circle(cx, cy, radius * 0.97, &Paint::Solid(edge));
+    c.fill_circle(cx, cy, radius * 0.93, &Paint::Solid(body));
     for k in [120.0, 180.0, 240.0] {
-        let p = polar(center, angle + k, radius * 0.66);
+        let p = polar(center, angle + k, radius * 0.72);
         c.fill_circle(p.0, p.1, radius * 0.3, &Paint::Solid(edge));
         c.fill_circle(p.0, p.1, radius * 0.27, &Paint::Solid(body));
     }
-    // the blue ring with its lobes on the back, a lobe of it on the fin's root
-    c.fill_circle(cx, cy, radius * 0.64, &Paint::Solid(blue));
+    // the blue ring with its lobes on the back, a lobe of it on the wing's root
+    c.fill_circle(cx, cy, radius * 0.7, &Paint::Solid(blue));
     for k in [130.0, 180.0, 230.0] {
-        let p = polar(center, angle + k, radius * 0.62);
-        c.fill_circle(p.0, p.1, radius * 0.17, &Paint::Solid(blue));
+        let p = polar(center, angle + k, radius * 0.66);
+        c.fill_circle(p.0, p.1, radius * 0.19, &Paint::Solid(blue));
     }
-    let q = polar(center, angle, radius * 0.66);
-    c.fill_circle(q.0, q.1, radius * 0.12, &Paint::Solid(blue));
+    let q = polar(center, angle, radius * 0.7);
+    c.fill_circle(q.0, q.1, radius * 0.13, &Paint::Solid(blue));
     api_conc_disc(c, center, radius, None, enabled);
 }
 
@@ -851,6 +862,14 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::Neve73Cap => {
             crate::neve73::draw_cap(c, center, 12.0, crate::neve73::on_face(angle as f32, 60.0, 300.0), enabled)
         }
+        AnalogKnob::Neve73Hf => crate::neve73::draw_cap_skirted(
+            c,
+            center,
+            20.0,
+            15.0,
+            crate::neve73::on_face(angle as f32, 60.0, 300.0),
+            enabled,
+        ),
         AnalogKnob::Neve73RingLow => {
             crate::neve73::draw_ring(c, (19.0, 19.0), 17.0, crate::neve73::RED, Some(crate::neve73::on_face(angle as f32, 120.0, 210.0)), enabled)
         }

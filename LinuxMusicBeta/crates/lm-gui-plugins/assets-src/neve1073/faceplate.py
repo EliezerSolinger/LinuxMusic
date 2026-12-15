@@ -227,12 +227,18 @@ def plate(x0, x1, tray="#0d0f12"):
     return out
 
 
+def low_latency_legend(x):
+    """The LOW LATENCY lever's engraved legend (the live lever is panels/neve1073.rs's: its centre x, top y 3)"""
+    return text(x, 22.0, "LOW", 3.0, kerning=0.2) + text(x, 25.4, "LAT", 3.0, kerning=0.2)
+
+
 def front73():
     X = X73
     out = plate(EAR, W - EAR)
     out += gain_ring(X["gain"]) + eq_ring(X["hf"], "hf73") + eq_ring(X["mid"], "mid") + eq_ring(X["low"], "low")
     out += hpf1073(X["hpf"])
     out += button_plate(X["strip"], CY + 10.5, 13.0, 21.0, "EQL") + button_plate(X["strip"], CY - 10.5, 13.0, 21.0, "") + phase_symbol(X["strip"], CY - 10.5)
+    out += low_latency_legend(346.0)
     return out
 
 
@@ -245,6 +251,7 @@ def front84():
     out += button_plate(X["strip"], CY + 10.5, 13.0, 21.0, "EQL", 3.4, rotate=True)
     out += button_plate(X["strip"], CY - 10.5, 13.0, 21.0, "PHASE", 3.0, rotate=True)
     out += thumbscrew(W - 10.0, CY)
+    out += low_latency_legend(349.0)
     return out
 
 

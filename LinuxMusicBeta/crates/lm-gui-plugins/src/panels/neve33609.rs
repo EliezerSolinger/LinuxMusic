@@ -14,6 +14,7 @@ use crate::analogwidgets::{self, AnalogKnob};
 use crate::asset;
 use crate::assets::Asset;
 use crate::raster::{Cap, Canvas, Paint, Rgba};
+use super::neve1073::low_latency_lever;
 use crate::spec::{PanelSpec, SurfText, SurfTextsFn, SurfaceCx, SurfaceHandle, SurfaceSpec, knob, surface};
 use crate::widgets::KnobStyle;
 use crate::{RackWidth, rack_size};
@@ -39,6 +40,8 @@ const SWITCHES: [(f32, f32, f32, f32); 2] = [(447.0, 23.0, 482.0, 57.0), (447.0,
 /// The meters' faces (x0, y0, x1, y1) and needle pivots
 const METERS: [((f32, f32, f32, f32), (f32, f32)); 2] =
     [((499.0, 20.0, 566.0, 68.0), (532.5, 70.0)), ((581.0, 60.0, 648.0, 108.0), (614.5, 110.0))];
+/// The LOW LATENCY lever's box's top-left corner (faceplate.py's LOW_LAT: the legend is under it)
+const LOW_LAT_AT: (f32, f32) = (24.0, 53.0);
 /// The scale's tick angles for 0, 4, 8, 12, 16 and 20 dB (degrees from upright), and its tick radii
 const GR_ANGLES: [f32; 6] = [-57.0, -28.0, 0.0, 20.0, 36.0, 49.0];
 const NEEDLE_TO: f32 = 34.0;
@@ -82,18 +85,21 @@ fn draw_meter(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     c.fill_polygon(&band, &Paint::Solid(Rgba::alpha(255, 255, 255, 10)));
 }
 
-/// A small toggle lever (an in/out or fast/slow switch): a black bushing and lever with a white tip, up (1) or down (0)
+/// A small toggle lever (an in/out or fast/slow switch) as the photo shows it: a dark bushing and a pale rocker lever
+/// with a bright tip, up (1) or down (0)
 fn draw_rocker(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let up = (cx.param)(cx.primary) >= 0.5;
     let (w, h) = (cx.w, cx.h);
     let mid = (w / 2.0, h / 2.0);
     // The bushing and its slot in the plate
-    c.fill_rect(mid.0 - 4.0, mid.1 - 3.0, 8.0, 6.0, Rgba::rgb(20, 22, 25));
-    c.fill_circle(mid.0, mid.1, 3.2, &Paint::Solid(Rgba::rgb(46, 49, 54)));
-    let tip = (mid.0, if up { 1.6 } else { h - 1.6 });
-    c.line((mid.0 + 1.0, mid.1 + 1.2), (tip.0 + 1.0, tip.1 + 1.2), 3.4, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
-    c.line(mid, tip, 3.4, Cap::Round, &Paint::Solid(Rgba::rgb(14, 15, 17)));
-    c.fill_circle(tip.0, tip.1, 1.7, &Paint::Solid(Rgba::rgb(246, 246, 244)));
+    c.fill_rect(mid.0 - 4.0, mid.1 - 3.0, 8.0, 6.0, Rgba::rgb(24, 26, 30));
+    c.fill_circle(mid.0, mid.1, 3.2, &Paint::Solid(Rgba::rgb(70, 74, 80)));
+    let tip = (mid.0, if up { 2.0 } else { h - 2.0 });
+    c.line((mid.0 + 1.0, mid.1 + 1.2), (tip.0 + 1.0, tip.1 + 1.2), 4.4, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 80)));
+    c.line(mid, tip, 4.4, Cap::Round, &Paint::Solid(Rgba::rgb(150, 152, 152)));
+    c.line(mid, tip, 3.4, Cap::Round, &Paint::Solid(Rgba::rgb(226, 226, 220)));
+    c.line((mid.0 - 0.8, mid.1), (tip.0 - 0.8, tip.1), 1.0, Cap::Round, &Paint::Solid(Rgba::alpha(255, 255, 255, 200)));
+    c.fill_circle(tip.0, tip.1, 2.2, &Paint::Solid(Rgba::rgb(246, 246, 242)));
 }
 
 /// A lit two-window switch's windows (BY PASS/IN, MONO/STEREO): (top lit, y, height of each)
@@ -230,6 +236,8 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             controls.push(surface(switch(14.0, 20.0, key, draw_rocker, None), key, x - 7.0, y - 10.0, name));
         }
     }
+    // LOW LATENCY: the free strip of plate between the ear screws, left of the first LIMIT section (legend in the artwork)
+    low_latency_lever(&mut controls, LOW_LAT_AT.0, LOW_LAT_AT.1, None);
     for (k, (key, name)) in [("bypass", "By-pass"), ("stereo", "Mono / stereo")].into_iter().enumerate() {
         let (x0, y0, x1, y1) = SWITCHES[k];
         controls.push(surface(switch(x1 - x0, y1 - y0, key, draw_lit, Some(lit_texts)), key, x0, y0, name));

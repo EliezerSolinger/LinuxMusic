@@ -38,7 +38,7 @@ BLUE = "#3aa0e0"
 CY = 72.0  # the knobs' centre line
 KNOB_DX, MID_DX = -22.0, 54.0  # from the band's centre: the concentric knob, the shelf switch
 # per model: the first band's left edge, the band's width, the centres of the band-pass lever and the IN button
-LAYOUT = {"a": (110.0, 160.0, 640.0, 700.0), "b": (100.0, 152.0, None, 738.0)}
+LAYOUT = {"a": (110.0, 160.0, 640.0, 700.0), "b": (100.0, 152.0, None, 716.0)}
 
 # name, unit, frequency labels
 BANDS = {
