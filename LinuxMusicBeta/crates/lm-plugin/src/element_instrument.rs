@@ -70,6 +70,15 @@ impl fmt::Debug for ElementOut<'_, '_> {
     }
 }
 
+impl<'b> ElementOut<'_, 'b> {
+    /// A part of this piece: `len` frames from `from` (a synth that renders in several parts, cut where its own gestures
+    /// are due). Adding into the part adds into the same samples of the piece
+    pub fn part(&mut self, from: usize, len: usize) -> ElementOut<'_, 'b> {
+        debug_assert!(from + len <= self.n, "a part lies inside its piece");
+        ElementOut { outs: &mut *self.outs, at: self.at + from, n: len }
+    }
+}
+
 impl ElementOut<'_, '_> {
     /// Frames of this piece
     pub fn frames(&self) -> usize {
@@ -114,6 +123,10 @@ pub trait ElementSynth: Send + 'static {
     fn upcoming(&mut self, window: &Upcoming<'_>) {
         let _ = window;
     }
+    /// Called instead of [`ElementSynth::upcoming`], once per block before its events, when the synth asked for a window
+    /// ([`ElementSynth::LOOKAHEAD`]) and there is none: the transport is stopped, or a note effect comes before the synth.
+    /// What the synth planned from an earlier window is void (a stop), and the notes that reach it are live
+    fn no_upcoming(&mut self) {}
     /// A parameter changed (a general control, a level)
     fn set_param(&mut self, index: usize, value: f32);
     /// A note starts. The model routes it to an element (its router), picks the articulation and excites. Returns
@@ -316,6 +329,8 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
         );
         if let Some(window) = cx.upcoming {
             self.synth.upcoming(window);
+        } else if M::LOOKAHEAD.is_some() {
+            self.synth.no_upcoming();
         }
         if cx.buffers.outputs() == 0 {
             for e in events {

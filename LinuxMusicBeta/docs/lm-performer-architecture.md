@@ -1141,3 +1141,55 @@ directives' parsing (lm-modeling); the ornamental slides of other kinds (only th
   Bench (release, minimum of 15 runs of the dense phrase, this Mac, loaded): 16.6 microseconds per decision before the
   cache, 13.6 after (the target was 13.4). The decision's own array setup is now the main cost.
 
+
+### P8 as built: Baixo LM played by the performer (2026-12-15)
+
+What is in code: `FrettedBody for PrecisionChain` (`lm-modeling/src/models/precision.rs`, tests `lm-modeling/tests/performed_body.rs`),
+`lm-plugins-modeling/src/performed.rs` (the performer, the window copy, the clock, the binding of the host's notes),
+`bass.rs` (schema v9, the fields, `build_plain_instrument`), the face's performer section, and the audition example
+`examples/bass_performer_audition.rs`. Tests: `tests/bass_performer.rs` (plugin), `tests/performed_body.rs` (body), the
+goldens of the six models (re-blessed, revisions bumped).
+
+How it works:
+- **Time.** The planner runs on a grid of 32 samples of the synth's own clock (samples rendered since the build), never at a
+  block's edge. The body's snapshot is read only when `Performer::is_due` says a decision or a replay is due. The render of a
+  piece is cut at the grid (only while a window exists) and at every queued action, so each gesture lands on its own sample and
+  the audio is the same bit for bit at block sizes 32 to 1024 (tested), and across a seek after a rest (tested: exact bits).
+- **Window.** Baixo LM asks 4 s ahead, 2 s behind, 256 notes, 64 messages. The engine's spec is in milliseconds (at most 4 s ahead),
+  not beats, so the window holds the guard (250 ms) and the horizon (two beats) from about 40 bpm up; below that the decisions
+  see less than their horizon and block-size invariance is not claimed (a cap of the horizon in time was tried and refused: it
+  breaks property 11, tested at 15 bpm). Keyswitch notes of the window become
+  messages (`ArticulationLane`); the performer decides each note with the technique the lane has at the note's start.
+- **Host notes.** A note with an origin is bound to its plan (the table follows it: expressions, bends, its off); the plan plays
+  the gestures. A note whose plan has not come within 60 ms is played live. A live note takes the causal path, and its gestures
+  are found by the queue's diff (a live action has no `NoteRef`). A keyswitch is consumed by the selector; a string
+  controller's note keeps the router's fixed placement. A generation change voids the plan; `AllNotesRelease` lifts and damps
+  the strings but keeps the queue (a loop wrap); `no_upcoming` (stop) voids it.
+- **Fields.** `performer_profile` (beginner/studio/live/exact), `performer_amount` (real, thousandths), `performer_ornaments`
+  (a choice none/few/many; a flag before v9, true upgrades to few), `performer_seed` (int, default 1; v8). A rebuild adopts
+  the performer's plan and hand and applies the new settings, the seed included.
+- **Exato** with amount 0 is the plain chain bit for bit for written notes placed at the same string and fret (tested on open
+  strings against `build_plain_instrument`). Exato still alternates fingers (the middle finger is later and softer by the amount),
+  so with an amount above 0 it is not the plain chain, and where the planner and the lowest-fret rule choose different strings it
+  is not either.
+
+Changes to the performer made for the integration (each with its test):
+- A lift always keeps the light touch (`REST_TOUCH` 0.15, the hand's rest pressure), and an open string's note end is a lift too:
+  the finger touches it, as in the old note-off. A full lift would let a string ring at the open pitch. (Goldens: LIFT lines added.)
+- A live note honours an explicit technique (pick by time since the last stroke, slap/pop, muted with the palm and a dead note
+  under 0.35). The v1 rule "the performer does not invent slap" is kept: it is the player's directive that asks, and a live slap
+  slaps (the score's rule that picks pops and finger notes within a slap passage applies to the track only).
+- Notes above the neck fold down by octaves, as below it they fold up (golden 8).
+- Palm muting is a `Mute { RightPalm }` before the pluck at 0.175 of the string; the plucking position is the instrument's
+  (`set_pluck_position`).
+- A live chord does not damp its own notes; the taken-over memory is `2 * MAX_STRINGS`; a live note whose gesture is queued
+  late (the middle finger) is bound by the queue's diff. Chords of 1, 2, 4, 6, 12 and 24 notes leave nothing ringing.
+- The output headroom is `HEADROOM_DB = -6`: a hard slap reaches +3 dBFS at 0 dB (1 V = 0 dBFS, 8 dB above a finger of the same
+  velocity; the reference measurements have no absolute slap level), and a funk line now peaks at about -2.9 dBFS.
+
+`[guess]` values of this step: pull-off flick velocity 0.5 of the note's, up-stroke 0.8 (about -2 dB), the damper's touch noise
+levels (0.5 thumb, 0.25 finger), the snapshot energy reference (300: a velocity 0.8 finger note reads -20 dB), the vibrato depths
+(55 and 25 cents) and ramp (0.4 s), the pending timeout 60 ms, the live pick alternation window 350 ms, the span of 5 frets.
+
+Not done: the §7.6 listening A/B pairs per technique and the ThinkPad bench; ornaments `Muitos` density 0.3 and the profile
+numbers are untuned by ear.

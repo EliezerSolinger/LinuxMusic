@@ -277,7 +277,7 @@ fn the_default_model_has_a_golden_render() {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 7, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 9, &x, 48_000.0) {
         panic!("{m}");
     }
 }
@@ -518,7 +518,7 @@ fn golden_phrase(model: &str, opens: &[u8]) {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 5 } else { 3 }, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 7 } else { 5 }, &x, 48_000.0) {
         panic!("{m}");
     }
 }
@@ -699,25 +699,26 @@ fn the_open_strings_of_the_four_string_models_are_in_tune_at_their_own_scale() {
 }
 
 
-// ---- version 6: the performer (its fields are stored, not yet wired: the sound does not change) ----
+// ---- version 6 and 8: the performer (its fields are wired: the notes are played by it) ----
 
 #[test]
-fn the_performer_fields_do_not_change_the_sound() {
-    // whatever the profile, the amount and the ornaments, the render is the same as the defaults' (bit for bit)
+fn the_performer_fields_are_heard_live_too() {
+    // two notes a beat apart on one string, played live: the profile, the amount and the seed change the sound (the
+    // velocity and the pressure of a live note are the player's), and the exact profile draws no dice at all
     let base = || state(&[("model", "hofner"), ("playing_noises", "clean")]);
-    let plain = render(&base(), &note(40, 0.8, 0.8), 24_000);
-    let profiles = ["beginner", "studio", "live", "exact"];
-    for profile in profiles {
-        for amount in [0.0, 0.5, 1.0] {
-            for ornaments in [false, true] {
-                let st = with_text(base(), "performer_profile", profile)
-                    .with("performer_amount", Value::real(amount).unwrap())
-                    .with("performer_ornaments", Value::bool(ornaments));
-                let st = Registry::new(&[&DESCRIPTOR]).expect("registry").complete("baixo-lm", &st).expect("complete");
-                assert!(render(&st, &note(40, 0.8, 0.8), 24_000) == plain, "{profile}/{amount}/{ornaments}: the sound is the same");
-            }
-        }
-    }
+    let ev = vec![note_on(0, 1, 40, 0.8), note_off(7_000, 1, 40), note_on(24_000, 2, 43, 0.8), note_off(31_000, 2, 43)];
+    let play = |profile: &str, amount: f64, seed: i64| {
+        let st = with_text(base(), "performer_profile", profile)
+            .with("performer_amount", Value::real(amount).unwrap())
+            .with("performer_seed", Value::int(seed));
+        let st = Registry::new(&[&DESCRIPTOR]).expect("registry").complete("baixo-lm", &st).expect("complete");
+        render(&st, &ev, 40_000)
+    };
+    assert!(play("beginner", 1.0, 1) != play("studio", 1.0, 1), "the profiles are different players");
+    assert!(play("live", 1.0, 1) != play("live", 1.0, 2), "another seed is another player");
+    assert!(play("live", 1.0, 1) == play("live", 1.0, 1), "the same seed is the same render");
+    assert!(play("exact", 1.0, 1) == play("exact", 1.0, 2), "the exact profile draws nothing");
+    assert!(play("beginner", 1.0, 1) != play("beginner", 0.0, 1), "the amount scales the profile");
 }
 
 #[test]
@@ -727,7 +728,7 @@ fn the_upgrade_to_version_six_gives_the_performer_its_defaults_and_keeps_the_sou
     let up = registry.schemas().upgrade("plugin:baixo-lm", 5, old).expect("upgrade");
     assert_eq!(up.get("performer_profile"), Some(&Value::text("studio")));
     assert_eq!(up.get("performer_amount"), Some(&Value::real(0.5).unwrap()));
-    assert_eq!(up.get("performer_ornaments"), Some(&Value::bool(false)));
+    assert_eq!(up.get("performer_ornaments"), Some(&Value::text("none")));
     let up = registry.complete("baixo-lm", &up).expect("complete");
     let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
     // a project saved before the model's own strings had the reference roundwound set, whatever the model

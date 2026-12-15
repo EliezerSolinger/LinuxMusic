@@ -120,6 +120,11 @@ impl<E: Exciter, R: Resonator> ElementBank<E, R> {
         self.elements.is_empty()
     }
 
+    /// An element, if the index exists (read-only).
+    pub fn get(&self, index: usize) -> Option<&Element<E, R>> {
+        self.elements.get(index)
+    }
+
     /// An element, if the index exists.
     pub fn get_mut(&mut self, index: usize) -> Option<&mut Element<E, R>> {
         self.elements.get_mut(index)

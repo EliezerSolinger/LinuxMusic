@@ -35,4 +35,4 @@ pub use core::horizon::MAX_HORIZON;
 pub use family::{Family, Step};
 pub use score::{ExprSummary, ScoreMidi, ScoreNote, Window};
 pub use time::{SampleTime, TempoView};
-pub use vocab::{Articulation, Curve, Direction, Directive, Finger, NoteRef, PedalMove, Ramp};
+pub use vocab::{Articulation, ArticulationLane, Curve, Direction, Directive, Finger, NoteRef, PedalMove, Ramp};

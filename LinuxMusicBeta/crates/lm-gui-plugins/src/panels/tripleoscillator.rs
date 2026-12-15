@@ -172,6 +172,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                     label: None,
                     choices: None,
                     int_field: false,
+                    real_field: false,
                     log: false,
                     sync: None,
                     wakes: None,

@@ -1,13 +1,25 @@
 # Golden 8 (section 7.1): a line with notes outside the range of the bass (below E1, above the 20th fret of the G).
-# Expectation (section 10): a note below the range folds UP an octave (26 plays as 38, the open D string); a note no string
-# can sound even folded (66, 64) is dropped and counted as unplayable; the others are placed as in the phrase around them.
+# Expectation (section 10 and 4.1): a note below the range folds UP an octave (26 plays as 38, the open D string); a note above
+# the neck folds DOWN an octave, as a bassist would play it (66 plays as 54 and 64 as 52); the others are placed as in the
+# phrase around them.
 0 s2 n0000000000000001 PLUCK 0.8
+22050 s2 n0000000000000001 LIFT 0
 22050 s0 n0000000000000002 PRESS 2
 22050 s0 n0000000000000002 PLUCK 0.8
 44100 s0 n0000000000000002 LIFT 0
 44100 s1 n0000000000000003 PLUCK 0.8
-66150 s2 n0000000000000004 PLUCK 0.8
-110250 s2 n0000000000000006 PRESS 2
-110250 s2 n0000000000000006 PLUCK 0.8
-132300 s2 n0000000000000006 LIFT 0
+66150 s1 n0000000000000003 LIFT 0
+66150 s0 n0000000000000004 PRESS 10
+66150 s0 n0000000000000004 PLUCK 0.8
+88200 s0 n0000000000000004 LIFT 0
+88200 s3 n0000000000000005 PRESS 11
+88200 s3 n0000000000000005 PLUCK 0.8
+110250 s3 n0000000000000005 LIFT 0
+110250 s1 n0000000000000006 PRESS 7
+110250 s1 n0000000000000006 PLUCK 0.8
+132300 s1 n0000000000000006 LIFT 0
+132300 s3 n0000000000000007 PRESS 9
+132300 s3 n0000000000000007 PLUCK 0.8
+154350 s3 n0000000000000007 LIFT 0
 154350 s3 n0000000000000008 PLUCK 0.8
+176400 s3 n0000000000000008 LIFT 0

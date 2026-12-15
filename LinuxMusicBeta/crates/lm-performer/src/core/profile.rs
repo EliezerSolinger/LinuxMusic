@@ -19,28 +19,31 @@ pub enum ProfileId {
     Exato,
 }
 
-/// The humaniser amount: a named select of four steps (nenhum, leve, medio, forte).
+/// The humaniser amount: `0..=1` in thousandths (so it is `Eq` and `Hash`), with the four named steps of the front rule
+/// (nenhum, leve, medio, forte) as associated constants. A plugin whose amount is a real number makes one with
+/// [`Amount::from_unit`]; the performer takes any value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Amount {
-    /// Off: the profile's dice are not scaled at all (zero).
-    Nenhum,
-    /// Light.
-    Leve,
-    /// Medium.
-    Medio,
-    /// Full: the profile as written.
-    Forte,
-}
+pub struct Amount(u16);
 
+#[allow(non_upper_case_globals)]
 impl Amount {
-    /// The scale of the profile's random and stylistic components, `0..=1`. `[guess]`.
+    /// Off: the profile's dice are not scaled at all (zero).
+    pub const Nenhum: Amount = Amount(0);
+    /// Light.
+    pub const Leve: Amount = Amount(350);
+    /// Medium.
+    pub const Medio: Amount = Amount(700);
+    /// Full: the profile as written.
+    pub const Forte: Amount = Amount(1000);
+
+    /// The scale of the profile's random and stylistic components, `0..=1`. `[guess]` for the named steps.
     pub const fn value(self) -> f32 {
-        match self {
-            Amount::Nenhum => 0.0,
-            Amount::Leve => 0.35,
-            Amount::Medio => 0.7,
-            Amount::Forte => 1.0,
-        }
+        self.0 as f32 / 1000.0
+    }
+
+    /// The amount nearest to `x` (clamped to `0..=1`; a number that is not finite is none), to the thousandth.
+    pub fn from_unit(x: f32) -> Amount {
+        if x.is_finite() { Amount((x.clamp(0.0, 1.0) * 1000.0).round() as u16) } else { Amount::Nenhum }
     }
 }
 

@@ -235,6 +235,11 @@ where
         self.publish_taps();
     }
 
+    /// The element bank, read-only (what a body reports of its strings).
+    pub fn bank(&self) -> &ElementBank<E, R> {
+        &self.bank
+    }
+
     /// Access to the element bank (tests, the plugin's special cases).
     pub fn bank_mut(&mut self) -> &mut ElementBank<E, R> {
         &mut self.bank

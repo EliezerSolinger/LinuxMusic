@@ -1719,7 +1719,7 @@ pub(crate) fn paint_shown(out: &mut Canvas, spec: &PanelSpec, params: ParamOf<'_
                 let (w, h) = k.style.size();
                 let mut c = Canvas::new(w, h, scale);
                 // (a selector of a choice field is no parameter: drawn at its first position)
-                let t = if k.choices.is_some() || k.int_field {
+                let t = if k.choices.is_some() || k.int_field || k.real_field {
                     0.0
                 } else {
                     let (v, lo, hi) = params(k.param);

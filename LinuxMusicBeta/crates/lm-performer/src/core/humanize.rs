@@ -21,8 +21,13 @@ pub struct Humaniser {
     amount: f32,
     technique: Articulation,
     vibrato: Vibrato,
+    pluck_position: f32,
     sample_rate: f32,
 }
+
+/// Where the right hand plucks by default: a fraction of the string from the bridge (the instrument sets its own with
+/// [`Humaniser::set_pluck_position`]).
+pub const DEFAULT_PLUCK_POSITION: f32 = 0.12;
 
 /// The timing bias of a middle-finger pluck, ms (section 4.4 item 8, `[guess]`, scaled by the amount).
 const MIDDLE_LATE_MS: f32 = 2.5;
@@ -44,6 +49,7 @@ impl Humaniser {
             amount: amount.clamp(0.0, 1.0),
             technique: Articulation::Fingerstyle,
             vibrato: Vibrato::Nenhum,
+            pluck_position: DEFAULT_PLUCK_POSITION,
             sample_rate,
         }
     }
@@ -71,6 +77,19 @@ impl Humaniser {
     /// The plucking technique asked for (fingerstyle by default; pick by a directive, `Articulation::Pick`).
     pub fn technique(&self) -> Articulation {
         self.technique
+    }
+
+    /// Where the right hand plucks, a fraction of the string from the bridge.
+    pub fn pluck_position(&self) -> f32 {
+        self.pluck_position
+    }
+
+    /// Move the right hand along the string (the instrument's own plucking position; only the notes decided from now on
+    /// hear it).
+    pub fn set_pluck_position(&mut self, p: f32) {
+        if p.is_finite() {
+            self.pluck_position = p.clamp(0.02, 0.5);
+        }
     }
 
     /// The vibrato choice.

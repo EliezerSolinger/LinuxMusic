@@ -322,6 +322,43 @@ fn exercise(o: &mut Opened<'_>) {
                 o.click(id, MouseButton::Middle);
                 assert_eq!(o.field(key), def, "{id}: middle click resets");
             }
+            Kind::Knob(k) if k.real_field => {
+                // a knob over a real field: drag (one undo step), the wheel, the middle button, a typed value
+                let key = k.param;
+                o.click(id, MouseButton::Middle);
+                let def = o.field(key);
+                let (lo, hi) = match schema.find_field(key).map(|f| &f.kind) {
+                    Some(lm_port::FieldKind::Real { min, max }) => (*min, *max),
+                    _ => panic!("{id}: {key} is a real field of the schema"),
+                };
+                set_field(o, key, Value::real(lo + (hi - lo) / 2.0).unwrap());
+                let start = o.field(key).as_real().unwrap();
+                o.drag(id, 100.0, Modifiers::none());
+                let low = o.field(key).as_real().unwrap();
+                assert!(low < start && low >= lo, "{id}: dragged down");
+                o.undo();
+                assert_eq!(o.field(key).as_real(), Some(start), "{id}: one undo step per drag");
+                o.drag(id, -50.0, Modifiers::none());
+                let high = o.field(key).as_real().unwrap();
+                assert!(high > start && high <= hi, "{id}: dragged up");
+                o.wheel(id, false, Modifiers::none());
+                assert!(o.field(key).as_real().unwrap() < high, "{id}: the wheel steps it");
+                o.click(id, MouseButton::Middle);
+                assert_eq!(o.field(key), def, "{id}: middle click resets");
+                o.double_click(id);
+                assert!(o.cx.debug_bounds("value-entry").is_some(), "{id}: the value entry opens");
+                for _ in 0..12 {
+                    o.cx.simulate_keystrokes("backspace");
+                }
+                let typed = crate::widgets::qt_number(lo + (hi - lo) * 0.25);
+                for ch in typed.chars() {
+                    o.cx.simulate_keystrokes(&ch.to_string());
+                }
+                o.cx.simulate_keystrokes("enter");
+                o.settle();
+                let got = o.field(key).as_real().unwrap();
+                assert!((got - (lo + (hi - lo) * 0.25)).abs() < 0.01 * (hi - lo), "{id}: typed value {got}");
+            }
             Kind::Knob(k) if k.int_field => {
                 // a knob over an int field: dragging up raises it, the wheel steps it, the middle button resets
                 let key = k.param;

@@ -149,3 +149,83 @@ pub enum Directive {
     /// The humanising amount from here on.
     Amount(Amount),
 }
+
+/// How a track's keyswitch notes and CC lane choose the plucking technique (docs/lm-performer-architecture.md 2.1: the
+/// explicit directives of the written score). The instrument gives the performer its table (the model's own map, the
+/// keyswitch base, the CC number and the technique the instrument is set to); the performer reads the window's messages
+/// with it: the technique of a note is the last choice written at or before the note's start, else the default.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ArticulationLane {
+    /// The controller number of the lane.
+    pub cc: u8,
+    /// The first keyswitch key.
+    pub keyswitch_base: u8,
+    /// Keyswitches: (offset from the base, technique).
+    pub keyswitches: &'static [(u8, Articulation)],
+    /// The lane's value ranges: (first, last, technique), inclusive.
+    pub ranges: &'static [(u8, u8, Articulation)],
+    /// The technique before any message is written (the instrument's own setting).
+    pub default: Articulation,
+}
+
+impl ArticulationLane {
+    /// The technique the message `m` chooses, if it is one of the lane's: a control change of the lane's number whose value
+    /// falls in a range, or a note-on of a keyswitch key (keyswitch notes arrive in the messages as note-ons, at their start).
+    pub fn choice(&self, m: &crate::score::ScoreMidi) -> Option<Articulation> {
+        let [status, d1, d2] = m.bytes;
+        match status & 0xF0 {
+            0xB0 if d1 == self.cc => self.ranges.iter().find(|(lo, hi, _)| d2 >= *lo && d2 <= *hi).map(|r| r.2),
+            0x90 if d2 > 0 => self
+                .keyswitches
+                .iter()
+                .find(|(off, _)| u16::from(self.keyswitch_base) + u16::from(*off) == u16::from(d1))
+                .map(|k| k.1),
+            _ => None,
+        }
+    }
+
+    /// The technique at time `t`: the last choice in `midi` (sorted by time) at or before `t`, else the default.
+    pub fn at(&self, midi: &[crate::score::ScoreMidi], t: crate::time::SampleTime) -> Articulation {
+        let mut a = self.default;
+        for m in midi {
+            if m.at > t {
+                break;
+            }
+            if let Some(x) = self.choice(m) {
+                a = x;
+            }
+        }
+        a
+    }
+}
+
+#[cfg(test)]
+mod lane_tests {
+    use super::*;
+    use crate::score::ScoreMidi;
+
+    static KS: [(u8, Articulation); 2] = [(0, Articulation::Fingerstyle), (1, Articulation::Pick)];
+    static RANGES: [(u8, u8, Articulation); 2] = [(0, 63, Articulation::Fingerstyle), (64, 127, Articulation::Slap)];
+
+    fn lane() -> ArticulationLane {
+        ArticulationLane { cc: 32, keyswitch_base: 24, keyswitches: &KS, ranges: &RANGES, default: Articulation::Fingerstyle }
+    }
+
+    #[test]
+    fn the_technique_of_a_note_is_the_last_choice_written_before_it() {
+        let m = [
+            ScoreMidi { at: 100, bytes: [0xB0, 32, 100] },
+            ScoreMidi { at: 200, bytes: [0x90, 25, 100] },
+            ScoreMidi { at: 300, bytes: [0xB0, 33, 100] },
+            ScoreMidi { at: 400, bytes: [0xB0, 32, 5] },
+        ];
+        let l = lane();
+        assert_eq!(l.at(&m, 50), Articulation::Fingerstyle, "the default before anything");
+        assert_eq!(l.at(&m, 100), Articulation::Slap, "a choice applies at its own time");
+        assert_eq!(l.at(&m, 250), Articulation::Pick, "the keyswitch after the CC wins");
+        assert_eq!(l.at(&m, 350), Articulation::Pick, "another CC is not the lane");
+        assert_eq!(l.at(&m, 999), Articulation::Fingerstyle);
+        assert_eq!(l.choice(&ScoreMidi { at: 0, bytes: [0x90, 26, 100] }), None, "a playable key is not a keyswitch");
+        assert_eq!(l.choice(&ScoreMidi { at: 0, bytes: [0x90, 25, 0] }), None, "a note-on of velocity 0 is a note-off");
+    }
+}

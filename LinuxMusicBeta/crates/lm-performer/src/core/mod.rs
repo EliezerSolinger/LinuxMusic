@@ -19,7 +19,7 @@ use crate::core::profile::{Amount, Ornaments, Profile};
 use crate::family::{ActionSink, CAND_CAP, Family, QUEUE_CAP, Step};
 use crate::score::{ScoreNote, Window};
 use crate::time::{SampleTime, ms_to_samples};
-use crate::vocab::{Articulation, NoteRef};
+use crate::vocab::{Articulation, ArticulationLane, NoteRef};
 
 /// The work and the health of the planner, for telemetry and the tests (section 3.4). Counts only; they never change a
 /// decision. Saturating.
@@ -93,6 +93,8 @@ pub struct Performer<F: Family> {
     /// The start of the generation (the seek point): the notes before it are the look-behind, replayed silently; the notes
     /// from it on are decided, whatever block the warm-up is spread over.
     seek_from: SampleTime,
+    /// The keyswitches and the CC lane of the written score, when the instrument reads them (see [`ArticulationLane`]).
+    lane: Option<ArticulationLane>,
 }
 
 impl<F: Family> fmt::Debug for Performer<F> {
@@ -145,6 +147,7 @@ impl<F: Family> Performer<F> {
             live_held: [None; 128],
             live_seq: 0,
             seek_from: 0,
+            lane: None,
         }
     }
 
@@ -163,6 +166,12 @@ impl<F: Family> Performer<F> {
         self.rebuild(profile, self.amount, self.hum.ornaments());
     }
 
+    /// Change the seed of the dice (the notes decided from now on draw from it).
+    pub fn set_seed(&mut self, seed: u64) {
+        self.seed = seed;
+        self.rebuild(self.base, self.amount, self.hum.ornaments());
+    }
+
     /// Change the humanising amount (the same rule as [`Performer::set_profile`]).
     pub fn set_amount(&mut self, amount: Amount) {
         self.rebuild(self.base, amount, self.hum.ornaments());
@@ -178,6 +187,18 @@ impl<F: Family> Performer<F> {
         self.hum.set_technique(t);
     }
 
+    /// Where the right hand plucks (a fraction of the string from the bridge), for the notes decided from now on.
+    pub fn set_pluck_position(&mut self, p: f32) {
+        self.hum.set_pluck_position(p);
+    }
+
+    /// Read the written score's keyswitches and CC lane: each timeline note is decided with the technique the lane has at its
+    /// start (the lane's default before any message). `None` (the default) leaves the technique to [`Performer::set_technique`].
+    /// Live notes always use the technique set with `set_technique`.
+    pub fn set_lane(&mut self, lane: Option<ArticulationLane>) {
+        self.lane = lane;
+    }
+
     /// Ask for the vibrato choice (off by default; on the long notes when `Longas`).
     pub fn set_vibrato(&mut self, v: crate::core::profile::Vibrato) {
         self.hum.set_vibrato(v);
@@ -186,10 +207,12 @@ impl<F: Family> Performer<F> {
     fn rebuild(&mut self, profile: Profile, amount: Amount, ornaments: Ornaments) {
         let technique = self.hum.technique();
         let vibrato = self.hum.vibrato();
+        let pluck = self.hum.pluck_position();
         let mut hum =
             Humaniser::new(self.seed, profile.scaled(amount.value()), ornaments, amount.value(), self.sample_rate);
         hum.set_technique(technique);
         hum.set_vibrato(vibrato);
+        hum.set_pluck_position(pluck);
         self.habits = F::habits(hum.profile());
         F::prepare(&mut self.setup, &self.habits);
         self.hum = hum;
@@ -210,6 +233,11 @@ impl<F: Family> Performer<F> {
     /// The next action due at or before `now`, in time order.
     pub fn pop_due(&mut self, now: SampleTime) -> Option<Action<F::Action>> {
         self.queue.pop_due(now)
+    }
+
+    /// When the next queued action is due (the queue is sorted), if there is one.
+    pub fn next_at(&self) -> Option<SampleTime> {
+        self.queue.peek().map(|a| a.at)
     }
 
     /// The actions waiting in the queue.
@@ -257,6 +285,9 @@ impl<F: Family> Performer<F> {
             } else if first.start - self.guard >= block_end {
                 break;
             }
+            if let Some(lane) = self.lane {
+                self.hum.set_technique(lane.at(w.midi, first.start));
+            }
             let span = horizon_span(first.beat_len, self.horizon_floor);
             let n = notes.fill_horizon(idx, self.chord, span, &mut horizon);
             // the seek rule: a rest of the look-behind (or nothing decided before) makes the first move free
@@ -285,6 +316,32 @@ impl<F: Family> Performer<F> {
             self.counters.over_budget_blocks = self.counters.over_budget_blocks.saturating_add(1);
             debug_assert!(false, "{total} decisions in one block (limit {DECISIONS_PER_BLOCK_WARN})");
         }
+    }
+
+    /// Whether [`Performer::feed`] would decide or replay anything for this window up to `block_end`: a new generation, a
+    /// warm-up in progress, or a note whose commit time is before `block_end`. A host that reads the body's snapshot only
+    /// to feed asks this first, so a block with nothing to decide costs nothing.
+    pub fn is_due(&self, w: &Window<'_>, block_end: SampleTime) -> bool {
+        if self.generation != Some(w.generation) {
+            return true;
+        }
+        let notes = Notes::new(w);
+        let Some(idx) = notes.first_undecided(self.committed) else { return false };
+        if self.warming {
+            return true;
+        }
+        let (first, _) = notes.step_at(idx, self.chord);
+        first.start - self.guard < block_end
+    }
+
+    /// The identity of the last live note played (its actions carry it, queued or fired).
+    pub fn last_live_note(&self) -> NoteRef {
+        NoteRef(self.live_seq)
+    }
+
+    /// The actions waiting in the queue, in time order (a host looks up which string a planned note was given).
+    pub fn pending(&self) -> impl Iterator<Item = &Action<F::Action>> + '_ {
+        self.queue.iter()
     }
 
     /// A live note (no written length, no lookahead): decided at once on the causal path, a horizon of one step, against

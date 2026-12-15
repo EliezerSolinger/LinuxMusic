@@ -11,8 +11,8 @@
 //! parameter drag: glided, automated and MIDI-learned like the knobs. Its label gives the distance in millimetres.
 //!
 //! Under the drawing, the options are segmented buttons, one row per choice (one click chooses): the instrument's,
-//! the hand's and the room's, then the performer's, which is shown but not yet wired to the sound (dimmed, "em
-//! breve", not interactive). The model is the one dropdown (its models that do not sound yet are dimmed). A model that
+//! the hand's and the room's, then the performer's: its profile is a row of segmented buttons, its ornaments a switch,
+//! and its amount a knob. The model is the one dropdown (its models that do not sound yet are dimmed). A model that
 //! does not sound yet cannot be chosen.
 //!
 //! The MIDI settings (the articulation's CC number and the keyswitches' first key) are behind a gear in the header: its
@@ -64,8 +64,6 @@ const LABEL_W: f32 = 136.0;
 const SEG_H: f32 = 24.0;
 const SEG_GAP: f32 = 4.0;
 const ROW: f32 = 34.0;
-/// The tag of a surface that draws the dimmed performer's buttons (the others are the choice groups' indexes)
-const DIM_TAG: u32 = 100;
 
 // the instrument window's palette (the mockup's), and the segmented buttons'
 const PANEL_FILL: u32 = 0x1b1f24;
@@ -80,11 +78,6 @@ const ON_TEXT: u32 = 0xffffff;
 const OFF_FILL: u32 = 0x252c33;
 const OFF_EDGE: u32 = 0x3a4450;
 const OFF_TEXT: u32 = 0xb9c2cf;
-const DIM_FILL: u32 = 0x1f2429;
-const DIM_EDGE: u32 = 0x2e353d;
-const DIM_ON_FILL: u32 = 0x2b333b;
-const DIM_ON_EDGE: u32 = 0x4a5563;
-const DIM_TEXT: u32 = 0x66707d;
 const DIM_ON_TEXT: u32 = 0x8d98a6;
 
 /// The drawing of a model: its picture and its geometry (the drawing's `render` and `board`)
@@ -237,6 +230,9 @@ fn choice_text(field: &str, key: &str) -> &'static str {
         ("performer_profile", "studio") => "Studio",
         ("performer_profile", "live") => "Live",
         ("performer_profile", "exact") => "Exact",
+        ("performer_ornaments", "none") => "None",
+        ("performer_ornaments", "few") => "Few",
+        ("performer_ornaments", "many") => "Many",
         _ => "",
     }
 }
@@ -254,6 +250,7 @@ fn choices_of(field: &str) -> &'static [&'static str] {
         "playing_noises" => &bass::PLAYING_NOISES,
         "stage_feedback" => &bass::STAGE_FEEDBACK,
         "performer_profile" => &bass::PERFORMER_PROFILES,
+        "performer_ornaments" => &bass::PERFORMER_ORNAMENTS,
         _ => &[],
     }
 }
@@ -518,7 +515,7 @@ fn draw_nothing_toggle(_: &mut Canvas, _: bool) {}
 // ---- the segmented buttons ------------------------------------------------------------------------------------------
 
 /// The choice fields that are segmented buttons in the bands (a surface's tag is its index here)
-const GROUPS: [&str; 9] = [
+const GROUPS: [&str; 11] = [
     "strings",
     "gauge",
     "tuning",
@@ -528,11 +525,13 @@ const GROUPS: [&str; 9] = [
     "vibrato",
     "playing_noises",
     "stage_feedback",
+    "performer_profile",
+    "performer_ornaments",
 ];
 
-/// The field a segmented surface shows, and whether it is the dimmed performer's (not yet wired)
-fn group_of(tag: u32) -> (&'static str, bool) {
-    if tag >= DIM_TAG { ("performer_profile", true) } else { (GROUPS[(tag as usize).min(GROUPS.len() - 1)], false) }
+/// The field a segmented surface shows
+fn group_of(tag: u32) -> &'static str {
+    GROUPS[(tag as usize).min(GROUPS.len() - 1)]
 }
 
 /// Each button's place in a row of `n` buttons `w` wide: its left and its width
@@ -543,17 +542,12 @@ fn segment_rects(w: f32, n: usize) -> Vec<(f32, f32)> {
 
 /// The segmented buttons of a row: each choice in its button, the chosen one lit (the dimmed ones are not chosen)
 fn draw_segments(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    let (field, dim) = group_of(cx.tag);
+    let field = group_of(cx.tag);
     let keys = choices_of(field);
     let held = (cx.field)(field);
     for (i, (x, w)) in segment_rects(cx.w, keys.len()).into_iter().enumerate() {
         let lit = held.as_text() == Some(keys[i]);
-        let (fill, edge) = match (dim, lit) {
-            (false, true) => (ON_FILL, GREEN),
-            (false, false) => (OFF_FILL, OFF_EDGE),
-            (true, true) => (DIM_ON_FILL, DIM_ON_EDGE),
-            (true, false) => (DIM_FILL, DIM_EDGE),
-        };
+        let (fill, edge) = if lit { (ON_FILL, GREEN) } else { (OFF_FILL, OFF_EDGE) };
         c.fill_rrect(x, 0.0, w, cx.h, 4.0, &Paint::Solid(Rgba::hex(fill)));
         c.stroke_rrect(x + 0.5, 0.5, w - 1.0, cx.h - 1.0, 4.0, 1.0, &Paint::Solid(Rgba::hex(edge)));
     }
@@ -561,25 +555,19 @@ fn draw_segments(c: &mut Canvas, cx: &SurfaceCx<'_>) {
 
 /// The words of a row's buttons, centred in them
 fn segment_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
-    let (field, dim) = group_of(cx.tag);
+    let field = group_of(cx.tag);
     let keys = choices_of(field);
     let held = (cx.field)(field);
-    let px = if dim { 12.0 } else { 11.0 };
     segment_rects(cx.w, keys.len())
         .into_iter()
         .enumerate()
         .map(|(i, (x, w))| {
             let lit = held.as_text() == Some(keys[i]);
-            let color = match (dim, lit) {
-                (false, true) => ON_TEXT,
-                (false, false) => OFF_TEXT,
-                (true, true) => DIM_ON_TEXT,
-                (true, false) => DIM_TEXT,
-            };
+            let color = if lit { ON_TEXT } else { OFF_TEXT };
             surf_text(
                 x + w / 2.0,
-                cx.h / 2.0 + px * 0.36,
-                px,
+                cx.h / 2.0 + 11.0 * 0.36,
+                11.0,
                 Text::new(choice_text(field, keys[i])).show(),
                 color,
                 true,
@@ -615,54 +603,8 @@ fn segmented(
     }
 }
 
-// ---- the performer (not yet wired: dimmed, "em breve", not interactive) ---------------------------------------------
+// ---- the performer (the profile's segmented row, the amount's knob, the ornaments' switch) ----------------------------
 
-/// The "em breve" badge's pill
-fn draw_badge(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    c.fill_rrect(0.0, 0.0, cx.w, cx.h, cx.h / 2.0, &Paint::Solid(Rgba::hex(0x2a2f36)));
-    c.stroke_rrect(0.5, 0.5, cx.w - 1.0, cx.h - 1.0, cx.h / 2.0, 1.0, &Paint::Solid(Rgba::hex(0x4a5560)));
-}
-
-fn badge_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
-    vec![surf_text(cx.w / 2.0, cx.h / 2.0 + 3.5, 10.0, Text::new("Coming soon").show(), 0xc7ced9, true)]
-}
-
-/// The amount's unit from its field (`performer_amount`, 0 to 1; half when it holds none)
-fn amount_unit(cx: &SurfaceCx<'_>) -> f32 {
-    (cx.field)("performer_amount").as_real().unwrap_or(0.5).clamp(0.0, 1.0) as f32
-}
-
-/// The dimmed amount knob: a dark dome with its pointer at the amount
-fn draw_amount(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    let (cx0, cy0, r) = (20.0f32, 20.0f32, 15.0f32);
-    c.fill_circle(cx0, cy0, r, &Paint::Solid(Rgba::hex(0x252b32)));
-    c.arc(cx0 - r, cy0 - r, 2.0 * r, 0.0, 360.0, 1.5, Cap::Round, Rgba::hex(0x4a5560));
-    let a = knob_angle(f64::from(amount_unit(cx))).to_radians();
-    c.line(
-        (cx0, cy0),
-        (cx0 + a.sin() * r * 0.7, cy0 - a.cos() * r * 0.7),
-        2.0,
-        Cap::Round,
-        &Paint::Solid(Rgba::hex(0x5f6b7a)),
-    );
-}
-
-fn amount_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
-    let shown = format!("{:.0} %", f64::from(amount_unit(cx)) * 100.0);
-    vec![surf_text(46.0, 25.0, 12.0, shown, DIM_ON_TEXT, false)]
-}
-
-/// The dimmed ornaments switch: a pill with its knob at the off side and the words
-fn draw_ornaments(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    c.fill_rrect(0.0, 3.0, 38.0, 18.0, 9.0, &Paint::Solid(Rgba::hex(0x252b32)));
-    c.stroke_rrect(0.5, 3.5, 37.0, 17.0, 9.0, 1.0, &Paint::Solid(Rgba::hex(0x3a4450)));
-    c.fill_circle(12.0, 12.0, 7.0, &Paint::Solid(Rgba::hex(0x4a5560)));
-    let _ = cx;
-}
-
-fn ornaments_texts(_: &SurfaceCx<'_>) -> Vec<SurfText> {
-    vec![surf_text(48.0, 16.5, 11.0, Text::new("Ornaments").show(), DIM_ON_TEXT, false)]
-}
 
 // ---- the MIDI settings (the gear and its popover) --------------------------------------------------------------------
 
@@ -909,37 +851,21 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     segmented(&mut controls, &mut labels, "playing_noises", "Playing noises", COL_X[0], row(BAND_Y2, 0), 7);
     segmented(&mut controls, &mut labels, "stage_feedback", "Amp feedback", COL_X[0], row(BAND_Y2, 1), 8);
 
-    // the performer: shown, dimmed, "em breve", and not interactive (its profile, amount and ornaments are not wired)
-    let badge_x = COL_X[1] + 112.0;
-    let mut badge = surface_spec(84.0, 18.0, "", &[], &[], draw_badge, DIM_TAG);
-    badge.texts = Some(badge_texts);
-    controls.push(control("baixo-lm-performer-badge", badge_x, BAND_Y2 - 2.0, Kind::Surface(badge), "Coming soon"));
+    // the performer: the profile's segmented row, the amount's knob and the ornaments' switch
     let profile_y = row(BAND_Y2, 0);
-    labels.push(text(COL_X[1], profile_y + 10.0, 11.0, "Profile", LABEL));
-    let reads: &'static [&'static str] = Box::leak(Box::new(["performer_profile"]));
-    let mut profile = surface_spec(COL_W - LABEL_W, 34.0, "", &[], reads, draw_segments, DIM_TAG);
-    profile.texts = Some(segment_texts);
-    controls.push(control(
-        "baixo-lm-performer-profile",
-        COL_X[1] + LABEL_W,
-        profile_y,
-        Kind::Surface(profile),
-        "Profile",
-    ));
-    let amount_y = profile_y + 34.0 + 10.0;
-    labels.push(text(COL_X[1], amount_y + 12.0, 11.0, "Amount", LABEL));
-    let mut amount = surface_spec(110.0, 40.0, "", &[], &["performer_amount"], draw_amount, DIM_TAG);
-    amount.texts = Some(amount_texts);
-    controls.push(control("baixo-lm-performer-amount", COL_X[1] + LABEL_W, amount_y, Kind::Surface(amount), "Amount"));
-    let mut ornaments = surface_spec(170.0, 24.0, "", &[], &["performer_ornaments"], draw_ornaments, DIM_TAG);
-    ornaments.texts = Some(ornaments_texts);
-    controls.push(control(
-        "baixo-lm-performer-ornaments",
-        COL_X[1] + LABEL_W + 124.0,
-        amount_y + 8.0,
-        Kind::Surface(ornaments),
-        "Ornaments",
-    ));
+    segmented(&mut controls, &mut labels, "performer_profile", "Profile", COL_X[1], profile_y, 9);
+    // the amount is a knob over the real field `performer_amount` (drag, wheel, typing and one undo step, like any knob)
+    let amount_y = profile_y + SEG_H + 8.0;
+    labels.push(text(COL_X[1], amount_y + 20.0, 11.0, "Amount", LABEL));
+    let mut amount = crate::spec::knob("performer_amount", COL_X[1] + LABEL_W, amount_y, KnobStyle::Dark28, 1.0, "Amount", "", "");
+    if let Kind::Knob(k) = &mut amount.kind {
+        k.real_field = true;
+    }
+    amount.id = "baixo-lm-performer-amount";
+    amount.tip = Text::new("Amount");
+    controls.push(amount);
+    // the ornaments are a choice of three: none, few or many
+    segmented(&mut controls, &mut labels, "performer_ornaments", "Ornaments", COL_X[1], amount_y + 36.0, 10);
 
     // the MIDI popover, last (drawn over the rest): its backdrop and words, the two integer fields as knobs, and the
     // close button (view 0 again). Shown only in its view
@@ -1042,6 +968,7 @@ pub fn picture(scale: f32, state: &State<'_>) -> Canvas {
             Kind::Toggle(t) => {
                 let on = match t.bind {
                     Bind::Choice { field, key } => (state.field)(field).as_text() == Some(key),
+                    Bind::Flag { field } => (state.field)(field).as_bool() == Some(true),
                     Bind::View(n) => state.view == n,
                     _ => false,
                 };
@@ -1211,10 +1138,6 @@ mod tests {
                 PANEL.controls.iter().all(|c| !matches!(&c.kind, Kind::Combo(cb) if cb.field == field)),
                 "{field}: no dropdown"
             );
-            if field == "performer_profile" {
-                // the performer is shown, not interactive: no binding (see the performer test)
-                continue;
-            }
             let got: Vec<&str> = segments(field).iter().map(|(k, _)| *k).collect();
             assert_eq!(got, keys.to_vec(), "{field}: one button per choice, in the schema's order");
             for (key, c) in segments(field) {
@@ -1352,10 +1275,10 @@ mod tests {
     }
 
     #[test]
-    fn every_parameter_and_field_of_schema_v7_is_bound_by_the_face() {
+    fn every_parameter_and_field_of_schema_v9_is_bound_by_the_face() {
         let schema = (bass::DESCRIPTOR.schemas)();
         let s = &schema[0];
-        assert_eq!(s.version, 7, "the face is the schema v7");
+        assert_eq!(s.version, 9, "the face is the schema v9");
         // each parameter is the primary (the MIDI target and the drag) of a control on some model
         let primaries: Vec<&str> = PANEL
             .controls
@@ -1376,12 +1299,14 @@ mod tests {
                     bound.push(*field)
                 }
                 Kind::Combo(cb) => bound.push(cb.field),
-                Kind::Knob(k) if k.int_field => bound.push(k.param),
+                Kind::Knob(k) if k.int_field || k.real_field => bound.push(k.param),
                 Kind::Surface(sp) => bound.extend(sp.field_reads.iter().copied()),
                 _ => {}
             }
         }
-        let unbound: Vec<&str> = s.fields.iter().map(|f| f.key).filter(|k| !bound.contains(k)).collect();
+        // (the performer's seed is the project's data, not a control of the face)
+        let unbound: Vec<&str> =
+            s.fields.iter().map(|f| f.key).filter(|k| *k != "performer_seed" && !bound.contains(k)).collect();
         assert!(unbound.is_empty(), "every field of the face is bound: {unbound:?}");
     }
 
@@ -1573,25 +1498,47 @@ mod tests {
     }
 
     #[test]
-    fn the_performer_section_is_shown_dimmed_and_not_interactive() {
+    fn the_performer_section_has_no_dimmed_or_badged_controls() {
         for c in PANEL.controls.iter().filter(|c| c.id.starts_with("baixo-lm-performer")) {
-            match &c.kind {
-                Kind::Surface(s) => {
-                    assert!(s.handles.is_none() && s.drag.is_none() && !s.wheel, "{}: not interactive", c.id);
-                    assert!(c.notes.is_none(), "{}: no notes", c.id);
-                }
-                _ => panic!("{}: the performer is drawn, not a control", c.id),
-            }
+            assert!(c.name.key != "Coming soon", "{}: no badge", c.id);
+            assert!(!c.id.contains("badge"), "{}: no badge", c.id);
         }
-        // no control binds a performer field, and the section is the one of the performer
-        let bound = PANEL.controls.iter().any(|c| match &c.kind {
-            Kind::Toggle(t) => {
-                matches!(t.bind, Bind::Choice { field, .. } | Bind::Flag { field } if field.starts_with("performer"))
-            }
-            _ => false,
-        });
-        assert!(!bound, "no performer field is bound");
+        assert!(PANEL.labels.iter().all(|l| l.text.key != "Coming soon"), "no badge text");
         assert!(PANEL.labels.iter().any(|l| l.text.key == "Performer"), "the performer's heading");
+    }
+
+    #[test]
+    fn the_profile_is_a_segmented_row_that_writes_each_of_its_four_profiles() {
+        let buttons = segments("performer_profile");
+        let keys: Vec<&str> = buttons.iter().map(|(k, _)| *k).collect();
+        assert_eq!(keys, PERFORMER_PROFILES.to_vec(), "one button per profile, in the schema's order");
+        for (key, c) in buttons {
+            assert!(
+                matches!(&c.kind, Kind::Toggle(t) if matches!(t.bind, Bind::Choice { field: "performer_profile", .. }))
+            );
+            assert!(!choice_text("performer_profile", key).is_empty(), "{key}: a name in pt-BR");
+            assert!(c.only.is_none(), "{key}: shown in every model");
+        }
+        // the row reads the field, so its lit button follows it
+        let row = PANEL.controls.iter().find(|c| c.id == "baixo-lm-row-performer_profile").expect("the profile's row");
+        assert!(matches!(&row.kind, Kind::Surface(s) if s.field_reads.contains(&"performer_profile")));
+    }
+
+    #[test]
+    fn the_amount_is_a_knob_over_the_real_field() {
+        let amount = PANEL.controls.iter().find(|c| c.id == "baixo-lm-performer-amount").expect("the amount");
+        let Kind::Knob(k) = &amount.kind else { panic!("the amount is a knob") };
+        assert!(k.real_field && !k.int_field && k.choices.is_none());
+        assert_eq!(amount.target(), crate::spec::Target::Field("performer_amount"));
+    }
+
+    #[test]
+    fn the_ornaments_are_a_segmented_choice_of_none_few_and_many() {
+        for key in ["none", "few", "many"] {
+            let id = format!("baixo-lm-performer_ornaments-{key}");
+            let c = PANEL.controls.iter().find(|c| c.id == id).unwrap_or_else(|| panic!("{id}"));
+            assert!(matches!(&c.kind, Kind::Toggle(t) if matches!(t.bind, Bind::Choice { field: "performer_ornaments", .. })));
+        }
     }
 
     #[test]

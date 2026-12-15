@@ -276,12 +276,14 @@ pub struct Pick {
     core: PickCore,
     a: f64,
     prev_wave: f32,
+    /// +1 for a down-stroke, -1 for an up-stroke: the tip drags the string the other way (the problem mirrored).
+    sign: f64,
 }
 
 impl Stage for Pick {
     type Params = PickParams;
     fn new(p: &PickParams, rate: SampleRate) -> Self {
-        Self { p: *p, core: PickCore::new(p, rate), a: admittance(p.string_impedance), prev_wave: 0.0 }
+        Self { p: *p, core: PickCore::new(p, rate), a: admittance(p.string_impedance), prev_wave: 0.0, sign: 1.0 }
     }
     fn retune(&mut self, p: &PickParams, rate: SampleRate) {
         self.p = *p;
@@ -316,6 +318,12 @@ impl Exciter for Pick {
 }
 
 impl Pick {
+    /// The direction of the next stroke: `up` drags the string the opposite way to a down-stroke (the contact angle and
+    /// the polarisation of the string's motion differ between the two). Set it before [`Exciter::trigger`].
+    pub fn set_up(&mut self, up: bool) {
+        self.sign = if up { -1.0 } else { 1.0 };
+    }
+
     /// The force of this sample against the string state `s` (see [`ContactState`]); wave units.
     pub fn force_at(&mut self, s: ContactState) -> f32 {
         if !self.core.is_active() {
@@ -323,8 +331,9 @@ impl Pick {
             return 0.0;
         }
         let a_eff = f64::from(s.coupling) * self.a;
-        let f = self.core.step(f64::from(s.free_velocity), a_eff);
-        self.prev_wave = is_finite_or_zero((f * self.a) as f32);
+        // the up-stroke is the mirror image of the down-stroke: the tip, the string's velocity and the force all flip
+        let f = self.core.step(self.sign * f64::from(s.free_velocity), a_eff);
+        self.prev_wave = is_finite_or_zero((self.sign * f * self.a) as f32);
         self.prev_wave
     }
 }

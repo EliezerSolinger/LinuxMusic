@@ -197,3 +197,8 @@ They were first set against the targets of `loop_t60_rate` and then checked agai
 2.3 % on keys 54-56 at 44.1, 96 and 192 kHz (spot check); a held-out set of other curves, with a sensitivity sweep of each
 weight, is a task not done.
   and 441-sample blocks; many units were block-dependent).
+
+## Performer wired (2026-12-15)
+
+The bass is played by `lm-performer` from the track's window (and causally for a live keyboard); see "P8 as built" in
+`docs/lm-performer-architecture.md`. Schema v9; default profile studio; output headroom -6 dB.

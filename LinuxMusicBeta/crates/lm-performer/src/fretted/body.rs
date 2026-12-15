@@ -26,6 +26,9 @@ pub trait FrettedBody {
     fn mute(&mut self, string: usize, by: Damper, amount: f32, ramp_ms: f32);
     /// A vibrato on the note of `string`.
     fn vibrato(&mut self, string: usize, kind: VibratoKind, depth: f32, rate_per_beat: f32, onset_ms: f32);
+    /// The length of a beat in samples at the music now playing, told before the actions that have a rate per beat (a vibrato,
+    /// a tremolo) so the body can turn it into time. The default ignores it.
+    fn set_beat(&mut self, _beat_samples: f32) {}
     /// The hand travels with no string involved (a hint for the noise model; the default ignores it).
     fn hand_move(&mut self, _anchor: u8, _ms: f32) {}
     /// Read the body's state into `out` (once per GRID piece).

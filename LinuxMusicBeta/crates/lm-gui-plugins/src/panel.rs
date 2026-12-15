@@ -374,6 +374,14 @@ impl<H: PortHost> PluginPanel<H> {
             let v = self.field(key, cx);
             return keys.iter().position(|k| v.as_text() == Some(*k)).unwrap_or(0) as f64;
         }
+        if self.is_real_field(key) {
+            if let Some(d) = &self.drag
+                && self.spec.controls[d.ctrl].target().key() == key
+            {
+                return d.value;
+            }
+            return self.field(key, cx).as_real().unwrap_or(0.0);
+        }
         if self.is_int_field(key) {
             if let Some(d) = &self.drag
                 && self.spec.controls[d.ctrl].target().key() == key
@@ -397,6 +405,11 @@ impl<H: PortHost> PluginPanel<H> {
     /// Whether a knob turns this int field
     fn is_int_field(&self, field: &str) -> bool {
         self.spec.controls.iter().any(|c| matches!(&c.kind, Kind::Knob(k) if k.int_field && k.param == field))
+    }
+
+    /// Whether a knob turns this real field
+    fn is_real_field(&self, field: &str) -> bool {
+        self.spec.controls.iter().any(|c| matches!(&c.kind, Kind::Knob(k) if k.real_field && k.param == field))
     }
 
     /// The keys of a knob that turns this choice field, if one does
@@ -526,6 +539,12 @@ impl<H: PortHost> PluginPanel<H> {
         let p = self.schema.as_ref().and_then(|s| s.find_param(key));
         let (min, max) = match self.choice_keys(key) {
             Some(keys) => (0.0, keys.len().saturating_sub(1) as f64),
+            None if self.is_real_field(key) => {
+                match self.schema.as_ref().and_then(|s| s.find_field(key)).map(|f| &f.kind) {
+                    Some(lm_port::FieldKind::Real { min, max }) => (*min, *max),
+                    _ => (0.0, 1.0),
+                }
+            }
             None if self.is_int_field(key) => {
                 match self.schema.as_ref().and_then(|s| s.find_field(key)).map(|f| &f.kind) {
                     Some(lm_port::FieldKind::Int { min, max }) => (*min as f64, *max as f64),
@@ -678,6 +697,13 @@ impl<H: PortHost> PluginPanel<H> {
             Target::Field(k) => {
                 let value = match (self.choice_keys(k), value.as_real()) {
                     (Some(keys), Some(i)) => Value::text(keys[(i.round().max(0.0) as usize).min(keys.len() - 1)]),
+                    _ if self.is_real_field(k) => {
+                        let v = value.as_real().or_else(|| value.as_int().map(|i| i as f64)).unwrap_or(0.0);
+                        match Value::real(self.range(ctrl).fit(v)) {
+                            Ok(v) => v,
+                            Err(_) => return,
+                        }
+                    }
                     _ if self.is_int_field(k) => {
                         let v = value.as_real().or_else(|| value.as_int().map(|i| i as f64)).unwrap_or(0.0);
                         Value::int(self.range(ctrl).fit(v).round() as i64)
@@ -775,6 +801,9 @@ impl<H: PortHost> PluginPanel<H> {
             Target::Param(key) => (self.param_op(key, v), Some(key)),
             Target::Field(key) => match self.choice_keys(key) {
                 Some(keys) => (Some(self.field_op(key, Value::text(keys[(v as usize).min(keys.len() - 1)]))), None),
+                None if self.is_real_field(key) => {
+                    (Value::real(v).ok().map(|x| self.field_op(key, x)), None)
+                }
                 None if self.is_int_field(key) => (Some(self.field_op(key, Value::int(v.round() as i64))), None),
                 None => (None, None),
             },

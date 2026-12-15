@@ -152,6 +152,9 @@ pub struct KnobSpec {
     /// A knob that turns an int field (`param` is then the field; BitInvader's sample length): the range is the
     /// field's
     pub int_field: bool,
+    /// A knob over a real field (`param` is then the field; Baixo LM's performer amount): the range is the field's, the
+    /// value is written as a real, one undo step per gesture
+    pub real_field: bool,
     /// The legacy model's `setScaleLogarithmic(true)` (the knob's travel; the schema's `Scale::Log` is only how the
     /// generic editor shows it)
     pub log: bool,
@@ -586,7 +589,7 @@ pub type NotesFn = fn(&dyn Fn(&str) -> Value, f32, f32) -> Option<u8>;
 impl Control {
     pub fn target(&self) -> Target {
         match &self.kind {
-            Kind::Knob(k) if k.choices.is_some() || k.int_field => Target::Field(k.param),
+            Kind::Knob(k) if k.choices.is_some() || k.int_field || k.real_field => Target::Field(k.param),
             Kind::Knob(k) => Target::Param(k.param),
             Kind::Lcd(l) => Target::Param(l.param),
             Kind::Led(l) => l.bind.target(),
@@ -729,6 +732,7 @@ pub fn knob(
             label: None,
             choices: None,
             int_field: false,
+            real_field: false,
             log: false,
             sync: None,
             wakes: None,
@@ -846,6 +850,15 @@ impl Control {
     pub fn choices(mut self, keys: &'static [&'static str]) -> Self {
         if let Some(k) = self.knob_mut() {
             k.choices = Some(keys);
+        }
+        self
+    }
+
+    /// A knob over a real field (see [`KnobSpec::real_field`])
+    #[must_use]
+    pub fn real_field(mut self) -> Self {
+        if let Some(k) = self.knob_mut() {
+            k.real_field = true;
         }
         self
     }

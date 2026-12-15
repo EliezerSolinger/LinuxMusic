@@ -223,6 +223,18 @@ impl FrettingHand {
         }
     }
 
+    /// A vibrato that begins now: `v`'s onset counts from this moment, not from the note's start (the performer starts
+    /// the vibrato of a long note a while after its pluck).
+    pub fn start_vibrato(&mut self, v: Vibrato) {
+        self.cfg.vibrato = Vibrato { onset_s: v.onset_s + self.age, ..v };
+        self.phase = 0.0;
+    }
+
+    /// The seconds since the note began (the press).
+    pub fn age_s(&self) -> f32 {
+        self.age
+    }
+
     /// Vibrato amount (mod wheel, MPE timbre), `0 ..= 1`, scales the depth.
     pub fn set_vibrato_amount(&mut self, a: f32) {
         self.amount = a.clamp(0.0, 1.0);

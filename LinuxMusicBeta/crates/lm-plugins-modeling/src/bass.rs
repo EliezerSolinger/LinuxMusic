@@ -7,7 +7,7 @@
 //! the face can show them as "not yet": a state that holds one still builds, as the Precision (it is ignored, never an
 //! error, so no project fails to open).
 //!
-//! # State (schema `plugin:baixo-lm`, version 7)
+//! # State (schema `plugin:baixo-lm`, version 9)
 //!
 //! LM instruments have **no user presets**: the only variations are the system ones, the choices below.
 //!
@@ -26,10 +26,14 @@
 //!   (also the keyswitch and the CC lane), `string_age`, `hand_firmness`, `vibrato`,
 //!   `playing_noises` and `stage_feedback`; plus the two integers of the articulation source, `articulation_cc` and
 //!   `keyswitch_base`.
-//! * the performer (version 6): `performer_profile` (beginner, studio, live or exact; studio by default),
-//!   `performer_amount` (a real 0..=1, half by default: how much of the profile) and `performer_ornaments` (a flag,
-//!   off by default). They are not wired to the sound yet (the performer, `lm-performer`, exists and is tested but this plugin
-//!   does not feed its plan to the voice): the render does not depend on them, and the face shows the section as not yet;
+//! * the performer (version 6; the seed version 8): `performer_profile` (beginner, studio, live or exact; studio by
+//!   default), `performer_amount` (a real 0..=1, half by default: how much of the profile), `performer_ornaments` (a
+//!   choice, none by default, few or many: ghost fills and slides into notes; a flag before version 9) and `performer_seed` (an integer, 1 by default: the
+//!   dice of the humaniser, fixed per instance so a render is reproducible). The bass is played by the performer
+//!   ([`crate::performed`], `lm-performer`): it chooses the string and the fret of every note, the legato, the slides, the
+//!   muting and the fingers or strokes, from the notes of the track a few seconds ahead (and causally from a live
+//!   keyboard). `exact` plays the written notes (the planner still chooses the string and the fret) with no dice and
+//!   no addition; the others humanise by the amount;
 //! * keys are English snake_case; the face names them in the user's language.
 //!
 //! A change of a choice builds a new instrument off the audio thread, which adopts the sounding one (the notes carry
@@ -49,11 +53,22 @@ use lm_modeling::control::Fingered;
 use lm_modeling::models::precision::{self, BassModel, Build, Gauge, Precision, Style, StringPolicy, Tuning};
 use lm_modeling::{Controls, SampleRate};
 use lm_plugin::element_instrument::{ElementInstrument, ElementNote, ElementOut, ElementSynth};
+use lm_performer::{Amount, ProfileId};
+use lm_performer::core::profile::Ornaments;
+use lm_render::{LookaheadSpec, Upcoming};
 use lm_plugin::{BuildContext, Descriptor, PluginKind, StateView, TestHints, Velocity};
 use lm_render::{Expression, NoteId, ProcessSpec, Processor};
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Value};
 
+use crate::performed::{self, Performed, Settings};
 use crate::synth::ModelSynth;
+
+/// The output headroom of the instrument, dB. The Precision's pickup is calibrated at 1 V = 0 dBFS, and a hard slap or pop
+/// reaches about 1.4 V there (+3 dBFS, 8 dB above a finger of the same velocity: the measured relation of the two
+/// techniques, `docs/baixo-lm-reference-measurements.md` section 9; the references give no absolute level, so the
+/// exciter is not changed). A normal funk line must stay under full scale, and the loudest realistic slap should peak
+/// near -3 dBFS: 6 dB of headroom, the same for every model and technique (the volume pot and the knobs are the player's)
+pub const HEADROOM_DB: f32 = -6.0;
 
 /// The plugin's id
 pub const ID: &str = "baixo-lm";
@@ -88,7 +103,7 @@ pub static STAGE_FEEDBACK: [&str; 3] = ["off", "soft", "strong"];
 pub static PICKUP_SELECTS: [&str; 2] = ["rhythm", "solo"];
 /// The Höfner's bass switch: the passive bass cut out or in
 pub static BASS_SWITCHES: [&str; 2] = ["off", "on"];
-/// The performer's profile: the player's level and manner (studio is the default; not wired to the sound yet)
+/// The performer's profile: the player's level and manner (studio is the default)
 pub static PERFORMER_PROFILES: [&str; 4] = ["beginner", "studio", "live", "exact"];
 
 /// The age of a `string_age` choice, `0..=1` (what the string set's age curve takes)
@@ -192,6 +207,47 @@ pub fn technique_articulation(key: &str) -> Articulation {
         "muted" => Articulation::Muted,
         _ => Articulation::Fingerstyle,
     }
+}
+
+/// The musician profile of a `performer_profile` choice
+pub fn performer_profile(key: &str) -> ProfileId {
+    match key {
+        "beginner" => ProfileId::Iniciante,
+        "live" => ProfileId::AoVivo,
+        "exact" => ProfileId::Exato,
+        _ => ProfileId::Estudio,
+    }
+}
+
+/// The humanising amount of the `performer_amount` field, `0..=1`
+pub fn performer_amount(value: f64) -> Amount {
+    Amount::from_unit(value as f32)
+}
+
+/// The ornaments of a `performer_ornaments` choice: none, a few or many (ghost fills and slides into notes)
+pub fn performer_ornaments(key: &str) -> Ornaments {
+    match key {
+        "few" => Ornaments::Poucos,
+        "many" => Ornaments::Muitos,
+        _ => Ornaments::Nenhum,
+    }
+}
+
+/// The performer's ornaments: none (the default), a few or many
+pub static PERFORMER_ORNAMENTS: [&str; 3] = ["none", "few", "many"];
+
+/// The performer's settings of a complete state, with the articulation source and the plucking position
+fn performer_settings(s: &StateView<'_>, technique: Articulation, pluck_at: f32) -> Result<Settings> {
+    let profile = s.choice("performer_profile", |k| PERFORMER_PROFILES.iter().position(|m| *m == k))?;
+    let ornaments = s.choice("performer_ornaments", |k| PERFORMER_ORNAMENTS.iter().position(|m| *m == k))?;
+    Ok(Settings {
+        profile: performer_profile(PERFORMER_PROFILES[profile]),
+        amount: performer_amount(s.real("performer_amount")?),
+        ornaments: performer_ornaments(PERFORMER_ORNAMENTS[ornaments]),
+        seed: s.int("performer_seed")? as u64,
+        technique,
+        pluck_at,
+    })
 }
 
 /// The parameters, in index order
@@ -341,6 +397,25 @@ fn upgrade_6(state: Value) -> Result<Value> {
     Ok(state.without("pluck_position").with(lm_state::PARAMS_KEY, params))
 }
 
+/// Version 7 had no seed for the performer's dice (the performer was not wired to the sound). A project saved before keeps
+/// the seed 1; its sound changes only by what the performer does (the notes are now played by it)
+fn upgrade_7(state: Value) -> Result<Value> {
+    let mut state = state;
+    if state.get("performer_seed").is_none() {
+        state = state.with("performer_seed", Value::int(1));
+    }
+    Ok(state)
+}
+
+/// Version 8 had the ornaments as a flag; version 9 has them as a choice (none, few, many): the flag on is a few
+fn upgrade_8(state: Value) -> Result<Value> {
+    let on = state.get("performer_ornaments").and_then(Value::as_bool);
+    Ok(match on {
+        Some(on) => state.with("performer_ornaments", Value::text(if on { "few" } else { "none" })),
+        None => state,
+    })
+}
+
 /// The knobs a model has, by parameter key, in the order of the face (a const table: the face shows these and no
 /// others; a model ignores every other parameter). `model` is a `model` choice key; a model that is not available
 /// has those of the Precision, which is what sounds
@@ -349,13 +424,15 @@ pub fn knobs_of(model: &str) -> &'static [&'static str] {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:baixo-lm", 7)
+    let mut s = NodeSchema::new("plugin:baixo-lm", 9)
         .upgrade(1, upgrade_1)
         .upgrade(2, upgrade_2)
         .upgrade(3, upgrade_3)
         .upgrade(4, upgrade_4)
         .upgrade(5, upgrade_5)
         .upgrade(6, upgrade_6)
+        .upgrade(7, upgrade_7)
+        .upgrade(8, upgrade_8)
         .field(FieldSpec::choice("model", &MODELS, "precision"))
         .field(FieldSpec::choice("strings", &STRING_SETS, "stock"))
         .field(FieldSpec::choice("technique", &TECHNIQUES, "finger"))
@@ -370,7 +447,8 @@ fn schemas() -> Vec<NodeSchema> {
         .field(FieldSpec::choice("bass_switch", &BASS_SWITCHES, "off"))
         .field(FieldSpec::choice("performer_profile", &PERFORMER_PROFILES, "studio"))
         .field(FieldSpec::real("performer_amount", 0.0, 1.0, 0.5))
-        .field(FieldSpec::bool("performer_ornaments", false))
+        .field(FieldSpec::choice("performer_ornaments", &PERFORMER_ORNAMENTS, "none"))
+        .field(FieldSpec::int("performer_seed", 0, 2_147_483_647, 1))
         .field(FieldSpec::int("articulation_cc", 0, 127, 32))
         // the keyswitches are the five keys from here (22 to 26): all under the E1 (28), the lowest string
         .field(FieldSpec::int("keyswitch_base", 0, 127, 22));
@@ -418,6 +496,11 @@ pub struct BassSynth {
     build: Build,
     /// The active preamp's knobs, `0..=1`
     eq: [f32; 3],
+    /// The performer that plays the notes (see [`crate::performed`])
+    performed: Performed,
+    /// No performer: the router's fixed placement (the lowest fret) plays every note, as the instrument did before the
+    /// performer existed. The reference the exact profile is tested against ([`build_plain_instrument`])
+    plain: bool,
 }
 
 impl std::fmt::Debug for BassSynth {
@@ -446,10 +529,28 @@ impl BassSynth {
     pub fn style(&self) -> &Style {
         &self.style
     }
+
+    /// The performer (tests: its counters and settings)
+    pub fn performed(&self) -> &Performed {
+        &self.performed
+    }
 }
 
 impl ElementSynth for BassSynth {
     const PARAMS: usize = p::COUNT;
+    const LOOKAHEAD: Option<LookaheadSpec> = Some(performed::SPEC);
+
+    fn upcoming(&mut self, window: &Upcoming<'_>) {
+        if !self.plain {
+            self.performed.take_window(window);
+        }
+    }
+
+    fn no_upcoming(&mut self) {
+        if !self.plain {
+            self.performed.drop_window();
+        }
+    }
 
     fn set_param(&mut self, index: usize, value: f32) {
         // the pots' numbers are 0 to 10: a rotation of 0 to 1
@@ -467,17 +568,28 @@ impl ElementSynth for BassSynth {
                 self.style.pluck_position = value.clamp(PLUCK_AT_RANGE.0, PLUCK_AT_RANGE.1);
                 let style = self.style;
                 self.inner.chain_mut().set_style(&style);
+                self.performed.set_pluck_at(self.style.pluck_position);
             }
             _ => {}
         }
     }
 
     fn note_on(&mut self, note: &ElementNote) -> bool {
-        self.inner.note_on(note)
+        // a keyswitch is consumed by the selector; a string controller's note is placed by the controller (the router's
+        // fixed placement, no performer); every other note is the performer's
+        if self.plain || self.inner.selector().is_keyswitch(note.key) || self.inner.names_string(note.channel) {
+            return self.inner.note_on(note);
+        }
+        match note.origin {
+            Some(origin) if self.performed.has_window() => self.performed.planned_note_on(&mut self.inner, note, &origin),
+            _ => self.performed.live_note_on(&mut self.inner, note),
+        }
     }
 
     fn note_off(&mut self, id: NoteId, velocity: f32) {
-        self.inner.note_off(id, velocity);
+        if self.plain || !self.performed.note_off(&mut self.inner, id) {
+            self.inner.note_off(id, velocity);
+        }
     }
 
     fn expression(&mut self, id: NoteId, e: Expression, value: f32, ramp: u32) {
@@ -489,15 +601,25 @@ impl ElementSynth for BassSynth {
     }
 
     fn release_all(&mut self) {
+        if !self.plain {
+            self.performed.release_all(&mut self.inner);
+        }
         self.inner.release_all();
     }
 
     fn sound_off(&mut self) {
+        if !self.plain {
+            self.performed.sound_off();
+        }
         self.inner.sound_off();
     }
 
     fn render(&mut self, out: &mut ElementOut<'_, '_>) {
-        self.inner.render(out);
+        if self.plain {
+            self.inner.render(out);
+        } else {
+            self.performed.render(&mut self.inner, out);
+        }
     }
 
     fn can_adopt(&self, old: &Self) -> bool {
@@ -526,6 +648,12 @@ impl ElementSynth for BassSynth {
         self.inner.set_router(router_of(&self.build));
         self.inner.chain_mut().set_style(&style);
         self.inner.set_articulation_source(self.source.0, self.source.1);
+        // the performer's plan, hand and notes carry on; the new choices (profile, amount, ornaments, technique) apply to
+        // the notes it decides from now on
+        if !self.plain {
+            self.performed.adopt(&mut old.performed);
+            self.performed.set_source(self.source.0, self.source.1);
+        }
     }
 }
 
@@ -535,6 +663,17 @@ fn router_of(build: &Build) -> Fingered<StringPolicy> {
 
 /// The processor of a complete state (also for tests, which need the concrete type)
 pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInstrument<BassSynth>> {
+    build_with(state, spec, false)
+}
+
+/// The same instrument without its performer: the router's fixed placement (the lowest fret) plays every note, a note-off
+/// damps the string, nothing is humanised. It is what the bass was before the performer, and the reference the exact
+/// profile is measured against (docs/lm-performer-architecture.md 7.4)
+pub fn build_plain_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInstrument<BassSynth>> {
+    build_with(state, spec, true)
+}
+
+fn build_with(state: &Value, spec: &ProcessSpec, plain: bool) -> Result<ElementInstrument<BassSynth>> {
     let s = StateView::new(state);
     // a model that does not exist yet plays as the first one (a project that names it still opens); `model_status`
     // says which sounds
@@ -571,9 +710,21 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
         .map_err(|e| Error::new("plugin.baixo-lm.build").arg("why", format!("{e:?}")))?;
     let controls = Controls::default();
     let mut model_synth = ModelSynth::<Precision>::with_chain(chain, rate, controls, TuningGrid::EQUAL, base, cc);
+    ElementSynth::set_param(&mut model_synth, crate::synth::p::LEVEL, HEADROOM_DB);
     model_synth.selector_mut().set_default(technique_articulation(&technique));
     model_synth.set_router(router_of(&build));
-    let synth = BassSynth { inner: model_synth, style, source: (base, cc), model: model_status(state)?, build, eq: [0.5; 3] };
+    let settings = performer_settings(&s, technique_articulation(&technique), style.pluck_position)?;
+    let performed = Performed::new(&build.layout(), rate.hz(), settings, base, cc);
+    let synth = BassSynth {
+        inner: model_synth,
+        style,
+        source: (base, cc),
+        model: model_status(state)?,
+        build,
+        eq: [0.5; 3],
+        performed,
+        plain,
+    };
     ElementInstrument::new(synth, &s, &PARAMS, spec)
 }
 

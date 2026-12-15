@@ -132,8 +132,15 @@ pub fn source_alive(snap: &FrettedSnapshot, string: u8) -> bool {
 
 /// The slap or the pop of a note when the technique asks for slap (section 4.4 item 7, the rules of this step): a POP on an
 /// octave above or below the previous note (12 or 24 semitones) or on a high note (the twelfth fret or higher); a SLAP with
-/// the thumb on the two lowest strings or on the downbeat of a bar; otherwise `None` (a finger plucks).
-pub fn slap_or_pop(n: &ScoreNote, prev: &Prev, string: u8, fret: u8) -> Option<crate::fretted::action::Pluck> {
+/// the thumb on the two lowest strings or on the downbeat of a bar; otherwise `None` (a finger plucks), except for a live note,
+/// which the thumb slaps.
+pub fn slap_or_pop(
+    n: &ScoreNote,
+    prev: &Prev,
+    string: u8,
+    fret: u8,
+    live: bool,
+) -> Option<crate::fretted::action::Pluck> {
     use crate::fretted::action::Pluck;
     let octave = prev.valid && matches!((i16::from(n.key) - i16::from(prev.key)).abs(), 12 | 24);
     if octave || fret >= 12 {
@@ -141,8 +148,10 @@ pub fn slap_or_pop(n: &ScoreNote, prev: &Prev, string: u8, fret: u8) -> Option<c
     }
     let bar = f32::from(n.bar_beats.max(1));
     let b = n.beat_pos.rem_euclid(bar);
-    let downbeat = b.fract() < 1e-3 && b.floor() == 0.0;
-    if string <= 1 || downbeat { Some(Pluck::Slap) } else { None }
+    // (a live note has no bar position: the downbeat rule is the score's)
+    let downbeat = !live && b.fract() < 1e-3 && b.floor() == 0.0;
+    // a live note is asked for slap by the player (there is no score to read a style from): the thumb slaps it
+    if string <= 1 || downbeat || live { Some(Pluck::Slap) } else { None }
 }
 
 /// The pick stroke of a note from its metric position (section 4.4 item 7): a long interval (`ioi_beats` at least 0.75 of a

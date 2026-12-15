@@ -173,6 +173,53 @@ impl<M: Model> ModelSynth<M> {
         self.router = router;
     }
 
+    /// Whether a channel names a string (a string controller's map): such a note is placed by the controller, not
+    /// by a performer
+    pub fn names_string(&self, channel: u8) -> bool {
+        self.strings.and_then(|m| m.element_of(channel)).is_some_and(|e| usize::from(e) < self.chain.elements())
+    }
+
+    /// A note whose gestures something else plays (the performer drives the chain): the table follows it, so its
+    /// expressions, its pitch bends and its note-off find it, but the router and the chain are not touched. `element` is
+    /// the string the performer put it on. The note takes the element: the one on it is cut from the table. Returns
+    /// `false` when the table has no room
+    pub fn register_performed(&mut self, note: &ElementNote, element: u8) -> bool {
+        if let Some(old) = self.notes.on_element(element).copied() {
+            self.notes.remove(old.id);
+            self.pedals.note_off(old.key);
+        }
+        let base_hz = key_hz_in(&self.tuning, note.key);
+        if !self.notes.insert(MNoteId(note.id.0), note.channel, element, note.key, base_hz) {
+            return false;
+        }
+        self.pedals.note_on(note.key);
+        self.element_key[usize::from(element & 127)] = note.key;
+        self.pending &= !(1u128 << (element & 127));
+        let el = usize::from(element);
+        let control = self.notes.get(MNoteId(note.id.0)).map(|s| s.control).unwrap_or_default();
+        self.chain.control(el, &control);
+        if self.channel_bend(note.channel) != 0.0 {
+            let hz = self.hz_of(base_hz, control.bend_semitones, note.channel);
+            self.chain.set_pitch(el, hz);
+        }
+        true
+    }
+
+    /// The note of a performer leaves the table (its note-off): the performer plays the release. Returns the slot
+    pub fn forget_performed(&mut self, id: NoteId) -> Option<lm_modeling::control::NoteSlot> {
+        let slot = self.notes.remove(MNoteId(id.0))?;
+        self.pedals.note_off(slot.key);
+        Some(slot)
+    }
+
+    /// The notes in the table leave it, each with the element it sounded on (a release of everything: the caller plays
+    /// the release of each)
+    pub fn drain_notes(&mut self) -> Option<lm_modeling::control::NoteSlot> {
+        let slot = self.notes.pop()?;
+        self.pedals.note_off(slot.key);
+        Some(slot)
+    }
+
     /// The pitch of a sounding note, Hz, with its own bend and the bend of its channel
     pub fn sounding_hz(&self, id: NoteId) -> Option<f32> {
         self.notes.get(MNoteId(id.0)).map(|s| self.hz_of(s.base_hz, s.control.bend_semitones, s.channel))

@@ -1,0 +1,30 @@
+{
+  "articulation_cc": 32,
+  "bass_switch": "off",
+  "gauge": "medium",
+  "hand_firmness": "firm",
+  "keyswitch_base": 22,
+  "model": "jazz",
+  "params": {
+    "balance": 5.0,
+    "bass": 5.0,
+    "mid": 5.0,
+    "pluck_at": 0.12,
+    "tone": 8.0,
+    "treble": 5.0,
+    "volume": 10.0,
+    "volume_2": 10.0
+  },
+  "performer_amount": 0.8,
+  "performer_ornaments": true,
+  "performer_seed": 5,
+  "performer_profile": "live",
+  "pickup_select": "rhythm",
+  "playing_noises": "subtle",
+  "stage_feedback": "off",
+  "string_age": "new",
+  "strings": "stock",
+  "technique": "finger",
+  "tuning": "standard",
+  "vibrato": "none"
+}

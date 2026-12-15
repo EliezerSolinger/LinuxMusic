@@ -18,8 +18,9 @@
         "volume_2": 10.0
       },
       "performer_amount": 0.5,
-      "performer_ornaments": false,
+      "performer_ornaments": "none",
       "performer_profile": "studio",
+      "performer_seed": 1,
       "pickup_select": "rhythm",
       "playing_noises": "subtle",
       "stage_feedback": "off",
@@ -29,6 +30,6 @@
       "tuning": "standard",
       "vibrato": "none"
     },
-    "version": 7
+    "version": 9
   }
 }

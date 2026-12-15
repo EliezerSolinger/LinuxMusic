@@ -16,6 +16,11 @@
 //!
 //! `[guess]` marks a value no source gives; the measured ones cite `docs/baixo-lm-reference-measurements.md`.
 
+use lm_performer::fretted::action::{Damper, Pluck as Stroke, VibratoKind as PerformedVibrato};
+use lm_performer::fretted::body::FrettedBody;
+use lm_performer::fretted::snapshot::FrettedSnapshot;
+use lm_performer::vocab::{Curve, Direction};
+
 use crate::chain::{Chain, ChainOps, ChainOut, ChainParams};
 use crate::components::{
     FLATWOUND_SS, PRECISION_RIG, ROUNDWOUND_NICKEL_045_105, ROUNDWOUND_NICKEL_6_032_130, StringSet, Winding,
@@ -550,7 +555,8 @@ struct VoiceParams {
 #[derive(Clone, Copy, Debug)]
 enum Gesture {
     Finger(PluckGesture),
-    Pick(PickHit),
+    /// The pick's stroke and whether it is an up-stroke
+    Pick(PickHit, bool),
     Slap(SlapHit),
     /// No note force: only the playing noises (a ghost note's strike) sound
     Silent,
@@ -615,8 +621,9 @@ impl Exciter for Voice {
                 self.mode = Mode::Finger;
                 self.finger.trigger(p);
             }
-            Gesture::Pick(p) => {
+            Gesture::Pick(p, up) => {
                 self.mode = Mode::Pick;
+                self.pick.set_up(*up);
                 self.pick.trigger(p);
             }
             Gesture::Slap(s) => {
@@ -798,6 +805,8 @@ pub struct PrecisionChain {
     phase: usize,
     /// Per string: chunks since its hand last mattered (held or just released), to skip the idle hands
     hand_idle: [u32; MAX_STRINGS],
+    /// The performer's gestures in progress, per string (see [`FrettedBody`] below)
+    motion: Motion,
 }
 
 impl PrecisionChain {
@@ -884,6 +893,7 @@ impl PrecisionChain {
             fb_live: false,
             phase: 0,
             hand_idle: [u32::MAX; MAX_STRINGS],
+            motion: Motion::new(),
         };
         me.apply_pots(0.0);
         Ok(me)
@@ -1169,7 +1179,7 @@ impl ChainOps for PrecisionChain {
             Technique::Finger => {
                 (Gesture::Finger(PluckGesture { velocity: g.velocity, position: self.style.pluck_position, hz }), 0.0)
             }
-            Technique::Pick => (Gesture::Pick(PickHit { velocity: g.velocity, angle: PICK_ANGLE }), 0.0),
+            Technique::Pick => (Gesture::Pick(PickHit { velocity: g.velocity, angle: PICK_ANGLE }, false), 0.0),
             Technique::Slap => (Gesture::Slap(SlapHit { velocity: g.velocity, pop: false }), 0.0),
             Technique::Pop => (Gesture::Slap(SlapHit { velocity: g.velocity, pop: true }), 0.0),
         };
@@ -1270,6 +1280,7 @@ impl ChainOps for PrecisionChain {
             self.octave[s] = 0;
             self.hand_idle[s] = u32::MAX;
         }
+        self.motion.clear();
     }
 
     fn render(&mut self, out: &mut ChainOut<'_>) {
@@ -1289,8 +1300,19 @@ impl ChainOps for PrecisionChain {
         while at < total {
             // the chunks sit on an absolute 64-sample phase kept across calls, so the hands and the feedback behave
             // the same at every host block size
-            let n = (total - at).min(HAND_BLOCK - self.phase);
+            // the strokes of a tremolo-picked note that are due now
+            for st in 0..self.layout.count {
+                if self.motion.tremolo[st].is_some_and(|t| t.countdown == 0) {
+                    self.tremolo_stroke(st);
+                }
+            }
+            let mut n = (total - at).min(HAND_BLOCK - self.phase);
+            // a piece ends where a stroke is due, so the strokes sit on their own samples at any block size
+            for t in self.motion.tremolo[..self.layout.count].iter().flatten() {
+                n = n.min(t.countdown as usize);
+            }
             if self.phase == 0 {
+                self.advance_motion();
                 let idle_after = (self.rate.hz() / HAND_BLOCK as f32) as u32 + 1;
                 for s in 0..self.layout.count {
                     if self.held[s] {
@@ -1336,8 +1358,457 @@ impl ChainOps for PrecisionChain {
                 }
             }
             self.phase = (self.phase + n) % HAND_BLOCK;
+            for st in 0..self.layout.count {
+                self.motion.since_pluck[st] = self.motion.since_pluck[st].saturating_add(n as u32);
+                if let Some(t) = &mut self.motion.tremolo[st] {
+                    t.countdown -= (n as u32).min(t.countdown);
+                }
+            }
             at += n;
         }
+    }
+}
+
+
+// ---- the performer's body: what the gestures of `lm-performer` do to the strings ----
+
+/// The velocity of a pull-off's flick at flick 1: the finger plucks the string sideways, much softer than a note
+/// **[guess]**
+const PULL_VELOCITY: f32 = 0.5;
+/// The deepest vibrato the performer asks for (depth 1), cents: the lateral push of a bassist, and the rocking one
+/// **[guess]**
+const VIBRATO_CENTS: (f32, f32) = (55.0, 25.0);
+/// The seconds a performed vibrato takes to grow to its full depth
+const VIBRATO_RAMP_S: f32 = 0.4;
+/// An up-stroke of the pick is softer than a down-stroke (about -2 dB) **[guess]**
+const UP_STROKE: f32 = 0.8;
+/// The level of a damper's touch on the string as a noise (the clatter of a thumb or a finger), relative **[guess]**
+const TOUCH_LEVEL: (f32, f32) = (0.5, 0.25);
+/// The rail energy that reads 0 dB in the snapshot: 100 times the energy of a fingerstyle note of velocity 0.8 on the
+/// low string a moment after the pluck, so such a note reads -20 dB and a string is silent (-60) when its energy is a
+/// ten-thousandth of that (measured by `the_snapshot_reads_the_energy_of_a_ringing_string`) **[guess]**
+const ENERGY_REF: f64 = 300.0;
+/// The snapshot's floor, dB
+const ENERGY_FLOOR_DB: f32 = -120.0;
+
+/// A slide of a hand along a string in progress
+#[derive(Clone, Copy, Debug)]
+struct Slide {
+    from: f32,
+    to: f32,
+    /// Samples the whole move lasts, and how many have passed (counted in whole chunks of the hand's phase)
+    total: u32,
+    done: u32,
+    curve: Curve,
+    /// The move arrived: the next chunk reports it (the squeak ends at speed 0) and the slide is over
+    ending: bool,
+}
+
+/// A tremolo-picked note: the string is struck again at its period until the finger lifts or another note comes
+#[derive(Clone, Copy, Debug)]
+struct Tremolo {
+    /// Samples between two strokes, and the fraction of a sample carried to the next
+    period: f64,
+    carry: f64,
+    /// Samples to the next stroke
+    countdown: u32,
+    velocity: f32,
+    /// The next stroke goes up
+    up: bool,
+}
+
+/// A damper arriving: the string's damping moves to `to` over `steps` chunks
+#[derive(Clone, Copy, Debug)]
+struct MuteRamp {
+    from: f32,
+    to: f32,
+    steps: u32,
+    step: u32,
+}
+
+/// The performer's gestures in progress and what the snapshot reports of them. Fixed size: nothing allocates.
+#[derive(Clone, Copy, Debug)]
+struct Motion {
+    slide: [Option<Slide>; MAX_STRINGS],
+    tremolo: [Option<Tremolo>; MAX_STRINGS],
+    mute: [Option<MuteRamp>; MAX_STRINGS],
+    /// The damping each string has now (0 free, 1 fully damped)
+    damp: [f32; MAX_STRINGS],
+    /// The palm rests on the string for the next pluck
+    palm: [bool; MAX_STRINGS],
+    /// Samples since each string was last plucked
+    since_pluck: [u32; MAX_STRINGS],
+    /// The length of a beat now, samples (0: not told yet)
+    beat: f32,
+}
+
+impl Motion {
+    fn new() -> Self {
+        Self {
+            slide: [None; MAX_STRINGS],
+            tremolo: [None; MAX_STRINGS],
+            mute: [None; MAX_STRINGS],
+            damp: [0.0; MAX_STRINGS],
+            palm: [false; MAX_STRINGS],
+            since_pluck: [u32::MAX; MAX_STRINGS],
+            beat: 0.0,
+        }
+    }
+
+    /// Everything stops (a reset); the beat stays
+    fn clear(&mut self) {
+        *self = Self { beat: self.beat, ..Self::new() };
+    }
+}
+
+/// The shape of a move, `0..=1` to `0..=1`
+fn curve_value(c: Curve, t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    match c {
+        Curve::Linear => t,
+        Curve::EaseIn => t * t,
+        Curve::EaseOut => t * (2.0 - t),
+        Curve::EaseInOut => t * t * (3.0 - 2.0 * t),
+    }
+}
+
+impl PrecisionChain {
+    /// The pitch of string `s` at `fret`, Hz
+    fn fret_hz(&self, s: usize, fret: u8) -> f32 {
+        key_hz(self.layout.open[s] + i32::from(fret))
+    }
+
+    /// The firmness of a press of `pressure` on string `s`: the note's MPE pressure when one came, else the style's
+    /// firmness scaled by the press
+    fn press_firmness(&self, s: usize, pressure: f32) -> f32 {
+        let p = self.mpe_pressure[s];
+        if p > 0.0 { p } else { self.style.firmness * if pressure.is_finite() { pressure.clamp(0.0, 1.0) } else { 1.0 } }
+    }
+
+    /// The hand of string `s` takes the string at `fret` (a press, an open string's rest, a dead touch): the same
+    /// configuration, in the same order, as a note-on of the router's path
+    fn set_hand(&mut self, s: usize, fret: u8, pressure: f32, dead: bool) {
+        self.release_hand(s);
+        self.motion.slide[s] = None;
+        self.motion.tremolo[s] = None;
+        let hz = self.fret_hz(s, fret);
+        self.octave[s] = 0;
+        self.fret[s] = fret;
+        let mut cfg = *self.hands[s].config();
+        cfg.fret = fret;
+        cfg.dead = dead;
+        cfg.firmness = self.press_firmness(s, pressure);
+        cfg.vibrato = hand_config(&self.layout, s, self.style.vibrato, 0.0).vibrato;
+        self.hands[s].set_config(cfg);
+        self.set_taps_for_fret(s);
+        self.hands[s].note_on(hz);
+        self.held[s] = true;
+        self.hand_idle[s] = 0;
+    }
+
+    /// The damping of string `s` now (it ends any ramp on the string)
+    fn set_damp(&mut self, s: usize, amount: f32) {
+        self.motion.mute[s] = None;
+        self.motion.damp[s] = amount;
+        self.chain.damp(s, amount);
+    }
+
+    /// One chunk (the hand's phase 0) of the slides and the dampers' ramps
+    fn advance_motion(&mut self) {
+        let dt = HAND_BLOCK as f32 / self.rate.hz();
+        for s in 0..self.layout.count {
+            if let Some(mut m) = self.motion.mute[s] {
+                m.step += 1;
+                let t = m.step as f32 / m.steps.max(1) as f32;
+                let v = m.from + (m.to - m.from) * t.min(1.0);
+                self.motion.damp[s] = v;
+                self.chain.damp(s, v);
+                self.motion.mute[s] = if m.step >= m.steps { None } else { Some(m) };
+            }
+            if let Some(mut sl) = self.motion.slide[s] {
+                if sl.ending {
+                    self.slide_to(s, sl.to, dt);
+                    self.motion.slide[s] = None;
+                    continue;
+                }
+                sl.done = (sl.done + HAND_BLOCK as u32).min(sl.total);
+                let t = sl.done as f32 / sl.total.max(1) as f32;
+                let fret = sl.from + (sl.to - sl.from) * curve_value(sl.curve, t);
+                self.slide_to(s, fret, dt);
+                sl.ending = sl.done >= sl.total;
+                self.motion.slide[s] = Some(sl);
+            }
+        }
+    }
+
+    /// A stroke of the tremolo picking of string `s`
+    fn tremolo_stroke(&mut self, s: usize) {
+        let Some(mut t) = self.motion.tremolo[s] else { return };
+        let fret = self.fret[s];
+        let hz = self.fret_hz(s, fret);
+        let up = t.up;
+        let v = if up { t.velocity * UP_STROKE } else { t.velocity };
+        let g = Gesture::Pick(PickHit { velocity: v, angle: PICK_ANGLE }, up);
+        self.chain.note_on(s, hz, &g);
+        self.motion.since_pluck[s] = 0;
+        t.up = !up;
+        t.carry += t.period;
+        let whole = libm::floor(t.carry);
+        t.carry -= whole;
+        t.countdown = whole.max(1.0) as u32;
+        self.motion.tremolo[s] = Some(t);
+    }
+}
+
+impl FrettedBody for PrecisionChain {
+    fn set_beat(&mut self, beat_samples: f32) {
+        if beat_samples.is_finite() && beat_samples > 0.0 {
+            self.motion.beat = beat_samples;
+        }
+    }
+
+    fn press(&mut self, string: usize, fret: u8, pressure: f32, _finger: u8) {
+        if string >= self.layout.count {
+            return;
+        }
+        // (the landing noise waits for the pluck's velocity: the pluck follows at the same instant)
+        self.set_hand(string, fret.min(self.layout.frets), pressure, false);
+    }
+
+    fn lift(&mut self, string: usize, rest_pressure: f32, release_ms: f32) {
+        let s = string;
+        if s >= self.layout.count {
+            return;
+        }
+        let mut cfg = *self.hands[s].config();
+        cfg.rest_pressure = if rest_pressure.is_finite() { rest_pressure.clamp(0.0, 1.0) } else { cfg.rest_pressure };
+        cfg.release_s = if release_ms > 0.0 { release_ms * 1.0e-3 } else { FrettingConfig::default().release_s };
+        self.hands[s].set_config(cfg);
+        self.motion.slide[s] = None;
+        self.motion.tremolo[s] = None;
+        self.release_hand(s);
+        self.chain.note_off(s, RELEASE_V);
+        // the pick and the slap have no release of their own: the hand rests on the string
+        if matches!(self.technique[s], Technique::Pick | Technique::Slap | Technique::Pop) {
+            self.set_damp(s, 1.0);
+        }
+    }
+
+    fn pluck(&mut self, string: usize, how: &Stroke, velocity: f32, position: f32) {
+        let s = string;
+        if s >= self.layout.count {
+            return;
+        }
+        let v = if velocity.is_finite() { velocity.clamp(0.0, 1.0) } else { 0.0 };
+        let dead = matches!(how, Stroke::Dead);
+        if !self.held[s] || (dead && !self.hands[s].config().dead) {
+            // no finger landed: an open string (its hand at rest) or a touch that does not press
+            let fret = if self.held[s] { self.fret[s] } else { 0 };
+            self.set_hand(s, fret, 1.0, dead);
+        }
+        let fret = self.fret[s];
+        let hz = self.fret_hz(s, fret);
+        let palm = std::mem::take(&mut self.motion.palm[s]);
+        let (gesture, technique, tremolo) = match *how {
+            Stroke::Finger { .. } | Stroke::Strum { .. } => (
+                Gesture::Finger(PluckGesture { velocity: v, position, hz }),
+                if palm { Technique::Muted } else { Technique::Finger },
+                None,
+            ),
+            Stroke::Pick { dir, angle } => {
+                let up = dir == Direction::Up;
+                (Gesture::Pick(PickHit { velocity: if up { v * UP_STROKE } else { v }, angle }, up), Technique::Pick, None)
+            }
+            Stroke::Slap => (Gesture::Slap(SlapHit { velocity: v, pop: false }), Technique::Slap, None),
+            Stroke::Pop => (Gesture::Slap(SlapHit { velocity: v, pop: true }), Technique::Pop, None),
+            Stroke::Dead => (Gesture::Silent, Technique::Muted, None),
+            Stroke::Tremolo { rate_per_beat } => {
+                let beat = if self.motion.beat > 0.0 { self.motion.beat } else { 0.5 * self.rate.hz() };
+                let period = f64::from(beat) / f64::from(rate_per_beat.max(0.1));
+                (
+                    Gesture::Pick(PickHit { velocity: v, angle: PICK_ANGLE }, false),
+                    Technique::Pick,
+                    Some(Tremolo { period, carry: 0.0, countdown: 0, velocity: v, up: true }),
+                )
+            }
+        };
+        self.technique[s] = technique;
+        if !dead {
+            // a plucked string is free: the damper of the last note lets go
+            self.set_damp(s, 0.0);
+        }
+        // the exciter's pressure control is the palm-mute amount
+        let rest = if dead || palm { 1.0 } else { 0.0 };
+        self.chain.control(s, &ContinuousControl { pressure: rest, ..ContinuousControl::default() });
+        let pr = self.hands[s].pressure();
+        let mut nc = self.noise[s];
+        if dead {
+            nc.note_on(self.noise_of(s), 0.0, 0.0, 0);
+            nc.ghost(self.noise_of(s), v);
+        } else {
+            nc.note_on(self.noise_of(s), v, pr, fret);
+        }
+        self.noise[s] = nc;
+        self.motion.since_pluck[s] = 0;
+        self.motion.tremolo[s] = tremolo.map(|mut t| {
+            // the first stroke is this one: the next comes a period later
+            t.carry = t.period;
+            let whole = libm::floor(t.carry);
+            t.carry -= whole;
+            t.countdown = whole.max(1.0) as u32;
+            t
+        });
+        self.chain.note_on(s, hz, &gesture);
+    }
+
+    fn hammer(&mut self, string: usize, to_fret: u8, force: f32) {
+        let s = string;
+        if s >= self.layout.count {
+            return;
+        }
+        let fret = to_fret.min(self.layout.frets);
+        if !self.held[s] {
+            self.set_hand(s, fret, 1.0, false);
+        } else {
+            self.motion.slide[s] = None;
+            self.motion.tremolo[s] = None;
+            let mut cfg = *self.hands[s].config();
+            cfg.dead = false;
+            self.hands[s].set_config(cfg);
+        }
+        let hz = self.fret_hz(s, fret);
+        self.fret[s] = fret;
+        self.hands[s].set_pitch(hz, fret);
+        self.set_taps_for_fret(s);
+        // the finger lands on the ringing string: the string is re-terminated, not struck
+        self.chain.set_pitch(s, hz);
+        let pr = self.hands[s].pressure();
+        let mut nc = self.noise[s];
+        nc.note_on(self.noise_of(s), force.clamp(0.0, 1.0), pr, fret);
+        self.noise[s] = nc;
+    }
+
+    fn pull(&mut self, string: usize, to_fret: u8, flick: f32) {
+        let s = string;
+        if s >= self.layout.count {
+            return;
+        }
+        let fret = to_fret.min(self.layout.frets);
+        if !self.held[s] {
+            self.set_hand(s, fret, 1.0, false);
+        }
+        self.motion.slide[s] = None;
+        self.motion.tremolo[s] = None;
+        let hz = self.fret_hz(s, fret);
+        // the finger that leaves the string clicks as it goes, then the string is held at the lower fret (or open)
+        let pr = self.hands[s].pressure();
+        let mut nc = self.noise[s];
+        nc.note_off(self.noise_of(s), pr);
+        nc.note_on(self.noise_of(s), 0.0, 0.0, fret);
+        self.noise[s] = nc;
+        self.fret[s] = fret;
+        let mut cfg = *self.hands[s].config();
+        cfg.dead = false;
+        self.hands[s].set_config(cfg);
+        self.hands[s].set_pitch(hz, fret);
+        self.set_taps_for_fret(s);
+        // the pull plucks the string sideways: a small finger pulse at the new pitch, on the ringing string
+        let g = Gesture::Finger(PluckGesture {
+            velocity: PULL_VELOCITY * flick.clamp(0.0, 1.0),
+            position: self.style.pluck_position,
+            hz,
+        });
+        self.chain.note_on(s, hz, &g);
+    }
+
+    fn slide(&mut self, string: usize, from: f32, to: f32, ms: f32, curve: Curve, pressure: f32) {
+        let s = string;
+        if s >= self.layout.count || !from.is_finite() || !to.is_finite() {
+            return;
+        }
+        if !self.held[s] {
+            self.set_hand(s, from.round().clamp(0.0, f32::from(self.layout.frets)) as u8, pressure, false);
+        }
+        let p = self.press_firmness(s, pressure);
+        self.hands[s].set_pressure(p);
+        self.motion.tremolo[s] = None;
+        let total = (ms.max(0.0) * 1.0e-3 * self.rate.hz()).round() as u32;
+        self.motion.slide[s] = Some(Slide { from, to, total: total.max(1), done: 0, curve, ending: false });
+    }
+
+    fn mute(&mut self, string: usize, by: Damper, amount: f32, ramp_ms: f32) {
+        let s = string;
+        if s >= self.layout.count {
+            return;
+        }
+        let amount = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
+        if by == Damper::RightPalm {
+            // the palm rests on the string at the bridge for the next pluck (the exciter's dashpot)
+            self.motion.palm[s] = amount > 0.0;
+            return;
+        }
+        let mut nc = self.noise[s];
+        let level = if by == Damper::LeftFinger { TOUCH_LEVEL.1 } else { TOUCH_LEVEL.0 };
+        nc.palm(self.noise_of(s), level * amount);
+        self.noise[s] = nc;
+        let chunks = (ramp_ms.max(0.0) * 1.0e-3 * self.rate.hz() / HAND_BLOCK as f32).ceil() as u32;
+        if chunks == 0 {
+            self.set_damp(s, amount);
+        } else {
+            self.motion.mute[s] = Some(MuteRamp { from: self.motion.damp[s], to: amount, steps: chunks, step: 0 });
+        }
+    }
+
+    fn vibrato(&mut self, string: usize, kind: PerformedVibrato, depth: f32, rate_per_beat: f32, _onset_ms: f32) {
+        // (the performer schedules the vibrato at its onset itself: it begins now and grows over its own ramp)
+        let s = string;
+        if s >= self.layout.count || !self.held[s] || !depth.is_finite() || !rate_per_beat.is_finite() {
+            return;
+        }
+        let beat_s = if self.motion.beat > 0.0 { self.motion.beat / self.rate.hz() } else { 0.5 };
+        let (kind, cents) = match kind {
+            PerformedVibrato::Finger => (crate::control::VibratoKind::Axial, VIBRATO_CENTS.1),
+            PerformedVibrato::Bend => (crate::control::VibratoKind::Lateral, VIBRATO_CENTS.0),
+        };
+        let slack = 1.0 / self.layout.tension_ratio(s);
+        let v = Vibrato {
+            kind,
+            depth: cents * depth.clamp(0.0, 1.0) * slack,
+            rate_hz: (rate_per_beat / beat_s).clamp(0.5, 12.0),
+            onset_s: 0.0,
+            ramp_s: VIBRATO_RAMP_S,
+            jitter: 0.2,
+        };
+        self.hands[s].start_vibrato(v);
+    }
+
+    fn snapshot(&self, out: &mut FrettedSnapshot) {
+        *out = FrettedSnapshot { reported: true, ..FrettedSnapshot::default() };
+        let mut anchor: Option<u8> = None;
+        for s in 0..self.layout.count.min(lm_performer::fretted::MAX_STRINGS) {
+            let e = if self.chain.is_asleep(s) {
+                0.0
+            } else {
+                self.chain.bank().get(s).map_or(0.0, |el| el.resonator.rail_energy())
+            };
+            out.energy_db[s] =
+                if e > 0.0 { (10.0 * libm::log10(e / ENERGY_REF) as f32).max(ENERGY_FLOOR_DB) } else { ENERGY_FLOOR_DB };
+            out.ring_age[s] = self.motion.since_pluck[s];
+            if self.held[s] {
+                out.fret[s] = f32::from(self.fret[s]);
+                if self.fret[s] > 0 && !self.hands[s].config().dead {
+                    out.held |= 1 << s;
+                    anchor = Some(anchor.map_or(self.fret[s], |a| a.min(self.fret[s])));
+                }
+            }
+            if let Some(sl) = &self.motion.slide[s] {
+                let t = sl.done as f32 / sl.total.max(1) as f32;
+                out.fret[s] = sl.from + (sl.to - sl.from) * curve_value(sl.curve, t);
+                let frets = (sl.to - sl.from).abs();
+                out.speed = out.speed.max(frets / (sl.total.max(1) as f32 / self.rate.hz()));
+            }
+        }
+        out.hand_anchor = f32::from(anchor.unwrap_or(0));
     }
 }
 
