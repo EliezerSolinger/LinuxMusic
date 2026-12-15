@@ -20,7 +20,7 @@
 //! A reader checks every size against the file's length: a truncated or foreign file is `io.peaks.malformed`.
 
 use std::fs::File;
-use std::io::{BufWriter, Read, Write};
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use lm_base::{Error, Result};
@@ -144,8 +144,7 @@ impl Peaks {
 
     /// Reads a peaks file, checking every size
     pub fn read(path: &Path) -> Result<Peaks> {
-        let mut bytes = Vec::new();
-        File::open(path).and_then(|mut f| f.read_to_end(&mut bytes)).map_err(|e| {
+        let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|e| {
             Error::new("io.peaks.read_failed").arg("path", path.display().to_string()).arg("message", e.to_string())
         })?;
         Self::parse(&bytes).ok_or_else(|| Error::new("io.peaks.malformed").arg("path", path.display().to_string()))

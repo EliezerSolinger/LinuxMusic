@@ -1,0 +1,12 @@
+{
+  "plugin:altec436": {
+    "defaults": {
+      "params": {
+        "gain": 7.2,
+        "release": 5.0,
+        "threshold": 0.0
+      }
+    },
+    "version": 1
+  }
+}

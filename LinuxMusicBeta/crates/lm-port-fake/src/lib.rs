@@ -1465,7 +1465,7 @@ impl FakePort {
             ("Clear the tuning", Value::NULL)
         } else {
             let path = params.get("path").and_then(Value::as_text).ok_or_else(|| err("port.params"))?;
-            let bytes = std::fs::read(path).map_err(|_| err("tuning.file.unreadable"))?;
+            let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|_| err("tuning.file.unreadable"))?;
             let text = lm_doc::tuning::text_of(&bytes);
             let keymap = action == "tuning.set_keymap";
             if keymap {

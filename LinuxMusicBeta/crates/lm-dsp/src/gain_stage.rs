@@ -7,6 +7,16 @@ use crate::oversampling::{Downsampler, Upsampler};
 use crate::rbj::{CrossfadedBiquad, Shape};
 use crate::tube::{Triode, TubeCircuit, TubeModel, TubeStage};
 
+thread_local! {
+    static EXACT_CIRCUIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the tubes' circuit mode of this thread's gain stages solve with the exact formulas (`libm` `pow` and `exp` at
+/// each Newton iteration) instead of the tables: the reference the tables are checked against (slow; for tests)
+pub fn use_exact_tube_circuit(exact: bool) {
+    EXACT_CIRCUIT.with(|e| e.set(exact));
+}
+
 /// 4 times
 const OVERSAMPLING_STAGES: usize = 2;
 const OVERSAMPLING: usize = 1 << OVERSAMPLING_STAGES;
@@ -197,8 +207,12 @@ pub fn op_amp_rail(model: GainModel) -> f32 {
 /// The op-amp's transfer function: linear up to the knee, then softly towards the rail (see [`op_amp_rail`]); for
 /// the TL072, the output flips to the positive rail when the input goes past its common mode range
 pub fn op_amp(model: GainModel, sample: f32) -> f32 {
-    let spec = op_amp_spec(model);
-    let rail = op_amp_rail(model);
+    op_amp_with(&op_amp_spec(model), op_amp_rail(model), sample)
+}
+
+/// [`op_amp`] with the model's spec and rail worked out by the caller (once per block, not at each sample)
+#[inline]
+pub fn op_amp_with(spec: &OpAmpSpec, rail: f32, sample: f32) -> f32 {
     if spec.common_mode_limit != 0.0 && sample < spec.common_mode_limit {
         return rail; // phase reversal
     }
@@ -266,6 +280,23 @@ fn tube_model(model: GainModel) -> &'static TubeModel {
         GainModel::Tube12AU7 => &m.au7,
         _ => &m.ax7,
     }
+}
+
+/// The triode of a tube model (its Koren parameters), for checking it against the tube's datasheet
+pub fn tube_triode(model: GainModel) -> Triode {
+    tube_model(model).circuit.tube
+}
+
+/// The op-amp's full power bandwidth (Hz) at @p volts peak: the highest frequency at which a sine of that amplitude
+/// is not limited by the slew rate, SR / (2 pi V) (the datasheets' definition)
+pub fn full_power_bandwidth(model: GainModel, volts: f32) -> f32 {
+    op_amp_spec(model).slew_rate * 1e6 / (2.0 * PI * volts)
+}
+
+/// The op-amp's closed loop bandwidth (Hz) at a noninverting gain of @p gain: the gain bandwidth product over it
+/// (the datasheets' GBW)
+pub fn closed_loop_bandwidth(model: GainModel, gain: f32) -> f32 {
+    op_amp_spec(model).gain_bandwidth / gain.max(1.0)
 }
 
 /// The tube's static curve, with unity gain and the same polarity for small signals, and no offset
@@ -403,14 +434,21 @@ impl GainStage {
             let stage = tube_model(model);
             let volts = tube_models().volts_per_unit;
             let back = 1.0 / (stage.gain * f64::from(volts)) as f32;
+            let exact = EXACT_CIRCUIT.with(std::cell::Cell::get);
             for frame in frames.iter_mut() {
                 for ch in 0..2 {
                     self.upsamplers[ch].process(&mut oversampled, frame[ch]);
                     let tube = &mut self.tubes[ch];
                     if self.realistic {
                         // The circuit's coupling capacitors take the offset away
-                        for sample in &mut oversampled[..OVERSAMPLING] {
-                            *sample = tube.process_circuit(stage, *sample * volts) * back;
+                        if exact {
+                            for sample in &mut oversampled[..OVERSAMPLING] {
+                                *sample = tube.process_circuit_exact(stage, *sample * volts) * back;
+                            }
+                        } else {
+                            for sample in &mut oversampled[..OVERSAMPLING] {
+                                *sample = tube.process_circuit(stage, *sample * volts) * back;
+                            }
                         }
                         frame[ch] = self.downsamplers[ch].process(&mut oversampled);
                     } else {
@@ -442,6 +480,7 @@ impl GainStage {
             return;
         }
 
+        let rail = op_amp_rail(model);
         // The slew rate in units per oversampled frame
         let max_step = spec.slew_rate * 1e6 / VOLTS_PER_UNIT / (self.sample_rate * OVERSAMPLING as f32);
         for frame in frames.iter_mut() {
@@ -449,7 +488,7 @@ impl GainStage {
                 // What the op-amp changes, at the oversampled rate
                 self.upsamplers[ch].process(&mut oversampled, frame[ch]);
                 for sample in &mut oversampled[..OVERSAMPLING] {
-                    let target = op_amp(model, *sample);
+                    let target = op_amp_with(&spec, rail, *sample);
                     self.slewed[ch] += (target - self.slewed[ch]).clamp(-max_step, max_step);
                     *sample = self.slewed[ch] - *sample;
                 }

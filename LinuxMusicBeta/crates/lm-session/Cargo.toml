@@ -61,3 +61,4 @@ rustix = { workspace = true, features = ["system"] }
 lm-plugin = { workspace = true, features = ["testing"] }
 lm-smf.workspace = true
 assert_no_alloc.workspace = true
+lm-sys-memtrap.workspace = true

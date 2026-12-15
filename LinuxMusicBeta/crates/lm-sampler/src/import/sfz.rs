@@ -215,7 +215,7 @@ fn int(ops: &Opcodes, key: &str) -> Option<i64> {
 
 /// What reads an SFZ: its text, its folder (for the samples and `#include`) and the loader of the samples
 pub fn import(text: &str, folder: &Path, loader: &mut dyn SampleLoader) -> Result<Instrument> {
-    let mut include = |name: &str| std::fs::read_to_string(folder.join(name.replace('\\', "/"))).ok();
+    let mut include = |name: &str| lm_base::bounded::read_text_io(folder.join(name.replace('\\', "/")), lm_base::bounded::cap::TEXT).ok();
     let tokens = tokenize(text, &mut include, 0, &mut MAX_INCLUDES.clone());
     let mut control: Opcodes = Opcodes::new();
     let mut global: Opcodes = Opcodes::new();

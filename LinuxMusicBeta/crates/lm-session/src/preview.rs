@@ -222,7 +222,7 @@ fn prepare(
             Ok((SOUNDFONT_PLAYER.to_owned(), state, view, one_note(rate)))
         }
         Source::Midi(path, font) => {
-            let bytes = std::fs::read(path).map_err(|e| {
+            let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|e| {
                 Error::new("session.midi.read").arg("file", path.display().to_string()).arg("problem", e.to_string())
             })?;
             let smf = lm_smf::read(&bytes).map_err(|e| Error::new(e.key))?;

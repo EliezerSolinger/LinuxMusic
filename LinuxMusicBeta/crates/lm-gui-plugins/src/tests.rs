@@ -904,6 +904,31 @@ fn neve33609(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn gates_sta_level(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::gates_sta_level::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn altec436(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::altec436::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn rca_ba6a(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::rca_ba6a::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn manley_slam(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::manley_slam::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn bad_hg2(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::bad_hg2::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn fairchild670(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
 }
@@ -946,6 +971,11 @@ fn api550a(cx: &mut TestAppContext) {
 #[gpui::test]
 fn api550b(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::api550b::DESCRIPTOR);
+}
+
+#[gpui::test]
+fn ssl_bus_comp(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::ssl_bus_comp::DESCRIPTOR);
 }
 
 #[gpui::test]

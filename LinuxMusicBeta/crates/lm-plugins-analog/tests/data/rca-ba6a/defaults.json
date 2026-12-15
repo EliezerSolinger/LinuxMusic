@@ -1,0 +1,14 @@
+{
+  "plugin:rca-ba6a": {
+    "defaults": {
+      "params": {
+        "bias": 1.7000000000000002,
+        "input": 6.0,
+        "meter": 0.0,
+        "mode": 1.0,
+        "output": 10.0
+      }
+    },
+    "version": 1
+  }
+}

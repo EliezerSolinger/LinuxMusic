@@ -1,0 +1,20 @@
+{
+  "plugin:bad-hg2": {
+    "defaults": {
+      "params": {
+        "air": 0.0,
+        "alt": 0.0,
+        "meter": 0.0,
+        "output": 6.0,
+        "pentode": 5.0,
+        "sat_freq": 1.0,
+        "sat_on": 0.0,
+        "saturation": 0.0,
+        "trim_l": 0.0,
+        "trim_r": 0.0,
+        "triode": 4.0
+      }
+    },
+    "version": 1
+  }
+}

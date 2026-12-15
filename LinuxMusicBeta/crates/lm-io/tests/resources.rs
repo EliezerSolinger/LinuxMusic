@@ -328,3 +328,34 @@ fn renders_load_like_audio_from_their_folder() {
     assert!(matches!(store.begin_load_render(&"4".repeat(64)), Err(ResourceState::Missing)));
     assert_eq!(clean_import_leftovers(&project).expect("clean"), 1);
 }
+
+/// A WAV whose header declares 0xFFFFFFFF bytes of data and 65535 channels, and a file cut short: refused or read as
+/// far as the file goes, never sized from the header
+#[test]
+fn a_header_that_lies_about_its_length_is_not_allocated_from() {
+    let dir = std::env::temp_dir().join(format!("lm-hostile-wav-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut wav = Vec::new();
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&u32::MAX.to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&2u16.to_le_bytes());
+    wav.extend_from_slice(&48_000u32.to_le_bytes());
+    wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+    wav.extend_from_slice(&4u16.to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&u32::MAX.to_le_bytes());
+    wav.extend_from_slice(&[0u8; 400]);
+    let path = dir.join("lie.wav");
+    std::fs::write(&path, &wav).unwrap();
+    let cancel = lm_base::Cancel::new();
+    let progress = lm_base::Progress::new();
+    // Either an error or the 100 frames that are there
+    if let Ok(data) = lm_io::load_file(&path, &cancel, &progress) {
+        assert!(data.frames() <= 100);
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

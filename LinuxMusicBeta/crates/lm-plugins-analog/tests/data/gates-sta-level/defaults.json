@@ -1,0 +1,18 @@
+{
+  "plugin:gates-sta-level": {
+    "defaults": {
+      "lowLatency": "off",
+      "params": {
+        "dual": 1.0,
+        "input": 40.0,
+        "leveling": 1.0,
+        "output": 50.0,
+        "ratio": 0.594,
+        "recovery": 0.5
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}

@@ -479,7 +479,7 @@ pub struct ReadJournal {
 
 /// Reads a journal file; a missing file is an empty journal
 pub fn read_journal(path: &Path) -> Result<ReadJournal> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match lm_base::bounded::read_text_io(path, lm_base::bounded::cap::TEXT) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(ReadJournal::default()),
         Err(e) => return Err(crate::folder::io_error("session.journal.read", path, &e)),
@@ -522,7 +522,7 @@ pub struct ReadAutosave {
 }
 
 pub fn read_autosave(path: &Path) -> Option<ReadAutosave> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = lm_base::bounded::read_text_io(path, lm_base::bounded::cap::TEXT).ok()?;
     let v = from_json(&text).ok()?;
     Some(ReadAutosave {
         base: v.get("base")?.as_text()?.to_owned(),

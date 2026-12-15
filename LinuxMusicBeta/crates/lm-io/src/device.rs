@@ -324,7 +324,12 @@ impl Device {
         }
         let backend = self.backend.as_mut().ok_or_else(|| Error::new("io.device.abandoned"))?;
         check_stuck(stuck_devices(), backend.kind())?;
+        config.check()?;
         let info = backend.open(config)?;
+        if let Err(e) = info.check() {
+            backend.close();
+            return Err(e);
+        }
         self.info = Some(info.clone());
         self.config = Some(config.clone());
         self.disconnected = false;

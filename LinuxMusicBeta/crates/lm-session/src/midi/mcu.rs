@@ -28,7 +28,7 @@ const REFRESH: u64 = 50_000_000;
 /// The text of a profile: the preferences' folder first (`controllers/<name>.json`), then the built-in ones
 pub(crate) fn profile_text(name: &str) -> Option<String> {
     let dir: PathBuf = crate::prefs::location().parent().map(|p| p.join("controllers")).unwrap_or_default();
-    if let Ok(t) = std::fs::read_to_string(dir.join(format!("{name}.json"))) {
+    if let Ok(t) = lm_base::bounded::read_text_io(dir.join(format!("{name}.json")), lm_base::bounded::cap::TEXT) {
         return Some(t);
     }
     match name {

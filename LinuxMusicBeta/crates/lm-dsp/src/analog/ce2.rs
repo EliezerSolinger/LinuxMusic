@@ -492,7 +492,11 @@ impl Ce2 {
     pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
         let os = if low_latency { 1 } else { OVERSAMPLING };
         let rate = sample_rate * os as f64;
-        let table: Vec<f64> = (0..TABLE).map(|k| oscillator_hz(V_E_MAX * k as f64 / (TABLE - 1) as f64)).collect();
+        // The same for every channel and rate (400 integration steps x 256 points: most of a build's time)
+        static TABLE_CACHE: std::sync::OnceLock<Vec<f64>> = std::sync::OnceLock::new();
+        let table = TABLE_CACHE
+            .get_or_init(|| (0..TABLE).map(|k| oscillator_hz(V_E_MAX * k as f64 / (TABLE - 1) as f64)).collect())
+            .clone();
         let mut c = Self {
             rate,
             input: input_stage(rate),

@@ -3,6 +3,10 @@
 use crate::spec::PanelSpec;
 
 pub mod ampandir;
+pub mod altec436;
+pub mod manley_slam;
+pub mod rca_ba6a;
+pub mod bad_hg2;
 pub mod amplifikation;
 pub mod baixo_lm;
 pub mod bitinvader;
@@ -30,6 +34,7 @@ pub mod dbx231;
 pub mod dbx_xl;
 pub mod distressor;
 pub mod fairchild670;
+pub mod gates_sta_level;
 pub mod fender6g15;
 pub mod pultec_eqp1a;
 pub mod pultec_eqh2;
@@ -38,6 +43,7 @@ pub mod pultec_meq5;
 pub mod neve1073;
 pub mod neve1084;
 pub mod api2500;
+pub mod ssl_bus_comp;
 pub mod api550;
 pub mod re201;
 pub mod la2a;
@@ -106,7 +112,12 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (crossovereq::ID, || &crossovereq::PANEL),
     (delay::ID, || &delay::PANEL),
     (la2a::ID, || &la2a::PANEL),
+    (altec436::ID, || &altec436::PANEL),
+    (rca_ba6a::ID, || &rca_ba6a::PANEL),
+    (manley_slam::ID, || &manley_slam::PANEL),
+    (bad_hg2::ID, || &bad_hg2::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
+    (gates_sta_level::ID, || &gates_sta_level::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
     (api560::ID, || &api560::PANEL),
     (dbx231::ID, || &dbx231::PANEL),
@@ -117,6 +128,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (neve1073::ID, || &neve1073::PANEL),
     (neve1084::ID, || &neve1084::PANEL),
     (api2500::ID, || &api2500::PANEL),
+    (ssl_bus_comp::ID, || &ssl_bus_comp::PANEL),
     (api550::ID_A, || &api550::PANEL_A),
     (api550::ID_B, || &api550::PANEL_B),
     (pultec_eqh2::ID, || &pultec_eqh2::PANEL),
@@ -174,7 +186,12 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     crossovereq::ASSETS,
     delay::ASSETS,
     la2a::ASSETS,
+    altec436::ASSETS,
+    rca_ba6a::ASSETS,
+    manley_slam::ASSETS,
+    bad_hg2::ASSETS,
     fairchild670::ASSETS,
+    gates_sta_level::ASSETS,
     dbx160x::ASSETS,
     api560::ASSETS,
     dbx231::ASSETS,
@@ -184,6 +201,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     neve1073::ASSETS,
     neve1084::ASSETS,
     api2500::ASSETS,
+    ssl_bus_comp::ASSETS,
     api550::ASSETS,
     pultec_eqh2::ASSETS,
     pultec_hlf3c::ASSETS,

@@ -122,6 +122,20 @@ pub const TRIODES: &[(&str, Triode)] = &[
             grid_to_cathode: 3.2e-12,
         },
     ),
+    // The 6CG7 (the Altec 436C's output pair), fitted to the 6FQ7's data it shares (RCA/GE: 250 V, -8 V: 9 mA, gm
+    // 2.6 mA/V, rp 7.7 k, mu 20): 8.99 mA, 2.60 mA/V, 7.62 k
+    (
+        "6CG7",
+        Triode {
+            mu: 20.0,
+            ex: 1.35,
+            kg1: 1720.0,
+            kp: 205.0,
+            kvb: 300.0,
+            grid_to_plate: 4.0e-12,
+            grid_to_cathode: 2.8e-12,
+        },
+    ),
 ];
 
 /// A remote-cutoff triode's grid sections: (mu, kg1) each
@@ -145,6 +159,24 @@ pub const REMOTE_TRIODES: &[(&str, Triode, Sections)] = &[
         },
         [(32.027, 2233.9), (14.912, 11135.9), (4.9598, 306000.8)],
     ),
+    // The 6BC8 (the Altec 436C's variable-mu pair: RCA's "medium-mu twin triode with semiremote-cutoff
+    // characteristic"): no sheet with curves was at hand, so the sections are fitted to the 436C schematic's own
+    // voltages: 3.4 mA a side at 65 V on the plate and -0.7 V (the schematic's 3.1), gm 3.9 mA/V (a 6BQ7A-like medium-mu
+    // twin's 4 to 6), and with the grids at -30 V and the plates at 285 V (its "under 20 dB of compression") 0.13 mA and
+    // the stage's gain 26 dB down. `mu` is for reading only
+    (
+        "6BC8",
+        Triode {
+            mu: 40.0,
+            ex: 1.4,
+            kg1: 481.5,
+            kp: 100.0,
+            kvb: 300.0,
+            grid_to_plate: 1.5e-12,
+            grid_to_cathode: 3.0e-12,
+        },
+        [(60.0, 481.5), (22.0, 7970.7), (6.0, 208804.1)],
+    ),
 ];
 
 /// The pentodes, by the name a netlist uses
@@ -164,6 +196,84 @@ pub const PENTODES: &[(&str, Pentode)] = &[
             grid_to_cathode: 7.6e-12,
             plate_to_cathode: 6.0e-12,
             grid_to_plate: 0.35e-12,
+        },
+    ),
+    // The RCA BA-6A's tubes. The 6V6-GT is the 6AQ5's (its miniature twin: Koren's 6V6, with kg2 fitted)
+    (
+        "6V6GT",
+        Pentode {
+            mu: 10.7,
+            ex: 1.31,
+            kg1: 1672.0,
+            kg2: 7960.0,
+            kp: 41.16,
+            kvb: 12.7,
+            grid_to_cathode: 9.5e-12,
+            plate_to_cathode: 7.5e-12,
+            grid_to_plate: 0.7e-12,
+        },
+    ),
+    // The 6J7, fitted to RCA's sharp-cutoff pentode data (250 V, 100 V, -3 V: 2.0 mA, 0.5 mA to the screen, gm 1.225 mA/V,
+    // rp 1.5 M): 1.97 mA, 0.49 mA, 1.22 mA/V, 1.25 M
+    (
+        "6J7",
+        Pentode {
+            mu: 19.37,
+            ex: 1.341,
+            kg1: 4062.4,
+            kg2: 6520.2,
+            kp: 277.46,
+            kvb: 36.94,
+            grid_to_cathode: 7e-12,
+            plate_to_cathode: 12e-12,
+            grid_to_plate: 0.005e-12,
+        },
+    ),
+    // The 6SK7 (a remote-cutoff pentode: three sections of different mu side by side, as the netlist's three tubes
+    // 6SK7A, 6SK7B and 6SK7C in parallel), fitted to RCA's data (250 V, 100 V, -3 V: 9.2 mA, 2.6 mA to the screen, gm 2.0 mA/V,
+    // rp 0.8 M) and to the shape of its remote cutoff (gm about 0.75 mA/V at -10 V, 0.12 at -20 V; no sheet with curves
+    // was at hand: the shape is from memory of such curves, flagged in docs/analogicos.md): 9.55 mA, 2.58 mA, 1.96 mA/V,
+    // 0.68 at -10 V, 0.05 at -20 V; rp 0.24 M (the sections' plate law is Koren's)
+    (
+        "6SK7A",
+        Pentode {
+            mu: 24.0,
+            ex: 1.35,
+            kg1: 4287.1,
+            kg2: 45402.4,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.3e-12,
+            grid_to_plate: 0.001e-12,
+        },
+    ),
+    (
+        "6SK7B",
+        Pentode {
+            mu: 8.0,
+            ex: 1.35,
+            kg1: 8351.9,
+            kg2: 89562.6,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.3e-12,
+            grid_to_plate: 0.001e-12,
+        },
+    ),
+    (
+        "6SK7C",
+        Pentode {
+            mu: 2.5,
+            ex: 1.35,
+            kg1: 222936.0,
+            kg2: 101093.5,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.4e-12,
+            grid_to_plate: 0.001e-12,
         },
     ),
     // The 6973 (the Fairchild 670's sidechain output pair), fitted to RCA's data: class A 250 V, 250 V, -15 V: 45 mA

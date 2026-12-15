@@ -176,7 +176,9 @@ pub fn import_file(
     let mut tmp = TempFile { path: audio.join(format!(".import-{}.tmp", new_uuid())), keep: false };
     let (key, ext, peaks) = if converted {
         progress.stage(Label::new("io.import.converting"));
-        let mut all = Vec::with_capacity(info.frames as usize * info.channels);
+        // The header's length is checked against the file before anything is sized from it
+        let declared = lm_base::bounded::declared_samples(info.frames, info.channels, file_len(source), AUDIO_RATIO, "audio file")?;
+        let mut all = Vec::with_capacity(declared);
         let mut buf = vec![0.0f32; CHUNK * info.channels];
         loop {
             cancel.check()?;
@@ -293,13 +295,21 @@ pub fn clean_import_leftovers(project: &Path) -> Result<usize> {
     Ok(n)
 }
 
+/// The most decoded bytes a file may declare per byte of file (FLAC of silence reaches about 2000)
+const AUDIO_RATIO: u64 = 8192;
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 /// Decodes a whole file into immutable planar audio (I-12), inside an `Operation`. Cancellable, with progress
 pub fn load_file(path: &Path, cancel: &Cancel, progress: &Progress) -> Result<Arc<SampleData>> {
     let mut reader = Reader::open(path)?;
     let info = *reader.info();
     let ch = info.channels;
-    let frames = info.frames as usize;
-    let mut planar = vec![0.0f32; frames * ch];
+    let declared = lm_base::bounded::declared_samples(info.frames, ch, file_len(path), AUDIO_RATIO, "audio file")?;
+    let frames = declared / ch.max(1);
+    let mut planar = vec![0.0f32; declared];
     let mut buf = vec![0.0f32; CHUNK * ch];
     let mut at = 0usize;
     loop {

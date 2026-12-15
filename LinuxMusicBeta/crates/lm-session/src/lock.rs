@@ -149,7 +149,7 @@ impl Drop for ProjectLock {
 }
 
 fn read_lock(path: &Path) -> Option<LockOwner> {
-    let text = std::fs::read_to_string(path).ok()?;
+    let text = lm_base::bounded::read_text_io(path, lm_base::bounded::cap::TEXT).ok()?;
     LockOwner::from_value(&from_json(&text).ok()?)
 }
 

@@ -192,7 +192,7 @@ fn open_saved(folder: &ProjectFolder) -> Result<Opened> {
     let plugins = internal_plugins()?;
     let schemas = Arc::new(plugins.project_schemas()?);
     let path = folder.project();
-    let text = std::fs::read_to_string(&path).map_err(|e| lm_session::folder::io_error("headless.read", &path, &e))?;
+    let text = lm_base::bounded::read_text_io(&path, lm_base::bounded::cap::TEXT).map_err(|e| lm_session::folder::io_error("headless.read", &path, &e))?;
     let options = Options { journal: false, ports: Some(plugins.ports_fn()), ..Options::default() };
     let opened = Document::open(schemas.clone(), from_json(&text)?, options)?;
     for n in &opened.notices {

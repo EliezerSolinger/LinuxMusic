@@ -39,7 +39,28 @@ pub struct DeviceConfig {
     pub drift_correction: bool,
 }
 
+/// The rates an audio device can really run at (Hz). What a missing or failing device answers (0, 1, u32::MAX) is
+/// outside it: the buffers sized from a rate are never allocated from such a value
+pub const RATE_RANGE: std::ops::RangeInclusive<u32> = 1_000..=768_000;
+/// The longest period a device can be asked for or answer with (frames): 2^18, 5.5 s at 48 kHz
+pub const MAX_PERIOD: u32 = 1 << 18;
+/// The most periods in a device buffer
+pub const MAX_PERIODS: u32 = 64;
+/// The largest block the engine is ever made for (project frames), after the edge resampler's conversion
+pub const MAX_BLOCK: usize = 1 << 20;
+
 impl DeviceConfig {
+    /// Refuses a configuration no device could honour, before anything is allocated from it
+    pub fn check(&self) -> Result<()> {
+        if !RATE_RANGE.contains(&self.rate) || self.period == 0 || self.period > MAX_PERIOD || self.periods > MAX_PERIODS {
+            return Err(Error::new("io.device.bad_config")
+                .arg("rate", i64::from(self.rate))
+                .arg("period", i64::from(self.period))
+                .arg("periods", i64::from(self.periods)));
+        }
+        Ok(())
+    }
+
     /// One duplex device: the F1 configuration (U7)
     pub fn duplex(device: &str, rate: u32, period: u32) -> Self {
         Self {
@@ -97,6 +118,27 @@ pub struct DeviceInfo {
 }
 
 impl DeviceInfo {
+    /// Refuses what a device answers that cannot be real (a rate of 0 or u32::MAX, a period of gigaframes): the
+    /// engine, the buffers and the recorder are made from these numbers
+    pub fn check(&self) -> Result<()> {
+        let ok = RATE_RANGE.contains(&self.rate)
+            && RATE_RANGE.contains(&self.device_rate)
+            && (1..=MAX_PERIOD).contains(&self.period)
+            && self.periods <= MAX_PERIODS
+            && (1..=MAX_BLOCK).contains(&self.max_block)
+            && self.inputs <= crate::edge::MAX_CHANNELS
+            && self.outputs <= crate::edge::MAX_CHANNELS;
+        if ok {
+            Ok(())
+        } else {
+            Err(Error::new("io.device.bad_answer")
+                .arg("rate", i64::from(self.rate))
+                .arg("device_rate", i64::from(self.device_rate))
+                .arg("period", i64::from(self.period))
+                .arg("max_block", self.max_block as i64))
+        }
+    }
+
     /// The engine's stream for this device (C7)
     pub fn spec(&self) -> ProcessSpec {
         ProcessSpec { sample_rate: self.rate, max_block: self.max_block }

@@ -1,0 +1,32 @@
+* Gates Sta-Level: the sidechain, the delayed rectifier (Harkins Auto-Level schematic, Nov 1959: V5 6AL5, R21-R25, C8-C11,
+* R28 R29 and the bias line). The output stage's two plates (the signal about the 250 V supply, VINA and VINB) are coupled
+* by C9 and C8 to the 6AL5's cathodes, which R21 and R22 (270 k) hold at the DELAY voltage (R28 from 250 V against R29, 28 V
+* from the factory): the manual's "bucking" voltage, so that "rectification does not occur until the audio rises above"
+* it, and that sets the ratio. The plates, joined, are the bias line: the rectified negative voltage charges C10 through R23
+* (the 25 ms attack) and discharges through R24 (the manual's recovery resistor, 3.3 M from the factory) while R25 and C11
+* add the slow tail that sustained peaks charge. The bias line (node n) goes to T2's centre tap.
+* Read from the schematic: the parts and their values, the plates joined and the cathodes at the delay (the manual says so).
+* Deduced: that R21 and R22 are the cathodes' returns to the delay bus (their ends are not legible), the delay's 1 uF
+* bypass, the 6AL5 as a triode-connected 12AU7 (plate and grid tied: no reverse current, about 10 mA at 10 V; the engine
+* has no vacuum diode).
+VINA pa 0 0
+VINB pb 0 0
+C9 pa ka 0.05u
+C8 pb kb 0.05u
+R21 ka d 270k
+R22 kb d 270k
+X1 p p ka 12AU7
+X2 p p kb 12AU7
+Vb bp 0 DC 250
+R28 bp d 220k
+R29 d 0 27k
+Cd d 0 1u
+R23 p n 56k
+C10 n 0 0.5u
+R24 n 0 3.3meg
+R25 n q 10meg
+C11 q 0 0.5u
+*@ output n n 0
+*@ output d d 0
+*@ output p p 0
+*@ exact R21 R22 R23 R24 R25 R28 R29

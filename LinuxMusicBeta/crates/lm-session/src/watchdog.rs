@@ -64,7 +64,7 @@ pub fn write_suspect(folder: &Path, suspect: &Suspect) -> lm_base::Result<()> {
 
 /// The suspect a project folder holds, if any
 pub fn read_suspect(folder: &Path) -> Option<Suspect> {
-    let text = std::fs::read_to_string(suspect_path(folder)).ok()?;
+    let text = lm_base::bounded::read_text_io(suspect_path(folder), lm_base::bounded::cap::TEXT).ok()?;
     let v = from_json(&text).ok()?;
     Some(Suspect {
         node: NodeId::parse(v.get("node")?.as_text()?).ok()?,

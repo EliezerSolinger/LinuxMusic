@@ -7,6 +7,9 @@ use crate::math::{cos, f64c::PI, pow, sin, tan};
 /// transition bandwidth @p transition (relative to the sample rate, in ]0, 1/2[), the stopband attenuation as high
 /// as these allow (HIIR's `PolyphaseIir2Designer::compute_coefs_spec_order_tbw`)
 pub fn half_band_coefficients(coefficients: &mut [f64], transition: f64) {
+    // A passband at or above half the rate (a low sample rate: 8 kHz with a 20 kHz passband, or a device that answers
+    // 1 Hz) gives a transition outside ]0, 1/2[; the series below would never converge (NaN) and the build hang
+    let transition = if transition.is_finite() { transition.clamp(1.0e-6, 0.499_999) } else { 0.25 };
     let (k, q) = transition_parameters(transition);
     let order = coefficients.len() as i32 * 2 + 1;
     for (index, c) in coefficients.iter_mut().enumerate() {
@@ -48,6 +51,9 @@ fn coefficient(index: i32, k: f64, q: f64, order: i32) -> f64 {
     (1.0 - x) / (1.0 + x)
 }
 
+/// The terms of the theta series never needed for q < 1 (they fall as q^(i^2)); a guard against q that is not
+const SERIES_MAX: i64 = 4096;
+
 fn accumulated_numerator(q: f64, order: i32, c: i32) -> f64 {
     let mut i: i64 = 0;
     let mut j = 1.0;
@@ -58,7 +64,7 @@ fn accumulated_numerator(q: f64, order: i32, c: i32) -> f64 {
         acc += q_ii1;
         j = -j;
         i += 1;
-        if q_ii1.abs() <= 1e-100 {
+        if q_ii1.abs() <= 1e-100 || i > SERIES_MAX {
             break;
         }
     }
@@ -75,7 +81,7 @@ fn accumulated_denominator(q: f64, order: i32, c: i32) -> f64 {
         acc += q_i2;
         j = -j;
         i += 1;
-        if q_i2.abs() <= 1e-100 {
+        if q_i2.abs() <= 1e-100 || i > SERIES_MAX {
             break;
         }
     }

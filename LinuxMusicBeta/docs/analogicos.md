@@ -420,7 +420,7 @@ próximo.
       (econômico 7 %). Plugin `pultec-eqp1a`, painel 3U da foto CC0 (uma EQP-1) com os controles da 1A
 - [x] Os compressores da faixa de canal da mesa (10/12, decisão do usuário: trocar): os modelos dbx 160, 1176, LA-2A e
       Fairchild 670 do `ChannelCompressor` são os motores reais por equações (`lm-dsp/src/strip_units.rs`), no lugar dos
-      comportamentais; os outros cinco (SSL, API 2500, Gates, Altec, RCA) ficam como estavam. Os controles da faixa
+      comportamentais; os outros cinco (API 2500, SSL, Gates, Altec, RCA) entraram depois, pelo gancho (abaixo). Os controles da faixa
       (COMP, RATIO, velocidade, release) são levados aos do aparelho: 160X: THRESHOLD +12 a -38 dBu, RATIO 1:1 a infinito;
       1176: o botão do RATIO, INPUT pela atenuação que põe o limiar de 4:1 no da faixa (o motor tem o seu em -27,5 dBu, e
       OUTPUT para ganho unitário), ATTACK pela velocidade, RELEASE pela posição; LA-2A: PEAK REDUCTION pelo COMP, LIMIT na
@@ -435,6 +435,84 @@ próximo.
       mais, troca de modelo). O A/B com o programa antigo desses quatro foi para `INTENTIONAL` (soam diferente de
       propósito). O 670 foi recalibrado também para o drive mais quente (INPUT em 0 dB até +22 dBu: segue o circuito até o
       ponto onde ele próprio quebra).
+  - [x] API 2500 na faixa (15/12): o quinto motor real, o do plugin `api2500` (`strip_units::Api2500Engine`): THRESH pelo
+        COMP (+10 a -20 dBu), RATIO nas sete marcas (1,5:1 a infinito), ATTACK 0,3 / 3 / 30 ms pela velocidade, RELEASE
+        50 ms a 3 s, KNEE MED, THRUST LOUD, TYPE OLD (o detector lê a saída: o API da faixa sempre foi o de realimentação),
+        par ligado a 100 %, make-up AUTO do próprio 2500 (a faixa soma só o que passa dos 24 dB dele), sem o
+        transformador (a faixa tem o seu). Os motores comportamentais continuam como reserva de cada modelo: nada saiu
+        da lista de nove. GANCHO GENÉRICO: o trait `StripEngine` (set, reset, process, reduction) e a tabela `PLUGS`
+        (`Plug`: a variante de `Real`, o `CompressorModel`, a fábrica, o ganho antes e o make-up depois); para ligar o
+        SSL, o Gates, o Altec e o RCA: uma variante em `Real`, o `impl StripEngine` e uma linha em `PLUGS`
+        (`real_of`, `set`, `process`, medidor e make-up seguem sozinhos). Testes: `strip_units.rs` (módulo `plugged`:
+        mapa dos controles, redução em regime igual à equação do plugin, linhas da tabela, motor qualquer), `strip_units_alloc.rs`
+        (sem alocar tocando nem ajustando).
+  - [x] SSL, Gates Sta-Level, Altec 436C e RCA BA-6A na faixa (15/12): os quatro últimos modelos pelo gancho; os NOVE modelos
+        do `ChannelCompressor` tocam agora o motor do aparelho (ids, ordem e valores salvos iguais; os motores
+        comportamentais seguem no código como reserva, sem uso hoje). Cada `Real` tem `impl StripEngine` e linha em `PLUGS`
+        (`SslEngine`, `GatesEngine`, `AltecEngine`, `RcaEngine`), dois canais por motor, os do SSL ligados (um detector, um
+        controle do VCA) e os outros três independentes (aparelhos mono: um por lado). Mapeamentos, nos termos de cada um:
+        - SSL: `ssl_bus::desk_settings` (THRESHOLD +10 a -20 dBu pelo COMP, RATIO 1 a infinito contínuo, ATTACK 1/10/30 ms
+          pela velocidade e 0,1 ms com FAST ATT, RELEASE 0,1 a 4 s, make-up AUTO do próprio motor: sem tabela).
+        - Gates Sta-Level (alisador de realimentação: a saída fica quase fixa, a redução é o quanto o INPUT passa do que ele
+          segura): COMP vira INPUT 0,05 a 0,65 (o ganho do aparelho é 60 dB: acima de 0,65 o controle sai da tabela dos
+          6386), RATIO vira o resistor R29 (0 = 12 k, cerca de 2:1; 1 = 47 k, 7:1), RELEASE vira R24 (fator 0,32 a 1,6
+          sobre a recuperação de fábrica: a mesma lei do `release_for`), velocidade vira DUAL (FAST = só o primeiro ramo de
+          tempo; NORM e SLOW = os dois, o de fábrica), OUTPUT 0,6 fixo, 6AL5 no soquete.
+        - Altec 436C: COMP vira INPUT GAIN 0,2 a 1,0, RATIO vira o THRESHOLD (o P3: ratio e limiar são o mesmo
+          potenciômetro; 0 = comprime de 0 dBm a 2:1, 1 = de +16 dBm a 4:1), RELEASE vira o P2 (0,3 a 1,3 s); a velocidade
+          não tem correspondente (o ataque do 436C é fixo, 50 ms).
+        - RCA BA-6A: COMP vira INPUT ATTEN 0,25 a 0,85, RATIO vira o bias do 6H6 (0,5 a 0: limita tarde e suave, ou desde o
+          primeiro volt; o de fábrica, 0,17, fica em 0,66), velocidade vira a chave BALANCE-LIMIT (FAST = SINGLE, ataque 0,6
+          ms e recuperação 0,33 s; NORM e SLOW = DUAL, com a de 2 s), OUTPUT 0,6; o BA-6A não tem botão de release, então o
+          RELEASE da faixa não age nele.
+        Ganho de compensação: o SSL e o API têm o automático do motor; os três variable-mu têm tabelas
+        (`strip_units_fit_plugged.rs`, feita por `tests/strip_units_fit_plugged.rs`, `LM_FIT=1`: ganho de uma senoide a +4 dBu
+        RMS em regime, RATIO a cada quarto, COMP a cada vigésimo, interpolação linear; os degraus de limiar deles são
+        íngremes e com décimos o erro passava de 1 dB). Em regime a senoide sai no mesmo ganho em FAST/NORM/SLOW (os dois
+        ramos só mudam o caminho até lá). Medidas (`strip_units.rs`, módulo `leveling`): redução em regime no nível nominal
+        monótona em COMP e abrangendo 15 a 26 dB em todo RATIO (o SSL em RATIO abaixo de 0,4 é 2:1 e menos: 12 dB no máximo,
+        pela matemática da própria curva); no nominal, em pontos fora da tabela e em outras velocidades e releases, o nível
+        sai a menos de 0,7 dB do que entrou no Gates e no Altec (0,68 dB nos dois), 0,12 dB no RCA, e 1,2 dB no SSL, em que
+        o detector do motor lê a senoide de 1 kHz 0,6 a 0,8 dB abaixo do que o make-up automático supõe no ataque NORM
+        (calibrado em 3 ms: o nível sai quente na mesma medida; fica como o motor tem). A redução do SSL no medidor é a equação
+        do plugin dentro de 0,8 dB. Dois bugs de motor achados e corrigidos no caminho: o medidor do Gates (`reduction`) dava 60 dB
+        sempre (o estágio é inversor: tabela negativa), e o `reset` do Gates clonava os `Cascade` (alocava no áudio ao trocar
+        para ele na faixa). Hashes de ouro regravados de propósito só nas linhas `comp ssl|gates-sta-level|altec436|rca-ba6a`
+        e nas nove `strip all|pre_eq|split` (o compressor delas é o SSL); as outras, iguais bit a bit. `tests/ab.rs`
+        (`INTENTIONAL`): comp-gates 0,842, comp-altec 1,962, comp-rca-dual 1,178, comp-model-change 5,404, comp-ssl 0,456,
+        comp-ssl-fast 1,231 (maior diferença com o programa antigo, no começo do caso). Custo por faixa (estéreo = dois
+        canais do motor, 48 kHz, % de um núcleo, `desk_bench`, máquina carregada, menor de quatro): SSL 0,06 para 0,67
+        (o comportamental era só uma conta), Gates 2,67 para 2,57, Altec 2,57 para 3,0, RCA 3,23 para 2,78; Gates, Altec
+        e RCA passam de 1,5 % por faixa (cerca de 1,3 a 1,5 % por canal do motor), como os comportamentais que
+        trocaram; o Gates tem `with_low_latency` (equações a 2x em vez de 4x), mais barato mas altera o som um pouco, não
+        aplicado; Altec e RCA já rodam a 2x e não têm modo mais barato.
+  - [x] Custo da mesa (15/12, `tests/desk_bench.rs`, `cargo test --release -p lm-dsp --test desk_bench -- --ignored
+        --nocapture`; `LM_BENCH_ONLY=texto`/`=nome exato` e `LM_BENCH_REPS` para pôr um `sample`): % de um núcleo a
+        48 kHz estéreo e quantas faixas cabem em 50 %. Hashes de ouro das renderizações (`tests/desk_golden.rs`,
+        `LM_GOLDEN=print`; `LM_GOLDEN_DUMP=dir` grava as amostras para medir uma mudança de som). Otimizações idênticas
+        bit a bit: filtros e EQ em regime sem a rampa por amostra (`RampedBiquad::process_steady`, `SslEq::process_steady`),
+        ganho do make-up e do bus não recalculado a cada amostra, última avaliação do circuito do tubo sem derivadas,
+        especificação do ampop uma vez por bloco. O que não saiu de graça: tubo em modo circuito (pow/exp da `libm`, 27 a
+        40 % de um núcleo por faixa), sobreamostragem 4x do estágio de ganho, compressores variable-mu comportamentais
+        (log1p/expm1/exp por amostra). Candidatos que MUDAM o som (não aplicados): sobreamostragem 2x no estágio de ganho
+        (tubo leve 0,50 para 0,23 %, circuito 27 para 14 %, ampop 0,22 para 0,12 %; mais aliasing em overdrive), cortar a
+        corrente de grade abaixo de -1 V (cerca de -140 dB).
+        Tubo em modo circuito, depois (15/12): as correntes de Koren por tabelas Hermite cúbicas (log(1+e^x)^ex em x, v^ex em
+        sqrt(v); erro abaixo de 4e-7 da corrente de repouso), Newton partindo da extrapolação quadrática das três
+        amostras anteriores e parando com passo abaixo de 4e-5 V na grade e 4e-4 V na placa (erro depois do passo abaixo
+        de 1e-9 V), cerca de 1 a 2 iterações por amostra, sem `pow`/`exp` por amostra: 725 ns para 43 ns por amostra de
+        4x (28 % para 1,7 % de um núcleo por canal estéreo, só o tubo). A versão exata fica como referência
+        (`TubeStage::process_circuit_exact`, `use_exact_tube_circuit`); `tests/desk_golden.rs` confere o circuito contra
+        ela por ESR (-145 a -158 dB) e as demais linhas continuam bit a bit. O ajuste dos parâmetros de Koren às folhas
+        (não aplicado, o som não muda): `tests/triode_datasheet_fit.rs` com `LM_FIT=1`.
+  - Blocos da mesa que seguem comportamentais, com o que há publicado: EQ (interação entre bandas, distorção do EQ: o
+    manual do 4000 G dá frequências, faixas e ganhos, não o esquema; fica comportamental); pré (NE5534: ruído 3,5 nV/raiz Hz,
+    GBW 10 MHz e slew 13 V/us são da folha de dados e já estão; a distorção contra o nível e a saturação são o
+    joelho/trilho nosso: a folha dá THD+N a poucos níveis, não a curva); tubos (Koren ajustado: contra as folhas Philips,
+    `tests/desk_published.rs`: 12AX7 gm +4 %, rp -14 %, mu -10 %, Ia -21 %; 12AU7 dentro de 13 %; 12AT7 até 31 %: a
+    curva de Koren do 12AT7 é um meio-termo); transformadores (núcleo e saturação por equação nossa, sem esquema);
+    compressores SSL/Gates/Altec/RCA e o bus (a folha do SSL G dá faixas e tempos, e o bus tem o detector do VCA 2252
+    mas o circuito não é publicado).
 - [x] Pultec MEQ-5 (09/12): as três seções passivas do esquema da gyraf.dk (LOW PEAK, MID DIP, HIGH PEAK) e o
       amplificador da EQP-1A, a realimentação de novo para ganho unitário (8 dB). Deduzidos: o par derivação/capacitor
       de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para
@@ -968,3 +1046,276 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
     (atraso alinhado); nível a 1 kHz dentro de 0,05 dB em -30, -12 e -3 dBFS (a compressão não muda); 8 kHz +0,30 dB;
     dobras de um seno de 3,3 kHz (-3 dBFS) a -83 e -79 dBc contra -101 e -103 dBc.
   - As caras ainda precisam da chave: `crates/lm-gui-plugins/src/panels/rack/{dynacomp,ce2,dd3,re201,fender6g15,emt140,fairchild670}.rs`.
+
+## SSL 4000 G, compressor de bus estéreo (15/12; id `ssl-bus-comp`)
+
+- [x] Motor `lm-dsp/src/analog/ssl_bus.rs` (API documentada no topo do arquivo), plugin `ssl-bus-comp` (fora de `ALL`).
+      Fontes: o manual do plugin UAD "SSL 4000 G Bus Compressor" (feito com a SSL: THRESHOLD +10 a -15 dB, RATIO 2, 4, 10,
+      ATTACK 0,1, 0,3, 1, 3, 10, 30 ms, RELEASE 0,1, 0,3, 0,6, 1,2 s e AUTO "dependente do programa, em vários estágios",
+      MAKE-UP 0 a +15 dB, sidechain "dominante"), a crítica da Sound On Sound do XLogic G-series (make-up -5 a +15 dB), a
+      página e o manual do Bus Comp Classic (VCAs THAT 2181 no caminho do áudio, "um VCA no laço de realimentação do
+      sidechain", +-5 dB a mais de THRESHOLD e MAKE-UP), o Bus+ (HP do sidechain de 12 dB/oitava, 0 a 300 Hz, e o RELEASE
+      de 50 ms a 1,2 s) e a folha de dados do THAT 2181 (6,1 mV/dB). O ESQUEMA NÃO É PUBLICADO: os desenhos de clones
+      que circulam não são verificáveis. Lido de fontes publicadas: os controles, passos e faixas, o VCA e sua constante.
+      Reconstrução nossa (cada peça diz no código): retificador de onda completa, filtro de ondulação de 0,25 ms, log,
+      joelho quadrático de 4 dB, ATTACK/RELEASE como RC (um polo cada sentido) sobre a redução em dB, AUTO como um par
+      rápido (0,1 s) e lento (1,2 s, carga 0,5 s), o HP fixo de acoplamento de 20 Hz, a soma L+R no sidechain.
+  - [x] Circuito de referência `spice/ssl-bus-control.cir` (retificador, ondulação, log, nível a 6,1 mV/dB com o
+        limiar, erro por retificador de precisão, ATTACK 3 ms e RELEASE 0,3 s no capacitor de controle, com um buffer
+        para a malha) e as equações: o nível sai a 6,117 mV/dB (cabe em 0,3 %), o ataque 63 % em 3,3 ms e a redução de
+        10 dB acima a 4:1 sai 7,53 dB no circuito contra 7,50 nas equações; A/B contra o ngspice -71 e -73 dB
+        (`spice_ab.rs`, `ssl-bus-level`, `ssl-bus-control`, tolerância -68 dB).
+  - [x] Testes `lm-dsp/tests/ssl_bus.rs`: passos do manual, limiar (+10, -5, -15) e razões 2/4/10 (dentro de 0,8 dB),
+        constantes de ataque (63 % em 0,27 a 30,8 ms) e de release (0,1 a 1,2 s: dentro de 1 %), AUTO (0,10 s depois de
+        uma rajada de 50 ms, 1,3 s depois de 3 s), LINK, HP do sidechain, make-up manual e automático, mapeamento da mesa,
+        ruído -85 dBu.
+  - Desk (faixa de canal 4000 G, `CompressorModel::Ssl`): o MESMO motor, sem modo próprio. O VCA, o retificador, o log
+    e o AUTO são os mesmos; só mudam os controles (contínuos em vez de chaves), e o motor já os aceita contínuos.
+    `ssl_bus::desk_settings(&CompressorSettings)` mapeia COMP (+10 a -20 dBu), RATIO (1 a infinito), release 0,1 a 4 s,
+    ataque 1/10/30 ms e FAST ATT 0,1 ms, com make-up automático (sem tabela); `SslBus::new(rate, None, 1)` por canal.
+    A ligação em `strip_units.rs` está feita (15/12: `Real::Ssl`, `SslEngine`, dois canais ligados).
+  - Plugin: threshold -15 a +10 dBu, ratio 0 a 2 (2:1, 4:1, 10:1), attack 0 a 5, release 0 a 4 (4 = AUTO), makeup -5 a
+    +15 dB, sidechainHp 0 a 300 Hz (0 = desligado), link, in; janela: GR, níveis e LED de limiar por canal (oito `f32`).
+    Custo: 0,35 a 0,39 % de um núcleo (estéreo, 48 kHz).
+  - Não igual ao hardware: o detector lê a entrada (o real tem um VCA na malha do sidechain: a inclinação em regime é a
+    mesma, o transitório não); graves leem mais quentes (a ondulação do retificador, 100 Hz lê o pico, +3 dB) e ataques
+    lentos leem mais baixo, como um log depois de retificador, mas a calibração é a 1 kHz e os números de um 4000 G
+    medido não foram comparados; o ruído (-86 dBu) é nosso, não da folha da SSL.
+  - Face: 2U cheio (760 x 140), `panels/ssl_bus_comp.rs` e `assets-src/ssl-bus-comp/faceplate.py`, em vetor a partir da foto
+    de produto do compressor G series (XLogic) da SSL (vista, nunca copiada: cores da chapa prata ~190,191,195, capas azuis
+    ~55,110,165 sobre saias prateadas, botões de tecla âmbar, medidor preto "COMPRESSION" 0 a 20 dB, legendas em caixa alta
+    cinza-escuro) e do painel do módulo G-COMP da série 500 (legendas dos passos). O nome do fabricante é só texto gravado,
+    sem logotipo. Fotos de referência fora do repositório (scratchpad). Joias: THRESHOLD -15 a +10, ATTACK 6 passos, RATIO 3
+    passos (-50, 0, +50 graus), RELEASE 5 passos com AUTO, MAKE-UP -5 a +15, HP do sidechain 0 a 300 Hz (nosso, no lugar do
+    EXTERNAL SIDE-CHAIN e do AUTO FADE da unidade), teclas COMPRESSOR (`in`) e STEREO LINK (`link`, nossa); ao vivo: o
+    ponteiro do medidor (redução do canal mais forte, balística de VU). Não fiel: sem a chapa escovada nem o relevo da
+    moldura do medidor, a escala e as marcas dos botões menores que na foto, a seção AUTO FADE e a tecla EXTERNAL SIDE-CHAIN
+    ausentes, a face do medidor sem o "dB" gravado em relevo; sem verso (o plugin não tem o transformador do 2500).
+
+## Gates Sta-Level, amplificador de nivelamento (15/12; id `gates-sta-level`)
+
+- [x] Motor `analog::gates_sta_level` (API no topo do arquivo: `GatesStaLevel::new/with_low_latency/set/process/reset/latency/
+  reduction/control`, `GatesStaLevelSettings`, sem alocação; a faixa do desk pode usá-lo como o 670: COMP vira INPUT, RATIO
+  (1,6:1 a 6:1) vira R29, RELEASE (fator) vira R24, velocidade vira `dual`), plugin `gates-sta-level` (nome
+  `plugin.gates-sta-level.name`, fora de `ALL`), circuito de referência `spice/gates-sta-level.cir` e
+  `spice/gates-sta-level-sidechain.cir`.
+- Fontes (honestas): o manual e o esquema do "Auto-Level" da Harkins Radio (6/11/1959, projeto D. Harkins, desenho O. A. van
+  Rosmalen; steampoweredradio.com), um amplificador do tipo Sta-Level (6386 variável-mu, 12AT7, 12AU7 em push-pull paralelo,
+  retificador 6AL5): LIDOS dele os estágios, resistores e capacitores, a tabela de tensões, os dados técnicos (ganho 60 dB,
+  linhas de 500 ohms, 30 a 15 000 Hz +-1 dB, ruído -70 dB abaixo de +25 dBm, tabela entrada/saída/compressão/distorção, razão
+  até 6:1, 25 ms de ataque, recuperação de 2 s a 63 % e 9 s a 90 % com R de 3,3 M), a tabela do atraso R29 (15 k 2:1, 22 k 3:1,
+  27 k 5:1 de fábrica, 39 k 6:1, 47 k 7:1) e a tabela do viés contra a redução (6 dB -2,8 V ... 25 dB -36 V). Os esquemas
+  originais da Gates (manual no realoldiesradio, esquema do clone da groupdiy/xaudia) não abriram (403): a lista de válvulas de
+  um clone DIY dá 6386, 12AT7, 2 x 6AQ5, 6AL5; mantivemos as 12AU7 da Harkins, cujos valores se leem. DEDUZIDOS: os
+  transformadores T2 e T3 (relações, indutâncias), que R21 e R22 são os retornos dos cátodos 6AL5 ao barramento do atraso (a
+  ponta não é legível; o manual diz que o atraso fica nos cátodos), o bypass de 1 uF do atraso, o 6AL5 como 12AU7 ligada em
+  diodo, a alimentação de 100 V do V1 (o modelo da 6386 puxa 3 vezes a corrente do gráfico a 45 V).
+- Controles do aparelho: INPUT e OUTPUT (potenciômetros no painel), medidor de redução (uma ponte nos catodos da 6386,
+  lê para cima, 0-1 mA); por dentro R29 (RATIO), R23/R24 (RECOVERY), o ramo C11 R25 e o 6AL5 (tirá-lo deixa o amplificador
+  linear: "leveling" desligado). Parâmetros: `input`, `output` (0 a 100), `ratio`, `recovery` (0 a 1), `dual`, `leveling`.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -97 dB, com 10 V no controle -103 dB, sidechain -82 dB sob o pico.
+  Equações x circuito (`tests/gates_sta_level.rs`): nível de saída dentro de 0,05 dB de -50 a -20 dBm, 0,3 dB a -5 dBm;
+  viés dentro de 0,1 V; sidechain isolado dentro de 0,3 V; THD por pico-mapa: fundamental dentro de 0,1 dB, mas as
+  harmônicas pequenas (< 1 %) não casam dentro de 15 %.
+- Contra o manual: ganho 61 dB, resposta plana 50 Hz a 15 kHz dentro de 0,3 dB (30 Hz -2 dB: os acoplamentos lidos têm canto em
+  21 Hz, o manual diz +-1), tabela entrada/saída dentro de 2 dB, razão de fábrica 5,5:1 (4,0; 4,7; 5,5; 6,5; 7,2 para 15 k a
+  47 k: o manual 2; 3; 5; 6; 7), viés contra redução 2 dB onde o manual dá 6 em -2,8 V e 20 dB em -24 V (acima de -30 V o
+  modelo da 6386 corta), recuperação 2,00 s e 8,6 s (manual 2 e 9), ataque ~0,13 s a 63 % do viés final (o manual diz 25 ms
+  de R23 C10: não casa), ruído -44,3 dBu na saída com os controles no máximo (-70 dB sob +25 dBm).
+- Custo: 1,5 % de um núcleo estéreo a 48 kHz (0,6 % com LOW LATENCY, equações a 2x em vez de 4x).
+- Face: 3U cheio (760 x 210, as 5 1/4 pol do livro de instruções IB-727 da Gates, 30/04/1956), `panels/gates_sta_level.rs` e
+  `assets-src/gates-sta-level/faceplate.py`, em vetor medido de fotos da unidade (blog da Telos Alliance, "The Sta-Level
+  turns 60", e historyofrecording.com; licenças não livres: usadas só para medir posições, tamanhos e legendas, nada
+  copiado nem traçado) e do livro (acabamento "medium gloss gray with white lettering", medidor 0 a 40 dB com a linha
+  pesada em 15). Frente: INPUT e OUTPUT (botões de saia preta com tampa de alumínio, mostrador 0 a 20), RECOVERY TIME
+  (SINGLE em cima, DOUBLE embaixo, ligado a `dual`), medidor DB COMPRESSION (0 à direita, 40 à esquerda; a agulha lê a
+  redução de ganho do quadro ao vivo, com a inércia de uma bobina móvel), pilot vermelho e chave POWER (a chave é o
+  bypass do rack). O que o chassi real guarda dentro fica atrás do botão do canto inferior direito, que baixa o painel
+  na dobradiça como o painel real: RATIO (R29), RECOVERY (R24), a 6AL5 no soquete (`leveling`) e a unidade de referência.
+  O nome é texto gravado, sem arte do logotipo; a placa sob o medidor diz só GATES. Fora do desenho: um botão e uma porca
+  que as fotos mostram nos cantos superiores (hardware não identificado, desenhados como tal).
+
+## Altec Lansing 436C, amplificador compressor (15/12; id `altec436`)
+
+- [x] Motor `analog::altec436` (API no topo do arquivo: `Altec436::new(taxa, canais)/set/process/reset/latency/reduction/
+  control`, `Altec436Settings { gain, threshold, release }` de 0 a 1, sem alocação no caminho do áudio; a faixa do desk pode
+  usá-lo como o 670: AMOUNT vira INPUT GAIN, o limiar vira THRESHOLD, RELEASE vira RELEASE), `Altec436Circuit` (o mesmo
+  contrato rodando o circuito, a referência), plugin `altec436` (nome `plugin.altec436.name`, fora de `ALL`), circuito
+  `spice/altec436.cir`, tubos novos em `circuit/devices.rs` (6BC8 de corte remoto parcial e 6CG7).
+- Fontes (honestas): o manual da 436C (Altec CP 1/66, AL-1401-4, barryrudolph.com/recall/manuals/altec_436c.pdf) com o esquema
+  8192-1 e a lista de peças. LIDOS: a topologia (T1 de entrada com secundário de tomada central e os potenciômetros P1A/B de 50 k
+  como INPUT GAIN, V1 6BC8 em push-pull com R8 34 ohms no catodo comum e R3 R4 47 k de placa, C2 C3 22 nF e R5 R6 1 M para a
+  6CG7 V2 com R7 220 ohms e T2 de saída, o 6AL5 V3 com C5 C6 22 nF, R10 R11 220 k, o atraso do P3 25 k e R15 270 k, o nó R12 33 k
+  C4 1 uF na linha de controle, R9 270 k e P2 1 M de RELEASE), as tensões impressas (placas da V1 65 V em repouso e 285 V sob
+  20 dB, 2,3 V em R7) e as especificações (ganho 42 dB de uma linha de 600 ohms em ponte, 30 a 15 000 Hz +-1,5 dB, ataque 50 ms,
+  release 0,3 a 1,3 s a 63 %, limiar 0 a +16 dBm, razão 2:1 a 4:1, 30 dB de compressão, THD < 1,5 % a 25 dB, ruído -74 dB sob
+  +24 dBm). O release sai do esquema (C4 por R12+R9+P2: 0,30 a 1,30 s), como o manual diz. DEDUZIDOS: os transformadores (as
+  voltas de T1 pelo ganho, T2 de 8 k placa a placa para 600 ohms, indutâncias e dispersões pela faixa), as curvas da 6BC8 (sem
+  folha: três seções de Koren ajustadas às tensões do esquema), a 6CG7 (os dados da 6FQ7 que ela divide), a resistência do 6AL5,
+  a curva do potenciômetro de ganho.
+- Controles do aparelho: INPUT GAIN, THRESHOLD e RELEASE TIME (os dois últimos por chave de fenda atrás do painel), o medidor de
+  compressão (dB), o interruptor. Parâmetros: `gain` (0 a 10, 7,2), `threshold` (0 a 10, 0), `release` (0 a 10, 5). O quadro
+  vivo da janela: a redução de cada canal (2 x f32).
+- Face: 2U cheio (760 x 140), `panels/altec436.rs` e `assets-src/altec436/faceplate.py`, em vetor a partir das fotos e da folha do
+  fabricante (manual AL-1401-4, sem foto de licença livre): verde escuro, VOLUME (entrada) com o anel de pontos, medidor DB
+  COMPRESSION de 0 (direita) a 30 dB (ao vivo), RELEASE TIME e THRESHOLD como potenciômetros de fenda rente ao painel com os
+  "shaft locks", fusível, lâmpada piloto e POWER. Só o texto do nome do fabricante, nunca a logo.
+- Equações: T1 e T2 como redes passivas exatas (`network.rs`), os pares 6BC8 e 6CG7 como mapas das equações dos tubos resolvidos
+  no início (tabelas compartilhadas, ~0,1 s na primeira instância, nunca na thread de áudio), o grid da 6CG7 conduzindo com o
+  acoplamento carregando, e o sidechain resolvido a cada amostra (trapézio e Newton: os dois diodos do 6AL5 por tabela, o
+  atraso seguindo o B+ de R13 C8b). Equações a 2x.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -94 dB, sidechain comprimindo -111 dB sob o pico. Equações x circuito
+  (`tests/altec436.rs`): nível de saída dentro de 0,35 dB sobre os controles e níveis de -50 a 0 dBu de entrada (abaixo de
+  +21 dBm de saída); THD dentro de um fator 2,2 (o alvo de 15 % NÃO foi atingido: 0,57 % x 0,47 % a 1 kHz, 0,8 % x 0,35 % a
+  100 Hz); acima de +21 dBm (a saída de +24 dBm da 6CG7) o circuito satura mais forte (THD 13 % contra 3 %).
+- Contra o manual: ganho 41 dB (42), resposta 30 Hz -0,5 dB e 15 kHz -0,9 dB (+-1,5), razão 2,06:1 no limiar baixo e 3,7:1 no
+  alto (2:1 e 4:1), o joelho em ~0 dBm e em ~+16 a +20 dBm, ataque 50 ms (50), release 0,36 s e 1,6 s a 63 % (0,3 e 1,3: um
+  pouco mais longo), compressão máxima 26 dB, THD 0,57 % a 21 dB (1,5 % a 25), ruído -49 dBu (-50).
+- NÃO modelado: a saturação dos núcleos de T1 e T2, a corrente de grid da 6BC8, o desbalanceamento do par V1, as 436A/B (só a
+  C, a do esquema que se achou).
+- Custo: ~3 % de um núcleo estéreo a 48 kHz (melhor corrida de cinco, a máquina com carga 30).
+- Face: ver a entrada da face quando existir.
+
+## RCA BA-6A, amplificador limitador (15/12; id `rca-ba6a`)
+
+- [x] Motor `analog::rca_ba6a` (API no topo do arquivo: `RcaBa6a::new(taxa, canais)/set/process/reset/latency/reduction/
+  control/currents`, `RcaBa6aSettings { input, output, mode, bias }`, sem alocação no caminho do áudio; a faixa do desk pode
+  usá-lo como o 670: AMOUNT vira `input`, a velocidade vira `mode` (SINGLE, DUAL), o limiar vira `bias`), `RcaBa6aCircuit` (o
+  mesmo contrato rodando o circuito, a referência), plugin `rca-ba6a` (nome `plugin.rca-ba6a.name`, fora de `ALL`), circuito
+  `spice/rca-ba6a.cir`, tubos novos em `circuit/devices.rs` (6SK7 em três seções `6SK7A/B/C`, 6J7, 6V6-GT).
+- Fontes (honestas): o ÚNICO esquema achado é a Fig. 1 da RCA ("Circuit of the BA-6A limiting amplifier which has maximum
+  gain of 54 db", 440 x 470 pixels, historyofrecording.com/RCA_BA-6A_Limiting_Amplifier.html): pequeno demais para ler todos os
+  valores; o manual da RCA (Scribd, vintagedigital, waltzingbear) não abriu; e as válvulas NÃO são as 6BC8/6386 do pedido, são
+  2 x 6SK7 (variável-mu, pentodos de corte remoto), 2 x 6J7, 2 x 6V6-GT, 6H6, OD3 e 5R4-GY (esquema e lista da RCA). LIDOS (legíveis):
+  as válvulas e estágios, os cátodos de 170 ohms com 40 uF das 6V6, as cargas de placa de 100 k das 6J7, os acoplamentos de
+  0,01 uF, as fugas de 470 k, o 6H6 com seus 10 k, 0,25 uF e 100 k, o divisor do DIODE BIAS (33 k e 15 k da regulada de 150 V,
+  ajustável), 2,2 k com 40 uF, os atenuadores de entrada e saída, a chave BALANCE-LIMIT, o ganho de 54 dB; do texto da
+  página: o ataque de 0,6 ms de SINGLE e a recuperação de cerca de 2 s de DUAL. RECONSTRUÍDOS (nossos): as relações e
+  indutâncias dos três transformadores (ajustadas para os 54 dB), a polarização, as telas e a carga da 6SK7, as telas e
+  cátodos das 6J7 (as leituras 56 k e 1,7 k deixavam a 6J7 em dois pontos de operação: 470 k e 3,9 k), as constantes de tempo
+  da linha de controle (0,2 uF com 6,6 M dá 0,30 s em SINGLE; DUAL soma 1,2 uF: 2,0 s), a forma do corte remoto da 6SK7
+  (sem folha: de memória, três seções ajustadas a 9,2 mA e gm 2,0 mA/V em 250/100/-3 V), a 6J7 (dados da RCA), a 6V6-GT (a
+  6AQ5), a alimentação de 230 V, o ruído (-42 dBu, não publicado).
+- Controles do aparelho: INPUT ATTEN, OUTPUT ATTEN, a chave BALANCE-LIMIT (BALANCE, SINGLE, DUAL) e o seletor do medidor (redução
+  de ganho, corrente de cada tubo, balanço, filamento); por dentro o DIODE BIAS. Parâmetros: `input` (0 a 10, 6), `output`
+  (0 a 10, 10), `mode` (0 BALANCE, 1 SINGLE, 2 DUAL; 1), `meter` (0 a 4; só a face), `bias` (0 a 10; 1,7: limita a partir de
+  uns +13 dBm). O quadro vivo: redução (dB) e as correntes de catodo da 6SK7 e da 6V6 (mA), 3 x f32.
+- Equações: T1, T2 e o transformador de saída como redes passivas exatas, os pares 6SK7 (três seções), 6J7 e 6V6-GT como mapas das
+  equações dos tubos (telas e polarização resolvidas por linha de controle), a 6V6 com a grade conduzindo e o acoplamento
+  carregando, o sidechain (6H6, atraso do DIODE BIAS, constantes de tempo SINGLE e DUAL) resolvido a cada amostra a 4x (trapézio e Newton),
+  com banda de 12 kHz na entrada (o que faz uma borda limitada ler igual a 48 e 96 kHz). Equações a 2x.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -73 dB, limitando -69 dB sob o pico (tolerância -65: o pentodo e as
+  tensões de tela divergem mais que os triodos). Equações x circuito (`tests/rca_ba6a.rs`): nível de saída dentro de 1,9 dB
+  (zero em repouso; o joelho do limitador diverge: o sidechain da equação lê um pouco mais cedo); THD abaixo de 0,1 % no nível
+  testado (o circuito 1 %: NÃO casa dentro de 15 %).
+- Contra o publicado: ganho 54,3 dB (54), ataque 0,7 ms (0,6), recuperação SINGLE 0,30 s (nossa escolha, a pesquisa do programa
+  diz 0,33) e DUAL 2,0 s (cerca de 2), limitação: 10 dB a mais de entrada dão menos de 3 dB de saída acima do joelho, resposta
+  -1,7 dB a 50 Hz (o acoplamento de 0,01 uF com 470 k), plana até 15 kHz.
+- NÃO modelado: a saturação dos núcleos, a corrente de grade exceto a das 6V6, o B+ sob compressão, os ajustes BAL. A e B
+  (o par é casado), os outros pontos do medidor como circuitos (as correntes vêm das tabelas).
+- Face: 5U cheio (760 x 350), `panels/rca_ba6a.rs` e `assets-src/rca-ba6a/faceplate.py`, em vetor medido da foto de duas BA-6A em
+  rack (historyofrecording.com, sem licença livre) e da foto de um aparelho sem o painel (vintageking.com, só para medir): dois
+  degraus verde-oliva, medidor DB GAIN REDUCTION (0 à direita, faixa vermelha CHECK, marca HEATER) na janela e duas lâmpadas
+  vermelhas no painel de cima; embaixo os quatro botões pretos em anéis creme: INPUT, METER, BAL LIMIT, OUTPUT. Ao vivo: a
+  agulha lê o quadro conforme o seletor (GR em dB, V1 e V2 relativas à corrente nominal com a faixa CHECK; BAL e FIL sem dado
+  no quadro: a agulha fica na marca CHECK e na HEATER). A posição OFF da chave real não existe no plugin e não é desenhada; as
+  legendas do seletor (GR, V1, V2, BAL, FIL) e as escalas 0 a 10 dos anéis são nossas (ilegíveis nas fotos), o DIODE BIAS é um
+  trimpot na face (na unidade fica por dentro). Só o texto "RCA" e "BA-6A", nunca a logo.
+- Custo: ~1,6 % de um núcleo estéreo a 48 kHz (tempo de CPU).
+- Face: ver a entrada da face quando existir.
+
+## Black Box Analog Design HG-2, gerador de harmônicos do bus (id `bad-hg2`)
+
+- O nome: o produto é o HG-2 (o pedido escreveu HG-20; não existe). Há o HG-2MS, que na página do fabricante aparece como
+  "HG-2MS Plugin": é a versão de plugin (com Brainworx), não o aparelho; o plugin implementa o aparelho estéreo.
+- [x] Motor `analog::bad_hg2` (API no topo do arquivo: `Hg2::new(taxa, canais)/set/process/reset/vu_db/latency`,
+  `Hg2Settings { trim_db, sat_on, saturation, sat_freq, alt, pentode, triode, air, output }`; tabelas de moldagem
+  construídas em `new`, sem alocação nem libm no caminho do áudio), plugin `bad-hg2` (nome `plugin.bad-hg2.name`, fora de
+  `ALL`), face `panels/bad_hg2.rs` com `assets-src/bad-hg2/faceplate.py`. Sem `spice/`: não há esquema publicado.
+- Fontes. LIDO no manual (rev 3.6, cópia da KMR Audio, e a rev de 31 de fevereiro de 2016, cópia da Vintage King, ambas
+  em PDF): os controles e as posições (PENTODE, TRIODE, SATURATION, OUTPUT, SAT. FREQ Low/Flat/High, IN/OUT, ALT TUBE, AIR,
+  TRIM L/R de 0,4 dB no total, o medidor com VU, VU/PEAK e CENTER e sem escala); o caminho do sinal em texto (transformador
+  de entrada, PENTODO, TRÍODO, atenuação passiva de saída, transformadores de saída; paralelo de saturação a partir do
+  transformador de entrada, misturado ao sinal seco antes do pentodo); AIR "a partir de cerca de 10 kHz", inserido no
+  estágio do triodo; ALT TUBE "voiced slightly more aggressively"; a ordem de ajuste (neutro: PENTODE às 12, TRIODE às 10-11,
+  SATURATION e AIR desligados). Página do produto (blackboxanalog.com/hg-2): pentodo 6U8A; transformadores "custom"; o
+  fabricante não publica nenhum número (ganho, resposta, THD, ruído, níveis, impedância). Tape Op (resenha): 3 RU, 26 lb,
+  "no numbers anywhere on it". DIVERGÊNCIA: a rev 3.6 diz 12AT7 no paralelo; a de 2016 diz 12AX7, e a de 2016 diz
+  transformadores de saída Cinemag (a rev 3.6 diz "custom"). Fusível: 4 A (rev 3.6), 5 A (2016).
+- DEDUZIDO (nosso, sem medida): ganhos (PENTODE 0 a +14 dB, TRIODE 0 a +12 dB, OUTPUT -24 a 0 dB, SATURATION elevado ao
+  quadrado), os trilhos (pentodo 1,2, triodo 1,0, 12AT7 0,8, alt com 6 dB a mais de excitação e curva mais assimétrica),
+  as curvas (`y/(1+|y|^4)^(1/4)` com um termo z|z| de assimetria: inclinação 1 em zero, sem termo cúbico, joelho perto do
+  trilho), os transformadores (HP de 15 Hz e 8 Hz, LP de 60 kHz e 50 kHz, e o resíduo de ferro só na banda abaixo de 120 Hz,
+  com joelhos 3,0 e 1,6), SAT. FREQ (LP de 700 Hz e HP de 1,5 kHz, Q 0,707), AIR (prateleira de 10 kHz, +4 dB, inclinação 1),
+  o VU (300 ms). O manual não diz nada disto em números.
+- NÃO HÁ circuito de referência: o manual não traz esquema nem diagrama de blocos com valores, e o pedido de "circuito de
+  referência" só se aplica onde existe esquema. Por isso não há A/B contra ngspice nem contra circuito. O que se testa são as
+  afirmações do manual, em `crates/lm-dsp/tests/bad_hg2.rs`: harmônicos crescem com o PENTODE (THD em 1 kHz abaixo de 0,2 %
+  limpo a -20 dBFS e mais de 10 vezes com o PENTODE no máximo a -12 dBFS); a parte paralela soma nível (+5 %, no mínimo);
+  SAT. FREQ Low tira os agudos do caminho paralelo (mede-se o que o caminho acrescenta: menos da metade do Flat a 5 kHz);
+  ALT TUBE é mais agressivo (THD 20 % acima); os graves saturam antes (60 Hz com mais que o dobro de THD do que 2 kHz, em
+  ajuste quente); AIR eleva 16 kHz entre 2,5 e 4,5 dB e não mexe em 1 kHz; TRIM mexe só um lado (0,2 dB); o VU lê o nível
+  RMS (1,5 dB). Não testado: "o triodo satura de um jeito mais agradável" (qualitativo no manual; sem número, sem teste).
+  Plugin: contrato (20 testes com a não-alocação), defaults batidos (`tests/data/bad-hg2/defaults.json`), nível de saída
+  (24 dB pela faixa do OUTPUT), PENTODE (14 dB de ganho), saturação, canais, trim.
+- Parâmetros do plugin: `trim_l`, `trim_r` (-0,2 a +0,2 dB), `sat_on` (IN/OUT, 0/1), `saturation` (0 a 10), `sat_freq`
+  (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1), `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1), `output` (0 a 10; 6),
+  `meter` (0 VU, 1 VU/PEAK, 2 CENTER; só a face). Quadro vivo: VU em dBFS de cada lado, 2 x f32.
+- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, a 12AX7/12AT7 de verdade, a
+  polarização e o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
+  carga de saída. Não há mix úmido/seco: o aparelho não tem (nenhum no manual).
+- Custo: 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
+- Face: 3U cheio (760 x 210). Legendas do manual; a cor da chapa, os botões e o medidor (30 segmentos ao vivo, sem escala)
+  são escolhas do programa: NÃO medidos de foto (não houve foto usável aqui). A seletora METER é um seletor de três posições
+  (o botão real cicla os mesmos três modos): um botão que cicla não passa no teste de um gesto, uma mudança. Teste de face
+  (`tests::bad_hg2`) e de unidade de rack passam. O quadro do medidor foi conferido em PNG exportado do SVG; não há captura
+  do gpui (a exportação de faces `LM_RACK_FACES` só percorre o rack).
+- Em aberto: A/B com esquema (não há); face contra foto (falta uma foto livre do aparelho); a cópia do manual que diz 12AT7
+  ou 12AX7 (divergência, nada decidido); o "tilt selector" do texto do manual (não existe no painel: é erro de texto).
+
+## Manley SLAM!, limitador estéreo com OPTO e FET (16/12; id `manley-slam`)
+
+- [x] Motor `analog::manley_slam` (API no topo do arquivo: `ManleySlam::new(taxa, semente, canais)/set(&[esquerda, direita],
+  link)/process/reset/reduction_elop/reduction_fet/out_peak_dbu`; `ManleySlamSettings` por seção; sem alocação no áudio, a
+  biquad e os coeficientes calculados em `set`), plugin `manley-slam` (fora de `ALL`, versão 3 do esquema: 18 parâmetros, duas
+  seções como o painel), face `panels/manley_slam.rs` com `assets-src/manley-slam/faceplate.py` (2U, 760 x 140), testes em
+  `lm-dsp/tests/manley_slam.rs` (16) e `lm-plugins-analog/tests/manley_slam.rs` (19 de contrato e comportamento).
+- Escopo: a linha LINE e os limitadores (INPUT, OPTO com seu SC HZ, FET com ATTACK e RELEASE e a posição CLIP, OUTPUT,
+  estágio de saída, LIMIT esquerda e direita, STEREO LINK). FORA: o pré de microfone e a DI (60 dB, transformador de 2400
+  ohms, phantom, fase, filtro de 100 Hz), a seleção e a atenuação dos VU (a face mostra a saída), a versão Mastering (cinco
+  razões do OPTO, modos do FET, bypass de hardware).
+- Fontes (honestas): o MANUAL do proprietário (rev. 4/21/11, Manley Labs, copiado do site da Adorama; o PDF não ficou no
+  repositório) LIDO: a ordem do sinal (INPUT, OPTO, o FET que sente a saída depois do OUTPUT, o driver 6414W), os passos
+  dos controles (SC HZ FLAT/100/200; ATTACK VF 0,1 ms, F 1 ms, M 10 ms; RELEASE de 10 ms a 2 s, CLIP; STEREO LINK, DUAL MONO,
+  BOTH & EXT; LIMIT; o 'fora' em +26), a regra do link estéreo (com o jumper de fábrica, o STEREO LINK usa só os controles da
+  ESQUERDA sobre a soma), as especificações (ataque do FET cerca de 100 us; ataque do OPTO cerca de 10 ms para 6 dB; liberação
+  do OPTO 2,5 s; razão 10:1; razão do FET acima de 20:1; resposta de 5 Hz a 60 kHz; máximo +32 dBm, +30 dBm em 1 kohm; THD+N
+  abaixo de 0,05 % em 1 kHz; faixa dinâmica 115 dB; impedância de saída 200 ohms; 20 dB de ganho máximo do limitador) e o
+  CLIP ("um soft clip logo abaixo de +18 dBv"). A FIGURA do painel frontal (a página 8 do manual, desenho de linha do
+  fabricante): layout dos dois conjuntos de controles (ESQUERDA e DIREITA, cada um com SOURCE, INPUT, OUTPUT, ELOP, FET,
+  SC HZ, ATTACK, RELEASE e LIMIT LEFT/RIGHT), os dois VU, as duas escadas de LED, a placa com MANLEY e SLAM!, as chaves, e as
+  legendas: ELOP e FET 6, 12, 20, 26 (que dão a escala do limiar); RELEASE 10, 25, 50, 75 ms, .1, .2, .5, 1, 1,5 e 2 s e DIST
+  (o CLIP); ATTACK VF, F, M; SC HZ FLAT, 100, 200. Não há ESQUEMA impresso no manual, e não achamos esquema publicado: por isso
+  NÃO HÁ netlist `spice/` nem A/B contra o ngspice para esta unidade (a regra das unidades com esquema). DEDUZIDOS (nossos):
+  as constantes de tempo dos detectores (detector RMS de 5 ms; ataque de 20 ms, que dá 6 dB em 9,9 ms para um alvo de 18 dB,
+  como a especificação), a liberação como o tempo de volta a 90 % (2,5 s do OPTO; a posição lida no dial), os joelhos (6 dB no OPTO, 2 dB no
+  FET), a razão do FET 40:1, a escala entre os 6 e os 26 (interpolada entre as legendas), o ruído (-85 dBu em 20 kHz: os 115
+  dB abaixo do máximo de +30 dBu), o estágio de saída (cortado em 36 V de pico, o máximo de +30 dBu), o CLIP (clip4 em 11,2 V
+  de pico, o '+18 dBv'), o passa-alta de 5 Hz, a soma das duas metades na STEREO LINK e o maior dos dois na BOTH & EXT, e a
+  bolha de 6 kHz (+4 dB, Q 1) do SC 200. Os dBm do manual são lidos como dBu (2 dB de diferença não modelada).
+- Diferenças da face contra o manual, declaradas: o manual tem 11 posições numeradas de RELEASE, a figura imprime 10 números e
+  DIST: usamos as 10 da figura mais o CLIP (11 posições). O CLIP é a posição DIST. O acabamento (cor) da placa NÃO é verificado:
+  a única fonte é um título de anúncio de segunda mão ("purple", Reverb), e a placa roxa escura é provisória até achar uma
+  foto licenciada. As chaves SOURCE, VU select e VU atenuador são desenhadas nas posições da figura (LINE, O/P, 0 dB), não são
+  parâmetros. O LIMIT esquerda e direita são duas chaves no painel e um parâmetro cada (`limit`, `limit_r`).
+- Medições (`lm-dsp/tests/manley_slam.rs`, 16 testes): unidade a -20 dBu com erro de 0,3 dB; resposta plana de 20 Hz a 20 kHz
+  (0,3 dB) e -3 dB em 5 Hz; THD 0,0002 % em +4 dBu (o máximo do manual: 0,05 %); OPTO em 6 dB em 9,9 ms (manual: cerca de 10 ms);
+  10:1 do OPTO (9,05 dB em 16 dBu com limiar em 6, contra 9,0); liberação do OPTO 2,51 s a 90 % (manual 2,5 s); ATAQUE do FET
+  VF 20,9 dB em 1 ms contra 12,2 dB em F e 1,8 dB em M; liberação do FET (50 ms, 0,5 s e 1,5 s voltam a 90 % no tempo do
+  marco); STEREO LINK: a soma dá 16,2 dB (contra 21,6 de um lado só) e a BOTH & EXT dá o maior; DUAL MONO com seções
+  separadas; LIMIT desligado passa o sinal; ganho de entrada e saída de ±6 dB; CLIP suave (+30 dBu entram e saem em 20,1 dBu,
+  abaixo de +10 dBu sem mudança); saída máxima +29,4 dBu em +30 dBu de entrada; ruído -84,2 dBu.
+- Custo (plugin, estéreo, 48 kHz, `lm-plugins-analog/tests/manley_slam.rs::cost`): 0,18 a 0,36 % de um núcleo (meta: menos de 3 %).
+- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; a cor da placa (foto licenciada); o VU select
+  e o atenuador do VU (só na face); a 11ª posição de liberação que o texto menciona e a figura não imprime; a integração com a mesa (não
+  registrado em `ALL`, como as demais unidades novas).

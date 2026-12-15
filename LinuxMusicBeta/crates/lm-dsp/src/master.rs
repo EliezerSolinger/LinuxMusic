@@ -210,6 +210,10 @@ pub struct BusCompressor {
     slow_reduction: f32,
     /// The deepest reduction since it was last read, dB (0 or less)
     deepest: f32,
+    /// The last gain worked out and the dB it was for (the reduction settles to the same value: the exponential is
+    /// not worked out again)
+    last_db: f32,
+    last_gain: f32,
 }
 
 impl BusCompressor {
@@ -227,7 +231,7 @@ impl BusCompressor {
     const AUTO_SLOW_TIME: f32 = 1.2;
 
     pub fn new(sample_rate: f32) -> Self {
-        Self { sample_rate, reduction: 0.0, slow_reduction: 0.0, deepest: 0.0 }
+        Self { sample_rate, reduction: 0.0, slow_reduction: 0.0, deepest: 0.0, last_db: f32::NAN, last_gain: 1.0 }
     }
 
     pub fn process(&mut self, frames: &mut [[f32; 2]], settings: &BusCompressorSettings) {
@@ -272,7 +276,12 @@ impl BusCompressor {
             }
             let reduction = self.reduction.min(self.slow_reduction);
 
-            let gain = dbfs_to_amp(reduction + makeup);
+            let db = reduction + makeup;
+            if db.to_bits() != self.last_db.to_bits() {
+                self.last_db = db;
+                self.last_gain = dbfs_to_amp(db);
+            }
+            let gain = self.last_gain;
             frame[0] *= gain;
             frame[1] *= gain;
             self.deepest = self.deepest.min(reduction);

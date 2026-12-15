@@ -1,0 +1,111 @@
+* Gates Sta-Level (1950s broadcast leveling amplifier): the signal amplifier. READ from the schematic of the Harkins
+* Radio "Auto-Level" (Nov 1959, designed by D. Harkins, drawing O. A. van Rosmalen: a Sta-Level-type amplifier, the same
+* chain of a 6386 variable-mu pair, a 12AT7 and a push-pull output into a 6AL5 rectifier: steampoweredradio.com), whose
+* parts and voltage chart are used here; the Gates's output pair is 6AQ5s (a DIY clone's tube list): the Harkins's
+* 12AU7s (four sections in push-pull parallel) are kept, their values being the ones we can read. DEDUCED (not on any
+* schematic we have): the transformers (ratios, inductances), the input pot's taper, the supply decoupling of V1.
+*
+* Input: a 50 ohm source, T2's primary terminated in 500 ohms (the 500 ohm balanced input), the secondary's centre tap the
+* control line (the sidechain's bias), each half to a 500 k pot (INPUT, a dual pot) whose wiper is the grid of a 6386 section
+VIN in 0 0
+Rsrc in i1 50
+Rterm i1 0 500
+* T2: primary resistance and leakage, the magnetizing inductance and core loss, each half of the secondary with half
+* its resistance and leakage; the ideal transformer is two gyrators in cascade per winding
+Rp1 i1 p1i 20
+Lp1 p1i m1 2m
+L1 m1 0 5
+Rc1 m1 0 30k
+G1a 0 m1 x1a 0 6m
+G2a x1a 0 m1 0 6m
+G3a 0 x1a sa ct 1m
+G4a sa ct x1a 0 1m
+Gx1a x1a 0 x1a 0 1e-12
+G1b 0 m1 x1b 0 6m
+G2b x1b 0 m1 0 6m
+G3b 0 x1b ct sb 1m
+G4b ct sb x1b 0 1m
+Gx1b x1b 0 x1b 0 1e-12
+Rs1a sa la 150
+Ls1a la ga0 20m
+Rs1b sb lb 150
+Ls1b lb gb0 20m
+Rda la ga0 20k
+Rdb lb gb0 20k
+VINC ct 0 0
+* The INPUT pot (500 k per half): the wiper's resistance from the top and to the control line
+Rit ga0 ga 1
+Rib ga ct 500k
+Rjt gb0 gb 1
+Rjb gb ct 500k
+*
+* V1: the 6386 pair, plates 10 k from the decoupled supply, cathodes 1.5 k each and 680 ohms in common
+X1a pa1 ga ka1 6386
+X1b pb1 gb kb1 6386
+R6 x pa1 10k
+R7 x pb1 10k
+R4 ka1 kc 1.5k
+R5 kb1 kc 1.5k
+R3 kc 0 680
+Vx x 0 DC 100
+*
+* V2: the 12AT7 pair, coupled by 0.05 uF with 150 k, cathodes 1.5 k, plates 82 k from 250 V
+C1 pa1 g2a 0.05u
+C2 pb1 g2b 0.05u
+R9 g2a 0 150k
+R10 g2b 0 150k
+X2a pa2 g2a k2a 12AT7
+X2b pb2 g2b k2b 12AT7
+R11 k2a 0 1.5k
+R12 k2b 0 1.5k
+R13 b pa2 82k
+R14 b pb2 82k
+*
+* V3 and V4: the 12AU7 sections, two a side, grids 470 k, cathodes 220 ohms in common
+C4 pa2 g3a 0.05u
+C5 pb2 g3b 0.05u
+R15 g3a 0 470k
+R17 g3b 0 470k
+X3a pa g3a k3 12AU7 M=2
+X3b pb g3b k3 12AU7 M=2
+R16 k3 0 220
+*
+* T3 (deduced): plates to 250 V through each half of the primary, 10 k plate to plate to the 500 ohm output (the
+* OUTPUT pot R20 across the secondary: a 500 ohm pot, the output the wiper's). The ideal transformer as the 670's T102
+Lp4 pa q4 3m
+Rp4 q4 r4 100
+G1c 0 r4 x2a 0 0.4472m
+G2c x2a 0 r4 c1 0.4472m
+G5c c1 0 x2a 0 0.4472m
+G3c 0 x2a s2 0 1m
+G4c s2 0 x2a 0 1m
+Gx2a x2a 0 x2a 0 1e-12
+Lp5 q5 pb 3m
+G1d 0 c2 x2b 0 0.4472m
+G5d r5 0 x2b 0 0.4472m
+G2d x2b 0 c2 r5 0.4472m
+G3d 0 x2b s2 0 1m
+G4d s2 0 x2b 0 1m
+Gx2b x2b 0 x2b 0 1e-12
+Rp5 r5 q5 100
+L6 s2 0 8
+Rc2 s2 0 20k
+Rs6 s2 l6 3
+Ls6 l6 o1 0.5m
+R107 c1 b 1
+R108 c2 b 1
+Vb b 0 DC 250
+Rot o1 out 1
+Rob out 0 1e12
+Rload out 0 500
+*@ output out out 0
+*@ output pa pa 0
+*@ output pb pb 0
+*@ output grid ga gb
+*@ output g3 g3a g3b
+*@ output pd pa pb
+*@ output p1 pa1 pb1
+*@ output k1 kc 0
+*@ output plate1 pa1 0
+*@ output cath1 ka1 0
+*@ exact Rsrc Rterm Rload Rit Rib Rjt Rjb Rot Rob

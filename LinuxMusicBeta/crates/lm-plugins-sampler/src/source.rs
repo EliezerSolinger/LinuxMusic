@@ -63,7 +63,7 @@ pub struct Built {
 fn read_bytes(cx: &BuildContext<'_>, r: &lm_state::Resource) -> Result<Arc<[u8]>> {
     match cx.resources.get(r) {
         Some(Loaded::Bytes(b)) => Ok(b.clone()),
-        Some(Loaded::File(path)) => std::fs::read(path).map(Into::into).map_err(|e| {
+        Some(Loaded::File(path)) => lm_base::bounded::read_io(path, lm_base::bounded::cap::SAMPLE).map(Into::into).map_err(|e| {
             Error::new("sampler.read_failed").arg("path", path.display().to_string()).arg("error", e.to_string())
         }),
         _ => cx.resources.bytes(r),
@@ -101,7 +101,7 @@ fn kit_pieces(kit: &DmKit, rate: u32) -> Result<Vec<Piece>> {
     for piece in kit.pieces {
         let path = folder.join(piece.file);
         let pcm = if piece.file.ends_with(".ds") {
-            std::fs::read(&path).ok().and_then(|text| drums::render_ds(&text, rate, &mut rand))
+            lm_base::bounded::read_io(&path, lm_base::bounded::cap::TEXT).ok().and_then(|text| drums::render_ds(&text, rate, &mut rand))
         } else {
             decode_file(&path).ok().map(Arc::new)
         };
@@ -136,7 +136,7 @@ pub fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Built> {
         Format::Sfz => {
             let Some(r) = s.resource("sfz")? else { return Ok(empty(source)) };
             let path = cx.resources.file(r)?;
-            let text = std::fs::read_to_string(&path).map_err(|e| {
+            let text = lm_base::bounded::read_text_io(&path, lm_base::bounded::cap::TEXT).map_err(|e| {
                 Error::new("sampler.read_failed").arg("path", path.display().to_string()).arg("error", e.to_string())
             })?;
             let folder = path.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
@@ -166,7 +166,7 @@ pub fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Built> {
                 let dir = kits::kits_dir().ok_or_else(|| {
                     Error::new("plugin.sampler.no_kits").arg("folders", format!("{:?}", kits::kit_folders()))
                 })?;
-                let bytes = std::fs::read(dir.join(avl_kit.file)).map_err(|e| {
+                let bytes = lm_base::bounded::read_io(dir.join(avl_kit.file), lm_base::bounded::cap::SAMPLE).map_err(|e| {
                     Error::new("sampler.read_failed").arg("kit", avl_kit.name).arg("error", e.to_string())
                 })?;
                 avl::import(&bytes, multi, Some(&mut OggDecoder)).map_err(|e| e.arg("kit", avl_kit.name))?

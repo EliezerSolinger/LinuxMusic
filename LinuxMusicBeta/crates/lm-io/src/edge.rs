@@ -156,8 +156,20 @@ impl Edge {
         if inputs > MAX_CHANNELS || outputs > MAX_CHANNELS {
             return Err(Error::new("io.device.too_many_channels").arg("max", MAX_CHANNELS as i64));
         }
-        if rate == 0 || device_rate == 0 || device_period == 0 {
-            return Err(Error::new("io.device.bad_config"));
+        // The converter works from 1/256 to 256 (libsamplerate); a rate outside what a device can run at, or a period
+        // that would make a block of millions of frames, is a broken answer, never a size to allocate from
+        let ratio = f64::from(rate) / f64::from(device_rate.max(1));
+        if !crate::backend::RATE_RANGE.contains(&rate)
+            || !crate::backend::RATE_RANGE.contains(&device_rate)
+            || device_period == 0
+            || device_period > 2 * crate::backend::MAX_PERIOD as usize
+            || !(1.0 / 256.0..=256.0).contains(&ratio)
+            || device_period as f64 * ratio.max(1.0) > crate::backend::MAX_BLOCK as f64
+        {
+            return Err(Error::new("io.device.bad_config")
+                .arg("rate", i64::from(rate))
+                .arg("device_rate", i64::from(device_rate))
+                .arg("period", device_period as i64));
         }
         let ratio_in = f64::from(rate) / f64::from(device_rate);
         let ratio_out = f64::from(device_rate) / f64::from(rate);

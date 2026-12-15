@@ -156,7 +156,7 @@ pub struct Servers {
 
 impl Servers {
     pub fn load(file: &Path) -> Servers {
-        let Ok(text) = std::fs::read_to_string(file) else { return Servers::default() };
+        let Ok(text) = lm_base::bounded::read_text_io(file, lm_base::bounded::cap::TEXT) else { return Servers::default() };
         let Ok(v) = from_json(&text) else { return Servers::default() };
         let list = v
             .get("servers")

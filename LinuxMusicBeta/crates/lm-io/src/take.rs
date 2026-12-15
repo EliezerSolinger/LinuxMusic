@@ -217,7 +217,7 @@ pub fn new_uuid() -> String {
 /// last one). `io.record.malformed` if the header is missing
 pub fn read_record(path: &Path) -> Result<(RecordHeader, Vec<RecordLine>)> {
     let file = File::open(path).map_err(|e| io_error("io.record.read_failed", path, &e))?;
-    let mut lines = BufReader::new(file).lines();
+    let mut lines = BufReader::new(Read::take(file, lm_base::bounded::cap::TEXT)).lines();
     let header = match lines.next() {
         Some(Ok(text)) => match serde_json::from_str::<RecordLine>(&text) {
             Ok(RecordLine::Header(h)) if h.version <= RECORD_VERSION => h,

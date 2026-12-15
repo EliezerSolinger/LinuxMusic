@@ -19,6 +19,10 @@ pub enum AnalogKnob {
     Urei1176Large,
     /// Its ATTACK and RELEASE: the same, small
     Urei1176Small,
+    /// The Gates Sta-Level's INPUT and OUTPUT: a black skirt under a brushed aluminium cap, a white line on the skirt
+    /// (the output's a little smaller)
+    GatesInput,
+    GatesOutput,
     /// The Fairchild 670's INPUT GAIN and THRESHOLD: a big black knurled knob, a white dot near its edge
     FairchildLarge,
     /// Its TIME CONSTANT: a black pointer knob ("chicken head"), turning with its steps
@@ -55,6 +59,10 @@ pub enum AnalogKnob {
     /// The API 2500+'s big knobs (ATTACK, RATIO, RELEASE, L/R LINK): a silver pointer knob with a black cap; its seven
     /// positions at -105 to +105 degrees, 35 apart (the knob snaps to them)
     Api2500Big,
+    /// The SSL G series compressor's knobs: a white-silver ribbed skirt under a blue cap, a white pointer line across
+    /// the cap; the RATIO's is the same on its three stops (-50, 0 and +50 degrees)
+    SslBlue,
+    SslBlueRatio,
     /// Its THRESH and VARIABLE release: the same, small, a grey cap (THRESH is drawn turned the other way: +20 dB
     /// at the left)
     Api2500Small,
@@ -82,6 +90,22 @@ pub enum AnalogKnob {
     Neve73RingMid,
     Neve73RingHigh,
     Neve73Wing,
+    /// The Altec 436C's VOLUME (input gain): a black bakelite knob with a fluted skirt and a pointer, over its ring of dots
+    Altec436Volume,
+    /// The RCA BA-6A's black bakelite knobs over their cream skirt rings (the skirts are the artwork's): INPUT and OUTPUT
+    /// over the full travel, the METER selector's five stops (-120 to +120, 60 apart), the BAL LIMIT's three (-50, 0, +50)
+    Ba6aDial,
+    Ba6aMeter,
+    Ba6aLimit,
+    /// The Manley SLAM!'s threshold, INPUT and OUTPUT knobs: a black bakelite knob on its ring of ticks
+    SlamDial,
+    /// Its SC HZ (FLAT, 100, 200), ATTACK (VF, F, M) and RELEASE (10 ms to 2 s, then CLIP) selectors: small black
+    /// bakelite knobs; each draws its pointer on the figure's stops
+    SlamSc,
+    SlamAttack,
+    SlamRelease,
+    /// Its STEREO LINK (DUAL MONO, STEREO LINK, BOTH & EXT): a chrome lever with three stops
+    SlamLink,
 }
 
 impl AnalogKnob {
@@ -93,6 +117,8 @@ impl AnalogKnob {
             AnalogKnob::Trim => (24.0, 24.0),
             AnalogKnob::Urei1176Large => (52.0, 52.0),
             AnalogKnob::Urei1176Small => (28.0, 28.0),
+            AnalogKnob::GatesInput => (96.0, 96.0),
+            AnalogKnob::GatesOutput => (88.0, 88.0),
             AnalogKnob::FairchildLarge => (70.0, 70.0),
             AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
             AnalogKnob::DbxRed | AnalogKnob::DbxBlue | AnalogKnob::DbxGreen => (30.0, 30.0),
@@ -110,6 +136,7 @@ impl AnalogKnob {
             | AnalogKnob::NeveGain
             | AnalogKnob::NeveRatio => (26.0, 26.0),
             AnalogKnob::Api2500Big => (34.0, 34.0),
+            AnalogKnob::SslBlue | AnalogKnob::SslBlueRatio => (30.0, 30.0),
             AnalogKnob::Api2500Small | AnalogKnob::Api2500Thresh | AnalogKnob::Api2500Red | AnalogKnob::Api2500Blue => {
                 (28.0, 28.0)
             }
@@ -122,6 +149,11 @@ impl AnalogKnob {
             // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
             AnalogKnob::Neve73Wing => (40.0, 40.0),
+            AnalogKnob::Altec436Volume => (44.0, 44.0),
+            AnalogKnob::Ba6aDial | AnalogKnob::Ba6aMeter | AnalogKnob::Ba6aLimit => (56.0, 56.0),
+            AnalogKnob::SlamDial => (40.0, 40.0),
+            AnalogKnob::SlamSc | AnalogKnob::SlamAttack => (26.0, 26.0),
+            AnalogKnob::SlamRelease | AnalogKnob::SlamLink => (34.0, 34.0),
         }
     }
 }
@@ -347,6 +379,46 @@ fn api_fluted(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba,
         inner,
         &Paint::Radial { cx: cx - inner * 0.35, cy: cy - inner * 0.45, radius: inner * 1.6, stops: vec![(0.0, top), (1.0, cap)] },
     );
+}
+
+/// An SSL G series compressor knob: a white-silver skirt with fine ribs, its cap blue with a white pointer line
+fn ssl_knob(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    let r = 13.5;
+    shadow(c, cx, cy, r, 0.9);
+    let dim = if enabled { 1.0 } else { 0.75 };
+    let grey = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
+    c.fill_circle(
+        cx,
+        cy,
+        r,
+        &Paint::Radial {
+            cx: cx - r * 0.3,
+            cy: cy - r * 0.4,
+            radius: r * 2.0,
+            stops: vec![(0.0, grey(246.0)), (0.55, grey(206.0)), (1.0, grey(140.0))],
+        },
+    );
+    for k in 0..48 {
+        let a = k as f32 * 7.5;
+        c.line(polar(center, a, r - 2.2), polar(center, a, r - 0.4), 0.45, Cap::Flat, &Paint::Solid(Rgba::alpha(90, 92, 98, 90)));
+    }
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 110.0, 70.0, 0.8, Cap::Round, Rgba::alpha(255, 255, 255, 170));
+    let cap = r * 0.68;
+    c.fill_circle(cx, cy, cap + 0.7, &Paint::Solid(grey(96.0)));
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.35,
+            cy: cy - cap * 0.45,
+            radius: cap * 1.8,
+            stops: vec![(0.0, Rgba::rgb(138, 178, 214)), (0.45, Rgba::rgb(62, 118, 172)), (1.0, Rgba::rgb(40, 84, 134))],
+        },
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.7 }, ..Rgba::hex(0xf6f6f2) };
+    c.line(polar(center, angle, cap * 0.1), polar(center, angle, cap * 1.0), 1.7, Cap::Round, &Paint::Solid(color));
 }
 
 /// A black pointer knob: a round hub and a tapering bar, its tip at `angle`
@@ -840,6 +912,37 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxGreen => capped(c, center, 13.0, Rgba::rgb(30, 128, 84), angle as f32, enabled),
         AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
         AnalogKnob::PultecLarge => fluted(c, center, 26.0, angle as f32, enabled),
+        AnalogKnob::Altec436Volume => fluted(c, center, 19.0, angle as f32, enabled),
+        AnalogKnob::Ba6aDial => bakelite(c, center, 25.0, 14.0, angle as f32, enabled),
+        AnalogKnob::Ba6aMeter => {
+            let stop = ((angle as f32 + 135.0) / 67.5).round().clamp(0.0, 4.0);
+            bakelite(c, center, 25.0, 14.0, -120.0 + 60.0 * stop, enabled)
+        }
+        AnalogKnob::Ba6aLimit => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
+            bakelite(c, center, 25.0, 14.0, (stop - 1.0) * 50.0, enabled)
+        }
+        AnalogKnob::SlamDial => bakelite(c, center, 17.0, 12.5, angle as f32, enabled),
+        AnalogKnob::SlamSc => {
+            // FLAT (at -120 degrees), 100 (60), 200 (the top): the stops as the figure has them
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            bakelite(c, center, 11.0, 8.0, [-120.0, 60.0, 0.0][stop], enabled)
+        }
+        AnalogKnob::SlamAttack => {
+            // VF (the top), F (60), M (120)
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            bakelite(c, center, 11.0, 8.0, [0.0, 60.0, 120.0][stop], enabled)
+        }
+        AnalogKnob::SlamRelease => {
+            // Eleven stops, 27 degrees apart: 10 ms at -108 up to 2 s at 135, and CLIP (the figure's DIST) at -135
+            let stop = ((angle as f32 + 135.0) / 27.0).round().clamp(0.0, 10.0) as usize;
+            let pointer = if stop >= 10 { -135.0 } else { -108.0 + 27.0 * stop as f32 };
+            bakelite(c, center, 14.0, 10.0, pointer, enabled)
+        }
+        AnalogKnob::SlamLink => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            slam_lever(c, center, [-70.0, 0.0, 160.0][stop], enabled);
+        }
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),
@@ -854,6 +957,11 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             // Seven positions: the travel's seven stops, 35 degrees apart about the top
             let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
             api_fluted(c, center, 12.5, -105.0 + 35.0 * stop, Rgba::rgb(14, 14, 16), 0.68, enabled)
+        }
+        AnalogKnob::SslBlue => ssl_knob(c, center, angle as f32, enabled),
+        AnalogKnob::SslBlueRatio => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
+            ssl_knob(c, center, (stop - 1.0) * 50.0, enabled)
         }
         AnalogKnob::Api2500Small => api_fluted(c, center, 10.0, angle as f32, Rgba::rgb(138, 160, 200), 0.62, enabled),
         AnalogKnob::Api2500Thresh => api_fluted(c, center, 10.0, -(angle as f32), Rgba::rgb(138, 160, 200), 0.62, enabled),
@@ -889,6 +997,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             pointer(c, center, 20.0, if right { 40.0 } else { -40.0 }, enabled);
         }
         AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
+        AnalogKnob::GatesInput => aluminium(c, center, 44.0, 29.0, angle as f32, enabled),
+        AnalogKnob::GatesOutput => aluminium(c, center, 40.0, 26.0, angle as f32, enabled),
         AnalogKnob::NeveThreshold
         | AnalogKnob::NeveLimitThreshold
         | AnalogKnob::NeveRecovery
@@ -929,6 +1039,22 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
 }
 
 /// A toggle switch's chrome bat lever out of its bushing at `center`, up or down
+/// A chrome lever from the centre to its tip at `angle` degrees (0 up), for the three-stop switches
+fn slam_lever(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    let tip = polar(center, angle, 12.5);
+    let alpha = if enabled { 255 } else { 150 };
+    c.line((cx + 1.4, cy + 1.8), (tip.0 + 1.6, tip.1 + 2.2), 3.6, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
+    let chrome = Paint::Radial {
+        cx: cx - 1.6,
+        cy: (cy + tip.1) / 2.0 - 3.0,
+        radius: 12.0,
+        stops: vec![(0.0, Rgba::alpha(245, 246, 246, alpha)), (0.5, Rgba::alpha(160, 164, 166, alpha)), (1.0, Rgba::alpha(90, 94, 96, alpha))],
+    };
+    c.line(center, tip, 3.0, Cap::Round, &chrome);
+    c.fill_circle(tip.0, tip.1, 2.6, &chrome);
+}
+
 pub fn draw_toggle(c: &mut Canvas, center: (f32, f32), up: bool) {
     let (cx, cy) = center;
     let tip = (cx, if up { cy - 12.5 } else { cy + 12.5 });

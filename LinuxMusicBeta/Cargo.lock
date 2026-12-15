@@ -3675,6 +3675,7 @@ dependencies = [
  "lm-sys-coreaudio",
  "lm-sys-jack",
  "lm-sys-linux",
+ "lm-sys-memtrap",
  "lm-sys-rubberband",
  "lm-sys-samplerate",
  "lm-sys-sndfile",
@@ -4131,6 +4132,7 @@ dependencies = [
  "lm-smf",
  "lm-state",
  "lm-sys-linux",
+ "lm-sys-memtrap",
  "lm-sys-samplerate",
  "lm-sys-sndfile",
  "lm-time",
@@ -4241,6 +4243,10 @@ dependencies = [
  "lm-base",
  "zbus 6.3.0",
 ]
+
+[[package]]
+name = "lm-sys-memtrap"
+version = "0.1.0"
 
 [[package]]
 name = "lm-sys-nam"

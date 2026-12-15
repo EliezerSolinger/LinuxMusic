@@ -424,6 +424,8 @@ pub struct ChannelCompressor {
     knee_width: f32,
     /// dB
     makeup: f32,
+    /// The make-up, linear (of the real units: worked out when the controls change, not at each sample)
+    makeup_gain: f32,
     rms_coefficient: f32,
     /// dB per frame (slope attacks)
     attack_step: f32,
@@ -557,6 +559,7 @@ impl ChannelCompressor {
             slope: 0.0,
             knee_width: 0.0,
             makeup: 0.0,
+            makeup_gain: 1.0,
             rms_coefficient: 0.0,
             attack_step: 0.0,
             attack_coefficient: 0.0,
@@ -644,6 +647,7 @@ impl ChannelCompressor {
             self.dual_release = false;
             self.units.set(real, &settings);
             self.makeup = strip_units::makeup_db(real, &settings);
+            self.makeup_gain = dbfs_to_amp(self.makeup);
             return;
         }
         self.real = None;
@@ -882,7 +886,7 @@ impl ChannelCompressor {
         if let Some(real) = self.real {
             let mut frame = [*left, *right];
             self.units.process(real, &mut frame);
-            let gain = dbfs_to_amp(self.makeup);
+            let gain = self.makeup_gain;
             *left = strip_units::ceiling(frame[0] * gain);
             *right = strip_units::ceiling(frame[1] * gain);
             self.reduction = self.units.reduction(real);

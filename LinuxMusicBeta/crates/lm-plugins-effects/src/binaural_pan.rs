@@ -161,14 +161,22 @@ fn bessel_i0(x: f64) -> f64 {
     let mut sum = 1.0;
     for k in 1..60 {
         term *= half * half / (k as f64 * k as f64);
-        sum += term;
+        let next = sum + term;
+        // The terms fall once k passes x/2: when one no longer moves the sum, none after it can, and the 60 terms
+        // add up to the same bits (a 768 kHz build spent 17 s here)
+        if next == sum {
+            break;
+        }
+        sum = next;
     }
     sum
 }
 
+static KAISER_NORM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
 /// The Kaiser window at `x` in -1..1 (zero beyond)
 fn kaiser(x: f64) -> f64 {
-    if x.abs() >= 1.0 { 0.0 } else { bessel_i0(KAISER_BETA * (1.0 - x * x).sqrt()) / bessel_i0(KAISER_BETA) }
+    if x.abs() >= 1.0 { 0.0 } else { bessel_i0(KAISER_BETA * (1.0 - x * x).sqrt()) / *KAISER_NORM.get_or_init(|| bessel_i0(KAISER_BETA)) }
 }
 
 fn sinc(x: f64) -> f64 {

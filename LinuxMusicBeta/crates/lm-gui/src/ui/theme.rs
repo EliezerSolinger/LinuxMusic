@@ -114,7 +114,7 @@ pub static THEME: LazyLock<Theme> = LazyLock::new(|| {
         parse(LIGHT, &mut t);
     }
     if let Ok(path) = std::env::var("LM_THEME")
-        && let Ok(text) = std::fs::read_to_string(path)
+        && let Ok(text) = read_text_capped(path)
     {
         parse(&text, &mut t);
     }
@@ -146,4 +146,17 @@ mod tests {
         let light = super::LIGHT.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).count();
         assert_eq!(light, 59, "the light theme sets every field too");
     }
+}
+
+/// A text file the user keeps (theme, keymap), read up to 256 MiB: a file past it, or an endless one such as
+/// `/dev/zero`, is an error and not memory
+pub(crate) fn read_text_capped(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
+    use std::io::Read;
+    const MAX: u64 = 256 << 20;
+    let mut text = String::new();
+    std::fs::File::open(path)?.take(MAX + 1).read_to_string(&mut text)?;
+    if text.len() as u64 > MAX {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidData, "file too big"));
+    }
+    Ok(text)
 }

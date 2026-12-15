@@ -1,0 +1,27 @@
+{
+  "plugin:manley-slam": {
+    "defaults": {
+      "params": {
+        "attack": 1.0,
+        "attack_r": 1.0,
+        "elop": 10.0,
+        "elop_r": 10.0,
+        "fet": 10.0,
+        "fet_r": 10.0,
+        "input": 0.0,
+        "input_r": 0.0,
+        "limit": 1.0,
+        "limit_r": 1.0,
+        "link": 1.0,
+        "meter": 0.0,
+        "output": 0.0,
+        "output_r": 0.0,
+        "release": 4.0,
+        "release_r": 4.0,
+        "sc": 0.0,
+        "sc_r": 0.0
+      }
+    },
+    "version": 3
+  }
+}
