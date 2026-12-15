@@ -12,8 +12,21 @@ const RATES: [f64; 5] = [44_100.0, 48_000.0, 88_200.0, 96_000.0, 192_000.0];
 /// keys of the tests (a partial above 0.4 of the sample rate, or above 5 kHz, is not measured).
 const PARTIALS: [usize; 15] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 16, 18, 20];
 const B: f64 = 1.2e-4;
-/// A partial that starts more than this many dB below the fundamental is not measured (see `t60_of`).
-const MEASURABLE_DB: f64 = 30.0;
+/// The pluck's fraction of the string (the default `excite_pos` of the test string): a partial `k` is excited as
+/// `|sin(k pi beta)|`, so those with a node at the pluck (`k` a multiple of 5 at 0.2) are not in the sound to be measured.
+fn pluck_beta() -> f64 {
+    f64::from(StringParams::default().excite_pos)
+}
+/// The partials the pluck leaves out, by the analytic comb: `|sin(k pi beta)|` under this bound.
+const NULL_BOUND: f64 = 0.15;
+fn is_null(k: usize) -> bool {
+    (std::f64::consts::PI * k as f64 * pluck_beta()).sin().abs() < NULL_BOUND
+}
+/// Partials a key must have measured at every rate, at least: 8 up to key 67, 4 above (the highest keys, 780 Hz, have
+/// six partials under 5 kHz and the pluck leaves one of them out).
+fn min_measured(key: u8) -> usize {
+    if key <= 67 { 8 } else { 4 }
+}
 
 fn curve() -> T60Curve {
     T60Curve::from_points(&[(40.0, 3.2), (400.0, 2.4), (1600.0, 1.5), (5000.0, 0.7)])
@@ -38,10 +51,14 @@ fn render(key: u8, fs: f64, secs: f64) -> Vec<f32> {
     (0..(secs * fs) as usize).map(|i| w.tick(if i == 0 { 1.0 } else { 0.0 }).motion).collect()
 }
 
-/// Amplitude envelope (dB) of the partial at `hz`: complex demodulation, 60 ms Hann window, a point per 10 ms.
-fn envelope_db(x: &[f32], fs: f64, hz: f64) -> Vec<f64> {
+/// Amplitude envelope (dB) of the partial at `hz`: complex demodulation, a Hann window, a point per 10 ms. The window is
+/// eight periods of the fundamental long (at least 60 ms): the main lobe of a Hann window is `+-2/T` wide and its first
+/// sidelobes are 31 dB down, so with `T = 8 / f1` the neighbouring partials, `f1` away, sit beyond the main lobe by
+/// four bins and in the sidelobes' tail, which is what lets a partial 20-30 dB under its neighbour be measured.
+fn envelope_db(x: &[f32], fs: f64, hz: f64, f1_hz: f64) -> Vec<f64> {
     let w = std::f64::consts::TAU * hz / fs;
-    let (win, hop) = ((0.06 * fs) as usize, (0.01 * fs) as usize);
+    let t = (8.0 / f1_hz).clamp(0.06, 0.25);
+    let (win, hop) = ((t * fs) as usize, (0.01 * fs) as usize);
     let hann: Vec<f64> = (0..win).map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / win as f64).cos()).collect();
     let mut out = Vec::new();
     let mut s = 0;
@@ -59,16 +76,8 @@ fn envelope_db(x: &[f32], fs: f64, hz: f64) -> Vec<f64> {
 }
 
 /// T60 from the slope of the envelope between -5 and -35 dB of its peak (least squares).
-///
-/// `None` for a partial the pluck leaves out: the string is plucked at a fraction of its length and the partials whose
-/// nodes sit at that point (`sin(k pi beta) ~ 0`) start more than `MEASURABLE_DB` below the fundamental, at the level
-/// of the leakage of their neighbours through the analysis window, where no decay of their own can be measured.
-fn t60_of(x: &[f32], fs: f64, hz: f64, f1_hz: f64) -> Option<f64> {
-    let e = envelope_db(x, fs, hz);
-    let peak_of = |v: &[f64]| v.iter().cloned().fold(f64::MIN, f64::max);
-    if peak_of(&e) < peak_of(&envelope_db(x, fs, f1_hz)) - MEASURABLE_DB {
-        return None;
-    }
+fn t60_of(x: &[f32], fs: f64, hz: f64, f1_hz: f64) -> f64 {
+    let e = envelope_db(x, fs, hz, f1_hz);
     let (pk, at) = e.iter().enumerate().fold((f64::MIN, 0), |a, (i, &v)| if v > a.0 { (v, i) } else { a });
     let pts: Vec<(f64, f64)> = e.iter().enumerate().skip(at).filter(|&(_, &v)| v < pk - 5.0 && v > pk - 35.0).map(|(i, &v)| (i as f64 * 0.01, v)).collect();
     assert!(pts.len() > 5, "partial {hz} Hz: no decay to measure");
@@ -76,7 +85,26 @@ fn t60_of(x: &[f32], fs: f64, hz: f64, f1_hz: f64) -> Option<f64> {
     let (sx, sy): (f64, f64) = pts.iter().fold((0.0, 0.0), |a, p| (a.0 + p.0, a.1 + p.1));
     let sxx: f64 = pts.iter().map(|p| p.0 * p.0).sum();
     let sxy: f64 = pts.iter().map(|p| p.0 * p.1).sum();
-    Some(-60.0 / ((n * sxy - sx * sy) / (n * sxx - sx * sx)))
+    -60.0 / ((n * sxy - sx * sy) / (n * sxx - sx * sx))
+}
+
+/// The partials a key must have measured at a rate, by the analytic rule alone, and the count actually measured.
+fn assert_measured(keys: &[u8], t: &[Vec<Vec<Option<f64>>>]) {
+    for (j, &key) in keys.iter().enumerate() {
+        for (r, &fs) in RATES.iter().enumerate() {
+            let expected: Vec<usize> = PARTIALS
+                .iter()
+                .cloned()
+                .filter(|&k| {
+                    let hz = partial_hz(f64::from(key_hz(key)), k as f64);
+                    hz < 0.4 * fs && hz < 5000.0 && !is_null(k)
+                })
+                .collect();
+            let measured: Vec<usize> = PARTIALS.iter().cloned().zip(&t[j][r]).filter(|(_, v)| v.is_some()).map(|(k, _)| k).collect();
+            assert_eq!(measured, expected, "key {key} at {fs}: the partials measured are not the predicted ones");
+            assert!(measured.len() >= min_measured(key), "key {key} at {fs}: only {} partials measured", measured.len());
+        }
+    }
 }
 
 /// `[key][rate][partial]` measured T60 over the keys, `None` where the partial is above 0.4 of the sample rate or 5 kHz.
@@ -91,8 +119,8 @@ fn table(keys: &[u8]) -> Vec<Vec<Vec<Option<f64>>>> {
                         .iter()
                         .map(|&k| {
                             let hz = partial_hz(f64::from(key_hz(key)), k as f64);
-                            if hz < 0.4 * fs && hz < 5000.0 {
-                                t60_of(&x, fs, hz, f64::from(key_hz(key)))
+                            if hz < 0.4 * fs && hz < 5000.0 && !is_null(k) {
+                                Some(t60_of(&x, fs, hz, f64::from(key_hz(key))))
                             } else {
                                 None
                             }
@@ -116,6 +144,7 @@ const KEY_STEP: f64 = 0.10;
 fn the_t60_of_the_partials_is_the_same_at_every_rate_and_has_no_step_between_keys() {
     let keys: Vec<u8> = (28..=67).collect();
     let t = table(&keys);
+    assert_measured(&keys, &t);
     let want = |key: u8, k: usize| curve().at(partial_hz(f64::from(key_hz(key)), k as f64));
     let (mut spread, mut step, mut dist) = (0.0f64, 0.0f64, 0.0f64);
     for (j, &key) in keys.iter().enumerate() {
@@ -150,6 +179,7 @@ fn the_t60_of_the_partials_is_the_same_at_every_rate_and_has_no_step_between_key
 fn the_t60_of_the_high_keys_follows_the_curve() {
     let keys: Vec<u8> = (60..=79).collect();
     let t = table(&keys);
+    assert_measured(&keys, &t);
     let (mut spread, mut dist) = (0.0f64, 0.0f64);
     for (j, &key) in keys.iter().enumerate() {
         for (i, &k) in PARTIALS.iter().enumerate() {

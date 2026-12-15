@@ -283,17 +283,27 @@ mod tests {
             // the period is the string's: the motion repeats at f0 and the strongest line is a harmonic of f0
             let p = periodicity(&cv, f64::from(FS) / 440.0);
             assert!(p > 0.9, "periodicity {p}");
-            let mut best = (0.0, 0.0);
-            let mut f = 100.0;
-            while f < 3000.0 {
-                let m = dtft(&bf, f);
-                if m > best.1 {
-                    best = (f, m);
+            // the lines of the bridge force: the fundamental's own line (within 25 cents of the string's pitch), and the
+            // strongest line anywhere, which must be a harmonic of the fundamental's line (a locked, periodic motion
+            // has harmonic lines; a bowed string sounds a few cents off the string's own pitch, so the harmonics are
+            // those of the measured line, not of 440 Hz exactly: the old test asked 1.5 Hz at the fifth, 2 cents)
+            let peak_near = |lo: f64, hi: f64| {
+                let (mut best, mut f) = ((0.0, 0.0), lo);
+                while f <= hi {
+                    let m = dtft(&bf, f);
+                    if m > best.1 {
+                        best = (f, m);
+                    }
+                    f += 0.25;
                 }
-                f += 1.0;
-            }
-            let k = (best.0 / 440.0).round();
-            assert!(k >= 1.0 && (best.0 - 440.0 * k).abs() < 1.5, "strongest line at {} Hz is not a harmonic", best.0);
+                best
+            };
+            let f0 = peak_near(440.0 * 0.985, 440.0 * 1.015);
+            let cents = 1200.0 * (f0.0 / 440.0).log2();
+            assert!(cents.abs() < 25.0, "the bowed string sounds {cents:+.1} cents off its pitch");
+            let top = peak_near(100.0, 3000.0);
+            let k = (top.0 / f0.0).round();
+            assert!(k >= 1.0 && (top.0 - k * f0.0).abs() < 1.0, "strongest line at {} Hz is not a harmonic of the fundamental's line at {} Hz", top.0, f0.0);
         }
     }
 

@@ -21,19 +21,20 @@
 //! `f_k = k f_1 sqrt(1 + B k^2) / sqrt(1 + B)`. See `dispersion`, `loss`.
 //!
 //! Re-termination (legato, hammer-on, pull-off, fret change): `set_pitch` on a string that still has energy does
-//! not re-excite it, it glides both rails' delays to the new length over `glide_s` (modulation-safe Lagrange
-//! reads), while the loss and dispersion filters switch to their new design. `set_nut_reflection` is the finger
+//! not re-excite it, it glides both rails' delays to the new length over `glide_s` (the reads are first-order
+//! allpasses whose coefficient follows the delay, `rail_read`), while the loss and dispersion filters switch to their new design. `set_nut_reflection` is the finger
 //! or fret termination: a gain below 1 in magnitude loses energy at every nut bounce.
 //!
-//! Cost of a retune: the design is one loss fit, one dispersion fit and a few trigonometric sweeps over at most 20
-//! partials, about 0.2 ms: done at note start, not per sample.
+//! Cost of a design: one loss fit (a Levenberg-Marquardt search, 15 to 50 ms), one dispersion fit and a few
+//! trigonometric sweeps over at most 20 partials, about 40 ms in all: never at note start or per sample. A string's
+//! designs for every key it can play are made once, in a `DesignTable` built off the audio thread.
 
 use super::age::{AgeLaw, BEAT_PARTIALS, BeatBank};
 use super::dead_spots::{DeadSpotTable, EndAbsorber};
 use super::polarisation::{Plane, PolarisationParams};
 use super::rail_read::{self, RailRead};
 use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
 use crate::numeric::flush;
 use crate::rate::SampleRate;
@@ -235,16 +236,6 @@ const EXT_PARTIAL_WEIGHT: f64 = 0.3;
 const LOW_FLOOR_SHARE: f64 = 0.8;
 /// The extension starts at the curve's last point or here, whichever is higher (a flat preset has its one point at 1 Hz).
 pub const HF_START_HZ: f64 = 4000.0;
-/// Visco-elastic (internal) damping of a steel string above the data: the decay rate `sigma = 6.91 / T60` (1/s) grows as
-/// `B2 * omega^2` (`omega` in rad/s), the second term of the standard damping law `sigma(omega) = b1 + b2 omega^2`
-/// (Chaigne and Askenfelt, "Numerical simulations of piano strings", JASA 95(3), 1994, eq. 5; also Valette and Cuesta,
-/// "Mecanique de la corde vibrante", 1993, and Bank and Valimaki, "Robust loss filter design for digital waveguide
-/// synthesis of string tones", IEEE SPL 10(1), 2003). `B2 = 6.25e-9 s` is Chaigne and Askenfelt's steel string value.
-/// The constant and the air (`sqrt(omega)`) terms are in the data below the curve's last point; only the growth is
-/// added here, relative to the decay at the last point. The measured bass T60 (docs/baixo-lm-reference-measurements.md
-/// section 2) are limited to the first 20 partials, so nothing above them is measured.
-pub const HF_B2: f64 = 6.25e-9;
-
 /// `0` below 0, `1` above 1, the cubic smooth step between (continuous in value and slope).
 fn smooth_step(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
@@ -257,13 +248,13 @@ fn extension_start(curve: &T60Curve) -> f64 {
 }
 
 /// The T60 the loop is designed to at `f`: the curve, and above its last point (at least `HF_START_HZ`) the continued
-/// fall by the visco-elastic law (`HF_B2`): a string keeps losing more as the frequency rises, and with the loop's
+/// fall by the visco-elastic law (`T60Curve::hf_b2`): a string keeps losing more as the frequency rises, and with the loop's
 /// reads lossless a flat end of the curve would leave the top of the band a nearly lossless place.
 fn extended_t60(curve: &T60Curve, f: f64) -> f64 {
     let last = extension_start(curve);
     if f > last {
         let (w, wl) = (TWO_PI * f, TWO_PI * last);
-        LN_1000 / (LN_1000 / curve.at(last) + HF_B2 * (w * w - wl * wl))
+        LN_1000 / (LN_1000 / curve.at(last) + f64::from(curve.hf_b2()) * (w * w - wl * wl))
     } else {
         curve.at(f)
     }
@@ -430,6 +421,10 @@ struct TableKey {
     top_hz: f64,
 }
 
+/// Distinct parameter sets whose design tables the cache keeps (round and flat sets, a few ages, tunings and rates: 16
+/// string sets of up to 6 strings).
+pub const TABLES_KEPT: usize = 96;
+
 impl DesignTable {
     fn key_of(fs: f64, p: &StringParams) -> TableKey {
         let lo = f64::from(p.min_pitch_hz).max(1.0);
@@ -487,36 +482,34 @@ impl DesignTable {
         DesignTable { fs, key, first, nodes }
     }
 
-    /// The shared table of these parameters: an existing one if another string holds it, else built now. Allocates
-    /// and may take a lock and build for a long time: call it at build time, never from the audio thread.
+    /// The shared table of these parameters: the one built already (kept for the last [`TABLES_KEPT`] distinct
+    /// parameter sets, whether a string still holds it or not: a note after a note, a change of technique or of any
+    /// field of an instrument that rebuilds the strings, finds its tables again), else built now. One cache; the build
+    /// (tens of designs of tens of milliseconds, on every core) runs outside its lock, once per key: a second caller of
+    /// the same key waits for the first one's table, a caller of another key is not held up. Allocates and may build for
+    /// a long time: call it at build time, never from the audio thread.
     pub fn for_params(fs: f64, p: &StringParams) -> Arc<DesignTable> {
-        /// The tables used last stay alive a while after their strings are gone: a string made again with the same
-        /// parameters (a note after a note, a voice stolen and made anew) takes the table it had instead of building it
-        /// again (tens of designs, each a fit of tens of milliseconds).
-        const RECENT: usize = 6;
-        struct Cache {
-            weak: Vec<(TableKey, Weak<DesignTable>)>,
-            recent: std::collections::VecDeque<(TableKey, Arc<DesignTable>)>,
-        }
-        static CACHE: Mutex<Cache> = Mutex::new(Cache { weak: Vec::new(), recent: std::collections::VecDeque::new() });
+        type Slot = Arc<std::sync::OnceLock<Arc<DesignTable>>>;
+        static CACHE: Mutex<Vec<(TableKey, Slot)>> = Mutex::new(Vec::new());
         let key = Self::key_of(fs, p);
-        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.weak.retain(|(_, w)| w.strong_count() > 0);
-        if let Some(t) = cache.weak.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
-            cache.recent.retain(|(k, _)| *k != key);
-            cache.recent.push_back((key, Arc::clone(&t)));
-            while cache.recent.len() > RECENT {
-                cache.recent.pop_front();
+        let slot: Slot = {
+            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+                // most recent last
+                let entry = cache.remove(i);
+                let slot = Arc::clone(&entry.1);
+                cache.push(entry);
+                slot
+            } else {
+                let slot: Slot = Arc::new(std::sync::OnceLock::new());
+                cache.push((key, Arc::clone(&slot)));
+                while cache.len() > TABLES_KEPT {
+                    cache.remove(0);
+                }
+                slot
             }
-            return t;
-        }
-        let t = Arc::new(Self::build(fs, p));
-        cache.weak.push((key, Arc::downgrade(&t)));
-        cache.recent.push_back((key, Arc::clone(&t)));
-        while cache.recent.len() > RECENT {
-            cache.recent.pop_front();
-        }
-        t
+        };
+        Arc::clone(slot.get_or_init(|| Arc::new(Self::build(fs, p))))
     }
 
     /// True when this table was built for these parameters at this rate (the designs still apply).

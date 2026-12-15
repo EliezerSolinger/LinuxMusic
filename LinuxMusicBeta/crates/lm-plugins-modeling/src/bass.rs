@@ -7,7 +7,7 @@
 //! the face can show them as "not yet": a state that holds one still builds, as the Precision (it is ignored, never an
 //! error, so no project fails to open).
 //!
-//! # State (schema `plugin:baixo-lm`, version 6)
+//! # State (schema `plugin:baixo-lm`, version 7)
 //!
 //! LM instruments have **no user presets**: the only variations are the system ones, the choices below.
 //!
@@ -17,20 +17,26 @@
 //!   Precision `volume`, `tone`; Jazz `volume` (neck), `volume_2` (bridge), `tone`; Jazz Bass V the same; StingRay
 //!   `volume`, `treble`, `bass`; Höfner 500/1 `volume` (rhythm), `volume_2` (solo); SR506 `volume`, `balance`, `bass`,
 //!   `mid`, `treble`;
-//! * everything else is a choice field (never a knob): `model`, `strings` (roundwound or flatwound), `pickup_select`
+//! * `pluck_at` (version 7), a parameter too: where the string is plucked, a fraction of its length from the bridge,
+//!   `0.02..=0.30`, `0.09` the measured fingertip; it moves the excitation point live (the named places of the old
+//!   choice are [`PLUCK_POSITIONS`] and [`pluck_position_value`]);
+//! * everything else is a choice field (never a knob): `model`, `strings` (`stock`, the model's own strings, the
+//!   default; the reference `roundwound` set; `flatwound`), `pickup_select`
 //!   (the Höfner's rhythm or solo) and `bass_switch` (the Höfner's bass cut, off or on), `technique`
-//!   (also the keyswitch and the CC lane), `string_age`, `pluck_position`, `hand_firmness`, `vibrato`,
+//!   (also the keyswitch and the CC lane), `string_age`, `hand_firmness`, `vibrato`,
 //!   `playing_noises` and `stage_feedback`; plus the two integers of the articulation source, `articulation_cc` and
 //!   `keyswitch_base`.
 //! * the performer (version 6): `performer_profile` (beginner, studio, live or exact; studio by default),
 //!   `performer_amount` (a real 0..=1, half by default: how much of the profile) and `performer_ornaments` (a flag,
-//!   off by default). They are not wired to the sound yet (the performer is a later phase): the render does not
-//!   depend on them, and the face shows the section as not yet;
+//!   off by default). They are not wired to the sound yet (the performer, `lm-performer`, exists and is tested but this plugin
+//!   does not feed its plan to the voice): the render does not depend on them, and the face shows the section as not yet;
 //! * keys are English snake_case; the face names them in the user's language.
 //!
 //! A change of a choice builds a new instrument off the audio thread, which adopts the sounding one (the notes carry
 //! on); the design tables of a string set are kept between builds, so a change of technique or style costs a few
-//! milliseconds, and a first build of a string set about a tenth of a second. The host's build is an operation with
+//! milliseconds; a first build of a string set designs the loops of every key its strings can play (measured on ten
+//! cores: 2 to 8 s for a four-string set at 44.1 to 192 kHz, under a second for a set sharing strings with one built).
+//! The host's build is an operation with
 //! its own loading state (`session.building`), and the old instrument keeps sounding until the new one is complete:
 //! there is never a half-loaded instrument.
 
@@ -57,13 +63,14 @@ pub static MODELS: [&str; 9] =
     ["precision", "jazz", "stingray", "hofner", "upright", "guitarron", "siodoni", "jazz_v", "sr506"];
 /// The models that exist today: the face lets only these be chosen, and a state that names another builds the first
 pub static AVAILABLE_MODELS: [&str; 6] = ["precision", "jazz", "stingray", "hofner", "jazz_v", "sr506"];
-/// The string sets (the flatwound set is a variation of the model)
-pub static STRING_SETS: [&str; 2] = ["roundwound", "flatwound"];
+/// The string sets: the model's own (`stock`: its preset's strings, the default), the reference roundwound set, or the
+/// flatwound variation
+pub static STRING_SETS: [&str; 3] = ["stock", "roundwound", "flatwound"];
 /// The right hand's technique (the first is the default)
 pub static TECHNIQUES: [&str; 4] = ["finger", "pick", "slap", "muted"];
 /// The strings' age: new, used, old
 pub static STRING_AGES: [&str; 3] = ["new", "used", "old"];
-/// Where the string is plucked
+/// Named places to pluck, the presets of the `pluck_at` parameter (`pluck_position_value`)
 pub static PLUCK_POSITIONS: [&str; 3] = ["bridge", "middle", "neck"];
 /// The fretting hand's pressure
 pub static HAND_FIRMNESS: [&str; 3] = ["light", "normal", "firm"];
@@ -93,8 +100,9 @@ pub fn string_age_value(key: &str) -> f32 {
     }
 }
 
-/// Where a `pluck_position` choice plucks, fraction of the string from the bridge. The middle is the measured
-/// effective position of the fingertip; the bridge and neck ones are **[guess]**
+/// Where a named pluck position plucks, fraction of the string from the bridge: the values of the `pluck_at` parameter
+/// the names stand for (and what a project saved with the old `pluck_position` choice is upgraded to). The middle is the
+/// measured effective position of the fingertip; the bridge and neck ones are **[guess]**
 pub fn pluck_position_value(key: &str) -> f32 {
     match key {
         "bridge" => 0.05,
@@ -187,6 +195,10 @@ pub fn technique_articulation(key: &str) -> Articulation {
 }
 
 /// The parameters, in index order
+/// The range of the `pluck_at` parameter, fraction of the string from the bridge (a finger at the bridge to well over the
+/// neck pickup)
+pub const PLUCK_AT_RANGE: (f32, f32) = (0.02, 0.30);
+
 pub mod p {
     /// The volume pot, 0 to 10
     pub const VOLUME: usize = 0;
@@ -202,8 +214,10 @@ pub mod p {
     pub const VOLUME_2: usize = 5;
     /// The balance, 0 to 10, 5 centre (the SR506's pickup pan)
     pub const BALANCE: usize = 6;
+    /// Where the string is plucked, fraction of the length from the bridge (live, glided: the excitation point moves)
+    pub const PLUCK_AT: usize = 7;
     /// How many
-    pub const COUNT: usize = 7;
+    pub const COUNT: usize = 8;
 }
 
 /// The descriptor
@@ -237,6 +251,7 @@ static PARAMS: LazyLock<Vec<ParamSpec>> = LazyLock::new(|| {
         ParamSpec::new("treble", 0.0, 10.0, 5.0),
         ParamSpec::new("volume_2", 0.0, 10.0, 10.0),
         ParamSpec::new("balance", 0.0, 10.0, 5.0),
+        ParamSpec::new("pluck_at", f64::from(PLUCK_AT_RANGE.0), f64::from(PLUCK_AT_RANGE.1), f64::from(precision::BETA_FINGER)),
     ];
     debug_assert_eq!(v.len(), p::COUNT);
     v
@@ -306,6 +321,26 @@ fn upgrade_5(state: Value) -> Result<Value> {
     Ok(state)
 }
 
+/// Version 6 had the pluck position as a three-way choice and the strings as roundwound or flatwound, the reference set
+/// whatever the model. Version 7 has the pluck position as the parameter `pluck_at` (a fraction of the string from the
+/// bridge, live) and the model's own strings (`stock`) as the default string set. A project saved before keeps its
+/// sound: the choice becomes the value the name stood for, and a state without `strings` is roundwound as it was
+fn upgrade_6(state: Value) -> Result<Value> {
+    let mut state = state;
+    if state.get("strings").is_none() {
+        state = state.with("strings", Value::text("roundwound"));
+    }
+    let at = match state.get("pluck_position").and_then(Value::as_text) {
+        Some(name) => pluck_position_value(name),
+        None => precision::BETA_FINGER,
+    };
+    let mut params = state.get(lm_state::PARAMS_KEY).cloned().unwrap_or_else(Value::empty_object);
+    if params.get("pluck_at").is_none() {
+        params = params.with("pluck_at", Value::real(f64::from(at))?);
+    }
+    Ok(state.without("pluck_position").with(lm_state::PARAMS_KEY, params))
+}
+
 /// The knobs a model has, by parameter key, in the order of the face (a const table: the face shows these and no
 /// others; a model ignores every other parameter). `model` is a `model` choice key; a model that is not available
 /// has those of the Precision, which is what sounds
@@ -314,19 +349,19 @@ pub fn knobs_of(model: &str) -> &'static [&'static str] {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:baixo-lm", 6)
+    let mut s = NodeSchema::new("plugin:baixo-lm", 7)
         .upgrade(1, upgrade_1)
         .upgrade(2, upgrade_2)
         .upgrade(3, upgrade_3)
         .upgrade(4, upgrade_4)
         .upgrade(5, upgrade_5)
+        .upgrade(6, upgrade_6)
         .field(FieldSpec::choice("model", &MODELS, "precision"))
-        .field(FieldSpec::choice("strings", &STRING_SETS, "roundwound"))
+        .field(FieldSpec::choice("strings", &STRING_SETS, "stock"))
         .field(FieldSpec::choice("technique", &TECHNIQUES, "finger"))
         .field(FieldSpec::choice("gauge", &GAUGES, "medium"))
         .field(FieldSpec::choice("tuning", &TUNINGS, "standard"))
         .field(FieldSpec::choice("string_age", &STRING_AGES, "new"))
-        .field(FieldSpec::choice("pluck_position", &PLUCK_POSITIONS, "middle"))
         .field(FieldSpec::choice("hand_firmness", &HAND_FIRMNESS, "normal"))
         .field(FieldSpec::choice("vibrato", &VIBRATOS, "none"))
         .field(FieldSpec::choice("playing_noises", &PLAYING_NOISES, "subtle"))
@@ -349,9 +384,9 @@ fn ports(_: &Value) -> lm_plugin::Ports {
     crate::ports_of(<Precision as lm_modeling::Model>::OUTPUTS)
 }
 
-/// Which model the state asks for and which one sounds. Only the Precision exists today: a state that names another
-/// model builds and plays as the Precision (so no project fails to open) and says so here, so the face can show
-/// "em breve" instead of letting the player believe the other model is playing
+/// Which model the state asks for and which one sounds. Six models exist ([`AVAILABLE_MODELS`]): a state that names one
+/// of the others (upright, guitarron, siodoni) builds and plays as the Precision (so no project fails to open) and says
+/// so here, so the face can show "em breve" instead of letting the player believe the other model is playing
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ModelStatus {
     /// The model key the state names
@@ -428,6 +463,11 @@ impl ElementSynth for BassSynth {
                 let [b, m, t] = self.eq;
                 self.inner.chain_mut().set_eq(b, m, t);
             }
+            p::PLUCK_AT => {
+                self.style.pluck_position = value.clamp(PLUCK_AT_RANGE.0, PLUCK_AT_RANGE.1);
+                let style = self.style;
+                self.inner.chain_mut().set_style(&style);
+            }
             _ => {}
         }
     }
@@ -498,7 +538,8 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     let s = StateView::new(state);
     // a model that does not exist yet plays as the first one (a project that names it still opens); `model_status`
     // says which sounds
-    let flatwound = s.choice("strings", |k| STRING_SETS.iter().position(|m| *m == k))? == 1;
+    let strings = s.choice("strings", |k| STRING_SETS.iter().position(|m| *m == k))?;
+    let (stock, flatwound) = (strings == 0, strings == 2);
     let choice = |key: &str, keys: &[&str]| -> Result<String> {
         let i = s.choice(key, |k| keys.iter().position(|m| *m == k))?;
         Ok(keys[i].to_owned())
@@ -510,7 +551,7 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     let pickup_select = choice("pickup_select", &PICKUP_SELECTS)?;
     let bass_switch = choice("bass_switch", &BASS_SWITCHES)?;
     let style = Style {
-        pluck_position: pluck_position_value(&choice("pluck_position", &PLUCK_POSITIONS)?),
+        pluck_position: s.param("pluck_at")? as f32,
         firmness: hand_firmness_value(&choice("hand_firmness", &HAND_FIRMNESS)?),
         vibrato: vibrato_value(&choice("vibrato", &VIBRATOS)?),
         noise_amount: playing_noises_value(&choice("playing_noises", &PLAYING_NOISES)?),
@@ -521,7 +562,7 @@ pub fn build_instrument(state: &Value, spec: &ProcessSpec) -> Result<ElementInst
     let base = s.int("keyswitch_base")? as u8;
     let rate = SampleRate::new(spec.sample_rate as f32);
     let model = bass_model(model_status(state)?.active);
-    let build = Build { flatwound, age, gauge, tuning, ..Build::of(model) };
+    let build = Build { flatwound, stock, age, gauge, tuning, ..Build::of(model) };
     // the five keyswitches sit under the lowest string: a low B (23) or a dropped E (26) would be on top of them, so
     // the base moves down just enough (the E1 of the default tuning, 28, leaves the base as it is)
     let base = base.min(build.layout().lowest_key().saturating_sub(5));

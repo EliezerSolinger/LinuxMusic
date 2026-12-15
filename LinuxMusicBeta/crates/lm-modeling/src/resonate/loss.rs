@@ -42,7 +42,19 @@ pub struct T60Curve {
     hz: [f32; T60_POINTS],
     s: [f32; T60_POINTS],
     n: u8,
+    /// The loss law above the curve's data (see [`DEFAULT_HF_B2`]).
+    hf_b2: f32,
 }
+
+/// Visco-elastic growth of the decay rate above the curve's data, `sigma = 6.91 / T60` (1/s) increasing by
+/// `b2 omega^2` (`omega` in rad/s), the second term of the standard string damping law `sigma(omega) = b1 + b2 omega^2`
+/// (Chaigne and Askenfelt, "Numerical simulations of piano strings. I", JASA 95(2), 1112-1118, 1994; Valette and
+/// Cuesta, "Mecanique de la corde vibrante", Hermes 1993; Bank and Valimaki, IEEE SPL 10(1), 2003). `6.25e-9 s` is the
+/// value this code has carried for a steel string, from Chaigne and Askenfelt's piano-string fit **[not re-checked
+/// against the paper; no measurement for a wound bass string exists in this repository: a `StringSet` carries its own
+/// value (`hf_b2`) and until one is measured every set carries this one: [guess]]**. The constant and air (`sqrt`)
+/// terms are in the curve's data below its last point; only the growth is added.
+pub const DEFAULT_HF_B2: f32 = 6.25e-9;
 
 impl T60Curve {
     /// The same T60 at every frequency.
@@ -51,7 +63,7 @@ impl T60Curve {
         let mut s = [0.0; T60_POINTS];
         hz[0] = 1.0;
         s[0] = seconds;
-        Self { hz, s, n: 1 }
+        Self { hz, s, n: 1, hf_b2: DEFAULT_HF_B2 }
     }
 
     /// Two points.
@@ -62,7 +74,7 @@ impl T60Curve {
         s[0] = s_a;
         hz[1] = hz_b;
         s[1] = s_b;
-        Self { hz, s, n: 2 }
+        Self { hz, s, n: 2, hf_b2: DEFAULT_HF_B2 }
     }
 
     /// From ascending `(Hz, seconds)` points (at most 8 are kept).
@@ -75,7 +87,18 @@ impl T60Curve {
             s[i] = points[i].1;
             i += 1;
         }
-        Self { hz, s, n: i as u8 }
+        Self { hz, s, n: i as u8, hf_b2: DEFAULT_HF_B2 }
+    }
+
+    /// The same curve with another loss law above its data (`b2`, seconds: see [`DEFAULT_HF_B2`]).
+    pub const fn with_hf_b2(mut self, b2: f32) -> Self {
+        self.hf_b2 = b2;
+        self
+    }
+
+    /// The loss law's `b2` above the curve's data.
+    pub fn hf_b2(&self) -> f32 {
+        self.hf_b2
     }
 
     /// T60 in seconds at `hz`.
@@ -127,7 +150,7 @@ impl T60Curve {
             }
         }
         pts[..m].sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut out = Self { hz: [0.0; T60_POINTS], s: [0.0; T60_POINTS], n: m as u8 };
+        let mut out = Self { hz: [0.0; T60_POINTS], s: [0.0; T60_POINTS], n: m as u8, hf_b2: self.hf_b2 };
         for i in 0..m {
             let hz = pts[i].0;
             out.hz[i] = hz;
@@ -186,8 +209,6 @@ const FLOOR_ROWS: usize = GRID + 3 * LOSS_SECTIONS;
 const NR: usize = MAX_TARGETS + 1 + FLOOR_ROWS;
 /// Number of points of a dense floor (the angles `pi i / (FLOOR_POINTS - 1)`, see [`fit_loss_floored`]).
 pub const FLOOR_POINTS: usize = GRID;
-/// Weight of the dense floor's rows.
-const FLOOR_WEIGHT: f64 = 0.3;
 /// Weight of the floor rows at a section's pole (a resonance: the thing the floor is there to stop).
 const POLE_FLOOR_WEIGHT: f64 = 0.0;
 
@@ -860,7 +881,7 @@ fn fit_core_w(targets: &[(f64, f64)], weights: &[f64], w1: f64, max_delay: f64, 
     x_start[NP - 1] = lam_start;
     let mut best_x = x_start;
     let mut best_c = f64::INFINITY;
-    let mut run = |x0: [f64; NP], best_x: &mut [f64; NP], best_c: &mut f64| {
+    let run = |x0: [f64; NP], best_x: &mut [f64; NP], best_c: &mut f64| {
         let mut x = x0;
         levenberg(&problem, &mut x);
         let c = problem.resid(&x, &mut [0.0f64; NR]);
@@ -966,14 +987,32 @@ impl LossFilter {
         f
     }
 
-    /// New coefficients, keeping the state; the gain glides to its new value.
+    /// New coefficients, keeping the state. The gain takes its new value at once, with the coefficients: its glide is
+    /// for the damper (`set_gain_target`), and the gain of a fitted design is a normalisation of the sections (the DC gain
+    /// of the cascade is not 1, the gain runs from 0.01 to 0.5 from one key to the next), so a glide between two
+    /// designs' gains would run the loop at the wrong gain for a few milliseconds: several dB too loud or too quiet,
+    /// the more so the higher the rate (a note's first pitch set on a string still at its open-string design).
     pub fn set(&mut self, fit: &LossFit, rate_hz: f64) {
         for i in 0..LOSS_SECTIONS {
             self.n[i] = [fit.sec[i].n[0] as f32, fit.sec[i].n[1] as f32];
             self.d[i] = [fit.sec[i].d[0] as f32, fit.sec[i].d[1] as f32];
         }
         self.g_target = (fit.g as f32).min((1.0 - MIN_LOSS) as f32);
+        self.g_now = self.g_target;
         self.slew = (1.0 - libm::exp(-1.0 / (0.002 * rate_hz))) as f32;
+    }
+
+    /// The gain target as the filter holds it (`f32`).
+    pub fn gain_target(&self) -> f32 {
+        self.g_target
+    }
+
+    /// Numerator and denominator coefficients `([n1, n2], [d1, d2])` of section `i` as the filter holds them (`f32`,
+    /// in `f64`).
+    pub fn coefficients(&self, i: usize) -> ([f64; 2], [f64; 2]) {
+        let n = self.n[i];
+        let d = self.d[i];
+        ([f64::from(n[0]), f64::from(n[1])], [f64::from(d[0]), f64::from(d[1])])
     }
 
     /// The gain the loop settles to (damping multiplies it).
@@ -1168,10 +1207,50 @@ mod tests {
         }
     }
 
-    fn dc_gain_stays_below_one_after_f32_rounding() {
-        for &(g, p) in &[(0.999999f64, 0.0), (0.99999, 0.3), (1.0 - 1e-6, 0.999), (0.5, 0.001), (0.9999, 0.9)] {
-            let f = LossFilter::new(&one_poles(g, p, 0.0), 48000.0);
-            assert!(f.dc_gain() < 1.0, "{g} {p}: {}", f.dc_gain());
+    #[test]
+    fn the_whole_cascade_stays_passive_after_f32_rounding() {
+        // real fits (the gain is a normalisation of the sections, not the DC gain: a helper that builds `g / (1 - p)`
+        // sections proves nothing about them): several curves, pitches and rates, each fitted at 48 kHz and carried to
+        // the rate by `at_rate`, then rounded to the runtime's `f32`: the DC gain and the gain at every frequency of a
+        // fine grid, computed from the rounded coefficients, stay below 1
+        let curves = [
+            T60Curve::two_point(100.0, 8.0, 4000.0, 0.8),
+            T60Curve::from_points(&[(40.0, 3.2), (400.0, 2.4), (1600.0, 1.5), (5000.0, 0.7)]),
+            T60Curve::from_points(&[(100.0, 15.0), (400.0, 6.0), (2000.0, 2.7), (4000.0, 2.3)]),
+            T60Curve::constant(4.0),
+        ];
+        for curve in &curves {
+            for &f1 in &[41.2, 98.0, 261.6, 880.0, 2093.0] {
+                for &fs in &[44_100.0, 48_000.0, 96_000.0, 192_000.0] {
+                    let ratio = fs / 48_000.0;
+                    let n = 20.min((0.45 * 48_000.0 / f1) as usize).max(3);
+                    let t: Vec<(f64, f64)> = (1..=n)
+                        .map(|k| {
+                            let f = f1 * k as f64;
+                            (warp_angle(TWO_PI * f / fs, ratio), period_gain(f1, curve.at(f)))
+                        })
+                        .collect();
+                    let w1 = warp_angle(TWO_PI * f1 / fs, ratio);
+                    let fit = fit_loss_weighted(&t, &vec![1.0; t.len()], w1, 0.125 * 48_000.0 / f1).at_rate(ratio);
+                    let f = LossFilter::new(&fit, fs);
+                    assert!(f.dc_gain() < 1.0, "f1 {f1} fs {fs}: DC gain {}", f.dc_gain());
+                    // the gain of the rounded cascade at every frequency of a fine grid
+                    let mut peak = 0.0f64;
+                    for i in 0..4096 {
+                        let w = PI * (i as f64 + 0.5) / 4096.0;
+                        let mut h = f64::from(f.gain_target());
+                        for sec in 0..LOSS_SECTIONS {
+                            let (n, d) = f.coefficients(sec);
+                            let (c1, s1, c2, s2) = (libm::cos(w), libm::sin(w), libm::cos(2.0 * w), libm::sin(2.0 * w));
+                            let (nr, ni) = (1.0 + n[0] * c1 + n[1] * c2, -(n[0] * s1 + n[1] * s2));
+                            let (dr, di) = (1.0 + d[0] * c1 + d[1] * c2, -(d[0] * s1 + d[1] * s2));
+                            h *= libm::sqrt((nr * nr + ni * ni) / (dr * dr + di * di));
+                        }
+                        peak = peak.max(h);
+                    }
+                    assert!(peak < 1.0, "f1 {f1} fs {fs}: peak gain {peak} of the rounded cascade");
+                }
+            }
         }
     }
 

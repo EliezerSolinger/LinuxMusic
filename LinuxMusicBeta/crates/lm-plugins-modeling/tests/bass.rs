@@ -163,8 +163,11 @@ fn every_choice_changes_the_sound_as_it_should() {
     let (_, used) = differs("string_age", "used", 45);
     assert!(used != old, "used and old differ");
     // the other choices
-    differs("pluck_position", "bridge", 45);
-    differs("pluck_position", "neck", 45);
+    // the pluck position is a parameter (a fraction of the string from the bridge), live: anywhere in its range
+    for at in [0.03, 0.05, 0.18, 0.28] {
+        let x = render(&with_param(state(&base_changes), "pluck_at", at), &note(45, 0.8, 2.0), 72_000);
+        assert!(x != base, "pluck_at {at} changes nothing");
+    }
     differs("hand_firmness", "light", 45);
     differs("hand_firmness", "firm", 45);
     differs("technique", "slap", 45);
@@ -274,7 +277,7 @@ fn the_default_model_has_a_golden_render() {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 6, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 7, &x, 48_000.0) {
         panic!("{m}");
     }
 }
@@ -515,7 +518,7 @@ fn golden_phrase(model: &str, opens: &[u8]) {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 4 } else { 2 }, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 5 } else { 3 }, &x, 48_000.0) {
         panic!("{m}");
     }
 }
@@ -675,8 +678,10 @@ fn the_upgrade_to_version_five_keeps_the_sound_of_a_project_saved_before_the_swi
     // and it plays as the same instrument the defaults make
     let up = registry.complete("baixo-lm", &up).expect("complete");
     let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
-    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick")]), &note(40, 0.8, 0.8), 12_000);
+    // a project saved before the model's own strings had the reference roundwound set, whatever the model
+    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick"), ("strings", "roundwound")]), &note(40, 0.8, 0.8), 12_000);
     assert_eq!(from_old, defaults);
+    assert_eq!(up.get("strings"), Some(&Value::text("roundwound")));
 }
 
 #[test]
@@ -725,6 +730,36 @@ fn the_upgrade_to_version_six_gives_the_performer_its_defaults_and_keeps_the_sou
     assert_eq!(up.get("performer_ornaments"), Some(&Value::bool(false)));
     let up = registry.complete("baixo-lm", &up).expect("complete");
     let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
-    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick")]), &note(40, 0.8, 0.8), 12_000);
+    // a project saved before the model's own strings had the reference roundwound set, whatever the model
+    let defaults = render(&state(&[("model", "hofner"), ("technique", "pick"), ("strings", "roundwound")]), &note(40, 0.8, 0.8), 12_000);
     assert_eq!(from_old, defaults);
+    assert_eq!(up.get("strings"), Some(&Value::text("roundwound")));
+}
+
+#[test]
+fn the_upgrade_to_version_seven_turns_the_pluck_choice_into_the_parameter_and_keeps_the_sound() {
+    let registry = Registry::new(&[&DESCRIPTOR]).expect("registry");
+    for (name, at) in [("bridge", 0.05), ("middle", 0.09), ("neck", 0.18)] {
+        let old = Value::empty_object()
+            .with("model", Value::text("hofner"))
+            .with("strings", Value::text("roundwound"))
+            .with("pluck_position", Value::text(name));
+        let up = registry.schemas().upgrade("plugin:baixo-lm", 6, old).expect("upgrade");
+        assert!(up.get("pluck_position").is_none(), "the choice is gone");
+        let params = up.get(lm_state::PARAMS_KEY).expect("params");
+        assert_eq!(params.get("pluck_at"), Some(&Value::real(f64::from(at as f32)).unwrap()), "{name}");
+        let up = registry.complete("baixo-lm", &up).expect("complete");
+        let from_old = render(&up, &note(40, 0.8, 0.8), 12_000);
+        let now = render(&with_param(state(&[("model", "hofner"), ("strings", "roundwound")]), "pluck_at", at), &note(40, 0.8, 0.8), 12_000);
+        assert_eq!(from_old, now, "{name}: the same sound");
+    }
+    // the stock strings are the default: the model's own (the Höfner's are flat), and for the Precision the reference set
+    let hofner_stock = render(&state(&[("model", "hofner")]), &note(40, 0.8, 0.8), 12_000);
+    let hofner_flat = render(&state(&[("model", "hofner"), ("strings", "flatwound")]), &note(40, 0.8, 0.8), 12_000);
+    let hofner_round = render(&state(&[("model", "hofner"), ("strings", "roundwound")]), &note(40, 0.8, 0.8), 12_000);
+    assert_eq!(hofner_stock, hofner_flat, "the Höfner's stock strings are its flatwounds");
+    assert!(hofner_stock != hofner_round);
+    let p_stock = render(&state(&[]), &note(40, 0.8, 0.8), 12_000);
+    let p_round = render(&state(&[("strings", "roundwound")]), &note(40, 0.8, 0.8), 12_000);
+    assert_eq!(p_stock, p_round, "the Precision's stock strings are the reference roundwound set");
 }

@@ -122,24 +122,26 @@ fn the_top_notes_have_no_damper_and_ring_on() {
     // a T60 of 4 s falls 10 dB in 4 / 6 = 0.67 s: the bound is that less a margin. (It was 1 s while the loop design
     // of a high string at 48 kHz decayed too slowly, a T60 above 6 s; see `design_loop_kind`.)
     assert!(ring > 0.5, "the top note rings on: {ring:.3} s");
-    assert!((ring / (4.0 / 6.0) - 1.0).abs() < 0.2, "-10 dB of a T60 of 4 s takes 0.667 s, within 20 %: {ring:.3} s");
+    assert!((ring / (4.0 / 6.0) - 1.0).abs() < 0.12, "-10 dB of a T60 of 4 s takes 0.667 s, within 12 % (measured -9 %): {ring:.3} s");
     assert!(ring > 5.0 * damped, "and much longer than a damped note: {ring:.3} vs {damped:.3} s");
 }
 
 #[test]
 fn the_t60_of_the_string_itself_is_the_preset_s() {
     // The loose bound above (`ring > 0.5`) would pass a string decaying six times too fast. The preset is a T60 of 4 s
-    // at every frequency of the string: the level of the bridge force falls 60 dB in 4 s, measured from 0.25 s on
-    // (after the pluck's transient, to the whole-signal RMS) for an undamped top key, a mid key and a bass key. Keys
-    // 40, 60 and 96 are within 20 % (measured -10 %, +17 %, -1 %). Key 84 is outside it (+28 %: the fit of the loop's
-    // loss at 1 kHz at 48 kHz leaves the decay a quarter long), and is pinned to its own measured value so that it
-    // cannot get worse unseen.
-    for (key, tol) in [(40u8, 0.20f32), (60, 0.20), (96, 0.20), (84, 0.32)] {
+    // at every frequency of the string below 4 kHz: the level of the bridge force falls 60 dB in 4 s, measured from
+    // 0.3 s on (after the pluck's transient, to the whole-signal RMS) for undamped keys 40, 60, 84 and 96. Measured with
+    // the fitted loop (fundamental within 3 % of the preset at every key): 3.60 s (-10 %), 3.93 s (-1.7 %), 3.95 s
+    // (-1.2 %), 3.90 s (-2.4 %). Key 40's 10 % is the physics of the design, not slack: above 4 kHz the asked T60 falls
+    // (`waveguide::extended_t60`, the visco-elastic law), and a low string's pluck has a rich top that decays sooner and
+    // so takes the broadband level down a little faster than the preset's 4 s; the high keys have no such content. The
+    // bound is 12 %: the worst measured plus the 2 % this broadband estimate varies with the pluck's phase.
+    for key in [40u8, 60, 84, 96] {
         let mut w = string(key);
         let free = pluck_and_ring(&mut w, 7.0);
         let t = fall_time(&free, 0.3, 60.0);
         eprintln!("key {key}: -60 dB in {t:.3} s (preset 4 s)");
-        assert!(t.is_finite() && (t / 4.0 - 1.0).abs() < tol, "key {key}: T60 {t:.3} s against the preset's 4 s (tolerance {tol})");
+        assert!(t.is_finite() && (t / 4.0 - 1.0).abs() < 0.12, "key {key}: T60 {t:.3} s against the preset's 4 s (tolerance 12 %)");
     }
 }
 

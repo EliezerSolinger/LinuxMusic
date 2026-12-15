@@ -148,6 +148,10 @@ crate::preset! {
         t60_high_s: f32 = 1.0,
         /// Multiplier on the inharmonicity computed from stiffness (wound strings are less stiff than the core).
         inharm_scale: f32 = 1.0,
+        /// Visco-elastic growth of the decay rate above the T60 data, seconds (`resonate::T60Curve::with_hf_b2`: the
+        /// `b2` of `sigma = b1 + b2 omega^2`). Every set carries Chaigne and Askenfelt's piano-string value until a
+        /// wound or flat bass string is measured **[guess]**.
+        hf_b2: f32 = crate::resonate::DEFAULT_HF_B2,
         /// The new-to-old curve.
         age: AgeCurve = AgeCurve::NONE,
         /// Mixed sets: how many of the highest-pitched strings use the `top_*` fields instead (0: one set for all
@@ -318,6 +322,7 @@ impl StringSet {
     ) -> crate::resonate::StringParams {
         let law = self.age_law();
         let mut p = *base;
+        p.t60 = p.t60.with_hf_b2(self.hf_b2);
         let (lo, hi) = self.t60_ratio_to(reference);
         if lo != 1.0 || hi != 1.0 {
             let (ln_lo, ln_hi) = (libm::logf(lo.max(1e-3)), libm::logf(hi.max(1e-3)));
@@ -354,6 +359,7 @@ pub static ROUNDWOUND_NICKEL_045_105: Layer<StringSetO> = Layer::root(
         t60_low_s: Some(9.0),
         t60_high_s: Some(1.4),
         inharm_scale: Some(0.35),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.85, t60_high_mult: 0.22, inharm_mult: 1.1, mass_mult: 1.02 }),
         ..StringSetO::NONE
     },
@@ -378,6 +384,7 @@ pub static FLATWOUND_SS: Layer<StringSetO> = Layer::over(
         t60_low_s: Some(7.0),
         t60_high_s: Some(0.45),
         inharm_scale: Some(0.5),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.6, inharm_mult: 1.05, mass_mult: 1.01 }),
         ..StringSetO::NONE
     },
@@ -405,6 +412,7 @@ pub static GUT_UPRIGHT_E1: Layer<StringSetO> = Layer::root(
         t60_low_s: Some(4.0),
         t60_high_s: Some(0.5),
         inharm_scale: Some(0.5),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.6, inharm_mult: 1.0, mass_mult: 1.02 }),
         ..StringSetO::NONE
     },
@@ -426,6 +434,7 @@ pub static STEEL_ORCHESTRAL_UPRIGHT_E1: Layer<StringSetO> = Layer::root(
         t60_low_s: Some(7.0),
         t60_high_s: Some(1.5),
         inharm_scale: Some(1.0),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.8, t60_high_mult: 0.4, inharm_mult: 1.05, mass_mult: 1.02 }),
         ..StringSetO::NONE
     },
@@ -459,6 +468,7 @@ pub static NYLON_WOUND_GUITARRON: Layer<StringSetO> = Layer::root(
         t60_low_s: Some(6.0),
         t60_high_s: Some(0.8),
         inharm_scale: Some(0.35),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.85, t60_high_mult: 0.3, inharm_mult: 1.1, mass_mult: 1.02 }),
         top_count: Some(3),
         top_material: Some(StringMaterial::Nylon),
@@ -483,6 +493,7 @@ pub static TAPEWOUND: Layer<StringSetO> = Layer::over(
         t60_low_s: Some(5.0),
         t60_high_s: Some(0.18),
         inharm_scale: Some(0.6),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.95, t60_high_mult: 0.8, inharm_mult: 1.0, mass_mult: 1.0 }),
         ..StringSetO::NONE
     },
@@ -497,6 +508,7 @@ pub static ROUNDWOUND_NICKEL_DEAD: Layer<StringSetO> = Layer::over(
         t60_low_s: Some(9.0 * 0.85),
         t60_high_s: Some(1.4 * 0.22),
         inharm_scale: Some(0.35 * 1.1),
+        hf_b2: None,
         age: Some(AgeCurve::NONE),
         ..StringSetO::NONE
     },
@@ -519,6 +531,7 @@ pub static NYLON_CLASSICAL_NORMAL_TENSION: Layer<StringSetO> = Layer::root(
         t60_low_s: Some(4.0),
         t60_high_s: Some(0.3),
         inharm_scale: Some(1.0),
+        hf_b2: None,
         age: Some(AgeCurve { t60_low_mult: 0.9, t60_high_mult: 0.5, inharm_mult: 1.0, mass_mult: 1.01 }),
         ..StringSetO::NONE
     },

@@ -301,7 +301,13 @@ pub fn check_golden_with(
         Verdict::Match => Ok(()),
         Verdict::Bless => {
             std::fs::create_dir_all(dir).map_err(|e| format!("{key}: {e}"))?;
-            std::fs::write(&path, new.to_text()).map_err(|e| format!("{key}: {e}"))
+            // a re-bless records how far the sound moved and from which revision (the size of the move is the evidence the
+            // change was only the intended one)
+            let mut text = new.to_text();
+            if let Some(o) = &old {
+                text.push_str(&format!("from_revision={}\ndelta_db={:.3}\n", o.revision, new.distance_db(o)));
+            }
+            std::fs::write(&path, text).map_err(|e| format!("{key}: {e}"))
         }
         Verdict::Fail(m) => Err(format!("{key}: {m}")),
     }

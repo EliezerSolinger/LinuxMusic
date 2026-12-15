@@ -131,14 +131,55 @@ slides, muting and ghost fills, finger alternation and pick direction. Bowed str
   well-conditioned fit at 192 kHz. Passive by construction (gain from the peak, pole-angle probes), with a dense floor
   of loss above the highest partial so no band can ring. (3) Above the curve's last point (at least 4 kHz) the asked
   T60 follows the standard string damping law, `sigma = 6.91/T60` growing by `b2 omega^2`, `b2 = 6.25e-9 s`
-  (Chaigne and Askenfelt, JASA 95(3) 1994; Valette and Cuesta 1993; Bank and Valimaki, IEEE SPL 10(1) 2003); below
+  (Chaigne and Askenfelt, JASA 95(2) 1112-1118, 1994; Valette and Cuesta 1993; Bank and Valimaki, IEEE SPL 10(1) 2003); below
   the fundamental the loop loses at least 0.8x the fundamental's loss (no DC mode). Numbers (keys 28-79, 44.1-192
   kHz, 15 partials up to 5 kHz): fundamental T60 within 2.8 % of the curve in the design (0.3 % typical), partials
   within 8 % (7 % of which is the stiff string's shorter trip, designed), spread across rates 2.6 %, key-to-key step
-  2.6 %; measured on renders (`loop_t60_rate`, targets 5 % / 10 % / 3 % / 10 %) it passes. Design 37 ms on average.
+  2.6 %; measured on renders (`loop_t60_rate`, partials chosen by the analytic pluck comb `|sin(k pi beta)|`, a
+  demodulation window of eight fundamental periods, at least 8 partials per key and rate asserted): rate spread 2.4 %,
+  key step 2.5 %, curve distance 3.1 %, against bounds 3 % / 10 % / 5 % (fundamental) and 10 %. Design 37 ms on average.
   Kernel CPU 28.4 ns/sample (contact) and 28.9 (glides), from 33.1 and 31.7. The bow test now drives the friction with
   the string's exact contact state, the chain's path (the one-sample-late read chattered once the string lost nothing
-  at the top of the band). Goldens re-blessed (precision 6, sr506 4, the other four 2). OPEN: `bass_rate_level`
-  (slap on the fretted high keys 54-63 differs by 1-6 dB between rates; independent of the pickup, hand firmness;
-  the raw string with the slap is rate-independent to 0.1 dB, so it is in the chain's fretted-end path). Block-size sweep running for lm-dsp + instruments and for effects (suite now tests 100
+  at the top of the band).
+- The slap level that differed between rates (keys 54-63, up to 8 dB at 192 kHz) was a bug of the loss filter's runtime,
+  not of the chain: `LossFilter::set` glided the filter's gain to its new value over 2 ms while the sections' coefficients
+  switched at once. With the one-pole design the gain was about 1 and the glide harmless; the fitted filter's gain is the
+  normalisation of its sections (0.01 to 0.5, by key and rate), so a note's first pitch set on a string still at its
+  open-string design ran the loop at the wrong gain for a few milliseconds, the more so the higher the rate. Fixed
+  (the gain takes its value with the coefficients; the glide is the damper's). `bass_rate_level` worst spread 0.72 dB
+  (bound 1 dB). It also ended the onset differences of `exciter_pitch_change`. Goldens re-blessed with the new move
+  recorded in each golden's header (`from_revision`, `delta_db`): precision 6 to 7 (4.22 dB), sr506 4 to 5 (1.78),
+  jazz_v 2 to 3 (0.10), jazz 2 to 3 (0.92), stingray 2 to 3 (1.72), hofner 2 to 3 (2.56, which includes its stock
+  flatwounds).
+- Version 7 of the plugin's state: the strings default to `stock`, each model's own set (the Höfner's flatwounds, the
+  SR506's six-string set; the others are the reference roundwound set, so their strings did not change), and the pluck
+  position is the live parameter `pluck_at` (a fraction of the string from the bridge, 0.02 to 0.30, default 0.09), not
+  a three-way choice. A project saved before keeps its sound (`upgrade_6`: roundwound where it said nothing, the choice
+  becomes the value the name stood for). Open: the visual face still writes the old choice and has no label for
+  `stock` (lm-gui-plugins); per-string-type `b2` values (below) are not measured.
+
+### The fit's numbers are numerical-method parameters, not physics
+
+The values in `waveguide.rs` and `loss.rs` that shape the loss fit steer an optimiser; none is a property of a string.
+The physics is in the curve asked (the T60 points), the visco-elastic law above them (`T60Curve::hf_b2`, with its
+source and its `[guess]` flag for wound strings) and the passivity bound. What each setting is for, and the measured
+sensitivity (design level, keys 28-79, 44.1-192 kHz, fundamental error / rate spread / key step):
+
+| Parameter | Value | Why |
+|---|---|---|
+| `FUND_WEIGHT` | 8 | the fundamental is the decay the string is asked for and must come out within 3 %; it is a weight against the partials, which carry 1 + `PARTIAL_WEIGHT` + `RANK_WEIGHT`/k |
+| `PARTIAL_WEIGHT`, `RANK_WEIGHT` | 3, 6 | low partials weigh more (perceptually the first dozen carry the decay), every partial at least 3 so a high one is not given up |
+| `EXT_PARTIAL_WEIGHT` | 0.3 | a partial above the curve's end is asked only the extension law, a soft target |
+| `LOW_FLOOR_SHARE` | 0.8 | below the fundamental the loop has no mode of the string; a floor of 0.8 of the fundamental's loss keeps the DC component the two reflections hand back from outliving it (damper test: T60 infinite without it) |
+| `GUARD_MAX_NEPERS` | 3 | a floor above 3 nepers per pass (26 dB) is dead already; asking more only distorts the fit |
+| `FIT_RATE_HZ` | 48 000 | the fit is made once at a fixed rate and carried by an exact bilinear map: the same problem at every rate (the rate spread fell from 9 % to 2.4 %) |
+| `FLOOR_WEIGHTS` | 0.01, 0.1, 0.5 | the dense floor's grid rows are tried from the weakest; the first fit that keeps the floor and has rms under 3 % is taken (a stronger floor costs a few percent of the partials' accuracy and makes it rate-dependent at that level) |
+| `RESTARTS`, `HOPS` | 24, 14 | deterministic restarts and basin hopping of the Levenberg-Marquardt search; more of either did not change the result at the design level |
+| `RADIUS_MAX`, `C2`, `RADIUS_MAX_N`, `C2_N` | 0.9995, 0.999, 0.985, 0.97 | bounds of the section parametrisation: poles may sit close to z = 1 (a shape below 300 Hz at 192 kHz), zeros keep to a smaller radius so the filter's phase stays smooth enough for the dispersion fit |
+| `HF_START_HZ` | 4000 | the extension starts at the curve's last point or here: a flat preset (one point at 1 Hz) is flat to 4 kHz |
+
+They were first set against the targets of `loop_t60_rate` and then checked against a curve of the instrument's own
+(the Precision's measured fingerstyle T60 points, `T60_FS`, at the open-string pitches), where the fundamental is within
+2.3 % on keys 54-56 at 44.1, 96 and 192 kHz (spot check); a held-out set of other curves, with a sensitivity sweep of each
+weight, is a task not done.
   and 441-sample blocks; many units were block-dependent).

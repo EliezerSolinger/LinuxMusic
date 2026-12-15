@@ -1,9 +1,6 @@
 //! Two string polarisations, string age, false beats, dead spots (docs/baixo-lm-study-ends-aging.md).
-//! The first test holds the single-polarisation waveguide, channel by channel, to a stored render
-//! (`golden/polarisation_head_ref.f32`, taken before the grid-independent excitation kernel replaced the two-tap linear
-//! split of the pluck and the contact). The second holds everything new (polarisations, age, dead spots), when off, to
-//! a stored render of the plain string made with the code as it is now (`golden/polarisation_default_ref.f32`, the
-//! samples before the fret contact's buzz). `LM_WRITE_GOLDEN=1` rewrites the second one.
+//! The plain string is held to an independent reference (the render of the code before the loop's fractional delay became
+//! an allpass, from git history, below 1.2 kHz), and every new field, when off, is the plain string bit for bit.
 
 use lm_modeling::resonate::{AgeLaw, FLEISCHER_STYLE_EXAMPLE, PolarisationParams, StringParams, T60Curve, TuningGrid, Waveguide};
 use lm_modeling::stage::{FretContact, Resonator, Stage, TapReading};
@@ -89,78 +86,78 @@ fn residual(now: &[f32], reference: &[f32], ch: usize, range: std::ops::Range<us
     (num / den.max(1e-30)).sqrt()
 }
 
+/// A linear-phase low-pass (255-tap Hann-windowed sinc, 1.2 kHz at 48 kHz) of one channel of an interleaved render.
+fn lowpassed(x: &[f32], ch: usize) -> Vec<f64> {
+    const TAPS: usize = 255;
+    let fc = 1_200.0 / 48_000.0;
+    let h: Vec<f64> = (0..TAPS)
+        .map(|i| {
+            let m = i as f64 - (TAPS / 2) as f64;
+            let sinc = if m == 0.0 { 2.0 * fc } else { libm::sin(2.0 * std::f64::consts::PI * fc * m) / (std::f64::consts::PI * m) };
+            sinc * (0.5 - 0.5 * libm::cos(std::f64::consts::TAU * i as f64 / (TAPS - 1) as f64))
+        })
+        .collect();
+    let n = x.len() / CHANNELS;
+    let ch_x = |i: i64| -> f64 { if i < 0 || i >= n as i64 { 0.0 } else { f64::from(x[i as usize * CHANNELS + ch]) } };
+    (0..n as i64).map(|i| h.iter().enumerate().map(|(j, c)| c * ch_x(i + j as i64 - (TAPS / 2) as i64)).sum()).collect()
+}
+
 #[test]
-fn single_polarisation_render_stays_within_a_residual_of_the_stored_one_per_channel() {
-    // The reference is the render of the code before the polarisations, the age and the dead spots existed, and
-    // before the excitation point became a band-limited kernel. The kernel is not a bug fix to be hidden in a pooled
-    // number: it changes what the string does with the one-sample pluck and with the contact read-back, by design.
-    // Its same-sample return is 0.708 where the two-tap split returned between 0.5 and 1 (so the contact's own
-    // velocity, channel 1, moves most), and the one-sample force loses its content above 0.8 of the Nyquist
-    // frequency (channels 0 and 4). A string is a linear system until the contact's buzz comes in, so before the buzz
-    // each channel is held on its own, tight; the later part (buzz, bend, damp) only loosely, as it is chaotic.
-    // Measured on this code: bridge force 0.094, contact velocity 0.127, motion 0.004, tap displacement 0.005,
-    // tap velocity 0.086, horizontal tap exactly 0 (the polarisations are off).
-    // Provenance of the stored reference (`golden/polarisation_head_ref.f32`): it was first the render of the code before the
-    // polarisations, the age and the dead spots; it was taken again on 2026-12-14 from this code after the loop's
-    // fractional delay became an allpass (`rail_read`, lossless in magnitude where the Lagrange read it replaced lost the
-    // top of the band, a loss the loss filter had to give back) and the loss filter was refitted with the physical
-    // high-frequency law (`waveguide::extended_t60`). Both change what the plain string does above a few kHz by design
-    // (bridge force, whose energy normalises the residual, is the channel that carries that band), and every channel
-    // moved far beyond the bounds below; the bounds are kept and now hold the string to the render of this code:
-    // `LM_WRITE_GOLDEN=1` rewrites the reference (with the next test's) after a change like that, on purpose.
+fn the_plain_string_still_sounds_below_a_kilohertz_as_before_the_lossless_read() {
+    // An INDEPENDENT reference: the render of this phrase by the code before the loop's fractional delay became an allpass
+    // and the loss filter was refitted (`golden/polarisation_before_lossless_read.f32`, taken from git history at
+    // 830a2c493^, never regenerated). Above a few kHz the sound changed by design (the Lagrange read lost the top of the
+    // band and the loss filter gave it back; now the read loses nothing and the loss is the physical law of
+    // `waveguide::extended_t60`), so the whole-band residual is large and says nothing; below 1.2 kHz the string
+    // carries the same partials, tuned the same, with the T60 the same curve asks (within the fit's 3 %), so the
+    // low-passed channels, before the fret contact's buzz (chaotic), stay close: the residual is the T60 and phase of
+    // the low partials moving by a few percent over 125 ms.
+    let reference = read_f32("polarisation_before_lossless_read.f32");
     let now = legacy_samples(&base());
-    let head = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/polarisation_head_ref.f32");
-    if std::env::var_os("LM_WRITE_GOLDEN").is_some() {
-        let bytes: Vec<u8> = now.iter().flat_map(|v| v.to_le_bytes()).collect();
-        std::fs::write(head, bytes).unwrap();
-    }
-    let reference = read_f32("polarisation_head_ref.f32");
     assert_eq!(now.len(), reference.len());
     let names = ["bridge force", "contact velocity", "motion", "tap displacement", "tap velocity", "horizontal tap"];
-    // bound before the buzz, per channel (measured x ~1.15); the horizontal tap must be exactly the reference's zero
-    let pre = [0.11, 0.145, 0.01, 0.01, 0.10, 0.0];
+    // measured 0.142, 0.162, 0.079, 0.082, 0.279 and exactly 0 for the horizontal tap (the polarisations are off); the
+    // bounds are 1.2 times that. The residual is not a loss: the partials below 1.2 kHz (up to the 14th of this 82 Hz
+    // string) are tuned by the dispersion fit to a fraction of a cent, and a different fraction (0.25 cent before, 0.05
+    // now) over the 144 cycles of 125 ms is a few degrees of phase, 5 to 10 % of that partial's amplitude
+    let bound = [0.17, 0.20, 0.10, 0.10, 0.34, 1e-9];
     for ch in 0..CHANNELS {
-        let r = residual(&now, &reference, ch, 0..BUZZ_AT);
-        let all = residual(&now, &reference, ch, 0..now.len() / CHANNELS);
-        println!("{:>16}: residual {r:.4} before the buzz, {all:.4} over the whole render", names[ch]);
-        assert!(r <= pre[ch], "{}: residual {r} before the buzz (bound {})", names[ch], pre[ch]);
-        assert!(all < 0.16, "{}: residual {all} over the whole render", names[ch]);
+        let (a, b) = (lowpassed(&now, ch), lowpassed(&reference, ch));
+        let (mut num, mut den) = (0.0f64, 0.0f64);
+        for n in 300..BUZZ_AT {
+            num += (a[n] - b[n]).powi(2);
+            den += b[n].powi(2);
+        }
+        let r = libm::sqrt(num / den.max(1e-30));
+        println!("{:>16}: low-passed residual {r:.4} before the buzz", names[ch]);
+        assert!(r <= bound[ch], "{}: low-passed residual {r} against the code before the change (bound {})", names[ch], bound[ch]);
     }
 }
 
 #[test]
-fn polarisations_age_and_dead_spots_off_are_the_stored_default_render() {
-    // the stored default: a render of the plain string (the code as it stands), the samples before the buzz
+fn polarisations_age_and_dead_spots_off_are_the_plain_string_bit_for_bit() {
+    // The plain string rendered with every new field explicitly off, with an age law at age 0, and by default, are one
+    // render, bit for bit (computed here, not read from a file: nothing to bless). The golden of the plain string itself
+    // (`polarisation.plain.golden`, `lm_modeling::golden`'s revision policy and `LM_BLESS=1`) pins it between changes.
     let keep = BUZZ_AT * CHANNELS;
-    let golden = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/polarisation_default_ref.f32");
-    if std::env::var_os("LM_WRITE_GOLDEN").is_some() {
-        let bytes: Vec<u8> = legacy_samples(&base())[..keep].iter().flat_map(|v| v.to_le_bytes()).collect();
-        std::fs::write(golden, bytes).unwrap();
-    }
-    let reference = read_f32("polarisation_default_ref.f32");
-    assert_eq!(reference.len(), keep);
-    let check = |label: &str, p: &StringParams| {
+    let plain: Vec<f32> = legacy_samples(&base())[..keep].to_vec();
+    let same = |label: &str, p: &StringParams| {
         let now = legacy_samples(p);
-        for ch in 0..CHANNELS {
-            let (mut num, mut den) = (0.0f64, 0.0f64);
-            for n in 0..BUZZ_AT {
-                num += f64::from(now[n * CHANNELS + ch] - reference[n * CHANNELS + ch]).powi(2);
-                den += f64::from(reference[n * CHANNELS + ch]).powi(2);
-            }
-            // 1e-6 normalised: the same arithmetic (a different platform's fused multiply-adds are far below it)
-            assert!(num <= 1e-12 * den.max(1e-30) + 1e-30, "{label}: channel {ch} moved from the stored default: {}", (num / den.max(1e-30)).sqrt());
-        }
+        assert!(now[..keep].iter().zip(&plain).all(|(a, b)| a.to_bits() == b.to_bits()), "{label}: not the plain string");
     };
-    check("default", &base());
-    check(
-        "every new field explicitly off",
-        &StringParams { polarisation: PolarisationParams::OFF, age: 0.0, age_law: AgeLaw::NEW, dead_spots: None, ..base() },
-    );
-    // an age law with age 0 changes nothing either (pitch ratio exactly 1, no beats, no loss)
-    check("age 0 under the used-bass law", &base().aged(0.0, &AgeLaw::USED_BASS));
-    // and the stored default is not trivially equal to anything: a string of one cent less is far from it
+    same("every new field explicitly off", &StringParams { polarisation: PolarisationParams::OFF, age: 0.0, age_law: AgeLaw::NEW, dead_spots: None, ..base() });
+    same("age 0 under the used-bass law", &base().aged(0.0, &AgeLaw::USED_BASS));
+    // and the comparison can tell strings apart: a string of one cent less is far from it
     let off = legacy_samples(&StringParams { pitch_hz: 82.4 * 0.99, ..base() });
-    assert!(residual(&off, &reference_padded(&reference, off.len()), 0, 0..BUZZ_AT) > 0.05, "the check can tell strings apart");
+    let mut padded = plain.clone();
+    padded.resize(off.len(), 0.0);
+    assert!(residual(&off, &padded, 0, 0..BUZZ_AT) > 0.05, "the check can tell strings apart");
+    // the golden: the six channels one after the other as one signal
+    let mono: Vec<f32> = (0..CHANNELS).flat_map(|ch| plain.iter().skip(ch).step_by(CHANNELS).copied()).collect();
+    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "polarisation.plain", 1, &mono, 48_000.0) {
+        panic!("{m}");
+    }
 }
 
 fn reference_padded(r: &[f32], n: usize) -> Vec<f32> {

@@ -11,6 +11,7 @@
         "balance": 5.0,
         "bass": 5.0,
         "mid": 5.0,
+        "pluck_at": 0.09000000357627869,
         "tone": 10.0,
         "treble": 5.0,
         "volume": 10.0,
@@ -21,14 +22,13 @@
       "performer_profile": "studio",
       "pickup_select": "rhythm",
       "playing_noises": "subtle",
-      "pluck_position": "middle",
       "stage_feedback": "off",
       "string_age": "new",
-      "strings": "roundwound",
+      "strings": "stock",
       "technique": "finger",
       "tuning": "standard",
       "vibrato": "none"
     },
-    "version": 6
+    "version": 7
   }
 }

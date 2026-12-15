@@ -40,8 +40,7 @@ use crate::models::stingray::STINGRAY_RIG;
 use crate::couple::stage_feedback::{FeedbackMode, MAX_STRINGS as FB_STRINGS, StageFeedback, StageFeedbackParams};
 use crate::pickup::AdaptError;
 use crate::preset::{PresetError, Resolve};
-use crate::resonate::{DesignTable, StringParams, T60Curve, TuningGrid, Waveguide};
-use std::sync::{Arc, Mutex};
+use crate::resonate::{StringParams, T60Curve, TuningGrid, Waveguide};
 use crate::stage::{
     ContinuousControl, Exciter, Feedback, NoAcoustic, NoBody, NoParams, Pickup, Resonator, Stage, SumCoupling,
     SumParams, MAX_TAPS,
@@ -106,8 +105,12 @@ impl From<PresetError> for BuildError {
 /// The string set and its age: what the design tables depend on (built off the audio thread)
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Build {
-    /// Flatwound strings (a variation of the model) instead of roundwound
+    /// Flatwound strings (a variation of the model) instead of the model's own or roundwound; wins over `stock`
     pub flatwound: bool,
+    /// The model's own strings (its preset's `strings`: roundwound nickel for the Precision, the Jazzes and the
+    /// StingRay, the six-string roundwound set of the SR506, the flatwounds of the Höfner), not the reference roundwound
+    /// set. `false` is the reference roundwound set whatever the model.
+    pub stock: bool,
     /// New (0) to very old (1)
     pub age: f32,
     /// The gauge of the set
@@ -122,7 +125,7 @@ pub struct Build {
 
 impl Default for Build {
     fn default() -> Self {
-        Self { flatwound: false, age: 0.0, gauge: Gauge::Medium, tuning: Tuning::Standard, strings: STRINGS as u8, model: BassModel::Precision }
+        Self { flatwound: false, stock: true, age: 0.0, gauge: Gauge::Medium, tuning: Tuning::Standard, strings: STRINGS as u8, model: BassModel::Precision }
     }
 }
 
@@ -160,6 +163,15 @@ pub enum BassModel {
 }
 
 impl BassModel {
+    /// The strings the model is sold with: its preset's string set.
+    pub fn stock_strings(self) -> &'static crate::preset::Layer<crate::components::StringSetO> {
+        match self {
+            BassModel::Hofner => &hofner_500_1::HOFNER_FLATWOUND_30,
+            BassModel::Sr506 => &ROUNDWOUND_NICKEL_6_032_130,
+            BassModel::Precision | BassModel::JazzV | BassModel::Jazz | BassModel::StingRay => &ROUNDWOUND_NICKEL_045_105,
+        }
+    }
+
     /// Strings
     pub fn strings(self) -> u8 {
         match self {
@@ -664,13 +676,21 @@ fn string_params(l: &StringLayout, s: usize, build: &Build, excite_pos: f32) -> 
         tuning: TuningGrid::equal(440.0),
         ..StringParams::default()
     };
-    if !build.flatwound && build.age <= 0.0 {
-        return Ok(base);
-    }
     // the string set's own change of loss, inharmonicity, pitch drift and false beats (`StringSet::string_params`)
     let reference = ROUNDWOUND_NICKEL_045_105.try_resolve()?;
-    let set = if build.flatwound { FLATWOUND_SS.try_resolve()? } else { reference };
+    let set = build_set(build)?;
     Ok(set.string_params(&base, &reference, build.age.clamp(0.0, 1.0)))
+}
+
+/// The string set a build plays: flat when asked, else the model's own, else the reference roundwound.
+fn build_set(build: &Build) -> Result<StringSet, BuildError> {
+    Ok(if build.flatwound {
+        FLATWOUND_SS.try_resolve()?
+    } else if build.stock {
+        build.model.stock_strings().try_resolve()?
+    } else {
+        ROUNDWOUND_NICKEL_045_105.try_resolve()?
+    })
 }
 
 /// The exciters of a string: the impedance `Z = sqrt(T mu)` comes from the string set and goes to every exciter
@@ -690,66 +710,8 @@ fn voice_params(l: &StringLayout, s: usize) -> Result<VoiceParams, BuildError> {
 }
 
 fn noise_config(l: &StringLayout, s: usize, build: &Build, amount: f32) -> NoiseConfig {
-    let winding = if build.flatwound { Winding::Flat } else { Winding::Round };
+    let winding = build_set(build).map_or(Winding::Round, |set| set.winding);
     NoiseConfig { amount, ..NoiseConfig::for_string(winding, l.gauge_mm[s], l.scale_m) }
-}
-
-/// The design tables of the strings of the last string sets built, kept alive: a table takes seconds to design (all
-/// the keys a string can play, on every core) and a rebuild for the same string set and rate (a change of technique,
-/// of style, of volume: any field of the instrument) finds it again instead of designing it. At most [`KEEP_SETS`]
-/// sets, the oldest dropped first (a table is tens of kilobytes)
-static KEPT: Mutex<Vec<KeptSet>> = Mutex::new(Vec::new());
-
-/// How many string sets' tables are kept (round and flat, a few ages, a few rates)
-pub const KEEP_SETS: usize = 16;
-
-struct KeptSet {
-    flatwound: bool,
-    age: f32,
-    gauge: Gauge,
-    tuning: Tuning,
-    strings: u8,
-    /// the scale and the frets: two instruments with the same strings can have other lengths (the Höfner's 30 in)
-    scale_m: f32,
-    frets: u8,
-    rate: f32,
-    tables: Vec<Arc<DesignTable>>,
-}
-
-fn keep_tables(chain: &mut BassChain, build: &Build, rate: SampleRate) {
-    let layout = build.layout();
-    let tables: Vec<Arc<DesignTable>> =
-        (0..usize::from(build.strings)).filter_map(|s| chain.bank_mut().get_mut(s).map(|e| Arc::clone(e.resonator.table()))).collect();
-    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(i) = kept.iter().position(|k| {
-        k.flatwound == build.flatwound
-            && k.age == build.age
-            && k.gauge == build.gauge
-            && k.tuning == build.tuning
-            && k.strings == build.strings
-            && k.scale_m == layout.scale_m
-            && k.frets == layout.frets
-            && k.rate == rate.hz()
-    }) {
-        // most recent last
-        let k = kept.remove(i);
-        kept.push(k);
-        return;
-    }
-    kept.push(KeptSet {
-        flatwound: build.flatwound,
-        age: build.age,
-        gauge: build.gauge,
-        tuning: build.tuning,
-        strings: build.strings,
-        scale_m: layout.scale_m,
-        frets: layout.frets,
-        rate: rate.hz(),
-        tables,
-    });
-    while kept.len() > KEEP_SETS {
-        kept.remove(0);
-    }
 }
 
 /// Wave-unit force on a string per volt of the feedback path's output. The path's gains (0.3, 0.9) are those of the
@@ -887,7 +849,6 @@ impl PrecisionChain {
             acoustic: NoParams,
         };
         let mut chain = BassChain::with_elements(&cp, &per, rate);
-        keep_tables(&mut chain, build, rate);
         let tap_src = chain.pickup().tap_positions();
         let tap_count = tap_src.len().min(MAX_TAPS);
         let mut taps = [0.0; MAX_TAPS];
@@ -1433,7 +1394,7 @@ impl FingeringPolicy for StringPolicy {
 
 /// The articulations of the Precision: fingertip, pick, slap, pop and the muted finger (keyswitch offsets 0 to 4 and
 /// the CC lane's quarters). The legato ones (hammer-on, pull-off) are not offered yet: a legato note would need the
-/// fingering to keep the string of the held note (TODO with the position policy)
+/// fingering to keep the string of the held note (not done: a later step of the position policy)
 pub static ARTICULATIONS: ArticulationMap = ArticulationMap {
     available: ArticulationSet::of(&[
         Articulation::Fingerstyle,

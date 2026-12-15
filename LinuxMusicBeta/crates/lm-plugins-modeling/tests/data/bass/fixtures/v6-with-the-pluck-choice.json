@@ -1,0 +1,29 @@
+{
+  "articulation_cc": 32,
+  "bass_switch": "on",
+  "gauge": "medium",
+  "hand_firmness": "normal",
+  "keyswitch_base": 22,
+  "model": "hofner",
+  "params": {
+    "balance": 5.0,
+    "bass": 5.0,
+    "mid": 5.0,
+    "tone": 7.0,
+    "treble": 5.0,
+    "volume": 10.0,
+    "volume_2": 10.0
+  },
+  "performer_amount": 0.5,
+  "performer_ornaments": false,
+  "performer_profile": "studio",
+  "pickup_select": "solo",
+  "playing_noises": "subtle",
+  "pluck_position": "neck",
+  "stage_feedback": "off",
+  "string_age": "new",
+  "strings": "flatwound",
+  "technique": "pick",
+  "tuning": "standard",
+  "vibrato": "none"
+}
