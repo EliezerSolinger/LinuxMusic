@@ -65,8 +65,8 @@ pub use processor::{
 };
 pub use program::{
     AUTOMATION_GRID, AudioItem, AudioSource, AutomationMode, ChannelMix, CountIn, Feed, HostParam, ItemEvent,
-    ItemEventKind, LiveKeys, Metronome, MidiItem, MidiOutRoute, MidiTiming, NodeDesc, NodeKind, OutputRoute, ParamInfo,
-    PortRoute, Program, ProgramBuilder, Rate, Strip, TransportSettings,
+    ItemEventKind, LeadRings, LiveKeys, Metronome, MidiItem, MidiOutRoute, MidiTiming, NodeDesc, NodeKind, OutputRoute, ParamInfo,
+    PortRoute, Program, ProgramBuilder, Rate, Split, Strip, TransportSettings,
 };
 pub use renderer::{
     BlockReport, DeviceBlock, MAX_TAPS, PROTECTION_THRESHOLD, RecordSpan, Renderer, TAIL_SECONDS, TAP_BASE,

@@ -746,6 +746,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("vca", FieldKind::Int { min: 0, max: 8 }).optional())
             .field(FieldSpec::new("monitor", FieldKind::Real { min: 0.0, max: 4.0 }).optional())
             .field(FieldSpec::new("fx", FieldKind::Int { min: 0, max: 4 }).optional())
+            // Solo-safe (docs/mixagem-auditoria.md, M-1): a solo never silences this channel (absent = false; the
+            // effect returns are solo-safe when the project starts)
+            .field(FieldSpec::new("soloSafe", FieldKind::Bool).optional())
             .field(fx_send(1))
             .field(fx_send(2))
             .field(fx_send(3))

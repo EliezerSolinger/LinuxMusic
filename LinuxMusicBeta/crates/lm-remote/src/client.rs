@@ -360,7 +360,13 @@ enum Dl {
     Finish,
 }
 
-fn download_thread(part: PathBuf, to: PathBuf, rx: Receiver<Dl>, written: Arc<AtomicU64>, result: Arc<Mutex<Option<Result<()>>>>) {
+fn download_thread(
+    part: PathBuf,
+    to: PathBuf,
+    rx: Receiver<Dl>,
+    written: Arc<AtomicU64>,
+    result: Arc<Mutex<Option<Result<()>>>>,
+) {
     let io = |e: std::io::Error| Error::new("remote.download.write").arg("error", e.to_string());
     let run = || -> Result<bool> {
         use std::io::Write;
@@ -372,7 +378,13 @@ fn download_thread(part: PathBuf, to: PathBuf, rx: Receiver<Dl>, written: Arc<At
                     if let Some(dir) = part.parent() {
                         std::fs::create_dir_all(dir).map_err(io)?;
                     }
-                    let f = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&part).map_err(io)?;
+                    let f = std::fs::OpenOptions::new()
+                        .create(true)
+                        .read(true)
+                        .write(true)
+                        .truncate(false)
+                        .open(&part)
+                        .map_err(io)?;
                     // what the part holds past the offset is not trusted
                     f.set_len(offset).map_err(io)?;
                     let mut f = f;
@@ -643,6 +655,8 @@ pub struct RemotePort {
     status: Value,
     /// The interface document (I-3.8) and the learn under way (I-21.2), as the server last sent them
     ui: Value,
+    /// The plugins the server's registry has (they came with the snapshot): what the explorers list
+    plugins: Vec<lm_port::PluginInfo>,
     learning: Option<lm_port::LearnId>,
     /// The interface's mapped actions not yet drained, and the raw MIDI activity with its own counter
     midi_ui: Vec<lm_port::MidiUiAction>,
@@ -745,7 +759,11 @@ impl RemotePort {
         Self::start(cfg).wait()
     }
 
-    fn from_welcome(cfg: ClientConfig, w: Welcome) -> Result<RemotePort> {
+    fn from_welcome(mut cfg: ClientConfig, w: Welcome) -> Result<RemotePort> {
+        // (the project may hold third-party plugins: their types are known before the tree is read)
+        if let Some(ext) = w.snapshot.get("externals") {
+            cfg.schemas = c::widened(&cfg.schemas, ext)?;
+        }
         let root = get(&w.snapshot, "root")?.clone();
         let doc = Document::from_root(Arc::clone(&cfg.schemas), lm_doc::PROJECT, root, mirror_options())?.document;
         let telemetry = TelemetryView {
@@ -783,6 +801,7 @@ impl RemotePort {
             prefs: Value::NULL,
             status: Value::NULL,
             ui: Value::NULL,
+            plugins: Vec::new(),
             learning: None,
             midi_ui: Vec::new(),
             midi_activity: std::collections::VecDeque::new(),
@@ -857,11 +876,25 @@ impl RemotePort {
         self.status = get(s, "status")?.clone();
         // the additions of 20/11 (absent from an older server)
         self.ui = s.get("ui").cloned().unwrap_or(Value::NULL);
+        self.plugins = s.get("plugins").map(c::plugins_from).unwrap_or_default();
+        self.adopt_externals(s)?;
         self.learning = s.get("learning").and_then(Value::as_int).map(|l| l as u64);
         self.telemetry.hand_won = s.get("hand_won").map(c::hand_won_from).transpose()?.unwrap_or_default();
         self.flags(s)?;
         self.notices = c::list(s, "notices")?.map(c::notice_from).collect::<Result<_>>()?;
         self.activity = c::list(s, "activity")?.map(c::operation_from).collect::<Result<_>>()?;
+        Ok(())
+    }
+
+    /// The third-party plugins' schemas of the server (a snapshot, or an update after a scan): the types the mirror
+    /// of the project did not know are added to it, so that nodes of those plugins read and show
+    fn adopt_externals(&mut self, v: &Value) -> Result<()> {
+        let Some(ext) = v.get("externals") else { return Ok(()) };
+        let widened = c::widened(&self.cfg.schemas, ext)?;
+        if !Arc::ptr_eq(&widened, &self.cfg.schemas) {
+            self.doc.widen(Arc::clone(&widened), None)?;
+            self.cfg.schemas = widened;
+        }
         Ok(())
     }
 
@@ -943,7 +976,11 @@ impl RemotePort {
             self.connection = Connection::Failed(e);
             return;
         }
-        self.set_link_notice("remote.link.lost", lm_port::Severity::Warning, vec![("server", Value::text(self.server_name.as_str()))]);
+        self.set_link_notice(
+            "remote.link.lost",
+            lm_port::Severity::Warning,
+            vec![("server", Value::text(self.server_name.as_str()))],
+        );
         let since = match &self.connection {
             Connection::Reconnecting { since, .. } => *since,
             _ => Instant::now(),
@@ -1015,12 +1052,18 @@ impl RemotePort {
 
     fn resync(&mut self, w: Welcome) -> Result<()> {
         self.traffic.snapshots += w.bytes;
+        // (plugins scanned since the last connection: their types first, then the tree that may hold them)
+        self.adopt_externals(&w.snapshot)?;
         let root = get(&w.snapshot, "root")?.clone();
         self.doc.mirror(root, None)?;
         self.session_state(&w.snapshot)?;
         self.server_name = w.server.clone();
         self.connection = Connection::Connected { role: w.role, server: w.server };
-        self.set_link_notice("remote.link.back", lm_port::Severity::Info, vec![("server", Value::text(self.server_name.as_str()))]);
+        self.set_link_notice(
+            "remote.link.back",
+            lm_port::Severity::Info,
+            vec![("server", Value::text(self.server_name.as_str()))],
+        );
         self.live = Some(w.live);
         self.publish_midi_link();
         // the server knows nothing of this machine's devices on a new connection
@@ -1045,8 +1088,9 @@ impl RemotePort {
     fn start_upload(&mut self, id: RequestId) {
         let (Some(job), Some(live)) = (self.uploads.get(&id), &self.live) else { return };
         let (generation, job, out) = (job.generation.load(Ordering::Acquire), Arc::clone(job), live.out.clone());
-        let spawned =
-            std::thread::Builder::new().name("lm-remote-upload".into()).spawn(move || upload_thread(id, job, generation, out));
+        let spawned = std::thread::Builder::new()
+            .name("lm-remote-upload".into())
+            .spawn(move || upload_thread(id, job, generation, out));
         if let Err(e) = spawned {
             self.uploads.remove(&id);
             self.requests.remove(&id);
@@ -1351,6 +1395,10 @@ impl RemotePort {
                 self.updates += 1;
             }
             "state" => self.flags(m)?,
+            "plugins" => {
+                self.plugins = c::plugins_from(get(m, "plugins")?);
+                self.adopt_externals(m)?;
+            }
             "prefs" => self.prefs = get(m, "value")?.clone(),
             "status" => self.status = get(m, "value")?.clone(),
             "ui" => self.ui = get(m, "value")?.clone(),
@@ -1883,6 +1931,64 @@ impl CorePort for RemotePort {
         &self.ui
     }
 
+    /// The value law of a parameter, the one the server's session answers from its compiled ranges and its schemas:
+    /// the plugins' parameters are linear over their schema's range, the desk's faders and sends are the gain law,
+    /// the pan and the insert's wet have their own, the CC rack is stepped, the rest is the field's own range
+    fn param_range(&self, node: NodeId, key: &str) -> Option<lm_port::ParamRange> {
+        use lm_port::{ParamRange, RangeScale};
+        let ty = self.doc.type_of(node)?;
+        if ty == lm_doc::schemas::types::PLUGIN && key != "insert.wet" {
+            let plugin = self.doc.find(node)?.get("plugin")?.as_text()?.to_owned();
+            if let Some(spec) = self.cfg.schemas.resolve_param(&lm_doc::schemas::plugin_type(&plugin), key) {
+                return Some(ParamRange { min: spec.min as f32, max: spec.max as f32, scale: RangeScale::Linear });
+            }
+        }
+        if key.starts_with("cc.") && ty == lm_doc::schemas::types::TRACK {
+            return Some(ParamRange { min: 0.0, max: 127.0, scale: RangeScale::Stepped });
+        }
+        match key {
+            "pan" => return Some(ParamRange::linear(-1.0, 1.0)),
+            "insert.wet" => return Some(ParamRange::linear(0.0, 1.0)),
+            "volume" | "monitor" => return Some(ParamRange { min: 0.0, max: 4.0, scale: RangeScale::Gain }),
+            k if lm_doc::schemas::VCA_GAIN.contains(&k) || lm_doc::schemas::FX_SEND.contains(&k) => {
+                return Some(ParamRange { min: 0.0, max: 4.0, scale: RangeScale::Gain });
+            }
+            _ => {}
+        }
+        // the field's own range (following nested objects)
+        let path = lm_doc::param_path(ty, key);
+        let mut ty = ty;
+        let mut kind = None;
+        for (i, step) in path.iter().enumerate() {
+            let PathStep::Key(k) = step else { break };
+            let f = self.cfg.schemas.find(ty)?.find_field(k)?;
+            if i + 1 < path.len() {
+                match &f.kind {
+                    lm_state::FieldKind::Object(t) => ty = t,
+                    _ => break,
+                }
+            } else {
+                kind = Some(f.kind.clone());
+            }
+        }
+        Some(match kind {
+            Some(lm_state::FieldKind::Real { min, max }) => ParamRange::linear(min as f32, max as f32),
+            Some(lm_state::FieldKind::Int { min, max }) => {
+                ParamRange { min: min as f32, max: max as f32, scale: RangeScale::Stepped }
+            }
+            _ => ParamRange::linear(0.0, 1.0),
+        })
+    }
+
+    fn plugins(&self) -> Vec<lm_port::PluginInfo> {
+        self.plugins.clone()
+    }
+
+    /// A plugin's main schema: the project's schemas have it (the same program on both ends)
+    fn plugin_schema(&self, plugin: &str) -> Option<lm_state::NodeSchema> {
+        self.cfg.schemas.find(&lm_doc::schemas::plugin_type(plugin)).cloned()
+    }
+
     fn set_ui(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
         // shown at once (the server's answer confirms it, or its next `ui` corrects it)
         if let Ok(v) = self.ui.with_path(&path, value.clone()) {
@@ -1972,7 +2078,10 @@ impl CorePort for RemotePort {
     }
 
     fn import_server(&mut self, path: PathBuf) -> Pending<Resource> {
-        self.request(Kind::Imported, Self::message("import_server", [("path", Value::text(path.display().to_string()))]))
+        self.request(
+            Kind::Imported,
+            Self::message("import_server", [("path", Value::text(path.display().to_string()))]),
+        )
     }
 
     fn send_file(&mut self, path: PathBuf, use_: lm_port::FileUse) -> Pending<()> {

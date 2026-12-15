@@ -141,6 +141,7 @@ fn duplicate_lands_on_the_next_bar_line() {
 
 #[test]
 fn channels_for_the_outputs_of_a_multi_output_instrument() {
+    // one strip per output (no duplicate group strip): the drum kit's ports, one each
     let dir = TempDir::new("outputs");
     let mut s = session(&dir);
     s.create(dir.join("song")).expect("create");
@@ -157,17 +158,36 @@ fn channels_for_the_outputs_of_a_multi_output_instrument() {
         .expect("create");
     let channels = s.document().root().get("mixer").and_then(|m| m.get("channels")).cloned().expect("channels");
     let outputs = s.document().find(t).and_then(|v| v.get("outputs").cloned()).expect("outputs");
-    assert_eq!(channels.len(), n0 + 1 + outputs.len());
-    let group = channels.at(n0).and_then(|c| c.get("id")).and_then(Value::as_text).expect("group").to_owned();
+    // the track's own default output plus the "kick" one: two outputs, two strips, nothing else
+    assert_eq!(channels.len(), n0 + outputs.len(), "one strip per output");
     for (i, o) in outputs.items().enumerate() {
-        let ch = channels.at(n0 + 1 + i).expect("channel");
+        let ch = channels.at(n0 + i).expect("channel");
         assert_eq!(o.get("to").and_then(Value::as_text), ch.get("id").and_then(Value::as_text));
-        assert_eq!(ch.get("output").and_then(Value::as_text), Some(group.as_str()));
     }
     settle(&mut s);
     s.document_mut().undo().expect("undo: one step");
     assert_eq!(s.document().root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len), n0);
     let _ = PathStep::key("x");
+}
+
+#[test]
+fn a_track_with_one_output_gets_one_strip_named_after_it() {
+    let dir = TempDir::new("one-output");
+    let mut s = session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let t = add_synth_track(&mut s, "Kick");
+    let n0 = s.document().root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len);
+    let outputs = s.document().find(t).and_then(|v| v.get("outputs").cloned()).expect("outputs");
+    assert_eq!(outputs.len(), 1, "a new track has one output");
+    s.run_action("mixer.create_channels_for_outputs", &Value::object([("track", Value::text(t.to_string()))]))
+        .expect("create");
+    let channels = s.document().root().get("mixer").and_then(|m| m.get("channels")).cloned().expect("channels");
+    assert_eq!(channels.len(), n0 + 1, "one strip, not two");
+    let ch = channels.at(n0).expect("channel");
+    assert_eq!(ch.get("name").and_then(Value::as_text), Some("Kick"));
+    let outputs = s.document().find(t).and_then(|v| v.get("outputs").cloned()).expect("outputs");
+    let o = outputs.at(0).expect("output");
+    assert_eq!(o.get("to").and_then(Value::as_text), ch.get("id").and_then(Value::as_text));
 }
 
 #[test]

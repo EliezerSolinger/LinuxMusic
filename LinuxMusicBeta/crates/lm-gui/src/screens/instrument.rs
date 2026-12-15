@@ -29,8 +29,8 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::envelopes::{self, ShapingView};
 use lm_port::{
-    BrowsePage, EditOp, Feed, FieldKind, Label, Loading, NodeId, NodeSchema, Pending, PluginInfo, Ref, Scale, Target,
-    Topic, Value,
+    BrowsePage, EditOp, Feed, FieldKind, Label, Loading, NodeId, NodeSchema, Pending, PluginInfo, Ref, RequestId,
+    Scale, Target, Topic, Value,
 };
 
 mod note_effects;
@@ -1208,6 +1208,64 @@ pub enum IwPopup {
 /// A preset of the browser service: its entry, its name, whether it is the factory's
 pub type PresetEntry = (lm_port::EntryId, Arc<str>, bool);
 
+/// The presets of a plugin, from the core's Presets page. A core in another process answers later: the list asks,
+/// waits for the answer (`poll`, when the core is heard from) and keeps the last list meanwhile
+#[derive(Default)]
+pub struct PresetList {
+    pub entries: Vec<PresetEntry>,
+    waiting: Option<(RequestId, Arc<str>)>,
+}
+
+impl PresetList {
+    /// Asks for the presets of `plugin`; `true` when the list is the answer already, `false` when it is on its way
+    pub fn ask(&mut self, core: &Entity<Core>, plugin: &str, cx: &mut App) -> bool {
+        if let Some((id, _)) = self.waiting.take() {
+            core.update(cx, |c, _| c.forget_request(id));
+        }
+        match core.update(cx, |c, _| c.browse(BrowsePage::Presets, None, false)) {
+            Pending::Ready(Ok(entries)) => {
+                self.set(entries, plugin);
+                true
+            }
+            Pending::Waiting(id) => {
+                self.waiting = Some((id, Arc::from(plugin)));
+                false
+            }
+            Pending::Ready(Err(_)) => true,
+        }
+    }
+
+    /// Takes the answer if it came; `true` when the list changed
+    pub fn poll(&mut self, core: &Entity<Core>, cx: &mut App) -> bool {
+        let Some((id, plugin)) = self.waiting.clone() else { return false };
+        let Some(answer) = core.update(cx, |c, _| c.take_entries(id)) else { return false };
+        self.waiting = None;
+        self.set(answer.unwrap_or_default(), &plugin);
+        true
+    }
+
+    pub fn loading(&self) -> bool {
+        self.waiting.is_some()
+    }
+
+    fn set(&mut self, entries: Vec<lm_port::BrowseEntry>, plugin: &str) {
+        let mut v: Vec<PresetEntry> = entries
+            .into_iter()
+            .filter(|e| e.info.get("plugin").and_then(Value::as_text) == Some(plugin))
+            .map(|e| (e.id, e.name.clone(), e.factory))
+            .collect();
+        v.sort_by_key(|(_, n, f)| (!f, n.to_lowercase()));
+        self.entries = v;
+    }
+}
+
+/// What a command that needs the presets does when they arrive
+#[derive(Clone, Copy)]
+enum PresetThen {
+    Step(i32),
+    Save,
+}
+
 /// A note's name (MIDI numbering, C4 = 60)
 pub fn note_name(k: f64) -> String {
     const N: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -1221,7 +1279,7 @@ pub fn note_name(k: f64) -> String {
 struct PresetNames(HashMap<NodeId, Arc<str>>);
 impl Global for PresetNames {}
 
-fn preset_name(node: NodeId, cx: &App) -> Option<Arc<str>> {
+pub(crate) fn preset_name(node: NodeId, cx: &App) -> Option<Arc<str>> {
     cx.try_global::<PresetNames>().and_then(|n| n.0.get(&node).cloned())
 }
 
@@ -1254,7 +1312,9 @@ pub struct InstrumentWindow {
     kit_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     lit: Option<(usize, Instant)>,
     /// the presets of the current plugin (the browser service's Presets page), refreshed when the list opens
-    presets: Vec<PresetEntry>,
+    presets: PresetList,
+    /// The command waiting for the presets to come (the arrows and Save need the list)
+    preset_then: Option<PresetThen>,
     editor: EditorState<IwPopup>,
     /// The plugin's own panel (I-22, lm-gui-plugins), for the instrument it was made for
     panel: Option<(NodeId, Arc<str>, AnyView, Subscription)>,
@@ -1298,7 +1358,7 @@ impl ParamHost<IwPopup> for InstrumentWindow {
                 let cur = preset_name(node, cx);
                 let mut items = vec![MenuItem::heading(tr("Factory presets"))];
                 let mut user = false;
-                for (entry, name, factory) in &self.presets {
+                for (entry, name, factory) in &self.presets.entries {
                     if !factory && !user {
                         items.push(MenuItem::heading(tr("Your presets")));
                         user = true;
@@ -1311,7 +1371,9 @@ impl ParamHost<IwPopup> for InstrumentWindow {
                         .checked(cur.as_deref() == Some(&**name)),
                     );
                 }
-                if self.presets.is_empty() {
+                if self.presets.loading() {
+                    items.push(MenuItem::heading(tr("Loading…")));
+                } else if self.presets.entries.is_empty() {
                     items.push(MenuItem::heading(tr("No presets")));
                 }
                 items
@@ -1339,7 +1401,7 @@ impl ParamHost<IwPopup> for InstrumentWindow {
 
 impl InstrumentWindow {
     pub fn new(scx: ScreenCx, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&scx.core, |_, _, cx| cx.notify());
+        let observe = cx.observe(&scx.core, |w: &mut Self, _, cx| w.presets_arrived(cx));
         // the notes end when the window closes
         let core = scx.core.clone();
         let release = cx.on_release(move |w, cx| w.live.release_all(&core, cx));
@@ -1375,7 +1437,8 @@ impl InstrumentWindow {
             panel_bounds: Rc::new(Cell::new(None)),
             kit_bounds: Rc::new(Cell::new(None)),
             lit: None,
-            presets: Vec::new(),
+            presets: PresetList::default(),
+            preset_then: None,
             editor: EditorState::default(),
             panel: None,
             _subs: vec![observe, release],
@@ -1415,15 +1478,16 @@ impl InstrumentWindow {
                         }
                         lm_gui_plugins::PanelEvent::Grab(_) => {}
                     });
-                let keys = cx.subscribe_in(&entity, window, |w, _, e: &lm_gui_plugins::zynface::ZynEvent, window, cx| {
-                    use lm_gui_plugins::zynface::ZynEvent as Ev;
-                    match e {
-                        Ev::Preset(d) => w.step_preset(*d, cx),
-                        // (a bank is a page of sixteen presets of the list)
-                        Ev::Bank(d) => w.step_preset(*d * 16, cx),
-                        Ev::Browse => w.scx.open(Screen::Browser, None, window, cx),
-                    }
-                });
+                let keys =
+                    cx.subscribe_in(&entity, window, |w, _, e: &lm_gui_plugins::zynface::ZynEvent, window, cx| {
+                        use lm_gui_plugins::zynface::ZynEvent as Ev;
+                        match e {
+                            Ev::Preset(d) => w.step_preset(*d, cx),
+                            // (a bank is a page of sixteen presets of the list)
+                            Ev::Bank(d) => w.step_preset(*d * 16, cx),
+                            Ev::Browse => w.scx.open(Screen::Browser, None, window, cx),
+                        }
+                    });
                 return Some((node, plugin, entity.into(), Subscription::join(binding, keys)));
             }
             let entity = lm_gui_plugins::open_entity(&plugin, node, self.scx.core.clone(), cx)?;
@@ -1536,18 +1600,25 @@ impl InstrumentWindow {
         self.set_track(Some(next), cx);
     }
 
-    /// The presets of a plugin, from the browser service's Presets page (Waiting keeps the last list)
-    fn refresh_presets(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        let r = self.scx.core.update(cx, |core, _| core.port_mut().browse(BrowsePage::Presets, None, false));
-        if let Pending::Ready(Ok(entries)) = r {
-            let mut v: Vec<PresetEntry> = entries
-                .into_iter()
-                .filter(|e| e.info.get("plugin").and_then(Value::as_text) == Some(plugin))
-                .map(|e| (e.id, e.name.clone(), e.factory))
-                .collect();
-            v.sort_by_key(|(_, n, f)| (!f, n.to_lowercase()));
-            self.presets = v;
+    /// The presets of a plugin, from the core's Presets page (a core in another process answers later: the list keeps
+    /// the last one meanwhile and the commands that need it wait). `true` when the list is the answer
+    fn refresh_presets(&mut self, plugin: &str, cx: &mut Context<Self>) -> bool {
+        let core = self.scx.core.clone();
+        self.presets.ask(&core, plugin, cx)
+    }
+
+    /// The core was heard from: the presets may be here, and a command waited for them
+    fn presets_arrived(&mut self, cx: &mut Context<Self>) {
+        let core = self.scx.core.clone();
+        if self.presets.poll(&core, cx)
+            && let Some(then) = self.preset_then.take()
+        {
+            match then {
+                PresetThen::Step(d) => self.step_preset_now(d, cx),
+                PresetThen::Save => self.save_preset_now(cx),
+            }
         }
+        cx.notify();
     }
 
     fn load_preset(&mut self, node: NodeId, entry: lm_port::EntryId, name: Arc<str>, cx: &mut Context<Self>) {
@@ -1558,26 +1629,45 @@ impl InstrumentWindow {
     }
 
     fn step_preset(&mut self, d: i32, cx: &mut Context<Self>) {
-        let Some((node, plugin)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
-        self.refresh_presets(&plugin, cx);
-        if self.presets.is_empty() {
+        let Some((_, plugin)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
+        if self.refresh_presets(&plugin, cx) {
+            self.step_preset_now(d, cx);
+        } else {
+            self.preset_then = Some(PresetThen::Step(d));
+        }
+    }
+
+    fn step_preset_now(&mut self, d: i32, cx: &mut Context<Self>) {
+        let Some((node, _)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
+        if self.presets.entries.is_empty() {
             return;
         }
         let cur = preset_name(node, cx);
         let at = cur
-            .and_then(|c| self.presets.iter().position(|p| p.1 == c))
+            .and_then(|c| self.presets.entries.iter().position(|p| p.1 == c))
             .map_or(if d > 0 { -1 } else { 0 }, |k| k as i32);
-        let (entry, name, _) = self.presets[(at + d).rem_euclid(self.presets.len() as i32) as usize].clone();
+        let (entry, name, _) =
+            self.presets.entries[(at + d).rem_euclid(self.presets.entries.len() as i32) as usize].clone();
         self.load_preset(node, entry, name, cx);
     }
 
     fn save_preset(&mut self, cx: &mut Context<Self>) {
-        let Some((node, plugin)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
-        self.refresh_presets(&plugin, cx);
+        let Some((_, plugin)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
+        if self.refresh_presets(&plugin, cx) {
+            self.save_preset_now(cx);
+        } else {
+            self.preset_then = Some(PresetThen::Save);
+        }
+    }
+
+    fn save_preset_now(&mut self, cx: &mut Context<Self>) {
+        let Some((node, _)) = self.track_view(cx).and_then(|t| t.instrument) else { return };
         let base = preset_name(node, cx).map_or_else(|| tr("Preset").to_string(), |n| n.to_string());
         let base = base.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == ' ').to_string();
-        let name =
-            (1..).map(|k| format!("{base} {k}")).find(|n| !self.presets.iter().any(|p| &*p.1 == n)).unwrap_or(base);
+        let name = (1..)
+            .map(|k| format!("{base} {k}"))
+            .find(|n| !self.presets.entries.iter().any(|p| &*p.1 == n))
+            .unwrap_or(base);
         let params = Value::object([("node", Value::text(node.to_string())), ("name", Value::text(name.as_str()))]);
         let core = self.scx.core.clone();
         run_action(&core, "plugin.save_preset", params, cx);

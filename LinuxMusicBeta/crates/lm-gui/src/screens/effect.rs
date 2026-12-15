@@ -13,20 +13,20 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, AnyView, Bounds, Context, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    Pixels, Render, Subscription, Window, canvas, div, prelude::*, px,
+    AnyElement, AnyView, Bounds, Context, Entity, FontWeight, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Render, Subscription, Window, canvas, div, prelude::*, px,
 };
-use lm_port::{BrowsePage, EditOp, Feed, Loading, NodeId, Pending, PluginInfo, Ref, Target, Topic, Value};
+use lm_port::{EditOp, Feed, Loading, NodeId, Pending, PluginInfo, Ref, Target, Topic, Value};
 
 use super::ScreenCx;
-use crate::ui::gradient::{Along, Gradient};
-use super::rack_flow::{self, COLUMNS, Home, Rect, Slot};
 use super::instrument::{
-    EditorState, MenuItem, ParamHost, Popup, PresetEntry, apply_ops, cancel_target, controls_of, drag_end, drag_move,
+    EditorState, MenuItem, ParamHost, Popup, PresetList, apply_ops, cancel_target, controls_of, drag_end, drag_move,
     grouped, plugin_chip, plugin_name, popup_layer, run_action, schema_of,
 };
+use super::rack_flow::{self, COLUMNS, Home, Rect, Slot};
 use crate::core::Core;
 use crate::model::{self, ChannelView, PluginView};
+use crate::ui::gradient::{Along, Gradient};
 use crate::ui::{THEME, button, c, caption, loading_component, tr, trf};
 
 /// The points among the rack's sections (lm-doc's `INSERT_POINTS`, P-20)
@@ -119,7 +119,12 @@ pub(crate) fn rack_cheek() -> gpui::Div {
 
 /// A row of the rack: what it holds between its two ears
 pub(crate) fn rack_row(ear_w: f32, content: impl IntoElement) -> gpui::Div {
-    div().flex().flex_none().child(rack_ear(ear_w)).child(div().flex_1().min_w(px(0.)).child(content)).child(rack_ear(ear_w))
+    div()
+        .flex()
+        .flex_none()
+        .child(rack_ear(ear_w))
+        .child(div().flex_1().min_w(px(0.)).child(content))
+        .child(rack_ear(ear_w))
 }
 
 #[derive(Clone, Debug)]
@@ -178,14 +183,8 @@ fn columns_of(plugin: &str) -> u8 {
 
 /// A blank panel of the rack: the cells a row leaves empty, and the space under a unit shorter than its row
 fn blank_panel(w: f32, h: f32) -> AnyElement {
-    let screw = || {
-        div()
-            .size(px(6.))
-            .rounded(px(3.))
-            .bg(gpui::rgb(0x6c6e72))
-            .border_1()
-            .border_color(gpui::rgb(0x242527))
-    };
+    let screw =
+        || div().size(px(6.)).rounded(px(3.)).bg(gpui::rgb(0x6c6e72)).border_1().border_color(gpui::rgb(0x242527));
     div()
         .w(px(w))
         .h(px(h))
@@ -214,7 +213,7 @@ pub struct EffectWindow {
     slots: Rc<RefCell<HashMap<NodeId, Bounds<Pixels>>>>,
     /// Where the rack's grid was last drawn
     grid: Rc<Cell<Bounds<Pixels>>>,
-    presets: Vec<PresetEntry>,
+    presets: PresetList,
     editor: EditorState<EfPopup>,
     /// The open inserts' own panels (I-22, lm-gui-plugins), by insert, for the plugin they were made for
     panels: HashMap<NodeId, (Arc<str>, AnyView, Subscription)>,
@@ -227,7 +226,11 @@ pub struct EffectWindow {
 
 impl EffectWindow {
     pub fn new(scx: ScreenCx, _window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let observe = cx.observe(&scx.core, |_, _, cx| cx.notify());
+        let observe = cx.observe(&scx.core, |w: &mut Self, _, cx| {
+            let core = w.scx.core.clone();
+            w.presets.poll(&core, cx);
+            cx.notify();
+        });
         let (channel, open) = {
             let chs = model::channels(scx.core.read(cx).port().root());
             match scx.target {
@@ -244,7 +247,7 @@ impl EffectWindow {
             unit_drag: None,
             slots: Rc::default(),
             grid: Rc::default(),
-            presets: Vec::new(),
+            presets: PresetList::default(),
             editor: EditorState::default(),
             panels: HashMap::new(),
             faces: HashMap::new(),
@@ -262,7 +265,8 @@ impl EffectWindow {
 
     /// Opens an insert's controls: its panel in a window of its own when that is large, else pulled out under it
     pub(crate) fn show_insert(&mut self, insert: NodeId, cx: &mut Context<Self>) {
-        let plugin = self.channel_view(cx).and_then(|c| c.inserts.into_iter().find(|x| x.id == insert)).map(|x| x.plugin);
+        let plugin =
+            self.channel_view(cx).and_then(|c| c.inserts.into_iter().find(|x| x.id == insert)).map(|x| x.plugin);
         let Some(plugin) = plugin else { return };
         if lm_gui_plugins::panel_place(&plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
             let title = plugin_name(&self.scx.core.read(cx).port().plugins(), &plugin).to_string();
@@ -320,7 +324,12 @@ impl EffectWindow {
             .enumerate()
             .filter_map(|(k, x)| {
                 let b = slots.get(&x.id)?;
-                let r = Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() };
+                let r = Rect {
+                    x: b.origin.x.as_f32(),
+                    y: b.origin.y.as_f32(),
+                    w: b.size.width.as_f32(),
+                    h: b.size.height.as_f32(),
+                };
                 Some((k, r, columns_of(&x.plugin) == COLUMNS))
             })
             .collect()
@@ -378,26 +387,12 @@ impl EffectWindow {
     }
 
     fn refresh_presets(&mut self, plugin: &str, cx: &mut Context<Self>) {
-        let r = self.scx.core.update(cx, |core, _| core.port_mut().browse(BrowsePage::Presets, None, false));
-        if let Pending::Ready(Ok(entries)) = r {
-            let mut v: Vec<PresetEntry> = entries
-                .into_iter()
-                .filter(|e| e.info.get("plugin").and_then(Value::as_text) == Some(plugin))
-                .map(|e| (e.id, e.name.clone(), e.factory))
-                .collect();
-            v.sort_by_key(|(_, n, f)| (!f, n.to_lowercase()));
-            self.presets = v;
-        }
+        let core = self.scx.core.clone();
+        self.presets.ask(&core, plugin, cx);
     }
 
     /// The legacy's card for one insert
-    fn card(
-        &self,
-        index: usize,
-        x: &PluginView,
-        plugins: &[PluginInfo],
-        cx: &Context<Self>,
-    ) -> AnyElement {
+    fn card(&self, index: usize, x: &PluginView, plugins: &[PluginInfo], cx: &Context<Self>) -> AnyElement {
         let id = x.id;
         let on = !x.bypass;
         let info = plugins.iter().find(|p| p.id == x.plugin);
@@ -485,9 +480,11 @@ impl EffectWindow {
                         .on_click(cx.listener(move |w, _, _, cx| {
                             // a panel too large for the dock opens in a window of its own
                             if lm_gui_plugins::panel_place(&gear_plugin) == Some(lm_gui_plugins::PanelPlace::Popup) {
-                                let title = plugin_name(&w.scx.core.read(cx).port().plugins(), &gear_plugin).to_string();
+                                let title =
+                                    plugin_name(&w.scx.core.read(cx).port().plugins(), &gear_plugin).to_string();
                                 let plugin = gear_plugin.clone();
-                                let _ = w.scx.workspace.update(cx, |ws, cx| ws.open_plugin_popup(id, &plugin, title, cx));
+                                let _ =
+                                    w.scx.workspace.update(cx, |ws, cx| ws.open_plugin_popup(id, &plugin, title, cx));
                                 return;
                             }
                             if let Some(k) = w.open.iter().position(|x| *x == id) {
@@ -731,7 +728,9 @@ impl EffectWindow {
                 .text_color(gpui::rgb(0x101112))
                 .child("+")
                 .cursor_pointer()
-                .tooltip(|window, cx| gpui_component::tooltip::Tooltip::new(tr("Open large in a window")).build(window, cx))
+                .tooltip(|window, cx| {
+                    gpui_component::tooltip::Tooltip::new(tr("Open large in a window")).build(window, cx)
+                })
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |w, _, _, cx| {
                     let title = plugin_name(&w.scx.core.read(cx).port().plugins(), &plugin).to_string();
@@ -1001,6 +1000,7 @@ impl ParamHost<EfPopup> for EffectWindow {
                 let ins = *ins;
                 let mut items: Vec<MenuItem<Self>> = self
                     .presets
+                    .entries
                     .iter()
                     .map(|(entry, name, _)| {
                         let entry = *entry;
@@ -1014,7 +1014,9 @@ impl ParamHost<EfPopup> for EffectWindow {
                         })
                     })
                     .collect();
-                if items.is_empty() {
+                if self.presets.loading() {
+                    items.push(MenuItem::heading(tr("Loading…")));
+                } else if items.is_empty() {
                     items.push(MenuItem::heading(tr("No presets")));
                 }
                 items
@@ -1168,19 +1170,15 @@ impl Render for EffectWindow {
                 div()
                     .flex()
                     .flex_none()
-                    .child(
-                        rack_ear_with(EAR_W, left).cursor_grab().on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(first_id, ev.position, cx)),
-                        ),
-                    )
+                    .child(rack_ear_with(EAR_W, left).cursor_grab().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(first_id, ev.position, cx)),
+                    ))
                     .child(div().w(px(UNIT_W)).h(px(h)).flex().children(cells))
-                    .child(
-                        rack_ear_with(EAR_W, right).cursor_grab().on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(last_id, ev.position, cx)),
-                        ),
-                    )
+                    .child(rack_ear_with(EAR_W, right).cursor_grab().on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |w, ev: &MouseDownEvent, _, cx| w.begin_drag(last_id, ev.position, cx)),
+                    ))
                     .into_any_element(),
             );
             for p in &row {
@@ -1194,6 +1192,19 @@ impl Render for EffectWindow {
         }
         if ch.inserts.is_empty() {
             rows.push(caption(tr("No effects")).into_any_element());
+            // the add affordance where the eye is: in the empty rack, as well as the footer's button
+            rows.push(
+                button("ef-add-empty", tr("Add effect"), false, 0)
+                    .h(px(24.))
+                    .w_full()
+                    .debug_selector(|| "ef-add-empty".into())
+                    .on_click(cx.listener(|w, _, _, cx| {
+                        if let Some(channel) = w.channel {
+                            super::effect_picker::open(w.scx.core.clone(), channel, None, cx);
+                        }
+                    }))
+                    .into_any_element(),
+            );
         }
         // while a unit is dragged: a lit bar where it would drop (relative to the grid, which holds it)
         let marker = self.unit_drag.as_ref().filter(|d| d.moved).and_then(|d| {
@@ -1201,7 +1212,12 @@ impl Render for EffectWindow {
             let from = ch.inserts.iter().position(|x| x.id == d.id)?;
             rack_flow::target_index(from, slot)?;
             let b = *self.slots.borrow().get(&ch.inserts[slot.item].id)?;
-            let r = Rect { x: b.origin.x.as_f32(), y: b.origin.y.as_f32(), w: b.size.width.as_f32(), h: b.size.height.as_f32() };
+            let r = Rect {
+                x: b.origin.x.as_f32(),
+                y: b.origin.y.as_f32(),
+                w: b.size.width.as_f32(),
+                h: b.size.height.as_f32(),
+            };
             let (bar, vertical) = rack_flow::marker(r, cols[slot.item] == COLUMNS, slot.after, 4.0);
             let o = self.grid.get().origin;
             Some((bar.x - o.x.as_f32(), bar.y - o.y.as_f32(), bar.w, bar.h, vertical))
@@ -1303,9 +1319,7 @@ impl Render for EffectWindow {
                                     .flex_col()
                                     .bg(gpui::rgb(0x121314))
                                     .relative()
-                                    .child(
-                                        canvas(move |b, _, _| grid.set(b), |_, _, _, _| {}).absolute().size_full(),
-                                    )
+                                    .child(canvas(move |b, _, _| grid.set(b), |_, _, _, _| {}).absolute().size_full())
                                     .children(rows)
                                     .children(marker.map(|(x, y, w, h, _)| {
                                         div()
@@ -1318,10 +1332,7 @@ impl Render for EffectWindow {
                                             .bg(c(THEME.yellow))
                                             .shadow_sm()
                                     }))
-                                    .child(
-                                        rack_row(EAR_W, div().h(px(UNIT_U)).bg(gpui::rgb(0x08080a)))
-                                            .flex_1(),
-                                    ),
+                                    .child(rack_row(EAR_W, div().h(px(UNIT_U)).bg(gpui::rgb(0x08080a))).flex_1()),
                             )
                             .child(rack_cheek()),
                     ),

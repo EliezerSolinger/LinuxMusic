@@ -321,7 +321,7 @@ pub type FieldVisitor<'a> = dyn FnMut(&[PathStep], &'static str, &FieldKind, &Va
 pub const PARAMS_KEY: &str = "params";
 
 /// All the node types, by name. Built at start-up, then immutable
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SchemaRegistry {
     types: BTreeMap<&'static str, NodeSchema>,
 }

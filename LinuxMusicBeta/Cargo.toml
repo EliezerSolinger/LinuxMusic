@@ -139,6 +139,18 @@ lto = "thin"
 
 [profile.dev.package."*"]
 opt-level = 2
+# Dependencies keep no debug info in dev and test builds: the workspace crates keep line tables (backtraces), and the
+# dependency symbols were most of the size of each test binary (docs/implementacao.md, "Disco limitado")
+debug = false
+
+# Release-mode test runs (`cargo test --profile release-test`): the release profile without the shipped debug info of
+# the dependencies. The shipped `release` profile itself is unchanged (crash notes are symbolicated from it).
+[profile.release-test]
+inherits = "release"
+debug = "line-tables-only"
+
+[profile.release-test.package."*"]
+debug = false
 
 # The analog units' circuits are solved at each sample (lm-dsp/src/circuit): at opt-level 1 an LA-2A alone takes more
 # than a core in a debug build of the program

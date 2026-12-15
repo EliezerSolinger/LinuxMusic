@@ -299,7 +299,7 @@ impl FileDialog {
             Pick::Save { name } => name.clone(),
             _ => String::new(),
         };
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter")));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(tr("Filter files")));
         let name = cx.new(|cx| InputState::new(window, cx).default_value(initial));
         match pick {
             Pick::Save { .. } => name.update(cx, |n, cx| n.focus(window, cx)),

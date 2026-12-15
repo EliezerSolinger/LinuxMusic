@@ -166,7 +166,9 @@ pub static ACTIONS: &[ActionSpec] = &[
         label: "action.midi.import",
         run: |s, p| {
             let at = p.get("at").and_then(Value::as_int).unwrap_or(0).max(0);
-            let _ = s.midi_import(PathBuf::from(text(p, "path")?), at);
+            // `track`: the track that plays the notes (its instrument); absent: new tracks at `at`
+            let track = p.get("track").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
+            let _ = s.midi_import_into(PathBuf::from(text(p, "path")?), at, track);
             Ok(())
         },
         enabled: writable,

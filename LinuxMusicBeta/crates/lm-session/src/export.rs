@@ -120,7 +120,9 @@ fn render(
     progress: &Progress,
     sink: &mut dyn FnMut(&[f32]) -> Result<()>,
 ) -> Result<()> {
-    let capture = Capture { env: Environment::default(), taps: 0, latency: Latency::default() };
+    // The whole output is on the timeline: what the master is late by is dropped from the start (W-2)
+    let capture =
+        Capture { env: Environment::default(), taps: 0, latency: Latency { whole_output: true, ..Latency::default() } };
     render_with(job, root, run, &capture, cancel, progress, &mut |x| sink(x).map(|()| Flow::Go)).map(|_| ())
 }
 
@@ -141,6 +143,8 @@ pub(crate) struct Capture {
 pub(crate) struct Latency {
     pub max_of: Vec<NodeKey>,
     pub sum_owned_by: Vec<lm_state::NodeId>,
+    /// The latency of the whole output (the master's, `Compiled::output_latency`) instead of the two above
+    pub whole_output: bool,
 }
 
 /// Whether the render goes on after a block
@@ -203,8 +207,13 @@ pub(crate) fn render_with(
     }
     let resources = AllLoaded { audio, bytes };
     // Compile, build what it asks, compile again, until nothing waits
-    let mut core =
-        CompilerCore::new(CompilerConfig { spec, limits, schemas: schemas.clone(), plugins: plugins.clone() });
+    let mut core = CompilerCore::new(CompilerConfig {
+        spec,
+        limits,
+        schemas: schemas.clone(),
+        plugins: plugins.clone(),
+        anticipation: None,
+    });
     let (mut control, renderer) = lm_render::engine(spec, limits);
     let env = &capture.env;
     let mut rounds = 0;
@@ -222,7 +231,7 @@ pub(crate) fn render_with(
             .filter(|n| n.key.owner().is_some_and(|o| lat.sum_owned_by.contains(&o)))
             .map(|n| n.latency)
             .sum();
-        dropped = longest.unwrap_or(0) + chain;
+        dropped = if lat.whole_output { compiled.output_latency } else { longest.unwrap_or(0) + chain };
         control.install(compiled.install)?;
         if complete {
             break;
@@ -303,6 +312,8 @@ pub(crate) fn export_root(root: &Value, looped: Option<(i64, i64)>) -> Value {
 
 /// Peak and loudness of what an export wrote
 struct Meter {
+    /// Samples at or above full scale, counted for the integer formats (the clip report)
+    clipped: usize,
     peak: f32,
     loudness: lm_dsp::loudness::Loudness,
     frames: usize,
@@ -312,10 +323,11 @@ struct Meter {
 
 impl Meter {
     fn new(rate: u32) -> Self {
-        Self { peak: 0.0, loudness: lm_dsp::loudness::Loudness::new(rate), frames: 0, l: Vec::new(), r: Vec::new() }
+        Self { clipped: 0, peak: 0.0, loudness: lm_dsp::loudness::Loudness::new(rate), frames: 0, l: Vec::new(), r: Vec::new() }
     }
 
     fn add(&mut self, interleaved: &[f32]) {
+        self.clipped += interleaved.iter().filter(|v| v.abs() >= 1.0).count();
         self.l.clear();
         self.r.clear();
         for f in interleaved.as_chunks::<2>().0 {
@@ -415,6 +427,11 @@ impl FileFormat {
     }
 }
 
+/// The longest tail of an export (seconds): it ends at silence (-90 dBFS) or when it has decayed into the steady noise floor, before this (W-7/M-5)
+pub const TAIL_CAP_SECONDS: f64 = 30.0;
+/// The level below which a tail is silence (dBFS)
+const SILENCE_DBFS: f64 = -90.0;
+
 /// Normalisation of what is exported
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Normalize {
@@ -463,7 +480,7 @@ pub struct ExportRequest {
     pub only_track: Option<lm_state::NodeId>,
     /// One file per track or per desk channel (all of them when `nodes` is empty)
     pub stems: Option<(StemsBy, Vec<lm_state::NodeId>)>,
-    /// Seconds of tail after the end
+    /// The tail after the end, in seconds: a cap. The tail ends where the signal is silent (-90 dBFS) or has decayed into its steady floor, before the cap
     pub tail: f64,
 }
 
@@ -526,7 +543,8 @@ impl ExportRequest {
             name,
             formats,
             rate: p.get("rate").and_then(Value::as_int).and_then(|r| u32::try_from(r).ok()).filter(|r| *r > 0),
-            dither: p.get("dither").and_then(Value::as_bool).unwrap_or(false),
+            // TPDF dither when the word length is reduced: on for 16 bits unless asked otherwise (M-3/W-6)
+            dither: p.get("dither").and_then(Value::as_bool).unwrap_or(depth == 16),
             normalize,
             fade_in: real(p.get("fadeIn"), 0.0).max(0.0),
             fade_out: real(p.get("fadeOut"), 0.0).max(0.0),
@@ -535,7 +553,7 @@ impl ExportRequest {
             repeats: u32::try_from(int("repeats", 1).clamp(1, 64)).unwrap_or(1),
             only_track: p.get("onlyTrack").and_then(node),
             stems,
-            tail: real(p.get("tail"), 2.0).max(0.0),
+            tail: real(p.get("tail"), TAIL_CAP_SECONDS).max(0.0),
         })
     }
 }
@@ -596,7 +614,8 @@ pub fn export_request(job: ExportJob, req: &ExportRequest, cancel: &Cancel, prog
         Some(_) => (0, usize::try_from(from).unwrap_or(0)),
         None => (0, 0),
     };
-    let run = Run { locate, discard, count: len * req.repeats as usize + tail };
+    let content = len * req.repeats as usize;
+    let run = Run { locate, discard, count: content + tail };
     let identical = !req.range.is_some_and(|r| r.fast && r.from > 0);
     // The renders: one, or one per stem, each with its name
     // The transport's loop over the range, in ticks, for the repeats
@@ -633,15 +652,17 @@ pub fn export_request(job: ExportJob, req: &ExportRequest, cancel: &Cancel, prog
     }
     let mut files = Vec::new();
     let mut first: Option<Meter> = None;
+    let mut clipped = 0usize;
     let count = renders.len();
     for (i, (name, root)) in renders.into_iter().enumerate() {
         cancel.check()?;
         let part = Progress::new();
         let temp = req.folder.join(format!(".{name}.render.rf64"));
-        let result = render_stem(&job, &root, run, rate, out_rate, req, &name, &temp, cancel, &part, &mut files);
+        let result = render_stem(&job, &root, run, content, rate, out_rate, req, &name, &temp, cancel, &part, &mut files);
         let _ = std::fs::remove_file(&temp);
         let _ = std::fs::remove_file(req.folder.join(format!(".{name}.resampled.rf64")));
         let meter = result?;
+        clipped += meter.clipped;
         first.get_or_insert(meter);
         progress.set((i + 1) as f32 / count.max(1) as f32);
     }
@@ -655,6 +676,8 @@ pub fn export_request(job: ExportJob, req: &ExportRequest, cancel: &Cancel, prog
         ("ok", Value::bool(true)),
         ("error", Value::text("")),
         ("identical", Value::bool(identical)),
+        // the samples at or above full scale in the mix (a 16 or 24 bit file would clip them): the screen warns
+        ("clipped", Value::int(clipped as i64)),
         ("block", Value::int(EXPORT_BLOCK as i64)),
     ]))
 }
@@ -702,12 +725,111 @@ impl Noise {
     }
 }
 
+/// Cuts the tail of a render where the sound has ended: the first `content` frames are always written, the frames
+/// after them are held until the render is over, and then the tail ends at whichever comes first of
+/// - the last frame above -90 dBFS, and
+/// - the last 100 ms block of the tail whose level is above the tail's own steady floor by [`FLOOR_MARGIN_DB`]
+///   (the floor being the level of the tail's last second, taken only if that second is steady and under -60 dBFS:
+///   the desk's hiss RMS can sit just under -90 dBFS with its peaks over it, or near -81 dBFS, and the sound has ended
+///   when it has decayed into it).
+///
+/// A tail that is still decaying when the cap ends has no floor and is cut by the first rule alone.
+struct TailTrim {
+    content: usize,
+    seen: usize,
+    kept: usize,
+    rate: usize,
+    pending: Vec<f32>,
+    threshold: f32,
+}
+
+/// How far above the steady floor a block is still sound (dB); the RMS of 100 ms of hiss is steady to well under 1 dB
+const FLOOR_MARGIN_DB: f64 = 3.0;
+/// A steady level of the tail's end counts as a noise floor only under this (dBFS RMS): a held note is not a floor
+const FLOOR_MAX_DBFS: f64 = -60.0;
+/// The floor is the level of this many blocks at the end of the tail, and they must agree to within the margin
+const FLOOR_BLOCKS: usize = 10;
+
+impl TailTrim {
+    fn new(content: usize, rate: u32) -> Self {
+        Self {
+            content,
+            seen: 0,
+            kept: 0,
+            rate: rate as usize,
+            pending: Vec::new(),
+            threshold: 10f32.powf(SILENCE_DBFS as f32 / 20.0),
+        }
+    }
+
+    /// Interleaved stereo frames in: the content goes out at once, the tail is held for [`TailTrim::finish`]
+    fn push(&mut self, x: &[f32], out: &mut dyn FnMut(&[f32]) -> Result<()>) -> Result<()> {
+        for f in x.as_chunks::<2>().0 {
+            let i = self.seen;
+            self.seen += 1;
+            if i < self.content {
+                out(&f[..])?;
+                self.kept += 1;
+            } else {
+                self.pending.extend_from_slice(&f[..]);
+            }
+        }
+        Ok(())
+    }
+
+    /// The length of the tail to keep, in frames
+    fn tail_end(&self) -> usize {
+        let frames = self.pending.len() / 2;
+        let loud = self
+            .pending
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .rposition(|f| f[0].abs() > self.threshold || f[1].abs() > self.threshold)
+            .map_or(0, |i| i + 1);
+        let block = (self.rate / 10).max(1);
+        let levels: Vec<f64> = self
+            .pending
+            .as_chunks::<2>()
+            .0
+            .chunks(block)
+            .filter(|c| c.len() == block)
+            .map(|c| {
+                let sum: f64 = c.iter().map(|f| f64::from(f[0]).powi(2) + f64::from(f[1]).powi(2)).sum();
+                10.0 * (sum / (2 * c.len()) as f64 + 1e-30).log10()
+            })
+            .collect();
+        let mut end = loud.min(frames);
+        if levels.len() >= FLOOR_BLOCKS {
+            let last = &levels[levels.len() - FLOOR_BLOCKS..];
+            let (lo, hi) = last.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), &v| (l.min(v), h.max(v)));
+            let floor = 10.0 * (last.iter().map(|v| 10f64.powf(v / 10.0)).sum::<f64>() / FLOOR_BLOCKS as f64).log10();
+            // a steady floor that is a noise floor, not a held sound
+            if hi - lo <= FLOOR_MARGIN_DB && floor < FLOOR_MAX_DBFS {
+                let sound = levels.iter().rposition(|&v| v > floor + FLOOR_MARGIN_DB).map_or(0, |i| (i + 1) * block);
+                end = end.min(sound);
+            }
+        }
+        end
+    }
+
+    /// The end of the render: the tail up to where the sound ends goes out
+    fn finish(&mut self, out: &mut dyn FnMut(&[f32]) -> Result<()>) -> Result<()> {
+        let end = self.tail_end();
+        out(&self.pending[..end * 2])?;
+        self.kept += end;
+        self.pending = Vec::new();
+        Ok(())
+    }
+}
+
 /// One stem: rendered, converted, measured, and written in every format
 #[allow(clippy::too_many_arguments)]
 fn render_stem(
     job: &ExportJob,
     root: &Value,
     run: Run,
+    content: usize,
     rate: u32,
     out_rate: u32,
     req: &ExportRequest,
@@ -717,20 +839,26 @@ fn render_stem(
     progress: &Progress,
     files: &mut Vec<PathBuf>,
 ) -> Result<Meter> {
-    // 1. Render at the project's rate into a float file (any length: nothing of the song is held in memory)
-    {
+    // 1. Render at the project's rate into a float file (any length: nothing of the song is held in memory). The
+    // tail is cut where the sound has ended (silence or the steady floor), so the file is as long as its sound
+    let kept = {
         let spec = WriteSpec { format: WriteFormat::Rf64(Sample::Float32), rate, channels: 2 };
         let mut w = Writer::create(temp, spec, Existing::Replace)?;
-        render(job, root, run, cancel, progress, &mut |x| w.write_f32(x))?;
+        let mut trim = TailTrim::new(content, rate);
+        render(job, root, run, cancel, progress, &mut |x| {
+            trim.push(x, &mut |b| w.write_f32(b))
+        })?;
+        trim.finish(&mut |b| w.write_f32(b))?;
         w.close()?;
-    }
+        trim.kept
+    };
     // 2. The asked rate (libsamplerate's best converter, aligned, exactly as long as the rates say)
     let source = if out_rate == rate {
         temp.to_path_buf()
     } else {
         let to = temp.with_file_name(format!(".{name}.resampled.rf64"));
         let ratio = f64::from(out_rate) / f64::from(rate);
-        let want = lm_sys_samplerate::output_frames(run.count, rate, out_rate);
+        let want = lm_sys_samplerate::output_frames(kept, rate, out_rate);
         let mut rs = lm_sys_samplerate::Resampler::new(lm_sys_samplerate::Quality::Best, 2, ratio)?;
         let spec = WriteSpec { format: WriteFormat::Rf64(Sample::Float32), rate: out_rate, channels: 2 };
         let mut w = Writer::create(&to, spec, Existing::Replace)?;

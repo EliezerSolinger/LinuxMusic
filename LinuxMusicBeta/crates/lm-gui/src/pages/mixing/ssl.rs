@@ -37,7 +37,7 @@ const BRIDGE_H: f32 = 10.0 + VU_H + 8.0;
 const VU_H: f32 = 34.0;
 const INPUT_H: f32 = 31.0;
 const TITLE_H: f32 = 9.0;
-const DYN_H: f32 = 177.0;
+const DYN_H: f32 = 200.0;
 const FILTERS_H: f32 = 90.0;
 const EQ_H: f32 = 213.0;
 const SEND_PITCH: f32 = 17.5;
@@ -402,11 +402,29 @@ impl MixingPage {
         bipolar: bool,
         cx: &Context<Self>,
     ) {
+        self.s_put_legend(sheet, ch, k, cap, label, col, y, bipolar, None, cx);
+    }
+
+    /// As `s_put`, with the legend at `legend_dy` below the knob's top (None: the default place)
+    #[allow(clippy::too_many_arguments)]
+    fn s_put_legend(
+        &self,
+        sheet: &mut Sheet,
+        ch: &ChannelView,
+        k: Knob,
+        cap: Cap,
+        label: &'static str,
+        col: usize,
+        y: f32,
+        bipolar: bool,
+        legend_dy: Option<f32>,
+        cx: &Context<Self>,
+    ) {
         let x = COL[col];
         sheet.put(x, y, self.s_bare(ch, k, cap, bipolar, cx));
         if !label.is_empty() {
             // the legend goes under the numbers of the scale's ends; a single letter (Q) sits between them
-            let dy = if label.chars().count() > 1 { BOX - 0.5 } else { BOX - 4.5 };
+            let dy = legend_dy.unwrap_or(if label.chars().count() > 1 { BOX - 0.5 } else { BOX - 4.5 });
             sheet.legend(x - 4.0, y + dy, BOX + 8.0, label, false);
         }
     }
@@ -461,21 +479,23 @@ impl MixingPage {
         }
         s.put(
             COL[1] + 1.5,
-            2.5,
-            self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 8.5, cx),
+            1.5,
+            self.s_switch(ch, "phase", "\u{d8}", &["phaseInvert"], pal::LED_AMBER, 24.0, 10.0, cx),
         );
+        // a lit lamp beside the phase button while the phase is inverted (the button alone is too like PAD)
+        s.put(COL[1] + 27.0, 4.0, ssl::lamp(if ch.phase_invert { 1.0 } else { 0.0 }, pal::LED_AMBER, 4.0, u));
         // the input's PAD (-20 dB before the stage) and its +48 V (the lamp of the phantom power), under the phase button
         s.put(
             COL[1] - 0.5,
-            12.0,
+            13.5,
             self.s_switch(ch, "pad", "PAD", &["rack", "tube", "pad"], pal::LED_AMBER, 12.5, 8.5, cx),
         );
         s.put(
             COL[1] + 13.5,
-            12.0,
-            self.s_switch(ch, "phantom", "+48V", &["rack", "tube", "phantom"], pal::LED_RED, 12.5, 8.5, cx),
+            13.5,
+            self.s_switch(ch, "phantom", "+48V", &["rack", "tube", "phantom"], pal::LED_RED, 14.0, 8.5, cx),
         );
-        s.put(COL[1] - 1.5, 22.5, stage);
+        s.put(COL[1] - 1.5, 23.5, stage);
         s.build(INPUT_H)
     }
 
@@ -492,37 +512,38 @@ impl MixingPage {
         let white = Cap::Solid(caps::DYN);
         let green = Cap::Solid(caps::GATE);
         if ssl_model {
-            self.s_put(&mut s, ch, C_RATIO, white, "RATIO", 0, 0.0, false, cx);
+            // the legends sit under the scale's ends (BOX + 1), so no two prints share a line
+            self.s_put_legend(&mut s, ch, C_RATIO, white, "RATIO", 0, 0.0, false, Some(BOX + 1.0), cx);
             s.ends(COL[0], 0.0, "1", "\u{221e}");
-            self.s_put(&mut s, ch, C_THRESH, white, "THRESHOLD", 1, 17.0, false, cx);
+            self.s_put_legend(&mut s, ch, C_THRESH, white, "THRESHOLD", 1, 17.0, false, Some(BOX + 1.0), cx);
             s.ends(COL[1], 17.0, "+10", "-20");
-            self.s_put(&mut s, ch, C_REL, white, "RELEASE", 0, 40.0, false, cx);
-            s.ends(COL[0], 40.0, ".1", "4");
+            self.s_put_legend(&mut s, ch, C_REL, white, "RELEASE", 0, 46.0, false, Some(BOX + 1.0), cx);
+            s.ends(COL[0], 46.0, ".1", "4");
             s.put(COL[1] + 1.5, 3.0, self.s_switch(ch, "cfast", "F ATT", C_FAST, pal::LED_AMBER, 24.0, 10.0, cx));
         } else {
             // another model's own controls, in the same three places
             for ((k, label), (col, y)) in
-                super::ssl_models::knobs(model_key).into_iter().zip([(0, 0.0), (1, 17.0), (0, 40.0)])
+                super::ssl_models::knobs(model_key).into_iter().zip([(0, 0.0), (1, 17.0), (0, 46.0)])
             {
                 self.s_put(&mut s, ch, k, white, label, col, y, false, cx);
             }
             s.put(COL[1] - 1.0, 3.0, super::ssl_models::speed_button(self, ch, model_key, cx));
         }
-        s.legend(0.0, 33.0, 36.0, "COMPRESS", true);
-        // the line the panel draws between the compressor and the expander
-        s.path(vec![(0.0, 74.0), (27.0, 74.0), (37.0, 52.0), (INNER_W, 52.0)]);
-        self.s_put(&mut s, ch, G_THRESH, green, "THRESHOLD", 1, 53.0, false, cx);
-        s.ends(COL[1], 53.0, "-30", "+10");
-        self.s_put(&mut s, ch, G_RANGE, green, "RANGE", 0, 76.0, false, cx);
-        s.ends(COL[0], 76.0, "0", "40");
-        self.s_put(&mut s, ch, G_REL, green, "RELEASE", 0, 114.0, false, cx);
-        s.ends(COL[0], 114.0, ".1", "4");
-        s.legend(0.0, 108.0, 30.0, "EXPAND", true);
+        s.legend(0.0, 36.5, 36.0, "COMPRESS", true);
+        // the line the panel draws between the compressor and the expander, past the legends of the left column
+        s.path(vec![(33.0, 74.0), (37.0, 54.5), (INNER_W, 54.5)]);
+        self.s_put_legend(&mut s, ch, G_THRESH, green, "THRESHOLD", 1, 62.0, false, Some(BOX + 1.0), cx);
+        s.ends(COL[1], 62.0, "-30", "+10");
+        self.s_put_legend(&mut s, ch, G_RANGE, green, "RANGE", 0, 86.0, false, Some(BOX + 1.0), cx);
+        s.ends(COL[0], 86.0, "0", "40");
+        self.s_put_legend(&mut s, ch, G_REL, green, "RELEASE", 0, 130.0, false, Some(BOX + 1.0), cx);
+        s.ends(COL[0], 130.0, ".1", "4");
+        s.legend(0.0, 122.0, 30.0, "EXPAND", true);
         // GATE: the gate when lit, the 2:1 expander when not
         let exp = flag_at(ch, G_EXP).unwrap_or(false);
         s.put(
             COL[1] + 1.5,
-            88.0,
+            99.0,
             ssl::sbutton(
                 SharedString::from(format!("gexp-{}", id.number)),
                 "GATE",
@@ -538,24 +559,29 @@ impl MixingPage {
         );
         // the two LED columns: the compressor's (yellow, red at the top) and the gate's (green), 20 14 10 6 3 dB
         let steps = [20.0f32, 14.0, 10.0, 6.0, 3.0];
+        // the scale's numbers at the legibility size of the panel's other printed numbers, a row each
         for (i, db) in steps.iter().enumerate() {
-            let y = 101.0 + 5.2 * i as f32;
+            let y = 112.0 + 6.2 * i as f32;
             let comp_on = r.comp_gr >= *db - 1.5;
             let gate_on = r.gate_gr >= *db - 1.5;
             let comp_color = if i < 2 { pal::LED_RED } else { pal::LED_AMBER };
             s.put(COL[1] + 3.0, y, ssl::lamp(if comp_on { 1.0 } else { 0.0 }, comp_color, 4.0, u));
-            s.legend(COL[1] + 8.0, y - 1.5, 11.0, format!("{db:.0}"), false);
+            s.put(
+                COL[1] + 8.0,
+                y - 2.0,
+                ssl::legend(format!("{db:.0}"), 6.6, u).w(px(11.0 * u)).font_weight(gpui::FontWeight::BOLD),
+            );
             s.put(COL[1] + 20.0, y, ssl::lamp(if gate_on { 1.0 } else { 0.0 }, pal::LED_GREEN, 4.0, u));
         }
         // the bracket that ties the gate's LEDs to its column
-        s.path(vec![(COL[1] + 24.5, 103.0), (COL[1] + 27.0, 103.0), (COL[1] + 27.0, 124.0), (COL[1] + 24.5, 124.0)]);
-        s.put(COL[1] + 1.5, 130.0, self.s_switch(ch, "gfast", "F ATT", G_FAST, pal::LED_AMBER, 24.0, 10.0, cx));
+        s.path(vec![(COL[1] + 24.5, 114.0), (COL[1] + 27.0, 114.0), (COL[1] + 27.0, 137.0), (COL[1] + 24.5, 137.0)]);
+        s.put(COL[1] + 1.5, 146.0, self.s_switch(ch, "gfast", "F ATT", G_FAST, pal::LED_AMBER, 24.0, 10.0, cx));
         // DYNAMICS to: CH IN puts the section before the EQ, CH OUT after it; neither lit, it is out
         let on = flag_at(ch, DYN_IN).unwrap_or(false);
         let pre = flag_at(ch, PRE_EQ).unwrap_or(false);
-        s.legend(0.0, 147.0, INNER_W, "DYNAMICS to", false);
-        s.path(vec![(8.0, 156.0), (8.0, 150.5), (18.0, 150.5)]);
-        s.path(vec![(INNER_W - 8.0, 156.0), (INNER_W - 8.0, 150.5), (INNER_W - 18.0, 150.5)]);
+        s.legend(0.0, 167.0, INNER_W, "DYNAMICS to", false);
+        s.path(vec![(8.0, 176.0), (8.0, 170.5), (18.0, 170.5)]);
+        s.path(vec![(INNER_W - 8.0, 176.0), (INNER_W - 8.0, 170.5), (INNER_W - 18.0, 170.5)]);
         let route = |tag: &'static str, lines: [&'static str; 2], lit: bool, to_pre: bool| {
             ssl::route_button(SharedString::from(format!("{tag}-{}", id.number)), lines, lit, pal::LED_GREEN, 20.0, u)
                 .debug_selector(move || format!("{tag}-{}", id.number))
@@ -570,13 +596,13 @@ impl MixingPage {
         };
         s.put(
             10.0,
-            155.0,
+            175.0,
             route("preeq", ["CH", "IN"], on && pre, true)
                 .on_mouse_down(MouseButton::Right, self.switch_menu(id, PRE_EQ, cx)),
         );
         s.put(
             36.0,
-            155.0,
+            175.0,
             route("dynin", ["CH", "OUT"], on && !pre, false)
                 .on_mouse_down(MouseButton::Right, self.switch_menu(id, DYN_IN, cx)),
         );
@@ -715,6 +741,19 @@ impl MixingPage {
         let u = self.u;
         let id = ch.id;
         let is_return = ch.kind == ChannelKind::Return;
+        if is_return {
+            // a return has no sends of its own (they are the channels' sends that reach it): its own heading and
+            // what it is, in place of the four send rows
+            let mut s = Sheet::new(u);
+            s.legend(0.0, 6.0, INNER_W, tr("Receives the sends"), false);
+            s.legend(0.0, 14.0, INNER_W, tr("of the channels"), false);
+            return div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .child(ssl::section(tr("RETURN"), INNER_W, u))
+                .child(s.build(SENDS_H));
+        }
         let mut s = Sheet::new(u);
         for i in 0..4 {
             let y = SEND_PITCH * i as f32;
@@ -1045,7 +1084,17 @@ impl MixingPage {
                 MouseButton::Middle,
                 cx.listener(move |p, ev, w, cx| p.press(Target::Fader(id, "volume"), grab, id, ev, w, cx)),
             );
-        div().flex().flex_col().items_center().when(with_vca, |d| d.child(vca_btn)).child(
+        // the level in dB, printed beside the VCA button (the master has none: its readout stands alone)
+        let db = div()
+            .id(SharedString::from(format!("fader-db-{}", id.number)))
+            .debug_selector(move || format!("fader-db-{}", id.number))
+            .h(px(8.0 * u))
+            .text_size(px(6.0 * u))
+            .line_height(px(8.0 * u))
+            .text_color(rgb(pal::LEGEND))
+            .child(view::format_db(view::gain_to_db(ch.volume)));
+        let top = div().flex().items_center().gap(px(2.0 * u)).when(with_vca, |d| d.child(vca_btn)).child(db);
+        div().flex().flex_col().items_center().child(top).child(
             div()
                 .flex()
                 .justify_center()
@@ -1180,9 +1229,14 @@ impl MixingPage {
                 .bg(rgb(0xe6e7e2))
                 .border_1()
                 .border_color(rgb(pal::SHADOW))
-                .text_size(px(7.5 * u))
+                // a long name wraps to two lines, smaller, instead of being cut; the tooltip has the full name
+                .text_size(px(if ch.name.chars().count() > 10 { 6.4 * u } else { 7.5 * u }))
+                .line_height(px(if ch.name.chars().count() > 10 { 6.8 * u } else { 8.5 * u }))
                 .text_color(rgb(pal::INK))
-                .child(super::elide(&ch.name, 10))
+                .text_center()
+                .child(super::elide(&ch.name, 24))
+                // the full name, when the strip's scribble strip cuts it
+                .tooltip(crate::pages::gear::tip_text(ch.name.to_string()))
                 .into_any_element(),
         };
         let collapsed = self.collapsed.contains(&id);

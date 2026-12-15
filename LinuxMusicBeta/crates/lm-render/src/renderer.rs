@@ -122,6 +122,8 @@ struct Slot {
     square_frames: u32,
     channels: u8,
     mute_gain: f32,
+    /// How much the mute ramp moves per sample (a core that arrives from the other engine fades in slower)
+    mute_step: f32,
     tail_since: Option<u64>,
     tail_quiet: u64,
     tail_done: bool,
@@ -140,6 +142,7 @@ impl Slot {
             square_frames: 0,
             channels: 0,
             mute_gain: 1.0,
+            mute_step: 1.0 / MUTE_FADE,
             tail_since: None,
             tail_quiet: 0,
             tail_done: false,
@@ -370,6 +373,8 @@ pub struct Renderer {
     gain: Box<[f32]>,
     pan: Box<[f32]>,
     curve: Box<[f32]>,
+    /// The values of a host parameter's factors (`PHostParam::factors`), one at a time
+    factor: Box<[f32]>,
     /// A streamed item's frames for one pass (64 channels at most)
     stream_scratch: Box<[f32]>,
     protection: Protection,
@@ -409,6 +414,8 @@ pub struct Renderer {
     /// count from it, so two engines that took the same commands put their grid points on the same timeline
     /// samples whatever each has rendered before (the lead engine is ahead and drops frames at a flush)
     grid_origin: u64,
+    /// Frames a boundary ring had no room for (see `post`)
+    lead_dropped: u64,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -498,6 +505,7 @@ impl Renderer {
             gain: vec![0.0; spec.max_block].into_boxed_slice(),
             pan: vec![0.0; spec.max_block].into_boxed_slice(),
             curve: vec![0.0; spec.max_block].into_boxed_slice(),
+            factor: vec![0.0; spec.max_block].into_boxed_slice(),
             stream_scratch: vec![0.0; 64 * spec.max_block].into_boxed_slice(),
             protection: Protection { engaged: false, gain: 1.0, quiet: 0 },
             watch,
@@ -523,6 +531,7 @@ impl Renderer {
             look_dirty: true,
             epoch: 0,
             grid_origin: 0,
+            lead_dropped: 0,
         }
     }
 
@@ -554,6 +563,45 @@ impl Renderer {
         } else {
             self.dropped[3] = self.dropped[3].saturating_add(1);
         }
+    }
+
+    /// Frames a boundary ring had no room for since the engine started (0 when the driver does its part)
+    pub fn lead_dropped(&self) -> u64 {
+        self.lead_dropped
+    }
+
+    /// How many frames every boundary ring of the program can take now (`usize::MAX` without any)
+    pub fn lead_room(&self) -> usize {
+        self.program
+            .lead_outs
+            .iter()
+            .filter_map(|&i| self.program.nodes[i as usize].lead_out.as_ref())
+            .map(crate::lead::LeadWriter::free)
+            .min()
+            .unwrap_or(usize::MAX)
+    }
+
+    /// The frames the fullest boundary ring holds unread (0 without any): how far ahead of the playhead the lead engine
+    /// is
+    pub fn lead_queued(&self) -> usize {
+        self.program
+            .lead_outs
+            .iter()
+            .filter_map(|&i| self.program.nodes[i as usize].lead_out.as_ref())
+            .map(crate::lead::LeadWriter::queued)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The frames of the current epoch the emptiest boundary ring holds (`u64::MAX` without any)
+    pub fn lead_primed(&self) -> u64 {
+        self.program
+            .lead_outs
+            .iter()
+            .filter_map(|&i| self.program.nodes[i as usize].lead_out.as_ref())
+            .map(|w| w.primed() as u64)
+            .min()
+            .unwrap_or(u64::MAX)
     }
 
     /// The lead epoch: how many play, stop and locate commands were taken (`lead.rs`)
@@ -678,8 +726,11 @@ impl Renderer {
                 }
             }
         }
-        // MIDI not consumed (its time is ahead) stays in its ring; what was taken is all played
-        self.live.clear();
+        // MIDI not consumed (its time is ahead) stays in its ring; what was taken is all played (a block of no frames,
+        // which the lead engine runs to take installs, played nothing: its MIDI waits for the next block)
+        if frames > 0 {
+            self.live.clear();
+        }
         self.publish_streams();
 
         self.watch.periods.fetch_add(1, Ordering::Relaxed);
@@ -716,6 +767,25 @@ impl Renderer {
             }
             slot.reset_for(node.generation);
             slot.core = Some(core);
+            if install.faded.contains(&node) {
+                // A core that comes from the other engine (the lead engine's anticipated processors move to the live
+                // engine when a track is armed, and back): cold, so it fades in over 10 ms
+                slot.mute_gain = 0.0;
+                slot.mute_step = 100.0 / self.spec.sample_rate as f32;
+            }
+            self.notes.take_where(|a| a.node.index == node.index, |_| {});
+        }
+        // 1b. take: the core leaves without its node being freed (it goes on in the other engine)
+        for node in install.take.drain(..) {
+            if node.slot() >= max {
+                skipped += 1;
+                continue;
+            }
+            let slot = &mut self.slots[node.slot()];
+            if let Some(core) = slot.core.take() {
+                install.returned.processors.push(Retired { node, core });
+            }
+            *slot = Slot::empty();
             self.notes.take_where(|a| a.node.index == node.index, |_| {});
         }
         // 2. replace
@@ -872,6 +942,15 @@ impl Renderer {
             }
         }
         std::mem::swap(&mut self.program, incoming);
+        // A ring that is new to this engine starts in the epoch it is in (a kept ring is in it already)
+        for k in 0..self.program.lead_outs.len() {
+            let i = self.program.lead_outs[k] as usize;
+            if let Some(w) = self.program.nodes[i].lead_out.as_mut()
+                && w.epoch() != self.epoch
+            {
+                w.begin_epoch(self.epoch);
+            }
+        }
         let old = &**incoming;
 
         if relocate && self.program.tempo != old.tempo {
@@ -1044,6 +1123,12 @@ impl Renderer {
             // Counted whatever the command does, so that two engines given the same commands agree
             self.epoch += 1;
             self.grid_origin = self.frame;
+            for k in 0..self.program.lead_outs.len() {
+                let i = self.program.lead_outs[k] as usize;
+                if let Some(w) = self.program.nodes[i].lead_out.as_mut() {
+                    w.begin_epoch(self.epoch);
+                }
+            }
         }
         match cmd {
             Command::Play => {
@@ -2535,7 +2620,7 @@ impl Renderer {
         }
         if let Some(lead) = &self.program.nodes[i as usize].lead {
             let lost = lead.read(self.epoch, n, &mut io.buffer, |ch| layout.input_offset(ch));
-            if lost > 0 {
+            if lost > 0 && lead.flowing() {
                 let (generation, node) = (self.program.generation, self.program.nodes[i as usize].desc.node);
                 self.telemetry(Telemetry::LeadUnderrun { generation, node, frames: lost as u32 });
             }
@@ -2814,15 +2899,14 @@ impl Renderer {
                 let mut m = slot.mute_gain;
                 for x in g.iter_mut() {
                     if m != target_mute {
-                        m = if target_mute > m {
-                            (m + 1.0 / MUTE_FADE).min(1.0)
-                        } else {
-                            (m - 1.0 / MUTE_FADE).max(0.0)
-                        };
+                        m = if target_mute > m { (m + slot.mute_step).min(1.0) } else { (m - slot.mute_step).max(0.0) };
                     }
                     *x *= m;
                 }
                 slot.mute_gain = m;
+                if m == target_mute {
+                    slot.mute_step = 1.0 / MUTE_FADE;
+                }
             } else if muted {
                 g.fill(0.0);
             }
@@ -2935,6 +3019,16 @@ impl Renderer {
                 }
             }
         }
+        // The lead engine's boundary: the block goes into the ring the live engine reads
+        if let Some(w) = self.program.nodes[i as usize].lead_out.as_mut() {
+            if w.free() >= n {
+                w.write_from(&io.buffer, n, |ch| layout.output_offset(ch));
+            } else {
+                // The driver renders only with room: this cannot happen unless a program arrived in between.
+                // Nothing is overwritten
+                self.lead_dropped = self.lead_dropped.saturating_add(n as u64);
+            }
+        }
         // Peak followers measure this node's output (the legacy period's RMS)
         for m in self.program.modulators.iter_mut() {
             if m.kind == ModKind::Peak && m.input == i && outputs > 0 {
@@ -2954,11 +3048,21 @@ impl Renderer {
                 *o = 1.0 - *o;
             }
         }
+        let n = out.len();
+        for k in 0..self.program.host_params[h as usize].factors.len() {
+            let f = self.program.host_params[h as usize].factors[k];
+            let mut fb = std::mem::take(&mut self.factor);
+            self.host_values(f, &mut fb[..n]);
+            for (o, v) in out.iter_mut().zip(&fb[..n]) {
+                *o *= *v;
+            }
+            self.factor = fb;
+        }
     }
 
     fn host_values_of(&mut self, h: u32, out: &mut [f32]) {
         self.host_base(h, out);
-        let PHostParam { binding, .. } = self.program.host_params[h as usize];
+        let binding = self.program.host_params[h as usize].binding;
         let Some(bi) = binding else { return };
         let Some((m, t)) = self.program.bindings[bi as usize].modulated else { return };
         let b = &self.program.bindings[bi as usize];
@@ -2980,7 +3084,8 @@ impl Renderer {
     }
 
     fn host_base(&mut self, h: u32, out: &mut [f32]) {
-        let PHostParam { value, binding, .. } = self.program.host_params[h as usize];
+        let PHostParam { value, binding, .. } = &self.program.host_params[h as usize];
+        let (value, binding) = (*value, *binding);
         let Some(bi) = binding else {
             out.fill(value);
             return;

@@ -82,6 +82,8 @@ pub(crate) struct ExternalCore {
     pub(crate) save_waiting: bool,
     /// The plugins' states were just taken: the save goes on
     states_fresh: bool,
+    /// Counts the registry's replacements (a scan found plugins): `CorePort::plugins_revision`
+    revision: u64,
 }
 
 /// The session's actions about third-party plugins (chained into `actions::all`)
@@ -357,6 +359,11 @@ impl Session {
     }
 
     /// The catalog with these plugins too; the document and the compiler go on with it
+    /// Changes whenever the plugin list does
+    pub(crate) fn registry_revision(&self) -> u64 {
+        self.external.revision
+    }
+
     fn add_externals(&mut self, scanned: &[Scanned]) -> Result<()> {
         let Some(config) = self.external.config.clone() else { return Ok(()) };
         let mut added = false;
@@ -384,6 +391,7 @@ impl Session {
         self.compiler.set_catalog(registry.clone(), Arc::clone(&schemas));
         self.plugins = registry;
         self.schemas = schemas;
+        self.external.revision += 1;
         Ok(())
     }
 

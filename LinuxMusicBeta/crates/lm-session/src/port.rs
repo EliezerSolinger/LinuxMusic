@@ -144,7 +144,8 @@ fn list_folder(
             if ext == "name" || ext == "peaks" || name.ends_with(".recording.json") || ext == "midilog" {
                 continue;
             }
-            if let Ok(given) = lm_base::bounded::read_text_io(path.with_extension("name"), lm_base::bounded::cap::TEXT) {
+            if let Ok(given) = lm_base::bounded::read_text_io(path.with_extension("name"), lm_base::bounded::cap::TEXT)
+            {
                 let given = given.trim();
                 if !given.is_empty() {
                     shown_for = Some(name.clone());
@@ -435,7 +436,8 @@ impl LocalPort {
         let projects = PathBuf::from(prefs.text(&["projectsFolder"]).unwrap_or("."));
         let audio = self.session.project().folder.audio();
         let sample_dirs: Vec<PathBuf> = self.sample_folders().into_iter().map(|(_, p)| p).collect();
-        let factory: Vec<PathBuf> = ["samples", "presets", "projects"].iter().flat_map(|p| self.factory_part(p)).collect();
+        let factory: Vec<PathBuf> =
+            ["samples", "presets", "projects"].iter().flat_map(|p| self.factory_part(p)).collect();
         let mut named: Vec<(String, PathBuf, bool)> = vec![("Projects".into(), projects, false)];
         for dir in self.library_roots() {
             let name = if dir == audio {
@@ -530,7 +532,11 @@ impl LocalPort {
             }
         };
         for d in self.session.registry().entries() {
-            let wanted = if instrument { d.kind == lm_plugin::PluginKind::Instrument } else { d.kind != lm_plugin::PluginKind::Instrument };
+            let wanted = if instrument {
+                d.kind == lm_plugin::PluginKind::Instrument
+            } else {
+                d.kind != lm_plugin::PluginKind::Instrument
+            };
             if !wanted {
                 continue;
             }
@@ -571,10 +577,7 @@ impl LocalPort {
                     favorite: false,
                     info: plugin_info(
                         place_info(
-                            Value::object([
-                                ("plugin", Value::text(d.id)),
-                                ("third_party", Value::bool(d.third_party)),
-                            ]),
+                            Value::object([("plugin", Value::text(d.id)), ("third_party", Value::bool(d.third_party))]),
                             &place,
                             if d.third_party { None } else { origin_of(d.id) },
                         ),
@@ -1065,9 +1068,8 @@ impl CorePort for LocalPort {
         let (page, extra, primary_factory) = (known.page, known.extra, known.factory);
         let favorites = self.favorites();
         // the file dialog's listing never leaves its places: a symbolic link that points outside them is not shown
-        let confine: Option<Vec<PathBuf>> = (page == BrowsePage::Files).then(|| {
-            self.file_places().into_iter().filter_map(|(_, p)| p?.canonicalize().ok()).collect()
-        });
+        let confine: Option<Vec<PathBuf>> = (page == BrowsePage::Files)
+            .then(|| self.file_places().into_iter().filter_map(|(_, p)| p?.canonicalize().ok()).collect());
         Pending::Waiting(self.request(
             |e| Finished::Entries(Err(e)),
             move |_, _| {
@@ -1233,31 +1235,36 @@ impl CorePort for LocalPort {
     }
 
     fn plugins(&self) -> Vec<lm_port::PluginInfo> {
-        self.session
-            .registry()
-            .descriptors()
+        let registry = self.session.registry();
+        registry
+            .entries()
             .map(|d| {
-                let ports =
-                    self.session.registry().defaults(d.id).ok().and_then(|s| self.session.registry().ports(d.id, &s));
+                let ports = registry.defaults(d.id).ok().and_then(|s| registry.ports(d.id, &s));
                 lm_port::PluginInfo {
-                id: Arc::from(d.id),
-                name: Arc::from(d.name),
-                instrument: d.kind == lm_plugin::PluginKind::Instrument,
-                category: Arc::from(match d.kind {
-                    lm_plugin::PluginKind::Instrument => "synth",
-                    lm_plugin::PluginKind::Effect => "effect",
-                    lm_plugin::PluginKind::NoteEffect => "note",
-                }),
-                third_party: false,
-                latency: 0,
-                sidechain: ports.as_ref().is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
-                outputs: ports
-                    .filter(|_| d.kind == lm_plugin::PluginKind::Effect)
-                    .map(|p| p.outputs.iter().filter(|p| !p.midi && &*p.key != "main").map(|p| p.key.clone()).collect())
-                    .unwrap_or_default(),
+                    id: Arc::from(d.id),
+                    name: Arc::from(d.name),
+                    instrument: d.kind == lm_plugin::PluginKind::Instrument,
+                    category: Arc::from(match d.kind {
+                        lm_plugin::PluginKind::Instrument => "synth",
+                        lm_plugin::PluginKind::Effect => "effect",
+                        lm_plugin::PluginKind::NoteEffect => "note",
+                    }),
+                    third_party: d.third_party,
+                    latency: 0,
+                    sidechain: ports.as_ref().is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
+                    outputs: ports
+                        .filter(|_| d.kind == lm_plugin::PluginKind::Effect)
+                        .map(|p| {
+                            p.outputs.iter().filter(|p| !p.midi && &*p.key != "main").map(|p| p.key.clone()).collect()
+                        })
+                        .unwrap_or_default(),
                 }
             })
             .collect()
+    }
+
+    fn plugins_revision(&self) -> u64 {
+        self.session.registry_revision()
     }
 
     fn plugin_schema(&self, plugin: &str) -> Option<lm_state::NodeSchema> {

@@ -413,6 +413,7 @@ pub fn preferences() -> Value {
                 ("channelMeter", Value::text("peak")),
             ]),
         ),
+        ("anticipation", o(vec![("on", Value::bool(true)), ("milliseconds", Value::int(200))])),
         ("metronome", o(vec![("when", Value::text("recording"))])),
         ("recording", o(vec![("format", Value::text("rf64-24")), ("folder", Value::text("audio"))])),
         ("keymaps", Value::empty_object()),

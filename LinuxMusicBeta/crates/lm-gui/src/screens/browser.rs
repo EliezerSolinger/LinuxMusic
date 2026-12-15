@@ -192,6 +192,8 @@ pub struct Browser {
     search_req: Option<RequestId>,
     /// the waveform of the preview: its pairs, for the thumbnail
     thumb: Option<(EntryId, Arc<[(i16, i16)]>)>,
+    /// The preview whose peaks are on their way: its thumbnail is made when they come
+    thumb_retry: Option<lm_port::Preview>,
     menu: Option<(BrowseEntry, Point<Pixels>)>,
     /// "Tags…" asked from the menu (the field is made when drawing, which has the window)
     tags_wanted: Option<BrowseEntry>,
@@ -269,6 +271,7 @@ impl Browser {
             waiting: HashMap::new(),
             search_req: None,
             thumb: None,
+            thumb_retry: None,
             menu: None,
             tags_wanted: None,
             tags: None,
@@ -348,6 +351,9 @@ impl Browser {
     /// The answers that came from the core: listings, the search, the preview
     fn poll(&mut self, cx: &mut Context<Self>) {
         let core = self.scx.core.clone();
+        if let Some(p) = self.thumb_retry.clone() {
+            self.set_thumb(&p, cx);
+        }
         let ids: Vec<(Option<EntryId>, RequestId)> = self.waiting.iter().map(|(k, v)| (*k, *v)).collect();
         for (parent, id) in ids {
             if let Some(answer) = core.update(cx, |c, _| c.take_entries(id)) {
@@ -367,7 +373,7 @@ impl Browser {
             self.preview_req = None;
             if let Ok(p) = answer {
                 let entry = p.entry;
-                self.thumb = self.thumbnail(&p, cx).map(|t| (entry, t));
+                self.set_thumb(&p, cx);
                 core.update(cx, |c, _| c.port_mut().preview_play(entry, 0));
                 if let Some((_, slot)) = self.preview.as_mut() {
                     *slot = Some(p);
@@ -378,19 +384,41 @@ impl Browser {
         }
     }
 
-    /// The waveform of a prepared preview, from the peaks service: the first level that fits a thumbnail
-    fn thumbnail(&self, p: &lm_port::Preview, cx: &mut Context<Self>) -> Option<Arc<[(i16, i16)]>> {
+    /// The waveform of a prepared preview, from the peaks service: the first level that fits a thumbnail. A core in
+    /// another process answers later: `Err(())` says it is on its way (`poll` asks again when the core is heard from;
+    /// the port keeps what arrived, and asks no second time what is in flight)
+    #[allow(clippy::result_unit_err)]
+    fn thumbnail(&self, p: &lm_port::Preview, cx: &mut Context<Self>) -> Result<Option<Arc<[(i16, i16)]>>, ()> {
         const WANT: u64 = 600;
         self.scx.core.update(cx, |c, _| {
             for level in 0..=12u8 {
-                let head = c.port_mut().peaks(&p.resource, level, 0, 1).ok()?;
+                let head = match c.port_mut().peaks(&p.resource, level, 0, 1) {
+                    Pending::Ready(Ok(h)) => h,
+                    Pending::Waiting(_) => return Err(()),
+                    Pending::Ready(Err(_)) => return Ok(None),
+                };
                 let pairs = head.length / head.samples_per_pair.max(1) + 1;
                 if pairs <= WANT || level == 12 {
-                    return c.port_mut().peaks(&p.resource, level, 0, pairs).ok().map(|b| b.pairs);
+                    return match c.port_mut().peaks(&p.resource, level, 0, pairs) {
+                        Pending::Ready(Ok(b)) => Ok(Some(b.pairs)),
+                        Pending::Waiting(_) => Err(()),
+                        Pending::Ready(Err(_)) => Ok(None),
+                    };
                 }
             }
-            None
+            Ok(None)
         })
+    }
+
+    /// Makes the thumbnail of `p`, or keeps it to make when the peaks arrive
+    fn set_thumb(&mut self, p: &lm_port::Preview, cx: &mut Context<Self>) {
+        match self.thumbnail(p, cx) {
+            Ok(t) => {
+                self.thumb = t.map(|t| (p.entry, t));
+                self.thumb_retry = None;
+            }
+            Err(()) => self.thumb_retry = Some(p.clone()),
+        }
     }
 
     /// The search field: it filters the current tab. In "Do projeto" the project's files are filtered by name (they
@@ -490,13 +518,14 @@ impl Browser {
     fn start_preview(&mut self, e: BrowseEntry, cx: &mut Context<Self>) {
         let id = e.id;
         self.thumb = None;
+        self.thumb_retry = None;
         if let Some(old) = self.preview_req.take() {
             self.scx.core.update(cx, |core, _| core.forget_request(old));
         }
         let r = self.scx.core.update(cx, |core, _| core.prepare_preview(id));
         match r {
             Pending::Ready(Ok(p)) => {
-                self.thumb = self.thumbnail(&p, cx).map(|t| (id, t));
+                self.set_thumb(&p, cx);
                 self.scx.core.update(cx, |core, _| core.port_mut().preview_play(id, 0));
                 self.preview = Some((e, Some(p)));
             }
@@ -511,6 +540,7 @@ impl Browser {
     }
 
     fn stop_preview(&mut self, cx: &mut Context<Self>) {
+        self.thumb_retry = None;
         if let Some(old) = self.preview_req.take() {
             self.scx.core.update(cx, |core, _| core.forget_request(old));
         }

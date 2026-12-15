@@ -81,6 +81,37 @@ git sparse-checkout set --cone LinuxMusicBeta && git checkout
   dos pacotes de que dependem.
 - Disco limitado: só debug e release localmente, nada de `cargo clean` no workspace inteiro.
 
+## Perfis de build e limpeza do `target` (15/12)
+
+- **`dev` (e `test`, que herda dele):** `debug = "line-tables-only"` nos pacotes do workspace (os backtraces têm linha)
+  e `debug = false` nas dependências. Os binários de teste eram quase todos símbolos de dependências.
+- **`release` (o binário entregue):** não mudou (`debug = 1`, `lto = "thin"`, `panic = "unwind"`). Os relatórios de
+  falha são simbolizados a partir dele, então ele mantém as informações de depuração.
+- **`release-test`:** para rodar testes em release sem carregar as informações de depuração das dependências:
+  `cargo test --profile release-test -p <pacote>`. Não é o binário entregue; a única diferença é a informação de
+  depuração (o LTO é o mesmo).
+- Nenhuma flag `target-cpu`: o alvo continua x86-64 de base (`ci/check-baseline-x86.py`).
+- **Limpeza:** `tools/clean-stale-builds.sh [--days N] [--apply] <target>` apaga entradas de `deps/`, `.fingerprint/`,
+  `build/` e `incremental/` com mais de N dias (padrão 14), sem tocar nos binários do topo de cada perfil. Sem `--apply`
+  só lista. Recusa rodar se houver arquivo aberto sob o `target` (um cargo ou rustc em execução). Não instala o
+  `cargo-sweep`.
+- **Testes de integração (15/12):** nos pacotes que já foram consolidados, os `tests/<nome>.rs` viraram módulos de um
+  único binário, `tests/it/main.rs` (`cargo test -p <pacote> --test it <nome>`), com os helpers (`tests/common/`, dados)
+  incluídos por `#[path]` e `use crate::common;`. Continuam binários separados (um processo cada) os arquivos:
+  - com `#[global_allocator]` (ou com o macro `contract_tests!`/`note_effect_tests!` do `lm-plugin`, que define um):
+    lm-modeling (`acoustic_alloc`, `alloc`, `couple_body_alloc`, `excite_alloc`, `performed_body`, `pickup_alloc`,
+    `polarisation`, `resonators`, `sleep`, `stage_feedback`); lm-plugins-modeling (`bass_contract`, `contract`, `path`);
+    lm-plugins-ampandir, -guitarix, -sampler, -stk, -sid, -opulenz (`contract`); lm-io (`hostile_device`, `record`);
+    lm-netaudio (`memory`, `realtime`);
+  - que medem a memória ou as threads do próprio processo: lm-netaudio `isolation`; lm-state `notes_10k` (o próprio
+    arquivo diz que precisa do seu binário);
+  - com `#[path]`: lm-headless `daemon`;
+  - que mudam variáveis de ambiente ou o diretório atual: lm-sys-sndfile `crash`.
+  - lm-plugins-instruments não foi consolidado: os 16 arquivos usam `contract_tests!`.
+  - Pacotes com um só arquivo que podia entrar (lm-plugins-freeboy, -tripleoscillator, -noteeffects) ficaram como estão.
+  - Pacotes ainda não tocados (regra do usuário, 15/12): lm-session, lm-gui, lm-gui-app, lm-gui-plugins, lm-render,
+    lm-compile, lm-remote, lm-plugins-effects, lm-port-fake, lm-dsp, lm-plugins-analog, lm-plugins-amplifikation.
+
 ## Estado na pausa de 20/11 (integração do trabalho em andamento)
 
 Pedido do usuário: todo o progresso de todos os agentes foi juntado no master antes da pausa até 27/11. Cada um dos 13

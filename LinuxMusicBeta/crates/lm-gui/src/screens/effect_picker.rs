@@ -26,7 +26,7 @@ use gpui::{
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
-use lm_port::{BrowsePage, EditOp, EntryKind, NodeId, Pending, PluginInfo, Ref, Value};
+use lm_port::{BrowsePage, EditOp, EntryKind, NodeId, Pending, PluginInfo, Ref, RequestId, Value};
 
 use super::instrument::{apply_ops, plugin_name, schema_of};
 use crate::core::Core;
@@ -247,7 +247,12 @@ pub(crate) fn swap_instrument<V: 'static>(
     state: Option<&Value>,
     cx: &mut Context<V>,
 ) -> bool {
-    apply_ops(core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], instrument_node(plugin, state))], cx)
+    apply_ops(
+        core,
+        "Swap the instrument",
+        vec![EditOp::set(track, &["instrument"], instrument_node(plugin, state))],
+        cx,
+    )
 }
 
 /// Adds a note effect at the end of the track's chain: one undo step
@@ -378,54 +383,122 @@ struct Info {
     description: Option<Arc<str>>,
 }
 
-/// The core's page of the explorer's kind (the page stays in the core; the window is what shows it)
-fn catalogue(core: &Entity<Core>, kind: Kind, cx: &mut App) -> Vec<Info> {
-    let page = if kind == Kind::Instruments { BrowsePage::Instruments } else { BrowsePage::Effects };
-    let mut out = Vec::new();
-    let Pending::Ready(Ok(top)) = core.update(cx, |c, _| c.browse(page, None, false)) else {
-        return out;
-    };
-    let text = |e: &lm_port::BrowseEntry, k: &str| e.info.get(k).and_then(Value::as_shared_text).cloned();
-    let int = |e: &lm_port::BrowseEntry, k: &str| e.info.get(k).and_then(Value::as_int);
-    let mut take = |e: &lm_port::BrowseEntry, folder: Option<&lm_port::BrowseEntry>| {
-        let Some(plugin) = text(e, "plugin") else { return };
-        let category =
-            text(e, "category").or_else(|| folder.and_then(|f| text(f, "category"))).unwrap_or_else(|| "other".into());
-        // (a core that gives one level only: the category is the subcategory too)
-        let label = text(e, "category_name")
-            .or_else(|| folder.map(|f| f.name.clone()))
-            .unwrap_or_else(|| Arc::<str>::from(fallback_label(&category)));
-        let sub = text(e, "sub").unwrap_or_else(|| category.clone());
-        let sub_name = text(e, "sub_name").unwrap_or_else(|| label.clone());
-        let variant = text(e, "variant").and_then(|v| Some((v, e.info.get("state")?.clone())));
-        out.push(Info {
-            plugin,
-            variant,
-            name: e.name.clone(),
-            folder: label,
-            sub,
-            sub_name,
-            category_order: int(e, "category_order").unwrap_or_else(|| fallback_order(&category)),
-            sub_order: int(e, "sub_order").unwrap_or(0),
-            category,
-            origin: text(e, "origin"),
-            description: text(e, "description"),
-        });
-    };
-    for e in &top {
-        match e.kind {
-            EntryKind::Folder => {
-                if let Pending::Ready(Ok(kids)) = core.update(cx, |c, _| c.browse(page, Some(e.id), false)) {
-                    for k in kids.iter().filter(|k| k.kind == EntryKind::Plugin) {
-                        take(k, Some(e));
-                    }
-                }
-            }
-            EntryKind::Plugin => take(e, None),
-            _ => {}
+/// A listing of the core's page the window asked for: it is here, or it waits for the core's answer (a core in another
+/// process answers later)
+enum Slot {
+    Waiting(RequestId),
+    Done(Vec<lm_port::BrowseEntry>),
+}
+
+impl Slot {
+    fn of(pending: Pending<Vec<lm_port::BrowseEntry>>) -> Slot {
+        match pending {
+            Pending::Ready(Ok(v)) => Slot::Done(v),
+            Pending::Waiting(id) => Slot::Waiting(id),
+            // (a listing that failed: the core already told the user; the units are the plugins alone)
+            Pending::Ready(Err(_)) => Slot::Done(Vec::new()),
         }
     }
-    out
+
+    /// Takes the answer if it came
+    fn take(&mut self, core: &Entity<Core>, cx: &mut App) {
+        if let Slot::Waiting(id) = *self
+            && let Some(answer) = core.update(cx, |c, _| c.take_entries(id))
+        {
+            *self = Slot::Done(answer.unwrap_or_default());
+        }
+    }
+
+    fn entries(&self) -> &[lm_port::BrowseEntry] {
+        match self {
+            Slot::Done(v) => v,
+            Slot::Waiting(_) => &[],
+        }
+    }
+}
+
+/// The core's page of the explorer's kind (the page stays in the core; the window is what shows it): the top listing
+/// and the listing of each folder in it, each asked once and waited for until it comes
+struct Fetch {
+    page: BrowsePage,
+    top: Slot,
+    kids: Option<Vec<(lm_port::BrowseEntry, Slot)>>,
+}
+
+impl Fetch {
+    fn start(core: &Entity<Core>, kind: Kind, cx: &mut App) -> Fetch {
+        let page = if kind == Kind::Instruments { BrowsePage::Instruments } else { BrowsePage::Effects };
+        let top = Slot::of(core.update(cx, |c, _| c.browse(page, None, false)));
+        Fetch { page, top, kids: None }
+    }
+
+    /// Takes what came and asks what can be asked now; `true` when the whole page is here
+    fn advance(&mut self, core: &Entity<Core>, cx: &mut App) -> bool {
+        self.top.take(core, cx);
+        if self.kids.is_none() && matches!(self.top, Slot::Done(_)) {
+            let page = self.page;
+            let folders: Vec<lm_port::BrowseEntry> =
+                self.top.entries().iter().filter(|e| e.kind == EntryKind::Folder).cloned().collect();
+            self.kids = Some(
+                folders
+                    .into_iter()
+                    .map(|e| {
+                        let slot = Slot::of(core.update(cx, |c, _| c.browse(page, Some(e.id), false)));
+                        (e, slot)
+                    })
+                    .collect(),
+            );
+        }
+        let Some(kids) = self.kids.as_mut() else { return false };
+        for (_, slot) in kids.iter_mut() {
+            slot.take(core, cx);
+        }
+        kids.iter().all(|(_, s)| matches!(s, Slot::Done(_)))
+    }
+
+    /// What the core says about each plugin of the page (once it is all here)
+    fn infos(&self) -> Vec<Info> {
+        let mut out = Vec::new();
+        let text = |e: &lm_port::BrowseEntry, k: &str| e.info.get(k).and_then(Value::as_shared_text).cloned();
+        let int = |e: &lm_port::BrowseEntry, k: &str| e.info.get(k).and_then(Value::as_int);
+        let mut take = |e: &lm_port::BrowseEntry, folder: Option<&lm_port::BrowseEntry>| {
+            let Some(plugin) = text(e, "plugin") else { return };
+            let category = text(e, "category")
+                .or_else(|| folder.and_then(|f| text(f, "category")))
+                .unwrap_or_else(|| "other".into());
+            // (a core that gives one level only: the category is the subcategory too)
+            let label = text(e, "category_name")
+                .or_else(|| folder.map(|f| f.name.clone()))
+                .unwrap_or_else(|| Arc::<str>::from(fallback_label(&category)));
+            let sub = text(e, "sub").unwrap_or_else(|| category.clone());
+            let sub_name = text(e, "sub_name").unwrap_or_else(|| label.clone());
+            let variant = text(e, "variant").and_then(|v| Some((v, e.info.get("state")?.clone())));
+            out.push(Info {
+                plugin,
+                variant,
+                name: e.name.clone(),
+                folder: label,
+                sub,
+                sub_name,
+                category_order: int(e, "category_order").unwrap_or_else(|| fallback_order(&category)),
+                sub_order: int(e, "sub_order").unwrap_or(0),
+                category,
+                origin: text(e, "origin"),
+                description: text(e, "description"),
+            });
+        };
+        for e in self.top.entries() {
+            if e.kind == EntryKind::Plugin {
+                take(e, None);
+            }
+        }
+        for (folder, slot) in self.kids.iter().flatten() {
+            for k in slot.entries().iter().filter(|k| k.kind == EntryKind::Plugin) {
+                take(k, Some(folder));
+            }
+        }
+        out
+    }
 }
 
 /// The English name of an origin (translated when shown)
@@ -442,39 +515,39 @@ fn origin_label(origin: &str) -> &'static str {
 /// The origins the chips offer, in order
 const ORIGINS: &[&str] = &["classic", "calf", "guitarix", "ladspa"];
 
-fn items_of(core: &Entity<Core>, kind: Kind, cx: &mut App) -> Vec<Item> {
+fn items_of(core: &Entity<Core>, kind: Kind, more: &[Info], cx: &mut App) -> Vec<Item> {
     let plugins: Vec<PluginInfo> = core.read(cx).port().plugins();
-    let more = catalogue(core, kind, cx);
     let wanted = |p: &PluginInfo| match kind {
         Kind::Effects => !p.instrument && &*p.category != "note",
         Kind::Instruments => p.instrument,
         Kind::MidiEffects => &*p.category == "note",
     };
-    let make = |id: Arc<str>, plugin: Arc<str>, state: Option<Value>, name: SharedString, m: Option<&Info>, p: &PluginInfo| {
-        let category = m.map_or_else(|| p.category.clone(), |m| m.category.clone());
-        let folder = m.map_or_else(|| Arc::<str>::from(fallback_label(&category)), |m| m.folder.clone());
-        let origin = m.and_then(|m| m.origin.clone());
-        Item {
-            key: format!(
-                "{} {} {}",
-                fold(&name),
-                fold(&id),
-                origin.as_deref().map(|o| fold(tr_str(origin_label(o)))).unwrap_or_default()
-            ),
-            description: m.and_then(|m| m.description.as_ref()).map(|d| SharedString::from(tr_str(d))),
-            category_order: m.map_or_else(|| fallback_order(&category), |m| m.category_order),
-            sub: m.map_or_else(|| category.clone(), |m| m.sub.clone()),
-            sub_name: m.map_or_else(|| folder.clone(), |m| m.sub_name.clone()),
-            sub_order: m.map_or(0, |m| m.sub_order),
-            id,
-            plugin,
-            state,
-            name,
-            category,
-            folder,
-            origin,
-        }
-    };
+    let make =
+        |id: Arc<str>, plugin: Arc<str>, state: Option<Value>, name: SharedString, m: Option<&Info>, p: &PluginInfo| {
+            let category = m.map_or_else(|| p.category.clone(), |m| m.category.clone());
+            let folder = m.map_or_else(|| Arc::<str>::from(fallback_label(&category)), |m| m.folder.clone());
+            let origin = m.and_then(|m| m.origin.clone());
+            Item {
+                key: format!(
+                    "{} {} {}",
+                    fold(&name),
+                    fold(&id),
+                    origin.as_deref().map(|o| fold(tr_str(origin_label(o)))).unwrap_or_default()
+                ),
+                description: m.and_then(|m| m.description.as_ref()).map(|d| SharedString::from(tr_str(d))),
+                category_order: m.map_or_else(|| fallback_order(&category), |m| m.category_order),
+                sub: m.map_or_else(|| category.clone(), |m| m.sub.clone()),
+                sub_name: m.map_or_else(|| folder.clone(), |m| m.sub_name.clone()),
+                sub_order: m.map_or(0, |m| m.sub_order),
+                id,
+                plugin,
+                state,
+                name,
+                category,
+                folder,
+                origin,
+            }
+        };
     let mut items: Vec<Item> = Vec::new();
     for p in plugins.iter().filter(|p| wanted(p) && !HIDDEN.contains(&&*p.id)) {
         let m = more.iter().find(|m| m.plugin == p.id && m.variant.is_none());
@@ -494,6 +567,28 @@ fn items_of(core: &Entity<Core>, kind: Kind, cx: &mut App) -> Vec<Item> {
     items
 }
 
+/// The tree of the units, in order of appearance
+fn folders_of(items: &[Item]) -> Vec<Folder> {
+    let mut folders: Vec<Folder> = Vec::new();
+    for i in items {
+        let at = match folders.iter().position(|f| f.key == i.category) {
+            Some(at) => at,
+            None => {
+                folders.push(Folder {
+                    key: i.category.clone(),
+                    name: SharedString::from(tr_str(&i.folder)),
+                    subs: Vec::new(),
+                });
+                folders.len() - 1
+            }
+        };
+        if !folders[at].subs.iter().any(|(k, _)| *k == i.sub) {
+            folders[at].subs.push((i.sub.clone(), SharedString::from(tr_str(&i.sub_name))));
+        }
+    }
+    folders
+}
+
 // ---- the view -----------------------------------------------------------------------------------------------------
 
 /// A category of the tree: its key, its name and its subcategories (key and name), in order
@@ -507,6 +602,9 @@ pub struct EffectPicker {
     core: Entity<Core>,
     target: Target,
     items: Vec<Item>,
+    /// The core's page still on its way (a core in another process): the window says it is loading, and shows the
+    /// units when the whole page is here, never a part of it
+    fetch: Option<Fetch>,
     /// The tree, in order
     folders: Vec<Folder>,
     /// The category shown while the search is empty (`None`: All) and its subcategory (`None`: the whole category)
@@ -528,24 +626,13 @@ pub struct EffectPicker {
 
 impl EffectPicker {
     pub fn new(core: Entity<Core>, target: Target, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let items = items_of(&core, target.kind(), cx);
-        let mut folders: Vec<Folder> = Vec::new();
-        for i in &items {
-            let at = match folders.iter().position(|f| f.key == i.category) {
-                Some(at) => at,
-                None => {
-                    folders.push(Folder {
-                        key: i.category.clone(),
-                        name: SharedString::from(tr_str(&i.folder)),
-                        subs: Vec::new(),
-                    });
-                    folders.len() - 1
-                }
-            };
-            if !folders[at].subs.iter().any(|(k, _)| *k == i.sub) {
-                folders[at].subs.push((i.sub.clone(), SharedString::from(tr_str(&i.sub_name))));
-            }
-        }
+        let mut fetch = Fetch::start(&core, target.kind(), cx);
+        let (items, fetch) = if fetch.advance(&core, cx) {
+            (items_of(&core, target.kind(), &fetch.infos(), cx), None)
+        } else {
+            (Vec::new(), Some(fetch))
+        };
+        let folders = folders_of(&items);
         let placeholder = match target.kind() {
             Kind::Effects => tr("Search effects"),
             Kind::Instruments => tr("Search instruments"),
@@ -558,13 +645,14 @@ impl EffectPicker {
                 p.set_query(&text, cx);
             }
         });
-        let observe = cx.observe(&core, |_, _, cx| cx.notify());
+        let observe = cx.observe(&core, |p: &mut EffectPicker, _, cx| p.arrived(cx));
         let handle = search.read(cx).focus_handle(cx);
         window.focus(&handle, cx);
         let mut p = EffectPicker {
             core,
             target,
             items,
+            fetch,
             folders,
             folder: None,
             sub: None,
@@ -590,6 +678,22 @@ impl EffectPicker {
         p.fix_selection(cx);
         p.pump(cx);
         p
+    }
+
+    /// The core was heard from: the page it was asked for may be here now, and the units are made from it
+    fn arrived(&mut self, cx: &mut Context<Self>) {
+        if let Some(mut fetch) = self.fetch.take() {
+            let core = self.core.clone();
+            if fetch.advance(&core, cx) {
+                self.items = items_of(&core, self.target.kind(), &fetch.infos(), cx);
+                self.folders = folders_of(&self.items);
+                self.fix_selection(cx);
+                self.pump(cx);
+            } else {
+                self.fetch = Some(fetch);
+            }
+        }
+        cx.notify();
     }
 
     /// What is typed in the search field: it filters by name across all the folders
@@ -803,11 +907,7 @@ impl EffectPicker {
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
         let searching = !self.query.is_empty();
-        let on = if searching {
-            key.is_none()
-        } else {
-            self.folder == key && self.sub == sub
-        };
+        let on = if searching { key.is_none() } else { self.folder == key && self.sub == sub };
         let opened = key.as_ref().is_some_and(|k| sub.is_none() && (searching || self.open.contains(k)));
         let (target, target_sub) = (key.clone(), sub.clone());
         let id: SharedString = match (&key, &sub) {
@@ -830,7 +930,9 @@ impl EffectPicker {
             .border_l_2()
             .border_color(c(if on { THEME.blue } else { THEME.bg2 }))
             .text_color(c(if on { THEME.text } else { THEME.text2 }))
-            .when(!is_sub, |d| d.child(crate::ui::icon(if opened || on { "folder_opened" } else { "folder" }).size(px(18.))))
+            .when(!is_sub, |d| {
+                d.child(crate::ui::icon(if opened || on { "folder_opened" } else { "folder" }).size(px(18.)))
+            })
             .child(
                 div()
                     .flex_1()
@@ -944,9 +1046,11 @@ impl EffectPicker {
                 i.name.clone(),
                 {
                     // "Category › Subcategory", and where it comes from
-                    let cat = self.folders.iter().find(|f| f.key == i.category).map(|f| f.name.clone()).unwrap_or_default();
+                    let cat =
+                        self.folders.iter().find(|f| f.key == i.category).map(|f| f.name.clone()).unwrap_or_default();
                     let sub = tr_str(&i.sub_name);
-                    let mut line = if sub == &*cat || i.sub == i.category { cat.to_string() } else { format!("{cat} › {sub}") };
+                    let mut line =
+                        if sub == &*cat || i.sub == i.category { cat.to_string() } else { format!("{cat} › {sub}") };
                     if let Some(o) = i.origin.as_deref() {
                         line = format!("{line} · {}", tr_str(origin_label(o)));
                     }
@@ -1197,6 +1301,7 @@ impl Render for EffectPicker {
                                                         .text_size(px(13.))
                                                         .text_color(c(THEME.text3))
                                                         .child(match self.target.kind() {
+                                                            _ if self.fetch.is_some() => tr("Loading…"),
                                                             Kind::Effects => tr("No effect found"),
                                                             Kind::Instruments => tr("No instrument found"),
                                                             Kind::MidiEffects => tr("No MIDI effect found"),

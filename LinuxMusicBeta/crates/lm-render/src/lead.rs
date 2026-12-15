@@ -42,7 +42,9 @@ impl Shared {
     }
 }
 
-/// The lead thread's end
+/// The lead engine's end. Cloning shares the ring: a new program of the lead engine is given a clone of the writer of
+/// a boundary that stays, and only one program is ever running, so one writer writes at a time (the swap is atomic)
+#[derive(Clone)]
 pub struct LeadWriter {
     shared: Arc<Shared>,
 }
@@ -85,6 +87,31 @@ pub fn lead_link(channels: usize, capacity: usize) -> (LeadWriter, LeadReader) {
 impl LeadWriter {
     pub fn channels(&self) -> usize {
         self.shared.channels
+    }
+
+    /// The epoch the ring is in
+    pub fn epoch(&self) -> u64 {
+        self.shared.epoch.load(Ordering::Acquire)
+    }
+
+    /// Frames the ring can hold
+    pub fn capacity(&self) -> usize {
+        self.shared.capacity
+    }
+
+    /// Like [`write`](Self::write), reading channel `c`'s `n` frames at `buffer[offset(c)..]` (what the renderer
+    /// does with a node's block: no list of slices is made)
+    pub fn write_from(&mut self, buffer: &[f32], n: usize, offset: impl Fn(usize) -> usize) {
+        let s = &*self.shared;
+        let written = s.written.load(Ordering::Relaxed);
+        let skip = (s.read.load(Ordering::Acquire).saturating_sub(written)).min(n as u64) as usize;
+        for ch in 0..s.channels {
+            let o = offset(ch);
+            for (k, x) in buffer[o..o + n].iter().enumerate().skip(skip) {
+                s.slot(ch, written + k as u64).store(x.to_bits(), Ordering::Relaxed);
+            }
+        }
+        s.written.store(written + n as u64, Ordering::Release);
     }
 
     /// Starts epoch `e` here: what was written before is dead
@@ -137,6 +164,13 @@ impl LeadWriter {
 impl LeadReader {
     pub fn channels(&self) -> usize {
         self.shared.channels
+    }
+
+    /// Whether the writer has written anything in the epoch the ring is in (before that, a reader finds nothing
+    /// because nothing was due yet, not because the writer is late)
+    pub fn flowing(&self) -> bool {
+        let s = &*self.shared;
+        s.written.load(Ordering::Acquire) > s.base.load(Ordering::Relaxed)
     }
 
     /// Frames the reader needed and did not find, since the ring was made

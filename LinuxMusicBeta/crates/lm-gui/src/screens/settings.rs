@@ -24,7 +24,7 @@ use gpui::{
 };
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::switch::Switch;
-use lm_port::{DeviceInfo, Loading, PathStep, Pending, Target, Value};
+use lm_port::{DeviceInfo, Loading, PathStep, Pending, RequestId, Target, Value};
 
 mod keys;
 
@@ -317,6 +317,8 @@ pub struct Settings {
     /// The alias being typed, per MIDI port of the preferences (by index)
     aliases: Vec<Entity<InputState>>,
     devices: Option<Vec<DeviceInfo>>,
+    /// The devices' list asked of the core and not yet answered (a core in another process answers later)
+    devices_req: Option<RequestId>,
     /// The Shortcuts page: the context and tab shown, the preset menu open, the key or gesture being captured, the keys
     /// of a conflict waiting for a second press, the search and the pressed key it looks for, the new preset's name
     capturing: Option<keys::Capture>,
@@ -354,6 +356,7 @@ impl Settings {
             prefs.at_path(&path(&["midi", "ports"])).map(|l| l.items().cloned().collect()).unwrap_or_default();
         let aliases: Vec<_> = ports.iter().map(|p| input(text_of(p, "alias"), "alias", window, cx)).collect();
         let mut subs = vec![
+            cx.observe(&scx.core, |s: &mut Settings, _, cx| s.poll_devices(cx)),
             cx.subscribe(&search, |_: &mut Settings, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
@@ -406,6 +409,7 @@ impl Settings {
             plugin_folder,
             aliases,
             devices: None,
+            devices_req: None,
             capturing: None,
             pending_keys: None,
             kconfirm: None,
@@ -425,13 +429,29 @@ impl Settings {
         s
     }
 
+    /// Asks the core for the devices (again: the list asked and not answered yet is dropped)
     fn list_devices(&mut self, cx: &mut Context<Self>) {
-        let r = self.scx.core.update(cx, |core, _| core.port_mut().devices());
-        self.devices = match r {
-            Pending::Ready(Ok(d)) => Some(d),
-            // over the network the list comes later; asked again when the page draws
-            Pending::Waiting(_) | Pending::Ready(Err(_)) => None,
-        };
+        let core = self.scx.core.clone();
+        if let Some(id) = self.devices_req.take() {
+            core.update(cx, |c, _| c.forget_request(id));
+        }
+        match core.update(cx, |c, _| c.devices()) {
+            Pending::Ready(Ok(d)) => self.devices = Some(d),
+            // over the network the list comes later (`poll_devices`)
+            Pending::Waiting(id) => self.devices_req = Some(id),
+            Pending::Ready(Err(_)) => self.devices = None,
+        }
+    }
+
+    /// The core was heard from: the list of devices may be here
+    fn poll_devices(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.devices_req else { return };
+        let core = self.scx.core.clone();
+        if let Some(answer) = core.update(cx, |c, _| c.take_devices(id)) {
+            self.devices_req = None;
+            self.devices = answer.ok();
+            cx.notify();
+        }
     }
 
     fn prefs<'a>(&self, cx: &'a App) -> &'a Value {
@@ -683,7 +703,7 @@ impl Settings {
     }
 
     fn audio(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
-        if self.devices.is_none() {
+        if self.devices.is_none() && self.devices_req.is_none() {
             self.list_devices(cx);
         }
         let devices = self.devices.clone().unwrap_or_default();
@@ -945,6 +965,30 @@ impl Settings {
             )
             .hint(tr("Bypasses the effects that add latency on the armed track while it is monitored")),
         );
+        // Anticipative processing (docs/processamento-antecipado.md): the tracks that are not armed, monitored or played
+        // live are rendered ahead of the playhead by a second engine
+        let anticipation = self.get_bool(cx, &["anticipation", "on"], true);
+        rows.push(
+            row(
+                "Anticipative processing",
+                Apply::Now,
+                switch("anticipation", anticipation, cx, |s, v, cx| s.set(cx, &["anticipation", "on"], b(v))),
+            )
+            .hint(tr("Renders the tracks that are not armed ahead of the playhead on other cores. Arm a track to play it with the least latency; playback starts a few milliseconds later")),
+        );
+        if anticipation {
+            let ms = self.get_int(cx, &["anticipation", "milliseconds"], 200);
+            rows.push(
+                row(
+                    "Anticipation",
+                    Apply::Now,
+                    stepper("anticipation-ms", trf("{0} ms", &[&ms]), cx, move |s, d, cx| {
+                        s.set(cx, &["anticipation", "milliseconds"], Value::int((ms + d * 50).clamp(50, 1000)))
+                    }),
+                )
+                .hint(tr("How far ahead of the playhead the tracks are rendered: a change in a track that is not armed is heard this much later")),
+            );
+        }
         // The cards the engine reads (docs/streaming-audio.md): the main card is the clock and the master; the client's
         // card, when it is offered, adds its inputs after the main card's and gets the full mix on its outputs
         let cards = self.scx.core.read(cx).port().telemetry().input_devices.clone();

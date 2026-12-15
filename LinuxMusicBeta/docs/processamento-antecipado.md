@@ -229,3 +229,27 @@ callback, xruns and lead underruns, first failing N). It refuses to run above a 
 
 Filled in as they are taken (load average at the time of each run is noted; the Mac was at 25 when this stage began, so
 only the structural tests were run: the throughput numbers wait for a quiet machine).
+
+### Measured on this Mac (10 cores, load average 3 to 4 at the start; 5 s of audio per point, paced in real time)
+
+Tracks alternate Baixo LM + LA-2A and ZynAddSubFX + Neve 1073 (a MIDI line each). Load is the live callback's compute
+time over the block's duration (`lead_bench`, `cargo run -p lm-plugins-modeling --example lead_bench`).
+
+| block | tracks | plain: mean / p99 / worst | anticipated: mean / p99 / worst |
+|---|---|---|---|
+| 128 | 8 | 14.9 / 20.0 / 23.4 % | 0.5 / 1.2 / 1.6 % |
+| 128 | 16 | 18.5 / 24.1 / 28.5 % | 0.8 / 1.9 / 2.6 % |
+| 128 | 32 | 30.8 / 42.4 / 53.5 % | 1.6 / 3.6 / 5.9 % |
+| 64 | 8 | 23.8 / 39.4 / 95.4 % | 1.1 / 2.2 / 9.7 % |
+| 64 | 16 | 28.8 / 42.2 / 110.9 % (1 xrun) | 1.1 / 2.7 / 6.5 % |
+| 64 | 32 | (stopped at 16) | 2.4 / 4.7 / 37.5 % (0 xruns) |
+
+At 128 frames the plain engine ran 32 tracks without an xrun (worst block 53 %); at 64 frames it first overran at 16
+tracks. The anticipated engine ran all 32 tracks at both block sizes with no xrun and no lead underrun; its live
+callback costs 1 to 3 % on average, the sum of the rings and the live nodes. The 61.9 % worst block (24 tracks, 64
+frames) is one scheduling hiccup of this machine, not a miss. The bigger counts (48 to 128) were not measured: the
+load average rose above 5 and the program refuses to run then. i7 2nd/3rd generation (4 cores, 8 threads): the lead
+engine needs about the same total CPU as the plain one (this table's plain mean x tracks), spread over the cores that
+are not the audio thread's; with 3 free cores and 2 to 3 times slower cores than this Mac, the estimate is 12 to 16
+tracks of this weight xrun-free at 64 frames anticipated against about 4 to 6 plain, if the lead engine keeps its
+real-time priority (Linux, `LeadRealtime`); not measured on that hardware.

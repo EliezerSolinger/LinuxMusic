@@ -171,6 +171,7 @@ pub fn project_rules() -> Vec<Rule> {
         Rule::new("notes", RuleKind::Check, &[PROJECT], check_notes),
         Rule::new("marks", RuleKind::Check, &[PROJECT, types::MARKER, types::REGION], check_marks),
         Rule::new("automation", RuleKind::Check, &[types::AUTOMATION], check_automation),
+        Rule::new("fx_returns", RuleKind::Check, &[types::CHANNEL], check_fx_returns),
         Rule::new("limits", RuleKind::Check, &[], check_limits),
     ]
 }
@@ -314,7 +315,12 @@ fn param_exists(e: &Edit<'_>, target: NodeId, param: &str) -> Option<bool> {
     if t == types::TRACK && path.first() == Some(&PathStep::key("cc")) {
         return Some(is_param);
     }
-    Some(is_param && node.at_path(&path).and_then(Value::as_real).is_some())
+    // The FX sends of a channel are absent until set, and absent is 0: they are automatable from the start
+    // (docs/mixagem-auditoria.md, M-2)
+    let absent_is_zero = t == types::CHANNEL
+        && path.len() == 1
+        && crate::schemas::FX_SEND.iter().any(|k| path[0] == PathStep::key(k));
+    Some(is_param && (absent_is_zero || node.at_path(&path).and_then(Value::as_real).is_some()))
 }
 
 /// A plugin replaced by another: the automation lanes of parameters it no longer has leave, with a notice
@@ -369,6 +375,28 @@ fn check_automation(e: &mut Edit<'_>, touched: &Touched) -> Result<()> {
 }
 
 // ---- checks ----
+
+/// Two effect returns with the same FX number are refused (docs/mixagem-auditoria.md, U-3): the FX sends of the
+/// channels go to one return per number, so a second one would be silently ignored. Checked for the returns the
+/// transaction created or changed
+fn check_fx_returns(e: &mut Edit<'_>, touched: &Touched) -> Result<()> {
+    let channels = e.root().get("mixer").and_then(|m| m.get("channels")).cloned().unwrap_or_else(Value::empty_list);
+    let fx_of = |c: &Value| -> Option<i64> {
+        (c.get("return").and_then(Value::as_bool) == Some(true)).then(|| c.get("fx").and_then(Value::as_int)).flatten()
+    };
+    for c in channels.items() {
+        let Some(n) = fx_of(c) else { continue };
+        let Some(id) = id_of(c) else { continue };
+        if !(touched.is_created(id) || touched.changed_paths(id).is_some()) {
+            continue;
+        }
+        let others = channels.items().filter(|o| id_of(o) != Some(id) && fx_of(o) == Some(n)).count();
+        if others > 0 {
+            return Err(Error::new("doc.fx.duplicate").arg("fx", n).arg("channel", id.to_string()));
+        }
+    }
+    Ok(())
+}
 
 fn check_master(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
     if e.registry().find(PROJECT).is_none() || e.type_of(ROOT)? != PROJECT {

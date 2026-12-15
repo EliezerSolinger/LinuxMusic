@@ -155,15 +155,23 @@ fn live_cores() -> Vec<(NodeIndex, Box<NodeCore>)> {
     vec![(n(2), core(Sine::new(220.0, 0.2)))]
 }
 
-fn plain_program(stateful: bool) -> (Box<Program>, Vec<(NodeIndex, Box<NodeCore>)>) {
-    let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+/// The whole project in one builder (what the compiler would make): the live part pins itself live with a MIDI port
+/// route on the armed track's instrument
+fn project(spec: ProcessSpec, stateful: bool) -> (ProgramBuilder, Vec<(NodeIndex, Box<NodeCore>)>) {
+    let mut b = ProgramBuilder::new(ProgramGen(1), spec, &limits(0), tempo(120));
     b.transport(transport());
     live_nodes(&mut b);
+    b.port(PortRoute { port: PortIndex(1), channel: None, node: n(2), fixed_velocity: None });
     let mut cores = live_cores();
     for t in 0..TRACKS {
         track_nodes(&mut b, t);
         cores.extend(track_cores(t, stateful));
     }
+    (b, cores)
+}
+
+fn plain_program(stateful: bool) -> (Box<Program>, Vec<(NodeIndex, Box<NodeCore>)>) {
+    let (b, cores) = project(spec(), stateful);
     (b.build().expect("plain program"), cores)
 }
 
@@ -179,34 +187,19 @@ struct Pair {
 fn pair(block: usize, workers: usize, stateful: bool) -> Pair {
     install_panic_hook();
     let config = LeadConfig::from_millis(RATE, 200, block);
-    let channels = vec![2usize; TRACKS as usize];
-    let (mut lead, readers) = lead_engine(spec(), limits(workers), RenderThreads::default(), config, &channels);
-    let lead_spec = ProcessSpec { max_block: block, ..spec() };
-    let mut b = ProgramBuilder::new(ProgramGen(1), lead_spec, &limits(0), tempo(120));
-    b.transport(transport());
-    let mut cores = Vec::new();
-    for t in 0..TRACKS {
-        track_nodes(&mut b, t);
-        cores.extend(track_cores(t, stateful));
-        for c in 0..2u16 {
-            b.output(OutputRoute {
-                node: strip(t),
-                channel: c,
-                device_channel: (lead.first_channel(t as usize) + c as usize) as u16,
-            });
-        }
+    let mut lead = lead_engine(spec(), limits(workers), RenderThreads::default(), config);
+    let mut rings = LeadRings::new(config.capacity());
+    let (builder, cores) = project(spec(), stateful);
+    let split = builder.split(&mut rings, lead.spec());
+    let lead_nodes: std::collections::HashSet<NodeIndex> = split.lead_nodes.iter().copied().collect();
+    assert_eq!(lead_nodes.len(), 2 * TRACKS as usize, "every track is anticipated, nothing else");
+    let (mut lead_cores, mut live_cores) = (Vec::new(), Vec::new());
+    for (node, c) in cores {
+        if lead_nodes.contains(&node) { lead_cores.push((node, c)) } else { live_cores.push((node, c)) }
     }
-    install_new(lead.control(), b.build().expect("lead program"), cores);
-
+    install_new(lead.control(), split.lead.expect("a lead program").build().expect("lead program"), lead_cores);
     let (mut control, renderer) = engine_with(spec(), limits(workers), checked_threads());
-    let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
-    b.transport(transport());
-    live_nodes(&mut b);
-    for (t, reader) in readers.into_iter().enumerate() {
-        b.node(NodeDesc::sum(strip(t as u32), 2));
-        b.lead_input(strip(t as u32), reader);
-    }
-    install_new(&mut control, b.build().expect("live program"), live_cores());
+    install_new(&mut control, split.live.build().expect("live program"), live_cores);
     Pair { control, dummy: Dummy::new(renderer, 2, 2), lead, epoch: 0, consumed: 0 }
 }
 
@@ -396,7 +389,8 @@ fn a_parameter_edit_on_an_anticipated_node_is_heard_within_the_anticipation() {
     install_panic_hook();
     let lead_block = 1024;
     let config = LeadConfig::from_millis(RATE, 200, lead_block);
-    let (mut lead, mut readers) = lead_engine(spec(), limits(0), RenderThreads::default(), config, &[2]);
+    let mut lead = lead_engine(spec(), limits(0), RenderThreads::default(), config);
+    let (writer, reader) = lead.link(2);
     let lead_spec = ProcessSpec { max_block: lead_block, ..spec() };
     let mut b = ProgramBuilder::new(ProgramGen(1), lead_spec, &limits(0), tempo(120));
     let (src, fx) = (n(1), n(2));
@@ -404,16 +398,14 @@ fn a_parameter_edit_on_an_anticipated_node_is_heard_within_the_anticipation() {
     b.node(NodeDesc::insert(fx, 2));
     b.feed(Feed::new(src, fx, 2));
     b.param(ParamSlot(3), fx, 0, ParamInfo { rate: Rate::Sample, discrete: false, initial: 1.0 }, None);
-    for c in 0..2u16 {
-        b.output(OutputRoute { node: fx, channel: c, device_channel: c });
-    }
+    b.lead_output(fx, writer);
     install_new(lead.control(), b.build().unwrap(), vec![(src, core(Constant(1.0))), (fx, core(Gain(1.0)))]);
 
     let (mut control, renderer) = engine_with(spec(), limits(0), checked_threads());
     let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
     let m = master(&mut b);
     b.node(NodeDesc::sum(fx, 2));
-    b.lead_input(fx, readers.remove(0));
+    b.lead_input(fx, reader);
     b.feed(Feed::new(fx, m, 2));
     install_new(&mut control, b.build().unwrap(), vec![]);
     let mut dummy = Dummy::new(renderer, 0, 2);

@@ -49,13 +49,20 @@ fn input(frame: u64, _ch: usize, rate: u32) -> f32 {
 
 /// The effect's output (one vector per channel) for `frames` of `signal`, on a channel of `channels` channels, with
 /// `params` over its defaults
-pub fn render(d: &'static Descriptor, channels: u16, params: &[(&str, f64)], signal: Signal, frames: usize) -> Vec<Vec<f32>> {
+pub fn render(
+    d: &'static Descriptor,
+    channels: u16,
+    params: &[(&str, f64)],
+    signal: Signal,
+    frames: usize,
+) -> Vec<Vec<f32>> {
     render_with(d, channels, params, signal, frames, &[])
 }
 
 /// A parameter of `d` taking `value` at frame `at`, for [`render_with`]
 pub fn change(d: &'static Descriptor, key: &str, value: f32, at: u64) -> Timed {
-    let index = d.schema().params.iter().position(|p| p.key == key).unwrap_or_else(|| panic!("{}: no parameter {key}", d.id));
+    let index =
+        d.schema().params.iter().position(|p| p.key == key).unwrap_or_else(|| panic!("{}: no parameter {key}", d.id));
     Timed::new(at, EventKind::Param { index: index as u32, value })
 }
 

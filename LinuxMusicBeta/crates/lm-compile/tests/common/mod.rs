@@ -351,7 +351,13 @@ pub fn schemas(plugins: &Registry) -> Arc<SchemaRegistry> {
 }
 
 pub fn config(plugins: &Arc<Registry>) -> CompilerConfig {
-    CompilerConfig { spec: spec(), limits: limits(), schemas: schemas(plugins), plugins: plugins.clone() }
+    CompilerConfig {
+        spec: spec(),
+        limits: limits(),
+        schemas: schemas(plugins),
+        plugins: plugins.clone(),
+        anticipation: None,
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------

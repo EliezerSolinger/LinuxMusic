@@ -15,6 +15,7 @@ use gpui_component::Root;
 use lm_port::{CorePort, PathStep, Value};
 use lm_port_fake::{Config, FakePort};
 
+use crate::model::ChannelKind;
 use crate::workspace::{self, Workspace};
 
 fn shots_dir() -> Option<PathBuf> {
@@ -236,4 +237,51 @@ fn mixing_shots() {
     // the transformer of the first channel, clicked in-process (its coil sits right of the gain knob)
     click(&mut cx, w, point(px(28.), px(136.)));
     save(&mut cx, w, &dir, "mix-coil-on");
+}
+
+/// One state of the mixer's zoom: the interface document seeded with `mixer`, the mixing page shown, and the shot
+fn mixer_shot(dir: &Path, name: &str, mixer: Value) {
+    let mut p = fake_port();
+    seed(&mut *p, &["mixer"], mixer);
+    let mut cx = context();
+    let w = open(&mut cx, p);
+    cx.update_window(w, |_, window, cx| window.dispatch_action(Box::new(crate::actions::ShowMixing), cx))
+        .expect("the window takes the action");
+    cx.run_until_parked();
+    save(&mut cx, w, dir, name);
+}
+
+/// The desk at 100 %, 60 %, fit-all and in the full screen (`LM_SHOTS=<folder>`)
+#[test]
+fn mixer_zoom_shots() {
+    let Some(dir) = shots_dir() else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    // the fit zoom of the window the shots are taken in (1280 x 800, the page's height as the desk takes it)
+    let root = fake_port().root().clone();
+    let chs = crate::model::channels(&root);
+    let normal = chs.iter().filter(|c| matches!(c.kind, ChannelKind::Normal | ChannelKind::Group)).count();
+    let returns = chs.iter().filter(|c| c.kind == ChannelKind::Return).count();
+    let masters = chs.iter().filter(|c| c.kind == ChannelKind::Master).count();
+    let natural = ((800.0 - workspace::CHROME_H - 8.0 - 4.0) / 940.0).clamp(0.55, 1.5);
+    let fit = crate::pages::mixing::zoom::fit_for_width(1280.0, normal + 1, returns, masters, natural);
+    eprintln!("normal={normal} returns={returns} masters={masters} natural={natural} fit={fit}");
+    let zoom = |z: f32| Value::object([("zoom", Value::real(z as f64).expect("a real"))]);
+    mixer_shot(&dir, "mix-zoom-100", Value::empty_object());
+    mixer_shot(&dir, "mix-zoom-60", zoom(0.6));
+    mixer_shot(&dir, "mix-zoom-fit", zoom(fit));
+    // 150 % and panned right and down: the desk larger than its view, both ways
+    mixer_shot(
+        &dir,
+        "mix-zoom-150-scrolled",
+        Value::object([
+            ("zoom", Value::real(1.5).expect("a real")),
+            ("panX", Value::real(420.0).expect("a real")),
+            ("panY", Value::real(260.0).expect("a real")),
+        ]),
+    );
+    mixer_shot(
+        &dir,
+        "mix-zoom-fullscreen",
+        Value::object([("zoom", Value::real(1.0).expect("a real")), ("fullscreen", Value::bool(true))]),
+    );
 }

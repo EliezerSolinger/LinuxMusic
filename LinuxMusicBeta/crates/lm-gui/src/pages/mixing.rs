@@ -30,6 +30,7 @@ mod ssl;
 mod ssl_config;
 mod ssl_master;
 mod ssl_models;
+pub(crate) mod zoom;
 
 use super::desk::{self, Slot, col, rgb};
 use crate::actions::{
@@ -329,6 +330,22 @@ pub struct MixingPage {
     /// The analog desk's scale this frame (1.0 = the design size that fits a 1080p window), the big fader's height
     /// and the master section's, in pixels
     u: f32,
+    /// the desk's scale at its natural size (the zoom's 100 %), and the master section's fader height
+    natural_u: f32,
+    /// the layout as the last frame laid it out: the counts (normal channels, returns, masters), the view's width and
+    /// height, and how far the desk pans
+    counts: (usize, usize, usize),
+    view_w: f32,
+    inner_h: f32,
+    max_pan: (f32, f32),
+    /// a middle press: where it was, the pan then, and whether the hand has moved (a pan, not a click)
+    pan_press: Option<(Point<Pixels>, (f32, f32), bool)>,
+    /// the autoscroll: where its middle click was (the anchor), the pointer, and the task that moves the desk
+    autoscroll: Option<Point<Pixels>>,
+    pointer: Point<Pixels>,
+    autoscroll_task: Option<gpui::Task<()>>,
+    /// the zoom as typed, while the readout is edited
+    zoom_input: Option<(Entity<InputState>, Subscription)>,
     master_fader_h: f32,
     /// The channel whose "configure" panel is open
     config: Option<NodeId>,
@@ -393,6 +410,16 @@ impl MixingPage {
             page: Default::default(),
             fader_h: 300.0,
             u: 1.0,
+            natural_u: 1.0,
+            counts: (0, 0, 0),
+            view_w: 0.0,
+            inner_h: 0.0,
+            max_pan: (0.0, 0.0),
+            pan_press: None,
+            autoscroll: None,
+            pointer: Point::default(),
+            autoscroll_task: None,
+            zoom_input: None,
             master_fader_h: 200.0,
             config: None,
             needles: HashMap::new(),
@@ -1096,10 +1123,11 @@ impl MixingPage {
     }
 
     fn on_scroll(&mut self, ev: &ScrollEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let d = ev.delta.pixel_delta(px(16.0));
-        let delta = if d.x.as_f32().abs() > d.y.as_f32().abs() { d.x } else { d.y }.as_f32();
-        self.scroll -= delta;
-        cx.notify();
+        // Ctrl (Cmd) with the wheel zooms the desk instead (the root's listener)
+        if keymap::pick_wheel(CTX, &["mix.desk.zoom"], &ev.modifiers).is_some() {
+            return;
+        }
+        self.on_pan_scroll(ev, cx);
     }
 }
 
@@ -1408,7 +1436,8 @@ impl MixingPage {
                                 cx.notify();
                             })),
                     ),
-            );
+            )
+            .child(div().flex().px(px(6.)).pb(px(4.)).child(self.zoom_controls(cx)));
         // the selected channel's controls (the transformer, STEREO, TOL, LINK, the PAN) are on its strip now
         if self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).or_else(|| chs.last()).is_none() {
             return column;
@@ -1993,13 +2022,14 @@ impl Render for MixingPage {
         }
         self.read_engine(&chs, cx);
         // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
-        let page_h = viewport.height.as_f32() - crate::workspace::CHROME_H - 4.0;
+        // the full screen has the window's height: no transport bar and tabs, but its own header
+        let fullscreen = self.fullscreen(cx);
+        let chrome = if fullscreen { zoom::FS_HEAD_H } else { crate::workspace::CHROME_H };
+        let page_h = viewport.height.as_f32() - chrome - 4.0;
         let inner_h = page_h - 4.0;
-        self.u = Self::ssl_scale(inner_h);
-        // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
-        self.fader_h = (inner_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
-        // the master's and the groups' faders are in the faders' row, as long as the channels' ones
-        self.master_fader_h = self.fader_h;
+        // the natural size fits the height; the zoom scales the desk from it
+        self.natural_u = Self::ssl_scale(inner_h);
+        self.u = self.natural_u * self.zoom(cx);
         self.update_needles(&chs, cx);
         let hidden = self.hidden(&chs);
         let mut number = 0;
@@ -2012,18 +2042,29 @@ impl Render for MixingPage {
             })
             .filter(|(_, c)| !hidden.contains(&c.id))
             .collect();
-        // the horizontal scroll, kept within the strips; only the strips in view are built
-        let area_w = self.area.get().size.width.as_f32();
-        let strip_w = self.strip_w();
-        let total = (normal.len() + 1) as f32 * strip_w;
-        if area_w > 0.0 {
-            self.scroll = self.scroll.clamp(0.0, (total - area_w).max(0.0));
-        } else {
-            self.scroll = self.scroll.clamp(0.0, total);
-        }
-        let first = (self.scroll / strip_w).floor() as usize;
-        let fit = (area_w.max(viewport.width.as_f32()) / strip_w).ceil() as usize + 1;
-        let offset = -(self.scroll - first as f32 * strip_w);
+        // the view: the strips, the returns and the master pan in both directions when the desk is larger than the view
+        // (above 100 %); only the strips in view are built
+        let view_w = self.area.get().size.width.as_f32();
+        let r_count = chs.iter().filter(|c| c.kind == ChannelKind::Return).count();
+        let m_count = chs.iter().filter(|c| c.kind == ChannelKind::Master).count();
+        let lay = zoom::layout(self.u, normal.len(), r_count, m_count, view_w, inner_h);
+        self.counts = (normal.len(), r_count, m_count);
+        self.view_w = view_w;
+        self.inner_h = inner_h;
+        self.max_pan = (lay.max_x, lay.max_y);
+        // the borders and the rounding of the sections do not scale: a few pixels more stay out of the fader
+        self.fader_h = (lay.content_h - ssl::FIXED_H * self.u - 9.0).max(40.0 * self.u);
+        // the master's and the groups' faders are in the faders' row, as long as the channels' ones
+        self.master_fader_h = self.fader_h;
+        let (x0, y0) = self.pan(cx);
+        let pan_x = x0.clamp(0.0, lay.max_x);
+        let pan_y = y0.clamp(0.0, lay.max_y);
+        let strip_w = lay.sw;
+        let first = (pan_x / strip_w).floor() as usize;
+        let fit = (view_w.max(viewport.width.as_f32()) / strip_w).ceil() as usize + 1;
+        let offset = first as f32 * strip_w - pan_x;
+        let content_h = lay.content_h;
+        let rm_left = (normal.len() + 1) as f32 * strip_w + lay.spacer - pan_x;
         let strips: Vec<AnyElement> =
             normal.iter().skip(first).take(fit).map(|(n, c)| self.strip(c, *n, &chs, cx)).collect();
         let show_ghost = first + fit > normal.len();
@@ -2043,7 +2084,8 @@ impl Render for MixingPage {
         let menu = self.menu.as_ref().map(|(m, p)| (self.render_menu(m, &chs, cx), *p));
         let hint = self.hint.clone();
         let right = self.right_column(&chs, cx);
-        div().id("mixing-page").size_full().overflow_y_scroll().child(
+        let head = fullscreen.then(|| self.fullscreen_header(cx));
+        div().id("mixing-page").size_full().overflow_y_scroll().children(head).child(
             div()
                 .id("mixing")
                 .w_full()
@@ -2092,16 +2134,28 @@ impl Render for MixingPage {
                     MouseButton::Left,
                     cx.listener(|p, _, window, cx| {
                         window.focus(&p.focus, cx);
+                        // a click ends an autoscroll
+                        if p.stop_autoscroll() {
+                            cx.notify();
+                        }
                         if p.menu.take().is_some() {
                             cx.notify();
                         }
                     }),
                 )
-                .on_mouse_move(cx.listener(|p, ev: &MouseMoveEvent, _, cx| p.drag_to(ev, cx)))
+                .on_mouse_down(MouseButton::Middle, cx.listener(|p, ev: &MouseDownEvent, _, cx| p.pan_down(ev, cx)))
+                .on_scroll(cx.listener(Self::on_zoom_scroll))
+                .on_pinch(cx.listener(|p, ev: &gpui::PinchEvent, _, cx| p.on_pinch(ev, cx)))
+                .on_mouse_move(cx.listener(|p, ev: &MouseMoveEvent, _, cx| {
+                    p.pan_move(ev, cx);
+                    p.drag_to(ev, cx);
+                }))
                 .on_mouse_up(MouseButton::Left, cx.listener(|p, _: &MouseUpEvent, _, cx| p.release(cx)))
+                .on_mouse_up(MouseButton::Middle, cx.listener(|p, ev: &MouseUpEvent, _, cx| p.pan_up(ev, cx)))
                 .child(
                     div()
                         .id("channels")
+                        .debug_selector(|| "desk-view".into())
                         .flex_1()
                         .h_full()
                         .relative()
@@ -2112,8 +2166,8 @@ impl Render for MixingPage {
                             div()
                                 .absolute()
                                 .left(px(offset))
-                                .top(px(0.))
-                                .h_full()
+                                .top(px(-pan_y))
+                                .h(px(content_h))
                                 .flex()
                                 .flex_row()
                                 .children(strips)
@@ -2125,10 +2179,19 @@ impl Render for MixingPage {
                                             .on_click(cx.listener(|p, _, _, cx| p.add_channel(cx))),
                                     )
                                 }),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(rm_left))
+                                .top(px(-pan_y))
+                                .h(px(content_h))
+                                .flex()
+                                .flex_row()
+                                .children(returns)
+                                .children(master),
                         ),
                 )
-                .child(div().h_full().flex().flex_row().children(returns))
-                .child(div().h_full().flex().flex_row().children(master))
                 .child(right)
                 .children(menu.map(|(items, pos)| {
                     let x = (pos.x - origin.x).min(size.width - px(250.)).max(px(0.));

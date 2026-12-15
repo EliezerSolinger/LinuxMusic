@@ -23,6 +23,8 @@ use crate::workspace::{self, Workspace};
 pub(crate) mod remote_flows;
 #[path = "tests_remote_files.rs"]
 pub(crate) mod remote_files;
+#[path = "tests_remote_explorer.rs"]
+mod explorer_flows;
 #[path = "tests_servers.rs"]
 pub(crate) mod servers_flows;
 
@@ -97,8 +99,9 @@ fn the_real_program_makes_music_saves_and_reopens(cx: &mut TestAppContext) {
     let t = tracks.last().expect("a track").clone();
     assert_eq!(t.instrument.as_ref().map(|i| i.1.to_string()), Some("tripleoscillator".into()), "{tracks:?}");
 
-    // a double click on its row: a clip, opened in the Piano Roll
-    cx.run_until_parked();
+    // a double click on its row: a clip, opened in the Piano Roll (the new track's row is laid out and the engine has
+    // taken the track before the click: real time passes for it, which a loaded machine needs more of)
+    run_for(cx, Duration::from_millis(150));
     let row = comp.read_with(cx, |c, _| c.track_row(t.id)).expect("the track's row is drawn");
     let tl = cx.debug_bounds("timeline").expect("the timeline");
     let p = point(tl.origin.x + px(20.0), tl.origin.y + px(row.0 + row.1 / 2.0));

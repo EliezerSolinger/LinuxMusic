@@ -205,3 +205,24 @@ fn remote_shots() {
     drop(host);
     let _ = std::fs::remove_dir_all(&root);
 }
+
+/// The explorer over the network, drawn (LM_SHOTS=<folder>): `explorer-remote.png`
+#[test]
+fn explorer_remote_shot() {
+    let Some(dir) = out_dir() else { return };
+    std::fs::create_dir_all(&dir).unwrap();
+    let root = temp("explorer-shot");
+    let host = Hosted::start(&root, &root.join("projects"));
+    let mut cx = context();
+    let (w, _) = window(&mut cx, &host);
+    let core = cx
+        .update_window(w, |root, _, cx| {
+            let root = root.downcast::<Root>().ok().expect("the root");
+            root.read(cx).view().clone().downcast::<Workspace>().ok().expect("the workspace").read(cx).core.clone()
+        })
+        .expect("the window");
+    cx.update(|cx| crate::screens::effect_picker::open_new_track(core, cx));
+    settle(&mut cx, 800);
+    let (_, picker) = cx.update(|cx| crate::screens::effect_picker::current(cx)).expect("the explorer is open");
+    save(&mut cx, picker, &dir, "explorer-remote");
+}

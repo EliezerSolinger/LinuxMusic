@@ -5,22 +5,75 @@
 //! so the handler blames the node of the thread that faulted, and nobody when the main thread does.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use lm_compile::{InstalledTable, NodeKey};
+use lm_io::{LeadRealtime, RtReport, SystemRealtime, realtime_hook};
 use lm_render::{RenderThreads, ThreadKind, Watch};
 
-/// The render threads of the session: each one marked with its index in [`Watch`] while it runs
+/// Whether the render threads ask for real-time priority (H1): the program does, the tests do not (a CI container
+/// refuses it and the notice would be noise). Set when a session with real preferences starts
+static REAL_TIME: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn set_realtime(on: bool) {
+    REAL_TIME.store(on, Ordering::Release);
+}
+
+/// What the render threads got, for the session's one notice (H1): `take_failure` says what to configure
+pub(crate) fn rt_report() -> &'static Arc<RtReport> {
+    static REPORT: OnceLock<Arc<RtReport>> = OnceLock::new();
+    REPORT.get_or_init(|| Arc::new(RtReport::default()))
+}
+
+#[cfg(unix)]
+const LEAD_BASE: usize = lm_sys_linux::crash::LEAD_THREAD_BASE;
+#[cfg(not(unix))]
+const LEAD_BASE: usize = 4096;
+
+/// Blocks the real-time hooks are made for: what the join of a thread (a Mac's workgroup) asks for
+const PERIOD: Duration = Duration::from_millis(5);
+
+#[cfg(target_os = "linux")]
+fn system_realtime() -> SystemRealtime {
+    // rtkit when the limits do not allow `SCHED_FIFO` directly; without a system bus, the direct way only
+    static BUS: OnceLock<Option<Arc<lm_sys_linux::SystemBus>>> = OnceLock::new();
+    SystemRealtime::new(BUS.get_or_init(|| lm_sys_linux::SystemBus::start().ok().map(Arc::new)).clone())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn system_realtime() -> SystemRealtime {
+    SystemRealtime::new()
+}
+
+/// The render threads of the session: each one marked with its index in [`Watch`] while it runs, and in the real-time
+/// group (`SCHED_FIFO` directly or through rtkit on Linux; the Mac's workgroups come later) when the program runs
 pub(crate) fn render_threads() -> RenderThreads {
-    RenderThreads::new(Arc::new(|kind: ThreadKind, body: &mut dyn FnMut()| {
+    threads(realtime_hook(Arc::new(system_realtime()), PERIOD, rt_report().clone()), 0)
+}
+
+/// The lead engine's thread (anticipative processing): the same mark, real time below the render threads
+/// ([`LeadRealtime`]: two priority steps down on Linux, the QoS `UserInitiated` class on the Mac), never above them
+pub(crate) fn lead_threads() -> RenderThreads {
+    // The lead engine's workers count from the lead base in the crash note's table
+    threads(realtime_hook(Arc::new(LeadRealtime::new(system_realtime(), 2)), PERIOD, rt_report().clone()), LEAD_BASE)
+}
+
+fn threads(rt: RenderThreads, base: usize) -> RenderThreads {
+    RenderThreads::new(Arc::new(move |kind: ThreadKind, body: &mut dyn FnMut()| {
         #[cfg(unix)]
         let _mark = lm_sys_linux::crash::RenderThreadMark::enter(match kind {
-            ThreadKind::Audio => 0,
-            ThreadKind::Worker(i) => i + 1,
+            ThreadKind::Audio => base,
+            ThreadKind::Worker(i) => base + i + 1,
+            // The lead engine's own table, read by the crash note after the live one's
+            ThreadKind::Lead => LEAD_BASE,
         });
-        #[cfg(not(unix))]
-        let _ = kind;
-        body();
+        if REAL_TIME.load(Ordering::Acquire) {
+            rt.run(kind, body);
+        } else {
+            body();
+        }
     }))
 }
 
@@ -63,7 +116,9 @@ impl CrashNote {
     }
 
     /// The notes of a new program: one per plugin node, chosen by what each render thread is processing
-    pub(crate) fn update(&self, table: &InstalledTable, watch: &Arc<Watch>) {
+    pub(crate) fn update(&self, table: &InstalledTable, engines: &crate::anticipation::Engines) {
+        let watch = engines.watch();
+        let lead = engines.lead_watch();
         #[cfg(unix)]
         if let Some(file) = &self.file {
             let notes = table
@@ -81,9 +136,13 @@ impl CrashNote {
                 })
                 .collect();
             // The handler reads the table's atomics directly
-            file.set_notes(lm_sys_linux::crash::CrashNotes::new(watch.table(), notes));
+            let mut crash_notes = lm_sys_linux::crash::CrashNotes::new(watch.table(), notes);
+            if let Some(lead) = lead {
+                crash_notes = crash_notes.with_lead(lead.table());
+            }
+            file.set_notes(crash_notes);
         }
         #[cfg(not(unix))]
-        let _ = (table, watch);
+        let _ = (table, watch, lead);
     }
 }

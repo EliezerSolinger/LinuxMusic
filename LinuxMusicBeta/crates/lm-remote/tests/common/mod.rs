@@ -38,6 +38,9 @@ pub struct TestCore {
     pub library: Vec<PathBuf>,
     /// A telemetry to show instead of the fake's (which moves its inputs all the time, like a live card)
     pub frozen: Option<TelemetryView>,
+    /// Plugins scanned while the core runs (third-party ones), with their schemas, and the revision of the list
+    pub extra: Vec<(lm_port::PluginInfo, lm_state::NodeSchema)>,
+    pub revision: u64,
 }
 
 impl TestCore {
@@ -51,6 +54,8 @@ impl TestCore {
             op_time: Duration::from_millis(30),
             library: Vec::new(),
             frozen: None,
+            extra: Vec::new(),
+            revision: 0,
         }
     }
 
@@ -186,6 +191,21 @@ impl CorePort for TestCore {
     }
     fn set_preference(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
         self.fake.set_preference(path, value)
+    }
+    fn plugins(&self) -> Vec<lm_port::PluginInfo> {
+        let mut all = self.fake.plugins();
+        all.extend(self.extra.iter().map(|(p, _)| p.clone()));
+        all
+    }
+    fn plugins_revision(&self) -> u64 {
+        self.revision
+    }
+    fn plugin_schema(&self, plugin: &str) -> Option<lm_state::NodeSchema> {
+        self.extra
+            .iter()
+            .find(|(p, _)| &*p.id == plugin)
+            .map(|(_, s)| s.clone())
+            .or_else(|| self.fake.plugin_schema(plugin))
     }
     fn status(&self) -> &Value {
         self.fake.status()

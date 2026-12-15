@@ -401,9 +401,8 @@ impl Session {
         Ok(made)
     }
 
-    /// "Create channels for the outputs" (I-3.9, F-MIX-012): a group channel, and one channel per output of the
-    /// track sending to it, each output routed to its channel; one transaction. The new channels' ids, the group's
-    /// first
+    /// "Create channels for the outputs" (I-3.9, F-MIX-012): one channel per output of the track, each output routed
+    /// to its channel; one transaction. Returns the new channels' ids
     pub fn create_channels_for_outputs(&mut self, track: NodeId) -> Result<Vec<NodeId>> {
         let t = self.document().find(track).ok_or_else(|| Error::new("action.no_such_node"))?;
         let name = t.get("name").and_then(Value::as_text).unwrap_or("").to_owned();
@@ -425,26 +424,22 @@ impl Session {
         self.document_mut().transact(Label::new("action.mixer.create_channels_for_outputs"), |e| {
             let k = PathStep::key;
             let n = e.root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len);
-            // (a group carries its channels' places: stereo on the analog desk too)
-            let group = e.insert(
-                ROOT,
-                "mixer.channels",
-                n,
-                Value::object([("name", Value::text(name.as_str())), ("stereo", Value::bool(true))]),
-            )?;
-            made.push(group);
+            // One strip per output and no extra group strip: a track with one output gets one strip named after the
+            // track ("Kick"); a track with several outputs (a drum kit's ports) gets one strip per port, "Kick kick"
+            // (docs/mixagem-auditoria.md, U-1)
+            let single = outputs.len() == 1;
             for (i, (out, port, channels)) in outputs.iter().enumerate() {
+                let label = if single { name.clone() } else { format!("{name} {port}") };
                 let ch = e.insert(
                     ROOT,
                     "mixer.channels",
-                    n + 1 + i,
+                    n + i,
                     Value::object([
-                        ("name", Value::text(format!("{name} {port}"))),
+                        ("name", Value::text(label)),
                         ("channels", Value::int(*channels)),
                         ("stereo", Value::bool(*channels > 1)),
                     ]),
                 )?;
-                e.set(ch, &[k("output")], Value::text(group.to_string()))?;
                 e.set(*out, &[k("to")], Value::text(ch.to_string()))?;
                 made.push(ch);
             }

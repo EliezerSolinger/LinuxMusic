@@ -227,13 +227,17 @@ fn solo_rules() {
     let c = compile(&mut core, &doc);
     assert!(c.nodes.iter().all(|n| !n.muted));
 
-    // Track solo: the other tracks are silenced, the desk stays whole (the return keeps playing)
+    // Track solo (one model with the channel solo, M-1): the other tracks are silenced, and so are the channels the
+    // soloed track does not play into; the channel it feeds and the return that one sends to keep playing
     edit(&mut doc, |e| e.set(ta, &[k("solo")], Value::bool(true)));
     let c = compile(&mut core, &doc);
     assert!(!muted(&c, NodeKey::TrackGain(ta)));
     assert!(muted(&c, NodeKey::TrackGain(tb)) && muted(&c, NodeKey::TrackGain(tc)));
-    for ch in [c1, c2, c3, c4, ret] {
+    for ch in [c1, ret] {
         assert!(!muted(&c, pre(ch)), "{ch}");
+    }
+    for ch in [c2, c3, c4] {
+        assert!(muted(&c, pre(ch)), "{ch}");
     }
 
     // A folder's solo covers its children

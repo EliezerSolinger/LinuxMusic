@@ -11,7 +11,6 @@ use gpui::{
 };
 
 use super::desk::{rgb, shade};
-use crate::ui::gradient::{Along, Gradient};
 use crate::view;
 
 /// The module's palette, 0xRRGGBB
@@ -282,10 +281,11 @@ pub fn sbutton(
     h: f32,
     u: f32,
 ) -> Stateful<Div> {
-    let (top, bottom) = if on { (shade(led, 118.0), shade(led, 82.0)) } else { (rgb(0xdcdacd), rgb(0xa9a79b)) };
+    // a solid opaque square cap as on the SSL: the ivory plastic when out, its illuminated colour when lit
+    let fill = if on { rgb(led) } else { rgb(0xdcdacd) };
     div()
         .relative()
-        .gradient(Along::Down, top, bottom, 1.2 * u)
+        .bg(fill)
         .id(id.into())
         .w(px(w * u))
         .h(px(h * u))
@@ -335,7 +335,7 @@ pub fn route_button(
                 .border_1()
                 .border_color(rgb(pal::SHADOW))
                 .relative()
-                .gradient(Along::Down, rgb(0xdcdacd), rgb(0xa9a79b), 1.2 * u)
+                .bg(rgb(0xdcdacd))
                 .text_size(px(5.4 * u))
                 .line_height(px(6.0 * u))
                 .font_weight(FontWeight::BOLD)
@@ -355,10 +355,10 @@ pub fn big_button(
     h: f32,
     u: f32,
 ) -> Stateful<Div> {
-    let (top, bottom) = if on { (shade(lit, 125.0), shade(lit, 78.0)) } else { (rgb(0xe0e1de), rgb(0xa8aaa6)) };
+    let fill = if on { rgb(lit) } else { rgb(0xe0e1de) };
     div()
         .relative()
-        .gradient(Along::Down, top, bottom, 2.5 * u)
+        .bg(fill)
         .id(id.into())
         .w(px(w * u))
         .h(px(h * u))

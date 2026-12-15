@@ -252,7 +252,11 @@ fn every_parameter_field_and_action_answers_a_control() {
                 FieldKind::Real { max, .. } => v.as_real() == Some(*max),
                 _ => true,
             };
-            if !ok {
+            // The FX number of a return is the one thing a control may not set to any value: the four defaults
+            // already claim 1..4, and a second return with the same number is refused (the `fx_returns` rule,
+            // U-3), the answer being the refusal
+            let refused = k == "fx" && v.is_null() && s.notices().keys().contains(&"doc.fx.duplicate");
+            if !ok && !refused {
                 missing.push(format!("{n} {k} = {v:?}"));
             }
         }

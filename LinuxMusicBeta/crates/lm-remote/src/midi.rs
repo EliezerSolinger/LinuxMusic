@@ -182,10 +182,14 @@ mod tests {
     #[test]
     fn the_order_is_kept_when_the_estimate_falls_between_two_messages() {
         let mut m = ClockMap::default();
-        // the first message is slow (30 ms), the next was played 1 ms later and is fast (2 ms): the offset estimate drops
+        // the first message is slow (30 ms); the next was played 1 ms later and arrives 0.1 ms after it (one ordered
+        // connection: a message never arrives before the one sent earlier), so its delay is 29.1 ms and the offset
+        // estimate drops: the next one must still not be placed before the first
         let a = m.map(1_000_000_000, 1_000_000_000 + 30_000_000);
-        let b = m.map(1_001_000_000, 1_001_000_000 + 2_000_000);
+        let server_b = 1_000_000_000 + 30_100_000;
+        let b = m.map(1_001_000_000, server_b);
         assert!(b >= a);
+        assert!(b <= server_b, "and never in the future of its arrival");
     }
 
     #[test]

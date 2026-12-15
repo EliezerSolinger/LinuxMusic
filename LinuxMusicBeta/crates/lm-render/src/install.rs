@@ -89,6 +89,10 @@ pub struct Install {
     pub(crate) add: Vec<(NodeIndex, Box<NodeCore>)>,
     pub(crate) replace: Vec<Replacement>,
     pub(crate) remove: Vec<NodeIndex>,
+    /// Cores that leave their node without freeing it (they go on in the other engine of anticipative processing)
+    pub(crate) take: Vec<NodeIndex>,
+    /// Added cores that fade in over 10 ms (they come from the other engine)
+    pub(crate) faded: Vec<NodeIndex>,
     pub(crate) producers: Vec<CommandReceiver>,
     pub(crate) remove_producers: Vec<ProducerIndex>,
     pub(crate) relocate: Option<Relocate>,
@@ -105,6 +109,8 @@ impl Install {
             add: Vec::new(),
             replace: Vec::new(),
             remove: Vec::new(),
+            take: Vec::new(),
+            faded: Vec::new(),
             producers: Vec::new(),
             remove_producers: Vec::new(),
             relocate: None,
@@ -122,6 +128,8 @@ impl Install {
             add: Vec::new(),
             replace: Vec::new(),
             remove: Vec::new(),
+            take: Vec::new(),
+            faded: Vec::new(),
             producers: Vec::new(),
             remove_producers: Vec::new(),
             relocate: None,
@@ -139,6 +147,8 @@ impl Install {
             add: Vec::new(),
             replace: Vec::new(),
             remove: Vec::new(),
+            take: Vec::new(),
+            faded: Vec::new(),
             producers: Vec::new(),
             remove_producers: Vec::new(),
             relocate: None,
@@ -154,6 +164,29 @@ impl Install {
     }
 
     /// Whether this install carries a program (a map-only install does not)
+    /// The nodes this install removes (their indices are freed)
+    pub fn removed(&self) -> &[NodeIndex] {
+        &self.remove
+    }
+
+    /// The nodes whose processors this install adds or replaces
+    pub fn brought(&self) -> std::collections::HashSet<NodeIndex> {
+        self.add.iter().map(|(n, _)| *n).chain(self.replace.iter().map(|r| r.node)).collect()
+    }
+
+    /// Nothing in it: no program, no processors to add, replace, remove or take, no producers, no map
+    pub fn is_empty(&self) -> bool {
+        self.program.is_none()
+            && self.add.is_empty()
+            && self.replace.is_empty()
+            && self.remove.is_empty()
+            && self.take.is_empty()
+            && self.producers.is_empty()
+            && self.remove_producers.is_empty()
+            && self.map.is_none()
+            && self.relocate.is_none()
+    }
+
     pub fn has_program(&self) -> bool {
         self.program.is_some()
     }
@@ -173,6 +206,20 @@ impl Install {
     }
 
     /// Takes a node's processor out (it comes back in [`Returned::processors`]; the index is free after that)
+    /// A core that moves to the other engine: taken out of `node` (it comes back in [`Returned::processors`]) without
+    /// freeing the node
+    pub fn take(&mut self, node: NodeIndex) -> &mut Self {
+        self.take.push(node);
+        self
+    }
+
+    /// Adds a core that was running in the other engine: it fades in over 10 ms
+    pub fn add_moved(&mut self, node: NodeIndex, core: Box<NodeCore>) -> &mut Self {
+        self.faded.push(node);
+        self.add.push((node, core));
+        self
+    }
+
     pub fn remove(&mut self, node: NodeIndex) -> &mut Self {
         self.remove.push(node);
         self
@@ -197,6 +244,44 @@ impl Install {
     }
 
     /// Reserves room for everything the audio thread may put back (called by `EngineControl::install`)
+    /// Splits an install for the two engines of anticipative processing: the lead engine gets `lead_program` and the
+    /// processors of `lead_nodes` (their `add`s and `replace`s), the live engine keeps the rest (and the producers,
+    /// the MIDI map). Removals and the tempo relocation go to both (removing a node an engine does not hold only
+    /// frees its index). A replacement whose tail node would be in the other engine loses the tail
+    pub fn split_lead(
+        mut self,
+        lead_program: Option<Box<Program>>,
+        lead_nodes: &std::collections::HashSet<NodeIndex>,
+    ) -> (Install, Install) {
+        let mut lead = Install {
+            generation: self.generation,
+            program: lead_program,
+            add: Vec::new(),
+            replace: Vec::new(),
+            remove: self.remove.clone(),
+            take: Vec::new(),
+            faded: Vec::new(),
+            producers: Vec::new(),
+            remove_producers: Vec::new(),
+            relocate: self.relocate,
+            map: None,
+            returned: Returned::default(),
+        };
+        let add = std::mem::take(&mut self.add);
+        for (node, core) in add {
+            if lead_nodes.contains(&node) { lead.add.push((node, core)) } else { self.add.push((node, core)) }
+        }
+        let replace = std::mem::take(&mut self.replace);
+        for mut r in replace {
+            let mine = lead_nodes.contains(&r.node);
+            if r.tail.is_some_and(|t| lead_nodes.contains(&t) != mine) {
+                r.tail = None;
+            }
+            if mine { lead.replace.push(r) } else { self.replace.push(r) }
+        }
+        (self, lead)
+    }
+
     pub(crate) fn reserve_returns(&mut self) {
         let r = &mut self.returned;
         r.generation = self.generation;

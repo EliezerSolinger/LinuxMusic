@@ -1004,6 +1004,10 @@ impl Render for Workspace {
             self.confirm = Some(Pending::Run(id, params));
         }
         let confirm = self.confirm.clone();
+        // the mixer's full screen: the desk has the window, without the bars and the docks
+        let mixer_full = matches!(self.page, Page::Mixing)
+            && !self.is_detached(Detachable::Page(Page::Mixing))
+            && self.mixing.read(cx).fullscreen(cx);
         div()
             .size_full()
             .relative()
@@ -1028,13 +1032,16 @@ impl Render for Workspace {
                 cx.listener(|ws, _: &gpui::MouseUpEvent, _, cx| transport::end_tempo(ws, cx)),
             )
             .child(lm_gui_plugins::release_guard(self.core.downgrade()))
-            .on_action(cx.listener(|ws, _: &ShowComposition, _, cx| {
+            .on_action(cx.listener(|ws, _: &ShowComposition, window, cx| {
                 ws.page = Page::Composition;
+                // the page that had the focus may be gone: the keys go to the pages again
+                window.focus(&ws.focus, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|ws, _: &ShowMidiMaps, window, cx| ws.toggle_screen(Screen::MidiMaps, window, cx)))
-            .on_action(cx.listener(|ws, _: &ShowMixing, _, cx| {
+            .on_action(cx.listener(|ws, _: &ShowMixing, window, cx| {
                 ws.page = Page::Mixing;
+                window.focus(&ws.focus, cx);
                 cx.notify();
             }))
             .on_action(cx.listener(|ws, _: &NextPage, _, cx| {
@@ -1074,6 +1081,14 @@ impl Render for Workspace {
             .on_action(cx.listener(|ws, _: &ShowSteps, window, cx| ws.toggle_screen(Screen::Steps, window, cx)))
             .on_action(cx.listener(|ws, _: &ToggleBrowser, window, cx| ws.toggle_screen(Screen::Browser, window, cx)))
             .on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| window.toggle_fullscreen()))
+            .on_action(cx.listener(|ws, _: &ToggleMixerFullscreen, window, cx| {
+                // from another page, the shortcut shows the mixer full screen; on it, the shortcut takes it back
+                let was = matches!(ws.page, Page::Mixing) && ws.mixing.read(cx).fullscreen(cx);
+                ws.page = Page::Mixing;
+                ws.mixing.update(cx, |m, cx| m.set_fullscreen(!was, cx));
+                window.focus(&ws.focus, cx);
+                cx.notify();
+            }))
             .on_action(cx.listener(|ws, _: &DetachPage, _, cx| {
                 let d = Detachable::Page(ws.page);
                 if ws.is_detached(d) { ws.dock(d, cx) } else { ws.detach(d, cx) }
@@ -1087,20 +1102,31 @@ impl Render for Workspace {
                 ws.open(Screen::About, None, window, cx);
             }))
             .on_action(cx.listener(|ws, _: &CloseModal, window, cx| {
+                // Escape ends a mixer autoscroll first
+                if ws.mixing.update(cx, |m, _| m.stop_autoscroll()) {
+                    cx.notify();
+                    return;
+                }
                 if crate::overlay::dismiss(cx) {
                     cx.notify();
                     return;
                 }
+                let modal_open = ws.open.iter().any(|(s, _)| s.placement() == Placement::Modal);
                 if ws.confirm.take().is_none() {
-                    ws.open.retain(|(s, _)| s.placement() != Placement::Modal);
+                    if modal_open {
+                        ws.open.retain(|(s, _)| s.placement() != Placement::Modal);
+                    } else if matches!(ws.page, Page::Mixing) && ws.mixing.read(cx).fullscreen(cx) {
+                        // Escape leaves the mixer's full screen when nothing else is open
+                        ws.mixing.update(cx, |m, cx| m.set_fullscreen(false, cx));
+                    }
                 }
                 // the closed modal may have had the focus (a text field): the keys go back to the pages
                 window.focus(&ws.focus, cx);
                 cx.notify();
             }))
-            .children(crate::menus::in_window().then(|| self.render_bar(&prefs, cx)))
-            .child(transport::render(self, position, cx))
-            .child(self.render_tabs(cx))
+            .children((!mixer_full && crate::menus::in_window()).then(|| self.render_bar(&prefs, cx)))
+            .children((!mixer_full).then(|| transport::render(self, position, cx)))
+            .children((!mixer_full).then(|| self.render_tabs(cx)))
             .child(
                 div()
                     .flex_1()
@@ -1119,10 +1145,12 @@ impl Render for Workspace {
                     .on_action(cx.listener(|ws, _: &ArmSelectedTrack, _, cx| transport::arm_selected(ws, cx)))
                     .children(
                         self.docked(Placement::Left)
-                            .filter(|_| !self.is_collapsed(DockEdge::Left))
+                            .filter(|_| !mixer_full && !self.is_collapsed(DockEdge::Left))
                             .map(|v| div().w(px(self.docks.left)).h_full().child(v)),
                     )
-                    .children(self.docked(Placement::Left).map(|_| self.splitter(DockEdge::Left, cx)))
+                    .children(
+                        self.docked(Placement::Left).filter(|_| !mixer_full).map(|_| self.splitter(DockEdge::Left, cx)),
+                    )
                     .child(
                         div()
                             .flex_1()
@@ -1139,17 +1167,25 @@ impl Render for Workspace {
                                     // the project opening (I-2: shown only past 200 ms, with its stage and Cancel)
                                     .children(self.project_loading(cx)),
                             )
-                            .children(self.docked(Placement::Bottom).map(|_| self.splitter(DockEdge::Bottom, cx)))
                             .children(
                                 self.docked(Placement::Bottom)
-                                    .filter(|_| !self.is_collapsed(DockEdge::Bottom))
+                                    .filter(|_| !mixer_full)
+                                    .map(|_| self.splitter(DockEdge::Bottom, cx)),
+                            )
+                            .children(
+                                self.docked(Placement::Bottom)
+                                    .filter(|_| !mixer_full && !self.is_collapsed(DockEdge::Bottom))
                                     .map(|v| div().h(px(self.docks.bottom)).flex_none().child(v)),
                             ),
                     )
-                    .children(self.docked(Placement::Right).map(|_| self.splitter(DockEdge::Right, cx)))
                     .children(
                         self.docked(Placement::Right)
-                            .filter(|_| !self.is_collapsed(DockEdge::Right))
+                            .filter(|_| !mixer_full)
+                            .map(|_| self.splitter(DockEdge::Right, cx)),
+                    )
+                    .children(
+                        self.docked(Placement::Right)
+                            .filter(|_| !mixer_full && !self.is_collapsed(DockEdge::Right))
                             .map(|v| div().w(px(self.docks.right)).h_full().child(v)),
                     ),
             )

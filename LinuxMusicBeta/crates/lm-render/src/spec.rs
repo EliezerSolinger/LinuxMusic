@@ -61,6 +61,9 @@ pub enum ThreadKind {
     Audio,
     /// A worker of the renderer, by number
     Worker(usize),
+    /// The lead engine's thread (anticipative processing): real time like the others but below the audio thread's
+    /// priority, never above it
+    Lead,
 }
 
 /// The hooks of the render threads. The default runs the body as is.

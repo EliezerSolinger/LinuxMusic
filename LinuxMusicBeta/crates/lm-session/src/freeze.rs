@@ -338,7 +338,7 @@ fn render_track(
                 channels,
                 freeze_root(&plan.root, &plan.node, post)?,
                 Environment { freeze_capture: Some(plan.track), ..Environment::default() },
-                Latency { max_of: instrument.into_iter().collect(), sum_owned_by: Vec::new() },
+                Latency { max_of: instrument.into_iter().collect(), sum_owned_by: Vec::new(), whole_output: false },
             )
         }
         Some((channel, feeders)) => {
@@ -360,7 +360,7 @@ fn render_track(
                 channel_width(channel),
                 channel_root(&plan.root, channel, feeders),
                 Environment { freeze_capture_channel: Some(plan.track), ..Environment::default() },
-                Latency { max_of, sum_owned_by: owned },
+                Latency { max_of, sum_owned_by: owned, whole_output: false },
             )
         }
     };

@@ -226,6 +226,13 @@ pub const MOUSE: &[MouseDef] = &[
         target: "Fader",
         gestures: &["secondary-wheel"],
     },
+    MouseDef {
+        id: "mix.desk.zoom",
+        ctx: "Mixing",
+        label: "Zoom the desk",
+        target: "Desk",
+        gestures: &["secondary-wheel"],
+    },
     MouseDef { id: "mix.knob.wheel", ctx: "Mixing", label: "Knob", target: "Knob", gestures: &["wheel"] },
     MouseDef {
         id: "mix.knob.wheel_fine",

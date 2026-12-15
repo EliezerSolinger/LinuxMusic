@@ -1334,18 +1334,23 @@ impl Session {
             }
         };
         let spec = info.spec();
-        let (engine, renderer) = lm_render::engine_with(spec, self.limits, crate::crashnote::render_threads());
+        let (control, renderer) = lm_render::engine_with(spec, self.limits, crate::crashnote::render_threads());
         if let Err(failed) = device.start(renderer) {
             self.notices.error(failed.error(), Some(Target::Device), None);
             return;
         }
-        self.engine = engine;
+        self.engine = crate::anticipation::Engines::start(
+            control,
+            spec,
+            self.limits,
+            crate::anticipation::Setting::from_preferences(&self.preferences),
+            crate::crashnote::lead_threads(),
+        );
         self.compiler = lm_compile::Compiler::new(lm_compile::CompilerConfig {
             spec,
             limits: self.limits,
             schemas: self.schemas.clone(),
-            plugins: self.plugins.clone(),
-        });
+            plugins: self.plugins.clone(), anticipation: self.engine.anticipation(), });
         self.table = Arc::new(lm_compile::InstalledTable::default());
         self.spec = spec;
         self.device = Some(device);
@@ -1353,7 +1358,10 @@ impl Session {
         if let Ok(mut w) = self.watchdog.shared.watch.lock() {
             *w = self.engine.watch();
         }
-        self.crash.update(&self.table, &self.engine.watch());
+        if let Ok(mut w) = self.watchdog.shared.lead_watch.lock() {
+            *w = self.engine.lead_watch();
+        }
+        self.crash.update(&self.table, &self.engine);
         self.watchdog.shared.running.store(true, Ordering::Release);
         self.needs_compile = true;
         self.notices.push(

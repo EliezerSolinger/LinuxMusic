@@ -203,6 +203,7 @@ impl RealtimeThreads for SystemRealtime {
 /// time-constraint threads. Where neither is possible it runs at the default priority and the report says so
 #[derive(Debug)]
 pub struct LeadRealtime {
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     base: SystemRealtime,
     below: u32,
 }

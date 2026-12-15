@@ -24,6 +24,32 @@ pub const STALL: Duration = Duration::from_secs(2);
 const CHECK: Duration = Duration::from_millis(250);
 pub const SUSPECT_FILE: &str = "suspeito.json";
 
+/// How long an engine's block counter has stood still
+struct Stall {
+    last: u64,
+    since: Instant,
+    reported: bool,
+}
+
+impl Stall {
+    fn new() -> Self {
+        Self { last: u64::MAX, since: Instant::now(), reported: false }
+    }
+
+    /// Whether the counter has not moved for [`STALL`] while the engine runs (once per stall)
+    fn stuck(&mut self, periods: u64, running: bool) -> bool {
+        if periods != self.last || !running {
+            *self = Self { last: periods, since: Instant::now(), reported: false };
+            return false;
+        }
+        if self.reported || self.since.elapsed() < STALL {
+            return false;
+        }
+        self.reported = true;
+        true
+    }
+}
+
 /// What the watchdog shares with the session (all immutable data or atomics: rule 3)
 #[derive(Debug)]
 pub struct Shared {
@@ -32,6 +58,8 @@ pub struct Shared {
     /// The device should be calling back now (false while it is stopped, restarted or switched)
     pub running: AtomicBool,
     pub watch: Mutex<Arc<Watch>>,
+    /// The lead engine's (anticipative processing): it stalls on its own when one of its plugins hangs
+    pub lead_watch: Mutex<Option<Arc<Watch>>>,
 }
 
 /// The watchdog's thread, stopped on drop
@@ -93,31 +121,31 @@ impl Watchdog {
         let thread = std::thread::Builder::new()
             .name("lm-watchdog".into())
             .spawn(move || {
-                let mut last = u64::MAX;
-                let mut since = Instant::now();
-                let mut reported = false;
+                // The live engine's callback and, with anticipation on, the lead engine's loop: either may stall
+                let mut stalls = [Stall::new(), Stall::new()];
                 while !s.load(Ordering::Acquire) {
                     std::thread::park_timeout(CHECK);
-                    let watch = sh.watch.lock().map(|w| w.clone()).ok();
-                    let Some(watch) = watch else { continue };
-                    let periods = watch.periods();
-                    if periods != last || !sh.running.load(Ordering::Acquire) {
-                        last = periods;
-                        since = Instant::now();
-                        reported = false;
-                        continue;
-                    }
-                    if reported || since.elapsed() < STALL {
-                        continue;
-                    }
-                    reported = true;
-                    let table = sh.table.lock().map(|t| t.clone()).ok();
-                    let folder = sh.folder.lock().map(|f| f.clone()).ok();
-                    if let (Some(table), Some(folder)) = (table, folder) {
-                        for slot in watch.current_nodes().flatten() {
-                            if let Some(node) = owner_of(&table, slot) {
-                                let _ = write_suspect(&folder, &Suspect { node, reason: "stuck".into() });
-                                break;
+                    let watches = [
+                        sh.watch.lock().map(|w| Some(w.clone())).unwrap_or(None),
+                        sh.lead_watch.lock().map(|w| w.clone()).unwrap_or(None),
+                    ];
+                    let running = sh.running.load(Ordering::Acquire);
+                    for (stall, watch) in stalls.iter_mut().zip(watches) {
+                        let Some(watch) = watch else {
+                            *stall = Stall::new();
+                            continue;
+                        };
+                        if !stall.stuck(watch.periods(), running) {
+                            continue;
+                        }
+                        let table = sh.table.lock().map(|t| t.clone()).ok();
+                        let folder = sh.folder.lock().map(|f| f.clone()).ok();
+                        if let (Some(table), Some(folder)) = (table, folder) {
+                            for slot in watch.current_nodes().flatten() {
+                                if let Some(node) = owner_of(&table, slot) {
+                                    let _ = write_suspect(&folder, &Suspect { node, reason: "stuck".into() });
+                                    break;
+                                }
                             }
                         }
                     }

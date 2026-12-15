@@ -808,6 +808,8 @@ fn a_pedals_footswitch_area_toggles_the_bypass(cx: &mut TestAppContext) {
 fn sends(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     show(&ws, cx, Page::Mixing);
+    // (the desk pans past its view at the natural size: fit shows every strip, the returns and the master)
+    click(cx, "zoom-fit");
     let normal: Vec<NodeId> = model::channels(&root(&ws, cx))
         .iter()
         .filter(|c| c.kind == ChannelKind::Normal)
@@ -1022,6 +1024,8 @@ fn the_master(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     show(&ws, cx, Page::Mixing);
     let master = model::channels(&root(&ws, cx)).into_iter().find(|c| c.kind == ChannelKind::Master).unwrap().id;
+    // (the master pans with the desk: fit brings it into view)
+    click(cx, "zoom-fit");
     click(cx, "master-config");
     drag(cx, "preLeft", 0.0, 40.0);
     let (l, r, link) = channel(&ws, cx, master).pre;
@@ -1944,6 +1948,23 @@ fn settings_device_applies_at_once(cx: &mut TestAppContext) {
     assert_eq!(pref_at(&ws, cx, &["audio", "block"]).and_then(|v| v.as_int()), Some(512));
 }
 
+/// Anticipative processing (docs/processamento-antecipado.md): on by default; the switch turns it off, which hides
+/// the anticipation length; the stepper moves the length by 50 ms within 50 to 1000
+#[gpui::test]
+fn settings_anticipation(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    open_part(&ws, cx, Screen::Settings, Some("audio"));
+    assert_eq!(pref_at(&ws, cx, &["anticipation", "on"]).and_then(|v| v.as_bool()), Some(true), "on by default");
+    assert!(cx.debug_bounds("anticipation-ms-up").is_some() || cx.debug_bounds("anticipation-ms").is_some());
+    click(cx, "anticipation-ms-up");
+    assert_eq!(pref_at(&ws, cx, &["anticipation", "milliseconds"]).and_then(|v| v.as_int()), Some(250));
+    click(cx, "anticipation");
+    assert_eq!(pref_at(&ws, cx, &["anticipation", "on"]).and_then(|v| v.as_bool()), Some(false));
+    assert!(cx.debug_bounds("anticipation-ms-up").is_none(), "the length is hidden while it is off");
+    click(cx, "anticipation");
+    assert_eq!(pref_at(&ws, cx, &["anticipation", "on"]).and_then(|v| v.as_bool()), Some(true));
+}
+
 /// A restart-only setting shows the band; back to the running value, it goes
 #[gpui::test]
 fn settings_restart_band(cx: &mut TestAppContext) {
@@ -2839,6 +2860,9 @@ fn a_forgotten_request_leaves_no_answer(cx: &mut TestAppContext) {
 mod effect_picker;
 mod freeze_shots;
 mod keymap_tests;
+mod mixer_fix_shots;
+mod mixer_fixes;
+mod mixer_zoom;
 mod instrument_shots;
 mod remote_shots;
 mod shots;

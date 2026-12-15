@@ -101,6 +101,9 @@ pub fn defaults() -> Value {
         // The user's tags of browser files: path -> list of tags
         ("tags", Value::empty_object()),
         ("lowLatencyMonitoring", Value::bool(false)),
+        // Anticipative processing (docs/processamento-antecipado.md): the tracks that are not armed, monitored or
+        // played live are rendered ahead of the playhead by a second engine; `milliseconds` is how far ahead
+        ("anticipation", o(vec![("on", Value::bool(true)), ("milliseconds", Value::int(200))])),
         // Third-party plugins (I-9.6): search folders added by the user, the last scans, the plugins blocked (they
         // crashed or hung their probe)
         (

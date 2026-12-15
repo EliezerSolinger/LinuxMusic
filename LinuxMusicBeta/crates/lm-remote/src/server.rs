@@ -320,6 +320,8 @@ pub struct Server {
     state: (bool, bool, bool),
     prefs: Value,
     status: Value,
+    /// The plugin list's revision last told to the clients
+    plugins_revision: u64,
     /// The interface document (I-3.8), the learn under way and the lanes the hand won (I-21), as last sent
     ui: Value,
     learning: Option<lm_port::LearnId>,
@@ -535,6 +537,7 @@ impl Server {
             state: (false, false, false),
             prefs: Value::NULL,
             status: Value::NULL,
+            plugins_revision: 0,
             ui: Value::NULL,
             learning: None,
             hand_won: Vec::new(),
@@ -863,6 +866,11 @@ impl Server {
         }
     }
 
+    /// The schemas of the third-party plugins the core has (the client's registry is the program's own)
+    fn externals(&self, port: &dyn CorePort) -> Value {
+        c::externals_to(&port.plugins(), &|id| port.plugin_schema(id))
+    }
+
     fn snapshot(&self, port: &mut dyn CorePort) -> Value {
         let notices = Value::list(port.notices().iter().filter_map(|n| c::notice_to(n).ok()));
         let activity = Value::list(port.activity().iter().filter_map(|o| c::operation_to(o).ok()));
@@ -872,6 +880,8 @@ impl Server {
             ("prefs", port.preferences().clone()),
             ("status", port.status().clone()),
             ("ui", port.ui().clone()),
+            ("plugins", c::plugins_to(&port.plugins())),
+            ("externals", self.externals(port)),
             ("learning", port.learning().map_or(Value::NULL, |l| Value::int(l as i64))),
             ("hand_won", c::hand_won_to(&port.telemetry().hand_won)),
             ("modified", Value::bool(port.modified())),
@@ -922,6 +932,17 @@ impl Server {
     }
 
     fn broadcast_state(&mut self, port: &mut dyn CorePort) {
+        // the plugin list moved (a scan found third-party plugins): every client hears of it, with their schemas
+        let revision = port.plugins_revision();
+        if revision != self.plugins_revision {
+            self.plugins_revision = revision;
+            let v = Value::object([
+                ("t", Value::text("plugins")),
+                ("plugins", c::plugins_to(&port.plugins())),
+                ("externals", self.externals(port)),
+            ]);
+            self.gui().for_each(|c| c.send_json(&v));
+        }
         let state = (port.modified(), port.can_undo(), port.can_redo());
         if state != self.state {
             self.state = state;
@@ -1078,7 +1099,9 @@ impl Server {
                     .copied()
                     .collect();
                 let same = !playing
-                    && c.sent_telemetry.as_ref().is_some_and(|(last, at)| *last == body && at.elapsed() < Duration::from_secs(1));
+                    && c.sent_telemetry
+                        .as_ref()
+                        .is_some_and(|(last, at)| *last == body && at.elapsed() < Duration::from_secs(1));
                 if same {
                     c.busy.store(false, Ordering::Release);
                 } else {
@@ -1275,11 +1298,7 @@ impl Server {
                 match port.peaks(&r, level, uint(msg, "from")?, uint(msg, "to")?) {
                     Pending::Ready(Ok(p)) => {
                         let c = &self.conns[&conn];
-                        c.queue(Out {
-                            kind: KIND_PEAKS,
-                            payload: wire::peaks_to(request, &p),
-                            continuous: false,
-                        });
+                        c.queue(Out { kind: KIND_PEAKS, payload: wire::peaks_to(request, &p), continuous: false });
                     }
                     Pending::Ready(Err(e)) => self.conns[&conn].reply(request, Err(e)),
                     Pending::Waiting(w) => {

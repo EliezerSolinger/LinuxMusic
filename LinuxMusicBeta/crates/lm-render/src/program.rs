@@ -147,15 +147,25 @@ pub struct HostParam {
     /// The gain is `1 − value` (the dry side of an insert's wet/dry mix, driven by its own slot that gets the same
     /// writes and the same automation as the wet side's)
     pub complement: bool,
+    /// Gains multiplied into this one, sample by sample (a track's gain times the volumes of its folders, which
+    /// act as VCAs on their children). Each factor is a plain gain: a factor has no factors of its own
+    pub factors: Vec<HostParam>,
 }
 
 impl HostParam {
     pub fn fixed(value: f32) -> Self {
-        Self { value, slot: None, automation: None, complement: false }
+        Self { value, slot: None, automation: None, complement: false, factors: Vec::new() }
     }
 
     pub fn slot(slot: ParamSlot, initial: f32) -> Self {
-        Self { value: initial, slot: Some(slot), automation: None, complement: false }
+        Self { value: initial, slot: Some(slot), automation: None, complement: false, factors: Vec::new() }
+    }
+
+    /// Also multiplied by `factor` (a plain gain: see [`HostParam::factors`])
+    #[must_use]
+    pub fn times(mut self, factor: HostParam) -> Self {
+        self.factors.push(factor);
+        self
     }
 
     /// The same parameter, applied as `1 − value`
@@ -635,6 +645,8 @@ pub(crate) struct PNode {
     pub(crate) chain: u32,
     /// Frames the lead engine rendered ahead for this node (`lead.rs`), copied into its input before the feeds
     pub(crate) lead: Option<crate::lead::LeadReader>,
+    /// The ring this node's output block is written into after every pass (the lead engine's boundary nodes)
+    pub(crate) lead_out: Option<crate::lead::LeadWriter>,
 }
 
 /// The events one chain holds at once (the capacity of each of its lists)
@@ -795,6 +807,8 @@ pub(crate) struct PHostParam {
     pub(crate) value: f32,
     pub(crate) binding: Option<u32>,
     pub(crate) complement: bool,
+    /// The other host parameters multiplied into this one (their indices)
+    pub(crate) factors: Box<[u32]>,
 }
 
 #[derive(Debug)]
@@ -845,6 +859,8 @@ pub struct Program {
     pub(crate) modulators: Box<[PModulator]>,
     /// The nodes that have a lookahead window (program indices)
     pub(crate) look_nodes: Box<[u32]>,
+    /// The nodes with a `lead_out`
+    pub(crate) lead_outs: Box<[u32]>,
     /// The nodes that asked for a window and did not get it: a note effect comes before them
     pub(crate) look_refused: Box<[NodeIndex]>,
 }
@@ -889,6 +905,11 @@ impl Program {
         self.bindings.iter().map(|b| (ParamSlot(b.slot), b.initial))
     }
 
+    /// The slots whose value the program moves by itself (a curve): their played value is not the written one
+    pub fn automated_slots(&self) -> impl Iterator<Item = ParamSlot> + '_ {
+        self.bindings.iter().filter(|b| b.curve.is_some()).map(|b| ParamSlot(b.slot))
+    }
+
     /// The lookahead the node got, if it asked and may have it (a note effect before an instrument takes it away)
     pub fn lookahead_of(&self, node: NodeIndex) -> Option<crate::lookahead::LookaheadSpec> {
         let i = self.node_of(node)?;
@@ -907,6 +928,9 @@ impl Program {
     }
 }
 
+mod split;
+pub use split::{LeadRings, Split};
+
 /// Builds and checks a [`Program`]. The compiler's only way to make one
 #[derive(Debug)]
 pub struct ProgramBuilder {
@@ -921,6 +945,7 @@ pub struct ProgramBuilder {
     param_limits: Vec<(NodeIndex, u32, f32, f32, bool)>,
     audio: Vec<(NodeIndex, Vec<AudioItem>)>,
     leads: Vec<(NodeIndex, crate::lead::LeadReader)>,
+    lead_outs: Vec<(NodeIndex, crate::lead::LeadWriter)>,
     inputs: Vec<(NodeIndex, Vec<u16>)>,
     midi: Vec<(NodeIndex, Vec<Arc<MidiItem>>)>,
     ports: Vec<PortRoute>,
@@ -964,6 +989,7 @@ impl ProgramBuilder {
             param_limits: Vec::new(),
             audio: Vec::new(),
             leads: Vec::new(),
+            lead_outs: Vec::new(),
             inputs: Vec::new(),
             midi: Vec::new(),
             ports: Vec::new(),
@@ -1060,6 +1086,13 @@ impl ProgramBuilder {
     /// has channels
     pub fn lead_input(&mut self, node: NodeIndex, reader: crate::lead::LeadReader) -> &mut Self {
         self.leads.push((node, reader));
+        self
+    }
+
+    /// This node is a boundary of the lead engine's program: after every pass its output block (all its output
+    /// channels, after the strip) goes into the ring, for the live engine's `lead_input`
+    pub fn lead_output(&mut self, node: NodeIndex, writer: crate::lead::LeadWriter) -> &mut Self {
+        self.lead_outs.push((node, writer));
         self
     }
 
@@ -1247,7 +1280,7 @@ impl ProgramBuilder {
                 None if p.automation.is_some() => return Err(invalid("render.program.automation_without_slot")),
                 None => None,
             };
-            host_params.push(PHostParam { value: p.value, binding, complement: p.complement });
+            host_params.push(PHostParam { value: p.value, binding, complement: p.complement, factors: Box::new([]) });
             Ok(index)
         };
 
@@ -1256,6 +1289,14 @@ impl ProgramBuilder {
             let (gain, pan) = match &d.strip {
                 Some(s) => {
                     let g = host(&s.gain, &mut bindings, &mut host_params)?;
+                    let mut factors = Vec::with_capacity(s.gain.factors.len());
+                    for f in &s.gain.factors {
+                        if !f.factors.is_empty() {
+                            return Err(invalid("render.program.nested_factor"));
+                        }
+                        factors.push(host(f, &mut bindings, &mut host_params)?);
+                    }
+                    host_params[g as usize].factors = factors.into_boxed_slice();
                     let p = match &s.pan {
                         Some(p) => Some(host(p, &mut bindings, &mut host_params)?),
                         None => None,
@@ -1276,6 +1317,7 @@ impl ProgramBuilder {
                 has_midi: false,
                 chain: NONE,
                 lead: None,
+                lead_out: None,
             });
         }
 
@@ -1542,6 +1584,13 @@ impl ProgramBuilder {
             }
             pnodes[i].lead = Some(reader);
         }
+        for (node, writer) in self.lead_outs {
+            let i = find(node)? as usize;
+            if writer.channels() != usize::from(pnodes[i].desc.outputs) {
+                return Err(node_arg(invalid("render.program.lead_channels"), node));
+            }
+            pnodes[i].lead_out = Some(writer);
+        }
         for (node, chans) in self.inputs {
             let i = find(node)? as usize;
             if chans.len() > usize::from(pnodes[i].desc.inputs) {
@@ -1669,6 +1718,7 @@ impl ProgramBuilder {
                 look_specs[i] = Some(spec);
             }
         }
+        let lead_outs: Vec<u32> = (0..n as u32).filter(|i| pnodes[*i as usize].lead_out.is_some()).collect();
         let look_nodes: Vec<u32> = (0..n as u32).filter(|i| look_specs[*i as usize].is_some()).collect();
 
         // Memory: one block and one event list per node
@@ -1731,6 +1781,7 @@ impl ProgramBuilder {
             streams: streams.into_boxed_slice(),
             modulators: pmods.into_boxed_slice(),
             look_nodes: look_nodes.into_boxed_slice(),
+            lead_outs: lead_outs.into_boxed_slice(),
             look_refused: look_refused.into_boxed_slice(),
         }))
     }

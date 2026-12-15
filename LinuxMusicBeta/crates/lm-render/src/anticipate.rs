@@ -2,8 +2,8 @@
 //! instead of the device, that renders the anticipated nodes in big blocks ahead of the playhead and writes the
 //! boundary nodes' output into lead rings ([`crate::lead`]). The live engine reads the rings in lock step.
 //!
-//! The lead engine's program is built like any other ([`crate::ProgramBuilder`]); its device output channels are the
-//! boundary: ring `r` is fed by `channels[r]` consecutive device channels, starting at [`LeadEngine::first_channel`].
+//! The lead engine's program is built like any other ([`crate::ProgramBuilder`]); its boundary nodes carry a
+//! [`crate::LeadWriter`] (`lead_output`) and the renderer writes their blocks into it after every pass.
 //! Everything else (installs, parameters, commands, telemetry) goes through its own [`EngineControl`].
 
 use std::sync::Arc;
@@ -35,7 +35,7 @@ impl LeadConfig {
         Self { block, anticipation: (u64::from(rate) * u64::from(millis) / 1000) as usize }
     }
 
-    fn capacity(&self) -> usize {
+    pub fn capacity(&self) -> usize {
         self.anticipation.div_ceil(self.block).max(1) * self.block + self.block
     }
 }
@@ -48,6 +48,8 @@ struct Status {
     /// Frames of that epoch in the rings (the smallest ring)
     primed: AtomicU64,
     blocks: AtomicU64,
+    /// Frames the fullest ring holds unread: how far ahead of the playhead the lead engine is
+    queued: AtomicU64,
     /// Transport commands sent so far: while the renderer has taken fewer, a command is on its way and the lead
     /// thread renders even if the rings are full (the new epoch frees them)
     sent: AtomicU64,
@@ -59,8 +61,8 @@ pub struct LeadEngine {
     control: EngineControl,
     status: Arc<Status>,
     handle: Option<JoinHandle<()>>,
-    firsts: Vec<usize>,
     config: LeadConfig,
+    spec: ProcessSpec,
 }
 
 impl std::fmt::Debug for LeadEngine {
@@ -69,92 +71,66 @@ impl std::fmt::Debug for LeadEngine {
     }
 }
 
-/// Starts a lead engine for programs of `spec` (the live engine's rate; `max_block` is replaced by the lead block)
-/// with one ring per entry of `channels`. Returns the engine and the readers to give the live program
-/// ([`crate::ProgramBuilder::lead_input`])
-pub fn lead_engine(
-    spec: ProcessSpec,
-    limits: Limits,
-    threads: RenderThreads,
-    config: LeadConfig,
-    channels: &[usize],
-) -> (LeadEngine, Vec<LeadReader>) {
-    assert!(config.block > 0 && !channels.is_empty(), "a lead engine with no block or no ring");
+/// Starts a lead engine for programs of `spec` (the live engine's rate; `max_block` is replaced by the lead block).
+/// Its programs say where their output goes: [`crate::ProgramBuilder::lead_output`] gives a boundary node a ring
+/// ([`LeadEngine::link`] makes one of the right size), and the live program reads it with
+/// [`crate::ProgramBuilder::lead_input`]
+pub fn lead_engine(spec: ProcessSpec, limits: Limits, threads: RenderThreads, config: LeadConfig) -> LeadEngine {
+    assert!(config.block > 0, "a lead engine with no block");
     let spec = ProcessSpec { max_block: config.block, ..spec };
     // The lead engine's pool: its own workers, so heavy anticipated nodes run on all the cores it was given
     let (control, renderer) = engine_with(spec, limits, threads.clone());
-    let mut writers = Vec::with_capacity(channels.len());
-    let mut readers = Vec::with_capacity(channels.len());
-    let mut firsts = Vec::with_capacity(channels.len());
-    let mut next = 0;
-    for &c in channels {
-        let (w, r) = lead_link(c, config.capacity());
-        writers.push(w);
-        readers.push(r);
-        firsts.push(next);
-        next += c;
-    }
     let status = Arc::new(Status::default());
     let thread_status = status.clone();
     let handle = std::thread::Builder::new()
         .name("lm-lead".into())
         .spawn(move || {
-            // The lead thread is a render worker as far as priorities go (real-time group, QoS)
-            let index = limits.workers;
-            let mut task = Some((renderer, writers));
-            threads.run(ThreadKind::Worker(index), &mut || {
-                if let Some((renderer, writers)) = task.take() {
-                    run(renderer, writers, config, next, &thread_status);
+            // The lead thread has a kind of its own: the session's hook gives it a priority below the audio thread's
+            let mut task = Some(renderer);
+            threads.run(ThreadKind::Lead, &mut || {
+                if let Some(renderer) = task.take() {
+                    run(renderer, config, &thread_status);
                 }
             });
         })
         .expect("spawning the lead thread");
-    (LeadEngine { control, status, handle: Some(handle), firsts, config }, readers)
+    LeadEngine { control, status, handle: Some(handle), config, spec }
 }
 
-fn run(mut renderer: Renderer, mut writers: Vec<LeadWriter>, config: LeadConfig, total: usize, status: &Status) {
-    let rate = u64::from(renderer.spec().sample_rate);
-    let mut outputs = vec![vec![0.0f32; config.block]; total];
-    let mut time = HostTime(1_000_000_000);
-    let mut epoch = 0;
-    for w in &mut writers {
-        w.begin_epoch(epoch);
-    }
+fn run(mut renderer: Renderer, config: LeadConfig, status: &Status) {
     while !status.stop.load(Ordering::Acquire) {
-        let room = writers.iter().map(LeadWriter::free).min().unwrap_or(0);
-        if room < config.block && status.sent.load(Ordering::Acquire) <= epoch {
-            std::thread::park_timeout(Duration::from_micros(400));
-            continue;
-        }
-        let at = time;
-        time = HostTime(time.0 + (config.block as u64 * 1_000_000_000) / rate);
-        {
-            let mut refs: Vec<&mut [f32]> = outputs.iter_mut().map(|c| &mut c[..]).collect();
+        // Room for a whole block in every boundary ring, or a transport command on its way (the new epoch frees
+        // the rings: the stale frames are dead)
+        if renderer.lead_room() < config.block && status.sent.load(Ordering::Acquire) <= renderer.epoch() {
+            // No room for a block, but installs and commands must not wait for the rings to drain (a ring nobody
+            // reads any more would hold them back for ever): a block of no frames takes them
             renderer.render(DeviceBlock {
-                frames: config.block,
-                host_time: at,
+                frames: 0,
+                host_time: HostTime::now(),
                 inputs: &[],
-                outputs: &mut refs,
+                outputs: &mut [],
                 capture_lost: 0,
                 late_by: 0,
             });
+            status.primed.store(renderer.lead_primed(), Ordering::Release);
+            status.epoch.store(renderer.epoch(), Ordering::Release);
+            std::thread::park_timeout(Duration::from_micros(400));
+            continue;
         }
-        // The commands of this block were taken at its start, so the whole block belongs to their epoch
-        if renderer.epoch() != epoch {
-            epoch = renderer.epoch();
-            for w in &mut writers {
-                w.begin_epoch(epoch);
-            }
-        }
-        let mut first = 0;
-        for w in &mut writers {
-            let c = w.channels();
-            let planes: Vec<&[f32]> = outputs[first..first + c].iter().map(|p| &p[..]).collect();
-            w.write(&planes, config.block);
-            first += c;
-        }
-        status.primed.store(writers.iter().map(|w| w.primed() as u64).min().unwrap_or(0), Ordering::Release);
-        status.epoch.store(epoch, Ordering::Release);
+        // Live notes played on an anticipated track carry the real time they were sent at: the block's host time is
+        // the real one too, so they sound at its start
+        let at = HostTime::now();
+        renderer.render(DeviceBlock {
+            frames: config.block,
+            host_time: at,
+            inputs: &[],
+            outputs: &mut [],
+            capture_lost: 0,
+            late_by: 0,
+        });
+        status.primed.store(renderer.lead_primed(), Ordering::Release);
+        status.queued.store(renderer.lead_queued() as u64, Ordering::Relaxed);
+        status.epoch.store(renderer.epoch(), Ordering::Release);
         status.blocks.fetch_add(1, Ordering::Relaxed);
     }
 }
@@ -169,9 +145,19 @@ impl LeadEngine {
         &mut self.control
     }
 
-    /// The device channel where ring `r`'s channels start in the lead program's outputs
-    pub fn first_channel(&self, ring: usize) -> usize {
-        self.firsts[ring]
+    /// The same, to read (`installs_in_flight`) and to write parameters
+    pub fn control_ref(&self) -> &EngineControl {
+        &self.control
+    }
+
+    /// The spec the lead engine's programs are built for (the live rate, the lead block)
+    pub fn spec(&self) -> ProcessSpec {
+        self.spec
+    }
+
+    /// A ring of `channels` channels for a boundary node, sized for this engine's anticipation
+    pub fn link(&self, channels: usize) -> (LeadWriter, LeadReader) {
+        lead_link(channels, self.config.capacity())
     }
 
     /// Sends a command to the lead engine. A transport command must reach it before it reaches the live engine
@@ -190,6 +176,11 @@ impl LeadEngine {
     pub fn primed(&self, epoch: u64, frames: usize) -> bool {
         self.status.epoch.load(Ordering::Acquire) >= epoch
             && self.status.primed.load(Ordering::Acquire) >= frames as u64
+    }
+
+    /// How far ahead of the playhead the lead engine is, in frames (what the rings hold unread when it last looked)
+    pub fn queued(&self) -> usize {
+        self.status.queued.load(Ordering::Relaxed) as usize
     }
 
     /// Blocks of the lead engine rendered so far

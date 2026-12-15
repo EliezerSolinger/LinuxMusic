@@ -312,16 +312,27 @@ impl Document {
         let mut issued = 1u64;
         if returns {
             let mut channels = Vec::new();
+            // The four returns start empty, each named for what it is meant for (docs/mixagem-auditoria.md, U-3): a
+            // reverb and a delay with their default plugins put about -73 dBFS on the master with nothing sent (the
+            // defaults of the plate and the delay are not silent on silence), so they are not loaded by default
             for n in 1..=4u64 {
+                let (name, inserts) = match n {
+                    1 => ("FX 1 (reverb, vazio)", Vec::new()),
+                    2 => ("FX 2 (delay, vazio)", Vec::new()),
+                    3 => ("FX 3 (vazio)", Vec::new()),
+                    _ => ("FX 4 (vazio)", Vec::new()),
+                };
                 channels.push(
                     registry
                         .defaults(types::CHANNEL)?
                         .with("id", Value::text(NodeId::new(crate::schemas::KIND_CHANNEL, n)?.to_string()))
-                        .with("name", Value::text(format!("FX {n}")))
+                        .with("name", Value::text(name))
                         .with("return", Value::bool(true))
                         // an effect comes back in stereo (the desk's stereo echo returns)
                         .with("stereo", Value::bool(true))
-                        .with("fx", Value::int(n as i64)),
+                        .with("fx", Value::int(n as i64))
+                        .with("soloSafe", Value::bool(true))
+                        .with("inserts", Value::list(inserts)),
                 );
                 issued = n + 1;
             }

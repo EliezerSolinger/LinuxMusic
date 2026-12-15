@@ -317,9 +317,9 @@ fn a_track_that_reports_latency_is_placed_on_the_timeline_exactly() {
     let frozen = render(&s, &dir, "frozen.wav");
     let frozen_hits = hits(&frozen);
     assert_eq!(frozen_hits.len(), 2, "{frozen_hits:?}");
-    // The live click comes out LATENCY samples after the note (the plugin's own delay, kept by the PDC as it
-    // goes through); the frozen one is on the note: the render compensated what the plugin reported
-    assert_eq!(live_hits[0], frozen_hits[0] + 2 * LATENCY, "live {live_hits:?} frozen {frozen_hits:?}");
+    // The click is on the note in both: the plugin's own delay is kept by the PDC as it goes through, the export
+    // drops what the master is late by (W-2) and the freeze compensates what the plugin reported
+    assert_eq!(live_hits[0], frozen_hits[0], "live {live_hits:?} frozen {frozen_hits:?}");
     // (the master's tube and transformer drift with time: the same click a hundred samples later is the same to
     // a few parts per million, not to the bit; the bit-for-bit comparison is the zero-latency one)
     assert!((live[live_hits[0]] - frozen[frozen_hits[0]]).abs() < 1.0e-4, "the same click");
@@ -349,11 +349,12 @@ fn a_frozen_channel_carries_its_strip_in_the_render_and_builds_none_of_it() {
     let frozen = render(&s, &dir, "frozen.wav");
     let (lh, fh) = (hits(&live), hits(&frozen));
     assert_eq!(lh.len(), fh.len(), "{lh:?} {fh:?}");
-    // the strip's latency (the insert's) is out of the frozen track: live comes out LATENCY later, sample for sample
-    assert_eq!(lh[0], fh[0] + 2 * LATENCY, "(interleaved: two sides)");
-    let n = frozen.len() - 2 * LATENCY;
-    let worst = (0..n).fold(0.0f32, |m, i| m.max((live[i + 2 * LATENCY] - frozen[i]).abs()));
-    assert!(worst < 1.0e-4, "the frozen channel is the live one, {LATENCY} samples earlier: {worst}");
+    // the strip's latency (the insert's) is out of the frozen track, and the export drops the master's (W-2): both
+    // are on the timeline, sample for sample
+    assert_eq!(lh[0], fh[0], "(interleaved: two sides)");
+    let n = frozen.len().min(live.len());
+    let worst = (0..n).fold(0.0f32, |m, i| m.max((live[i] - frozen[i]).abs()));
+    assert!(worst < 1.0e-4, "the frozen channel is the live one: {worst}");
     // edits of the strip are refused, the fader is not
     let e = s
         .document_mut()

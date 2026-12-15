@@ -290,12 +290,12 @@ impl Extreme {
     }
 }
 
-/// The true-peak estimator (section 2.2): the centre sample and the three points after it, at 4 times the rate, from
+/// The true-peak estimator (section 2.2): the centre sample and the three points after it, at 4 times the rate (with a parabolic refinement of the peak), from
 /// a 48-tap Kaiser-windowed sinc (beta 6). The estimate is of the sample [`TP_DELAY`] samples old, so the estimator
 /// is the look-ahead's whole reading: its delay is a fixed, reported latency.
 #[derive(Clone, Debug)]
 pub struct TruePeak {
-    kernels: [[f64; TP_TAPS]; 3],
+    kernels: [[f64; TP_TAPS]; 4],
     hist: [f64; 2 * TP_TAPS],
     p: usize,
 }
@@ -312,10 +312,11 @@ impl Default for TruePeak {
 
 impl TruePeak {
     pub fn new() -> Self {
-        let mut kernels = [[0.0f64; TP_TAPS]; 3];
+        let mut kernels = [[0.0f64; TP_TAPS]; 4];
         let half = TP_DELAY as f64;
         for (phase, k) in kernels.iter_mut().enumerate() {
-            let f = (phase + 1) as f64 / 4.0;
+            // phases 0..2 are the points 1/4, 2/4, 3/4 after the centre; phase 3 is the one 1/4 before it
+            let f = if phase == 3 { -0.25 } else { (phase + 1) as f64 / 4.0 };
             // slice index i holds the sample `i - (TP_DELAY - 1)` from the centre
             let mut sum = 0.0;
             for (i, tap) in k.iter_mut().enumerate() {
@@ -332,7 +333,7 @@ impl TruePeak {
     }
 
     /// Pushes the newest sample and returns the estimate of the sample [`TP_DELAY`] older: its sample peak
-    /// (`sample_only`) or the largest of the sample and the three points after it
+    /// (`sample_only`) or the largest of the 4x grid from the sample to the next, refined at each local maximum
     #[inline]
     pub fn push(&mut self, x: f64, sample_only: bool) -> f64 {
         self.p = (self.p + 1) % TP_TAPS;
@@ -344,10 +345,27 @@ impl TruePeak {
         if sample_only {
             return centre;
         }
+        // the points of the 4x grid around the centre sample: -1/4, 0, 1/4, 2/4, 3/4 and the next sample (+1)
+        let c = TP_TAPS - 1 - TP_DELAY;
+        let mut v = [0.0f64; 6];
+        v[1] = win[c];
+        v[5] = win[c + 1];
+        for (slot, k) in [(2usize, 0usize), (3, 1), (4, 2), (0, 3)] {
+            v[slot] = win.iter().zip(self.kernels[k].iter()).map(|(a, b)| a * b).sum();
+        }
+        // the grid's largest magnitude, refined: a 4x grid misses a peak between its points by up to 0.17 dB, so each
+        // local maximum of the magnitude is replaced by the vertex of the parabola through it and its neighbours
         let mut peak = centre;
-        for k in &self.kernels {
-            let v: f64 = win.iter().zip(k.iter()).map(|(a, b)| a * b).sum();
-            peak = peak.max(v.abs());
+        for i in 1..5 {
+            let m = v[i].abs();
+            peak = peak.max(m);
+            if m >= v[i - 1].abs() && m >= v[i + 1].abs() && v[i - 1] * v[i] > 0.0 && v[i + 1] * v[i] > 0.0 {
+                let (a, b, d) = (v[i - 1].abs(), m, v[i + 1].abs());
+                let den = a - 2.0 * b + d;
+                if den < -1e-12 {
+                    peak = peak.max(b - (a - d) * (a - d) / (8.0 * den));
+                }
+            }
         }
         peak
     }

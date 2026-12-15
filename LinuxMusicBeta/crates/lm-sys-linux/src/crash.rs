@@ -29,9 +29,15 @@ pub const SIGNALS: [c_int; 4] = [libc::SIGSEGV, libc::SIGBUS, libc::SIGILL, libc
 /// two loads, whatever the caller does (a closure here could do anything inside the handler)
 pub type Probe = Arc<[AtomicU32]>;
 
+/// The first thread index of the lead engine's render threads (anticipative processing): the lead thread is
+/// `LEAD_THREAD_BASE`, its workers follow. They are looked up in the lead probe ([`CrashNotes::with_lead`])
+pub const LEAD_THREAD_BASE: usize = 4096;
+
 /// The notes the handler may write, formatted in advance: one per table slot that holds a plugin
 pub struct CrashNotes {
     probe: Probe,
+    /// What the lead engine's threads are processing (their indices count from [`LEAD_THREAD_BASE`])
+    lead: Option<Probe>,
     /// Sorted by slot
     notes: Box<[(u32, Box<[u8]>)]>,
 }
@@ -40,7 +46,14 @@ impl CrashNotes {
     pub fn new(probe: Probe, mut notes: Vec<(u32, Vec<u8>)>) -> Self {
         notes.sort_by_key(|(slot, _)| *slot);
         notes.dedup_by_key(|(slot, _)| *slot);
-        Self { probe, notes: notes.into_iter().map(|(s, b)| (s, b.into_boxed_slice())).collect() }
+        Self { probe, lead: None, notes: notes.into_iter().map(|(s, b)| (s, b.into_boxed_slice())).collect() }
+    }
+
+    /// The lead engine's table too
+    #[must_use]
+    pub fn with_lead(mut self, lead: Probe) -> Self {
+        self.lead = Some(lead);
+        self
     }
 
     fn note(&self, slot: u32) -> Option<&[u8]> {
@@ -273,7 +286,12 @@ fn note_the_suspect() {
     // SAFETY: as above, for the notes
     let notes = unsafe { &*notes };
     let Some(index) = render_index_of_this_thread() else { return };
-    let Some(slot) = notes.probe.get(index).and_then(|a| a.load(Ordering::Relaxed).checked_sub(1)) else { return };
+    let cell = if index >= LEAD_THREAD_BASE {
+        notes.lead.as_ref().and_then(|p| p.get(index - LEAD_THREAD_BASE))
+    } else {
+        notes.probe.get(index)
+    };
+    let Some(slot) = cell.and_then(|a| a.load(Ordering::Relaxed).checked_sub(1)) else { return };
     let Some(note) = notes.note(slot) else { return };
     if write_all(armed.fd, note) {
         // SAFETY: fsync and rename are async-signal-safe; the descriptor and the C strings are alive

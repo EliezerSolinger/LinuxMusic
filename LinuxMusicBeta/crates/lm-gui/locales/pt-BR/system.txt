@@ -198,6 +198,10 @@ Kept per device, rate and edge converter, so it stays right when the buffer size
 Manual latency offset = Ajuste manual da latência
 1 ms = 1 ms
 Low-latency monitoring = Monitoramento de baixa latência
+Anticipative processing = Processamento antecipado
+Renders the tracks that are not armed ahead of the playhead on other cores. Arm a track to play it with the least latency; playback starts a few milliseconds later = Renderiza as faixas que não estão armadas adiante da posição de reprodução, em outros núcleos. Arme uma faixa para tocá-la com a menor latência; a reprodução começa alguns milissegundos depois
+Anticipation = Antecipação
+How far ahead of the playhead the tracks are rendered: a change in a track that is not armed is heard this much later = Quanto adiante da posição de reprodução as faixas são renderizadas: uma mudança numa faixa que não está armada é ouvida só depois desse tempo
 Bypasses the effects that add latency on the armed track while it is monitored = Desvia dos efeitos que somam latência na faixa armada enquanto ela é monitorada
 {0} ms = {0} ms
 Back to 0 = Voltar a 0
@@ -521,6 +525,7 @@ Rename = Renomear
 
 # MIDI files (F-PRJ-019, F-PRJ-021)
 session.midi.imported = {tracks} faixas importadas do arquivo MIDI
+session.export.clipped = {samples} amostras da mixagem passam de 0 dBFS e saem cortadas em 16 ou 24 bits (reduza o ganho ou use o normalizador)
 session.midi.read = Não deu para ler o arquivo MIDI ({problem}, byte {at})
 session.midi.write = Não deu para escrever {file}: {problem}
 session.midi.importing = Importando o MIDI

@@ -42,6 +42,7 @@ pub struct Core {
     imported: HashMap<RequestId, lm_port::Result<lm_port::Resource>>,
     /// The answers of the browser's listings, searches and previews that waited, until the browser takes them
     entries: HashMap<RequestId, lm_port::Result<Vec<lm_port::BrowseEntry>>>,
+    devices: HashMap<RequestId, lm_port::Result<Vec<lm_port::DeviceInfo>>>,
     previews: HashMap<RequestId, lm_port::Result<lm_port::Preview>>,
     /// The errors of the calls to the port, for the workspace to show as notices (`take_errors`)
     errors: Vec<Error>,
@@ -103,6 +104,7 @@ impl Core {
             waiting: HashMap::new(),
             imported: HashMap::new(),
             entries: HashMap::new(),
+            devices: HashMap::new(),
             previews: HashMap::new(),
             errors: Vec::new(),
             ask_first: None,
@@ -156,6 +158,10 @@ impl Core {
                 lm_port::Finished::Entries(r) if wanted => {
                     self.entries.insert(id, r);
                     // whoever waits for it looks at it in its next frame
+                    redraw = true;
+                }
+                lm_port::Finished::Devices(r) if wanted => {
+                    self.devices.insert(id, r);
                     redraw = true;
                 }
                 lm_port::Finished::Preview(r) if wanted => {
@@ -295,13 +301,14 @@ impl Core {
         let waiting = &self.waiting;
         self.imported.retain(|id, _| waiting.contains_key(id));
         self.entries.retain(|id, _| waiting.contains_key(id));
+        self.devices.retain(|id, _| waiting.contains_key(id));
         self.previews.retain(|id, _| waiting.contains_key(id));
     }
 
     /// How many requests are waited for (the tests check that none stays)
     #[cfg(test)]
     pub fn waiting_requests(&self) -> usize {
-        self.waiting.len() + self.imported.len() + self.entries.len() + self.previews.len()
+        self.waiting.len() + self.imported.len() + self.entries.len() + self.previews.len() + self.devices.len()
     }
 
     /// Somebody waits for the answer of this request (`Finished`): it is kept until taken or forgotten
@@ -339,6 +346,21 @@ impl Core {
         self.expecting(p)
     }
 
+    /// The audio devices; a `Waiting` answer is kept for `take_devices`
+    pub fn devices(&mut self) -> Pending<Vec<lm_port::DeviceInfo>> {
+        let p = self.port.devices();
+        self.expecting(p)
+    }
+
+    /// The answer of the devices list that waited (once)
+    pub fn take_devices(&mut self, id: RequestId) -> Option<lm_port::Result<Vec<lm_port::DeviceInfo>>> {
+        let a = self.devices.remove(&id);
+        if a.is_some() {
+            self.waiting.remove(&id);
+        }
+        a
+    }
+
     pub fn search(&mut self, query: &str) -> Pending<Vec<lm_port::BrowseEntry>> {
         let p = self.port.search(query);
         self.expecting(p)
@@ -372,6 +394,7 @@ impl Core {
         self.waiting.remove(&id);
         self.imported.remove(&id);
         self.entries.remove(&id);
+        self.devices.remove(&id);
         self.previews.remove(&id);
     }
 

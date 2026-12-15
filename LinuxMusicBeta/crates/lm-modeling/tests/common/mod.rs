@@ -99,7 +99,15 @@ pub fn measure_t60(x: &[f32], fs: f64, f: f64, win: usize, a: usize, floor_db: f
 }
 
 /// As [`measure_t60`] with a low-pass of `stages` boxcars of `win` samples (4 for a weak partial between strong ones).
-pub fn measure_t60_stages(x: &[f32], fs: f64, f: f64, win: usize, a: usize, floor_db: f64, stages: usize) -> Option<f64> {
+pub fn measure_t60_stages(
+    x: &[f32],
+    fs: f64,
+    f: f64,
+    win: usize,
+    a: usize,
+    floor_db: f64,
+    stages: usize,
+) -> Option<f64> {
     let t = track_stages(x, fs, f, win, stages);
     let mut end = x.len() - win;
     // stop at the noise floor of the smoothing (envelope below 1e-7 of the start)

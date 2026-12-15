@@ -101,6 +101,7 @@ pub const MENUS: &[MenuDef] = &[
             Action("file.notes"),
             Separator,
             Action("view.fullscreen"),
+            Action("view.mixer_fullscreen"),
             Action("view.detach"),
             Action("view.detach_all"),
             Action("view.dock_all"),

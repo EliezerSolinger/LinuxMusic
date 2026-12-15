@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use lm_render::{
-    Install, MidiTiming, NodeIndex, ParamRange, ParamSlot, PortIndex, ProcessSpec, ProgramGen, SampleData,
+    Install, MidiTiming, NodeIndex, ParamRange, ParamSlot, PortIndex, ProcessSpec, Program, ProgramGen, SampleData,
 };
 use lm_state::{NodeId, Value};
 
@@ -302,11 +302,21 @@ impl InstalledTable {
     }
 }
 
+/// The lead engine's part of a compilation
+#[derive(Debug)]
+pub struct LeadPart {
+    pub program: Box<Program>,
+    pub nodes: Vec<NodeIndex>,
+}
+
 /// One compilation's result
 #[derive(Debug)]
 pub struct Compiled {
     /// For `EngineControl::install`, in the order the compilations came out
     pub install: Install,
+    /// With anticipative processing: the lead engine's program, and which nodes' processors belong to that engine
+    /// (`install` is then the live engine's: split its processors with `Install::split_lead`)
+    pub lead: Option<LeadPart>,
     pub generation: ProgramGen,
     /// Processors to build now
     pub builds: Vec<BuildRequest>,
@@ -338,6 +348,9 @@ pub struct Compiled {
     pub ports: Vec<(PortIndex, NodeKey)>,
     /// The inserts left out by the low-latency monitoring (P-10)
     pub low_latency_bypassed: Vec<NodeKey>,
+    /// The latency of the master's output: the samples it is late by against the timeline (the PDC of the
+    /// sources, the master's own inserts included)
+    pub output_latency: u32,
 }
 
 /// One route of a compiled program

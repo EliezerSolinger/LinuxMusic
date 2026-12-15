@@ -113,18 +113,18 @@ fn an_fx_send_reaches_its_return() {
     // (the hiss of each cell is its own: off, for the plain arithmetic)
     set_path(&mut s, ROOT, &["mixer", "noise"], Value::bool(false));
     // (the channel is mono, as the desk's are: its send is taken before the pan, at the signal's own level)
-    let mut ret = None;
-    s.document_mut()
-        .transact(Label::new("test.return"), |e| {
-            ret = Some(e.insert(
-                ROOT,
-                "mixer.channels",
-                0,
-                Value::object([("return", Value::bool(true)), ("fx", Value::int(1)), ("stereo", Value::bool(true))]),
-            )?);
-            Ok(())
+    // (the four returns are born with the project, empty: FX 1 is the one marked `fx` 1; a second would be refused)
+    let ret = s
+        .document()
+        .root()
+        .get("mixer")
+        .and_then(|m| m.get("channels"))
+        .and_then(|l| {
+            l.items().find(|c| {
+                c.get("return").and_then(Value::as_bool) == Some(true) && c.get("fx").and_then(Value::as_int) == Some(1)
+            })
         })
-        .expect("return");
+        .and_then(|c| c.get("id").cloned());
     settle(&mut s);
     let (l0, _) = render(&s, &dir, "plain.wav");
     set_path(&mut s, c, &["fx1"], real(1.0));

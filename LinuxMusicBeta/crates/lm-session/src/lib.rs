@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod activity;
+pub mod anticipation;
 pub mod arrange;
 pub mod browser;
 mod categories;

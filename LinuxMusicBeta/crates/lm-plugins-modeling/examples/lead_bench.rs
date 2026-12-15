@@ -32,10 +32,13 @@ fn limits(workers: usize) -> Limits {
 fn load_average() -> f64 {
     let out = std::process::Command::new("uptime").output().ok();
     let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    text.rsplit("averages:").next().or_else(|| text.rsplit("average:").next()).and_then(|s| {
-        s.trim().split([' ', ',']).find(|t| !t.is_empty()).map(|t| t.replace(',', ".")).and_then(|t| t.parse().ok())
-    })
-    .unwrap_or(f64::NAN)
+    text.rsplit("averages:")
+        .next()
+        .or_else(|| text.rsplit("average:").next())
+        .and_then(|s| {
+            s.trim().split([' ', ',']).find(|t| !t.is_empty()).map(|t| t.replace(',', ".")).and_then(|t| t.parse().ok())
+        })
+        .unwrap_or(f64::NAN)
 }
 
 struct Kit {
@@ -88,7 +91,13 @@ fn fx(t: u32) -> NodeIndex {
 }
 
 /// Track `t`'s anticipatable nodes: instrument, its desk channel, its effect (the boundary)
-fn track(kit: &Kit, b: &mut ProgramBuilder, spec: ProcessSpec, t: u32, seconds: u32) -> Vec<(NodeIndex, Box<NodeCore>)> {
+fn track(
+    kit: &Kit,
+    b: &mut ProgramBuilder,
+    spec: ProcessSpec,
+    t: u32,
+    seconds: u32,
+) -> Vec<(NodeIndex, Box<NodeCore>)> {
     let (source, effect) = if t % 2 == 0 { (kit.bass, kit.comp) } else { (kit.zyn, kit.eq) };
     let (p, outs) = kit.build(source, spec, 0);
     let (e, _) = kit.build(effect, spec, 2);
@@ -196,19 +205,19 @@ fn plain(kit: &Kit, n: u32, block: usize, seconds: u32, workers: usize) -> Stats
 fn anticipated(kit: &Kit, n: u32, block: usize, seconds: u32, lead_workers: usize) -> Stats {
     let spec = ProcessSpec { sample_rate: RATE, max_block: block };
     let config = LeadConfig::from_millis(RATE, 200, LEAD_BLOCK);
-    let (mut lead, readers) =
-        lead_engine(spec, limits(lead_workers), RenderThreads::default(), config, &vec![2; n as usize]);
-    let lead_spec = ProcessSpec { max_block: LEAD_BLOCK, ..spec };
+    let mut lead = lead_engine(spec, limits(lead_workers), RenderThreads::default(), config);
+    let lead_spec = lead.spec();
     let mut lb = ProgramBuilder::new(ProgramGen(1), lead_spec, &limits(lead_workers), tempo());
-    let mut lead_install_cores = Vec::new();
+    let mut lead_cores = Vec::new();
+    let mut readers = Vec::new();
     for t in 0..n {
-        lead_install_cores.extend(track(kit, &mut lb, lead_spec, t, seconds + 4));
-        for c in 0..2u16 {
-            lb.output(OutputRoute { node: fx(t), channel: c, device_channel: (lead.first_channel(t as usize) as u16) + c });
-        }
+        lead_cores.extend(track(kit, &mut lb, lead_spec, t, seconds + 4));
+        let (writer, reader) = lead.link(2);
+        lb.lead_output(fx(t), writer);
+        readers.push(reader);
     }
     let mut i = Install::new(lb.build().expect("lead program"));
-    for (node, c) in lead_install_cores {
+    for (node, c) in lead_cores {
         i.add(node, c);
     }
     lead.control().install(i).expect("install lead");

@@ -204,6 +204,8 @@ pub(crate) const EFFECTS: &[Cat] = &[
                     "harmonicgen",
                     "polish",
                     "valvewarmth",
+                    // an all-in-one voice processor, placed beside the other all-in-one (polish)
+                    "vocalchain",
                 ],
             },
             Sub { key: "distortion", name: "Distortion", ids: &["bassdrive", "gx-gx-distortion", "gx-mbd"] },

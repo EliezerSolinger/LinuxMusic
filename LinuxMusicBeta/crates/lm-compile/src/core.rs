@@ -24,12 +24,14 @@
 //! # Mute and solo (base item 2)
 //!
 //! - A track's mute silences all its outputs (its gain node). Soloing tracks silences the other tracks (a folder's
-//!   solo covers its children); the desk stays whole.
+//!   solo covers its children); the channels the soloed tracks play into (and what those reach) stay, the rest of
+//!   the desk is silenced like a channel solo does (one solo model, docs/mixagem-auditoria.md M-1).
 //! - Soloing channels keeps audible the soloed ones, the channels that feed them (their sources) and the ones they
 //!   reach (their path to the master, through outputs and sends); the rest of the desk is silenced **before** its
 //!   fader, so their pre-fader sends go quiet too. A channel that reaches an audible one only through a sidechain
 //!   keeps feeding it and is silenced after its fader (F-MIX-014: the sidechain sources keep feeding).
-//! - Both at once: the intersection (the track solo silences tracks, the channel solo silences channels).
+//! - Both at once: the two add up (the soloed tracks' channels are heard with the soloed channels); a solo-safe
+//!   channel is never silenced.
 //! - A channel's own mute is after its pan, so its pre-fader sends go on, as on a desk.
 //!
 //! # PDC (base item 3)
@@ -64,8 +66,8 @@ use crate::read::{
     channels, device_channels, flag, id_number, id_of, int, items, key, real, ref_of, settings, tempo_map, text,
 };
 use crate::types::{
-    Build, BuildRequest, Compiled, Environment, InstalledProcessor, InstalledTable, InstalledTail, NodeInfo, NodeKey,
-    Route, Ticket,
+    Build, BuildRequest, Compiled, Environment, InstalledProcessor, InstalledTable, InstalledTail, LeadPart, NodeInfo,
+    NodeKey, Route, Ticket,
 };
 
 /// A tail restored from a table, not yet stamped with the audio clock
@@ -86,6 +88,18 @@ pub struct CompilerConfig {
     /// The project's schemas (the rack's parameters come from them)
     pub schemas: Arc<SchemaRegistry>,
     pub plugins: Arc<dyn PluginCatalog>,
+    /// Anticipative processing (docs/processamento-antecipado.md): when set, each compilation also makes the lead
+    /// engine's program and the live program has placeholders for its boundaries ([`Compiled::lead`])
+    pub anticipation: Option<Anticipation>,
+}
+
+/// How the program is split for the lead engine
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Anticipation {
+    /// The spec of the lead engine's programs (the live rate, the lead block)
+    pub lead_spec: ProcessSpec,
+    /// Frames of each boundary ring
+    pub ring_capacity: usize,
 }
 
 impl std::fmt::Debug for CompilerConfig {
@@ -169,6 +183,8 @@ struct PNode {
     sidechain: u16,
     in_place: bool,
     gain: Option<HPlan>,
+    /// Gains multiplied into `gain`: the volumes of a track's folders (they act as VCAs on their children)
+    gain_factors: Vec<HPlan>,
     pan: Option<HPlan>,
     /// The pan places a mono signal (the renderer's `NodeDesc::mono_pan`)
     mono_pan: bool,
@@ -195,6 +211,7 @@ impl PNode {
             tail: false,
             latency: 0,
             note_effect: false,
+            gain_factors: Vec::new(),
         }
     }
 
@@ -215,6 +232,7 @@ impl PNode {
             tail: false,
             latency,
             note_effect: shape.note_effect,
+            gain_factors: Vec::new(),
         }
     }
 }
@@ -422,6 +440,9 @@ pub struct CompilerCore {
     ranges: BTreeMap<(NodeId, Arc<str>), ParamRange>,
     /// Frames the engine has rendered, as the session last reported them (`observe_frames`)
     frames: u64,
+    /// The boundary rings, kept from program to program (anticipative processing)
+    rings: lm_render::LeadRings,
+    rings_capacity: usize,
 }
 
 impl std::fmt::Debug for CompilerCore {
@@ -456,6 +477,8 @@ impl CompilerCore {
             curves: HashMap::new(),
             ranges: BTreeMap::new(),
             frames: 0,
+            rings: lm_render::LeadRings::new(0),
+            rings_capacity: 0,
         }
     }
 
@@ -646,7 +669,7 @@ impl CompilerCore {
         }
         let mut plan = self.plan(root, resources, env)?;
         let tempo = tempo_map(root, s)?;
-        self.pdc(&mut plan)?;
+        let output_latency = self.pdc(&mut plan)?;
 
         // Limits (H12)
         let limits = self.config.limits;
@@ -785,10 +808,11 @@ impl CompilerCore {
                 d = d.with_sidechain(n.sidechain);
             }
             if let Some(g) = &n.gain {
-                d = d.with_strip(Strip {
-                    gain: host(g, &plan.curves),
-                    pan: n.pan.as_ref().map(|p| host(p, &plan.curves)),
-                });
+                let mut gain = host(g, &plan.curves);
+                for f in &n.gain_factors {
+                    gain = gain.times(host(f, &plan.curves));
+                }
+                d = d.with_strip(Strip { gain, pan: n.pan.as_ref().map(|p| host(p, &plan.curves)) });
             }
             d = d.muted(n.muted).mono_pan(n.mono_pan);
             if n.tail {
@@ -924,7 +948,22 @@ impl CompilerCore {
         let mut transport = plan.transport;
         transport.midi = env.midi_timing;
         b.transport(transport);
-        let program = b.build()?;
+        let (program, lead) = match self.config.anticipation {
+            Some(a) => {
+                if self.rings_capacity != a.ring_capacity {
+                    self.rings = lm_render::LeadRings::new(a.ring_capacity);
+                    self.rings_capacity = a.ring_capacity;
+                }
+                let split = b.split(&mut self.rings, a.lead_spec);
+                let live = split.live.build()?;
+                let lead = match split.lead {
+                    Some(l) => Some(LeadPart { program: l.build()?, nodes: split.lead_nodes }),
+                    None => None,
+                };
+                (live, lead)
+            }
+            None => (b.build()?, None),
+        };
 
         // ---- Nothing can fail from here: commit ----
         let mut install = Install::new(program);
@@ -1087,6 +1126,7 @@ impl CompilerCore {
             .collect();
         Ok(Compiled {
             install,
+            lead,
             generation: ProgramGen(generation),
             builds,
             cancelled,
@@ -1098,6 +1138,7 @@ impl CompilerCore {
             nodes,
             ports,
             low_latency_bypassed: plan.low_latency_bypassed,
+            output_latency,
             streams: plan.streams,
             stretches: plan.stretches,
             made,
@@ -1315,8 +1356,6 @@ impl CompilerCore {
             }
         }
 
-        // Channel solo (base item 2)
-        let (solo_muted, keyed) = channel_solo(&desk, &dest_of, &insert_owner);
 
         // Track solo: a soloed folder covers its children
         let tracks: Vec<&Value> = items(root, "tracks").collect();
@@ -1324,6 +1363,22 @@ impl CompilerCore {
             tracks.iter().filter_map(|t| Some((id_of(t)?, ref_of(t, "parent")))).collect();
         let soloed_tracks: HashSet<NodeId> =
             tracks.iter().filter(|t| flag(t, "solo", false)).filter_map(|t| id_of(t)).collect();
+        // The folders above a track (its ancestors, nearest first). A folder is a VCA over its children: its volume
+        // multiplies their gain and its mute silences them (docs/mixagem-auditoria.md, W-3); it sums no audio
+        let track_of: HashMap<NodeId, &Value> = tracks.iter().filter_map(|t| Some((id_of(t)?, *t))).collect();
+        let folders_above = |id: NodeId| -> Vec<NodeId> {
+            let mut out: Vec<NodeId> = Vec::new();
+            let mut cur = parent_of.get(&id).copied().flatten();
+            while let Some(c) = cur {
+                if out.len() > tracks.len() || out.contains(&c) || !track_of.get(&c).is_some_and(|f| flag(f, "folder", false)) {
+                    break;
+                }
+                out.push(c);
+                cur = parent_of.get(&c).copied().flatten();
+            }
+            out
+        };
+        let channel_soloed: HashSet<NodeId> = desk.iter().filter(|c| flag(c.value, "solo", false)).map(|c| c.id).collect();
         let track_audible = |id: NodeId| -> bool {
             if soloed_tracks.is_empty() {
                 return true;
@@ -1340,8 +1395,37 @@ impl CompilerCore {
                 }
                 cur = parent_of.get(&c).copied().flatten();
             }
+            // a track into a soloed channel is heard with it (the two solos add up, never silence each other)
+            track_of.get(&id).is_some_and(|t| {
+                items(t, "outputs").filter_map(|o| ref_of(o, "to")).any(|to| channel_soloed.contains(&to))
+            })
+        };
+
+        // Channel solo (base item 2). One solo model (docs/mixagem-auditoria.md, M-1/U-5): the channels a soloed track
+        // (or one in a soloed folder) plays into are heard with the soloed channels; a solo-safe channel is never
+        // silenced by a solo. So a track solo and a channel solo add up, and never silence everything
+        let track_solo_reaches = |id: NodeId| -> bool {
+            let mut cur = Some(id);
+            let mut depth = 0;
+            while let Some(c) = cur {
+                if soloed_tracks.contains(&c) {
+                    return true;
+                }
+                depth += 1;
+                if depth > tracks.len() {
+                    break;
+                }
+                cur = parent_of.get(&c).copied().flatten();
+            }
             false
         };
+        let track_solo_dests: HashSet<NodeId> = tracks
+            .iter()
+            .filter_map(|t| Some((id_of(t)?, *t)))
+            .filter(|(tid, _)| !soloed_tracks.is_empty() && track_solo_reaches(*tid))
+            .flat_map(|(_, t)| items(t, "outputs").filter_map(|o| ref_of(o, "to")).collect::<Vec<_>>())
+            .collect();
+        let (solo_muted, keyed) = channel_solo(&desk, &dest_of, &insert_owner, &track_solo_dests);
 
         // Automation lanes, by target (the first lane of a parameter wins)
         let mut lanes: Vec<(&Value, NodeId)> = Vec::new();
@@ -1475,7 +1559,20 @@ impl CompilerCore {
                 continue;
             }
             let width = frozen.as_ref().map_or_else(|| channels(t, 2), |(f, _)| f.channels);
-            let muted = flag(t, "mute", false) || !track_audible(tid);
+            let ancestors = folders_above(tid);
+            let folder_muted = ancestors.iter().any(|f| track_of.get(f).is_some_and(|v| flag(v, "mute", false)));
+            let muted = flag(t, "mute", false) || folder_muted || !track_audible(tid);
+            let folder_gains: Vec<HPlan> = ancestors
+                .iter()
+                .filter_map(|f| Some((*f, *track_of.get(f)?)))
+                .map(|(f, v)| HPlan::Param {
+                    owner: f,
+                    key: key("volume"),
+                    instance: 0,
+                    value: real(v, "volume", 1.0) as f32,
+                    complement: false,
+                })
+                .collect();
             let volume = real(t, "volume", 1.0) as f32;
             let post_baked = frozen.as_ref().is_some_and(|(f, _)| f.post);
             let vol = |instance: u8| {
@@ -1517,6 +1614,7 @@ impl CompilerCore {
                 let total = shape.output_channels().max(1);
                 let mut g = PNode::sum(NodeKey::TrackGain(tid), total);
                 g.gain = Some(vol(0));
+                g.gain_factors = folder_gains.clone();
                 g.muted = muted;
                 gain = plan.add(g);
                 let out = shape.output_channels();
@@ -1657,6 +1755,7 @@ impl CompilerCore {
             } else {
                 let mut a = PNode::sum(NodeKey::TrackAudio(tid), width);
                 a.gain = Some(vol(0));
+                a.gain_factors = folder_gains.clone();
                 a.muted = muted;
                 gain = plan.add(a);
             }
@@ -1759,6 +1858,7 @@ impl CompilerCore {
                     let k = u16::try_from(chans.len().min(64)).unwrap_or(64);
                     let mut m = PNode::sum(NodeKey::Monitor(tid), k);
                     m.gain = Some(vol(1));
+                    m.gain_factors = folder_gains.clone();
                     m.muted = muted;
                     let mi = plan.add(m);
                     monitor_node = Some((mi, k));
@@ -2475,7 +2575,7 @@ impl CompilerCore {
     }
 
     /// The PDC (base item 3): delays on the feeds so that every node's inputs line up
-    fn pdc(&self, plan: &mut Plan) -> Result<()> {
+    fn pdc(&self, plan: &mut Plan) -> Result<u32> {
         let n = plan.nodes.len();
         let mut indegree = vec![0u32; n];
         let mut out_edges: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -2517,6 +2617,9 @@ impl CompilerCore {
                 if f.monitor { 0 } else { u32::try_from(arrive[f.to].saturating_sub(out[f.from])).unwrap_or(u32::MAX) };
         }
         // A track output's delay goes before the output node, so the monitoring that joins there is not delayed
+        // What the master's output is late by: the sources' latency to the master, its own latency included. An
+        // export drops this much from its start to be on the timeline (docs/mixagem-auditoria.md, W-2)
+        let total = plan.master.map_or(0, |m| u32::try_from(out[m]).unwrap_or(u32::MAX));
         for fi in 0..plan.feeds.len() {
             let f = &plan.feeds[fi];
             if f.delay == 0 || !matches!(plan.nodes[f.from].key, NodeKey::Output(_)) {
@@ -2532,7 +2635,7 @@ impl CompilerCore {
                 plan.feeds[fi].delay = 0;
             }
         }
-        Ok(())
+        Ok(total)
     }
 }
 
@@ -2540,7 +2643,7 @@ impl Plan {
     fn host_params(&self) -> impl Iterator<Item = &HPlan> + '_ {
         self.nodes
             .iter()
-            .flat_map(|n| n.gain.iter().chain(n.pan.iter()))
+            .flat_map(|n| n.gain.iter().chain(n.gain_factors.iter()).chain(n.pan.iter()))
             .chain(self.feeds.iter().filter_map(|f| f.gain.as_ref()))
     }
 }
@@ -2567,8 +2670,11 @@ fn channel_solo(
     desk: &[ChannelView<'_>],
     dest_of: &dyn Fn(Option<NodeId>) -> NodeId,
     insert_owner: &HashMap<NodeId, NodeId>,
+    track_dests: &HashSet<NodeId>,
 ) -> (HashSet<NodeId>, HashSet<NodeId>) {
-    let soloed: HashSet<NodeId> = desk.iter().filter(|c| flag(c.value, "solo", false)).map(|c| c.id).collect();
+    let mut soloed: HashSet<NodeId> = desk.iter().filter(|c| flag(c.value, "solo", false)).map(|c| c.id).collect();
+    // the channels of soloed tracks are soloed too (the union of the two solos)
+    soloed.extend(track_dests.iter().copied());
     if soloed.is_empty() {
         return (HashSet::new(), HashSet::new());
     }
@@ -2626,6 +2732,12 @@ fn channel_solo(
         .filter(|c| side.get(&c.id).is_some_and(|t| t.iter().any(|o| audible.contains(o))))
         .map(|c| c.id)
         .collect();
-    let muted = desk.iter().map(|c| c.id).filter(|id| !audible.contains(id) && !keyed.contains(id)).collect();
+    // solo-safe channels (the returns, by default) are never silenced by a solo
+    let safe: HashSet<NodeId> = desk.iter().filter(|c| flag(c.value, "soloSafe", false)).map(|c| c.id).collect();
+    let muted = desk
+        .iter()
+        .map(|c| c.id)
+        .filter(|id| !audible.contains(id) && !keyed.contains(id) && !safe.contains(id))
+        .collect();
     (muted, keyed)
 }

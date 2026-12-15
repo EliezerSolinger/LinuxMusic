@@ -5,9 +5,9 @@
 //! The desk keeps the legacy's colors in both themes, as hardware keeps its colors in any room: they are the desk's
 //! own, not the interface's (decisoes-autonomas.md, "A mesa de mixagem"). Everything else of the page takes the theme.
 
-use gpui::{BorderStyle, Bounds, Div, IntoElement, PathBuilder, Rgba, Stateful, canvas, div, fill, point, prelude::*, px, rgba, size};
-
-use crate::ui::gradient::{Along, Gradient};
+use gpui::{
+    BorderStyle, Bounds, Div, IntoElement, PathBuilder, Rgba, Stateful, canvas, div, fill, point, prelude::*, px, size,
+};
 
 /// The desk's colors (style.css and the C++ sources), 0xRRGGBB
 pub mod col {
@@ -39,15 +39,6 @@ pub fn shade(hex: u32, factor: f32) -> Rgba {
     let c = rgb(hex);
     let f = factor / 100.0;
     Rgba { r: (c.r * f).min(1.0), g: (c.g * f).min(1.0), b: (c.b * f).min(1.0), a: 1.0 }
-}
-
-/// The buttons' gradient (light at the top, dark at the bottom), drawn once and shared (`ui::gradient`)
-fn glass(b: Div) -> Div {
-    b.gradient(Along::Down, rgba(0x3a3f4633), rgba(0x10131766), 2.0)
-}
-
-fn lit(b: Div, top: u32, bottom: u32) -> Div {
-    b.gradient(Along::Down, rgb(top), rgb(bottom), 2.0)
 }
 
 /// The plain knob (Knob Small17 and Bright26): a dark disc with a light ring and a pointer
@@ -154,7 +145,8 @@ pub fn correlation(v: f32, w: f32) -> impl IntoElement {
 /// The send button (SendButtonIndicator): lit while the selected channel sends to this one
 pub fn send_button(id: impl Into<gpui::ElementId>, on: bool) -> Stateful<Div> {
     let base = div().relative();
-    (if on { lit(base, 0x7affa8, 0x1f9a4c) } else { glass(base) })
+    // a solid opaque cap, lit in its own colour when on (no translucent gradient)
+    (if on { base.bg(rgb(0x5ef59a)) } else { base.bg(rgb(0x2b3036)) })
         .id(id.into())
         .w(px(29.))
         .h(px(14.))

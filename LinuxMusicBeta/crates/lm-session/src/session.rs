@@ -401,7 +401,7 @@ pub struct Session {
     /// After the journal: removes the untitled folder of a session that ends without a recording or a save in it
     untitled_guard: UntitledGuard,
     compiler: Compiler,
-    engine: EngineControl,
+    engine: crate::anticipation::Engines,
     // The operations, by kind (I-2)
     open_ops: Ops<ReadProject, ()>,
     build_ops: Ops<Box<dyn Processor>, BuildData>,
@@ -535,8 +535,7 @@ fn project_options(plugins: &Arc<Registry>, schemas: &Arc<SchemaRegistry>, limit
         spec: ProcessSpec { sample_rate: 48_000, max_block: 256 },
         limits,
         schemas: schemas.clone(),
-        plugins: plugins.clone(),
-    })));
+        plugins: plugins.clone(), anticipation: None, })));
     let usage: lm_doc::UsageFn = Arc::new(move |_registry: &SchemaRegistry, root: &Value| {
         let u = core.lock().ok().and_then(|mut c| c.usage(root).ok());
         u.map_or(lm_doc::Usage::default(), |u| lm_doc::Usage { nodes: u.nodes, params: u.params })
@@ -581,7 +580,9 @@ fn interface_schemas() -> Result<Arc<SchemaRegistry>> {
             .field(lm_state::FieldSpec::new("filedialog", lm_state::FieldKind::Any).default(Value::empty_object()))
             // The Library's state (the Biblioteca): its dock collapsed, the tab and the samples mode it shows, and
             // whether it lists hidden files
-            .field(lm_state::FieldSpec::new("library", lm_state::FieldKind::Object(LIBRARY_TYPE))),
+            .field(lm_state::FieldSpec::new("library", lm_state::FieldKind::Object(LIBRARY_TYPE)))
+            // The mixer's view: the desk's zoom (`{zoom: real, fullscreen: bool}`, 1 is the natural size)
+            .field(lm_state::FieldSpec::new("mixer", lm_state::FieldKind::Any).default(Value::empty_object())),
     )?;
     registry.add(
         lm_state::NodeSchema::new(LIBRARY_TYPE, 1)
@@ -659,6 +660,8 @@ impl Session {
         let plugins = config.registry.clone();
         let schemas = Arc::new(plugins.project_schemas()?);
         let mut notices = Notices::default();
+        // The program (a session with real preferences) asks for real-time priority for its render threads (H1)
+        crate::crashnote::set_realtime(config.preferences.file().is_some());
         // a session with real preferences (the program, the headless server) keeps its errors in the data folder
         if config.preferences.file().is_some() {
             // the design tables of the instruments that are built on this machine are kept in its cache folder
@@ -704,7 +707,15 @@ impl Session {
             }
         };
         let mut spec = info.spec();
-        let (mut engine, renderer) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
+        let setting = crate::anticipation::Setting::from_preferences(&config.preferences);
+        let (control, renderer) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
+        let mut engine = crate::anticipation::Engines::start(
+            control,
+            spec,
+            config.limits,
+            setting,
+            crate::crashnote::lead_threads(),
+        );
         let mut device = device;
         if let Err(failed) = device.start(renderer) {
             // The chosen device opened and then would not run (a default device that vanished, a rate it refuses):
@@ -724,7 +735,13 @@ impl Session {
                     // the failed backend kept the renderer: a new engine, shaped for the Dummy
                     spec = dummy_info.spec();
                     let (e, r) = lm_render::engine_with(spec, config.limits, crate::crashnote::render_threads());
-                    engine = e;
+                    engine = crate::anticipation::Engines::start(
+                        e,
+                        spec,
+                        config.limits,
+                        setting,
+                        crate::crashnote::lead_threads(),
+                    );
                     r
                 }
             };
@@ -735,8 +752,7 @@ impl Session {
             spec,
             limits: config.limits,
             schemas: schemas.clone(),
-            plugins: plugins.clone(),
-        });
+            plugins: plugins.clone(), anticipation: engine.anticipation(), });
         let journal = Journal::start(&folder, config.faults.clone(), String::new(), 0, false)?;
         let mut resources = ResourceStore::new(folder.root().to_path_buf(), config.clock.clone());
         resources.set_allowed(allowed_folders(&config.preferences));
@@ -756,6 +772,7 @@ impl Session {
             folder: Mutex::new(folder.root().to_path_buf()),
             running: AtomicBool::new(true),
             watch: Mutex::new(engine.watch()),
+            lead_watch: Mutex::new(engine.lead_watch()),
         }));
         // The watchdog is a safety net, not a need: without it the session runs degraded, and says so (M4)
         if !watchdog.is_alive() {
@@ -977,7 +994,7 @@ impl Session {
         self.device.as_ref().and_then(Device::info)
     }
 
-    pub fn engine(&mut self) -> &mut EngineControl {
+    pub fn engine(&mut self) -> &mut crate::anticipation::Engines {
         &mut self.engine
     }
 
@@ -1230,6 +1247,13 @@ impl Session {
     /// One turn of the main thread's work, in the order of T17. True when something shown may have changed
     pub fn pump(&mut self) -> bool {
         let mut changed = false;
+        // 0a. the render threads that did not get real-time priority: one notice, with what to configure (H1)
+        if let Some(e) = crate::crashnote::rt_report().take_failure() {
+            self.notices.error(&e, Some(Target::Device), None);
+            changed = true;
+        }
+        // 0. transport commands that waited for the lead engine
+        self.engine.pump();
         // 1. what the audio gave back; the compiler frees indices and slots
         let compiler = &mut self.compiler;
         let returned = self.engine.collect(|r| compiler.returned(&r));
@@ -1474,8 +1498,8 @@ impl Session {
     }
 
     fn installed(&mut self, c: Compiled) {
-        let Compiled { install, builds, cancelled, table, waiting, replacing, waiting_items, stretches, .. } = c;
-        if let Err(e) = self.engine.install(install) {
+        let Compiled { install, lead, builds, cancelled, table, waiting, replacing, waiting_items, stretches, .. } = c;
+        if let Err(e) = self.engine.install_compiled(install, lead) {
             self.notices.error(&e, Some(Target::Project), None);
             return;
         }
@@ -1486,7 +1510,7 @@ impl Session {
         if let Ok(mut t) = self.watchdog.shared.table.lock() {
             *t = self.table.clone();
         }
-        self.crash.update(&self.table, &self.engine.watch());
+        self.crash.update(&self.table, &self.engine);
         for b in &builds {
             self.failed_builds.remove(&b.node);
         }
@@ -1915,6 +1939,11 @@ impl Session {
         }
         match (kind, result) {
             ("export", Ok(report)) => {
+                // the mix is over full scale in some samples: a 16 or 24 bit file clips them (W-6)
+                let clipped = report.get("clipped").and_then(Value::as_int).unwrap_or(0);
+                if clipped > 0 {
+                    self.notices().warn("session.export.clipped", vec![("samples", Value::int(clipped))]);
+                }
                 self.status = self.status.with("lastExport", report);
             }
             ("save_as", Ok(_)) => {
@@ -2575,15 +2604,20 @@ impl Session {
                 },
             )?;
         let spec = info.spec();
-        let (engine, renderer) = lm_render::engine_with(spec, self.limits, crate::crashnote::render_threads());
+        let (control, renderer) = lm_render::engine_with(spec, self.limits, crate::crashnote::render_threads());
         device.start(renderer).map_err(lm_io::StartError::into_error)?;
-        self.engine = engine;
+        self.engine = crate::anticipation::Engines::start(
+            control,
+            spec,
+            self.limits,
+            crate::anticipation::Setting::from_preferences(&self.preferences),
+            crate::crashnote::lead_threads(),
+        );
         self.compiler = Compiler::new(CompilerConfig {
             spec,
             limits: self.limits,
             schemas: self.schemas.clone(),
-            plugins: self.plugins.clone(),
-        });
+            plugins: self.plugins.clone(), anticipation: self.engine.anticipation(), });
         self.table = Arc::new(InstalledTable::default());
         self.spec = spec;
         self.device = Some(device);
@@ -2591,7 +2625,10 @@ impl Session {
         if let Ok(mut w) = self.watchdog.shared.watch.lock() {
             *w = self.engine.watch();
         }
-        self.crash.update(&self.table, &self.engine.watch());
+        if let Ok(mut w) = self.watchdog.shared.lead_watch.lock() {
+            *w = self.engine.lead_watch();
+        }
+        self.crash.update(&self.table, &self.engine);
         self.watchdog.shared.running.store(true, Ordering::Release);
         Ok(())
     }
@@ -2784,7 +2821,7 @@ impl Session {
         if self.project.read_only {
             self.crash.disarm();
         } else if self.crash.arm(self.project.folder.root()) {
-            self.crash.update(&self.table, &self.engine.watch());
+            self.crash.update(&self.table, &self.engine);
         }
         let p = &self.project;
         let _ = p;
@@ -2847,6 +2884,20 @@ impl Session {
         }
         if path.first() == Some(&PathStep::key("plugins")) {
             self.refresh_plugin_folders();
+        }
+        if path.first() == Some(&PathStep::key("anticipation")) {
+            // The engines are made again (a new compiler, every processor built again): a change of this setting is
+            // rare, and the only way to move every node between engines with its state in order
+            let wanted = crate::anticipation::Setting::from_preferences(&self.preferences);
+            let now = self.engine.is_anticipating();
+            let rate = self.spec.sample_rate;
+            if (wanted.is_some() != now || wanted.is_some()) && self.device.is_some() {
+                self.builds_waiting.clear();
+                self.build_ops.cancel_all();
+                if let Err(e) = self.restart_audio(rate) {
+                    self.notices.error(&e, Some(Target::Device), None);
+                }
+            }
         }
         let file = self.preferences.file().cloned();
         if let Some(file) = file {

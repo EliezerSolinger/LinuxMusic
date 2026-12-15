@@ -96,7 +96,8 @@ impl PlanTrack {
 /// program, volume: [[tick, gain]], pan: [[tick, pan]] }], soundfont }`; `soundfont` is the file the Sampler of every
 /// track opens (none: the placeholder synth)
 pub fn read_plan(path: &Path, ppq: i64, soundfont: Option<&str>) -> Result<Value> {
-    let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|e| Error::new("session.midi.read").arg("problem", e.to_string()))?;
+    let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT)
+        .map_err(|e| Error::new("session.midi.read").arg("problem", e.to_string()))?;
     let smf = lm_smf::read(&bytes).map_err(smf_error)?;
     Ok(plan(&smf, ppq).with("soundfont", soundfont.map_or(Value::NULL, Value::text)))
 }
@@ -372,10 +373,7 @@ pub fn apply_plan(plan: &Value, at: i64, e: &mut lm_doc::Edit<'_>) -> Result<Vec
                 ),
             ])
         } else {
-            Value::object([
-                ("plugin", Value::text(IMPORT_INSTRUMENT)),
-                ("state", Value::empty_object()),
-            ])
+            Value::object([("plugin", Value::text(IMPORT_INSTRUMENT)), ("state", Value::empty_object())])
         };
         let output =
             Value::object([("port", Value::text("main")), ("channels", int(2)), ("to", Value::text(ch.to_string()))]);
@@ -390,30 +388,7 @@ pub fn apply_plan(plan: &Value, at: i64, e: &mut lm_doc::Edit<'_>) -> Result<Vec
                 ("outputs", Value::list([output])),
             ]),
         )?;
-        for (i, item) in t.get("items").into_iter().flat_map(Value::items).enumerate() {
-            let start = item.get("start").and_then(Value::as_int).unwrap_or(0) + at;
-            let length = item.get("length").and_then(Value::as_int).unwrap_or(3840);
-            let mut node =
-                Value::object([("kind", Value::text("midi")), ("start", int(start)), ("length", int(length))]);
-            let controls = item.get("controls").filter(|c| !c.is_empty());
-            if let Some(c) = controls {
-                node = node.with("controls", c.clone());
-            }
-            let it = e.insert(track, "items", i, node)?;
-            for n in item.get("notes").into_iter().flat_map(Value::items) {
-                let g = |k: usize| n.at(k).and_then(Value::as_int).unwrap_or(0);
-                let vel = n.at(3).and_then(Value::as_real).unwrap_or(0.8).clamp(0.0, 1.0);
-                e.add_note(
-                    it,
-                    Value::object([
-                        ("key", int(g(0))),
-                        ("start", int(g(1))),
-                        ("length", int(g(2).max(1))),
-                        ("velocity", real(vel)),
-                    ]),
-                )?;
-            }
-        }
+        insert_items(e, track, t, at, 0)?;
         let lane = |owner: NodeId, param: &str, pts: &Value| {
             let points: Vec<Value> = pts
                 .items()
@@ -439,6 +414,55 @@ pub fn apply_plan(plan: &Value, at: i64, e: &mut lm_doc::Edit<'_>) -> Result<Vec
         made.push(track);
     }
     Ok(made)
+}
+
+/// The items and notes of one plan track, appended to `track` from its item `first` on (the import's items, with
+/// the file's offset `at`). Used by the import into a new track and into a track the user chose
+fn insert_items(e: &mut lm_doc::Edit<'_>, track: NodeId, t: &Value, at: i64, first: usize) -> Result<()> {
+    for (i, item) in t.get("items").into_iter().flat_map(Value::items).enumerate() {
+        let i = first + i;
+        let start = item.get("start").and_then(Value::as_int).unwrap_or(0) + at;
+        let length = item.get("length").and_then(Value::as_int).unwrap_or(3840);
+        let mut node = Value::object([("kind", Value::text("midi")), ("start", int(start)), ("length", int(length))]);
+        let controls = item.get("controls").filter(|c| !c.is_empty());
+        if let Some(c) = controls {
+            node = node.with("controls", c.clone());
+        }
+        let it = e.insert(track, "items", i, node)?;
+        for n in item.get("notes").into_iter().flat_map(Value::items) {
+            let g = |k: usize| n.at(k).and_then(Value::as_int).unwrap_or(0);
+            let vel = n.at(3).and_then(Value::as_real).unwrap_or(0.8).clamp(0.0, 1.0);
+            e.add_note(
+                it,
+                Value::object([
+                    ("key", int(g(0))),
+                    ("start", int(g(1))),
+                    ("length", int(g(2).max(1))),
+                    ("velocity", real(vel)),
+                ]),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The import into a track the user chose (`midi.import` with `track`, U-2): the file's items and notes go to that
+/// track, which keeps its instrument and its place on the desk; no track or channel is made. Its tempo map and the
+/// file's volume and pan automation are not applied (the track's own are the user's)
+pub fn apply_plan_into(plan: &Value, at: i64, track: NodeId, e: &mut lm_doc::Edit<'_>) -> Result<Vec<NodeId>> {
+    let tempo: Vec<Value> = plan.get("tempo").map(|l| l.items().cloned().collect()).unwrap_or_default();
+    if !tempo.is_empty() && at == 0 {
+        e.set(ROOT, &[PathStep::key("tempoMap")], Value::list(tempo))?;
+    }
+    if e.find(track).is_none() {
+        return Err(Error::new("action.no_such_node").arg("node", track.to_string()));
+    }
+    let mut first = e.find(track).and_then(|t| t.get("items").map(Value::len)).unwrap_or(0);
+    for t in plan.get("tracks").into_iter().flat_map(Value::items) {
+        insert_items(e, track, t, at, first)?;
+        first += t.get("items").map_or(0, Value::len);
+    }
+    Ok(vec![track])
 }
 
 /// The project's notes as a type-1 MIDI file (F-PRJ-021): the tempo map in the first track, then one track per
@@ -572,6 +596,16 @@ fn control_events(lane: &Value, channel: u8, start: i64, length: i64, out: &mut 
 impl crate::session::Session {
     /// "midi.import": reads `path` in an operation; the pump applies it at `at` (F-PRJ-019)
     pub fn midi_import(&mut self, path: std::path::PathBuf, at: i64) -> lm_base::OperationId {
+        self.midi_import_into(path, at, None)
+    }
+
+    /// [`Session::midi_import`] into `track` when given (its instrument plays the notes), else as new tracks
+    pub fn midi_import_into(
+        &mut self,
+        path: std::path::PathBuf,
+        at: i64,
+        track: Option<NodeId>,
+    ) -> lm_base::OperationId {
         let ppq =
             self.document().root().get("project").and_then(|p| p.get("ppq")).and_then(Value::as_int).unwrap_or(960);
         let soundfont = self.default_soundfont().map(|p| p.display().to_string());
@@ -583,7 +617,11 @@ impl crate::session::Session {
             move |cancel, _| {
                 cancel.check()?;
                 let p = read_plan(&path, ppq, soundfont.as_deref())?;
-                Ok(Value::object([("plan", p), ("at", int(at))]))
+                let mut out = Value::object([("plan", p), ("at", int(at))]);
+                if let Some(t) = track {
+                    out = out.with("target", Value::text(t.to_string()));
+                }
+                Ok(out)
             },
         )
     }
@@ -625,15 +663,19 @@ impl crate::session::Session {
     pub(crate) fn midi_import_finished(&mut self, result: Value) {
         let at = result.get("at").and_then(Value::as_int).unwrap_or(0);
         let Some(plan) = result.get("plan").cloned() else { return };
+        let target = result.get("target").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
         let mut made = Vec::new();
         let r = self.document_mut().transact(lm_base::Label::new("session.midi.import"), |e| {
-            made = apply_plan(&plan, at, e)?;
+            made = match target {
+                Some(t) => apply_plan_into(&plan, at, t, e)?,
+                None => apply_plan(&plan, at, e)?,
+            };
             Ok(())
         });
         match r {
             Ok(_) => {
                 // every Sampler opens the default SoundFont (the file is imported once: it is hashed)
-                if let Some(file) = plan.get("soundfont").and_then(Value::as_text) {
+                if let Some(file) = plan.get("soundfont").and_then(Value::as_text).filter(|_| target.is_none()) {
                     for track in made {
                         let params = Value::object([
                             ("node", Value::text(track.to_string())),
