@@ -40,3 +40,4 @@ rustix = { workspace = true, features = ["fs", "event"] }
 
 [dev-dependencies]
 lm-time.workspace = true
+lm-sys-memtrap.workspace = true

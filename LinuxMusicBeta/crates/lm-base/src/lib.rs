@@ -10,6 +10,7 @@
 //! Nothing here allocates on its own on an audio path: the rings are allocated when made, and the audio thread only
 //! pushes and pops.
 
+pub mod bounded;
 mod error;
 mod main_thread;
 mod operation;
