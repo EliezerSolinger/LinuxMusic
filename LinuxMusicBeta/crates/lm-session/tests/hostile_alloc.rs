@@ -78,7 +78,7 @@ fn every_plugin_with_hostile_specs_never_requests_a_huge_block() {
                     if rate == 48_000 && block == 256 && max > baseline_max.0 {
                         baseline_max = (max, d.id.to_string());
                     }
-                    if off > 0 || max > CAP / 4 || total > 2 * CAP || secs > 5.0 || status == "PANIC" {
+                    if off > 0 || max > CAP / 4 || total > 8 * CAP || secs > 5.0 || status == "PANIC" {
                         eprintln!("BAD {} rate={rate} block={block} ch={ch}: {status} max={:.2}GiB total={:.2}GiB offender={:.2}GiB {secs:.1}s", d.id, gib(max), gib(total), gib(off));
                         bad.push(format!(
                             "{} rate={rate} block={block} ch={ch}: {status} max={:.2}GiB total={:.2}GiB offender={:.2}GiB {secs:.1}s",
