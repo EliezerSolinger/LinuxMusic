@@ -20,6 +20,7 @@ use crate::oversampling::{Downsampler, Upsampler};
 
 /// Volts of a sample of 1, at the input and the output
 pub const VOLTS_PER_UNIT: f64 = 1.0;
+/// The oversampling of the normal mode (the low-latency mode runs at the host's rate)
 const OVERSAMPLING: usize = 2;
 
 // The parts (the pedal's, `spice/dynacomp.cir`)
@@ -398,6 +399,8 @@ pub struct DynaComp {
     ratio: f64,
     up: Upsampler<1>,
     down: Downsampler<1>,
+    /// 2 normally, 1 in the low-latency mode (no half-band filters, half the Newton solves)
+    os: usize,
     engaged: f32,
     step: f32,
     settings: DynaCompSettings,
@@ -406,7 +409,14 @@ pub struct DynaComp {
 impl DynaComp {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
-        let rate = sample_rate * OVERSAMPLING as f64;
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode runs at the host's rate (1x instead of 2x): no half-band filters and half the solves, at the
+    /// cost of the aliasing the OTA's tanh and the diodes make at 1x
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        let os = if low_latency { 1 } else { OVERSAMPLING };
+        let rate = sample_rate * os as f64;
         let dt = 1.0 / rate;
         let mut input = NetworkFilter::new(rate);
         input.set(&input_network());
@@ -418,6 +428,7 @@ impl DynaComp {
         load.set(&ota_inputs(2));
         let mut d = Self {
             dt: 1.0 / rate,
+            os,
             input,
             flat,
             lifted,
@@ -462,6 +473,11 @@ impl DynaComp {
     }
 
     /// The knobs (call at block rate)
+    /// The delay (samples) of the half-band filters of the oversampling: none at 1x
+    pub fn latency(&self) -> u32 {
+        if self.os == 1 { 0 } else { crate::oversampling::round_trip_latency(1) }
+    }
+
     pub fn set(&mut self, s: &DynaCompSettings) {
         if s.sensitivity != self.settings.sensitivity {
             self.sens_total = sensitivity_ohms(s.sensitivity) + R11;
@@ -567,13 +583,17 @@ impl DynaComp {
         let target = if self.settings.engaged { 1.0 } else { 0.0 };
         self.engaged += (target - self.engaged).clamp(-self.step, self.step);
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
+        if self.os == 1 {
+            buffer[0] = *x;
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
         let dt = self.dt;
         let (g4, g9, g8, g7) = (companion(C4, dt), companion(C9, dt), companion(C8, dt), companion(C7, dt));
         let r9 = R15 + VOL_POT;
         let gl9 = g9 / (1.0 + g9 * r9);
         let k8 = R12 * g8;
-        for sample in buffer.iter_mut().take(OVERSAMPLING) {
+        for sample in buffer.iter_mut().take(self.os) {
             let base = self.input.process(f64::from(*sample) * VOLTS_PER_UNIT);
             // Q1: the emitter's deviation e from the base's, e = base - (Vbe(Ie) - Vbe(Ie0)) - dIe R6 / (beta + 1), whose
             // load current dIe the network gives linearly in e (the sensing resistor's drop: Y e + H)
@@ -692,7 +712,7 @@ impl DynaComp {
             let out = self.ratio * VOL_POT * i9;
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
-        let wet = self.down.process(&mut buffer);
+        let wet = if self.os == 1 { buffer[0] } else { self.down.process(&mut buffer) };
         *x = dry + (wet - dry) * self.engaged;
     }
 }
