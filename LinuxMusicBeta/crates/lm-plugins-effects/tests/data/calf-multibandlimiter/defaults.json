@@ -1,6 +1,7 @@
 {
   "plugin:calf-multibandlimiter": {
     "defaults": {
+      "lowLatency": "off",
       "mode": "lr8",
       "params": {
         "asc": 1.0,
@@ -30,6 +31,6 @@
         "weight3": 0.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }

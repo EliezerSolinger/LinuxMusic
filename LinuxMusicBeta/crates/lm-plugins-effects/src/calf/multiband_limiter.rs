@@ -34,6 +34,13 @@
 //!   allocate (the original allocates there), it clears them as a fresh allocation would.
 //! - The lookahead's buffer is never shorter than one stereo frame (see `primitives.rs`).
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the lookahead of both limiters is
+//! capped at 2 ms (`LOW_LATENCY_LOOKAHEAD_MS`, whatever the Lookahead knob says above it) and the oversampling is held
+//! at 1 (no half-band stages: no filter delay, and the oversampled strips are not run). The latency reported is the
+//! true one of the mode (the two lookaheads in series: 8 ms at the default attack, 4 ms here). What is lost: the gain
+//! walks to the limit twice as fast, which distorts loud low notes more, and the peaks between the samples are
+//! not caught (the output is still clamped at the Limit).
+//!
 //! Meters (the live frame, Calf's outputs in their order): the peaks of In L, In R, Out L, Out R (falling a second per
 //! 20 dB); their clip lights; the attenuation of each band (the lowest gain its limiter took, times the broadband's: a
 //! reverse meter that starts at 1); the effective release of each band (in ms); and the ASC light (the original writes
@@ -51,6 +58,7 @@ use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 use crate::calf::primitives::{
     CROSSOVER_BANDS, Crossover, LookaheadLimiter, Resampler, Vumeter, cmax, cmin, lookahead_capacity,
 };
+use crate::low_latency;
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
 
 pub const ID: &str = "calf-multibandlimiter";
@@ -82,6 +90,9 @@ const ASC: usize = 21;
 const ASC_COEFF: usize = 22;
 const OVERSAMPLING: usize = 23;
 const AUTO_LEVEL: usize = 24;
+/// The lookahead cap of the low latency mode, ms
+pub const LOW_LATENCY_LOOKAHEAD_MS: f32 = 2.0;
+
 const KNOBS: usize = 25;
 
 const KEYS: [&str; KNOBS] = [
@@ -128,11 +139,11 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     build,
     // The output is clamped to the Limit (at most 1) and divided by it only under Auto-level, so it stays within the
     // Output Gain (at most 64) whatever the input
-    tests: TestHints { max_level: 64.0, ..TestHints::new() },
+    tests: TestHints { max_level: 64.0, no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut schema = NodeSchema::new("plugin:calf-multibandlimiter", 1)
+    let mut schema = NodeSchema::new("plugin:calf-multibandlimiter", 2)
         .param(ParamSpec::new(KEYS[LEVEL_IN], 0.015_625, 64.0, 1.0).scale(Scale::Log))
         .param(ParamSpec::new(KEYS[LEVEL_OUT], 0.015_625, 64.0, 1.0).scale(Scale::Log))
         .param(ParamSpec::new(KEYS[FREQ[0]], 10.0, 20_000.0, 100.0).scale(Scale::Log).unit("Hz"))
@@ -156,7 +167,9 @@ fn schemas() -> Vec<NodeSchema> {
         .param(ParamSpec::new(KEYS[ASC_COEFF], 0.0, 1.0, 0.5))
         .param(ParamSpec::new(KEYS[OVERSAMPLING], 1.0, 4.0, 1.0).scale(Scale::Stepped))
         .param(ParamSpec::new(KEYS[AUTO_LEVEL], 0.0, 1.0, 1.0).scale(Scale::Stepped))
-        .field(FieldSpec::choice("mode", &MODE_KEYS, "lr8"));
+        .field(FieldSpec::choice("mode", &MODE_KEYS, "lr8"))
+        .field(low_latency::field())
+        .upgrade(1, low_latency::upgrade);
     vec![schema]
 }
 
@@ -200,6 +213,8 @@ struct Sound {
     eff_release: [f32; BANDS],
     /// The delay the output really has, in host samples (see the module's header)
     latency: u32,
+    /// LOW LATENCY: the lookahead capped and no oversampling
+    low: bool,
     /// The settings the latency was measured at (the split frequencies, the attack, the oversampling): it is measured
     /// again when one of them moves
     latency_key: [f32; 5],
@@ -214,7 +229,7 @@ struct Sound {
 const PATH_STEPS: usize = 2048;
 
 impl Sound {
-    fn new(rate: u32) -> Sound {
+    fn new(rate: u32, low: bool) -> Sound {
         // the buffers take the largest oversampling (4), so that no change of it allocates
         let max = rate.saturating_mul(OVER_MAX);
         let strips = array::from_fn(|_| {
@@ -255,6 +270,7 @@ impl Sound {
             eff_release: [1.0; BANDS],
             latency: 0,
             latency_key: [f32::NAN; 5],
+            low,
             path_ring: vec![0.0; lookahead_capacity(max)],
             frames: 0,
         };
@@ -362,7 +378,7 @@ impl Sound {
         }
 
         let limit = k.get(LIMIT);
-        let attack = k.get(ATTACK);
+        let attack = if self.low { k.get(ATTACK).min(LOW_LATENCY_LOOKAHEAD_MS) } else { k.get(ATTACK) };
         let asc = k.get(ASC) != 0.0;
         // pow(0.5, (asc_coeff - 0.5) * 2 * -1), in double, as the original computes the ASC level's curve
         let arc = 0.5f64.powf(-((f64::from(k.get(ASC_COEFF)) - 0.5) * 2.0)) as f32;
@@ -380,7 +396,7 @@ impl Sound {
         // the broadband limiter takes the release of the last band, as the original's loop leaves it
         self.broadband.set_params(limit, attack, rel, 1.0, asc, arc);
 
-        let over = k.get(OVERSAMPLING);
+        let over = if self.low { 1.0 } else { k.get(OVERSAMPLING) };
         if self.over != over {
             self.over = over;
             self.set_srates();
@@ -588,7 +604,7 @@ impl Effect for MultibandLimiter {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        if old.sound.rate != self.sound.rate {
+        if old.sound.rate != self.sound.rate || old.sound.low != self.sound.low {
             return false;
         }
         std::mem::swap(&mut self.sound, &mut old.sound);
@@ -615,11 +631,12 @@ impl Effect for MultibandLimiter {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", mode_from_key)?;
+    let low = low_latency::read(state)?;
     let rate = cx.spec.sample_rate;
     EffectProcessor::build(cx, || {
         // the settings reach the module at the build, as Calf's activation does, so that the latency it reports is the
         // one of its settings
-        let mut sound = Sound::new(rate);
+        let mut sound = Sound::new(rate, low);
         sound.params_changed(&knobs, i32::from(mode));
         Ok(MultibandLimiter { knobs, mode: i32::from(mode), sound })
     })

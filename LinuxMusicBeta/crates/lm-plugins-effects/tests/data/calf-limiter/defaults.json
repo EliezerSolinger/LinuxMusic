@@ -1,6 +1,7 @@
 {
   "plugin:calf-limiter": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "asc": 1.0,
         "asc_coeff": 0.5,
@@ -13,6 +14,6 @@
         "release": 50.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }

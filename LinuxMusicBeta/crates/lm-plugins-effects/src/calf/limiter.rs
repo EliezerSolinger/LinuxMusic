@@ -27,6 +27,13 @@
 //! - The buffer is never shorter than one stereo frame, so a very short Lookahead at a very low rate cannot divide by
 //!   zero (the original would read out of range there).
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the lookahead is capped at 2 ms
+//! (`LOW_LATENCY_LOOKAHEAD_MS`, whatever the Lookahead knob says above it) and the oversampling is held at 1 (no
+//! half-band stages, so no filter delay and a fifth of the work at 4 times). The latency reported is the true one of
+//! the mode. What is lost: a gain that walks to the limit over 2 ms instead of 5 ms is a faster modulation, so a loud
+//! low note is distorted more by the limiter (the harmonics of the gain ride), and no oversampling means no headroom
+//! for the peaks between the samples (the output is still clamped at the Limit, so nothing is above it).
+//!
 //! Meters (the live frame): the peaks of the input and the output (in L, in R, out L, out R, after Input Gain and
 //! after Output Gain), falling a second per 20 dB; the clip lights of the four; the attenuation (the gain the limiter
 //! takes, 1 when it takes none, a reverse meter); and the ASC light (the original writes the lit length, sample rate
@@ -40,6 +47,7 @@ use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
 use crate::calf::primitives::{Resampler, Vumeter};
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::low_latency;
 
 pub const ID: &str = "calf-limiter";
 
@@ -53,6 +61,9 @@ const ASC: usize = 5;
 const ASC_COEFF: usize = 6;
 const OVERSAMPLING: usize = 7;
 const AUTO_LEVEL: usize = 8;
+/// The lookahead cap of the low latency mode, ms
+pub const LOW_LATENCY_LOOKAHEAD_MS: f32 = 2.0;
+
 const KEYS: [&str; 9] =
     ["level_in", "level_out", "limit", "attack", "release", "asc", "asc_coeff", "oversampling", "auto_level"];
 
@@ -70,12 +81,13 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     build,
     // The output is clamped to the Limit (at most 1) and divided by it only under Auto-level, so it stays within the
     // Output Gain (at most 64) whatever the input
-    tests: TestHints { max_level: 64.0, ..TestHints::new() },
+    // (the low latency mode is another structure: the unit is built again and the old memory is not carried over)
+    tests: TestHints { max_level: 64.0, no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:calf-limiter", 1)
+        NodeSchema::new("plugin:calf-limiter", 2)
             .param(ParamSpec::new(KEYS[LEVEL_IN], 0.015_625, 64.0, 1.0).scale(Scale::Log))
             .param(ParamSpec::new(KEYS[LEVEL_OUT], 0.015_625, 64.0, 1.0).scale(Scale::Log))
             .param(ParamSpec::new(KEYS[LIMIT], 0.0625, 1.0, 1.0).scale(Scale::Log))
@@ -84,7 +96,9 @@ fn schemas() -> Vec<NodeSchema> {
             .param(ParamSpec::new(KEYS[ASC], 0.0, 1.0, 1.0).scale(Scale::Stepped))
             .param(ParamSpec::new(KEYS[ASC_COEFF], 0.0, 1.0, 0.5))
             .param(ParamSpec::new(KEYS[OVERSAMPLING], 1.0, 4.0, 1.0).scale(Scale::Stepped))
-            .param(ParamSpec::new(KEYS[AUTO_LEVEL], 0.0, 1.0, 1.0).scale(Scale::Stepped)),
+            .param(ParamSpec::new(KEYS[AUTO_LEVEL], 0.0, 1.0, 1.0).scale(Scale::Stepped))
+            .field(low_latency::field())
+            .upgrade(1, low_latency::upgrade),
     ]
 }
 
@@ -406,6 +420,8 @@ struct Limiter {
     meters: [Vumeter; 5],
     /// The delay the output really has (the lookahead's and the oversampler's), reported to the host
     latency: u32,
+    /// LOW LATENCY: the lookahead capped and no oversampling
+    low: bool,
 }
 
 /// The delay the oversampler adds, in host samples: the centroid (first moment over mass) of the impulse response of
@@ -432,7 +448,7 @@ fn oversampler_delay(rate: u32, over: usize) -> f64 {
 }
 
 impl Limiter {
-    fn new(knobs: Knobs<9>, rate: u32) -> Limiter {
+    fn new(knobs: Knobs<9>, rate: u32, low: bool) -> Limiter {
         // the buffers take the largest oversampling (4), so that no change of it allocates
         let cap = buffer_len(rate.saturating_mul(4));
         let mut l = Limiter {
@@ -447,6 +463,7 @@ impl Limiter {
             resampler: [Resampler::default(), Resampler::default()],
             meters: [Vumeter::new(1.0, f64::from(rate)); 5],
             latency: 0,
+            low,
         };
         l.set_sample_rate();
         // the settings reach the limiter at the build, so that the latency it reports is the one of its settings
@@ -466,7 +483,7 @@ impl Limiter {
 
     /// The oversampling, as the original takes it (whole numbers from 1 to 4)
     fn oversampling(&self) -> usize {
-        (self.knobs.get(OVERSAMPLING) as i32).clamp(1, 4) as usize
+        if self.low { 1 } else { (self.knobs.get(OVERSAMPLING) as i32).clamp(1, 4) as usize }
     }
 
     /// `set_srates`: the oversampler and the lookahead at the oversampled rate
@@ -491,11 +508,15 @@ impl Limiter {
     /// `params_changed`: the settings reach the limiter, and what they change is reset as the original resets it
     fn update(&mut self) {
         let limit = self.knobs.get(LIMIT);
-        let attack = self.knobs.get(ATTACK);
+        let attack = if self.low {
+            self.knobs.get(ATTACK).min(LOW_LATENCY_LOOKAHEAD_MS)
+        } else {
+            self.knobs.get(ATTACK)
+        };
         let release = self.knobs.get(RELEASE);
         let asc = self.knobs.on(ASC);
         let asc_coeff = self.knobs.get(ASC_COEFF);
-        let over = self.knobs.get(OVERSAMPLING);
+        let over = if self.low { 1.0 } else { self.knobs.get(OVERSAMPLING) };
         // pow(0.5, (asc_coeff - 0.5) * 2 * -1), in double, as the original computes the ASC level's curve
         let arc = 0.5f64.powf(-((f64::from(asc_coeff) - 0.5) * 2.0)) as f32;
         self.look.set_params(limit, attack, release, 1.0, asc, arc);
@@ -608,7 +629,7 @@ impl Effect for Limiter {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        if old.rate != self.rate {
+        if old.rate != self.rate || old.low != self.low {
             return false;
         }
         self.latency = old.latency;
@@ -646,5 +667,6 @@ impl Effect for Limiter {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate;
-    EffectProcessor::build(cx, || Ok(Limiter::new(knobs, rate)))
+    let low = low_latency::read(state)?;
+    EffectProcessor::build(cx, || Ok(Limiter::new(knobs, rate, low)))
 }

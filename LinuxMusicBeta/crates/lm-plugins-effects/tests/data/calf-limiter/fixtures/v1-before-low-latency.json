@@ -1,0 +1,7 @@
+{
+  "params": {
+    "attack": 5.0,
+    "limit": 0.5,
+    "oversampling": 2.0
+  }
+}
