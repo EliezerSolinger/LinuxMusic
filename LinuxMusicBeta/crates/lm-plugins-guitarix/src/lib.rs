@@ -26,7 +26,7 @@ pub mod loop_stability;
 pub mod processor;
 mod schema;
 
-pub use schema::{DISPLAY_BYTES, Plan, fixed_block, key_of, name_of, outputs, plan, rebuilds};
+pub use schema::{DISPLAY_BYTES, Plan, fixed_block, key_of, name_of, outputs, own_delay, plan, rebuilds};
 
 macro_rules! units {
     ($($module:ident = $unit:literal => $id:literal $(max $max:literal)?,)*) => {

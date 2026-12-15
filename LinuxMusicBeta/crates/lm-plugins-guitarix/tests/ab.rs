@@ -132,7 +132,21 @@ fn run(c: &Json) -> f32 {
     let resources = ResourceView::new();
     let cx = BuildContext { spec, resources: &resources, channels: 2, offline: false };
     let processor = registry.build(d.id, &state, &cx).unwrap_or_else(|e| panic!("{name}: {e}"));
-    let latency = processor.latency() as usize;
+    // (the legacy plugin's own sound is not delayed by the unit's own delay that the processor reports, only by its block)
+    let own = if unit == "smbPitchShift" {
+        let plan = plan(unit);
+        let state = registry.complete(d.id, &state).unwrap();
+        let view = lm_plugin::StateView::new(&state);
+        let choices: Vec<f32> = plan
+            .choices
+            .iter()
+            .map(|c| view.choice(c.key, |k| c.keys.iter().position(|x| *x == k)).map(|i| c.values[i]).unwrap())
+            .collect();
+        lm_plugins_guitarix::own_delay(plan, &choices) as usize
+    } else {
+        0
+    };
+    let latency = processor.latency() as usize - own;
 
     let mut events = Vec::new();
     if let Some(at) = c["then"]["at"].as_u64() {

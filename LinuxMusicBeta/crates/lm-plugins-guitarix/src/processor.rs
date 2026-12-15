@@ -35,7 +35,7 @@ use lm_sys_guitarix::{Instance, MAX_BLOCK};
 use lm_sys_samplerate::{Quality, Resampler};
 
 use crate::loop_stability::Loop;
-use crate::schema::{DISPLAY_BYTES, Plan, plan};
+use crate::schema::{DISPLAY_BYTES, Plan, own_delay, plan};
 
 /// The rate every unit runs at
 pub const UNIT_RATE: u32 = 48_000;
@@ -242,15 +242,23 @@ struct Group {
     right: usize,
     instances: Vec<Instance>,
     path: Path,
+    /// The unit's own delay at the engine's rate, frames (see [`own_delay`]): reported, never added to the sound
+    own: u32,
 }
 
 impl Group {
-    fn latency(&self) -> u32 {
+    /// What the path adds (the block it waits for, the converters' delays): the sound's own delay is on top of it
+    fn path_delay(&self) -> u32 {
         match &self.path {
             Path::Direct => 0,
             Path::Fixed(f) => f.block as u32,
             Path::Converted(c) => c.latency as u32,
         }
+    }
+
+    /// The delay the output has from the input: the path's, and the unit's own
+    fn latency(&self) -> u32 {
+        self.path_delay() + self.own
     }
 
     fn clear(&mut self) {
@@ -398,6 +406,8 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
     let rate = cx.spec.sample_rate;
     let channels = usize::from(cx.channels).max(1);
     let block = plan.fixed.map_or(UNIT_BLOCK, |b| b as usize);
+    // (the unit's own delay: in frames of its rate, 48 kHz, so at another rate the engine's frames are fewer or more)
+    let own = (f64::from(own_delay(plan, &choices)) * f64::from(rate) / f64::from(UNIT_RATE)).round() as u32;
     let mut groups = Vec::new();
     for p in 0..channels.div_ceil(2) {
         let (left, right) = (2 * p, (2 * p + 1).min(channels - 1));
@@ -419,7 +429,7 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         } else {
             Path::Direct
         };
-        groups.push(Group { left, right, instances, path });
+        groups.push(Group { left, right, instances, path, own });
     }
     let glide_keep = libm::exp(-1.0 / (GLIDE_MS / 1000.0 * f64::from(rate)));
     let loop_keep = libm::exp(-1.0 / (LOOP_GLIDE_MS / 1000.0 * f64::from(rate)));
@@ -434,7 +444,7 @@ pub fn build(unit: &str, state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn
         })
         .collect();
     let fade_len = ((CROSSFADE_MS / 1000.0) * rate as f32) as usize;
-    let delay = groups.first().map_or(0, Group::latency) as usize;
+    let delay = groups.first().map_or(0, Group::path_delay) as usize;
     let mut processor = GuitarixProcessor {
         plan,
         rate,

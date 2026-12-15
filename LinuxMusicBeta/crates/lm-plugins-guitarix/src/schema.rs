@@ -110,6 +110,28 @@ pub fn fixed_block(unit: &str) -> Option<u32> {
     }
 }
 
+/// The delay a unit has of its own, in frames of its rate (48 kHz), besides the block it waits for (which is the
+/// path's): only the Detune has one, by its latency setting, and its 256-frame calls. Measured on a noise burst at no
+/// shift and all wet (tests/detune_latency.rs): 4224, 2176 and 640 in all, of which the block is 256. `choices` are
+/// the plan's selector values, in the plan's order
+pub fn own_delay(plan: &Plan, choices: &[f32]) -> u32 {
+    if plan.unit.id != "smbPitchShift" {
+        return 0;
+    }
+    let setting = plan
+        .choices
+        .iter()
+        .zip(choices)
+        .find(|(c, _)| plan.unit.params[c.desc].id == "smbPitchShift.latency")
+        .map_or(0, |(_, v)| v.round() as i32);
+    // high quality (frames of 512), low quality (256), realtime (64)
+    match setting {
+        1 => 2176 - 256,
+        2 => 640 - 256,
+        _ => 4224 - 256,
+    }
+}
+
 fn leak(s: String) -> &'static str {
     Box::leak(s.into_boxed_str())
 }
