@@ -123,13 +123,23 @@ fn play(c: &Json, block: usize) -> Vec<Vec<f32>> {
     Bench::instrument(processor, spec, 2, 0).render(frames, block, &events, false)
 }
 
-/// The worst difference from the reference over `from..to` (but the fade-ins of the notes starting at `starts`), and
-/// where
-fn worst_but(out: &[Vec<f32>], expected: &[[f32; 2]], from: usize, to: usize, starts: &[usize]) -> (f32, usize) {
+/// The worst difference from the reference over `from..to` (but the fade-ins of the notes starting at `starts`, and
+/// the case's departure window, if any), and where
+fn worst_but(
+    out: &[Vec<f32>],
+    expected: &[[f32; 2]],
+    from: usize,
+    to: usize,
+    starts: &[usize],
+    departure: Option<(usize, usize)>,
+) -> (f32, usize) {
     let mut worst = 0.0f32;
     let mut at = from;
     for (n, want) in expected.iter().enumerate().take(to).skip(from) {
         if starts.iter().any(|&s| n >= s && n < s + FADED_IN) {
+            continue;
+        }
+        if departure.is_some_and(|(a, b)| n >= a && n < b) {
             continue;
         }
         for ch in 0..2 {
@@ -153,6 +163,9 @@ fn the_plugin_plays_as_the_legacy_opulenz() {
     for c in cases() {
         let name = c["name"].as_str().unwrap();
         let until = c["until"].as_u64().unwrap() as usize;
+        // a window of the case the plugin differs on purpose (its reason is in the case): not compared
+        let departure =
+            c.get("departure").map(|d| (d["from"].as_u64().unwrap() as usize, d["to"].as_u64().unwrap() as usize));
         let expected = reference(name);
         assert_eq!(expected.len(), c["frames"].as_u64().unwrap() as usize, "{name}: the reference's length");
         if let Ok(trace) = std::env::var("AB_TRACE")
@@ -166,7 +179,7 @@ fn the_plugin_plays_as_the_legacy_opulenz() {
         }
         for block in [PERIOD, 32, 1024] {
             let out = play(&c, block);
-            let (w, at) = worst_but(&out, &expected, 0, until, &[]);
+            let (w, at) = worst_but(&out, &expected, 0, until, &[], departure);
             eprintln!("{name:<24} blocks of {block:>4}: worst {:7.1} dBFS at frame {at} (frames 0..{until})", db(w));
             if w > NULL {
                 failures.push(format!("{name} (blocks of {block}): {:.1} dBFS at frame {at}", db(w)));

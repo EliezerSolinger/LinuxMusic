@@ -157,6 +157,11 @@
      "volume": 3
     }
    },
+   "departure": {
+    "from": 2560,
+    "to": 3520,
+    "reason": "the legacy steps the volume at the period start (2560), a click; the plugin glides it over GLIDE_MS (20 ms = 960 frames at 48 kHz) and the glide window is not compared"
+   },
    "notes": [
     {
      "key": 62,

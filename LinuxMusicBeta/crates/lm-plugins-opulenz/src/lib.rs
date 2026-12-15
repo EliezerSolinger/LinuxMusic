@@ -468,7 +468,8 @@ impl OpulenZ {
         }
     }
 
-    fn event(&mut self, kind: EventKind) {
+    /// One event; `abs` is its absolute frame (where a parameter's glide begins)
+    fn event(&mut self, kind: EventKind, abs: u64) {
         match kind {
             EventKind::NoteOn { note, key, velocity, .. } => {
                 if self.patch_dirty {
@@ -491,7 +492,7 @@ impl OpulenZ {
             }
             EventKind::Param { index, value } => {
                 let now = if (index as usize) < PARAMS && value.is_finite() {
-                    self.glide.set(index as usize, value)
+                    self.glide.set_at(index as usize, value, abs)
                 } else {
                     None
                 };
@@ -536,7 +537,7 @@ impl Processor for OpulenZ {
         let mut at = 0;
         while at < frames {
             while e < events.len() && (events[e].offset as usize) <= at {
-                self.event(events[e].kind);
+                self.event(events[e].kind, origin + events[e].offset as u64);
                 e += 1;
             }
             if self.patch_dirty {
@@ -578,7 +579,7 @@ impl Processor for OpulenZ {
             at = end;
         }
         for ev in &events[e..] {
-            self.event(ev.kind);
+            self.event(ev.kind, origin + ev.offset as u64);
         }
         self.early_offs = [None; EARLY_OFFS];
     }
