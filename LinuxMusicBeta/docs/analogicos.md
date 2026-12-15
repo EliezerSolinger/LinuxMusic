@@ -173,6 +173,32 @@ próximo.
       de 1 M). Contra o circuito: nível até 0,10 dB e distorção em 15 % (a 150 Hz, 1 e 4 kHz, de 2 mV a 0,6 V, cinco
       ajustes); contra o ngspice, o nó do clipper a -109 dB e a saída a -99 dB. Plugin `bd2` (params `gain`, `tone`,
       `level` e o pedal `engaged`, 0 a 1; 0,5, 0,5, 0,5 e ligado). O registro em `ALL` e o navegador vêm com a face
+      Estudo (15/12, NÃO está em uso: o plugin toca o modelo exato, por decisão do usuário): um modelo ajustado
+      experimental, `Bd2::new_fitted` (só em `lm-dsp`, desligado por padrão, fora do plugin), para baixar o custo. Estrutura:
+      o PNP deixa de ser resolvido por Newton nas junções; suas correntes (base e coletor) vêm de curvas estáticas medidas no
+      motor do circuito (`tests/bd2_fit.rs` com `LM_FIT=1` gera `src/analog/bd2_fit.rs`: Q3 e Q6 do `bd2.cir` varridos em
+      tensão emissor-base de 0,25 a 1,05 V, 321 nós de Hermite cúbico com inclinações por diferenças de 4ª ordem, ao longo da
+      reta de carga de áudio do coletor: 2,0 k no primeiro estágio e 1,8 k no segundo, escolhidas por varredura do erro de
+      nível; a carga de CC é 2,2 k). A malha do amplificador vira uma equação escalar (delta + zab a(x) + zcb c(x) = B, com
+      os z da rede nodal, que já carregam o GAIN), resolvida pela tabela da inversa (Hermite em B, tensão e as duas
+      correntes juntas, refeita quando um botão se move, sem alocar): sem exponencial e sem iteração. O clipper de diodos é
+      a mesma ideia, exata (tabela de K(v) = v + z i(v), como o girador), com a corrente devolvida ao amplificador uma
+      amostra depois (uma segunda passada não mudou nada). A rede nodal e o girador ficam como são (o girador já era
+      tabela). Não é Wiener-Hammerstein: a realimentação fecha a malha em volta da não linearidade, então filtro, curva e
+      filtro não a representam; a curva fica dentro da malha. Contra o circuito, na grade do teste (5 ajustes x 150 Hz,
+      1 kHz, 4 kHz x 2 mV a 0,6 V; 75 casos): nível até 0,10 dB no exato e até 0,74 dB no ajustado (acima de 0,5 dB só nos
+      casos saturados a 150 Hz, +0,52 a +0,74 dB; a 1 kHz até +0,45 dB; abaixo de 0,3 dB com o estágio fora da saturação);
+      THD dentro de 25 % ou 1 ponto em todos os casos contados (maior diferença relativa 16 %, com 5,6 e 6,8 pontos a 4 kHz
+      e 0,6 V, ganho 0,9 e 1, onde a THD é de 35 a 41 %); ESR contra o exato em guitarra sintética (serras com envelope e
+      rajadas de ruído): padrão -57 dB (0,05 V) e -38 dB (0,3 V), GAIN 0 -61 e -48 dB, GAIN 0,75 -43 e -25 dB, GAIN 1 -27 dB
+      (0,05 V) e -15,5 dB (0,3 V): a meta de -25 dB falha no GAIN máximo com sinal forte. Custo (`tests/bd2_study.rs` e
+      `tests/bd2_bench.rs`, por canal a 48 kHz, máquina quieta): 383 a 482 ns por amostra no exato, 183 a 230 ns no
+      ajustado (metade; o piso é a rede nodal, o 2x e o girador); no plugin, os 6,0 % de dois canais virariam cerca de 3 %
+      (não medido no plugin: o ajustado não está lá). Onde desvia: a carga é um número só (a resistência de áudio do
+      coletor), mas ela cai com a frequência (rede de TONE, Miller, realimentação), então na saturação o ajustado limita
+      alto demais em baixas frequências (+0,7 dB a 150 Hz) e acerta a 4 kHz (+0,1 dB); a saturação (junção coletor-base
+      direta) só entra pela reta de carga, não pela tensão do coletor de cada amostra. Conclusão: cumpre a THD e o custo, não
+      cumpre o nível em 0,5 dB (0,74 dB) nem o ESR no ganho máximo; por isso fica só como opção de estudo
 - [x] MXR Dyna Comp (10/12), um dos pedais. O circuito (`spice/dynacomp.cir`, do esquema e dos valores do artigo DAFx-11
       "Analysis and Simulation of an Analog Guitar Compressor", de Kroening, Dempwolf e Zoelzer, o Dyna Comp script de 1975:
       o buffer Q1, as duas entradas do OTA (uma plana, a outra atrás do trimpot de 2k e da rede R5 C1 C5, que levanta os
