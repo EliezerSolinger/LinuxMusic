@@ -6,6 +6,7 @@
 //!
 //! Levels are the desk's: a sample of 1 is the units' `VOLTS_PER_UNIT` volts peak, in the strip and in the units.
 
+use crate::analog::api2500::{self, Api2500, Api2500Settings};
 use crate::analog::dbx160x::{Dbx160x, Dbx160xSettings};
 use crate::analog::fairchild670::{Fairchild670, Fairchild670Settings, Mode};
 use crate::analog::la2a::{La2a, La2aSettings};
@@ -14,23 +15,129 @@ use crate::analog::urei1176::{self, Ratio, Urei1176, Urei1176Settings};
 use crate::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, fairchild_position, step};
 use crate::strip_units_fit as fit;
 
-/// The strip's models that are played by their units
+/// The strip's models that are played by their units (the first four are driven by name below; the others are
+/// PLUGGED: see [`StripEngine`] and [`PLUGS`])
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Real {
     Dbx160,
     Urei1176,
     La2a,
     Fairchild670,
+    Api2500,
 }
 
-/// The unit that plays @p model, if it is one of the four
+/// The unit that plays @p model, if it has one (the other models stay with the strip's behavioural engines)
 pub fn real_of(model: CompressorModel) -> Option<Real> {
     match model {
         CompressorModel::Dbx160 => Some(Real::Dbx160),
         CompressorModel::Urei1176 => Some(Real::Urei1176),
         CompressorModel::La2a => Some(Real::La2a),
         CompressorModel::Fairchild670 => Some(Real::Fairchild670),
-        _ => None,
+        _ => PLUGS.iter().find(|p| p.model == model).map(|p| p.real),
+    }
+}
+
+/// What a unit needs to play a strip's compressor besides its own equations: the way in which the strip's controls
+/// (COMP, RATIO, speed, release) become its own, and its input and output stages as the strip sees them. A unit
+/// that has the DSP of its plugin (`analog`) implements this and is listed in [`PLUGS`]; the strip does the rest
+/// (its make-up, ceiling, meter, and the choice of model).
+pub trait StripEngine: core::fmt::Debug + Send {
+    /// The unit's controls from the strip's
+    fn set(&mut self, s: &CompressorSettings);
+    fn reset(&mut self);
+    /// One stereo frame, in place, in the desk's levels (a sample of 1 is the unit's `VOLTS_PER_UNIT` volts peak)
+    fn process(&mut self, frame: &mut [f32; 2]);
+    /// The gain reduction (dB, positive) its meter shows
+    fn reduction(&self) -> f32;
+}
+
+/// How a unit is plugged into the strip: to add one, give `Real` a variant, write its [`StripEngine`] and put a row
+/// here. `pre_gain_db` is what the strip puts in front of the unit (dB) and `makeup_db` what it adds after it, beyond
+/// what the unit does by itself (a unit with an automatic make-up has none to add: 0)
+pub struct Plug {
+    pub real: Real,
+    pub model: CompressorModel,
+    pub make: fn(sample_rate: f64) -> Box<dyn StripEngine>,
+    pub pre_gain_db: fn(&CompressorSettings) -> f64,
+    pub makeup_db: fn(&CompressorSettings) -> f32,
+}
+
+impl core::fmt::Debug for Plug {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Plug").field("real", &self.real).field("model", &self.model).finish_non_exhaustive()
+    }
+}
+
+/// The plugged units
+pub static PLUGS: [Plug; 1] = [Plug {
+    real: Real::Api2500,
+    model: CompressorModel::Api2500,
+    make: |rate| Box::new(Api2500Engine::new(rate)),
+    pre_gain_db: |_| 0.0,
+    // (the 2500's automatic make-up stops at its 24 dB: the strip adds what COMP and RATIO ask beyond it)
+    makeup_db: |s| (api2500::steady_reduction_db(&api2500_settings(s), NOMINAL_DBU) - 24.0).max(0.0) as f32,
+}];
+
+fn plug_of(real: Real) -> Option<usize> {
+    PLUGS.iter().position(|p| p.real == real)
+}
+
+/// The API 2500 as the strip sets it: THRESH from COMP (+10 to -20 dBu), RATIO from the 2500's seven (1.5:1 to
+/// infinity), ATTACK from the speed (0.3 / 3 / 30 ms), RELEASE from its position (50 ms to 3 s: the 2500's variable),
+/// KNEE medium, THRUST LOUD and TYPE OLD (the detector reads the output: the strip's API has always been the
+/// feedback one), the pair linked at 100 %, the make-up AUTO (the 2500's own: a +4 dBu sine comes out at +4 dBu), no
+/// output transformer (the strip has its own)
+pub fn api2500_settings(s: &CompressorSettings) -> Api2500Settings {
+    let marks = [1.5, 2.0, 3.0, 4.0, 6.0, 10.0, api2500::INFINITY_RATIO];
+    Api2500Settings {
+        threshold_dbu: f64::from(CompressorModel::Api2500.threshold_for(s.amount)),
+        ratio: marks[step(s.ratio, marks.len())],
+        attack: [0.0003, 0.003, 0.03][match s.speed {
+            CompressorSpeed::Fast => 0,
+            CompressorSpeed::Norm => 1,
+            CompressorSpeed::Slow => 2,
+        }],
+        release: f64::from(CompressorModel::Api2500.release_for(s.release)),
+        knee: api2500::Knee::Med,
+        thrust: api2500::Thrust::Loud,
+        topology: api2500::Topology::FeedBack,
+        link: 1.0,
+        link_shape: api2500::LinkShape::Slow,
+        manual_gain: false,
+        makeup_db: 0.0,
+        blend: api2500::Blend::Off,
+        mix: 1.0,
+        compress_in: true,
+        bypass: false,
+        transformer: false,
+    }
+}
+
+/// The API 2500's [`StripEngine`]: the unit of the `api2500` plugin, the reference one, both channels
+#[derive(Debug)]
+pub struct Api2500Engine {
+    unit: Api2500,
+}
+
+impl Api2500Engine {
+    pub fn new(sample_rate: f64) -> Self {
+        Self { unit: Api2500::new(sample_rate, None, 2) }
+    }
+}
+
+impl StripEngine for Api2500Engine {
+    fn set(&mut self, s: &CompressorSettings) {
+        self.unit.set(&api2500_settings(s));
+    }
+    fn reset(&mut self) {
+        self.unit.reset();
+    }
+    #[inline]
+    fn process(&mut self, frame: &mut [f32; 2]) {
+        self.unit.process(frame);
+    }
+    fn reduction(&self) -> f32 {
+        self.unit.reduction(0) as f32
     }
 }
 
@@ -122,6 +229,7 @@ pub const LA2A_PAD_DB: f64 = 22.18;
 /// beyond them (the make-up takes it off; the 670's to 8 dB)
 pub fn pre_gain_db(real: Real, s: &CompressorSettings) -> f64 {
     match real {
+        Real::Api2500 => (PLUGS[plug_of(real).unwrap_or(0)].pre_gain_db)(s),
         Real::Dbx160 => 0.0,
         Real::Urei1176 => (-27.5 - f64::from(CompressorModel::Urei1176.threshold_for(s.amount))).max(0.0),
         Real::La2a => -LA2A_PAD_DB,
@@ -158,6 +266,7 @@ fn along(row: &[f32; AMOUNTS], x: f32) -> f32 {
 /// The make-up gain (dB) of @p model at @p s: the gain that brings a sine at the nominal level out where it went in
 pub fn makeup_db(real: Real, s: &CompressorSettings) -> f32 {
     match real {
+        Real::Api2500 => (PLUGS[plug_of(real).unwrap_or(0)].makeup_db)(s),
         Real::Dbx160 => {
             let p = s.ratio.clamp(0.0, 1.0) * (DBX_RATIOS - 1) as f32;
             let i = (p as usize).min(DBX_RATIOS - 2);
@@ -186,6 +295,8 @@ pub struct StripUnits {
     urei: Urei1176,
     la2a: La2a,
     fairchild: Fairchild670,
+    /// The plugged units, in the order of [`PLUGS`]
+    plugged: [Box<dyn StripEngine>; PLUGS.len()],
     /// The gain in front of the unit playing (linear)
     pre: f32,
 }
@@ -206,6 +317,7 @@ impl StripUnits {
             urei: Urei1176::new(rate, None, 2),
             la2a: La2a::new(rate, T4Params::REFERENCE, None, 2),
             fairchild: Fairchild670::new(rate, None, 2),
+            plugged: core::array::from_fn(|i| (PLUGS[i].make)(rate)),
             pre: 1.0,
         }
     }
@@ -218,6 +330,7 @@ impl StripUnits {
             Real::Urei1176 => self.urei.set(&urei_settings(s)),
             Real::La2a => self.la2a.set(&la2a_settings(s)),
             Real::Fairchild670 => self.fairchild.set(&fairchild_settings(s)),
+            plugged => self.plugged[plug_of(plugged).unwrap_or(0)].set(s),
         }
     }
 
@@ -226,6 +339,9 @@ impl StripUnits {
         self.urei.reset();
         self.la2a.reset();
         self.fairchild.reset();
+        for p in &mut self.plugged {
+            p.reset();
+        }
     }
 
     /// One stereo frame through @p real's unit, in place
@@ -238,6 +354,7 @@ impl StripUnits {
             Real::Urei1176 => self.urei.process(frame),
             Real::La2a => self.la2a.process(frame),
             Real::Fairchild670 => self.fairchild.process(frame),
+            plugged => self.plugged[plug_of(plugged).unwrap_or(0)].process(frame),
         }
     }
 
@@ -248,6 +365,7 @@ impl StripUnits {
             Real::Urei1176 => self.urei.reduction(0),
             Real::La2a => self.la2a.reduction(0),
             Real::Fairchild670 => self.fairchild.reduction(0),
+            plugged => f64::from(self.plugged[plug_of(plugged).unwrap_or(0)].reduction()),
         }) as f32
     }
 }

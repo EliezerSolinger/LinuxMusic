@@ -10,8 +10,13 @@ use lm_dsp::math::{log10, pow, sin};
 const RATE: f32 = 48000.0;
 /// dBFS RMS of +4 dBu, the desk's nominal
 const NOMINAL: f64 = 4.0 + DBU_TO_DBFS as f64;
-const REAL: [CompressorModel; 4] =
-    [CompressorModel::Dbx160, CompressorModel::Urei1176, CompressorModel::La2a, CompressorModel::Fairchild670];
+const REAL: [CompressorModel; 5] = [
+    CompressorModel::Dbx160,
+    CompressorModel::Urei1176,
+    CompressorModel::La2a,
+    CompressorModel::Fairchild670,
+    CompressorModel::Api2500,
+];
 
 fn settings(model: CompressorModel, amount: f32, ratio: f32) -> CompressorSettings {
     CompressorSettings { model, amount, ratio, speed: CompressorSpeed::Norm, release: 0.5, fast: false }
@@ -115,5 +120,98 @@ fn a_hard_onset_stays_under_the_ceiling() {
         }
         eprintln!("{model:?}: peak {peak:.2} after the switch");
         assert!(peak <= 1.0, "{model:?}: {peak}");
+    }
+}
+
+// ---- the API 2500, and the hook the other units plug into ----
+
+mod plugged {
+    use super::*;
+    use lm_dsp::analog::api2500::{self, Api2500, Api2500Settings, Topology};
+    use lm_dsp::strip_units::{PLUGS, StripEngine, api2500_settings, makeup_db, pre_gain_db, real_of};
+
+    #[test]
+    fn the_strips_knobs_become_the_2500s_own() {
+        let s = |amount, ratio, speed, release| CompressorSettings {
+            model: CompressorModel::Api2500,
+            amount,
+            ratio,
+            speed,
+            release,
+            fast: false,
+        };
+        let top = api2500_settings(&s(0.0, 0.01, CompressorSpeed::Fast, 0.0));
+        let bottom = api2500_settings(&s(1.0, 1.0, CompressorSpeed::Slow, 1.0));
+        // THRESH: +10 to -20 dBu, within the 2500's -20 to +20
+        assert_eq!((top.threshold_dbu, bottom.threshold_dbu), (10.0, -20.0));
+        // RATIO: the seven marks, 1.5:1 to infinity
+        assert_eq!(top.ratio, 1.5);
+        assert_eq!(bottom.ratio, api2500::INFINITY_RATIO);
+        // ATTACK 0.3 / 3 / 30 ms, and RELEASE the 2500's variable (50 ms to 3 s)
+        assert_eq!((top.attack, bottom.attack), (0.0003, 0.03));
+        assert!((top.release - 0.05).abs() < 1e-6 && (bottom.release - 3.0).abs() < 1e-4, "{}", bottom.release);
+        // TYPE OLD, auto make-up, the pair linked, the same settings the plugin's units take
+        assert_eq!(top.topology, Topology::FeedBack);
+        assert!(!top.manual_gain && top.link == 1.0 && top.compress_in && !top.bypass);
+        let mut unit = Api2500::new(48_000.0, None, 2);
+        unit.set(&top);
+        unit.set(&Api2500Settings::default());
+    }
+
+    /// The steady reduction of the strip's 2500 at the nominal level is the plugin's (its own equation)
+    #[test]
+    fn the_strip_reduces_as_the_plugin_does() {
+        for (amount, ratio) in [(0.5, 0.4), (0.7, 0.6), (0.9, 0.8)] {
+            let s = settings(CompressorModel::Api2500, amount, ratio);
+            let (_, meter) = run(s, NOMINAL, 4.0);
+            let expected = api2500::steady_reduction_db(&api2500_settings(&s), 4.0);
+            eprintln!("amount {amount} ratio {ratio}: the meter {meter:.2} dB, the plugin's equation {expected:.2} dB");
+            assert!((f64::from(meter) - expected).abs() < 1.5, "{meter} {expected}");
+        }
+    }
+
+    #[test]
+    fn the_hooks_rows_agree_with_the_models() {
+        assert_eq!(PLUGS.len(), 1);
+        for p in PLUGS.iter() {
+            assert_eq!(real_of(p.model), Some(p.real));
+            let s = settings(p.model, 0.6, 0.6);
+            assert!(pre_gain_db(p.real, &s).is_finite() && makeup_db(p.real, &s).is_finite());
+            let mut e = (p.make)(48_000.0);
+            e.set(&s);
+            let mut frame = [0.1f32, -0.1];
+            e.process(&mut frame);
+            assert!(frame.iter().all(|x| x.is_finite()));
+            e.reset();
+        }
+        // the models without an engine yet stay behavioural, whatever is plugged
+        for model in
+            [CompressorModel::Ssl, CompressorModel::GatesStaLevel, CompressorModel::Altec436, CompressorModel::RcaBa6a]
+        {
+            assert!(real_of(model).is_none(), "{model:?}");
+        }
+    }
+
+    /// A unit of the hook is any engine with the trait: the strip's pre and make-up come from its row
+    #[derive(Debug)]
+    struct Halver;
+    impl StripEngine for Halver {
+        fn set(&mut self, _: &CompressorSettings) {}
+        fn reset(&mut self) {}
+        fn process(&mut self, frame: &mut [f32; 2]) {
+            frame[0] *= 0.5;
+            frame[1] *= 0.5;
+        }
+        fn reduction(&self) -> f32 {
+            6.0
+        }
+    }
+
+    #[test]
+    fn any_engine_with_the_trait_can_be_boxed_into_the_hook() {
+        let mut e: Box<dyn StripEngine> = Box::new(Halver);
+        let mut f = [1.0f32, 1.0];
+        e.process(&mut f);
+        assert_eq!((f, e.reduction()), ([0.5, 0.5], 6.0));
     }
 }

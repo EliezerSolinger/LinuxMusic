@@ -98,8 +98,8 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
     ),
     (
         "comp-api2500",
-        0.75,
-        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+        2.4,
+        "Since 15/12 the strip's API 2500 is the real unit by its equations (`strip_units`, the `api2500` plugin's engine: THRESH from COMP, RATIO's seven marks, TYPE OLD, THRUST LOUD, auto make-up), not the legacy's behavioural engine; at the onset of the case (frame 6006) the legacy's peaks at 3.3 of full scale where the strip's ceiling holds it under 1; and, as for every dynamics model, since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
     ),
     (
         "comp-gates",
