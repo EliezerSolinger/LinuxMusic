@@ -1,6 +1,7 @@
 {
   "plugin:fairchild670": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "dcL": 0.44,
         "dcR": 0.44,
@@ -17,6 +18,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 2
+    "version": 3
   }
 }
