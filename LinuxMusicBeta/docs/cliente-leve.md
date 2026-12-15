@@ -51,7 +51,10 @@ panels that are closed, are dropped from the window's atlas at paint time. Tests
 their keys).
 Audited and bounded already: waveform tiles (32 MB images + 16 MB blocks), effect-picker pictures (one per plugin),
 effect window panels/faces (pruned), Baixo LM DesignTable (96 tables / 16 MB), Zyn PAD (`PAD_BUDGET`).
-Not yet measured over time: RSS in a long run (see section 5).
+Server side (found while measuring): `lm-headless serve` watched its stdin with `read_to_end` into a `Vec`, so an endless
+input (`< /dev/zero`) grew it to gigabytes in seconds (4 GB in 6 s, any project, even none). Now it reads and drops 4 KB
+blocks (`drain`, with a test). After the fix the server with the 16-track project is flat at 50 MB RSS from 5 s to 120 s,
+idle. Not measured: playing, and the client's RSS over a long run (the Mac was out of memory during the session).
 
 ## 4. Build and binary
 
