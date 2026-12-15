@@ -143,7 +143,7 @@ fn list_folder(
             if ext == "name" || ext == "peaks" || name.ends_with(".recording.json") || ext == "midilog" {
                 continue;
             }
-            if let Ok(given) = std::fs::read_to_string(path.with_extension("name")) {
+            if let Ok(given) = lm_base::bounded::read_text_io(path.with_extension("name"), lm_base::bounded::cap::TEXT) {
                 let given = given.trim();
                 if !given.is_empty() {
                     shown_for = Some(name.clone());

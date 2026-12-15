@@ -68,7 +68,7 @@ impl Session {
                 // (not in the project yet, or missing: nothing to list)
                 return Ok(result(Value::empty_list()));
             };
-            let bytes = std::fs::read(&path).map_err(|e| {
+            let bytes = lm_base::bounded::read_io(&path, lm_base::bounded::cap::DOCUMENT).map_err(|e| {
                 Error::new("sampler.read_failed").arg("path", path.display().to_string()).arg("error", e.to_string())
             })?;
             cancel.check()?;

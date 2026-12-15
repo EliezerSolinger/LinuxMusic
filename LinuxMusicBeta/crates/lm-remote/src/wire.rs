@@ -52,8 +52,12 @@ pub fn read_frame(r: &mut impl Read, max: usize) -> Result<Frame> {
     if len > max {
         return Err(Error::new("remote.frame_too_big").arg("bytes", len as i64).arg("max", max as i64));
     }
-    let mut payload = vec![0u8; len];
-    r.read_exact(&mut payload).map_err(|e| io(&e))?;
+    // Only what arrives is allocated: a header that declares 500 MB and sends nothing costs nothing
+    let mut payload = Vec::with_capacity(len.min(1 << 20));
+    let got = r.take(len as u64).read_to_end(&mut payload).map_err(|e| io(&e))?;
+    if got != len {
+        return Err(Error::new("remote.disconnected"));
+    }
     Ok(Frame { kind: head[4], payload })
 }
 
@@ -372,5 +376,31 @@ mod tests {
                 assert!((20.0 * (q / p).log10()).abs() < 0.01, "{p} -> {q}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn a_header_that_declares_more_than_arrives_costs_only_what_arrived() {
+        // 400 MB declared, 10 bytes sent: refused as a disconnect, with no 400 MB allocation behind it
+        let mut bytes = (400u32 << 20).to_le_bytes().to_vec();
+        bytes.push(1);
+        bytes.extend_from_slice(&[7u8; 10]);
+        let e = read_frame(&mut bytes.as_slice(), MAX_FRAME_FROM_SERVER).unwrap_err();
+        assert_eq!(e.key(), "remote.disconnected");
+        let mut over = u32::MAX.to_le_bytes().to_vec();
+        over.push(1);
+        assert_eq!(read_frame(&mut over.as_slice(), MAX_FRAME_FROM_CLIENT).unwrap_err().key(), "remote.frame_too_big");
+    }
+
+    #[test]
+    fn a_whole_frame_reads_back() {
+        let mut out = Vec::new();
+        write_frame(&mut out, 3, &[1, 2, 3, 4]).unwrap();
+        let f = read_frame(&mut out.as_slice(), 1024).unwrap();
+        assert_eq!((f.kind, f.payload), (3, vec![1, 2, 3, 4]));
     }
 }

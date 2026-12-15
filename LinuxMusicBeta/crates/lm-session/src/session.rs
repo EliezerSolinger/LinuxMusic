@@ -3314,7 +3314,7 @@ pub fn read_project(
 ) -> Result<ReadProject> {
     progress.stage(Label::new("session.open.reading"));
     let path = folder.project();
-    let bytes = std::fs::read(&path).map_err(|e| crate::folder::io_error("session.open.read", &path, &e))?;
+    let bytes = lm_base::bounded::read_io(&path, lm_base::bounded::cap::TEXT).map_err(|e| crate::folder::io_error("session.open.read", &path, &e))?;
     cancel.check()?;
     let text = std::str::from_utf8(&bytes).map_err(|_| err("session.open.not_utf8"))?;
     let saved = from_json(text)?;
@@ -3322,7 +3322,7 @@ pub fn read_project(
     let bytes_hash = base_hash(&bytes);
     let journal = read_journal(&folder.journal())?;
     let autosave = read_autosave(&folder.autosave());
-    let interface = std::fs::read_to_string(folder.interface()).ok().and_then(|t| from_json(&t).ok());
+    let interface = lm_base::bounded::read_text_io(folder.interface(), lm_base::bounded::cap::TEXT).ok().and_then(|t| from_json(&t).ok());
     for dir in [folder.audio(), folder.backup()] {
         let _ = std::fs::create_dir_all(&dir);
     }

@@ -147,7 +147,7 @@ pub fn load_user(config: &Path) -> Vec<Preset> {
             .collect();
         files.sort();
         for f in files {
-            if let Ok(text) = std::fs::read_to_string(&f)
+            if let Ok(text) = crate::ui::theme::read_text_capped(&f)
                 && let Ok(p) = parse(c.id, &text, true)
             {
                 out.push(Preset { ctx: c.id.to_string(), ..p });
@@ -183,7 +183,7 @@ pub fn delete_user(config: &Path, p: &Preset) -> Result<(), String> {
 
 /// A preset file from anywhere (the import): its context from the file, else `ctx`
 pub fn read_file(path: &Path, ctx: &str) -> Result<Preset, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let text = crate::ui::theme::read_text_capped(path).map_err(|e| e.to_string())?;
     parse(ctx, &text, true)
 }
 

@@ -22,7 +22,7 @@ pub(crate) fn load_into_field(p: &mut FakePort, params: &Value) -> Result<()> {
     let spec = schema.find_field(field).ok_or_else(|| err("plugin.load.no_field"))?;
     let bytes: Vec<u8> = match (params.get("bytes"), params.get("path").and_then(Value::as_text)) {
         (Some(list), _) => list.items().filter_map(|v| v.as_int().and_then(|b| u8::try_from(b).ok())).collect(),
-        (None, Some(path)) => std::fs::read(path).map_err(|_| err("plugin.load.read"))?,
+        (None, Some(path)) => lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|_| err("plugin.load.read"))?,
         _ => return Err(err("port.params")),
     };
     let name = params.get("name").and_then(Value::as_text).map(str::to_owned).or_else(|| {

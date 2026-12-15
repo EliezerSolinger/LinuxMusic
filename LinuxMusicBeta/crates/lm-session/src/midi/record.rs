@@ -703,7 +703,7 @@ impl Session {
             .collect();
         logs.sort();
         for path in logs {
-            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(text) = lm_base::bounded::read_text_io(&path, lm_base::bounded::cap::TEXT) else { continue };
             let Some((info, events)) = read_log(&text) else { continue };
             if events.is_empty() {
                 let _ = std::fs::remove_file(&path);

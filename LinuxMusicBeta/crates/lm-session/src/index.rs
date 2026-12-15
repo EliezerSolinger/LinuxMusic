@@ -209,7 +209,7 @@ impl Index {
     }
 
     pub fn load(file: &Path) -> Index {
-        std::fs::read_to_string(file)
+        lm_base::bounded::read_text_io(file, lm_base::bounded::cap::TEXT)
             .ok()
             .and_then(|t| from_json(&t).ok())
             .map(|v| Index::from_value(&v))

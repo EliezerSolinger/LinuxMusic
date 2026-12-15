@@ -444,7 +444,7 @@ pub(crate) fn import(_: &mut FakePort, path: &std::path::Path) -> lm_port::Pendi
 /// The fake's MIDI import: one track per file track with notes, each note as the file has it (the session's plan,
 /// channels and automation are lm-session's)
 fn midi_import(p: &mut FakePort, path: &str, at: i64) -> Result<()> {
-    let bytes = std::fs::read(path).map_err(|_| err("session.midi.read"))?;
+    let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|_| err("session.midi.read"))?;
     let smf = lm_smf::read(&bytes).map_err(|_| err("session.midi.read"))?;
     let ppq = i64::from(smf.ppq.max(1));
     let tracks = p.doc.root().get("tracks").map_or(0, Value::len);

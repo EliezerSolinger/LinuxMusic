@@ -1402,7 +1402,7 @@ impl RemotePort {
         if let Some(b) = self.peaks.get(key) {
             return Some(b.clone());
         }
-        let bytes = std::fs::read(self.peaks_file(key)?).ok()?;
+        let bytes = lm_base::bounded::read_io(self.peaks_file(key)?, lm_base::bounded::cap::DOCUMENT).ok()?;
         let (_, b) = wire::peaks_from(&bytes).ok()?;
         self.remember_peaks(key.clone(), b.clone());
         Some(b)

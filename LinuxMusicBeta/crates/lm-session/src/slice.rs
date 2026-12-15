@@ -59,7 +59,7 @@ fn id_at(v: Option<&Value>) -> Option<NodeId> {
 }
 
 fn file_bytes(path: &std::path::Path) -> Result<Vec<u8>> {
-    std::fs::read(path).map_err(|e| crate::folder::io_error("slice.read", path, &e))
+    lm_base::bounded::read_io(path, lm_base::bounded::cap::SAMPLE).map_err(|e| crate::folder::io_error("slice.read", path, &e))
 }
 
 /// The samples of an audio file, interleaved
@@ -67,7 +67,14 @@ fn samples(path: &std::path::Path) -> Result<(Vec<f32>, usize, u32)> {
     let mut r = lm_sys_sndfile::Reader::open(path)?;
     let channels = r.info().channels;
     let rate = r.info().rate;
-    let mut buf = vec![0.0f32; r.info().frames as usize * channels];
+    let declared = lm_base::bounded::declared_samples(
+        r.info().frames,
+        channels,
+        std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        8192,
+        "audio file",
+    )?;
+    let mut buf = vec![0.0f32; declared];
     let n = r.read_f32(&mut buf)?;
     buf.truncate(n * channels);
     Ok((buf, channels, rate))

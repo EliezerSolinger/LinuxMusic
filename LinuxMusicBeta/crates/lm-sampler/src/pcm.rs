@@ -195,7 +195,7 @@ pub struct WavLoader;
 
 impl SampleLoader for WavLoader {
     fn load(&mut self, path: &std::path::Path) -> Result<Pcm> {
-        let bytes = std::fs::read(path).map_err(|e| {
+        let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::SAMPLE).map_err(|e| {
             Error::new("sampler.read_failed").arg("path", path.display().to_string()).arg("error", e.to_string())
         })?;
         read_wav(&bytes)

@@ -257,7 +257,7 @@ impl Preferences {
     /// Read from `file` (the defaults where it is absent or unreadable: a broken file never stops the program)
     pub fn load(file: PathBuf) -> (Self, Option<Error>) {
         let base = defaults();
-        let (tree, error) = match std::fs::read_to_string(&file) {
+        let (tree, error) = match lm_base::bounded::read_text_io(&file, lm_base::bounded::cap::TEXT) {
             Ok(text) => match from_json(&text) {
                 Ok(v) => (migrate(merge(&base, &v), &v), None),
                 Err(e) => (base, Some(e.arg("path", file.display().to_string()))),

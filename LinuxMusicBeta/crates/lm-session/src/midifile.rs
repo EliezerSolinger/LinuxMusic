@@ -96,7 +96,7 @@ impl PlanTrack {
 /// program, volume: [[tick, gain]], pan: [[tick, pan]] }], soundfont }`; `soundfont` is the file the Sampler of every
 /// track opens (none: the placeholder synth)
 pub fn read_plan(path: &Path, ppq: i64, soundfont: Option<&str>) -> Result<Value> {
-    let bytes = std::fs::read(path).map_err(|e| Error::new("session.midi.read").arg("problem", e.to_string()))?;
+    let bytes = lm_base::bounded::read_io(path, lm_base::bounded::cap::DOCUMENT).map_err(|e| Error::new("session.midi.read").arg("problem", e.to_string()))?;
     let smf = lm_smf::read(&bytes).map_err(smf_error)?;
     Ok(plan(&smf, ppq).with("soundfont", soundfont.map_or(Value::NULL, Value::text)))
 }

@@ -957,7 +957,7 @@ impl Session {
                 to.create(&faults)?;
                 let from = crate::folder::ProjectFolder::new(source.clone());
                 let bytes =
-                    std::fs::read(from.project()).map_err(|e| io_err("session.template.read", &from.project(), &e))?;
+                    lm_base::bounded::read_io(from.project(), lm_base::bounded::cap::TEXT).map_err(|e| io_err("session.template.read", &from.project(), &e))?;
                 let text = std::str::from_utf8(&bytes).map_err(|_| Error::new("session.open.not_utf8"))?;
                 let tree = from_json(text)?;
                 // A project of its own: its identity is new

@@ -20,6 +20,7 @@ use crate::spec::{SurfText, SurfaceCx, SurfaceHandle};
 // ---- pictures at the face's scale ---------------------------------------------------------------------------------
 
 type Cache = Mutex<HashMap<(&'static str, u32, u32, u32, u32), Arc<RgbaImage>>>;
+const MAX_PICTURES: usize = 512;
 static CACHE: LazyLock<Cache> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// The style's picture `name`, or its part `(sx, sy, sw, sh)` (in the picture's pixels), at scale `k`
@@ -35,7 +36,12 @@ pub fn picture(name: &'static str, part: Option<(u32, u32, u32, u32)>, k: f32) -
     let cropped = image::imageops::crop_imm(src, sx, sy, sw, sh).to_image();
     let (dw, dh) = (((sw as f32 * k).round() as u32).max(1), ((sh as f32 * k).round() as u32).max(1));
     let out = Arc::new(if (k - 1.0).abs() < 1e-3 { cropped } else { resize(&cropped, dw, dh, FilterType::Lanczos3) });
-    CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(key, Arc::clone(&out));
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    // One entry per picture, part and zoom: dragging the zoom through many values must not keep every one
+    if cache.len() >= MAX_PICTURES {
+        cache.clear();
+    }
+    cache.insert(key, Arc::clone(&out));
     Some(out)
 }
 
