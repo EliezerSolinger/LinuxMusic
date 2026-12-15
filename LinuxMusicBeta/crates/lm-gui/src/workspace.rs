@@ -305,6 +305,7 @@ impl DockEdge {
 
 impl Workspace {
     pub fn new(port: Box<dyn CorePort>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        lm_gui_plugins::pace::set_machine(cx, &lm_gui_plugins::pace::Machine::here().with_gpu(window.gpu_specs().as_ref()));
         let core = cx.new(|cx| Core::new(port, cx));
         let weak = cx.weak_entity();
         let composition = cx.new(|cx| CompositionPage::new(core.clone(), weak.clone(), cx));
@@ -954,7 +955,7 @@ impl Render for Workspace {
             self.open(Screen::Settings, None, window, cx);
         }
         if animate || !self.toasts.is_empty() || self.save_flash.is_some() {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let page_view: AnyView = if self.is_detached(Detachable::Page(self.page)) {
             // the page is in a window of its own: here, the way back
@@ -1079,6 +1080,9 @@ impl Render for Workspace {
                     .on_action(cx.listener(|ws, _: &Rewind, _, cx| ws.run("transport.locate", Value::int(0), cx)))
                     .on_action(cx.listener(|ws, _: &Record, _, cx| transport::record(ws, cx)))
                     .on_action(cx.listener(|ws, _: &ToggleLoop, _, cx| transport::toggle_loop(ws, cx)))
+                    .on_action(cx.listener(|ws, _: &ToggleMetronome, _, cx| transport::toggle_metronome(ws, cx)))
+                    .on_action(cx.listener(|ws, _: &TogglePunch, _, cx| transport::toggle_punch(ws, cx)))
+                    .on_action(cx.listener(|ws, _: &ArmSelectedTrack, _, cx| transport::arm_selected(ws, cx)))
                     .children(
                         self.docked(Placement::Left)
                             .filter(|_| !self.is_collapsed(DockEdge::Left))
@@ -1138,8 +1142,20 @@ impl Render for Workspace {
                         }),
                     )
             }))
-            // painted last: the CPU time of the frame, from the start of render to the end of paint
-            .children(probe.map(|probe| canvas(|_, _, _| {}, move |_, _, _, _| probe(started)).absolute().size(px(0.))))
+            // painted last: the cost of the frame, for the bench and for the pace (`auto` goes light where frames are slow)
+            .child(
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, _, cx| {
+                        if let Some(probe) = &probe {
+                            probe(started);
+                        }
+                        lm_gui_plugins::pace::note_frame(cx, started.elapsed());
+                    },
+                )
+                .absolute()
+                .size(px(0.)),
+            )
     }
 }
 
@@ -1353,6 +1369,8 @@ pub fn start(cx: &mut App, preferences: &Value) {
     };
     gpui_component::Theme::change(mode, None, cx);
     let _ = bind_keys(cx, preferences);
+    let light = preferences.get("display").and_then(|d| d.get("light")).and_then(Value::as_text);
+    lm_gui_plugins::pace::install(cx, light, Some(&lm_gui_plugins::pace::Machine::here()));
     crate::menus::install_native(cx, &Value::NULL);
 }
 

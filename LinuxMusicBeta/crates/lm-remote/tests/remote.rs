@@ -482,6 +482,7 @@ fn a_version_mismatch_is_a_clear_error() {
         ("t", Value::text("hello")),
         ("protocol", Value::int(lm_remote::PROTOCOL)),
         ("program", Value::text(lm_remote::PROGRAM)),
+        ("build", Value::text(lm_remote::BUILD)),
         ("mode", Value::text("gui")),
         ("token", Value::text("wrong")),
     ]);
@@ -492,6 +493,36 @@ fn a_version_mismatch_is_a_clear_error() {
     }
     let e = lm_remote::codec::error_from(t.join().unwrap().get("error").unwrap()).unwrap();
     assert_eq!(e.key(), "remote.auth.token");
+}
+
+/// The same version number from other sources (a server left from an earlier build) is refused as clearly as another version
+#[test]
+fn a_server_of_another_build_is_refused_with_both_builds() {
+    let (mut core, mut server, addr) = tcp_server(vec![("secret".into(), Role::Admin)]);
+    for build in [Some("0123456789abcdef"), None] {
+        let mut hello = Value::object([
+            ("t", Value::text("hello")),
+            ("protocol", Value::int(lm_remote::PROTOCOL)),
+            ("program", Value::text(lm_remote::PROGRAM)),
+            ("mode", Value::text("gui")),
+            ("token", Value::text("secret")),
+        ]);
+        if let Some(b) = build {
+            hello = hello.with("build", Value::text(b));
+        }
+        let t = std::thread::spawn(move || raw_hello(addr, &hello));
+        while !t.is_finished() {
+            server.pump(&mut core);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let answer = t.join().unwrap();
+        assert_eq!(answer.get("t").unwrap().as_text(), Some("refused"), "{build:?}");
+        let e = lm_remote::codec::error_from(answer.get("error").unwrap()).unwrap();
+        assert_eq!(e.key(), "remote.version_mismatch");
+        let args: Vec<_> = e.label.args.iter().map(|(k, _)| *k).collect();
+        assert!(args.contains(&"server_build") && args.contains(&"client_build"), "{args:?}");
+    }
+    assert!(!lm_remote::BUILD.is_empty());
 }
 
 #[test]

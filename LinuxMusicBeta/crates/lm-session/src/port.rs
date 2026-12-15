@@ -85,6 +85,34 @@ fn page_named(name: &str) -> Option<BrowsePage> {
     })
 }
 
+/// The length in seconds of an audio file, read from its header alone and kept by (path, size, modification time): a
+/// listing of a big folder opens each file once, not at every visit. Called on a worker (the listing's), never on the
+/// main thread
+fn audio_seconds(path: &Path) -> Option<f64> {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    type Key = (PathBuf, u64, Option<std::time::SystemTime>);
+    static CACHE: Mutex<Option<HashMap<Key, Option<f64>>>> = Mutex::new(None);
+    const LIMIT: usize = 50_000;
+    let meta = std::fs::metadata(path).ok()?;
+    let key = (path.to_path_buf(), meta.len(), meta.modified().ok());
+    if let Some(hit) = CACHE.lock().ok()?.get_or_insert_with(HashMap::new).get(&key) {
+        return *hit;
+    }
+    let seconds = lm_sys_sndfile::Reader::open(path)
+        .ok()
+        .map(|r| r.info().clone())
+        .filter(|i| i.rate > 0)
+        .map(|i| i.frames as f64 / f64::from(i.rate));
+    let mut guard = CACHE.lock().ok()?;
+    let map = guard.get_or_insert_with(HashMap::new);
+    if map.len() >= LIMIT {
+        map.clear();
+    }
+    map.insert(key, seconds);
+    seconds
+}
+
 /// The entries of a folder (on a worker)
 fn list_folder(
     page: BrowsePage,
@@ -124,7 +152,14 @@ fn list_folder(
                 hidden: is_hidden,
                 favorite: favorites.contains(&text),
                 info: {
-                    let info = Value::object([("path", Value::text(text)), ("bytes", Value::int(size as i64))]);
+                    let mut info = Value::object([("path", Value::text(text)), ("bytes", Value::int(size as i64))]);
+                    // the length of a sound file, from its header: the interface cannot read files (I-15)
+                    if kind == EntryKind::Audio
+                        && let Some(seconds) = audio_seconds(&path)
+                        && let Ok(v) = Value::real(seconds)
+                    {
+                        info = info.with("seconds", v);
+                    }
                     match file_type {
                         Some(t) => crate::browser::with_opener(info.with("type", Value::text(t.name)), t.name),
                         None => info,
@@ -1111,6 +1146,12 @@ impl CorePort for LocalPort {
         }
     }
 
+    fn library_roots(&self) -> Vec<PathBuf> {
+        let mut dirs: Vec<PathBuf> = self.index_roots().into_iter().map(|r| r.dir).collect();
+        dirs.push(self.session.project().folder.audio());
+        dirs
+    }
+
     fn import(&mut self, path: PathBuf) -> Pending<Resource> {
         let op = self.session.import(path);
         let id = self.next_request;
@@ -1257,4 +1298,49 @@ fn list_devices(cancel: &lm_base::Cancel, progress: &lm_base::Progress) -> Resul
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod audio_length_tests {
+    use super::*;
+
+    /// A 16-bit mono WAV of `frames` frames at `rate`
+    fn wav(frames: u32, rate: u32) -> Vec<u8> {
+        let data = frames * 2;
+        let mut v = Vec::new();
+        v.extend(b"RIFF");
+        v.extend((36 + data).to_le_bytes());
+        v.extend(b"WAVEfmt ");
+        v.extend(16u32.to_le_bytes());
+        v.extend(1u16.to_le_bytes());
+        v.extend(1u16.to_le_bytes());
+        v.extend(rate.to_le_bytes());
+        v.extend((rate * 2).to_le_bytes());
+        v.extend(2u16.to_le_bytes());
+        v.extend(16u16.to_le_bytes());
+        v.extend(b"data");
+        v.extend(data.to_le_bytes());
+        v.extend(vec![0u8; data as usize]);
+        v
+    }
+
+    #[test]
+    fn a_listing_carries_the_length_of_each_sound_from_its_header() {
+        let dir = std::env::temp_dir().join(format!("lm-port-seconds-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("half.wav"), wav(4000, 8000)).unwrap();
+        std::fs::write(dir.join("notes.txt"), "not a sound").unwrap();
+        let listed = list_folder(BrowsePage::Samples, &dir, None, false, &[], false);
+        let half = listed.iter().find(|(e, _)| &*e.name == "half.wav").expect("the sound is listed");
+        let seconds = half.0.info.get("seconds").and_then(Value::as_real).expect("it has a length");
+        assert!((seconds - 0.5).abs() < 1e-9, "{seconds}");
+        // read again from the cache: the same
+        assert_eq!(audio_seconds(&dir.join("half.wav")), Some(seconds));
+        // a file replaced by another of a different length is read again
+        std::fs::write(dir.join("half.wav"), wav(16_000, 8000)).unwrap();
+        assert_eq!(audio_seconds(&dir.join("half.wav")), Some(2.0));
+        // what is not a sound has none
+        assert_eq!(audio_seconds(&dir.join("notes.txt")), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

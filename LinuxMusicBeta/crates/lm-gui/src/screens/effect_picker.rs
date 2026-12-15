@@ -46,6 +46,12 @@ const PICTURE_MAX_H: f32 = 190.0;
 const PLATE_H: f32 = 56.0;
 /// How wide the faceplates are drawn (device pixels): twice the box, for a sharp picture on a dense screen
 const PICTURE_DEVICE_W: u32 = 800;
+/// ... and in light mode (a quarter of the memory and of the drawing: the cards are small on a 1366 px screen)
+const PICTURE_DEVICE_W_LIGHT: u32 = 400;
+
+fn picture_width(cx: &App) -> u32 {
+    if lm_gui_plugins::pace::is_light(cx) { PICTURE_DEVICE_W_LIGHT } else { PICTURE_DEVICE_W }
+}
 /// How many pictures are drawn at once
 const DRAWING_AT_ONCE: usize = 3;
 
@@ -731,10 +737,11 @@ impl EffectPicker {
                 .map(|s| s.params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect())
                 .unwrap_or_default();
             let svg = cx.svg_renderer();
+            let width = picture_width(cx);
             // (LM_PICKER, the screenshots' hook: a window nobody looks at is not painted, so the pictures are drawn
             // before its first frame)
             if std::env::var_os("LM_PICKER").is_some() {
-                let image = lm_gui_plugins::thumbs::render(&id, &defaults, PICTURE_DEVICE_W, &svg);
+                let image = lm_gui_plugins::thumbs::render(&id, &defaults, width, &svg);
                 cx.default_global::<Pictures>().by_plugin.insert(id, image.map_or(Picture::Failed, Picture::Ready));
                 continue;
             }
@@ -745,7 +752,7 @@ impl EffectPicker {
                 let plugin = id.clone();
                 let image = cx
                     .background_executor()
-                    .spawn(async move { lm_gui_plugins::thumbs::render(&plugin, &defaults, PICTURE_DEVICE_W, &svg) })
+                    .spawn(async move { lm_gui_plugins::thumbs::render(&plugin, &defaults, width, &svg) })
                     .await;
                 cx.update(|app| {
                     let pics = app.default_global::<Pictures>();

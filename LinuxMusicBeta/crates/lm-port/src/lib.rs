@@ -348,6 +348,39 @@ pub struct DeviceInfo {
     pub details: Value,
 }
 
+/// How a remote core is reached (I-15, I-20): shown by the interface, and the signal that the core's files are not this
+/// machine's
+#[derive(Clone, Debug, PartialEq)]
+pub struct RemoteInfo {
+    /// The server's name
+    pub server: String,
+    /// What this client may do: `observe`, `control` or `admin` (I-20.6)
+    pub role: String,
+    pub link: Link,
+}
+
+/// The state of the link to a remote core
+#[derive(Clone, Debug, PartialEq)]
+pub enum Link {
+    Connected,
+    /// Lost, retrying in the background (nothing is lost: the core goes on playing and recording)
+    Reconnecting { attempts: u32, since: Duration },
+    /// A refusal that retrying cannot change (another program version, a wrong token)
+    Failed(Error),
+}
+
+/// What a file sent to the core is for (`CorePort::send_file`): the core makes the action's parameter from the file,
+/// so that the interface never names a path of the core's machine and never builds a huge value
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FileUse {
+    /// A MIDI file, imported at `at` ticks (`midi.import`)
+    Midi { at: i64 },
+    /// A file for a field of a node (`plugin.load_into_field`: a wave, a patch)
+    Field { node: NodeId, field: String },
+    /// A Scala scale (`tuning.set_scale`) or keyboard mapping (`tuning.set_keymap`) of a track
+    Tuning { track: NodeId, keymap: bool },
+}
+
 /// Everything the GUI may do with the core (I-15)
 pub trait CorePort {
     /// On the 10 ms timer of the interface's event loop (H2), and each frame. True when something shown may have
@@ -441,11 +474,57 @@ pub trait CorePort {
     fn set_favorite(&mut self, entry: EntryId, on: bool) -> Pending<()>;
 
     /// Imports an audio file into the project's resources (I-12; an operation, its loading on
-    /// `Target::Scan(Library)`). In-process the path is the core's; over the network the RemotePort uploads the
-    /// client's file first (chunked, resumable, hash-checked, I-20.3) and the server imports the upload
+    /// `Target::Scan(Library)`). The path is a file of the INTERFACE's machine (a drop, a dialog): in-process that is
+    /// the core's; over the network the RemotePort uploads the client's file first (chunked, resumable, hash-checked,
+    /// I-20.3, with its progress in `activity`) and the server imports the upload
     fn import(&mut self, path: std::path::PathBuf) -> Pending<Resource> {
         let _ = path;
         Pending::Ready(Err(Error::new("port.import.unsupported")))
+    }
+
+    /// Imports a file the CORE already has (a Biblioteca entry's `path`): the same as `import` in-process; over the
+    /// network the server reads its own file (only inside its projects and library folders), nothing is uploaded
+    fn import_server(&mut self, path: std::path::PathBuf) -> Pending<Resource> {
+        self.import(path)
+    }
+
+    /// Sends a file of the interface's machine to the core for `use_` (a MIDI file, a wave for a field, a tuning):
+    /// over the network it is uploaded (chunked, resumable, hash-checked) and the core runs the action with it. The
+    /// default is the in-process case: the path is the core's own
+    fn send_file(&mut self, path: std::path::PathBuf, use_: FileUse) -> Pending<()> {
+        let (action, params) = match use_ {
+            FileUse::Midi { at } => ("midi.import", Value::object([("at", Value::int(at))])),
+            FileUse::Field { node, field } => (
+                "plugin.load_into_field",
+                Value::object([("node", Value::text(node.to_string())), ("field", Value::text(field.as_str()))]),
+            ),
+            FileUse::Tuning { track, keymap } => (
+                if keymap { "tuning.set_keymap" } else { "tuning.set_scale" },
+                Value::object([("track", Value::text(track.to_string()))]),
+            ),
+        };
+        self.run_action(action.into(), params.with("path", Value::text(path.display().to_string())))
+    }
+
+    /// Saves a copy of a file of the core's machine (an export's result, inside the core's projects folder) at `to`
+    /// on the interface's machine: the only thing the interface writes to its own disk for a project. Over the
+    /// network it is chunked, resumable, hash-checked, with its progress in `activity`; the answer is `Finished::Done`
+    /// when the copy is complete and checked. In-process there is nothing to download: the file is already here
+    fn download(&mut self, file: &str, to: std::path::PathBuf) -> Pending<()> {
+        let _ = (file, to);
+        Pending::Ready(Err(Error::new("port.download.unsupported")))
+    }
+
+    /// The folders of the core's library (samples, presets, factory content): what a client over the network may name
+    /// to `import_server`, besides the projects folder. Empty where the core has none
+    fn library_roots(&self) -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    /// Where the core is when it is not in this process; `None` in-process. The interface keeps its file dialogs for
+    /// the files to send and the copies to save, and names the core's files only by what `browse` and `status` say
+    fn remote(&self) -> Option<RemoteInfo> {
+        None
     }
 
     // --- the plugins (addition of 20/11): what the generic editor, "Swap" and "add effect" read

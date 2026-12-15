@@ -1362,7 +1362,7 @@ impl Render for AutomationEditor {
             None => pos.playing.then(|| map.tick_at(pos.at(now) as i64) as f64),
         };
         if play.is_some() {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let entity = cx.entity();
         let lane = self.lane(cx);

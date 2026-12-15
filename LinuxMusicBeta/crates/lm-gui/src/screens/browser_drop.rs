@@ -49,9 +49,9 @@ pub fn drop_entry(core: &Entity<Core>, d: &Dragged, track: Option<NodeId>, tick:
     match action {
         Drop::Audio(path) => match track {
             Some(t) => audio_on_track(core, path, t, tick, cx),
-            None => files::import_audio(core, path, tick, cx),
+            None => files::import_audio_from(core, path, tick, true, cx),
         },
-        Drop::Midi(path) => files::import_paths(core, &[path], tick, cx),
+        Drop::Midi(path) => files::import_server_paths(core, &[path], tick, cx),
         Drop::Preset(entry) => {
             if let Some(t) = track {
                 let params = Value::object([("node", Value::text(t.to_string())), ("entry", Value::int(entry as i64))]);
@@ -67,14 +67,15 @@ pub fn drop_entry(core: &Entity<Core>, d: &Dragged, track: Option<NodeId>, tick:
 /// An audio file as an item of this track at `tick`: imported by the core, then added when its length is known
 fn audio_on_track(core: &Entity<Core>, path: PathBuf, track: NodeId, tick: i64, cx: &mut App) {
     let name = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_string());
-    let answer = core.update(cx, |c, _| c.import(path));
+    // a library entry: the core's own file, imported where it is
+    let answer = core.update(cx, |c, _| c.import_server(path));
     let core = core.clone();
     match answer {
         Pending::Ready(Ok(res)) => wait_length(core, res, name, track, tick, cx),
         Pending::Ready(Err(_)) => {} // `Core::import` already reported it
         Pending::Waiting(id) => {
             cx.spawn(async move |cx| {
-                for _ in 0..1200 {
+                loop {
                     cx.background_executor().timer(Duration::from_millis(50)).await;
                     if let Some(r) = cx.update(|cx| core.update(cx, |c, _| c.take_imported(id))) {
                         match r {
@@ -84,7 +85,6 @@ fn audio_on_track(core: &Entity<Core>, path: PathBuf, track: NodeId, tick: i64, 
                         return;
                     }
                 }
-                cx.update(|cx| core.update(cx, |c, _| c.forget_request(id)));
             })
             .detach();
         }

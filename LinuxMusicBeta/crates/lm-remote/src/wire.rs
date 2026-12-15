@@ -16,6 +16,12 @@ pub const KIND_PEAKS: u8 = 2;
 pub const KIND_DISPLAY: u8 = 3;
 /// Client to server: a piece of an upload (`u64` upload, `u64` offset, the bytes)
 pub const KIND_UPLOAD: u8 = 4;
+/// Server to client: a piece of a download (`u64` download, `u64` offset, the bytes; the same layout as an upload's)
+pub const KIND_DOWNLOAD: u8 = 5;
+
+/// Where the host time (`u64`) sits in a telemetry frame, and its flags byte (bit 0: playing)
+pub const TELEMETRY_HOST_TIME: std::ops::Range<usize> = 8..16;
+pub const TELEMETRY_FLAGS: usize = 20;
 
 /// The largest frame a client accepts (a whole project's snapshot is the biggest)
 pub const MAX_FRAME_FROM_SERVER: usize = 512 << 20;

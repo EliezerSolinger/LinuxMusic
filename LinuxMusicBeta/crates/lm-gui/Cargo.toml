@@ -34,5 +34,17 @@ lm-smf.workspace = true
 # Only the tests and the demo example: the interface never depends on the fake core
 lm-port-fake.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
+# The screenshots of the visual checks (src/tests/shots.rs): the headless Metal renderer and the Apple text system, so
+# the pixels come from the real fonts; a window is never shown
+gpui_platform = { workspace = true, features = ["test-support"] }
 # The test of the real program: the interface on lm-session's LocalPort (src/tests_app.rs)
 lm-session.workspace = true
+# The interface over the network, against an in-process server (src/tests_remote.rs)
+lm-remote.workspace = true
+# The input of the recording screenshots (src/tests_record.rs): a source for the Dummy device
+lm-io.workspace = true
+lm-base.workspace = true
+
+# The screenshots of the visual checks (src/tests/shots.rs), on macOS
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui-pre-apple = "=0.3.12"

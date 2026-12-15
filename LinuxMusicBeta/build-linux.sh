@@ -32,7 +32,7 @@ for arg in "$@"; do
 done
 
 if [ "$(uname -s)" != Linux ]; then
-	echo "this script is for Linux; on macOS use: cargo build --release -p lm-gui-app" >&2
+	echo "this script is for Linux; on macOS use: cargo app (cargo build --release -p lm-gui-app -p lm-headless)" >&2
 	exit 1
 fi
 

@@ -2281,7 +2281,14 @@ fn the_display_edits_its_values(cx: &mut TestAppContext) {
     assert!(!drawn(cx, "sig-n+"), "OK closes the steppers");
     let pre = model::song(&root(&ws, cx)).pre_roll;
     click(cx, "preroll");
-    assert_eq!(model::song(&root(&ws, cx)).pre_roll, (pre + 1) % 3);
+    // the chip steps 0, 1, 2, 4 bars and back to off
+    let next = |n: i64| match n {
+        0 => 1,
+        1 => 2,
+        2..=3 => 4,
+        _ => 0,
+    };
+    assert_eq!(model::song(&root(&ws, cx)).pre_roll as i64, next(pre as i64));
     click(cx, "punch");
     assert!(model::song(&root(&ws, cx)).punch_on);
     let p = center(cx, "tempo");
@@ -2831,3 +2838,5 @@ fn a_forgotten_request_leaves_no_answer(cx: &mut TestAppContext) {
 
 mod effect_picker;
 mod keymap_tests;
+mod instrument_shots;
+mod shots;

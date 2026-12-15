@@ -22,3 +22,4 @@ rustix = { workspace = true, features = ["fs"] }
 [dev-dependencies]
 lm-port-fake.workspace = true
 lm-session.workspace = true
+lm-io.workspace = true

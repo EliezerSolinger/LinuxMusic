@@ -1114,3 +1114,24 @@ fn discrete_automation_at_exact_samples() {
         assert_eq!(got, vec![(0, 0.0), (1234, 2.0), (3001, 1.0)], "block {size}");
     }
 }
+
+/// Stop and Locate in the same batch while recording: the stop ends the recording at once, so the Locate is taken
+/// (the interface sends them together when the stop behaviour is "back to the start")
+#[test]
+fn locate_after_stop_in_the_same_batch_is_taken_while_recording() {
+    let (mut control, mut dummy) = make(0);
+    let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
+    master(&mut b);
+    install(&mut control, Install::new(b.build().expect("program")));
+    control.commands().send(Command::Record { on: true }).expect("record");
+    control.commands().send(Command::Play).expect("play");
+    block(&mut dummy, 256);
+    control.commands().send(Command::Stop).expect("stop");
+    control.commands().send(Command::Record { on: false }).expect("record off");
+    control.commands().send(Command::Locate { sample: 0 }).expect("locate");
+    block(&mut dummy, 256);
+    assert_eq!(dummy.renderer().position(), 0);
+    let mut events = Vec::new();
+    control.events(|e| events.push(e));
+    assert!(!events.contains(&Telemetry::LocateRefused));
+}

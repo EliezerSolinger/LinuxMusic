@@ -233,7 +233,7 @@ pub struct PluginPanel<H: PortHost> {
     editing: Option<usize>,
     /// P-06: the controls the user switched between linear and logarithmic travel (a display option)
     toggled_log: HashSet<Target>,
-    images: HashMap<(usize, u64), Arc<RenderImage>>,
+    images: crate::image_cache::ImageCache<(usize, u64)>,
     scroll_acc: f32,
     /// Files being imported for a file field: the request and the control
     imports: Vec<(lm_port::RequestId, usize)>,
@@ -254,6 +254,9 @@ impl<H: PortHost> PluginPanel<H> {
         let release = cx.on_release(|p: &mut Self, cx: &mut App| {
             let host = p.host.clone();
             Self::end_note(&host, &mut p.note, cx);
+            // the pictures' textures stay in the window's atlas until dropped: the next frame of a window does it
+            let pictures = p.images.release();
+            crate::image_cache::orphan(cx, pictures);
         });
         let schema = host.read(cx).port().plugin_schema(spec.plugin);
         // the port's pump notifies the host when something shown changed (an undo, automation, another client)
@@ -295,7 +298,7 @@ impl<H: PortHost> PluginPanel<H> {
             entry: None,
             editing: None,
             toggled_log: HashSet::new(),
-            images: HashMap::new(),
+            images: Default::default(),
             scroll_acc: 0.0,
             imports: Vec::new(),
             open_imports: Vec::new(),
@@ -1674,7 +1677,7 @@ impl<H: PortHost> PluginPanel<H> {
     }
 
     /// An "open" button: asks for a file. An audio file is imported through the port and set in `field`; any other
-    /// is read off the main thread and sent as its bytes to the core's `action` (`{node, field, bytes}`)
+    /// goes to the core's `action` through the port (`send_file`)
     fn open_file(
         &mut self,
         ctrl: usize,
@@ -1706,13 +1709,7 @@ impl<H: PortHost> PluginPanel<H> {
                     {
                         return;
                     }
-                    // a patch or a wave is small; anything past 64 MB is not one
-                    let name = file_name(&path);
-                    let read = cx
-                        .background_executor()
-                        .spawn(async move { std::fs::read(&path).ok().filter(|b| b.len() <= 64 << 20) });
-                    let Some(bytes) = read.await else { return };
-                    let _ = this.update(cx, |p, cx| p.send_open(action, node, field, &name, &bytes, cx));
+                    let _ = this.update(cx, |p, cx| p.send_open(action, node, field, path, cx));
                 }
             }
         }));
@@ -1737,25 +1734,22 @@ impl<H: PortHost> PluginPanel<H> {
         cx.notify();
     }
 
-    /// Sends a file's bytes and name to the core's `action` for a field (`{node, field, bytes, name}`: the generic
-    /// `plugin.load_into_field`, which imports a resource or reads a wave, in one undo step)
+    /// Sends a file of the interface's machine to the core for a field of the node: the generic
+    /// `plugin.load_into_field` (it imports a resource or reads a wave, in one undo step). The port moves the file: in
+    /// the client it is uploaded (chunked, checked, with a progress) and the server's copy is what the core reads, so
+    /// nothing here reads the file or names a path of the core's machine
     pub fn send_open(
         &mut self,
         action: &'static str,
         node: NodeId,
         field: &str,
-        name: &str,
-        bytes: &[u8],
+        path: std::path::PathBuf,
         cx: &mut Context<Self>,
     ) {
-        let params = Value::object([
-            ("node", Value::text(node.to_string())),
-            ("field", Value::text(field)),
-            ("name", Value::text(name)),
-            ("bytes", Value::list(bytes.iter().map(|b| Value::int(i64::from(*b))))),
-        ]);
+        debug_assert_eq!(action, "plugin.load_into_field", "the one loader of files into fields");
+        let use_ = lm_port::FileUse::Field { node, field: field.to_owned() };
         self.host.update(cx, |h, _| {
-            h.report(|pt| pt.run_action(action.into(), params));
+            h.report(|pt| pt.send_file(path, use_));
         });
     }
 
@@ -1779,9 +1773,8 @@ impl<H: PortHost> PluginPanel<H> {
         }));
     }
 
-    /// Files dropped on the panel: the first with one of `extensions` goes to the core's `action` as its bytes
-    /// (`{node, bytes}`), read here off the main thread: the file is on the interface's machine, which in the client
-    /// is not the core's
+    /// Files dropped on the panel: the first with one of `extensions` goes to the core's `action` through the port
+    /// (`send_file`): the file is on the interface's machine, which in the client is not the core's
     pub fn drop_files(
         &mut self,
         action: &'static str,
@@ -1795,13 +1788,7 @@ impl<H: PortHost> PluginPanel<H> {
         };
         let Some(path) = paths.iter().find(wanted).cloned() else { return };
         let node = self.node;
-        let name = file_name(&path);
-        let read =
-            cx.background_executor().spawn(async move { std::fs::read(&path).ok().filter(|b| b.len() <= 64 << 20) });
-        self.timer = Some(cx.spawn(async move |this, cx| {
-            let Some(bytes) = read.await else { return };
-            let _ = this.update(cx, |p, cx| p.send_open(action, node, field, &name, &bytes, cx));
-        }));
+        self.send_open(action, node, field, path, cx);
     }
 
     /// Imports `path` for the file field of `ctrl` (also what the double click ends in; the tests call it)
@@ -2866,13 +2853,18 @@ impl<H: PortHost> PluginPanel<H> {
         };
         let key = (ctrl, state_key ^ (scale.to_bits() as u64).rotate_left(7));
         if let Some(i) = self.images.get(&key) {
-            return Arc::clone(i);
+            return i;
         }
         let mut canvas = Canvas::new(w, h, scale);
         draw(&mut canvas);
         let image = canvas.into_image();
-        // one image per state seen; a knob has at most 271 angles, so the cache stays small
-        self.images.insert(key, Arc::clone(&image));
+        // one picture per state seen, within a budget (a live display never repeats a state)
+        let budget = if crate::pace::is_light(cx) {
+            crate::image_cache::BUDGET_LIGHT
+        } else {
+            crate::image_cache::BUDGET
+        };
+        self.images.insert(key, Arc::clone(&image), budget);
         image
     }
 
@@ -3069,10 +3061,6 @@ fn push_bind(kind: &Kind) -> Option<Bind> {
     }
 }
 
-fn file_name(path: &std::path::Path) -> String {
-    path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_owned()
-}
-
 /// What a readout shows of a field: a resource's file name (its key is the file's content, so its name is the
 /// last path part), a text, or a number
 fn readout_text(v: &Value) -> String {
@@ -3211,15 +3199,16 @@ impl<H: PortHost> Render for PluginPanel<H> {
         self.refresh_lists(cx);
         let waves_pending = self.refresh_waves(cx);
         if waves_pending {
-            window.request_animation_frame();
+            crate::pace::again(window, cx);
         }
         let shown: Vec<bool> = spec.controls.iter().map(|c| self.is_shown(c, cx)).collect();
         let live = spec.controls.iter().zip(&shown).any(|(c, s)| {
             *s && matches!(&c.kind, Kind::Surface(sf) if sf.live)
                 || matches!(&c.kind, Kind::Fader(f) if *s && f.meters.is_some())
         });
-        if live {
-            window.request_animation_frame();
+        // (light mode: the live displays move while the window is the one being used, and stand still behind it)
+        if live && (!crate::pace::is_light(cx) || window.is_window_active()) {
+            crate::pace::again(window, cx);
         }
         let images: Vec<(Bounds<Pixels>, Arc<RenderImage>)> = (0..spec.controls.len())
             .filter(|i| shown[*i] && !matches!(spec.controls[*i].kind, Kind::Readout(_)))
@@ -3230,6 +3219,7 @@ impl<H: PortHost> Render for PluginPanel<H> {
                 (at, self.control_image(i, scale, cx))
             })
             .collect();
+        let stale = self.images.take_stale();
         let texts = self.texts(cx);
         let weak = cx.entity().downgrade();
 
@@ -3254,7 +3244,7 @@ impl<H: PortHost> Render for PluginPanel<H> {
         root = root.child(
             canvas(
                 move |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
-                move |bounds, hitbox, window, cx| paint(bounds, hitbox, images, texts, weak, z, window, cx),
+                move |bounds, hitbox, window, cx| paint(bounds, hitbox, images, stale, texts, weak, z, window, cx),
             )
             .absolute()
             .top_0()
@@ -3532,6 +3522,7 @@ fn paint<H: PortHost>(
     bounds: Bounds<Pixels>,
     hitbox: Hitbox,
     images: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    stale: Vec<Arc<RenderImage>>,
     texts: Vec<Txt>,
     weak: WeakEntity<PluginPanel<H>>,
     zoom: f32,
@@ -3543,6 +3534,11 @@ fn paint<H: PortHost>(
         let at = Bounds::new(o + b.origin, b.size);
         let _ = window.paint_image(at, at, Default::default(), image, 0, false);
     }
+    // the pictures that left the cache, and those of panels that closed, leave the window's atlas too
+    for image in stale {
+        let _ = window.drop_image(image);
+    }
+    crate::image_cache::drop_orphans(window, cx);
     let font = window.text_style().font();
     let font_id = window.text_system().resolve_font(&font);
     for t in texts {

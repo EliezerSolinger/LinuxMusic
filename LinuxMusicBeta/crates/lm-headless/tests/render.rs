@@ -22,11 +22,15 @@ fn render_gives_the_export_of_the_saved_project() {
     let folder = dir.join("song");
     let mut s = Session::new(SessionConfig::headless(dir.join("untitled")).expect("config")).expect("session");
     s.create(folder.clone()).expect("create");
+    // the plugin's current schema version (a literal goes stale with every upgrade step)
+    let registry = s.registry().clone();
+    let id = registry.descriptors().find(|d| d.id == "tripleoscillator").map(|d| d.id).expect("tripleoscillator");
+    let version = i64::from(registry.version(id).expect("version"));
     s.document_mut()
         .transact(Label::new("test"), |e| {
             let instrument = Value::object([
                 ("plugin", Value::text("tripleoscillator")),
-                ("version", Value::int(1)),
+                ("version", Value::int(version)),
                 ("state", Value::empty_object()),
             ]);
             let t = e.insert(ROOT, "tracks", 0, Value::object([("instrument", instrument)]))?;

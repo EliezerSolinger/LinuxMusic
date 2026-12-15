@@ -18,6 +18,8 @@ pub(crate) struct Upload {
     pub have: u64,
     file: File,
     pub part: PathBuf,
+    /// What the file is for (null: an audio import); set by the server from the request
+    pub purpose: lm_state::Value,
 }
 
 fn io(what: &'static str, path: &Path, e: &std::io::Error) -> Error {
@@ -41,6 +43,8 @@ pub struct UploadQuota {
     pub min_free: u64,
     /// A partial file untouched this long is not coming back: it is removed
     pub stale_after: std::time::Duration,
+    /// A finished upload (imported, or read by an action that took its path) this old is no longer needed
+    pub finished_after: std::time::Duration,
 }
 
 impl Default for UploadQuota {
@@ -50,6 +54,7 @@ impl Default for UploadQuota {
             max_stored: 64 << 30,
             min_free: 1 << 30,
             stale_after: std::time::Duration::from_secs(7 * 24 * 3600),
+            finished_after: std::time::Duration::from_secs(24 * 3600),
         }
     }
 }
@@ -83,9 +88,11 @@ pub(crate) fn prune_and_measure(dir: &Path, quota: &UploadQuota, open: &[String]
             continue;
         }
         let path = e.path();
-        let stale = path.extension().is_some_and(|x| x == "part")
-            && meta.modified().ok().and_then(|m| now.duration_since(m).ok()).is_some_and(|age| age > quota.stale_after)
-            && !path.file_stem().and_then(|s| s.to_str()).is_some_and(|h| open.iter().any(|o| o == h));
+        let age = meta.modified().ok().and_then(|m| now.duration_since(m).ok());
+        let partial = path.extension().is_some_and(|x| x == "part");
+        let unused = !path.file_stem().and_then(|s| s.to_str()).is_some_and(|h| open.iter().any(|o| o == h));
+        let stale = unused
+            && age.is_some_and(|age| age > if partial { quota.stale_after } else { quota.finished_after });
         if stale && std::fs::remove_file(&path).is_ok() {
             continue;
         }
@@ -139,7 +146,7 @@ impl Upload {
             have = 0;
         }
         file.seek(SeekFrom::Start(have)).map_err(|e| io("remote.upload.io", &part, &e))?;
-        Ok(Upload { hash: hash.to_owned(), size, ext: ext.to_owned(), have, file, part })
+        Ok(Upload { hash: hash.to_owned(), size, ext: ext.to_owned(), have, file, part, purpose: lm_state::Value::NULL })
     }
 
     /// The next bytes, at `offset` (which must be where the file ends: chunks come in order)
@@ -193,6 +200,163 @@ impl Upload {
             })
             .map_err(|e| Error::new("remote.io").arg("error", e.to_string()))?;
         Ok(rx)
+    }
+}
+
+/// How an action's path parameter may be used by a client over the network (I-20.6)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathKind {
+    /// A project folder: right inside the projects folder
+    ProjectFolder,
+    /// Something the action WRITES (an export's file or folder): anywhere under the projects folder
+    Write,
+    /// Something the action READS: under the projects folder, the uploads folder or a library folder
+    Read,
+}
+
+/// The keys of an action's parameters that name a path of the server's machine
+pub(crate) const PATH_KEYS: [&str; 5] = ["path", "file", "folder", "dir", "directory"];
+
+/// The path parameters each action takes, and what it does with them. An action not listed takes none from a client
+/// over the network (a path it names is refused): a new action must be listed here to be reachable with a path
+pub(crate) fn action_paths(action: &str) -> &'static [(&'static str, PathKind)] {
+    use PathKind::{ProjectFolder, Read, Write};
+    match action {
+        "project.open" | "project.new" | "project.save_as" => &[("folder", ProjectFolder)],
+        "project.export" => &[("folder", Write), ("file", Write)],
+        "midi.export" | "clip.export_sample" | "tuning.save" => &[("path", Write)],
+        "midi.import" | "resources.import" | "browser.set_tags" | "tuning.set_scale" | "tuning.set_keymap" | "plugin.load_into_field" => {
+            &[("path", Read)]
+        }
+        _ => &[],
+    }
+}
+
+/// The folders a client's paths may lie in
+pub(crate) struct Roots<'a> {
+    pub projects: &'a str,
+    pub uploads: &'a Path,
+    /// The sample, preset and factory folders the core's library lists
+    pub library: &'a [PathBuf],
+}
+
+/// Whether `path` is under `dir` (both resolved: a link out of `dir` is outside), with no `..` in it
+fn under(dir: &Path, path: &str) -> bool {
+    let p = Path::new(path);
+    if !p.is_absolute() || p.components().any(|c| matches!(c, Component::ParentDir | Component::CurDir)) {
+        return false;
+    }
+    let Ok(root) = dir.canonicalize() else { return false };
+    let mut probe = p;
+    loop {
+        if let Ok(real) = probe.canonicalize() {
+            return real.starts_with(&root);
+        }
+        match probe.parent() {
+            Some(up) => probe = up,
+            None => return false,
+        }
+    }
+}
+
+/// Whether a path may be READ by a client: the projects folder's tree, what it uploaded, the library
+pub(crate) fn readable(roots: &Roots, path: &str) -> bool {
+    inside_tree(roots.projects, path)
+        || under(roots.uploads, path)
+        || roots.library.iter().any(|dir| under(dir, path))
+}
+
+/// The check of a `run_action`'s parameters for a client. `trusted` is a client of the machine's own Unix socket
+/// with the admin role (the user's own programs): it may name any path of an action that has no entry in the table
+pub(crate) fn check_params(action: &str, params: &lm_state::Value, roots: &Roots, trusted: bool) -> Result<()> {
+    let known = action_paths(action);
+    for key in PATH_KEYS {
+        let Some(path) = params.get(key).and_then(lm_state::Value::as_text) else { continue };
+        let ok = match known.iter().find(|(k, _)| *k == key) {
+            Some((_, PathKind::ProjectFolder)) => inside_projects(roots.projects, path),
+            Some((_, PathKind::Write)) => inside_tree(roots.projects, path),
+            Some((_, PathKind::Read)) => readable(roots, path),
+            None => trusted,
+        };
+        if !ok {
+            let what = if known.iter().any(|(k, _)| *k == key) { "remote.project.outside" } else { "remote.path.denied" };
+            return Err(Error::new(what).arg("path", path).arg("action", action));
+        }
+    }
+    Ok(())
+}
+
+/// The bytes a download sends in one frame
+pub(crate) const DOWNLOAD_CHUNK: usize = 256 << 10;
+
+/// Reads a file of the server for a download (on a thread of its own: it may be large, I-2.1): the whole file's BLAKE3
+/// first (`info` gets the size and the hash; the client checks the copy against it), then the bytes from `offset` in
+/// chunks (`chunk` gets the offset and the bytes and returns whether to go on). Only a regular file, never a link
+/// out of the tree (the caller has checked the path with `inside_tree`); `stop` ends it early
+pub(crate) fn stream_file(
+    path: &Path,
+    offset: u64,
+    stop: &std::sync::atomic::AtomicBool,
+    info: impl FnOnce(u64, &str) -> bool,
+    mut chunk: impl FnMut(u64, &[u8]) -> bool,
+) -> Result<()> {
+    use std::sync::atomic::Ordering;
+    let mut f = File::open(path).map_err(|e| io("remote.download.io", path, &e))?;
+    let meta = f.metadata().map_err(|e| io("remote.download.io", path, &e))?;
+    if !meta.is_file() {
+        return Err(Error::new("remote.download.not_a_file").arg("path", path.display().to_string()));
+    }
+    let size = meta.len();
+    if offset > size {
+        return Err(Error::new("remote.download.offset").arg("size", size as i64).arg("offset", offset as i64));
+    }
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0u8; DOWNLOAD_CHUNK];
+    let mut left = size;
+    while left > 0 {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let n = f.read(&mut buf).map_err(|e| io("remote.download.io", path, &e))?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+        left = left.saturating_sub(n as u64);
+    }
+    if !info(size, &h.finalize().to_hex()) {
+        return Ok(());
+    }
+    f.seek(SeekFrom::Start(offset)).map_err(|e| io("remote.download.io", path, &e))?;
+    let mut at = offset;
+    while at < size {
+        if stop.load(Ordering::Acquire) {
+            return Ok(());
+        }
+        let want = DOWNLOAD_CHUNK.min((size - at) as usize);
+        f.read_exact(&mut buf[..want]).map_err(|e| io("remote.download.io", path, &e))?;
+        if !chunk(at, &buf[..want]) {
+            return Ok(());
+        }
+        at += want as u64;
+    }
+    Ok(())
+}
+
+/// Makes the folder an action is about to write into (an export's folder, the folder of its file): the paths have
+/// passed `check_params`, so they lie in the projects tree
+pub(crate) fn prepare_writes(action: &str, params: &lm_state::Value) {
+    for (key, kind) in action_paths(action) {
+        if *kind != PathKind::Write {
+            continue;
+        }
+        let Some(path) = params.get(key).and_then(lm_state::Value::as_text) else { continue };
+        let p = Path::new(path);
+        // a key named `folder` is the folder itself, any other a file inside one
+        let dir = if *key == "folder" || *key == "dir" || *key == "directory" { Some(p) } else { p.parent() };
+        if let Some(dir) = dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
     }
 }
 

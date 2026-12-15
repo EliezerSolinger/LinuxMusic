@@ -41,6 +41,12 @@ use crate::stage::{MAX_TAPS, Resonator, ResonatorOut, Stage, TapReading};
 use lm_dsp::fractional_delay::{FractionalDelay, allpass1_phase_delay};
 use std::sync::{Arc, Mutex};
 
+mod table_store;
+pub use table_store::{
+    DESIGN_VERSION, bundle as table_bundle, register_shipped as register_shipped_tables,
+    set_cache_dir as set_table_cache_dir,
+};
+
 /// The pitch of every key of a project: A4, a temperament (cents from equal temperament per pitch class) and a
 /// stretch (cents added per octave from A4), as the model receives them. Plain `Copy` data.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -486,16 +492,8 @@ impl DesignTable {
             .iter()
             .map(|p| {
                 let key = Self::key_of(fs, p);
-                let t = p.tuning;
-                let lo = f64::from(p.min_pitch_hz).max(1.0);
-                // one key below the lowest pitch and one above the highest, so the nearest node of any pitch in
-                // range exists
-                let first = t.nearest_key(lo).0 - 1;
-                let mut last = t.nearest_key(key.top_hz.max(lo)).0 + 1;
-                while t.key_hz(last) > cap && last > first {
-                    last -= 1;
-                }
-                (key, first, (last - first + 1) as usize)
+                let (first, count) = Self::span_of(&key);
+                (key, first, count)
             })
             .collect();
         // job `j` is node `j - starts[table]` of the table whose range holds it
@@ -559,6 +557,54 @@ impl DesignTable {
             .collect()
     }
 
+    /// [`DesignTable::build_many`] of the distinct tables among `ps` (the tool that makes the shipped tables asks every
+    /// string of every factory configuration, which share many).
+    pub fn build_unique(fs: f64, ps: &[StringParams]) -> Vec<DesignTable> {
+        let mut seen: Vec<TableKey> = Vec::new();
+        let distinct: Vec<StringParams> = ps
+            .iter()
+            .filter(|p| {
+                let key = Self::key_of(fs, p);
+                let fresh = !seen.contains(&key);
+                if fresh {
+                    seen.push(key);
+                }
+                fresh
+            })
+            .copied()
+            .collect();
+        Self::build_many(fs, &distinct)
+    }
+
+    /// The distinct tables among `ps` at rate `fs`, each as its parameters and its node count (nothing is designed).
+    pub fn distinct(fs: f64, ps: &[StringParams]) -> Vec<(StringParams, usize)> {
+        let mut seen: Vec<TableKey> = Vec::new();
+        let mut out = Vec::new();
+        for p in ps {
+            let key = Self::key_of(fs, p);
+            if !seen.contains(&key) {
+                out.push((*p, Self::span_of(&key).1));
+                seen.push(key);
+            }
+        }
+        out
+    }
+
+    /// The table of these parameters from the shipped bundle only (checked on load), `None` if it is not in it.
+    pub fn shipped(fs: f64, p: &StringParams) -> Option<DesignTable> {
+        table_store::load_shipped(&Self::key_of(fs, p))
+    }
+
+    /// The table as its stored bytes (exact bits): two tables are the same when these are.
+    pub fn encoded(&self) -> Option<Vec<u8>> {
+        table_store::encode(self)
+    }
+
+    /// Number of nodes.
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+
     /// Makes ready the tables of all of a string set's strings at once ([`DesignTable::build_many`]), so that the
     /// strings' own `for_params` find them. Those already built are kept as they are. Like `for_params`, build time
     /// only. (Two threads asking for the same new table at the same moment would both build it; the first to finish
@@ -580,12 +626,22 @@ impl DesignTable {
                 .copied()
                 .collect()
         };
-        if missing.len() < 2 {
-            return;
+        // the stored ones first (shipped, or built before on this machine); the rest are built together
+        let mut tables = Vec::new();
+        let mut to_build = Vec::new();
+        for p in missing {
+            match table_store::load(&Self::key_of(fs, &p)) {
+                Some(t) => tables.push(t),
+                None => to_build.push(p),
+            }
         }
-        for table in Self::build_many(fs, &missing) {
-            let key = table.key;
-            let slot = Self::slot(key);
+        if !to_build.is_empty() {
+            let built = Self::build_many(fs, &to_build);
+            built.iter().for_each(table_store::save);
+            tables.extend(built);
+        }
+        for table in tables {
+            let slot = Self::slot(table.key);
             let _ = slot.set(Arc::new(table));
         }
         Self::trim_now();
@@ -610,6 +666,31 @@ impl DesignTable {
             Self::trim(&mut cache, TABLES_KEPT, TABLES_MAX_BYTES);
             slot
         }
+    }
+
+    /// The keys a table of `key` spans: the first node's and the node count. One key below the lowest pitch and one
+    /// above the highest, so the nearest node of any pitch in range exists.
+    fn span_of(key: &TableKey) -> (i32, usize) {
+        let t = key.tuning;
+        let lo = f64::from(key.min_pitch_hz).max(1.0);
+        let cap = key.fs * MAX_PITCH_RATIO;
+        let first = t.nearest_key(lo).0 - 1;
+        let mut last = t.nearest_key(key.top_hz.max(lo)).0 + 1;
+        while t.key_hz(last) > cap && last > first {
+            last -= 1;
+        }
+        (first, (last - first + 1) as usize)
+    }
+
+    /// The table of these parameters from the shipped bundle or the folder of files, else built (and written to the
+    /// folder). Build time only.
+    fn stored_or_built(fs: f64, p: &StringParams) -> DesignTable {
+        let key = Self::key_of(fs, p);
+        table_store::load(&key).unwrap_or_else(|| {
+            let t = Self::build(fs, p);
+            table_store::save(&t);
+            t
+        })
     }
 
     /// Bytes this table holds.
@@ -640,7 +721,7 @@ impl DesignTable {
     /// a long time: call it at build time, never from the audio thread.
     pub fn for_params(fs: f64, p: &StringParams) -> Arc<DesignTable> {
         let slot = Self::slot(Self::key_of(fs, p));
-        let table = Arc::clone(slot.get_or_init(|| Arc::new(Self::build(fs, p))));
+        let table = Arc::clone(slot.get_or_init(|| Arc::new(Self::stored_or_built(fs, p))));
         Self::trim_now();
         table
     }
@@ -1750,6 +1831,125 @@ mod tests {
         let d = *DESIGN
             .get_or_init(|| design_loop_biquad(48000.0, 110.0, 1e-4, 4, &StringParams::default().t60, &[0.0, 1.0]));
         DesignTable { fs: key.fs, key, first: 0, nodes: vec![d; nodes] }
+    }
+
+    /// The tables the tests store go to a folder of their own, not the user's.
+    fn test_folder(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("lm-design-tables-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn small_params(f1: f32) -> StringParams {
+        StringParams { pitch_hz: f1, min_pitch_hz: f1, inharmonicity: 1e-4, ..StringParams::default() }
+    }
+
+    fn same_bits(a: &DesignTable, b: &DesignTable) -> bool {
+        table_store::encode(a) == table_store::encode(b) && a.first == b.first && a.nodes.len() == b.nodes.len()
+    }
+
+    /// A stored table is the built one bit for bit, and a table that is damaged, of another key or of another design
+    /// version is not loaded.
+    #[test]
+    fn a_stored_table_equals_the_built_one_and_a_stale_or_damaged_one_is_refused() {
+        let p = small_params(110.0);
+        let built = DesignTable::build(48000.0, &p);
+        let bytes = table_store::encode(&built).expect("encodes");
+        let key = DesignTable::key_of(48000.0, &p);
+        let back = table_store::decode(&bytes, &key).expect("decodes");
+        assert!(same_bits(&built, &back), "the decoded table differs");
+        for (a, b) in built.nodes.iter().zip(&back.nodes) {
+            assert_eq!(format!("{a:?}"), format!("{b:?}"), "a node differs");
+        }
+        // another key
+        let other = DesignTable::key_of(44100.0, &p);
+        assert!(table_store::decode(&bytes, &other).is_none(), "a table of another key was taken");
+        // one flipped bit anywhere
+        for at in [5, bytes.len() / 2, bytes.len() - 9, bytes.len() - 1] {
+            let mut bad = bytes.clone();
+            bad[at] ^= 0x10;
+            assert!(table_store::decode(&bad, &key).is_none(), "a damaged table (byte {at}) was loaded");
+        }
+        // truncated
+        assert!(table_store::decode(&bytes[..bytes.len() - 20], &key).is_none());
+        // another design version (the checksum is made valid again: only the version differs)
+        let mut old = bytes.clone();
+        old[4..8].copy_from_slice(&(DESIGN_VERSION + 1).to_le_bytes());
+        let n = old.len() - 8;
+        let sum = table_store::fnv64_for_tests(&old[..n]);
+        old[n..].copy_from_slice(&sum.to_le_bytes());
+        assert!(table_store::decode(&old, &key).is_none(), "a table of another design version was loaded");
+    }
+
+    /// The folder: written when built, found by the next run, rebuilt when its file is damaged; a shipped bundle is
+    /// found before the folder.
+    #[test]
+    fn the_folder_and_the_shipped_bundle_serve_the_tables() {
+        let dir = test_folder("serve");
+        table_store::set_cache_dir(Some(dir.clone()));
+        let p = small_params(123.0);
+        let key = DesignTable::key_of(48000.0, &p);
+        assert!(table_store::load(&key).is_none(), "nothing stored yet");
+        let first = DesignTable::stored_or_built(48000.0, &p);
+        // (other tests that build tables meanwhile write their own files here: this table's alone is looked at)
+        let path = table_store::path_of(&key).expect("a folder");
+        assert!(path.exists(), "the file was written");
+        let stem = path.file_stem().unwrap().to_str().unwrap().to_owned();
+        let left: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|e| e.file_name().to_string_lossy().starts_with(&stem))
+            .collect();
+        assert_eq!(left.len(), 1, "one file for the table and no temporary left");
+        let again = table_store::load(&key).expect("found in the folder");
+        assert!(same_bits(&first, &again));
+        // damage the file: it is built again and the file is whole again
+        let mut bytes = std::fs::read(&path).unwrap();
+        let mid = bytes.len() / 2;
+        bytes[mid] ^= 1;
+        std::fs::write(&path, &bytes).unwrap();
+        assert!(table_store::load(&key).is_none(), "a damaged file is refused");
+        let rebuilt = DesignTable::stored_or_built(48000.0, &p);
+        assert!(same_bits(&first, &rebuilt));
+        assert!(table_store::load(&key).is_some(), "the file was rewritten");
+        // a bundle in the program: found with the folder gone
+        let bundle: &'static [u8] = Box::leak(table_bundle(&[rebuilt]).into_boxed_slice());
+        table_store::register_shipped(bundle);
+        let _ = std::fs::remove_dir_all(&dir);
+        let shipped = table_store::load(&key).expect("found in the bundle");
+        assert!(same_bits(&first, &shipped));
+        table_store::set_cache_dir(None);
+    }
+
+    /// The design code's fingerprint: one design's exact bits. It changes when the algorithm (or a constant it uses)
+    /// changes a design, and then `DESIGN_VERSION` must be bumped (the stored and shipped tables are of the old code) and
+    /// this value updated with it.
+    #[test]
+    fn the_design_fingerprint_holds() {
+        let curve = T60Curve::from_points(&[
+            (110.0, 15.0),
+            (220.0, 11.0),
+            (330.0, 8.7),
+            (550.0, 5.3),
+            (1100.0, 2.69),
+            (2200.0, 2.31),
+        ]);
+        let d = design_loop_biquad(48000.0, 110.0, 1.2e-4, 4, &curve, &[0.0, 1.0]);
+        let mut w = Vec::new();
+        let table = DesignTable {
+            fs: 48000.0,
+            key: DesignTable::key_of(48000.0, &small_params(110.0)),
+            first: 0,
+            nodes: vec![d],
+        };
+        w.extend(table_store::encode(&table).unwrap());
+        let fp = table_store::fnv64_for_tests(&w[..w.len() - 8]);
+        eprintln!("design fingerprint {fp:#018x}");
+        assert_eq!(
+            (DESIGN_VERSION, fp),
+            (1, 6062684295867087510),
+            "the design changed (or the fingerprint was never set): bump DESIGN_VERSION and set the fingerprint to the printed value"
+        );
     }
 
     /// Many different settings (string sets, tunings, rates: each a new key) in a row: the cache holds at most its

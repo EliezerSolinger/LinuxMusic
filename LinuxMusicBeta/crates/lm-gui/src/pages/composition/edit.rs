@@ -170,6 +170,10 @@ enum ClipCmd {
     Reverse,
     /// Audio with takes: plays only the take (lane) of that index, no comp (F-CLP-008)
     Listen(usize),
+    /// Audio with takes: keeps the take that plays and drops the others
+    CropToTake,
+    /// Audio with takes: each take on a new track of its own
+    ExplodeTakes,
 }
 
 /// What the track's menu does (F-TRK-031)
@@ -1345,6 +1349,16 @@ impl CompositionPage {
                 self.action("clip.normalize", Value::object([("items", Self::ids_value(&targets))]), cx)
             }
             ClipCmd::Reverse => self.action("clip.reverse", Value::object([("items", Self::ids_value(&targets))]), cx),
+            ClipCmd::CropToTake => {
+                for item in &targets {
+                    self.action("clip.crop_to_take", Value::object([("item", Value::text(item.to_string()))]), cx);
+                }
+            }
+            ClipCmd::ExplodeTakes => {
+                for item in &targets {
+                    self.action("clip.explode_takes", Value::object([("item", Value::text(item.to_string()))]), cx);
+                }
+            }
             ClipCmd::Listen(n) => {
                 // the whole item plays that one take: a comp of one segment
                 let tracks = self.tracks(cx);
@@ -1471,7 +1485,7 @@ impl CompositionPage {
         let _ = self.workspace.update(cx, |ws, cx| ws.open(Screen::Export, None, window, cx));
     }
 
-    /// "Export the sample" (F-PRJ-026): the system's dialog, then `clip.export_sample` for this audio item
+    /// "Export the sample" (F-PRJ-026): the dialog, then `clip.export_sample` for this audio item (with a remote core: written on the server, then copied)
     fn export_item_sample(&mut self, item: NodeId, cx: &mut Context<Self>) {
         let tracks = self.tracks(cx);
         let Some((t, it)) = tracks.iter().find_map(|t| t.items.iter().find(|i| i.id == item).map(|i| (t, i))) else {
@@ -1488,20 +1502,13 @@ impl CompositionPage {
             .and_then(Value::as_text)
             .unwrap_or("")
             .to_string();
-        crate::screens::files::choose_new(
-            cx,
+        crate::screens::files::export_one(
+            &core,
+            "clip.export_sample",
+            Value::object([("item", Value::text(item.to_string()))]),
+            format!("{name}.flac"),
             std::path::Path::new(&folder),
-            &format!("{name}.flac"),
-            move |path, cx| {
-                core.update(cx, |c, cx| {
-                    let params = Value::object([
-                        ("path", Value::text(path.display().to_string())),
-                        ("item", Value::text(item.to_string())),
-                    ]);
-                    c.report(|pt| pt.run_action("clip.export_sample".into(), params));
-                    cx.notify();
-                });
-            },
+            cx,
         );
     }
 
@@ -1522,21 +1529,13 @@ impl CompositionPage {
             .and_then(Value::as_text)
             .unwrap_or("")
             .to_string();
-        crate::screens::files::choose_new(
-            cx,
+        crate::screens::files::export_one(
+            &core,
+            "midi.export",
+            Value::object([("track", Value::text(track.to_string())), ("item", Value::text(item.to_string()))]),
+            format!("{name}.mid"),
             std::path::Path::new(&folder),
-            &format!("{name}.mid"),
-            move |path, cx| {
-                core.update(cx, |c, cx| {
-                    let params = Value::object([
-                        ("path", Value::text(path.display().to_string())),
-                        ("track", Value::text(track.to_string())),
-                        ("item", Value::text(item.to_string())),
-                    ]);
-                    c.report(|pt| pt.run_action("midi.export".into(), params));
-                    cx.notify();
-                });
-            },
+            cx,
         );
     }
 
@@ -1626,6 +1625,8 @@ impl CompositionPage {
                 rows.push(Some((tr_str("Reverse").to_string(), ClipCmd::Reverse, true)));
                 if i.lanes.len() > 1 {
                     rows.push(None);
+                    rows.push(Some((tr_str("Crop to the active take").to_string(), ClipCmd::CropToTake, true)));
+                    rows.push(Some((tr_str("Explode the takes to new tracks").to_string(), ClipCmd::ExplodeTakes, true)));
                     for n in 0..i.lanes.len().min(12) {
                         rows.push(Some((trf("Listen to take {0}", &[&(n + 1)]), ClipCmd::Listen(n), true)));
                     }
@@ -1830,20 +1831,13 @@ impl CompositionPage {
             (t("folder"), t("name"))
         };
         let tname = self.tracks(cx).iter().find(|t| t.id == track).map_or(name.clone(), |t| t.name.to_string());
-        crate::screens::files::choose_new(
-            cx,
+        crate::screens::files::export_one(
+            &core,
+            "midi.export",
+            Value::object([("track", Value::text(track.to_string()))]),
+            format!("{tname}.mid"),
             std::path::Path::new(&folder),
-            &format!("{tname}.mid"),
-            move |path, cx| {
-                core.update(cx, |c, cx| {
-                    let params = Value::object([
-                        ("path", Value::text(path.display().to_string())),
-                        ("track", Value::text(track.to_string())),
-                    ]);
-                    c.report(|pt| pt.run_action("midi.export".into(), params));
-                    cx.notify();
-                });
-            },
+            cx,
         );
     }
 

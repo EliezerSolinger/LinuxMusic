@@ -697,6 +697,13 @@ fn string_params(l: &StringLayout, s: usize, build: &Build, excite_pos: f32) -> 
     Ok(set.string_params(&base, &reference, build.age.clamp(0.0, 1.0)))
 }
 
+/// The string params of every string of a build: what its design tables are made for (the tool that makes the shipped
+/// tables, and the build's own prefetch, ask the same function).
+pub fn design_params(build: &Build, pluck_position: f32) -> Result<Vec<StringParams>, BuildError> {
+    let layout = build.layout();
+    (0..layout.count).map(|s| string_params(&layout, s, build, pluck_position)).collect()
+}
+
 /// The string set a build plays: flat when asked, else the model's own, else the reference roundwound.
 fn build_set(build: &Build) -> Result<StringSet, BuildError> {
     Ok(if build.flatwound {

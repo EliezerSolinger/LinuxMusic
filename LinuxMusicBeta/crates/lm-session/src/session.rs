@@ -351,6 +351,8 @@ struct PendingRecording {
 #[derive(Debug)]
 struct RecordStart {
     since: HostTime,
+    /// False for a recording of MIDI alone: no audio file is made, so there is no device arm to wait for
+    audio: bool,
 }
 
 /// The session
@@ -435,6 +437,8 @@ pub struct Session {
     /// Where the cursor was when playing began: where Stop goes back to (F-REG-004)
     play_origin: Option<i64>,
     recording_tracks: Vec<NodeId>,
+    /// A recording (audio, MIDI or both) was started and not yet stopped: Record again punches
+    record_live: bool,
     /// The waveforms of the takes being written (U3)
     live: crate::recording::LiveTakes,
     /// The recordings whose takes are being closed: all of one recording enter the tree in one transaction
@@ -522,6 +526,9 @@ fn interface_document(tree: Option<Value>) -> Result<Document> {
 /// The interface document's type: an object of anything (zoom, scroll, windows), kept as it is
 pub const INTERFACE_TYPE: &str = "interface";
 
+/// The interface document's `library` object
+const LIBRARY_TYPE: &str = "interface.library";
+
 /// The interface document's own registry: never mixed with the project's, so the saved project's `versions` lists
 /// only the project's types
 fn interface_schemas() -> Result<Arc<SchemaRegistry>> {
@@ -533,7 +540,17 @@ fn interface_schemas() -> Result<Arc<SchemaRegistry>> {
             .field(lm_state::FieldSpec::new("selection", lm_state::FieldKind::Any).default(Value::empty_object()))
             // Step recording's cursor `{item, at, step}` and the item a recording goes into (I-21.4); null when off
             .field(lm_state::FieldSpec::new("stepRecord", lm_state::FieldKind::Any).default(Value::NULL))
-            .field(lm_state::FieldSpec::new("recordInto", lm_state::FieldKind::Any).default(Value::NULL)),
+            .field(lm_state::FieldSpec::new("recordInto", lm_state::FieldKind::Any).default(Value::NULL))
+            // The Library's state (the Biblioteca): its dock collapsed, the tab and the samples mode it shows, and
+            // whether it lists hidden files
+            .field(lm_state::FieldSpec::new("library", lm_state::FieldKind::Object(LIBRARY_TYPE))),
+    )?;
+    registry.add(
+        lm_state::NodeSchema::new(LIBRARY_TYPE, 1)
+            .field(lm_state::FieldSpec::bool("collapsed", false))
+            .field(lm_state::FieldSpec::choice("tab", &["samples", "presets", "projects", "favorites"], "samples"))
+            .field(lm_state::FieldSpec::choice("samples", &["programa", "projeto"], "programa"))
+            .field(lm_state::FieldSpec::bool("hidden", false)),
     )?;
     registry.check_complete()?;
     Ok(Arc::new(registry))
@@ -746,6 +763,7 @@ impl Session {
             record_start: None,
             play_origin: None,
             recording_tracks: Vec::new(),
+            record_live: false,
             live: crate::recording::LiveTakes::default(),
             recordings: std::collections::BTreeMap::new(),
             recording_serial: 0,
@@ -2009,8 +2027,7 @@ impl Session {
         self.report_render_panics();
         // Recording waits for the device to arm (lm-io: the first blocks would be lost otherwise)
         if let Some(rs) = &self.record_start
-            && let Some(device) = self.device.as_ref()
-            && device.is_armed()
+            && (!rs.audio || self.device.as_ref().is_some_and(|d| d.is_armed()))
         {
             let _ = rs.since;
             self.record_start = None;
@@ -2580,7 +2597,10 @@ impl Session {
         let (unused, templates) = self.slow_status();
         let project = Value::object([
             // an unsaved project is just "untitled" to the interface: its folder's unique id is an internal detail
-            ("name", Value::text(if self.project.untitled { "untitled".to_owned() } else { self.project.folder.name() })),
+            (
+                "name",
+                Value::text(if self.project.untitled { "untitled".to_owned() } else { self.project.folder.name() }),
+            ),
             ("untitled", Value::bool(self.project.untitled)),
             ("folder", Value::text(self.project.folder.root().display().to_string())),
             ("readOnly", Value::bool(self.project.read_only)),
@@ -2658,6 +2678,8 @@ impl Session {
         self.audition_clear();
         let was_playing = self.telemetry.position.playing || self.record_start.is_some();
         let _ = self.engine.commands().send(Command::Stop);
+        // Recording off before the cursor goes back: the engine refuses to locate while it records
+        let _ = self.engine.commands().send(Command::Record { on: false });
         let origin = self.play_origin.take();
         if was_playing {
             let back = match self.preferences.get(&["interface", "stopBehavior"]).and_then(Value::as_text) {
@@ -2670,7 +2692,7 @@ impl Session {
             }
         }
         self.record_start = None;
-        let _ = self.engine.commands().send(Command::Record { on: false });
+        self.record_live = false;
         if let Some(d) = self.device.as_mut() {
             d.disarm();
         }
@@ -2695,7 +2717,7 @@ impl Session {
         }
         // Recording is already running and the music plays: the button punches out, and in again (F-REC-021); the
         // take goes on until Stop
-        if self.telemetry.position.playing && self.device.as_ref().is_some_and(|d| d.is_armed()) {
+        if self.telemetry.position.playing && (self.record_live || self.device.as_ref().is_some_and(|d| d.is_armed())) {
             let on = !self.telemetry.position.recording;
             let _ = self.engine.commands().send(Command::Record { on });
             return Ok(());
@@ -2703,6 +2725,8 @@ impl Session {
         let device_inputs = self.device.as_ref().and_then(|d| d.info()).map(|i| i.inputs);
         let mut tracks: Vec<(NodeId, Vec<u16>)> = Vec::new();
         let mut refused = 0usize;
+        // Armed instrument tracks with no audio input: their notes are recorded by the MIDI recorder, no audio file
+        let mut midi_only = 0usize;
         // The tracks recorded after their channel's effects read the renderer's taps, not the device (F-REC-011)
         let wet = lm_compile::wet_taps(self.document.root());
         for t in self.document.root().get("tracks").map(|l| l.items().cloned().collect::<Vec<_>>()).unwrap_or_default()
@@ -2721,9 +2745,9 @@ impl Session {
                     l.items().filter_map(Value::as_int).map(|c| u16::try_from((c - 1).max(0)).unwrap_or(0)).collect()
                 })
                 .unwrap_or_default();
-            if instrument {
-                // The notes are recorded by the MIDI recorder; the audio file only carries the take (as before)
-                tracks.push((id, if channels.is_empty() { vec![0] } else { channels }));
+            if instrument && channels.is_empty() {
+                // The notes are recorded by the MIDI recorder: no audio file, no microphone it never chose
+                midi_only += 1;
                 continue;
             }
             // F-REC-004: an audio track armed without an input, or with one the device does not have, says so
@@ -2747,8 +2771,14 @@ impl Session {
             };
             tracks.push((id, channels));
         }
-        if tracks.is_empty() {
+        if tracks.is_empty() && midi_only == 0 {
             return Err(err(if refused > 0 { "session.record.no_input" } else { "session.record.no_track" }));
+        }
+        if tracks.is_empty() {
+            self.recording_tracks.clear();
+            self.record_start = Some(RecordStart { since: self.clock.now(), audio: false });
+            self.record_live = true;
+            return Ok(());
         }
         let audio = self.project.folder.audio();
         let total: usize = tracks.iter().map(|(_, c)| c.len()).sum();
@@ -2786,7 +2816,8 @@ impl Session {
             shift,
         );
         self.recording_tracks = tracks.into_iter().map(|(id, _)| id).collect();
-        self.record_start = Some(RecordStart { since: self.clock.now() });
+        self.record_start = Some(RecordStart { since: self.clock.now(), audio: true });
+        self.record_live = true;
         Ok(())
     }
 
@@ -2917,8 +2948,10 @@ impl Session {
 
     /// A take on the disk: it waits for the other takes of its recording (a recovered one goes alone)
     fn take_finalized(&mut self, recording: u64, f: FinalizedTake) {
-        if let Ok(data) = lm_io::load_file(&f.take.path, &Cancel::new(), &Progress::new()) {
-            self.resources.loaded(f.key.clone(), data, f.peaks.clone());
+        // The audio is loaded by the resource store's own worker (never decoded on this thread, and a take longer
+        // than 30 s stays on the disk and is streamed, P-32): the item shows its loading state until then
+        if let Ok(resource) = Resource::new("audio", &f.key) {
+            self.request(&resource);
         }
         if recording == 0 {
             self.commit_recording(vec![f]);
@@ -2959,13 +2992,8 @@ impl Session {
             gaps += take.gaps.len();
             let track = take.tracks.first().and_then(|t| NodeId::parse(t).ok()).filter(|t| self.document.exists(*t));
             for planned in crate::recording::plan_items(take, layered) {
-                let item = crate::recording::audio_item(
-                    map.as_ref().ok(),
-                    &planned,
-                    &resource,
-                    take.latency + take.pdc,
-                    &take.gaps,
-                );
+                let item =
+                    crate::recording::audio_item(map.as_ref().ok(), &planned, &resource, take.shift(), &take.gaps);
                 placed.push((track, item));
             }
         }
@@ -2978,6 +3006,8 @@ impl Session {
             self.telemetry.recording.clear();
         }
         let mut recovered_track = false;
+        // The readable name of each recorded file, in the order the items were made
+        let mut named: Vec<(Value, String)> = Vec::new();
         let midi_take = self.midi_take_for_commit();
         let result = self.document.transact_as(Label::new("session.take"), Origin::Recording, |e| {
             let mut recovered: Option<NodeId> = None;
@@ -2995,8 +3025,25 @@ impl Session {
                         }
                     },
                 };
-                let items = e.find(t).and_then(|n| n.get("items").map(Value::len)).unwrap_or(0);
-                e.insert(t, "items", items, item.clone())?;
+                let (items, track_name) = e
+                    .find(t)
+                    .map(|n| {
+                        (
+                            n.get("items").map_or(0, Value::len),
+                            n.get("name").and_then(Value::as_text).unwrap_or("").to_owned(),
+                        )
+                    })
+                    .unwrap_or_default();
+                let made = e.insert(t, "items", items, item.clone())?;
+                // The take's name, as the file lists in other programs: "<track>-<number on the track>"
+                let taken = e.find(t).map_or(0, |n| {
+                    n.get("items").map_or(0, |l| {
+                        l.items().filter(|i| i.get("kind").and_then(Value::as_text) == Some("audio")).count()
+                    })
+                });
+                let name = if track_name.is_empty() { format!("{taken}") } else { format!("{track_name}-{taken}") };
+                e.set(made, &[PathStep::key("name")], Value::text(name.clone()))?;
+                named.push((item.clone(), name));
             }
             recovered_track = recovered.is_some();
             // I-21: the MIDI take joins here (one undo removes the whole recording)
@@ -3007,6 +3054,16 @@ impl Session {
         });
         match result {
             Ok(_) => {
+                // The files are content-addressed (`audio/<hash>.<ext>`); the name the user knows the take by goes
+                // beside it, `audio/<hash>.name`, for the lists of the project's files (the Library)
+                for (item, name) in &named {
+                    let source = item
+                        .at_path(&[PathStep::key("lanes"), PathStep::Index(0), PathStep::key("source")])
+                        .and_then(Value::as_resource);
+                    if let Some(r) = source {
+                        let _ = std::fs::write(self.project.folder.audio().join(format!("{}.name", r.key())), name);
+                    }
+                }
                 if recovered_track {
                     self.notices.warn("session.take.recovered_track", Vec::new());
                 }

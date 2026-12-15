@@ -1,0 +1,467 @@
+//! A musician's recording session through the interface on the real program (the real document and engine on the
+//! Dummy device with a noise on its inputs): what the user does and what they would see (docs/gravacao-auditoria.md,
+//! "Perspectiva do usuário"). Mouse and keys are GPUI's in-process simulated events, never the screen's
+
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, Modifiers, TestAppContext, VisualTestContext, point, px};
+use lm_port::{CorePort, Loading, NodeId, Target, Value};
+use lm_session::{FanNoise, LocalPort, Session, SessionConfig};
+
+use crate::actions::keys_for_platform;
+use crate::core::Core;
+use crate::model;
+use crate::tests_app::folder;
+use crate::workspace::{self, Workspace};
+
+fn open_with_input<'a>(
+    cx: &'a mut TestAppContext,
+    song: &std::path::Path,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    let mut config = SessionConfig::headless(song.with_file_name("untitled")).expect("config");
+    config.dummy_source = Some(|| Box::new(FanNoise::default()));
+    let mut session = Session::new(config).expect("a session");
+    session.create(song.to_path_buf()).expect("a new project");
+    let port = LocalPort::new(session);
+    let prefs = port.preferences().clone();
+    cx.update(|cx| workspace::start(cx, &prefs));
+    let mut p: Option<Box<dyn CorePort>> = Some(Box::new(port));
+    let (ws, vcx) = cx.add_window_view(move |window, cx| Workspace::new(p.take().unwrap(), window, cx));
+    vcx.run_until_parked();
+    (ws, vcx)
+}
+
+fn core(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Core> {
+    ws.read_with(cx, |ws, _| ws.core.clone())
+}
+
+fn root(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Value {
+    core(ws, cx).read_with(cx, |c, _| c.port().root().clone())
+}
+
+fn run_for(cx: &mut VisualTestContext, wall: Duration) {
+    let end = Instant::now() + wall;
+    while Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+        cx.executor().advance_clock(Duration::from_millis(10));
+        cx.run_until_parked();
+    }
+}
+
+fn run_until(cx: &mut VisualTestContext, what: &str, mut f: impl FnMut(&mut VisualTestContext) -> bool) {
+    let end = Instant::now() + Duration::from_secs(20);
+    while !f(cx) {
+        assert!(Instant::now() < end, "waited for: {what}");
+        run_for(cx, Duration::from_millis(20));
+    }
+}
+
+fn click(cx: &mut VisualTestContext, selector: &str) {
+    let s: &'static str = lm_port::intern(selector);
+    let p = cx.debug_bounds(s).unwrap_or_else(|| panic!("{selector} is drawn")).center();
+    cx.simulate_click(p, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn keys(cx: &mut VisualTestContext, k: &str) {
+    cx.simulate_keystrokes(&keys_for_platform(k));
+    cx.run_until_parked();
+}
+
+fn tracks(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<model::TrackView> {
+    model::tracks(&root(ws, cx))
+}
+
+fn telemetry<T>(ws: &Entity<Workspace>, cx: &mut VisualTestContext, f: impl FnOnce(&lm_port::TelemetryView) -> T) -> T {
+    core(ws, cx).read_with(cx, |c, _| f(c.port().telemetry()))
+}
+
+/// The musician: a new audio track, armed, the meter alive before recording, a take with a count-in, its undo and
+/// redo, a drag, a split, and the project saved and opened again
+#[gpui::test]
+fn a_musician_records_a_take_and_edits_it(cx: &mut TestAppContext) {
+    let song = folder("rec-session");
+    let (ws, cx) = open_with_input(cx, &song);
+
+    // 1. a new audio track: what the user wants is to arm it and play, so it must already have an input
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
+    click(cx, "add-audio-track");
+    run_for(cx, Duration::from_millis(100));
+    let notes = core(&ws, cx).update(cx, |c, _| c.take_errors());
+    let t = tracks(&ws, cx).pop().unwrap_or_else(|| panic!("the new track: {notes:?}"));
+    assert!(!t.input.is_empty(), "a new audio track listens to an input (REAPER: the first one), not to nothing");
+
+    // 2. arming it: the track shows it is armed, and the input meter moves without playing
+    click(cx, &format!("arm-{}", t.index));
+    assert!(tracks(&ws, cx)[t.index].armed, "the arm button arms");
+    run_until(cx, "the input meter moves", |cx| telemetry(&ws, cx, |t| t.inputs.iter().any(|l| *l > 0.001)));
+
+    // 3. the count-in: one bar (the chip cycles 0, 1, 2), then Record
+    click(cx, "countin");
+    assert_eq!(model::song(&root(&ws, cx)).count_in, 1);
+    run_for(cx, Duration::from_millis(400));
+    click(cx, "rec");
+    run_until(cx, "the count-in is announced", |cx| telemetry(&ws, cx, |t| t.counting_in));
+    run_until(cx, "the take is recording", |cx| telemetry(&ws, cx, |t| t.position.recording && !t.counting_in));
+    run_until(cx, "the live take grows", |cx| telemetry(&ws, cx, |t| t.recording.iter().any(|r| r.length > 4800)));
+    assert!(tracks(&ws, cx)[t.index].items.is_empty(), "the item enters the tree at Stop; the live take is drawn");
+    keys(cx, "shift-space");
+    run_until(cx, "the take is an item", |cx| tracks(&ws, cx)[t.index].items.len() == 1);
+    let item = tracks(&ws, cx)[t.index].items[0].clone();
+    assert!(item.audio && item.length > 0);
+    assert_eq!(item.comp.len(), 1, "a take with no comp written shows (and plays) its newest lane over the whole item");
+    assert_eq!(item.comp[0].lane, Some(item.lanes[0].id));
+    assert!(item.name.contains(&*t.name), "the take is named after its track: {:?}", item.name);
+    assert_eq!(item.start, 0, "the count-in is not in the take");
+    assert!(!telemetry(&ws, cx, |t| t.position.recording), "recording is over");
+    // its waveform can be drawn: the peaks of the file are there (the live ones were handed over)
+    let resource = item.lanes[0].source.clone().expect("the take's file");
+    run_until(cx, "the take's peaks", |cx| {
+        let r = resource.clone();
+        core(&ws, cx).update(cx, |c, _| matches!(c.port_mut().peaks(&r, 3, 0, 64), lm_port::Pending::Ready(Ok(_))))
+    });
+
+    // 4. undo takes the whole take away, redo brings it back
+    keys(cx, "secondary-z");
+    assert!(tracks(&ws, cx)[t.index].items.is_empty(), "undo");
+    keys(cx, "secondary-shift-z");
+    assert_eq!(tracks(&ws, cx)[t.index].items.len(), 1, "redo");
+
+    // 5. dragging the item along the timeline moves it, snapped
+    let comp = ws.read_with(cx, |ws, _| ws.composition.clone());
+    let p = comp.read_with(cx, |c, _| c.item_point(item.id)).expect("the take is drawn");
+    cx.simulate_click(p, Modifiers::none());
+    cx.run_until_parked();
+    cx.simulate_mouse_down(p, gpui::MouseButton::Left, Modifiers::none());
+    for k in 1..=10 {
+        cx.simulate_mouse_move(point(p.x + px(12.0 * k as f32), p.y), gpui::MouseButton::Left, Modifiers::none());
+    }
+    cx.simulate_mouse_up(point(p.x + px(120.0), p.y), gpui::MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    let moved = tracks(&ws, cx)[t.index].items[0].start;
+    assert!(moved > 0 && moved % 960 == 0, "moved to {moved}, on the beat");
+    keys(cx, "secondary-z");
+    assert_eq!(tracks(&ws, cx)[t.index].items[0].start, 0, "undo puts it back exactly");
+
+    // 6. split at the cursor
+    let it = tracks(&ws, cx)[t.index].items[0].clone();
+    core(&ws, cx).update(cx, |c, _| {
+        c.port_mut().run_action("transport.locate".into(), Value::int(it.start + it.length / 2)).ok()
+    });
+    run_for(cx, Duration::from_millis(100));
+    comp.update(cx, |c, _| c.selected_item = Some(it.id));
+    keys(cx, "s");
+    assert_eq!(tracks(&ws, cx)[t.index].items.len(), 2, "split");
+
+    // 7. saved and opened again: the same project, the files in place
+    keys(cx, "secondary-s");
+    run_for(cx, Duration::from_millis(300));
+    let before = root(&ws, cx).without("meta");
+    core(&ws, cx).update(cx, |c, _| {
+        let _ = c
+            .port_mut()
+            .run_action("project.open".into(), Value::object([("folder", Value::text(song.to_string_lossy()))]));
+    });
+    run_until(cx, "the project opens", |cx| {
+        core(&ws, cx).read_with(cx, |c, _| c.port().loading(&Target::Project)) == Loading::Ready
+    });
+    assert_eq!(root(&ws, cx).without("meta"), before, "the reopened project is the saved one");
+    let _: Option<NodeId> = None;
+    let _ = std::fs::remove_dir_all(&song);
+}
+
+/// A musician's overdub session through the interface: a guide, loop takes on a second track (the take switch, crop),
+/// a nudge, a fade, a few more overdubs, undo of each step, save and reopen
+#[gpui::test]
+fn a_musician_overdubs_through_the_interface(cx: &mut TestAppContext) {
+    let song = folder("rec-overdub");
+    let (ws, cx) = open_with_input(cx, &song);
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| t.inputs.len() >= 2));
+    let comp = ws.read_with(cx, |ws, _| ws.composition.clone());
+    let set = |ws: &Entity<Workspace>, cx: &mut VisualTestContext, path: &[&str], v: Value| {
+        core(ws, cx).update(cx, |c, _| {
+            c.report(|pt| pt.apply(lm_port::Label::new("test"), vec![lm_port::EditOp::set(lm_port::ROOT, path, v)]));
+        });
+        cx.run_until_parked();
+    };
+
+    // the guide: one take on track 1
+    click(cx, "add-audio-track");
+    click(cx, "add-audio-track");
+    run_for(cx, Duration::from_millis(200));
+    assert_eq!(tracks(&ws, cx).len(), 2);
+    assert_eq!(tracks(&ws, cx).iter().map(|t| t.input.clone()).collect::<Vec<_>>(), vec![vec![1], vec![2]]);
+    click(cx, "arm-0");
+    run_for(cx, Duration::from_millis(300));
+    keys(cx, "r");
+    run_until(cx, "recording", |cx| telemetry(&ws, cx, |t| t.position.recording));
+    run_for(cx, Duration::from_millis(1500));
+    keys(cx, "shift-space");
+    run_until(cx, "the guide", |cx| tracks(&ws, cx)[0].items.len() == 1);
+    run_for(cx, Duration::from_millis(400));
+    let guide = tracks(&ws, cx)[0].items[0].clone();
+    assert_eq!(comp.read_with(cx, |c, _| c.selected_item), Some(guide.id), "the new take is selected after Stop");
+
+    // overdub on track 2 over a one-bar loop: three laps become three takes of one item
+    click(cx, "arm-0");
+    click(cx, "arm-1");
+    assert!(!tracks(&ws, cx)[0].armed && tracks(&ws, cx)[1].armed);
+    set(&ws, cx, &["transport", "loop", "on"], Value::bool(true));
+    set(&ws, cx, &["transport", "loop", "from"], Value::int(0));
+    set(&ws, cx, &["transport", "loop", "to"], Value::int(1920));
+    run_for(cx, Duration::from_millis(300));
+    keys(cx, "r");
+    run_for(cx, Duration::from_millis(7000));
+    keys(cx, "shift-space");
+    run_until(cx, "the loop takes", |cx| tracks(&ws, cx)[1].items.len() == 1);
+    run_for(cx, Duration::from_millis(400));
+    let item = tracks(&ws, cx)[1].items[0].clone();
+    assert!(item.lanes.len() >= 3, "{} takes", item.lanes.len());
+    assert_eq!(item.comp.len(), 1, "the newest take plays");
+    assert_eq!(comp.read_with(cx, |c, _| c.selected_item), Some(item.id));
+
+    // the take switch on the item (the musician zooms in to see it): the next take plays; undo puts the newest back
+    comp.update(cx, |c, cx| {
+        c.view.ticks_per_px = 8.0;
+        cx.notify();
+    });
+    run_for(cx, Duration::from_millis(100));
+    let before = item.comp[0].lane;
+    click(cx, &format!("take-next-{}", item.id.number));
+    let after = tracks(&ws, cx)[1].items[0].comp[0].lane;
+    assert_ne!(before, after, "the switch changes the take that plays");
+    keys(cx, "secondary-z");
+    assert_eq!(tracks(&ws, cx)[1].items[0].comp[0].lane, before);
+
+    // a fade, and a nudge with the keys: each is its own undo step
+    set(&ws, cx, &["transport", "loop", "on"], Value::bool(false));
+    core(&ws, cx).update(cx, |c, _| {
+        c.report(|pt| {
+            pt.apply(lm_port::Label::new("Fade"), vec![lm_port::EditOp::set(item.id, &["fadeIn"], Value::int(240))])
+        });
+    });
+    assert_eq!(tracks(&ws, cx)[1].items[0].fade_in, 240);
+    let start = tracks(&ws, cx)[1].items[0].start;
+    keys(cx, "alt-right");
+    assert_ne!(tracks(&ws, cx)[1].items[0].start, start, "the item moved by the nudge key");
+    keys(cx, "secondary-z");
+    assert_eq!(tracks(&ws, cx)[1].items[0].start, start);
+
+    // crop to the active take: one layer left; undo brings the others back
+    core(&ws, cx).update(cx, |c, _| {
+        c.report(|pt| {
+            pt.run_action("clip.crop_to_take".into(), Value::object([("item", Value::text(item.id.to_string()))]))
+        });
+    });
+    run_for(cx, Duration::from_millis(100));
+    assert_eq!(tracks(&ws, cx)[1].items[0].lanes.len(), 1);
+    keys(cx, "secondary-z");
+    assert!(tracks(&ws, cx)[1].items[0].lanes.len() >= 3);
+
+    // four more overdubs on new tracks, each armed alone: the project stays responsive
+    let mut worst = Duration::ZERO;
+    for n in 0..4 {
+        click(cx, "add-audio-track");
+        run_for(cx, Duration::from_millis(150));
+        let count = tracks(&ws, cx).len();
+        for t in tracks(&ws, cx) {
+            if t.armed {
+                click(cx, &format!("arm-{}", t.index));
+            }
+        }
+        click(cx, &format!("arm-{}", count - 1));
+        keys(cx, "r");
+        let end = Instant::now() + Duration::from_millis(900);
+        while Instant::now() < end {
+            let t0 = Instant::now();
+            run_for(cx, Duration::from_millis(20));
+            worst = worst.max(t0.elapsed() - Duration::from_millis(20));
+        }
+        keys(cx, "shift-space");
+        run_until(cx, "the overdub", |cx| tracks(&ws, cx)[count - 1].items.len() == 1);
+        assert_eq!(tracks(&ws, cx).len(), 3 + n);
+    }
+    assert!(worst < Duration::from_millis(250), "a frame took {worst:?} while recording");
+
+    // saved and opened again: the same project
+    keys(cx, "secondary-s");
+    run_for(cx, Duration::from_millis(400));
+    let before = root(&ws, cx).without("meta");
+    core(&ws, cx).update(cx, |c, _| {
+        let _ = c
+            .port_mut()
+            .run_action("project.open".into(), Value::object([("folder", Value::text(song.to_string_lossy()))]));
+    });
+    run_until(cx, "the project opens", |cx| {
+        core(&ws, cx).read_with(cx, |c, _| c.port().loading(&Target::Project)) == Loading::Ready
+    });
+    assert_eq!(root(&ws, cx).without("meta"), before);
+    let _ = std::fs::remove_dir_all(&song);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Screenshots of a recording session (LM_SHOTS=<folder>), rendered offscreen with the pattern of tests/shots.rs: the
+// headless app context on the real text system, the window never shown, events dispatched on that window
+
+mod shots {
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, px, size};
+    use gpui_component::Root;
+    use lm_base::Label;
+    use lm_port::CorePort;
+    use lm_session::{LocalPort, Session, SessionConfig};
+    use lm_state::{PathStep, ROOT, Value};
+
+    use crate::workspace::{self, Workspace};
+
+    /// Short tone bursts, one every half second: a waveform that looks like a played part
+    #[derive(Default)]
+    struct Burst;
+
+    impl lm_io::DummySource for Burst {
+        fn fill(&mut self, first: u64, _: lm_base::HostTime, inputs: &mut [Vec<f32>], frames: usize) {
+            for (c, ch) in inputs.iter_mut().enumerate() {
+                for (i, x) in ch[..frames].iter_mut().enumerate() {
+                    let f = first + i as u64;
+                    let t = (f % 24_000) as f32 / 48_000.0;
+                    let env = (-t * 9.0).exp() * if f % 24_000 < 24_000 { 1.0 } else { 0.0 };
+                    let hz = 196.0 * (1.0 + c as f32 * 0.5);
+                    *x = (t * hz * std::f32::consts::TAU).sin() * env * 0.6;
+                }
+            }
+        }
+    }
+
+    fn context() -> HeadlessAppContext {
+        let text = Arc::new(gpui_apple::AppleTextSystem::new());
+        HeadlessAppContext::with_platform(text, Arc::new(()), || gpui_platform::current_headless_renderer())
+    }
+
+    fn open(cx: &mut HeadlessAppContext, port: Box<dyn CorePort>) -> AnyWindowHandle {
+        let prefs = port.preferences().clone();
+        cx.update(|cx| workspace::start(cx, &prefs));
+        let mut p = Some(port);
+        let handle = cx
+            .open_window(size(px(1280.), px(800.)), move |window, cx| {
+                let ws = cx.new(|cx| Workspace::new(p.take().unwrap(), window, cx));
+                cx.new(|cx| Root::new(ws, window, cx))
+            })
+            .expect("the window opens");
+        cx.run_until_parked();
+        handle.into()
+    }
+
+    fn run_for(cx: &mut HeadlessAppContext, wall: Duration) {
+        let end = Instant::now() + wall;
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+            cx.advance_clock(Duration::from_millis(10));
+            cx.run_until_parked();
+        }
+    }
+
+    fn shot(cx: &mut HeadlessAppContext, w: AnyWindowHandle, dir: &PathBuf, name: &str) {
+        cx.update_window(w, |_, window, _| window.refresh()).expect("the window");
+        cx.run_until_parked();
+        let img = cx.capture_screenshot(w).expect("the window renders");
+        img.save(dir.join(format!("{name}.png"))).expect("the PNG is written");
+        eprintln!("shot: {name}");
+    }
+
+    fn action(cx: &mut HeadlessAppContext, w: AnyWindowHandle, a: Box<dyn gpui::Action>) {
+        cx.update_window(w, |_, window, cx| window.dispatch_action(a, cx)).expect("the window takes the action");
+        cx.run_until_parked();
+    }
+
+    fn track(s: &mut Session, name: &str, channel: i64, armed: bool) {
+        let n = s.document().root().get("tracks").map_or(0, Value::len);
+        s.document_mut()
+            .transact(Label::new("shots.track"), |e| {
+                let input =
+                    Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(channel)]))]);
+                let t = Value::object([("name", Value::text(name)), ("armed", Value::bool(armed)), ("input", input)]);
+                e.insert(ROOT, "tracks", n, t)?;
+                Ok(())
+            })
+            .expect("track");
+    }
+
+    fn transport(s: &mut Session, path: &[&str], v: Value) {
+        let mut steps = vec![PathStep::key("transport")];
+        steps.extend(path.iter().map(|k| PathStep::key(*k)));
+        s.document_mut().transact(Label::new("shots.transport"), |e| e.set(ROOT, &steps, v)).expect("transport");
+    }
+
+    fn session(dir: &std::path::Path) -> Session {
+        let mut config = SessionConfig::headless(dir.join("untitled")).expect("config");
+        config.dummy_source = Some(|| Box::new(Burst));
+        let mut s = Session::new(config).expect("a session");
+        s.create(dir.join("Sessao")).expect("a project");
+        track(&mut s, "Violao", 1, true);
+        track(&mut s, "Voz", 2, false);
+        track(&mut s, "Baixo", 1, false);
+        let _ = s.settle(Duration::from_secs(10));
+        s
+    }
+
+    #[test]
+    fn recording_shots() {
+        let Some(dir) = std::env::var_os("LM_SHOTS").map(PathBuf::from) else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let scratch = std::env::temp_dir().join(format!("lm-rec-shots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&scratch);
+        std::fs::create_dir_all(&scratch).unwrap();
+
+        // 1. armed and idle: the meter lives, the armed track is told apart
+        let mut cx = context();
+        let w = open(&mut cx, Box::new(LocalPort::new(session(&scratch.join("a")))));
+        run_for(&mut cx, Duration::from_millis(800));
+        shot(&mut cx, w, &dir, "01-armed-idle");
+
+        // 2. Record (count-in off): the live take grows
+        action(&mut cx, w, Box::new(crate::actions::Record));
+        run_for(&mut cx, Duration::from_millis(1500));
+        shot(&mut cx, w, &dir, "02-recording-1s");
+        run_for(&mut cx, Duration::from_millis(1500));
+        shot(&mut cx, w, &dir, "03-recording-3s");
+
+        // 3. Stop: the item
+        action(&mut cx, w, Box::new(crate::actions::Stop));
+        run_for(&mut cx, Duration::from_millis(300));
+        shot(&mut cx, w, &dir, "04a-stopped-300ms");
+        run_for(&mut cx, Duration::from_millis(4000));
+        shot(&mut cx, w, &dir, "04-stopped-take");
+        drop(cx);
+
+        // 4. loop recording over a two-bar selection with punch on: takes
+        let mut s = session(&scratch.join("b"));
+        transport(&mut s, &["loop", "on"], Value::bool(true));
+        transport(&mut s, &["loop", "from"], Value::int(0));
+        transport(&mut s, &["loop", "to"], Value::int(3840));
+        transport(&mut s, &["punch", "on"], Value::bool(true));
+        transport(&mut s, &["punch", "from"], Value::int(960));
+        transport(&mut s, &["punch", "to"], Value::int(2880));
+        transport(&mut s, &["metronome", "countIn"], Value::int(1));
+        let mut cx = context();
+        let w = open(&mut cx, Box::new(LocalPort::new(s)));
+        run_for(&mut cx, Duration::from_millis(500));
+        shot(&mut cx, w, &dir, "05-loop-and-punch-set");
+        action(&mut cx, w, Box::new(crate::actions::Record));
+        run_for(&mut cx, Duration::from_millis(700));
+        shot(&mut cx, w, &dir, "06-count-in");
+        run_for(&mut cx, Duration::from_millis(7500));
+        shot(&mut cx, w, &dir, "07-loop-recording");
+        action(&mut cx, w, Box::new(crate::actions::Stop));
+        run_for(&mut cx, Duration::from_millis(2000));
+        shot(&mut cx, w, &dir, "08-loop-takes-done");
+        for _ in 0..3 {
+            action(&mut cx, w, Box::new(crate::actions::ZoomIn));
+        }
+        run_for(&mut cx, Duration::from_millis(300));
+        shot(&mut cx, w, &dir, "09-zoomed-take-switch");
+        let _ = std::fs::remove_dir_all(&scratch);
+    }
+}

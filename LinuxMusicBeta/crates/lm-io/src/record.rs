@@ -78,6 +78,10 @@ pub(crate) enum Marker {
     Span { file_frame: u64, sample: i64, frames: u64 },
     /// `frames` of silence go at `file_frame`: the capture lost them in an xrun (C2)
     Gap { file_frame: u64, frames: u64 },
+    /// File frames `file_frame..+frames` came from the device marked damaged (concealed or lost): kept, and marked
+    Damaged { file_frame: u64, frames: u64 },
+    /// The device's measured latency for its blocks settled at `lag` frames from `file_frame` on
+    Lag { file_frame: u64, lag: i64 },
     /// Input `input` had no room at `file_frame`: it stops there (I-11)
     Overflow { input: u16, file_frame: u64 },
     /// The take ends at `file_frame` (its length)
@@ -98,6 +102,61 @@ pub struct RecordSender {
     max_channel: usize,
     /// A span longer than this is sent in pieces, so `recording.json` knows the take proper even after a crash (U5)
     span_flush: u64,
+    /// What the device said of the block about to be captured ([`RecordSender::block_quality`])
+    quality: BlockQuality,
+    lags: LagFilter,
+}
+
+/// What a device says of one block it delivers: a remote input measures its own latency and knows when it concealed
+/// or lost packets (`docs/streaming-audio.md` 8). A card says nothing
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BlockQuality {
+    /// Frames between what the musician heard and this block, measured for it: `None` until measured
+    pub lag_frames: Option<i64>,
+    /// The block holds concealed or silent frames: a hole in the take, marked like a capture xrun
+    pub damaged: bool,
+}
+
+/// The lag the take is placed by: the median of the last blocks, moved only when it differs from the one in use by
+/// more than `step` frames (the packet size), so the take does not wander block by block. No allocation
+struct LagFilter {
+    recent: [i64; LAG_WINDOW],
+    count: usize,
+    next: usize,
+    applied: Option<i64>,
+    step: i64,
+}
+
+/// Blocks the median looks at (a second at 128-frame blocks)
+const LAG_WINDOW: usize = 128;
+
+impl LagFilter {
+    fn new() -> Self {
+        Self { recent: [0; LAG_WINDOW], count: 0, next: 0, applied: None, step: 64 }
+    }
+
+    fn reset(&mut self) {
+        self.count = 0;
+        self.next = 0;
+        self.applied = None;
+    }
+
+    /// A block's measured lag; `Some(lag)` when the lag in use moves
+    fn push(&mut self, lag: i64) -> Option<i64> {
+        self.recent[self.next] = lag;
+        self.next = (self.next + 1) % LAG_WINDOW;
+        self.count = (self.count + 1).min(LAG_WINDOW);
+        let mut window = self.recent;
+        let n = self.count;
+        let median = *window[..n].select_nth_unstable(n / 2).1;
+        match self.applied {
+            Some(a) if (median - a).abs() <= self.step => None,
+            _ => {
+                self.applied = Some(median);
+                Some(median)
+            }
+        }
+    }
 }
 
 struct SenderInput {
@@ -175,6 +234,8 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
         pending: None,
         max_channel,
         span_flush: u64::from(plan.rate),
+        quality: BlockQuality::default(),
+        lags: LagFilter::new(),
     };
     Ok((sender, RecordReceiver { plan, data, markers: mrx, failed }))
 }
@@ -188,6 +249,17 @@ impl RecordSender {
     /// True while a take is being written
     pub fn is_recording(&self) -> bool {
         self.take_open
+    }
+
+    /// What the device says of the block `capture` is about to take (a remote input's measured lag and its damaged
+    /// flag). Real-time safe. Call it before each `capture`; without it a block has no lag and is not damaged
+    pub fn block_quality(&mut self, quality: BlockQuality) {
+        self.quality = quality;
+    }
+
+    /// The frames the lag in use may differ from the measured median before it moves (the packet size; default 64)
+    pub fn set_lag_step(&mut self, frames: u32) {
+        self.lags.step = i64::from(frames);
     }
 
     /// One device block, after the renderer rendered it. `spans` and `gap` are the renderer's
@@ -214,7 +286,7 @@ impl RecordSender {
         }
         // Room for the worst case of this block, checked once: the markers never fill in the middle of a block
         self.marker_room = self.markers.slots();
-        if self.marker_room < MAX_SPANS + 4 + self.inputs.len() {
+        if self.marker_room < MAX_SPANS + 6 + self.inputs.len() {
             self.fail();
             return;
         }
@@ -231,6 +303,7 @@ impl RecordSender {
             for input in self.inputs.iter_mut() {
                 input.enabled = true;
             }
+            self.lags.reset();
         } else if let Some((_, lost)) = gap {
             let lost = u64::from(lost);
             self.push(Marker::Gap { file_frame: self.file_pos, frames: lost });
@@ -241,6 +314,15 @@ impl RecordSender {
                 *n += lost;
             }
             self.file_pos += lost;
+        }
+        let quality = std::mem::take(&mut self.quality);
+        if let Some(lag) = quality.lag_frames
+            && let Some(moved) = self.lags.push(lag)
+        {
+            self.push(Marker::Lag { file_frame: self.file_pos, lag: moved });
+        }
+        if quality.damaged {
+            self.push(Marker::Damaged { file_frame: self.file_pos, frames: frames as u64 });
         }
         for s in spans {
             let file_frame = self.file_pos + s.offset as u64;

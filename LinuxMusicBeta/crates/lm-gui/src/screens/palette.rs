@@ -57,42 +57,30 @@ pub fn screen_actions(d: Div, cx: &mut Context<Workspace>) -> Div {
         .on_action(cx.listener(|ws, _: &OpenNotes, window, cx| open(ws, Screen::Project, Some("notes"), window, cx)))
         .on_action(cx.listener(|ws, _: &OpenAbout, window, cx| open(ws, Screen::About, None, window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNotices, window, cx| open(ws, Screen::Notices, None, window, cx)))
-        // Import (F-PRJ-019, F-PRJ-020): the system's dialog when the files are local, at the cursor
-        .on_action(cx.listener(|ws, _: &ImportFiles, window, cx| {
+        // Import (F-PRJ-019, F-PRJ-020): the system's dialog, at the cursor
+        .on_action(cx.listener(|ws, _: &ImportFiles, _window, cx| {
             let core = ws.core.clone();
-            if super::files::local(&core, cx) {
-                super::files::choose(cx, "Import (MIDI, audio)", false, true, move |paths, cx| {
-                    let tick = {
-                        let p = core.read(cx).port();
-                        p.tempo_map().tick_at(p.telemetry().position.samples)
-                    };
-                    super::files::import_paths(&core, &paths, tick, cx);
-                });
-            } else {
-                open(ws, Screen::Project, Some("import"), window, cx);
-            }
+            // the dialog is this machine's in both modes: the files chosen are this machine's, and a remote core gets
+            // them by upload
+            super::files::choose(cx, "Import (MIDI, audio)", false, true, move |paths, cx| {
+                let tick = {
+                    let p = core.read(cx).port();
+                    p.tempo_map().tick_at(p.telemetry().position.samples)
+                };
+                super::files::import_paths(&core, &paths, tick, cx);
+            });
         }))
         // Export MIDI (F-PRJ-021)
-        .on_action(cx.listener(|ws, _: &ExportMidi, window, cx| {
+        .on_action(cx.listener(|ws, _: &ExportMidi, _window, cx| {
             let core = ws.core.clone();
-            if super::files::local(&core, cx) {
-                let (folder, name) = {
-                    let st = core.read(cx).port().status();
-                    let p = st.get("project");
-                    let t = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_text).unwrap_or("").to_string();
-                    (t("folder"), t("name"))
-                };
-                let folder = std::path::PathBuf::from(super::palette::expand_home(&folder));
-                super::files::choose_new(cx, &folder, &format!("{name}.mid"), move |path, cx| {
-                    core.update(cx, |c, cx| {
-                        let params = Value::object([("path", Value::text(path.display().to_string()))]);
-                        c.report(|pt| pt.run_action("midi.export".into(), params));
-                        cx.notify();
-                    });
-                });
-            } else {
-                open(ws, Screen::Project, Some("export_midi"), window, cx);
-            }
+            let (folder, name) = {
+                let st = core.read(cx).port().status();
+                let p = st.get("project");
+                let t = |k: &str| p.and_then(|p| p.get(k)).and_then(Value::as_text).unwrap_or("").to_string();
+                (t("folder"), t("name"))
+            };
+            let folder = std::path::PathBuf::from(super::palette::expand_home(&folder));
+            super::files::export_one(&core, "midi.export", Value::empty_object(), format!("{name}.mid"), &folder, cx);
         }))
 }
 

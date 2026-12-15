@@ -673,7 +673,30 @@ pub fn build_plain_instrument(state: &Value, spec: &ProcessSpec) -> Result<Eleme
     build_with(state, spec, true)
 }
 
+/// The design tables of the factory configurations, made by `examples/bass_tables.rs` and embedded: a first note of a
+/// factory string set finds its tables here instead of designing them
+static SHIPPED_TABLES: &[u8] = include_bytes!("../data/bass-design-tables.bin");
+
+static NO_SHIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the tests of a build that takes seconds (the loading state): the instrument plays without the shipped tables and
+/// without the folder of tables kept between runs (call it before the first instrument is built)
+pub fn without_shipped_tables() {
+    lm_modeling::resonate::set_table_cache_dir(None);
+    NO_SHIPPED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Registers the shipped tables once
+pub fn register_shipped_tables() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if NO_SHIPPED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    ONCE.call_once(|| lm_modeling::resonate::register_shipped_tables(SHIPPED_TABLES));
+}
+
 fn build_with(state: &Value, spec: &ProcessSpec, plain: bool) -> Result<ElementInstrument<BassSynth>> {
+    register_shipped_tables();
     let s = StateView::new(state);
     // a model that does not exist yet plays as the first one (a project that names it still opens); `model_status`
     // says which sounds

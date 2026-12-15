@@ -7,7 +7,7 @@
 //!     [--stems tracks|channels] [--loop] [--repeats N] [--range-ticks FROM:TO [--fast] [--warmup S]]
 //!     [--ogg-quality 0..10] [--mp3-kbps N] [--tail SECONDS]
 //! lm-headless info <project folder>
-//! lm-headless serve [<project folder>] [--device NAME] [--socket PATH] [--tcp ADDR] [--token TOKEN:ROLE]...
+//! lm-headless serve [<project folder>] [--device NAME] [--daemon] [--socket PATH] [--tcp ADDR] [--token TOKEN:ROLE]...
 //! lm-headless slice <new project folder> [--device NAME] [--seconds S] [--input N] [--block FRAMES]
 //! ```
 //!
@@ -72,7 +72,7 @@ fn positional(args: &[String]) -> Vec<String> {
 type Opened = (Value, Arc<lm_plugin::Registry>, Arc<lm_state::SchemaRegistry>);
 
 /// Flags that stand alone (every other flag takes a value)
-const SWITCHES: [&str; 3] = ["--loop", "--dither", "--fast"];
+const SWITCHES: [&str; 4] = ["--loop", "--dither", "--fast", "--daemon"];
 
 fn switch(args: &[String], name: &str) -> bool {
     args.iter().any(|a| a == name)
@@ -256,14 +256,31 @@ fn info(args: &[String]) -> Result<()> {
 
 fn serve(args: &[String]) -> Result<()> {
     let pos = positional(args);
-    let untitled = std::env::temp_dir().join("linuxmusic-headless");
+    // `--daemon`: the machine's server that the program's window starts and finds again (the project's untitled folder
+    // is the machine's data folder, the device and the block are the preferences', the socket is the machine's, and
+    // the standard input is not watched: the window closing or crashing never stops it; `app.shutdown` or a signal does)
+    let daemon = switch(args, "--daemon");
+    let untitled = if daemon {
+        lm_session::prefs::data_dir().join("untitled")
+    } else {
+        std::env::temp_dir().join("linuxmusic-headless")
+    };
     let mut config = SessionConfig::headless(untitled)?;
-    if let Some(device) = flag(args, "--device") {
-        config.device = platform_device(device);
-    }
     let (prefs, error) = lm_session::prefs::Preferences::load(lm_session::prefs::location());
     if let Some(e) = error {
         eprintln!("preferences: {e}");
+    }
+    if daemon && let Some(d) = lm_session::prefs::device_setup(&prefs) {
+        config.device = d;
+    }
+    if daemon && let Some(block) = prefs.int(&["audio", "block"]) {
+        config.block = u32::try_from(block).unwrap_or(256).clamp(16, 4096);
+    }
+    if daemon {
+        config.workers = std::thread::available_parallelism().map_or(2, |n| n.get().saturating_sub(2).clamp(1, 8));
+    }
+    if let Some(device) = flag(args, "--device") {
+        config.device = platform_device(device);
     }
     config.preferences = prefs;
     let mut session = Session::new(config)?;
@@ -273,10 +290,7 @@ fn serve(args: &[String]) -> Result<()> {
     let mut server_config = lm_remote::ServerConfig::new("lm-headless");
     server_config.socket = Some(match flag(args, "--socket") {
         Some(p) => PathBuf::from(p),
-        None => std::env::var_os("XDG_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(std::env::temp_dir)
-            .join("linuxmusic.sock"),
+        None => lm_session::prefs::server_socket(),
     });
     if let Some(addr) = flag(args, "--tcp") {
         server_config.tcp = Some(addr.parse().map_err(|_| Error::new("headless.tcp").arg("address", addr.as_str()))?);
@@ -296,12 +310,18 @@ fn serve(args: &[String]) -> Result<()> {
     let mut port = lm_session::LocalPort::new(session);
     // Ends when the standard input closes (a supervisor, or ^D)
     let (tx, rx) = std::sync::mpsc::channel::<()>();
-    std::thread::spawn(move || {
-        let mut sink = Vec::new();
-        let _ = std::io::stdin().read_to_end(&mut sink);
-        let _ = tx.send(());
-    });
-    eprintln!("serving; close the standard input to stop");
+    if daemon {
+        // a daemon has no terminal and its input is not watched: `app.shutdown` ends it (a signal kills it without the
+        // final save; the session's journal brings the project back at the next start)
+        eprintln!("serving as the machine's server; `app.shutdown` stops it");
+    } else {
+        std::thread::spawn(move || {
+            let mut sink = Vec::new();
+            let _ = std::io::stdin().read_to_end(&mut sink);
+            let _ = tx.send(());
+        });
+        eprintln!("serving; close the standard input to stop");
+    }
     loop {
         use lm_port::CorePort;
         port.pump();
@@ -314,7 +334,7 @@ fn serve(args: &[String]) -> Result<()> {
             let failed = if f.ok { "" } else { " (failed)" };
             eprintln!("operation: {} {:?} in {:?}{failed}", f.label, f.target, f.took);
         }
-        if rx.try_recv().is_ok() {
+        if rx.try_recv().is_ok() || server.quit_requested() {
             break;
         }
         std::thread::sleep(lm_session::PUMP_PERIOD);

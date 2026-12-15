@@ -68,6 +68,8 @@ jobs:
         run: ci/run.sh python3 ci/check-workspace-deps.py
       - name: The core never depends on a GUI crate
         run: ci/run.sh python3 ci/check-core-no-gui.py
+      - name: Baseline x86-64 (the thin client's CPU has no SSE4.1 or AVX)
+        run: ci/run.sh python3 ci/check-baseline-x86.py
       - name: Lint the CI files (yamllint, shellcheck, actionlint)
         working-directory: .
         run: |

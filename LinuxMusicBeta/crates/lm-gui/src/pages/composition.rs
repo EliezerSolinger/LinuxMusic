@@ -21,7 +21,7 @@ use lm_port::{EditOp, Feed, HostTime, Label, NodeId, PathStep, Ref, Resource, Ta
 use lm_time::TempoMap;
 
 use crate::actions::{
-    ArrCopy, ArrCut, ArrPaste, BarLeft, BarRight, DeleteItem, Duplicate, EmptyItem, Glue, InsertBar, OpenItem,
+    ArrCopy, ArrCut, ArrPaste, BarLeft, BarRight, DeleteItem, NudgeLeft, NudgeLeftFine, NudgeRight, NudgeRightFine, Duplicate, EmptyItem, Glue, InsertBar, OpenItem,
     RemoveBar, SelectAllItems, SelectNoItems, Split, TempoHere, ToolDraw, ToolKnife, ToolSelect, ZoomIn, ZoomOut,
     ZoomReset,
 };
@@ -130,6 +130,9 @@ pub struct CompositionPage {
     tempo: tempo::TempoLane,
     /// The interface's state (I-3.8): which tracks show their take lanes and their automation, the track height
     show_takes: HashSet<NodeId>,
+    /// A recording was seen: when it ends, the audio item that appears is selected (REAPER selects the new take)
+    recording_seen: Option<Instant>,
+    known_items: HashSet<NodeId>,
     show_automation: HashSet<NodeId>,
     pub track_h: f32,
     /// The height a track was dragged to (F-TRK-030); the others have `track_h`
@@ -232,6 +235,8 @@ impl CompositionPage {
             cursor_drag: false,
             tempo: tempo::TempoLane::default(),
             show_takes: HashSet::new(),
+            recording_seen: None,
+            known_items: HashSet::new(),
             show_automation: HashSet::new(),
             track_h: view::TRACK_H,
             track_heights: HashMap::new(),
@@ -347,6 +352,32 @@ impl CompositionPage {
         let op = EditOp::set(d.track, &["volume"], Value::real(view::travel_to_gain(t)).unwrap_or_default());
         self.core.update(cx, |core, _| core.gesture_apply(self.drag.as_ref().unwrap().gesture, vec![op]));
         cx.notify();
+    }
+
+    /// The selected items by `ms` milliseconds (negative: back), as the tempo map has them, one undo step: the fine
+    /// adjustment that tightens a take's timing
+    fn nudge(&mut self, ms: i64, cx: &mut Context<Self>) {
+        let mut ids: Vec<NodeId> = self.ed.selection.iter().copied().collect();
+        if ids.is_empty() {
+            ids.extend(self.selected_item);
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let tracks = self.tracks(cx);
+        let delta = {
+            let port = self.core.read(cx).port();
+            let map = port.tempo_map();
+            let rate = i64::from(port.telemetry().position.sample_rate);
+            let first = tracks.iter().flat_map(|t| t.items.iter()).find(|i| ids.contains(&i.id)).map_or(0, |i| i.start);
+            let from = map.sample_at(first);
+            map.tick_at(from + rate * ms / 1000) - first
+        };
+        if delta == 0 {
+            return;
+        }
+        let items = Value::list(ids.iter().map(|i| Value::text(i.to_string())));
+        self.action("clip.relocate", Value::object([("items", items), ("delta", Value::int(delta))]), cx);
     }
 
     fn toggle(&mut self, track: NodeId, key: &str, now: bool, cx: &mut Context<Self>) {
@@ -555,6 +586,28 @@ impl Render for CompositionPage {
             self.selected_item = None;
         }
         let tracks = self.tracks(cx);
+        {
+            let recording = !self.core.read(cx).port().telemetry().recording.is_empty();
+            if recording {
+                self.recording_seen = Some(now);
+            } else if let Some(at) = self.recording_seen {
+                let fresh = tracks
+                    .iter()
+                    .flat_map(|t| t.items.iter())
+                    .filter(|i| i.audio && !self.known_items.contains(&i.id))
+                    .last()
+                    .map(|i| i.id);
+                if let Some(id) = fresh {
+                    self.selected_item = Some(id);
+                    self.recording_seen = None;
+                } else if now.duration_since(at).as_secs() > 15 {
+                    self.recording_seen = None;
+                }
+            }
+            if self.recording_seen.is_none() {
+                self.known_items = tracks.iter().flat_map(|t| t.items.iter().map(|i| i.id)).collect();
+            }
+        }
         let rows = layout(&tracks, self.track_h, &self.track_heights, &self.show_takes, &self.show_automation);
         let content_h = rows.last().map_or(0.0, |r| (r.top + r.h) as f64);
         if let Some(v) = self.core.read(cx).bench.view(now) {
@@ -617,6 +670,10 @@ impl Render for CompositionPage {
             .on_action(cx.listener(|p, _: &Glue, _, cx| p.glue(cx)))
             .on_action(cx.listener(|p, _: &SelectAllItems, _, cx| p.select_all(cx)))
             .on_action(cx.listener(|p, _: &SelectNoItems, _, cx| p.select_none(cx)))
+            .on_action(cx.listener(|p, _: &NudgeLeft, _, cx| p.nudge(-10, cx)))
+            .on_action(cx.listener(|p, _: &NudgeRight, _, cx| p.nudge(10, cx)))
+            .on_action(cx.listener(|p, _: &NudgeLeftFine, _, cx| p.nudge(-1, cx)))
+            .on_action(cx.listener(|p, _: &NudgeRightFine, _, cx| p.nudge(1, cx)))
             .on_action(cx.listener(|p, _: &BarLeft, _, cx| p.cursor_bar(-1, cx)))
             .on_action(cx.listener(|p, _: &BarRight, _, cx| p.cursor_bar(1, cx)))
             .on_action(cx.listener(|p, _: &InsertBar, _, cx| p.shift_bar(true, cx)))
@@ -966,8 +1023,22 @@ impl CompositionPage {
             crate::screens::effect_picker::open_new_track(self.core.clone(), cx);
             return;
         }
-        let n = self.tracks(cx).len();
-        let node = Value::object([("name", Value::text(trf("Audio {0}", &[&(n + 1)])))]);
+        let existing = self.tracks(cx);
+        let n = existing.len();
+        // A new audio track listens to the first device input no other audio track listens to (the last one is
+        // shared when they are all taken), so arming it is all the musician has to do. No input on the device: none
+        let device_inputs = self.core.read(cx).port().telemetry().inputs.len() as i64;
+        let taken: Vec<i64> =
+            existing.iter().filter(|t| t.instrument.is_none() && !t.folder).flat_map(|t| t.input.clone()).collect();
+        let free = (1..=device_inputs).find(|c| !taken.contains(c)).or((device_inputs > 0).then_some(device_inputs));
+        let mut fields = vec![("name", Value::text(trf("Audio {0}", &[&(n + 1)])))];
+        if let Some(channel) = free {
+            fields.push((
+                "input",
+                Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(channel)]))]),
+            ));
+        }
+        let node = Value::object(fields);
         self.apply(
             "Add audio track",
             vec![EditOp::Insert { temp: 0, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index: n, node }],
@@ -983,6 +1054,8 @@ impl CompositionPage {
             .debug_selector(move || format!("grip-{i}"))
             .w(px(22.))
             .h_full()
+            // armed: a red edge on the header, seen at a glance
+            .when(t.armed, |d| d.border_r_4().border_color(c(THEME.red)))
             .bg(c(t.color.unwrap_or_else(|| track_color(i))))
             .text_size(px(10.))
             .font_weight(FontWeight::BOLD)
@@ -1010,6 +1083,12 @@ impl CompositionPage {
             .border_color(c(THEME.line))
             .pl(px(r.depth as f32 * INDENT))
             .when(self.ed.track == Some(id), |d| d.bg(c(THEME.bg3)))
+            // armed: the whole header leans red (the number strip's edge alone is lost on a red track)
+            .when(t.armed, |d| {
+                let mut tint = c(THEME.red);
+                tint.a = 0.16;
+                d.bg(c(THEME.bg2).blend(tint))
+            })
             // a click anywhere on the header selects the track (F-ARR-012); the right button opens its menu
             .on_mouse_down(
                 MouseButton::Left,
@@ -1068,6 +1147,7 @@ impl CompositionPage {
         let takes_on = self.show_takes.contains(&id);
         let auto_on = self.show_automation.contains(&id);
         let monitor = t.monitor.clone();
+        let has_instrument = t.instrument.is_some();
         let compact = r.h < 50.0;
         let name = self.name_label(t, icon, cx);
         let first_row = div()
@@ -1078,21 +1158,38 @@ impl CompositionPage {
             .child(
                 button(SharedString::from(format!("r{i}")), "●", armed, THEME.red)
                     .debug_selector(move || format!("arm-{i}"))
+                    .tooltip(crate::screens::piano_roll::kit::tip(if armed {
+                        "Armed for recording (click to disarm)"
+                    } else {
+                        "Arm for recording"
+                    }))
                     .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, "armed", armed, cx)))
-                    // an instrument track's button has a menu on the right button (F-TRK-034)
-                    .when(t.instrument.is_some(), |b| {
-                        b.on_mouse_down(
-                            MouseButton::Right,
-                            cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
-                                cx.stop_propagation();
+                    // an instrument track's button has a menu on the right button (F-TRK-034); an audio track's opens
+                    // what its arming depends on: the input and recording after the effects
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            if has_instrument {
                                 p.open_arm_menu(id, ev.position, cx)
-                            }),
-                        )
-                    }),
+                            } else {
+                                p.open_io_menu(id, ev.position, cx)
+                            }
+                        }),
+                    ),
             )
             // armed with no input to record from (F-REC-004)
             .when(armed && t.instrument.is_none() && t.input.is_empty(), |d| {
-                d.child(div().text_size(px(11.)).text_color(c(THEME.yellow)).child("⚠"))
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("no-input-{i}")))
+                        .text_size(px(11.))
+                        .text_color(c(THEME.yellow))
+                        .tooltip(crate::screens::piano_roll::kit::tip(
+                            "Armed with no input: choose one in the I/O button",
+                        ))
+                        .child("⚠"),
+                )
             })
             .child(self.activity_lamp(t, main_out, main_to, core, cx))
             .child(name)
@@ -1167,8 +1264,29 @@ impl CompositionPage {
                                     &*monitor == "on",
                                     THEME.blue,
                                 )
+                                .debug_selector(move || format!("mon-{i}"))
+                                .tooltip(crate::screens::piano_roll::kit::tip(match &*t.monitor {
+                                    "on" => "Input monitoring: always on (click: off)",
+                                    "off" => "Input monitoring: off (click: automatic)",
+                                    _ => "Input monitoring: automatic, only while armed (click: always on)",
+                                }))
                                 .on_click(cx.listener(move |p, _, _, cx| p.cycle_monitor(id, &monitor, cx))),
                             )
+                            // the input it listens to (a click changes it)
+                            .when(t.instrument.is_none(), |d| {
+                                d.child(
+                                    button(SharedString::from(format!("in{i}")), input_label(&t.input), armed, THEME.red)
+                                        .debug_selector(move || format!("input-{i}"))
+                                        .tooltip(crate::screens::piano_roll::kit::tip("The input this track records (click to change)"))
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
+                                                cx.stop_propagation();
+                                                p.open_io_menu(id, ev.position, cx)
+                                            }),
+                                        ),
+                                )
+                            })
                             .child(div().flex_1())
                             .when(has_takes, |d| {
                                 d.child(
@@ -1231,7 +1349,7 @@ impl CompositionPage {
                     div()
                         .flex()
                         .gap(px(2.))
-                        .when(armed, |d| d.child(meter(view::meter_fill(input_level), 4.0, meter_h)))
+                        .when(armed || &*t.monitor == "on", |d| d.child(meter(view::meter_fill(input_level), 4.0, meter_h)))
                         .child(meter(main_out.map_or(0.0, |o| core.meter(o)), 6.0, meter_h)),
                 )
                 .when(outs > 1, |d| d.child(div().size(px(5.)).rounded(px(3.)).bg(c(THEME.green)))),
@@ -1506,6 +1624,12 @@ enum Paint {
         y: f32,
         h: f32,
     },
+    /// The lane of an armed track is tinted red (more while recording)
+    Wash {
+        y: f32,
+        h: f32,
+        alpha: f32,
+    },
     Item {
         y: f32,
         h: f32,
@@ -1605,6 +1729,9 @@ impl CompositionPage {
                     let t = &tracks[i];
                     self.track_hits.borrow_mut().push((y, r.h, t.id));
                     let color = t.color.unwrap_or_else(|| track_color(i));
+                    if t.armed {
+                        paint.push(Paint::Wash { y, h: r.h, alpha: if tele.position.recording { 0.12 } else { 0.05 } });
+                    }
                     for it in &t.items {
                         let x = v.x(it.start as f64);
                         let w = (it.length as f64 / v.ticks_per_px) as f32;
@@ -1711,6 +1838,18 @@ impl CompositionPage {
                                     .into_any_element(),
                             );
                         } else if w > 40.0 && r.h >= 40.0 {
+                            // several takes: which one plays and how many there are, with a switch (F-REC-043)
+                            let takes = it.lanes.len();
+                            let label = if it.audio && takes > 1 {
+                                let now = active_take(it).map_or_else(|| tr("comp").to_owned(), |k| k.to_string());
+                                if w > 150.0 {
+                                    format!("{} · take {now}/{takes}", it.name)
+                                } else {
+                                    format!("{now}/{takes}")
+                                }
+                            } else {
+                                it.name.to_string()
+                            };
                             overlays.push(
                                 div()
                                     .absolute()
@@ -1720,9 +1859,58 @@ impl CompositionPage {
                                     .text_size(px(10.))
                                     .text_color(c(THEME.text))
                                     .overflow_hidden()
-                                    .child(it.name.to_string())
+                                    .whitespace_nowrap()
+                                    .child(label)
                                     .into_any_element(),
                             );
+                            if it.audio && takes > 1 && w > 110.0 {
+                                let (item, length) = (it.id, it.length);
+                                let ids: Vec<NodeId> = it.lanes.iter().map(|l| l.id).collect();
+                                let now = active_take(it).unwrap_or(takes);
+                                let step = move |delta: isize| {
+                                    let k = (now as isize - 1 + delta).rem_euclid(takes as isize) as usize;
+                                    (item, ids[k], length)
+                                };
+                                let (prev, next) = (step(-1), step(1));
+                                let switch = |id: String, glyph: &'static str, (item, lane, length): (NodeId, NodeId, i64)| {
+                                    let selector = id.clone();
+                                    div()
+                                        .id(SharedString::from(id))
+                                        .debug_selector(move || selector.clone())
+                                        .px(px(5.))
+                                        .rounded(px(3.))
+                                        .bg(c(THEME.bg3))
+                                        .text_size(px(11.))
+                                        .text_color(c(THEME.text))
+                                        .cursor_pointer()
+                                        .child(glyph)
+                                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                        .on_click(cx.listener(move |p, _, _, cx| {
+                                            let seg = Value::object([
+                                                ("from", Value::int(0)),
+                                                ("to", Value::int(length)),
+                                                ("lane", Value::text(lane.to_string())),
+                                                ("fade", Value::int(0)),
+                                            ]);
+                                            p.apply(
+                                                "Switch the take",
+                                                vec![EditOp::set(item, &["comp"], Value::list([seg]))],
+                                                cx,
+                                            );
+                                        }))
+                                };
+                                overlays.push(
+                                    div()
+                                        .absolute()
+                                        .top(px(y + 3.0))
+                                        .left(px((x + w - 46.0).max(0.0)))
+                                        .flex()
+                                        .gap(px(2.))
+                                        .child(switch(format!("take-prev-{}", item.number), "‹", prev))
+                                        .child(switch(format!("take-next-{}", item.number), "›", next))
+                                        .into_any_element(),
+                                );
+                            }
                         }
                     }
                     // overlapping items cross-fade by themselves (F-CLP-062): the overlap is marked
@@ -1829,6 +2017,47 @@ impl CompositionPage {
             }
             bar += 1;
         }
+        // loop and punch in the ruler (F-REG-006): two labelled bands, one under the other, bright when on
+        for (row, (a, z, on, col, tag)) in [
+            (song.loop_range.0, song.loop_range.1, song.loop_on, THEME.green, tr("LOOP")),
+            (song.punch_range.0, song.punch_range.1, song.punch_on, THEME.red, tr("PUNCH")),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (xa, xz) = (v.x(a as f64), v.x(z as f64));
+            if xz > 0.0 && xa < 2400.0 && z > a {
+                let mut bg = c(col);
+                bg.a = if on { 0.85 } else { 0.22 };
+                let x0 = xa.max(0.0);
+                overlays.push(
+                    div()
+                        .absolute()
+                        .top(px(12.0 + row as f32 * 5.0))
+                        .left(px(x0))
+                        .w(px((xz.min(2400.0) - x0).max(1.0)))
+                        .h(px(5.0))
+                        .bg(bg)
+                        .into_any_element(),
+                );
+                if xz - x0 > 44.0 {
+                    overlays.push(
+                        div()
+                            .absolute()
+                            .top(px(2.0 + row as f32 * 0.0))
+                            .left(px(x0 + 2.0 + row as f32 * 36.0))
+                            .px(px(3.))
+                            .rounded(px(2.))
+                            .bg(bg)
+                            .text_size(px(8.))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(c(if on { THEME.on_accent } else { THEME.text3 }))
+                            .child(tag)
+                            .into_any_element(),
+                    );
+                }
+            }
+        }
         // the lane's line (steps and ramps); the points and their labels are the lane's overlay (tempo.rs)
         let points: Vec<(f32, f64, bool)> = map
             .points()
@@ -1923,15 +2152,26 @@ impl CompositionPage {
                                 ));
                             }
                         }
-                        for (a, z, on, col) in [
-                            (loop_x.0, loop_x.1, loop_x.2, THEME.loop_range),
-                            (punch_x.0, punch_x.1, punch_x.2, THEME.punch_range),
-                        ] {
-                            if on && z > 0.0 && a < w {
-                                window.paint_quad(fill(
-                                    Bounds::new(at(a.max(0.0), 0.0), size(px(z.min(w) - a.max(0.0)), px(full_h))),
-                                    gpui::rgba(col),
-                                ));
+                        // the loop: a light wash in the lanes; the punch: only its two edges (the ruler's bands say
+                        // which is which)
+                        if loop_x.2 && loop_x.1 > 0.0 && loop_x.0 < w {
+                            let mut wash = c(THEME.green);
+                            wash.a = 0.05;
+                            window.paint_quad(fill(
+                                Bounds::new(
+                                    at(loop_x.0.max(0.0), 0.0),
+                                    size(px(loop_x.1.min(w) - loop_x.0.max(0.0)), px(full_h)),
+                                ),
+                                wash,
+                            ));
+                        }
+                        if punch_x.2 {
+                            let mut edge = c(THEME.red);
+                            edge.a = 0.55;
+                            for x in [punch_x.0, punch_x.1] {
+                                if (0.0..w).contains(&x) {
+                                    window.paint_quad(fill(Bounds::new(at(x, 0.0), size(px(1.0), px(full_h))), edge));
+                                }
                             }
                         }
                         for p in &paint {
@@ -1943,19 +2183,6 @@ impl CompositionPage {
                             Bounds::new(at(0.0, view::RULER_H + marks::MARKS_H), size(b.size.width, px(TEMPO_H))),
                             c(THEME.bg2),
                         ));
-                        // loop and punch in the ruler's upper half (F-REG-006)
-                        for (a, z, on, col) in
-                            [(loop_x.0, loop_x.1, loop_x.2, THEME.green), (punch_x.0, punch_x.1, punch_x.2, THEME.red)]
-                        {
-                            if z > 0.0 && a < w {
-                                let mut cc = c(col);
-                                cc.a = if on { 0.9 } else { 0.25 };
-                                window.paint_quad(fill(
-                                    Bounds::new(at(a.max(0.0), 1.0), size(px(z.min(w) - a.max(0.0)), px(5.0))),
-                                    cc,
-                                ));
-                            }
-                        }
                         for x in &ticks_lines {
                             window.paint_quad(fill(
                                 Bounds::new(at(*x, 8.0), size(px(1.0), px(view::RULER_H - 8.0))),
@@ -2061,6 +2288,11 @@ fn paint_one(window: &mut Window, cache: &mut TileCache, p: &Paint, o: gpui::Poi
     match p {
         Paint::Lane { y, h } => {
             window.paint_quad(fill(Bounds::new(at(0.0, y + h - 1.0), size(px(w), px(1.0))), c(THEME.line)));
+        }
+        Paint::Wash { y, h, alpha } => {
+            let mut red = c(THEME.red);
+            red.a = *alpha;
+            window.paint_quad(fill(Bounds::new(at(0.0, *y), size(px(w), px(*h - 1.0))), red));
         }
         Paint::Boundary { y, h, x, fade_px } => {
             let mut pb = PathBuilder::stroke(px(1.5));
@@ -2235,4 +2467,23 @@ fn paint_one(window: &mut Window, cache: &mut TileCache, p: &Paint, o: gpui::Poi
             }
         }
     }
+}
+
+
+/// The input a track records, as the header says it: "Ent. 1", "Ent. 1-2", or "Sem entrada"
+fn input_label(channels: &[i64]) -> SharedString {
+    match channels {
+        [] => tr("No input").into(),
+        [a] => trf("In {0}", &[&a]).into(),
+        [a, .., z] => trf("In {0}-{1}", &[&a, &z]).into(),
+    }
+}
+
+/// The take an item plays: its lane's place (1-based) when one lane plays over the whole item, `None` for a comp
+fn active_take(it: &ItemView) -> Option<usize> {
+    let [seg] = &it.comp[..] else { return None };
+    if seg.from != 0 || seg.to < it.length {
+        return None;
+    }
+    it.lanes.iter().position(|l| Some(l.id) == seg.lane).map(|k| k + 1)
 }

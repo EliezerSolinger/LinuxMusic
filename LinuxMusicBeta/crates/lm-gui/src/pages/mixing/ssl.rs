@@ -49,8 +49,11 @@ const SWITCH_H: f32 = 11.0;
 const VCA_H: f32 = 13.0 + 2.0;
 const NAME_H: f32 = 14.0;
 /// The transformer's coil on the strip, in design units (its box)
-const COIL_W: f32 = 8.0;
-const COIL_H: f32 = 13.0;
+const COIL_W: f32 = 9.0;
+const COIL_H: f32 = 14.0;
+/// The coil's cell in the input section: the room between the gain knob's box and the phase switch, with its caption
+const COIL_X: f32 = BOX + 1.5;
+const COIL_Y: f32 = 3.5;
 /// What the sections of a channel take, in design units: the big fader gets the rest of `DESIGN_H` (eleven sections
 /// with a gap of 2 between them, 3 of padding at each end)
 pub const FIXED_H: f32 = 6.0
@@ -438,8 +441,10 @@ impl MixingPage {
         s.legend(-2.0, -2.0, 16.0, "GAIN", true);
         self.s_put(&mut s, ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "", 0, 4.0, false, cx);
         s.ends(COL[0], 4.0, "-", "+");
-        // the transformer's coil, in the room between the gain and the input's switches (both kinds of channel)
-        s.put(26.5, 5.0, self.s_coil(ch, cx));
+        // the transformer's coil, in its own cell between the gain and the input's switches (both kinds of channel),
+        // captioned under it
+        s.put(COIL_X, COIL_Y, self.s_coil(ch, cx));
+        s.legend(COIL_X, COIL_Y + COIL_H + 1.5, COIL_W, "TRAFO", false);
         if ch.stereo {
             // The stereo module's input section (SL 611S): the phase of each input, MONO L and MONO R, M/S; the
             // stage's label goes up to the title's line
@@ -893,7 +898,7 @@ impl MixingPage {
             |_, _, _| {},
             move |b, _, window, _| {
                 for line in &lines {
-                    let mut pb = gpui::PathBuilder::stroke(px(0.9));
+                    let mut pb = gpui::PathBuilder::stroke(px(1.1));
                     for (i, (x, y)) in line.iter().enumerate() {
                         let p = gpui::point(b.origin.x + px(x * u), b.origin.y + px(y * u));
                         if i == 0 { pb.move_to(p) } else { pb.line_to(p) }

@@ -28,8 +28,8 @@ use lm_sys_sndfile::{Existing, Sample, WriteFormat, WriteSpec, Writer};
 
 use crate::record::{InputIndex, Marker, RecordReceiver};
 use crate::take::{
-    LoopCut, RECORD_VERSION, REFUSE_SECONDS, RecordFile, RecordHeader, RecordLine, StopReason, Take, TakeGap, TakeSpan,
-    TakeStop, free_space, new_uuid, record_bytes_per_second,
+    LoopCut, RECORD_VERSION, REFUSE_SECONDS, RecordFile, RecordHeader, RecordLine, StopReason, Take, TakeGap, TakeLag,
+    TakeSpan, TakeStop, free_space, new_uuid, record_bytes_per_second,
 };
 
 /// Seconds of audio between two syncs (I-11)
@@ -231,6 +231,7 @@ struct OpenTake {
     spans: Vec<TakeSpan>,
     cuts: Vec<LoopCut>,
     gaps: Vec<TakeGap>,
+    lags: Vec<TakeLag>,
     /// The last span's end: (file frame, timeline sample)
     span_end: Option<(u64, i64)>,
     take_no: u32,
@@ -441,6 +442,25 @@ impl Worker {
                     }
                 }
             }
+            Marker::Damaged { file_frame, frames } => {
+                // Frames the device delivered but marked as concealed or lost: they are in the file, only marked
+                if let Some(t) = a.take.as_mut() {
+                    let gap = TakeGap { file_frame, frames };
+                    t.gaps.push(gap);
+                    for i in t.inputs.iter_mut() {
+                        append(i, &RecordLine::Gap(gap));
+                    }
+                }
+            }
+            Marker::Lag { file_frame, lag } => {
+                if let Some(t) = a.take.as_mut() {
+                    let change = TakeLag { file_frame, lag };
+                    t.lags.push(change);
+                    for i in t.inputs.iter_mut() {
+                        append(i, &RecordLine::Lag(change));
+                    }
+                }
+            }
             Marker::Overflow { input, file_frame } => {
                 let k = usize::from(input);
                 if a.take.as_ref().is_some_and(|t| k < t.inputs.len()) {
@@ -516,6 +536,7 @@ impl Worker {
             spans: Vec::new(),
             cuts: Vec::new(),
             gaps: Vec::new(),
+            lags: Vec::new(),
             span_end: None,
             take_no: a.take_no,
         });
@@ -828,6 +849,7 @@ impl Worker {
                     .collect(),
                 cuts: t.cuts.iter().filter(|c| c.file_frame <= frames).copied().collect(),
                 gaps: t.gaps.iter().filter(|g| g.file_frame < frames).copied().collect(),
+                lags: t.lags.iter().filter(|l| l.file_frame < frames).copied().collect(),
                 stopped: input.stopped,
                 latency: plan.latency,
                 pdc: plan.pdc,

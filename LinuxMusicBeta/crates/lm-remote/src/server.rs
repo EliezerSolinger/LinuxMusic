@@ -26,7 +26,7 @@ use lm_state::{NodeId, Value};
 use crate::codec::{self as c, bad, get, int, real, text, uint};
 use crate::delta;
 use crate::files;
-use crate::proto::{self, Mode, PROGRAM, PROTOCOL, Role, Stream, TOOL_APIS};
+use crate::proto::{self, BUILD, Mode, PROGRAM, PROTOCOL, Role, Stream, TOOL_APIS};
 use crate::wire::{self, Frame, KIND_DISPLAY, KIND_JSON, KIND_PEAKS, KIND_TELEMETRY};
 
 /// How the server listens and whom it lets in
@@ -45,6 +45,9 @@ pub struct ServerConfig {
     pub quota: crate::files::UploadQuota,
     /// Where uploads land before they are imported (I-20.3)
     pub uploads: PathBuf,
+    /// The most time one `pump` spends on the clients' requests (a flood or a slow client never holds the session's
+    /// main thread longer: what is left waits in the connection's own bounded inbox, and the socket backs up)
+    pub pump_budget: Duration,
 }
 
 /// Limits per client (I-20.6)
@@ -54,8 +57,16 @@ pub struct ClientLimits {
     pub max_frame: usize,
     /// Messages per second; past it requests are refused (`remote.rate_limited`) and parameter writes dropped
     pub messages_per_second: u32,
-    /// Loading watches and display subscriptions
+    /// Loading watches
     pub max_watches: usize,
+    /// Display subscriptions (a screen shows a few dozen)
+    pub max_displays: usize,
+    /// Bytes of replies waiting to be written; past it the client is cut (it does not read)
+    pub max_queued_bytes: usize,
+    /// Bytes of requests waiting for the pump, per connection: the reader waits (the socket backs up)
+    pub max_inbox_bytes: usize,
+    /// Downloads at once
+    pub max_downloads: usize,
     /// The largest file a client may upload
     pub max_upload: u64,
     /// Uploads open at once
@@ -67,7 +78,11 @@ impl Default for ClientLimits {
         Self {
             max_frame: wire::MAX_FRAME_FROM_CLIENT,
             messages_per_second: 4000,
-            max_watches: 4096,
+            max_watches: 512,
+            max_displays: 256,
+            max_queued_bytes: 64 << 20,
+            max_inbox_bytes: 64 << 20,
+            max_downloads: 4,
             max_upload: 16 << 30,
             max_uploads: 8,
         }
@@ -84,14 +99,25 @@ impl ServerConfig {
             limits: ClientLimits::default(),
             quota: crate::files::UploadQuota::default(),
             uploads: std::env::temp_dir().join("linuxmusic-uploads"),
+            pump_budget: Duration::from_millis(4),
         }
     }
 }
 
-enum Event {
-    Open { conn: u64, out: SyncSender<Out>, stream: Stream, local: bool, busy: Arc<AtomicBool>, ready: Arc<AtomicBool> },
-    Frame { conn: u64, frame: Frame },
-    Closed { conn: u64 },
+/// A connection announced to the pump. Its frames come on its OWN bounded inbox (not a queue shared by all): a client
+/// that floods fills its own inbox and its own socket, and the others are served all the same
+struct Open {
+    conn: u64,
+    out: SyncSender<Out>,
+    stream: Stream,
+    local: bool,
+    busy: Arc<AtomicBool>,
+    ready: Arc<AtomicBool>,
+    inbox: Receiver<Frame>,
+    /// Bytes in the inbox, for the reader to wait on
+    inbox_bytes: Arc<AtomicUsize>,
+    /// Bytes of replies queued to the writer
+    queued: Arc<AtomicUsize>,
 }
 
 /// A frame to send; `continuous` frames clear the connection's busy flag once written
@@ -109,6 +135,12 @@ enum Stage {
 
 struct Conn {
     out: SyncSender<Out>,
+    inbox: Receiver<Frame>,
+    inbox_bytes: Arc<AtomicUsize>,
+    queued: Arc<AtomicUsize>,
+    max_queued: usize,
+    /// Downloads being sent: their stop flags
+    downloads: HashMap<u64, Download>,
     /// When it connected: a connection that never says hello is closed (`HELLO_TIMEOUT`)
     opened: Instant,
     /// Set after the handshake: the reader accepts big frames only from then on
@@ -124,6 +156,8 @@ struct Conn {
     displays: Vec<NodeId>,
     telemetry: Option<(Duration, Option<Vec<NodeId>>)>,
     last_telemetry: Instant,
+    /// The last telemetry sent without its host time, and when: a frame that says the same, while stopped, is not sent
+    sent_telemetry: Option<(Vec<u8>, Instant)>,
     last_display: Instant,
     busy: Arc<AtomicBool>,
     window: (Instant, u32),
@@ -135,10 +169,22 @@ impl Conn {
     /// A client that does not read its answers must not make the memory grow: its queue is bounded and a full
     /// one closes the connection
     fn queue(&self, o: Out) {
+        let n = o.payload.len();
+        // The queue is bounded in frames AND in bytes: a client that does not read is cut, the server never waits
+        if self.queued.fetch_add(n, Ordering::AcqRel) + n > self.max_queued {
+            self.queued.fetch_sub(n, Ordering::AcqRel);
+            self.stream.shutdown();
+            return;
+        }
         match self.out.try_send(o) {
             Ok(()) => {}
-            Err(TrySendError::Full(_)) => self.stream.shutdown(),
-            Err(TrySendError::Disconnected(_)) => {}
+            Err(TrySendError::Full(_)) => {
+                self.queued.fetch_sub(n, Ordering::AcqRel);
+                self.stream.shutdown();
+            }
+            Err(TrySendError::Disconnected(_)) => {
+                self.queued.fetch_sub(n, Ordering::AcqRel);
+            }
         }
     }
 
@@ -172,6 +218,82 @@ impl Conn {
     }
 }
 
+/// The operations of the core running now, but the scans of the library (they write no file a client asks for)
+fn running_operations(port: &dyn CorePort) -> Vec<OperationId> {
+    port.activity().iter().filter(|o| !matches!(o.target, Target::Scan(_))).map(|o| o.id).collect()
+}
+
+/// A download that waits for the operations running when it was asked to end: the file is complete only then
+struct Held {
+    conn: u64,
+    download: u64,
+    file: PathBuf,
+    offset: u64,
+    waiting_on: Vec<OperationId>,
+}
+
+/// A download being sent: its stop flag, and whether its thread has ended
+struct Download {
+    stop: Arc<AtomicBool>,
+    done: Arc<AtomicBool>,
+}
+
+/// Starts the thread that reads `file` and queues its frames on the connection, waiting while the connection's
+/// queue holds more than a few chunks (a slow client slows its own download, nothing else)
+fn spawn_download(c: &Conn, download: u64, file: PathBuf, offset: u64, h: &Download) -> Result<()> {
+    let (out, queued) = (c.out.clone(), c.queued.clone());
+    let (stop, done) = (h.stop.clone(), h.done.clone());
+    let max = c.max_queued;
+    std::thread::Builder::new()
+        .name("lm-remote-download".into())
+        .spawn(move || {
+            let send = |kind: u8, payload: Vec<u8>| -> bool {
+                // wait for room: a few chunks at most are ahead of the writer
+                while queued.load(Ordering::Acquire) > (8 << 20).min(max) {
+                    if stop.load(Ordering::Acquire) {
+                        return false;
+                    }
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                let n = payload.len();
+                queued.fetch_add(n, Ordering::AcqRel);
+                if out.send(Out { kind, payload, continuous: false }).is_err() {
+                    queued.fetch_sub(n, Ordering::AcqRel);
+                    return false;
+                }
+                true
+            };
+            let r = files::stream_file(
+                &file,
+                offset,
+                &stop,
+                |size, hash| {
+                    let v = Value::object([
+                        ("t", Value::text("download_info")),
+                        ("download", Value::int(i64::try_from(download).unwrap_or(-1))),
+                        ("size", Value::int(i64::try_from(size).unwrap_or(i64::MAX))),
+                        ("hash", Value::text(hash)),
+                    ]);
+                    wire::json(&v).is_ok_and(|p| send(KIND_JSON, p))
+                },
+                |at, bytes| send(wire::KIND_DOWNLOAD, wire::upload_to(download, at, bytes)),
+            );
+            if let Err(e) = r {
+                let v = Value::object([
+                    ("t", Value::text("download_error")),
+                    ("download", Value::int(i64::try_from(download).unwrap_or(-1))),
+                    ("error", c::error_to(&e)),
+                ]);
+                if let Ok(p) = wire::json(&v) {
+                    send(KIND_JSON, p);
+                }
+            }
+            done.store(true, Ordering::Release);
+        })
+        .map(|_| ())
+        .map_err(|e| io_error(&e))
+}
+
 /// What a request that the port answered `Waiting` was, to forward its result
 struct Forward {
     conn: u64,
@@ -186,7 +308,7 @@ type Listing = (u64, u64, Value, Receiver<Result<Vec<String>>>);
 /// The protocol's server
 pub struct Server {
     config: ServerConfig,
-    events: Receiver<Event>,
+    events: Receiver<Open>,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     conns: HashMap<u64, Conn>,
@@ -208,9 +330,15 @@ pub struct Server {
     params: Vec<(NodeId, String, f32)>,
     local_addr: Option<SocketAddr>,
     /// Uploads whose hash is being checked: (connection, request, the path to import)
-    verifying: Vec<(u64, u64, Receiver<Result<PathBuf>>)>,
+    verifying: Vec<(u64, u64, Value, Receiver<Result<PathBuf>>)>,
     /// Project listings being made: (connection, request, the recent projects, the folder's)
     listing: Vec<Listing>,
+    /// Which connection the next pump serves first
+    turn: usize,
+    /// An admin asked the server to stop (`app.shutdown`)
+    quit: bool,
+    /// Downloads waiting for the operations that were running when they were asked (an export still writing)
+    held: Vec<Held>,
 }
 
 impl std::fmt::Debug for Server {
@@ -229,8 +357,10 @@ const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 128;
 /// Replies waiting to be written, per connection
 const OUT_QUEUE: usize = 4096;
-/// Events waiting for the pump, all connections together
+/// New connections waiting for the pump
 const EVENT_QUEUE: usize = 8192;
+/// Gestures one client may hold open at once
+const MAX_GESTURES: usize = 64;
 /// The largest frame before the handshake: a hello is tiny
 const MAX_FRAME_BEFORE_HELLO: usize = 64 << 10;
 
@@ -238,21 +368,29 @@ fn spawn_conn(
     conn: u64,
     stream: Stream,
     local: bool,
-    max_frame: usize,
-    events: SyncSender<Event>,
+    limits: ClientLimits,
+    events: SyncSender<Open>,
     live: Arc<AtomicUsize>,
 ) -> Result<()> {
+    let max_frame = limits.max_frame;
     // Both threads exist before the connection is announced: a half-made connection is never registered
     let (out_tx, out_rx) = sync_channel::<Out>(OUT_QUEUE);
+    let (in_tx, in_rx) = sync_channel::<Frame>(INBOX_FRAMES);
     let busy = Arc::new(AtomicBool::new(false));
     let ready = Arc::new(AtomicBool::new(false));
+    let queued = Arc::new(AtomicUsize::new(0));
+    let inbox_bytes = Arc::new(AtomicUsize::new(0));
     let mut reader = stream.try_clone()?;
     let mut writer = stream.try_clone()?;
     let writer_thread = std::thread::Builder::new().name("lm-remote-out".into()).spawn({
         let busy = busy.clone();
+        let queued = queued.clone();
         move || {
             while let Ok(o) = out_rx.recv() {
-                if wire::write_frame(&mut writer, o.kind, &o.payload).is_err() {
+                let n = o.payload.len();
+                let ok = wire::write_frame(&mut writer, o.kind, &o.payload).is_ok();
+                queued.fetch_sub(n, Ordering::AcqRel);
+                if !ok {
                     writer.shutdown();
                     break;
                 }
@@ -266,39 +404,58 @@ fn spawn_conn(
         stream.shutdown();
         return Err(io_error(&e));
     }
-    let _ = events.send(Event::Open { conn, out: out_tx, stream, local, busy, ready: ready.clone() });
-    let ev = events.clone();
+    let open = Open {
+        conn,
+        out: out_tx,
+        stream,
+        local,
+        busy,
+        ready: ready.clone(),
+        inbox: in_rx,
+        inbox_bytes: inbox_bytes.clone(),
+        queued,
+    };
+    let _ = events.send(open);
     live.fetch_add(1, Ordering::AcqRel);
     let live_reader = live.clone();
     let reader_thread = std::thread::Builder::new().name("lm-remote-in".into()).spawn(move || {
         loop {
             let max = if ready.load(Ordering::Acquire) { max_frame } else { max_frame.min(MAX_FRAME_BEFORE_HELLO) };
             let Ok(frame) = wire::read_frame(&mut reader, max) else { break };
-            if ev.send(Event::Frame { conn, frame }).is_err() {
+            // Backpressure: while the pump has not taken what this client sent, the reader stops reading and the
+            // socket fills up, which slows the client down instead of growing the server's memory
+            while inbox_bytes.load(Ordering::Acquire) >= limits.max_inbox_bytes {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            inbox_bytes.fetch_add(frame.payload.len(), Ordering::AcqRel);
+            if in_tx.send(frame).is_err() {
                 break;
             }
         }
+        // The sender drops here: the pump sees the inbox closed once it has taken what is left
         live_reader.fetch_sub(1, Ordering::AcqRel);
-        let _ = ev.send(Event::Closed { conn });
     });
     if let Err(e) = reader_thread {
-        // The connection was announced: closing it removes it, and the writer ends with its queue
+        // The connection was announced: its inbox is closed (the sender was dropped with the thread's closure), so
+        // the pump removes it
         live.fetch_sub(1, Ordering::AcqRel);
-        let _ = events.send(Event::Closed { conn });
         return Err(io_error(&e));
     }
     Ok(())
 }
 
+/// Frames waiting in one connection's inbox
+const INBOX_FRAMES: usize = 256;
+
 impl Server {
     /// Starts listening. The network threads only move frames; the session is touched in `pump` alone
     pub fn start(config: ServerConfig) -> Result<Server> {
-        let (tx, rx) = sync_channel::<Event>(EVENT_QUEUE);
+        let (tx, rx) = sync_channel::<Open>(EVENT_QUEUE);
         let live = Arc::new(AtomicUsize::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let mut threads = Vec::new();
         let next = Arc::new(std::sync::atomic::AtomicU64::new(1));
-        let max_frame = config.limits.max_frame;
+        let limits = config.limits;
         let mut local_addr = None;
         #[cfg(unix)]
         if let Some(path) = &config.socket {
@@ -327,7 +484,7 @@ impl Server {
                                         Stream::Unix(s).shutdown();
                                         continue;
                                     }
-                                    let _ = spawn_conn(conn, Stream::Unix(s), true, max_frame, tx.clone(), live.clone());
+                                    let _ = spawn_conn(conn, Stream::Unix(s), true, limits, tx.clone(), live.clone());
                                 }
                                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
                             }
@@ -355,7 +512,7 @@ impl Server {
                                         Stream::Tcp(s).shutdown();
                                         continue;
                                     }
-                                    let _ = spawn_conn(conn, Stream::Tcp(s), false, max_frame, tx.clone(), live.clone());
+                                    let _ = spawn_conn(conn, Stream::Tcp(s), false, limits, tx.clone(), live.clone());
                                 }
                                 Err(_) => std::thread::sleep(Duration::from_millis(20)),
                             }
@@ -387,12 +544,25 @@ impl Server {
             local_addr,
             verifying: Vec::new(),
             listing: Vec::new(),
+            turn: 0,
+            quit: false,
+            held: Vec::new(),
         })
+    }
+
+    /// An admin client asked the server to stop: the host's loop ends and the session is saved and closed
+    pub fn quit_requested(&self) -> bool {
+        self.quit
     }
 
     /// The TCP address it listens on (with the port the system chose for `:0`)
     pub fn tcp_addr(&self) -> Option<SocketAddr> {
         self.local_addr
+    }
+
+    /// Every connection the server holds, handshake or not (a closed client leaves none behind)
+    pub fn connections(&self) -> usize {
+        self.conns.len()
     }
 
     /// The clients connected and past the handshake
@@ -408,15 +578,20 @@ impl Server {
             self.root = port.root().clone();
         }
         let mut did = false;
-        while let Ok(ev) = self.events.try_recv() {
+        // The clients' requests get a time budget: a flood or a slow client never holds the session's main thread
+        // longer (what is left waits in each connection's bounded inbox, the sockets back up)
+        let deadline = Instant::now() + self.config.pump_budget;
+        while let Ok(o) = self.events.try_recv() {
             did = true;
-            self.event(port, ev);
+            self.open(o);
         }
+        did |= self.serve_inboxes(port, deadline);
         // Parameter writes of this pump: the last value of each wins (I-20.1: rate limited)
         for (node, param, value) in std::mem::take(&mut self.params) {
             port.param_write(node, &param, value);
         }
         self.files(port);
+        self.release_downloads(port);
         // Results of requests the port answered later
         for (rid, fin) in port.finished() {
             if let Some(f) = self.forwards.remove(&rid) {
@@ -437,78 +612,163 @@ impl Server {
         did
     }
 
-    fn event(&mut self, port: &mut dyn CorePort, ev: Event) {
-        match ev {
-            Event::Open { conn, out, stream, local, busy, ready } => {
-                let now = Instant::now();
-                self.conns.insert(
-                    conn,
-                    Conn {
-                        out,
-                        opened: now,
-                        ready,
-                        stream,
-                        local,
-                        stage: Stage::Hello,
-                        role: Role::Observe,
-                        mode: Mode::Tool,
-                        name: String::new(),
-                        gestures: HashMap::new(),
-                        watches: Vec::new(),
-                        displays: Vec::new(),
-                        telemetry: None,
-                        last_telemetry: now,
-                        last_display: now,
-                        busy,
-                        window: (now, 0),
-                        closing: false,
-                        uploads: HashMap::new(),
-                    },
-                );
+    fn start_download(&mut self, h: Held) {
+        let Some(c) = self.conns.get_mut(&h.conn) else { return };
+        let handle = Download { stop: Arc::new(AtomicBool::new(false)), done: Arc::new(AtomicBool::new(false)) };
+        match spawn_download(c, h.download, h.file, h.offset, &handle) {
+            Ok(()) => {
+                c.downloads.insert(h.download, handle);
             }
-            Event::Closed { conn } => {
-                if let Some(c) = self.conns.remove(&conn) {
-                    // I-20.5: its open gestures are cancelled (only their paths go back, G1)
-                    for (_, g) in c.gestures {
-                        port.gesture_cancel(g);
+            Err(e) => {
+                let v = Value::object([
+                    ("t", Value::text("download_error")),
+                    ("download", Value::int(i64::try_from(h.download).unwrap_or(-1))),
+                    ("error", c::error_to(&e)),
+                ]);
+                c.send_json(&v);
+            }
+        }
+    }
+
+    /// Downloads whose waiting is over: the operations they waited on have ended
+    fn release_downloads(&mut self, port: &mut dyn CorePort) {
+        if self.held.is_empty() {
+            return;
+        }
+        let running = running_operations(port);
+        let (go, wait): (Vec<Held>, Vec<Held>) =
+            std::mem::take(&mut self.held).into_iter().partition(|h| !h.waiting_on.iter().any(|o| running.contains(o)));
+        self.held = wait.into_iter().filter(|h| self.conns.contains_key(&h.conn)).collect();
+        for h in go {
+            self.start_download(h);
+        }
+    }
+
+    fn open(&mut self, o: Open) {
+        let now = Instant::now();
+        self.conns.insert(
+            o.conn,
+            Conn {
+                out: o.out,
+                inbox: o.inbox,
+                inbox_bytes: o.inbox_bytes,
+                queued: o.queued,
+                max_queued: self.config.limits.max_queued_bytes,
+                downloads: HashMap::new(),
+                opened: now,
+                ready: o.ready,
+                stream: o.stream,
+                local: o.local,
+                stage: Stage::Hello,
+                role: Role::Observe,
+                mode: Mode::Tool,
+                name: String::new(),
+                gestures: HashMap::new(),
+                watches: Vec::new(),
+                displays: Vec::new(),
+                telemetry: None,
+                last_telemetry: now,
+                sent_telemetry: None,
+                last_display: now,
+                busy: o.busy,
+                window: (now, 0),
+                closing: false,
+                uploads: HashMap::new(),
+            },
+        );
+    }
+
+    /// Takes the frames the connections sent, one connection after another, until the budget is spent. Each round
+    /// serves every connection once, so a client that floods gets no more of the time than a quiet one
+    fn serve_inboxes(&mut self, port: &mut dyn CorePort, deadline: Instant) -> bool {
+        let mut ids: Vec<u64> = self.conns.keys().copied().collect();
+        if ids.is_empty() {
+            return false;
+        }
+        ids.sort_unstable();
+        self.turn = self.turn.wrapping_add(1);
+        let first = self.turn % ids.len();
+        ids.rotate_left(first);
+        let (mut did, mut closed) = (false, Vec::new());
+        'rounds: loop {
+            let mut progressed = false;
+            for id in &ids {
+                if closed.contains(id) {
+                    continue;
+                }
+                let Some(c) = self.conns.get(id) else { continue };
+                match c.inbox.try_recv() {
+                    Ok(frame) => {
+                        c.inbox_bytes.fetch_sub(frame.payload.len(), Ordering::AcqRel);
+                        progressed = true;
+                        did = true;
+                        self.frame(port, *id, frame);
+                        if Instant::now() >= deadline {
+                            break 'rounds;
+                        }
                     }
-                    c.stream.shutdown();
-                    self.forwards.retain(|_, f| f.conn != conn);
-                    self.sync(port);
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => closed.push(*id),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 }
             }
-            Event::Frame { conn, frame } if frame.kind == wire::KIND_UPLOAD => {
-                let r = self.upload_chunk(conn, &frame.payload);
-                if let (Err(e), Some(c)) = (r, self.conns.get(&conn)) {
+            if !progressed {
+                break;
+            }
+        }
+        for id in closed {
+            self.closed(port, id);
+            did = true;
+        }
+        did
+    }
+
+    fn closed(&mut self, port: &mut dyn CorePort, conn: u64) {
+        if let Some(c) = self.conns.remove(&conn) {
+            // I-20.5: its open gestures are cancelled (only their paths go back, G1)
+            for (_, g) in c.gestures {
+                port.gesture_cancel(g);
+            }
+            for d in c.downloads.values() {
+                d.stop.store(true, Ordering::Release);
+            }
+            c.stream.shutdown();
+            self.forwards.retain(|_, f| f.conn != conn);
+            self.held.retain(|h| h.conn != conn);
+            self.sync(port);
+        }
+    }
+
+    fn frame(&mut self, port: &mut dyn CorePort, conn: u64, frame: Frame) {
+        if frame.kind == wire::KIND_UPLOAD {
+            let r = self.upload_chunk(conn, &frame.payload);
+            if let (Err(e), Some(c)) = (r, self.conns.get(&conn)) {
+                c.send_raw_error(&e);
+            }
+            return;
+        }
+        if frame.kind != KIND_JSON {
+            if let Some(c) = self.conns.get(&conn) {
+                c.send_raw_error(&bad("frame kind"));
+            }
+            return;
+        }
+        let msg = match wire::parse_json(&frame.payload) {
+            Ok(v) => v,
+            Err(e) => {
+                if let Some(c) = self.conns.get(&conn) {
                     c.send_raw_error(&e);
                 }
+                return;
             }
-            Event::Frame { conn, frame } => {
-                if frame.kind != KIND_JSON {
-                    if let Some(c) = self.conns.get(&conn) {
-                        c.send_raw_error(&bad("frame kind"));
-                    }
-                    return;
-                }
-                let msg = match wire::parse_json(&frame.payload) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        if let Some(c) = self.conns.get(&conn) {
-                            c.send_raw_error(&e);
-                        }
-                        return;
-                    }
-                };
-                let stage = match self.conns.get(&conn) {
-                    Some(c) => c.stage,
-                    None => return,
-                };
-                if stage == Stage::Hello {
-                    self.hello(port, conn, &msg);
-                } else {
-                    self.message(port, conn, &msg);
-                }
-            }
+        };
+        let stage = match self.conns.get(&conn) {
+            Some(c) => c.stage,
+            None => return,
+        };
+        if stage == Stage::Hello {
+            self.hello(port, conn, &msg);
+        } else {
+            self.message(port, conn, &msg);
         }
     }
 
@@ -527,6 +787,11 @@ impl Server {
             match mode {
                 Mode::Gui if protocol != PROTOCOL || program != PROGRAM => {
                     return Err(proto::mismatch(PROGRAM, program, PROTOCOL, protocol));
+                }
+                // the same version number, other sources: a server left from an earlier build
+                Mode::Gui if msg.get("build").and_then(Value::as_text) != Some(BUILD) => {
+                    let theirs = msg.get("build").and_then(Value::as_text).unwrap_or("");
+                    return Err(proto::mismatch(PROGRAM, program, PROTOCOL, protocol).arg("client_build", theirs));
                 }
                 Mode::Tool => {
                     let api = int(msg, "tool_api")?;
@@ -578,6 +843,7 @@ impl Server {
                     ("t", Value::text("welcome")),
                     ("protocol", Value::int(PROTOCOL)),
                     ("program", Value::text(PROGRAM)),
+                    ("build", Value::text(BUILD)),
                     ("role", Value::text(role.key())),
                     ("server", Value::text(self.config.name.as_str())),
                 ]));
@@ -751,10 +1017,12 @@ impl Server {
             self.gui().for_each(|c| c.send_json(&v));
         }
         // Loading watches: sent when they change (a visible loading at most ten times a second)
+        let mut loads: HashMap<Target, Loading> = HashMap::new();
         for c in self.conns.values_mut() {
             let mut msgs = Vec::new();
             for (t, last) in c.watches.iter_mut() {
-                let now = port.loading(t);
+                // asked once per target for all the clients
+                let now = loads.entry(t.clone()).or_insert_with(|| port.loading(t)).clone();
                 let moving =
                     matches!(now, Loading::Visible { .. }) && c.last_display.elapsed() >= Duration::from_millis(100);
                 if now != *last
@@ -778,6 +1046,9 @@ impl Server {
 
     /// Telemetry and displays, at each client's rate, never queued (I-20.4)
     fn continuous(&mut self, port: &mut dyn CorePort) {
+        // Worked out once for all the clients of this pump: the cost on the main thread does not grow with them
+        let mut everything: Option<Vec<u8>> = None;
+        let mut displays: HashMap<NodeId, Option<Vec<u8>>> = HashMap::new();
         for c in self.conns.values_mut().filter(|c| c.stage == Stage::Ready) {
             if let Some((every, only)) = &c.telemetry
                 && c.last_telemetry.elapsed() >= *every
@@ -785,18 +1056,36 @@ impl Server {
             {
                 c.busy.store(true, Ordering::Release);
                 c.last_telemetry = Instant::now();
-                let payload = wire::telemetry_to(port.telemetry(), only.as_deref());
-                c.queue(Out { kind: KIND_TELEMETRY, payload, continuous: true });
+                let payload = match only {
+                    None => everything.get_or_insert_with(|| wire::telemetry_to(port.telemetry(), None)).clone(),
+                    Some(_) => wire::telemetry_to(port.telemetry(), only.as_deref()),
+                };
+                // Stopped and unchanged: nothing new to say (the host time alone moved). A frame a second keeps
+                // the client sure the link is alive; moving meters or a playing transport send every frame
+                let playing = payload.get(wire::TELEMETRY_FLAGS).is_some_and(|f| f & 1 != 0);
+                let body: Vec<u8> = payload[..wire::TELEMETRY_HOST_TIME.start]
+                    .iter()
+                    .chain(&payload[wire::TELEMETRY_HOST_TIME.end..])
+                    .copied()
+                    .collect();
+                let same = !playing
+                    && c.sent_telemetry.as_ref().is_some_and(|(last, at)| *last == body && at.elapsed() < Duration::from_secs(1));
+                if same {
+                    c.busy.store(false, Ordering::Release);
+                } else {
+                    c.sent_telemetry = Some((body, Instant::now()));
+                    c.queue(Out { kind: KIND_TELEMETRY, payload, continuous: true });
+                }
             }
             if !c.displays.is_empty() && c.last_display.elapsed() >= Duration::from_millis(33) {
                 c.last_display = Instant::now();
                 for n in &c.displays {
-                    if let Some(d) = port.display(*n) {
-                        c.queue(Out {
-                            kind: KIND_DISPLAY,
-                            payload: wire::display_to(*n, &d),
-                            continuous: false,
-                        });
+                    let payload = displays
+                        .entry(*n)
+                        .or_insert_with(|| port.display(*n).map(|d| wire::display_to(*n, &d)))
+                        .clone();
+                    if let Some(payload) = payload {
+                        c.queue(Out { kind: KIND_DISPLAY, payload, continuous: false });
                     }
                 }
             }
@@ -872,27 +1161,25 @@ impl Server {
                 let p = port.apply(label, ops);
                 self.pending(port, conn, rid()?, p, |a| c::applied_to(&a))
             }
+            // The program's own end: an admin asks the server to stop (a GUI that was asked to take the server down with
+            // it, `linuxmusicbeta --stop-server`); the host loop looks at `quit_requested` and winds the session down
+            "run_action" if text(msg, "action")? == "app.shutdown" => {
+                Self::need(role, Role::Admin)?;
+                self.quit = true;
+                self.answer(conn, rid()?, Ok(Value::NULL))
+            }
             "run_action" => {
                 let action = text(msg, "action")?;
                 Self::need(role, if proto::admin_action(action) { Role::Admin } else { Role::Control })?;
                 let params = get(msg, "params")?.clone();
-                // A path in an action's parameters must be a project inside the projects folder (I-20.6)
+                // A path in an action's parameters must be one the action may take from a client, inside the
+                // folders the client may reach (I-20.6): nothing else gets to the session
                 let projects = projects_folder(port);
-                if let Some(folder) = params.get("folder").and_then(Value::as_text)
-                    && !files::inside_projects(&projects, folder)
-                {
-                    return Err(Error::new("remote.project.outside").arg("path", folder));
-                }
-                // `file` for everyone; every other key that carries a path too, unless the client is an admin
-                // (an unchecked `path` is a write or read anywhere the server's user can reach)
-                let tree_keys: &[&str] = if role >= Role::Admin { &["file"] } else { &["file", "path", "dir", "directory"] };
-                for key in tree_keys {
-                    if let Some(file) = params.get(key).and_then(Value::as_text)
-                        && !files::inside_tree(&projects, file)
-                    {
-                        return Err(Error::new("remote.project.outside").arg("path", file));
-                    }
-                }
+                let library = port.library_roots();
+                let roots = files::Roots { projects: &projects, uploads: &self.config.uploads, library: &library };
+                let trusted = self.conns.get(&conn).is_some_and(|c| c.local) && role >= Role::Admin;
+                files::check_params(action, &params, &roots, trusted)?;
+                files::prepare_writes(action, &params);
                 let p = port.run_action(ActionId::from(action), params);
                 self.pending(port, conn, rid()?, p, |()| Ok(Value::NULL))
             }
@@ -960,6 +1247,10 @@ impl Server {
             "gesture_begin" => {
                 Self::need(role, Role::Control)?;
                 let g = uint(msg, "g")?;
+                // a gesture is a drag in progress: a client holds a few, never thousands
+                if self.conns[&conn].gestures.len() >= MAX_GESTURES && !self.conns[&conn].gestures.contains_key(&g) {
+                    return Err(Error::new("remote.limit.gestures"));
+                }
                 let gid = port.begin_gesture(self.named(conn, label(msg)?));
                 let c = self.conns.get_mut(&conn).expect("present");
                 if let Some(old) = c.gestures.insert(g, gid) {
@@ -1106,7 +1397,7 @@ impl Server {
                 gui_only(mode)?;
                 let node = c::id_from(get(msg, "node")?)?;
                 let on = c::flag(msg, "on")?;
-                let max = self.config.limits.max_watches;
+                let max = self.config.limits.max_displays;
                 let c = self.conns.get_mut(&conn).expect("present");
                 c.displays.retain(|n| *n != node);
                 if on {
@@ -1163,7 +1454,8 @@ impl Server {
                 let remaining = size - files::part_len(&dir, hash, size);
                 files::quota_verdict(&quota, outstanding, remaining, stored, files::free_space(&dir))?;
                 let c = self.conns.get_mut(&conn).expect("present");
-                let u = files::Upload::begin(&dir, hash, size, text(msg, "ext")?)?;
+                let mut u = files::Upload::begin(&dir, hash, size, text(msg, "ext")?)?;
+                u.purpose = purpose_from(msg)?;
                 let have = u.have;
                 c.uploads.insert(upload, u);
                 c.send_json(&Value::object([
@@ -1184,8 +1476,66 @@ impl Server {
                     .uploads
                     .remove(&upload)
                     .ok_or_else(|| Error::new("remote.upload.unknown"))?;
+                let purpose = u.purpose.clone();
                 let rx = u.finish()?;
-                self.verifying.push((conn, request, rx));
+                self.verifying.push((conn, request, purpose, rx));
+                Ok(())
+            }
+            // A file the server already has (a library entry): imported from its own disk, nothing uploaded; the
+            // path must be one the client may read (I-20.6)
+            "import_server" => {
+                Self::need(role, Role::Control)?;
+                gui_only(mode)?;
+                let path = text(msg, "path")?;
+                let projects = projects_folder(port);
+                let library = port.library_roots();
+                let roots = files::Roots { projects: &projects, uploads: &self.config.uploads, library: &library };
+                if !files::readable(&roots, path) {
+                    return Err(Error::new("remote.project.outside").arg("path", path));
+                }
+                let p = port.import(PathBuf::from(path));
+                self.pending(port, conn, rid()?, p, |r| Ok(c::resource_to(&r)))
+            }
+            // A copy of a file of the projects folder's tree (an export's result): chunked from an offset (resumable),
+            // checked against the whole file's hash by the client; read on a thread of its own, written by the
+            // connection's writer thread, so the session never waits for it or for a slow client
+            "download_begin" => {
+                Self::need(role, Role::Control)?;
+                gui_only(mode)?;
+                let download = uint(msg, "download")?;
+                let file = text(msg, "file")?;
+                let offset = uint(msg, "offset")?;
+                if !files::inside_tree(&projects_folder(port), file) {
+                    return Err(Error::new("remote.project.outside").arg("path", file));
+                }
+                let max = self.config.limits.max_downloads;
+                let c = self.conns.get_mut(&conn).expect("present");
+                c.downloads.retain(|_, d| !d.done.load(Ordering::Acquire));
+                if let Some(old) = c.downloads.remove(&download) {
+                    old.stop.store(true, Ordering::Release);
+                }
+                self.held.retain(|h| !(h.conn == conn && h.download == download));
+                let c = self.conns.get_mut(&conn).expect("present");
+                if c.downloads.len() + self.held.iter().filter(|h| h.conn == conn).count() >= max {
+                    return Err(Error::new("remote.limit.downloads"));
+                }
+                // The file may still be being written by an operation of the core (an export): wait for those
+                // that run now (a scan of the library does not write it)
+                let waiting_on = running_operations(port);
+                let held = Held { conn, download, file: PathBuf::from(file), offset, waiting_on };
+                if held.waiting_on.is_empty() {
+                    self.start_download(held);
+                } else {
+                    self.held.push(held);
+                }
+                Ok(())
+            }
+            "download_cancel" => {
+                let download = uint(msg, "download")?;
+                self.held.retain(|h| !(h.conn == conn && h.download == download));
+                if let Some(d) = self.conns.get_mut(&conn).and_then(|c| c.downloads.remove(&download)) {
+                    d.stop.store(true, Ordering::Release);
+                }
                 Ok(())
             }
             "project_list" => {
@@ -1265,23 +1615,38 @@ impl Server {
     /// Uploads checked (then imported) and project listings made, off the main thread
     fn files(&mut self, port: &mut dyn CorePort) {
         let mut checked = Vec::new();
-        self.verifying.retain(|(conn, request, rx)| match rx.try_recv() {
+        self.verifying.retain(|(conn, request, purpose, rx)| match rx.try_recv() {
             Ok(r) => {
-                checked.push((*conn, *request, r));
+                checked.push((*conn, *request, purpose.clone(), r));
                 false
             }
             Err(std::sync::mpsc::TryRecvError::Empty) => true,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                checked.push((*conn, *request, Err(Error::new("remote.upload.lost"))));
+                checked.push((*conn, *request, purpose.clone(), Err(Error::new("remote.upload.lost"))));
                 false
             }
         });
-        for (conn, request, r) in checked {
+        for (conn, request, purpose, r) in checked {
             match r {
                 Err(e) => {
                     if let Some(c) = self.conns.get(&conn) {
                         c.reply(request, Err(e));
                     }
+                }
+                // A file for an action (a MIDI file, a wave, a tuning): the action takes the upload's path, which
+                // only the server knows; the file stays for the action's operation to read (the folder is swept)
+                Ok(path) if !purpose.is_null() => {
+                    let (action, params) = match action_for(&purpose, &path) {
+                        Ok(a) => a,
+                        Err(e) => {
+                            if let Some(c) = self.conns.get(&conn) {
+                                c.reply(request, Err(e));
+                            }
+                            continue;
+                        }
+                    };
+                    let p = port.run_action(ActionId::from(action), params);
+                    let _ = self.pending(port, conn, request, p, |()| Ok(Value::NULL));
                 }
                 Ok(path) => match port.import(path.clone()) {
                     Pending::Ready(r) => {
@@ -1355,6 +1720,51 @@ impl Server {
     }
 }
 
+/// What an upload is for, as the client said it (`use`): checked and kept as a small value (null: an audio import)
+fn purpose_from(msg: &Value) -> Result<Value> {
+    let Some(u) = msg.get("use").filter(|u| !u.is_null()) else { return Ok(Value::NULL) };
+    let kind = text(u, "kind")?;
+    let ok = match kind {
+        "midi" => Value::object([("kind", Value::text("midi")), ("at", Value::int(int(u, "at")?.max(0)))]),
+        "field" => {
+            let node = c::id_from(get(u, "node")?)?;
+            Value::object([
+                ("kind", Value::text("field")),
+                ("node", c::id_to(node)),
+                ("field", Value::text(text(u, "field")?)),
+            ])
+        }
+        "tuning" => Value::object([
+            ("kind", Value::text("tuning")),
+            ("track", c::id_to(c::id_from(get(u, "track")?)?)),
+            ("keymap", Value::bool(c::flag(u, "keymap")?)),
+        ]),
+        _ => return Err(bad("use")),
+    };
+    Ok(ok)
+}
+
+/// The action an upload's purpose runs, with the upload's path as its file
+fn action_for(purpose: &Value, path: &std::path::Path) -> Result<(&'static str, Value)> {
+    let file = Value::text(path.display().to_string());
+    Ok(match text(purpose, "kind")? {
+        "midi" => ("midi.import", Value::object([("path", file), ("at", Value::int(int(purpose, "at")?))])),
+        "field" => (
+            "plugin.load_into_field",
+            Value::object([
+                ("path", file),
+                ("node", Value::text(c::id_from(get(purpose, "node")?)?.to_string())),
+                ("field", Value::text(text(purpose, "field")?)),
+            ]),
+        ),
+        "tuning" => (
+            if c::flag(purpose, "keymap")? { "tuning.set_keymap" } else { "tuning.set_scale" },
+            Value::object([("path", file), ("track", Value::text(c::id_from(get(purpose, "track")?)?.to_string()))]),
+        ),
+        _ => return Err(bad("use")),
+    })
+}
+
 /// The projects folder, from the preferences (I-16)
 fn projects_folder(port: &dyn CorePort) -> String {
     port.preferences().get("projectsFolder").and_then(Value::as_text).unwrap_or("").to_owned()
@@ -1410,22 +1820,53 @@ mod tests {
         let (mut client, server) = pair();
         let (tx, rx) = sync_channel(16);
         let live = Arc::new(AtomicUsize::new(0));
-        spawn_conn(1, Stream::Tcp(server), false, wire::MAX_FRAME_FROM_CLIENT, tx, live.clone()).unwrap();
+        spawn_conn(1, Stream::Tcp(server), false, ClientLimits::default(), tx, live.clone()).unwrap();
+        let open = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         // The header of a 1 MiB frame: far over what a hello needs
         client.write_all(&(1u32 << 20).to_le_bytes()).unwrap();
         client.write_all(&[wire::KIND_JSON]).unwrap();
+        // The reader refuses it and its inbox closes with nothing in it
         let mut closed = false;
-        loop {
-            match rx.recv_timeout(Duration::from_secs(5)) {
-                Ok(Event::Closed { .. }) => {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            match open.inbox.recv_timeout(Duration::from_millis(50)) {
+                Err(RecvTimeoutError::Disconnected) => {
                     closed = true;
                     break;
                 }
-                Ok(_) => {}
-                Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+                Ok(_) => panic!("no frame was to come"),
+                Err(RecvTimeoutError::Timeout) => {}
             }
         }
         assert!(closed);
         assert_eq!(live.load(Ordering::Acquire), 0);
+    }
+
+    #[test]
+    fn a_reader_that_is_not_served_stops_reading() {
+        // The backpressure: past the inbox's bytes the reader waits, so the sender's socket fills up
+        let (mut client, server) = pair();
+        let (tx, rx) = sync_channel(16);
+        let live = Arc::new(AtomicUsize::new(0));
+        let limits = ClientLimits { max_inbox_bytes: 1 << 10, ..ClientLimits::default() };
+        spawn_conn(1, Stream::Tcp(server), false, limits, tx, live).unwrap();
+        let open = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        open.ready.store(true, Ordering::Release);
+        let frame = |n: usize| {
+            let mut v = (n as u32).to_le_bytes().to_vec();
+            v.push(wire::KIND_JSON);
+            v.extend(std::iter::repeat_n(b' ', n));
+            v
+        };
+        for _ in 0..8 {
+            client.write_all(&frame(600)).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        // Two frames passed the limit (the check is before each); the rest wait in the socket
+        let mut taken = 0;
+        while open.inbox.try_recv().is_ok() {
+            taken += 1;
+        }
+        assert!((1..=3).contains(&taken), "{taken}");
     }
 }

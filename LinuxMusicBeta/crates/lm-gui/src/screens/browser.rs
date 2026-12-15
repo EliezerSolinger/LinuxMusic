@@ -181,7 +181,7 @@ pub struct Browser {
     query: String,
     results: Option<Vec<BrowseEntry>>,
     /// the children read so far, by folder (None: the page's top); a `Waiting` answer is asked again next frame
-    children: HashMap<Option<EntryId>, Vec<BrowseEntry>>,
+    children: HashMap<Option<EntryId>, Arc<[BrowseEntry]>>,
     sel: Option<EntryId>,
     /// the preview being prepared or playing
     preview: Option<(BrowseEntry, Option<lm_port::Preview>)>,
@@ -199,6 +199,16 @@ pub struct Browser {
     tags: Option<(String, Entity<InputState>)>,
     focus: FocusHandle,
     _subs: Vec<Subscription>,
+}
+
+/// The icon of a tab's empty state
+pub fn empty_icon_of(tab: Tab) -> &'static str {
+    match tab {
+        Tab::Samples => "sample_file",
+        Tab::Presets => "preset_file",
+        Tab::Projects => "project_file",
+        Tab::Favorites => "star",
+    }
 }
 
 /// The name a row shows: a file's extension is left out (the type's icon says what it is)
@@ -311,25 +321,27 @@ impl Browser {
     }
 
     /// A folder's children (or the page's top): asked to the port; a `Waiting` answer is taken in `poll`
-    fn children_of(&mut self, parent: Option<EntryId>, cx: &mut Context<Self>) -> Vec<BrowseEntry> {
+    /// (shared: a listing is not copied each time it is asked for)
+    fn children_of(&mut self, parent: Option<EntryId>, cx: &mut Context<Self>) -> Arc<[BrowseEntry]> {
         if let Some(v) = self.children.get(&parent) {
             return v.clone();
         }
         if self.waiting.contains_key(&parent) {
-            return Vec::new();
+            return Arc::from(Vec::new());
         }
         let page = self.list_page();
         let hidden = cx.try_global::<BrowserState>().is_some_and(|s| s.hidden);
         match self.scx.core.update(cx, |core, _| core.browse(page, parent, hidden)) {
             Pending::Ready(Ok(v)) => {
-                self.children.insert(parent, v.clone());
-                v
+                let shared: Arc<[BrowseEntry]> = Arc::from(v);
+                self.children.insert(parent, shared.clone());
+                shared
             }
             Pending::Waiting(id) => {
                 self.waiting.insert(parent, id);
-                Vec::new()
+                Arc::from(Vec::new())
             }
-            _ => Vec::new(),
+            _ => Arc::from(Vec::new()),
         }
     }
 
@@ -340,7 +352,7 @@ impl Browser {
         for (parent, id) in ids {
             if let Some(answer) = core.update(cx, |c, _| c.take_entries(id)) {
                 self.waiting.remove(&parent);
-                self.children.insert(parent, answer.unwrap_or_default());
+                self.children.insert(parent, Arc::from(answer.unwrap_or_default()));
             }
         }
         if let Some(id) = self.search_req
@@ -417,9 +429,9 @@ impl Browser {
         if self.list_page() == BrowsePage::ProjectFiles {
             // the project's audio folder is the one top folder: its files are the list
             let top = self.children_of(None, cx);
-            match top.as_slice() {
+            match &*top {
                 [only] if only.kind == EntryKind::Folder => self.walk(Some(only.id), 0, &mut out, cx),
-                _ => out.extend(top.into_iter().map(|e| (e, 0))),
+                _ => out.extend(top.iter().map(|e| (e.clone(), 0))),
             }
             if self.local_filter() && !self.query.trim().is_empty() {
                 let q = self.query.trim().to_lowercase();
@@ -439,7 +451,7 @@ impl Browser {
         out: &mut Vec<(BrowseEntry, usize)>,
         cx: &mut Context<Self>,
     ) {
-        for e in self.children_of(parent, cx) {
+        for e in self.children_of(parent, cx).iter().cloned() {
             let open =
                 e.kind == EntryKind::Folder && cx.try_global::<BrowserState>().is_some_and(|s| s.open.contains(&e.id));
             let id = e.id;
@@ -582,7 +594,7 @@ impl Browser {
             EntryKind::Audio | EntryKind::Midi => {
                 if let Some(path) = e.info.get("path").and_then(Value::as_text) {
                     let tick = super::browser_drop::playhead_tick(&core, cx);
-                    super::files::import_paths(&core, &[std::path::PathBuf::from(path)], tick, cx);
+                    super::files::import_server_paths(&core, &[std::path::PathBuf::from(path)], tick, cx);
                 }
             }
             // a tuning file goes to the active track; a bank or a sample is loaded in the instrument that opens it
@@ -712,7 +724,7 @@ impl Browser {
         div()
             .flex()
             .gap(px(2.))
-            .px(px(6.))
+            .px(px(8.))
             .pt(px(6.))
             .children(TABS.into_iter().map(|t| {
                 let active = self.tab == t;
@@ -783,6 +795,11 @@ impl Browser {
             (Tab::Projects, _) => Some(("No project found", "The projects in the projects folder appear here.")),
             (Tab::Favorites, _) => Some(("No favourite yet", "Right-click an item and choose Add to the favourites.")),
         }
+    }
+
+    /// The icon of the empty state: the kind of thing the tab lists (`has_icon` holds every one of them)
+    fn empty_icon(&self) -> &'static str {
+        empty_icon_of(self.tab)
     }
 
     /// Enter in the tags field: the typed tags become the file's (`browser.set_tags`), and the search runs again
@@ -891,7 +908,8 @@ impl Browser {
                 row.tooltip(move |window, cx| row_tip(text, window, cx))
             })
             .on_drag(drag, move |_, _, _, cx| cx.new(|_| DragLabel(label.clone())))
-            .child(div().w(px(10.)).text_size(px(9.)).text_color(c(THEME.text3)).child(match e.kind {
+            // the disclosure: a triangle big enough to aim at, in the text colour of the row
+            .child(div().w(px(12.)).text_size(px(11.)).text_color(c(THEME.text2)).child(match e.kind {
                 EntryKind::Folder if open => "▾",
                 EntryKind::Folder => "▸",
                 _ => "",
@@ -904,7 +922,9 @@ impl Browser {
             .when(blocked, |d| d.child(div().text_size(px(9.5)).text_color(c(THEME.red)).child(tr("blocked"))))
             .when(playable, |d| {
                 d.when_some(duration_text(e), |d, t| {
-                    d.child(div().text_size(px(10.)).text_color(c(THEME.text3)).child(t))
+                    d.child(
+                        div().text_size(px(11.)).text_color(c(THEME.text3)).font_weight(FontWeight::MEDIUM).child(t),
+                    )
                 })
             })
             .when(playable, |d| d.child(play))
@@ -1216,10 +1236,16 @@ impl Render for Browser {
                     div()
                         .id("br-empty")
                         .debug_selector(|| "br-empty".into())
-                        .p(px(14.))
+                        .px(px(16.))
+                        .pt(px(28.))
                         .flex()
                         .flex_col()
-                        .gap(px(6.))
+                        .items_center()
+                        .gap(px(8.))
+                        .text_center()
+                        .child(
+                            crate::ui::icon(self.empty_icon()).size(px(28.)).debug_selector(|| "br-empty-icon".into()),
+                        )
                         .child(
                             div()
                                 .text_size(px(12.))
@@ -1227,7 +1253,14 @@ impl Render for Browser {
                                 .text_color(c(THEME.text2))
                                 .child(tr(title)),
                         )
-                        .child(div().text_size(px(11.)).text_color(c(THEME.text3)).child(tr(text)))
+                        .child(
+                            div()
+                                .max_w(px(220.))
+                                .text_size(px(11.))
+                                .line_height(px(15.))
+                                .text_color(c(THEME.text3))
+                                .child(tr(text)),
+                        )
                         .into_any_element(),
                 );
             }
@@ -1296,26 +1329,8 @@ impl Render for Browser {
                     }
                 }),
             )
-            // the tabs, the Samples modes, one search field for the current tab, the hidden files
-            .child(
-                div().flex().items_center().pr(px(6.)).child(div().flex_1().child(self.tabs(cx))).child(
-                    div()
-                        .id("br-hidden")
-                        .debug_selector(|| "br-hidden".into())
-                        .text_size(px(10.))
-                        .text_color(c(if hidden { THEME.text } else { THEME.text3 }))
-                        .cursor_pointer()
-                        .child(tr("Hidden files"))
-                        .on_click(cx.listener(|b, _, _, cx| {
-                            let s = cx.default_global::<BrowserState>();
-                            s.hidden = !s.hidden;
-                            let on = s.hidden;
-                            b.children.clear();
-                            b.remember("hidden", Value::bool(on), cx);
-                            cx.notify();
-                        })),
-                ),
-            )
+            // the tabs, the Samples modes, then one search field for the current tab with the hidden files' switch
+            .child(div().flex().items_center().child(self.tabs(cx)))
             .children((self.tab == Tab::Samples).then(|| div().pt(px(6.)).child(self.modes(cx))))
             .child(
                 div()
@@ -1324,7 +1339,38 @@ impl Render for Browser {
                     .px(px(8.))
                     .pt(px(6.))
                     .pb(px(6.))
-                    .child(crate::ui::text_entry(Input::new(&self.search).small().cleanable(true))),
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .child(crate::ui::text_entry(Input::new(&self.search).small().cleanable(true))),
+                    )
+                    .child(
+                        div()
+                            .id("br-hidden")
+                            .debug_selector(|| "br-hidden".into())
+                            .mr(px(8.))
+                            .px(px(6.))
+                            .py(px(3.))
+                            .rounded(px(4.))
+                            .text_size(px(11.))
+                            .text_color(c(if hidden { THEME.text } else { THEME.text2 }))
+                            .when(hidden, |d| d.bg(c(THEME.bg4)))
+                            .hover(|d| d.bg(c(THEME.bg3)))
+                            .cursor_pointer()
+                            .child(tr("Hidden files"))
+                            .on_click(cx.listener(|b, _, _, cx| {
+                                let s = cx.default_global::<BrowserState>();
+                                s.hidden = !s.hidden;
+                                let on = s.hidden;
+                                b.children.clear();
+                                b.remember("hidden", Value::bool(on), cx);
+                                cx.notify();
+                            })),
+                    ),
             )
             .children(self.tags.as_ref().map(|(_, field)| {
                 div()
@@ -1391,5 +1437,12 @@ mod tests {
         assert_eq!(compose_query(Tab::Favorites, ""), "is:fav");
         assert_eq!(SamplesMode::from_key("projeto"), SamplesMode::Projeto);
         assert_eq!(SamplesMode::from_key(""), SamplesMode::Programa);
+    }
+
+    #[test]
+    fn every_empty_state_has_an_icon_the_program_draws() {
+        for tab in TABS {
+            assert!(crate::ui::icons::has_icon(empty_icon_of(tab)), "{tab:?} has no icon");
+        }
     }
 }

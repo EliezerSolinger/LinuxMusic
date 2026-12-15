@@ -762,7 +762,12 @@ impl Session {
     }
 
     /// `midi_learn` with the button mode of the mapping (a momentary button holds while its press is down)
-    pub fn midi_learn_with(&mut self, target: MapTarget, scope: MapScope, button: Option<lm_midimap::Button>) -> LearnId {
+    pub fn midi_learn_with(
+        &mut self,
+        target: MapTarget,
+        scope: MapScope,
+        button: Option<lm_midimap::Button>,
+    ) -> LearnId {
         self.midi.learn_serial += 1;
         let id = self.midi.learn_serial;
         self.midi.learning = Some(Learning { id, target, scope, button, detector: Detector::default() });

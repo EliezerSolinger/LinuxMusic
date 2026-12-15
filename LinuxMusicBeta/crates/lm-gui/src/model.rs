@@ -159,7 +159,7 @@ fn int_color_of(v: &Value) -> Option<u32> {
 }
 
 fn item_view(v: &Value) -> Option<ItemView> {
-    let lanes = list(v, "lanes")
+    let lanes: Vec<LaneView> = list(v, "lanes")
         .filter_map(|l| {
             Some(LaneView {
                 id: id_of(l)?,
@@ -170,7 +170,7 @@ fn item_view(v: &Value) -> Option<ItemView> {
             })
         })
         .collect();
-    let comp = list(v, "comp")
+    let mut comp: Vec<CompView> = list(v, "comp")
         .map(|c| CompView {
             from: int(c, "from", 0),
             to: int(c, "to", 0),
@@ -178,6 +178,14 @@ fn item_view(v: &Value) -> Option<ItemView> {
             fade: int(c, "fade", 240),
         })
         .collect();
+    // No comp written (a take just recorded): the engine plays the newest lane over the whole item, so the view
+    // shows exactly that (its waveform, the take marked as the one in use)
+    if comp.is_empty()
+        && v.get("kind").and_then(Value::as_text) == Some("audio")
+        && let Some(last) = lanes.last()
+    {
+        comp.push(CompView { from: 0, to: int(v, "length", 3840), lane: Some(last.id), fade: 0 });
+    }
     let notes = v
         .get("notes")
         .map(|m| {
@@ -386,7 +394,8 @@ pub fn channels(root: &Value) -> Vec<ChannelView> {
                             amount: real(s, "amount", 1.0),
                             pre: flag(s, "pre"),
                             port: s.get("port").and_then(Value::as_shared_text).cloned(),
-                            source: ref_of(s, "source").zip(s.get("sourcePort").and_then(Value::as_shared_text).cloned()),
+                            source: ref_of(s, "source")
+                                .zip(s.get("sourcePort").and_then(Value::as_shared_text).cloned()),
                         })
                     })
                     .collect(),

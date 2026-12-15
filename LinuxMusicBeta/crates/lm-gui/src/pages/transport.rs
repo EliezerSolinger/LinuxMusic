@@ -87,6 +87,41 @@ pub fn toggle_loop(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     set_song(ws, &["transport", "loop", "on"], Value::bool(!on), cx);
 }
 
+/// The next value of the bars chips (pre-roll, count-in): off, 1, 2, 4 bars, off again
+fn next_bars(now: impl Into<i64>) -> i64 {
+    match now.into() {
+        0 => 1,
+        1 => 2,
+        2..=3 => 4,
+        _ => 0,
+    }
+}
+
+pub fn toggle_metronome(ws: &mut Workspace, cx: &mut Context<Workspace>) {
+    let on = model::song(ws.core.read(cx).port().root()).metronome;
+    set_song(ws, &["transport", "metronome", "on"], Value::bool(!on), cx);
+}
+
+pub fn toggle_punch(ws: &mut Workspace, cx: &mut Context<Workspace>) {
+    let on = model::song(ws.core.read(cx).port().root()).punch_on;
+    set_song(ws, &["transport", "punch", "on"], Value::bool(!on), cx);
+}
+
+/// Arms (or disarms) the selected track, as REAPER's Ctrl+Alt+R: with no track selected, nothing happens
+pub fn arm_selected(ws: &mut Workspace, cx: &mut Context<Workspace>) {
+    let target = {
+        let root = ws.core.read(cx).port().root();
+        let selected = ws.composition.read(cx).selected_track(root);
+        selected.and_then(|id| model::tracks(root).into_iter().find(|t| t.id == id)).map(|t| (t.id, t.armed))
+    };
+    let Some((id, armed)) = target else { return };
+    let op = EditOp::set(id, &["armed"], Value::bool(!armed));
+    ws.core.update(cx, |core, _| {
+        core.report(|pt| pt.apply(Label::new("Arm"), vec![op]));
+    });
+    cx.notify();
+}
+
 /// Stopped: count-in and record; playing: punch in, and again to punch out (F-REC-006); with nothing armed, the
 /// selected item's track is armed (F-REC-021)
 pub fn record(ws: &mut Workspace, cx: &mut Context<Workspace>) {
@@ -450,14 +485,12 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
                             }))),
                     ),
             )
-            .child(
-                word_key("sig", "OK", true, amber, 20.0, 16.0)
-                    .debug_selector(|| "sig".into())
-                    .on_click(cx.listener(|ws, _, _, cx| {
-                        ws.sig_editor = false;
-                        cx.notify();
-                    })),
-            )
+            .child(word_key("sig", "OK", true, amber, 20.0, 16.0).debug_selector(|| "sig".into()).on_click(
+                cx.listener(|ws, _, _, cx| {
+                    ws.sig_editor = false;
+                    cx.notify();
+                }),
+            ))
             .into_any_element()
     } else {
         div()
@@ -483,30 +516,34 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
         chip("punch", tr("Punch").to_uppercase(), None, punch_on, pal::LED_RED)
             .debug_selector(|| "punch".into())
             .tooltip(tip("Punch"))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                set_song(ws, &["transport", "punch", "on"], Value::bool(!punch_on), cx)
-            }))
+            .on_click(
+                cx.listener(move |ws, _, _, cx| {
+                    set_song(ws, &["transport", "punch", "on"], Value::bool(!punch_on), cx)
+                }),
+            )
             .into_any_element(),
         chip("preroll", tr("Pre-roll").to_uppercase(), Some(pre_roll.to_string()), pre_roll > 0, amber)
             .debug_selector(|| "preroll".into())
             .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll])))
             .on_click(cx.listener(move |ws, _, _, cx| {
-                set_song(ws, &["transport", "preRoll", "bars"], Value::int((pre_roll + 1) % 3), cx)
+                set_song(ws, &["transport", "preRoll", "bars"], Value::int(next_bars(pre_roll)), cx)
             }))
             .into_any_element(),
         chip("countin", tr("Count-in").to_uppercase(), Some(count_in.to_string()), count_in > 0, amber)
             .debug_selector(|| "countin".into())
             .tooltip(tip_text(trf("Count-in {0}", &[&count_in])))
             .on_click(cx.listener(move |ws, _, _, cx| {
-                set_song(ws, &["transport", "metronome", "countIn"], Value::int((count_in + 1) % 3), cx)
+                set_song(ws, &["transport", "metronome", "countIn"], Value::int(next_bars(count_in)), cx)
             }))
             .into_any_element(),
         chip("metro", tr("Metro").to_uppercase(), None, metro, pal::LED_GREEN)
             .debug_selector(|| "metro".into())
             .tooltip(tip("Metronome"))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                set_song(ws, &["transport", "metronome", "on"], Value::bool(!metro), cx)
-            }))
+            .on_click(
+                cx.listener(move |ws, _, _, cx| {
+                    set_song(ws, &["transport", "metronome", "on"], Value::bool(!metro), cx)
+                }),
+            )
             .into_any_element(),
         // the global automation button (I-21.5): "Lanes" lets each lane use its own mode
         chip("automation", tr("Auto").to_uppercase(), Some(tr(auto_word).to_uppercase()), auto != "lanes", auto_led)
@@ -609,9 +646,9 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
                 if master_muted { Glyph::SpeakerOff } else { Glyph::Speaker },
                 master_muted.then_some(pal::RED),
             )
-                .debug_selector(|| "master-mute".into())
-                .tooltip(tip("Mute the master"))
-                .on_click(cx.listener(|ws, _, _, cx| toggle_master_mute(ws, cx))),
+            .debug_selector(|| "master-mute".into())
+            .tooltip(tip("Mute the master"))
+            .on_click(cx.listener(|ws, _, _, cx| toggle_master_mute(ws, cx))),
         );
 
     div()

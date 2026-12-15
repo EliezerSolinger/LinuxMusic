@@ -16,6 +16,9 @@ use lm_base::{Error, Result};
 pub const PROTOCOL: i64 = 1;
 /// The program's version: the graphical interface requires the same on both ends (I-20)
 pub const PROGRAM: &str = env!("CARGO_PKG_VERSION");
+/// The build's id (a hash of the sources of the crates that decide what the ends say to each other, `build.rs`): the
+/// interface and the server it talks to must be built from the same sources, which the version number does not tell
+pub const BUILD: &str = env!("LM_BUILD_ID");
 /// The stable subset's versions this server speaks
 pub const TOOL_APIS: &[i64] = &[1];
 
@@ -65,6 +68,7 @@ pub enum Mode {
 
 pub(crate) fn mismatch(server: &str, client: &str, protocol_server: i64, protocol_client: i64) -> Error {
     Error::new("remote.version_mismatch")
+        .arg("server_build", BUILD)
         .arg("server", server)
         .arg("client", client)
         .arg("server_protocol", protocol_server)

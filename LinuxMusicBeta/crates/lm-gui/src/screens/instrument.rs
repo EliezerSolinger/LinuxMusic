@@ -1249,6 +1249,8 @@ pub struct InstrumentWindow {
     /// the window's focus: the computer keyboard plays the instrument while it has it (F-IJN-022)
     focus: FocusHandle,
     keys_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// The width the plugin's panel has in the window (measured last frame): a panel wider than it is drawn smaller
+    panel_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     kit_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     lit: Option<(usize, Instant)>,
     /// the presets of the current plugin (the browser service's Presets page), refreshed when the list opens
@@ -1370,6 +1372,7 @@ impl InstrumentWindow {
             played: HashMap::new(),
             focus: cx.focus_handle(),
             keys_bounds: Rc::new(Cell::new(None)),
+            panel_bounds: Rc::new(Cell::new(None)),
             kit_bounds: Rc::new(Cell::new(None)),
             lit: None,
             presets: Vec::new(),
@@ -1919,7 +1922,27 @@ impl InstrumentWindow {
             // the plugin's own look, faithful to the legacy (I-22); the instrument functions stay in their tabs
             Some((n, p, view, _)) if *n == node && *p == plugin => {
                 let (w, h) = lm_gui_plugins::panel_size(&plugin).unwrap_or((250.0, 250.0));
-                out.push(div().flex_none().w(px(w)).h(px(h)).child(view.clone()).into_any_element());
+                // a panel wider than the window (the Baixo LM's 1000 px in a dock) is drawn smaller, whole: its
+                // controls answer where they are drawn (the panel's zoom); the room is measured one frame behind
+                let room = self.panel_bounds.get().map_or(w, |b| b.size.width.as_f32());
+                let zoom = (room / w).clamp(0.25, 1.0);
+                if let Ok(panel) = view.clone().downcast::<lm_gui_plugins::PluginPanel<Core>>() {
+                    panel.update(cx, |p, cx| p.set_zoom(zoom, cx));
+                }
+                let measure = self.panel_bounds.clone();
+                out.push(
+                    div()
+                        .w_full()
+                        .flex_none()
+                        .h(px(h * zoom))
+                        .child(
+                            gpui::canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {})
+                                .absolute()
+                                .size_full(),
+                        )
+                        .child(div().flex_none().w(px(w * zoom)).h(px(h * zoom)).child(view.clone()))
+                        .into_any_element(),
+                );
             }
             _ => out.extend(grouped(self, own, &plugin_name(plugins, &plugin), cx)),
         }
@@ -2765,12 +2788,14 @@ impl InstrumentWindow {
         });
         cx.spawn(async move |w, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.first().and_then(|p| p.to_str()).map(str::to_string) else { return };
+            let Some(path) = paths.first().cloned() else { return };
+            // a file of THIS machine: the port sends it to the core (in the client, an upload)
             let _ = w.update(cx, |w, cx| {
-                let params =
-                    Value::object([("track", Value::text(track.to_string())), ("path", Value::text(path.as_str()))]);
                 let core = w.scx.core.clone();
-                run_action(&core, if keymap { "tuning.set_keymap" } else { "tuning.set_scale" }, params, cx);
+                core.update(cx, |c, cx| {
+                    c.report(|pt| pt.send_file(path, lm_port::FileUse::Tuning { track, keymap }));
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -2787,15 +2812,13 @@ impl InstrumentWindow {
         });
         cx.spawn(async move |w, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.first().and_then(|p| p.to_str()).map(str::to_string) else { return };
+            let Some(path) = paths.first().cloned() else { return };
             let _ = w.update(cx, |w, cx| {
-                let params = Value::object([
-                    ("node", Value::text(track.to_string())),
-                    ("field", Value::text(field.as_str())),
-                    ("path", Value::text(path.as_str())),
-                ]);
                 let core = w.scx.core.clone();
-                run_action(&core, "plugin.load_into_field", params, cx);
+                core.update(cx, |c, cx| {
+                    c.report(|pt| pt.send_file(path, lm_port::FileUse::Field { node: track, field }));
+                    cx.notify();
+                });
             });
         })
         .detach();
@@ -2805,21 +2828,11 @@ impl InstrumentWindow {
     fn save_tuning(&mut self, keymap: bool, cx: &mut Context<Self>) {
         let Some(track) = self.track else { return };
         let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&dir, Some(if keymap { "tuning.kbm" } else { "tuning.scl" }));
-        cx.spawn(async move |w, cx| {
-            let Ok(Ok(Some(path))) = rx.await else { return };
-            let Some(path) = path.to_str().map(str::to_string) else { return };
-            let _ = w.update(cx, |w, cx| {
-                let params = Value::object([
-                    ("track", Value::text(track.to_string())),
-                    ("keymap", Value::bool(keymap)),
-                    ("path", Value::text(path.as_str())),
-                ]);
-                let core = w.scx.core.clone();
-                run_action(&core, "tuning.save", params, cx);
-            });
-        })
-        .detach();
+        let name = if keymap { "tuning.kbm" } else { "tuning.scl" };
+        let params = Value::object([("track", Value::text(track.to_string())), ("keymap", Value::bool(keymap))]);
+        let core = self.scx.core.clone();
+        // written where the user says (with a remote core: on the server, then copied there)
+        crate::screens::files::export_one(&core, "tuning.save", params, name.to_string(), &dir, cx);
     }
 
     fn clear_tuning(&mut self, cx: &mut Context<Self>) {
@@ -3052,7 +3065,7 @@ impl Render for InstrumentWindow {
                 .child(caption(tr("No instrument")));
         };
         if self.lit.is_some_and(|(_, at)| at.elapsed() < Duration::from_millis(260)) {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let plugins = self.scx.core.read(cx).port().plugins();
         let ctls: Vec<Ctl> = match t.instrument.clone() {

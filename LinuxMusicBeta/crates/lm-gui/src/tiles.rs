@@ -203,6 +203,9 @@ impl TileCache {
                     self.in_flight.insert(id, k);
                     self.retry.push(k);
                 }
+                // The resource is being loaded (the port asked for it): not a failure, asked again next frame, so
+                // the waveform appears as soon as the audio is there (a take just recorded)
+                Pending::Ready(Err(e)) if e.key() == "port.peaks.loading" => self.retry.push(k),
                 Pending::Ready(Err(e)) => {
                     self.failed.insert(k);
                     errors.push(e);

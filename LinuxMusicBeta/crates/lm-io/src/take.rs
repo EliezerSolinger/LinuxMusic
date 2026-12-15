@@ -50,6 +50,14 @@ pub struct TakeGap {
     pub frames: u64,
 }
 
+/// A change of the latency a device measured for its own blocks (a remote input, `docs/streaming-audio.md` 8): from
+/// `file_frame` on, what the musician heard and what was recorded are `lag` frames apart
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TakeLag {
+    pub file_frame: u64,
+    pub lag: i64,
+}
+
 /// Why an input stopped before the take ended (I-11, H3): the file ends at `file_frame`, the last good block
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,12 +92,26 @@ pub struct Take {
     pub rate: u32,
     pub spans: Vec<TakeSpan>,
     pub cuts: Vec<LoopCut>,
+    /// Silence from a capture xrun, and the frames a device said were damaged (concealed or lost in the network)
     pub gaps: Vec<TakeGap>,
+    /// The device's own measured latency, as it settled: empty for a card (its latency is `latency`, from the plan)
+    pub lags: Vec<TakeLag>,
     pub stopped: Option<TakeStop>,
     /// From the plan (U5): latency and PDC used to place the take, and the tracks it records into
     pub latency: i64,
     pub pdc: i64,
     pub tracks: Vec<String>,
+}
+
+impl Take {
+    /// The frames the take is placed back by: the plan's latency and PDC, and the lag its device measured for the
+    /// first frames of what plays (a card measures none). A later change of the lag stays in [`Take::lags`]: the take
+    /// itself stays sample-continuous
+    pub fn shift(&self) -> i64 {
+        let first = self.spans.first().map_or(0, |s| s.file_frame);
+        let lag = self.lags.iter().rev().find(|l| l.file_frame <= first).or(self.lags.first()).map_or(0, |l| l.lag);
+        self.latency + self.pdc + lag
+    }
 }
 
 /// The header line of `recording.json`
@@ -115,6 +137,7 @@ pub enum RecordLine {
     Span(TakeSpan),
     Cut(LoopCut),
     Gap(TakeGap),
+    Lag(TakeLag),
     Stop(TakeStop),
     End {
         frames: u64,
@@ -238,6 +261,7 @@ pub(crate) fn take_from_record(
         spans: Vec::new(),
         cuts: Vec::new(),
         gaps: Vec::new(),
+        lags: Vec::new(),
         stopped: None,
         latency: header.latency,
         pdc: header.pdc,
@@ -264,6 +288,7 @@ pub(crate) fn take_from_record(
                 g.frames = g.frames.min(frames - g.file_frame);
                 take.gaps.push(g);
             }
+            RecordLine::Lag(l) if l.file_frame < frames => take.lags.push(l),
             RecordLine::Stop(s) => take.stopped = Some(s),
             RecordLine::Final { ref file } => take.path = record.with_file_name(file),
             _ => {}

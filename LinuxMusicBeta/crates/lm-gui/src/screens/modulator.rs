@@ -95,7 +95,7 @@ impl Modulator {
     }
 
     /// Asks for an audio file and gives it to the core as the LFO's own wave (`plugin.load_into_field` on the
-    /// modulator's `userWave`): the file is read off the main thread, and the wave is the first cycle of it
+    /// modulator's `userWave`) through the port, which moves the file (an upload in the client)
     fn choose_wave(&mut self, id: NodeId, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
@@ -114,24 +114,14 @@ impl Modulator {
                 });
                 return;
             };
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
-            let read = cx
-                .background_executor()
-                .spawn(async move { std::fs::read(&path).ok().filter(|b| b.len() <= 64 << 20) });
-            let bytes = read.await;
             let _ = this.update(cx, |me, cx| {
                 me.loading_wave = false;
-                if let Some(bytes) = bytes {
-                    let params = Value::object([
-                        ("node", Value::text(id.to_string())),
-                        ("field", Value::text("userWave")),
-                        ("name", Value::text(name)),
-                        ("bytes", Value::list(bytes.iter().map(|b| Value::int(i64::from(*b))))),
-                    ]);
-                    me.scx.core.update(cx, |core, _| {
-                        core.report(|pt| pt.run_action("plugin.load_into_field".into(), params));
+                // a file of THIS machine: the port sends it to the core (in the client, an upload)
+                me.scx.core.update(cx, |core, _| {
+                    core.report(|pt| {
+                        pt.send_file(path, lm_port::FileUse::Field { node: id, field: "userWave".into() })
                     });
-                }
+                });
                 cx.notify();
             });
         }));

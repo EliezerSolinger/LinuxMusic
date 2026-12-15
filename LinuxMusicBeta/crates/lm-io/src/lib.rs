@@ -68,7 +68,7 @@ pub use mididev::{MidiDevices, raw_devices};
 pub use peaks::{Peaks, PeaksBuilder};
 pub use reader::{DiskReader, StreamEvent};
 pub use record::{
-    DEFAULT_SECONDS, InputIndex, MAX_SPANS, RecordInput, RecordPlan, RecordReceiver, RecordSender, recording_channel,
+    BlockQuality, DEFAULT_SECONDS, InputIndex, MAX_SPANS, RecordInput, RecordPlan, RecordReceiver, RecordSender, recording_channel,
 };
 pub use resources::{
     AUDIO_EXTENSIONS, BYTES_MAX, Content, EVICT_AFTER, ImportedFile, ImportedResource, IoFaults, KEY_LEN, KindJob,
@@ -84,6 +84,6 @@ pub use rt::{
 pub use system::{SleepGuard, device_error};
 pub use take::{
     FinalizedTake, LoopCut, REFUSE_SECONDS, RecordHeader, RecordLine, SpaceCheck, StopReason, Take, TakeFormat,
-    TakeGap, TakeSpan, TakeStop, WARN_SECONDS, check_record_space, finalize_take, find_interrupted, forget_record,
+    TakeGap, TakeLag, TakeSpan, TakeStop, WARN_SECONDS, check_record_space, finalize_take, find_interrupted, forget_record,
     free_space, hash_file, new_uuid, peaks_of_file, read_record, record_bytes_per_second, recover_take, space_for,
 };

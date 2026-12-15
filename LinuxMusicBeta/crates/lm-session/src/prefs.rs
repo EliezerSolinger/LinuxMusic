@@ -51,6 +51,8 @@ pub fn defaults() -> Value {
                 ("confirmTrackRemoval", Value::bool(true)),
                 ("tooltips", Value::bool(true)),
                 ("noteNames", Value::bool(true)),
+                // Light mode (docs/cliente-leve.md): "auto" (on where the machine is small or slow), "on" or "off"
+                ("lightMode", Value::text("auto")),
                 ("loopEditMode", Value::text("buttons")),
                 ("scrollMode", Value::text("page")),
                 ("stopBehavior", Value::text("origin")),
@@ -333,4 +335,46 @@ impl Preferences {
         list.truncate(10);
         self.tree = self.tree.with("recent", Value::list(list));
     }
+}
+
+/// Where the machine's server listens (a Unix socket, 0600): `LINUXMUSIC_SOCKET`, else the user's runtime folder, else
+/// a name of the user in the temporary folder. The program's window and `lm-headless serve --daemon` agree on it, so a
+/// running server is found again at the next start
+pub fn server_socket() -> PathBuf {
+    if let Some(p) = std::env::var_os("LINUXMUSIC_SOCKET") {
+        return PathBuf::from(p);
+    }
+    if let Some(dir) = env_dir("XDG_RUNTIME_DIR") {
+        return dir.join("linuxmusic.sock");
+    }
+    let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
+    std::env::temp_dir().join(format!("linuxmusic-{user}.sock"))
+}
+
+/// The audio device the preferences name (I-10): ALSA on Linux, CoreAudio on macOS, JACK when the build has it; `None`
+/// keeps the session's own default (the Dummy device running in real time)
+pub fn device_setup(prefs: &Preferences) -> Option<crate::DeviceSetup> {
+    use crate::DeviceSetup;
+    let system = prefs.text(&["audio", "system"]).unwrap_or("");
+    let output = prefs.text(&["audio", "output"]).unwrap_or("");
+    let output = if output.is_empty() { "default".to_owned() } else { output.to_owned() };
+    if cfg!(target_os = "linux") && system == "alsa" {
+        return Some(DeviceSetup::Alsa { device: output });
+    }
+    if cfg!(target_os = "macos") && system == "coreaudio" {
+        let input = prefs.text(&["audio", "input"]).filter(|i| !i.is_empty()).map(str::to_owned);
+        let drift = prefs.bool(&["audio", "driftCorrection"]).unwrap_or(false);
+        return Some(DeviceSetup::CoreAudio { output, input, drift });
+    }
+    #[cfg(feature = "jack")]
+    if system == "jack" {
+        // `audio.output` may name a server (`jack:<server>`); anything else is the default server
+        let device = if output.starts_with("jack:") { output } else { "jack".to_owned() };
+        return Some(DeviceSetup::jack(&device));
+    }
+    #[cfg(not(feature = "jack"))]
+    if system == "jack" {
+        eprintln!("audio.system is \"jack\", but this build has no JACK support (build with --features jack)");
+    }
+    None
 }

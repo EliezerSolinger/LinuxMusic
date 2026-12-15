@@ -30,7 +30,7 @@ use lm_state::{NodeId, PathStep, Resource, SchemaRegistry, Value};
 
 use crate::codec::{self as c, bad, get, text};
 use crate::delta;
-use crate::proto::{PROGRAM, PROTOCOL, Role, Stream};
+use crate::proto::{BUILD, PROGRAM, PROTOCOL, Role, Stream};
 use crate::wire::{self, Frame, KIND_DISPLAY, KIND_JSON, KIND_PEAKS, KIND_TELEMETRY};
 
 /// Where the server is
@@ -58,6 +58,8 @@ pub struct ClientConfig {
     pub peaks_cache: Option<PathBuf>,
     /// How long a handshake may take
     pub timeout: Duration,
+    /// A loading or a display nobody has read for this long is no longer watched (a window that closed)
+    pub idle_watch: Duration,
 }
 
 impl ClientConfig {
@@ -71,6 +73,7 @@ impl ClientConfig {
             telemetry_hz: 30.0,
             peaks_cache: None,
             timeout: Duration::from_secs(10),
+            idle_watch: IDLE_WATCH,
         }
     }
 }
@@ -128,12 +131,30 @@ pub struct Traffic {
     pub peaks: u64,
     pub telemetry: u64,
     pub displays: u64,
+    /// The bytes of downloaded files
+    pub downloads: u64,
 }
 
 impl Traffic {
     pub fn total(&self) -> u64 {
-        self.snapshots + self.messages + self.peaks + self.telemetry + self.displays
+        self.snapshots + self.messages + self.peaks + self.telemetry + self.displays + self.downloads
     }
+}
+
+/// The sizes of the collections of a [`RemotePort`]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Held {
+    pub loadings: usize,
+    pub displays: usize,
+    pub peaks: usize,
+    pub peaks_bytes: usize,
+    pub requests: usize,
+    pub uploads: usize,
+    pub downloads: usize,
+    pub finished: usize,
+    pub values: usize,
+    pub notices: usize,
+    pub midi_activity: usize,
 }
 
 /// What a request was, to make its result
@@ -151,6 +172,8 @@ enum Kind {
     Learned,
     /// A plain value (the project list): collected by `values`
     Value,
+    /// A download: its answer is the local copy, checked
+    Download,
 }
 
 /// An upload for an import (I-20.3): its thread reads the file, sends it in chunks within a window of what the
@@ -159,6 +182,9 @@ enum Kind {
 struct UploadJob {
     path: PathBuf,
     ext: String,
+    /// What the file is for (null: an audio import)
+    purpose: Value,
+    started: Instant,
     /// The file's BLAKE3 (hex) and size, worked out once
     hash: Mutex<Option<(String, u64)>>,
     acked: AtomicU64,
@@ -231,6 +257,7 @@ fn upload_thread(id: u64, job: Arc<UploadJob>, generation: u64, out: Sender<(u8,
         ("size", Value::int(i64::try_from(size).unwrap_or(i64::MAX))),
         ("ext", Value::text(job.ext.as_str())),
     ]);
+    let begin = if job.purpose.is_null() { begin } else { begin.with("use", job.purpose.clone()) };
     let Ok(p) = wire::json(&begin) else { return };
     if out.send((KIND_JSON, p)).is_err() {
         return;
@@ -283,6 +310,116 @@ fn upload_thread(id: u64, job: Arc<UploadJob>, generation: u64, out: Sender<(u8,
     }
 }
 
+/// Something the interface watches through the server (a loading, a plugin's display): the value, and when the interface
+/// last looked at it. A watch nobody has read for `IDLE_WATCH` is dropped on both ends: a window that closed, a clip that
+/// scrolled away
+struct Watched<T> {
+    value: T,
+    read: std::cell::Cell<Instant>,
+}
+
+impl<T> Watched<T> {
+    fn new(value: T) -> Self {
+        Self { value, read: std::cell::Cell::new(Instant::now()) }
+    }
+}
+
+const IDLE_WATCH: Duration = Duration::from_secs(20);
+const SWEEP_EVERY: Duration = Duration::from_secs(5);
+/// The peak blocks kept in memory (the server has them all): a thin client has little of it
+const PEAKS_MEMORY: usize = 48 << 20;
+
+/// The operations of the transfers have ids above this (the server's are small numbers)
+const TRANSFER_OP: u64 = 1 << 62;
+/// The link notices have ids above this (the core's notices count up from 1)
+const LINK_NOTICE: u64 = 1 << 62;
+
+/// A download (I-20.3): a thread writes `<to>.part` as chunks come, and when all arrived checks the BLAKE3 of the whole
+/// file against the server's and renames it. A dropped connection resumes from what the `.part` holds
+struct DownloadJob {
+    file: String,
+    to: PathBuf,
+    part: PathBuf,
+    started: Instant,
+    /// From the server's `download_info` of this attempt
+    size: Option<u64>,
+    /// Where this attempt began, and the position the next chunk must have
+    offset: u64,
+    received: u64,
+    tx: Option<Sender<Dl>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    written: Arc<AtomicU64>,
+    result: Arc<Mutex<Option<Result<()>>>>,
+    /// A copy resumed from an old `.part` that did not match is started over once
+    restarted: bool,
+}
+
+enum Dl {
+    Info { offset: u64, hash: String },
+    Chunk(u64, Vec<u8>),
+    Finish,
+}
+
+fn download_thread(part: PathBuf, to: PathBuf, rx: Receiver<Dl>, written: Arc<AtomicU64>, result: Arc<Mutex<Option<Result<()>>>>) {
+    let io = |e: std::io::Error| Error::new("remote.download.write").arg("error", e.to_string());
+    let run = || -> Result<bool> {
+        use std::io::Write;
+        let mut file: Option<File> = None;
+        let mut hash = String::new();
+        for m in rx {
+            match m {
+                Dl::Info { offset, hash: h } => {
+                    if let Some(dir) = part.parent() {
+                        std::fs::create_dir_all(dir).map_err(io)?;
+                    }
+                    let f = std::fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&part).map_err(io)?;
+                    // what the part holds past the offset is not trusted
+                    f.set_len(offset).map_err(io)?;
+                    let mut f = f;
+                    f.seek(SeekFrom::Start(offset)).map_err(io)?;
+                    written.store(offset, Ordering::Release);
+                    hash = h;
+                    file = Some(f);
+                }
+                Dl::Chunk(at, data) => {
+                    let f = file.as_mut().ok_or_else(|| Error::new("remote.download.order"))?;
+                    if at != written.load(Ordering::Acquire) {
+                        return Err(Error::new("remote.download.order"));
+                    }
+                    f.write_all(&data).map_err(io)?;
+                    written.fetch_add(data.len() as u64, Ordering::AcqRel);
+                }
+                Dl::Finish => {
+                    drop(file.take());
+                    let mut f = File::open(&part).map_err(io)?;
+                    let mut h = blake3::Hasher::new();
+                    let mut buf = vec![0u8; 1 << 20];
+                    loop {
+                        let n = f.read(&mut buf).map_err(io)?;
+                        if n == 0 {
+                            break;
+                        }
+                        h.update(&buf[..n]);
+                    }
+                    if h.finalize().to_hex().as_str() != hash {
+                        let _ = std::fs::remove_file(&part);
+                        return Err(Error::new("remote.download.hash_mismatch"));
+                    }
+                    std::fs::rename(&part, &to).map_err(io)?;
+                    return Ok(true);
+                }
+            }
+        }
+        // the sender went away (a lost connection): the part stays for the resume
+        Ok(false)
+    };
+    match run() {
+        Ok(true) => *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(Ok(())),
+        Ok(false) => {}
+        Err(e) => *result.lock().unwrap_or_else(PoisonError::into_inner) = Some(Err(e)),
+    }
+}
+
 fn open(endpoint: &Endpoint, timeout: Duration) -> Result<Stream> {
     let e = |e: std::io::Error| Error::new("remote.connect").arg("error", e.to_string());
     match endpoint {
@@ -313,6 +450,7 @@ fn handshake(cfg: &ClientConfig) -> Result<Welcome> {
         ("t", Value::text("hello")),
         ("protocol", Value::int(PROTOCOL)),
         ("program", Value::text(PROGRAM)),
+        ("build", Value::text(BUILD)),
         ("mode", Value::text("gui")),
         ("name", Value::text(cfg.name.as_str())),
         ("role", Value::text(cfg.role.key())),
@@ -386,6 +524,54 @@ fn handshake(cfg: &ClientConfig) -> Result<Welcome> {
     Ok(Welcome { live: Live { out: out_tx, incoming: in_rx, stream }, role, server, snapshot, bytes })
 }
 
+/// Asks a server to stop, as an external tool does (the stable subset's handshake, which does not need the same build):
+/// for a server left running by an earlier build that the interface cannot talk to. Needs the admin role (the machine's
+/// own socket has it). A server too old to know `app.shutdown` answers an error
+pub fn shutdown_server(endpoint: &Endpoint, token: Option<&str>) -> Result<()> {
+    let timeout = Duration::from_secs(10);
+    let mut stream = open(endpoint, timeout)?;
+    stream.set_read_timeout(Some(timeout));
+    let mut hello = Value::object([
+        ("t", Value::text("hello")),
+        ("protocol", Value::int(PROTOCOL)),
+        ("program", Value::text(PROGRAM)),
+        ("mode", Value::text("tool")),
+        ("tool_api", Value::int(crate::proto::TOOL_APIS[0])),
+        ("name", Value::text("stop")),
+        ("role", Value::text(Role::Admin.key())),
+    ]);
+    if let Some(t) = token {
+        hello = hello.with("token", Value::text(t));
+    }
+    wire::write_frame(&mut stream, KIND_JSON, &wire::json(&hello)?)?;
+    let read = |s: &mut Stream| -> Result<Value> {
+        let f = wire::read_frame(s, wire::MAX_FRAME_FROM_SERVER)?;
+        wire::parse_json(&f.payload)
+    };
+    let w = read(&mut stream)?;
+    match text(&w, "t")? {
+        "welcome" => {}
+        "refused" => return Err(c::error_from(get(&w, "error")?)?),
+        _ => return Err(bad("handshake")),
+    }
+    let ask = Value::object([
+        ("t", Value::text("run_action")),
+        ("id", Value::int(1)),
+        ("action", Value::text("app.shutdown")),
+        ("params", Value::NULL),
+    ]);
+    wire::write_frame(&mut stream, KIND_JSON, &wire::json(&ask)?)?;
+    loop {
+        let m = read(&mut stream)?;
+        if text(&m, "t")? == "done" {
+            return match m.get("err") {
+                Some(e) => Err(c::error_from(e)?),
+                None => Ok(()),
+            };
+        }
+    }
+}
+
 fn final_error(e: &Error) -> bool {
     e.key() == "remote.version_mismatch" || e.key().starts_with("remote.auth")
 }
@@ -414,17 +600,28 @@ pub struct RemotePort {
     notices: Vec<Notice>,
     activity: Vec<OperationInfo>,
     telemetry: TelemetryView,
-    loadings: RefCell<HashMap<Target, Loading>>,
+    /// What the interface watches (each costs the server a watch): dropped when nobody has looked for a while
+    loadings: RefCell<HashMap<Target, Watched<Loading>>>,
     watch_new: RefCell<Vec<Target>>,
-    displays: RefCell<HashMap<NodeId, Option<DisplayView>>>,
+    displays: RefCell<HashMap<NodeId, Watched<Option<DisplayView>>>>,
+    /// When the idle watches were last swept
+    swept: Instant,
     display_new: RefCell<Vec<NodeId>>,
     next_request: u64,
     requests: HashMap<RequestId, Kind>,
     finished: Vec<(RequestId, Finished)>,
     next_gesture: u64,
     uploads: HashMap<RequestId, Arc<UploadJob>>,
+    downloads: HashMap<RequestId, DownloadJob>,
+    /// The link's own notice (lost, back, refused): the port's, not the core's
+    link_notice: Option<Notice>,
+    server_name: String,
+    link_notices_made: u64,
     values: Vec<(RequestId, Result<Value>)>,
     peaks: HashMap<(String, u8, u64, u64), PeakBlock>,
+    /// The order peak blocks came in, and their bytes: the memory cache is bounded (`PEAKS_MEMORY`)
+    peaks_order: std::collections::VecDeque<(String, u8, u64, u64)>,
+    peaks_bytes: usize,
     peaks_asked: HashMap<RequestId, (String, u8, u64, u64)>,
     tempo: lm_port::TempoCache,
     /// Updates applied since connecting (for tests and the indicator)
@@ -518,6 +715,7 @@ impl RemotePort {
             load: 0.0,
             hand_won: Vec::new(),
         };
+        let server_name = w.server.clone();
         let mut port = RemotePort {
             tempo: Default::default(),
             connection: Connection::Connected { role: w.role, server: w.server.clone() },
@@ -540,6 +738,7 @@ impl RemotePort {
             activity: Vec::new(),
             telemetry,
             loadings: RefCell::new(HashMap::new()),
+            swept: Instant::now(),
             watch_new: RefCell::new(Vec::new()),
             displays: RefCell::new(HashMap::new()),
             display_new: RefCell::new(Vec::new()),
@@ -548,8 +747,14 @@ impl RemotePort {
             finished: Vec::new(),
             next_gesture: 1,
             uploads: HashMap::new(),
+            downloads: HashMap::new(),
+            link_notice: None,
+            server_name,
+            link_notices_made: 0,
             values: Vec::new(),
             peaks: HashMap::new(),
+            peaks_order: std::collections::VecDeque::new(),
+            peaks_bytes: 0,
             peaks_asked: HashMap::new(),
             updates: 0,
             traffic: Traffic { snapshots: w.bytes, ..Traffic::default() },
@@ -636,7 +841,19 @@ impl RemotePort {
     fn on_disconnect(&mut self, e: Error) {
         self.live = None;
         let final_now = final_error(&e);
+        // A download's writer ends with what arrived (the `.part` stays); it resumes after the reconnection
+        for job in self.downloads.values_mut() {
+            Self::stop_download_writer(job);
+        }
         for (id, kind) in std::mem::take(&mut self.requests) {
+            if self.downloads.contains_key(&id) {
+                if final_now {
+                    self.downloads.remove(&id);
+                } else {
+                    self.requests.insert(id, kind);
+                    continue;
+                }
+            }
             // An upload goes on after the reconnection, from what the server has (unless it never will)
             if let Some(job) = self.uploads.get(&id) {
                 job.cancel();
@@ -655,9 +872,11 @@ impl RemotePort {
         }
         self.peaks_asked.clear();
         if final_error(&e) {
+            self.set_link_notice("remote.link.failed", lm_port::Severity::Error, link_args(&e));
             self.connection = Connection::Failed(e);
             return;
         }
+        self.set_link_notice("remote.link.lost", lm_port::Severity::Warning, vec![("server", Value::text(self.server_name.as_str()))]);
         let since = match &self.connection {
             Connection::Reconnecting { since, .. } => *since,
             _ => Instant::now(),
@@ -709,6 +928,8 @@ impl RemotePort {
             },
             Err(e) => {
                 if final_error(&e) {
+                    self.set_link_notice("remote.link.failed", lm_port::Severity::Error, link_args(&e));
+                    self.fail_downloads(&e);
                     self.connection = Connection::Failed(e);
                     return true;
                 }
@@ -730,10 +951,20 @@ impl RemotePort {
         let root = get(&w.snapshot, "root")?.clone();
         self.doc.mirror(root, None)?;
         self.session_state(&w.snapshot)?;
+        self.server_name = w.server.clone();
         self.connection = Connection::Connected { role: w.role, server: w.server };
+        self.set_link_notice("remote.link.back", lm_port::Severity::Info, vec![("server", Value::text(self.server_name.as_str()))]);
         self.live = Some(w.live);
         self.subscribe_all();
         self.updates += 1;
+        let downloads: Vec<RequestId> = self.downloads.keys().copied().collect();
+        for id in downloads {
+            if let Err(e) = self.start_download(id) {
+                self.downloads.remove(&id);
+                self.requests.remove(&id);
+                self.finished.push((id, Finished::Done(Err(e))));
+            }
+        }
         let ids: Vec<RequestId> = self.uploads.keys().copied().collect();
         for id in ids {
             self.start_upload(id);
@@ -765,6 +996,180 @@ impl RemotePort {
             self.requests.remove(&id);
             self.finished.push((id, Finished::Imported(Err(e))));
         }
+    }
+
+    fn role_key(&self) -> String {
+        self.cfg.role.key().to_owned()
+    }
+
+    /// Uploads a file of this machine (chunked, resumable, hash-checked) for an import (`purpose` null) or an action
+    fn upload<T>(&mut self, path: PathBuf, purpose: Value, kind: Kind) -> Pending<T> {
+        let id = self.next_request;
+        self.next_request += 1;
+        if self.live.is_none() {
+            return Pending::Ready(Err(Error::new("remote.disconnected")));
+        }
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .filter(|e| (1..=8).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
+            .unwrap_or_else(|| "audio".to_owned());
+        let job = Arc::new(UploadJob {
+            path,
+            ext,
+            purpose,
+            started: Instant::now(),
+            hash: Mutex::new(None),
+            acked: AtomicU64::new(0),
+            known: AtomicBool::new(false),
+            generation: AtomicU64::new(0),
+            error: Mutex::new(None),
+        });
+        self.uploads.insert(id, job);
+        self.requests.insert(id, kind);
+        self.start_upload(id);
+        Pending::Waiting(id)
+    }
+
+    /// Begins (or resumes) a download: a writer thread, and the request from what the `.part` already has
+    fn start_download(&mut self, id: RequestId) -> Result<()> {
+        let Some(job) = self.downloads.get_mut(&id) else { return Ok(()) };
+        let have = if job.restarted { 0 } else { std::fs::metadata(&job.part).map_or(0, |m| m.len()) };
+        job.offset = have;
+        job.received = have;
+        job.size = None;
+        *job.result.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let (tx, rx) = channel();
+        let (part, to, written, result) = (job.part.clone(), job.to.clone(), job.written.clone(), job.result.clone());
+        let thread = std::thread::Builder::new()
+            .name("lm-remote-download".into())
+            .spawn(move || download_thread(part, to, rx, written, result))
+            .map_err(|e| Error::new("remote.io").arg("error", e.to_string()))?;
+        job.tx = Some(tx);
+        job.thread = Some(thread);
+        let msg = Self::message(
+            "download_begin",
+            [
+                // the id too: a refusal answers the request (`done` with the error)
+                ("id", Value::int(id as i64)),
+                ("download", Value::int(id as i64)),
+                ("file", Value::text(job.file.as_str())),
+                ("offset", Value::int(i64::try_from(have).unwrap_or(0))),
+            ],
+        );
+        if self.send(&msg) { Ok(()) } else { Err(Error::new("remote.disconnected")) }
+    }
+
+    /// The writer of a download stops (a lost connection, or the end): what is queued is written first
+    fn stop_download_writer(job: &mut DownloadJob) {
+        job.tx = None;
+        if let Some(t) = job.thread.take() {
+            let _ = t.join();
+        }
+    }
+
+    /// The downloads whose copy is done (or failed), turned into answers
+    fn download_poll(&mut self) -> bool {
+        let ready: Vec<RequestId> = self
+            .downloads
+            .iter()
+            .filter(|(_, j)| j.result.lock().unwrap_or_else(PoisonError::into_inner).is_some())
+            .map(|(id, _)| *id)
+            .collect();
+        let changed = !ready.is_empty();
+        for id in ready {
+            let Some(mut job) = self.downloads.remove(&id) else { continue };
+            Self::stop_download_writer(&mut job);
+            let r = job.result.lock().unwrap_or_else(PoisonError::into_inner).take().unwrap_or(Ok(()));
+            // A copy resumed from an old part that was not this file: once more from the start
+            if matches!(&r, Err(e) if e.key() == "remote.download.hash_mismatch") && job.offset > 0 && !job.restarted {
+                job.restarted = true;
+                self.downloads.insert(id, job);
+                if self.start_download(id).is_ok() {
+                    continue;
+                }
+                self.downloads.remove(&id);
+                self.requests.remove(&id);
+                self.finished.push((id, Finished::Done(Err(Error::new("remote.disconnected")))));
+                continue;
+            }
+            self.requests.remove(&id);
+            self.finished.push((id, Finished::Done(r)));
+        }
+        changed
+    }
+
+    fn fail_downloads(&mut self, e: &Error) {
+        for (id, mut job) in std::mem::take(&mut self.downloads) {
+            Self::stop_download_writer(&mut job);
+            self.requests.remove(&id);
+            self.finished.push((id, Finished::Done(Err(e.clone()))));
+        }
+    }
+
+    /// The running transfers as operations of the activity list: what the user waits on has a progress bar (I-2.2)
+    fn transfers(&self) -> Vec<OperationInfo> {
+        let mut v = Vec::new();
+        for (id, j) in &self.uploads {
+            let size = j.hash.lock().unwrap_or_else(PoisonError::into_inner).as_ref().map(|(_, s)| *s);
+            let acked = j.acked.load(Ordering::Acquire);
+            v.push(OperationInfo {
+                id: OperationId(TRANSFER_OP | id),
+                label: Label::new("remote.upload"),
+                target: Target::Scan(lm_port::ScanKind::Library),
+                progress: size.filter(|s| *s > 0).map(|s| (acked as f32 / s as f32).min(1.0)),
+                stage: None,
+                cancellable: true,
+                since: j.started.elapsed(),
+            });
+        }
+        for (id, j) in &self.downloads {
+            let done = j.written.load(Ordering::Acquire);
+            v.push(OperationInfo {
+                id: OperationId(TRANSFER_OP | id),
+                label: Label::new("remote.download"),
+                target: Target::Scan(lm_port::ScanKind::Library),
+                progress: j.size.filter(|s| *s > 0).map(|s| (done as f32 / s as f32).min(1.0)),
+                stage: None,
+                cancellable: true,
+                since: j.started.elapsed(),
+            });
+        }
+        v.sort_by_key(|o| o.id.0);
+        v
+    }
+
+    fn cancel_transfer(&mut self, id: RequestId) {
+        if let Some(job) = self.uploads.remove(&id) {
+            job.cancel();
+            self.requests.remove(&id);
+            self.finished.push((id, Finished::Done(Err(Error::cancelled()))));
+            // the request kind may have been an import
+            return;
+        }
+        if let Some(mut job) = self.downloads.remove(&id) {
+            Self::stop_download_writer(&mut job);
+            let _ = std::fs::remove_file(&job.part);
+            self.send(&Self::message("download_cancel", [("download", Value::int(id as i64))]));
+            self.requests.remove(&id);
+            self.finished.push((id, Finished::Done(Err(Error::cancelled()))));
+        }
+    }
+
+    /// The link's own notice: what the interface shows when the server is lost, back, or refuses
+    fn set_link_notice(&mut self, key: &'static str, severity: lm_port::Severity, args: Vec<(&'static str, Value)>) {
+        self.link_notices_made += 1;
+        self.link_notice = Some(Notice {
+            id: LINK_NOTICE + self.link_notices_made,
+            key,
+            args,
+            severity,
+            target: None,
+            actions: Vec::new(),
+            repeats: 1,
+            read: false,
+        });
     }
 
     // ---- the projects (I-20.3: the server's projects folder, by name; each one an operation of the session) ----
@@ -817,6 +1222,7 @@ impl RemotePort {
             KIND_TELEMETRY => self.traffic.telemetry += n,
             KIND_PEAKS => self.traffic.peaks += n,
             KIND_DISPLAY => self.traffic.displays += n,
+            wire::KIND_DOWNLOAD => self.traffic.downloads += n,
             _ => {}
         }
         match f.kind {
@@ -827,14 +1233,37 @@ impl RemotePort {
                 self.requests.remove(&id);
                 if let Some(key) = self.peaks_asked.remove(&id) {
                     self.store_peaks(&key, &block);
-                    self.peaks.insert(key, block.clone());
+                    self.remember_peaks(key, block.clone());
                 }
                 self.finished.push((id, Finished::Peaks(Ok(block))));
                 Ok(())
             }
             KIND_DISPLAY => {
                 let (node, view) = wire::display_from(&f.payload)?;
-                self.displays.borrow_mut().insert(node, Some(view));
+                let mut d = self.displays.borrow_mut();
+                // a frame for a watch that was dropped meanwhile is not kept
+                if let Some(w) = d.get_mut(&node) {
+                    w.value = Some(view);
+                }
+                Ok(())
+            }
+            wire::KIND_DOWNLOAD => {
+                let mut payload = f.payload;
+                let (id, at, _) = wire::upload_from(&payload)?;
+                payload.drain(..16);
+                if let Some(job) = self.downloads.get_mut(&id) {
+                    // Chunks of an attempt that was replaced, or before its info, are not the ones wanted
+                    if job.size.is_some() && at == job.received {
+                        job.received += payload.len() as u64;
+                        let done = Some(job.received) == job.size;
+                        if let Some(tx) = &job.tx {
+                            let _ = tx.send(Dl::Chunk(at, payload));
+                            if done {
+                                let _ = tx.send(Dl::Finish);
+                            }
+                        }
+                    }
+                }
                 Ok(())
             }
             _ => Err(bad("frame kind")),
@@ -876,7 +1305,9 @@ impl RemotePort {
             "loading" => {
                 let t = c::target_from(get(m, "target")?)?;
                 let l = c::loading_from(get(m, "value")?)?;
-                self.loadings.borrow_mut().insert(t, l);
+                if let Some(w) = self.loadings.borrow_mut().get_mut(&t) {
+                    w.value = l;
+                }
             }
             "recording" => {
                 self.telemetry.recording = c::list(m, "value")?
@@ -904,6 +1335,9 @@ impl RemotePort {
                     if let Some(job) = self.uploads.remove(&id) {
                         job.cancel();
                     }
+                    if let Some(mut job) = self.downloads.remove(&id) {
+                        Self::stop_download_writer(&mut job);
+                    }
                     self.finished.push((id, finish(kind, r)));
                 }
             }
@@ -913,6 +1347,30 @@ impl RemotePort {
                 if let Some(job) = self.uploads.get(&id) {
                     job.acked.store(have, Ordering::Release);
                     job.known.store(true, Ordering::Release);
+                }
+            }
+            "download_info" => {
+                let id = c::uint(m, "download")?;
+                let size = c::uint(m, "size")?;
+                let hash = text(m, "hash")?.to_owned();
+                if let Some(job) = self.downloads.get_mut(&id) {
+                    job.size = Some(size);
+                    job.written.store(job.offset, Ordering::Release);
+                    if let Some(tx) = &job.tx {
+                        let _ = tx.send(Dl::Info { offset: job.offset, hash });
+                        if job.offset == size {
+                            let _ = tx.send(Dl::Finish);
+                        }
+                    }
+                }
+            }
+            "download_error" => {
+                let id = c::uint(m, "download")?;
+                let e = c::error_from(get(m, "error")?)?;
+                if let Some(mut job) = self.downloads.remove(&id) {
+                    Self::stop_download_writer(&mut job);
+                    self.requests.remove(&id);
+                    self.finished.push((id, Finished::Done(Err(e))));
                 }
             }
             "error" => {
@@ -946,14 +1404,108 @@ impl RemotePort {
         }
         let bytes = std::fs::read(self.peaks_file(key)?).ok()?;
         let (_, b) = wire::peaks_from(&bytes).ok()?;
-        self.peaks.insert(key.clone(), b.clone());
+        self.remember_peaks(key.clone(), b.clone());
         Some(b)
+    }
+
+    fn remember_peaks(&mut self, key: (String, u8, u64, u64), b: PeakBlock) {
+        let bytes = b.pairs.len() * 4 + 64;
+        if let Some(old) = self.peaks.insert(key.clone(), b) {
+            self.peaks_bytes = self.peaks_bytes.saturating_sub(old.pairs.len() * 4 + 64);
+            self.peaks_order.retain(|k| *k != key);
+        }
+        self.peaks_bytes += bytes;
+        self.peaks_order.push_back(key);
+        // the oldest go first; what is asked again comes from the server (or from the disk cache, when there is one)
+        while self.peaks_bytes > PEAKS_MEMORY && self.peaks_order.len() > 1 {
+            if let Some(k) = self.peaks_order.pop_front()
+                && let Some(old) = self.peaks.remove(&k)
+            {
+                self.peaks_bytes = self.peaks_bytes.saturating_sub(old.pairs.len() * 4 + 64);
+            }
+        }
+    }
+
+    /// Watches nobody has looked at for a while are taken off, here and on the server
+    fn sweep_watches(&mut self) {
+        if self.swept.elapsed() < SWEEP_EVERY.min(self.cfg.idle_watch) {
+            return;
+        }
+        self.swept = Instant::now();
+        let limit = self.cfg.idle_watch;
+        let idle = |read: &std::cell::Cell<Instant>| read.get().elapsed() > limit;
+        let loads: Vec<Target> =
+            self.loadings.borrow().iter().filter(|(_, w)| idle(&w.read)).map(|(t, _)| t.clone()).collect();
+        for t in loads {
+            self.loadings.borrow_mut().remove(&t);
+            if let Ok(tv) = c::target_to(&t) {
+                self.send(&Self::message("watch", [("target", tv), ("on", Value::bool(false))]));
+            }
+        }
+        let shows: Vec<NodeId> =
+            self.displays.borrow().iter().filter(|(_, w)| idle(&w.read)).map(|(n, _)| *n).collect();
+        for n in shows {
+            self.displays.borrow_mut().remove(&n);
+            self.send(&Self::message("display", [("node", c::id_to(n)), ("on", Value::bool(false))]));
+        }
+    }
+
+    /// The sizes of what the port holds, to see that none of it grows without a reason (tests, diagnostics)
+    pub fn held(&self) -> Held {
+        Held {
+            loadings: self.loadings.borrow().len(),
+            displays: self.displays.borrow().len(),
+            peaks: self.peaks.len(),
+            peaks_bytes: self.peaks_bytes,
+            requests: self.requests.len(),
+            uploads: self.uploads.len(),
+            downloads: self.downloads.len(),
+            finished: self.finished.len(),
+            values: self.values.len(),
+            notices: self.notices.len(),
+            midi_activity: self.midi_activity.len(),
+        }
     }
 
     /// Asks the server for a round trip (tests and the latency indicator)
     pub fn ping(&mut self) -> Pending<()> {
         self.request(Kind::Ping, Self::message("ping", []))
     }
+}
+
+/// A refusal as a notice's arguments (the versions of a mismatch are what the user needs)
+fn link_args(e: &Error) -> Vec<(&'static str, Value)> {
+    let mut v = vec![("error", Value::text(e.key()))];
+    for (name, a) in &e.label.args {
+        v.push((
+            name,
+            match a {
+                lm_base::Arg::Int(i) => Value::int(*i),
+                lm_base::Arg::Real(r) => Value::real(*r).unwrap_or(Value::NULL),
+                lm_base::Arg::Text(t) => Value::text(t.as_str()),
+            },
+        ));
+    }
+    v
+}
+
+/// Whether two telemetry frames show the same thing. The host time of the frame only matters while playing (the
+/// position is interpolated from it)
+fn same_telemetry(a: &TelemetryView, b: &TelemetryView) -> bool {
+    let (pa, mut pb) = (a.position, b.position);
+    if !pa.playing && !pb.playing {
+        pb.host_time = pa.host_time;
+    }
+    pa == pb
+        && a.meters == b.meters
+        && a.inputs == b.inputs
+        && a.recording == b.recording
+        && a.counting_in == b.counting_in
+        && a.pre_roll == b.pre_roll
+        && a.xruns == b.xruns
+        && a.xrun_marks == b.xrun_marks
+        && a.load == b.load
+        && a.hand_won == b.hand_won
 }
 
 fn failed(kind: Kind, e: Error) -> Finished {
@@ -966,7 +1518,7 @@ fn failed(kind: Kind, e: Error) -> Finished {
         Kind::Preview => Finished::Preview(Err(e)),
         Kind::Imported => Finished::Imported(Err(e)),
         Kind::Learned => Finished::Learned(Err(e)),
-        Kind::Value => Finished::Done(Err(e)),
+        Kind::Value | Kind::Download => Finished::Done(Err(e)),
     }
 }
 
@@ -984,7 +1536,7 @@ fn finish(kind: Kind, r: Result<Value>) -> Finished {
         Kind::Learned => Finished::Learned(r.and_then(|v| {
             v.as_int().map(|i| i as u64).ok_or_else(|| Error::new("remote.bad_message").arg("field", "learn"))
         })),
-        Kind::Value => Finished::Done(r.map(|_| ())),
+        Kind::Value | Kind::Download => Finished::Done(r.map(|_| ())),
     }
 }
 
@@ -992,6 +1544,8 @@ impl CorePort for RemotePort {
     fn pump(&mut self) -> bool {
         let mut changed = self.poll_retry();
         self.upload_errors();
+        changed |= self.download_poll();
+        self.sweep_watches();
         // Everything that arrived
         let mut closed = None;
         if let Some(l) = &self.live {
@@ -1011,8 +1565,12 @@ impl CorePort for RemotePort {
                 }
             }
             for f in frames {
-                changed = true;
-                if let Err(e) = self.incoming(f) {
+                // A telemetry frame that says what the last one said is not a change: an idle project does not
+                // redraw the interface for it
+                let before = (f.kind == KIND_TELEMETRY).then(|| self.telemetry.clone());
+                let result = self.incoming(f);
+                changed |= before.is_none_or(|b| !same_telemetry(&b, &self.telemetry));
+                if let Err(e) = result {
                     // A message that does not decode means the two ends disagree: start over from a snapshot
                     closed = Some(e);
                     break;
@@ -1139,28 +1697,50 @@ impl CorePort for RemotePort {
     }
 
     fn loading(&self, target: &Target) -> Loading {
-        if let Some(l) = self.loadings.borrow().get(target) {
-            return l.clone();
+        // A file on its way (an import's upload, an export's download) is the Biblioteca's loading, with its progress
+        if *target == Target::Scan(lm_port::ScanKind::Library)
+            && let Some(op) = self.transfers().into_iter().max_by_key(|o| o.since)
+        {
+            return if op.since < lm_port::LOADING_THRESHOLD {
+                Loading::Pending
+            } else {
+                Loading::Visible { progress: op.progress, stage: Some(op.label), cancellable: true, since: op.since }
+            };
+        }
+        if let Some(w) = self.loadings.borrow().get(target) {
+            w.read.set(Instant::now());
+            return w.value.clone();
         }
         // First asked: watched from now on; ready until the server says otherwise
-        self.loadings.borrow_mut().insert(target.clone(), Loading::Ready);
+        self.loadings.borrow_mut().insert(target.clone(), Watched::new(Loading::Ready));
         self.watch_new.borrow_mut().push(target.clone());
         Loading::Ready
     }
 
     fn activity(&self) -> Vec<OperationInfo> {
-        self.activity.clone()
+        let mut v = self.activity.clone();
+        v.extend(self.transfers());
+        v
     }
 
     fn cancel(&mut self, op: OperationId) {
+        if op.0 & TRANSFER_OP != 0 {
+            return self.cancel_transfer(op.0 & !TRANSFER_OP);
+        }
         self.send(&Self::message("cancel", [("op", Value::int(op.0 as i64))]));
     }
 
     fn notices(&mut self) -> Vec<Notice> {
-        self.notices.clone()
+        let mut v = self.notices.clone();
+        v.extend(self.link_notice.clone());
+        v
     }
 
     fn dismiss_notice(&mut self, id: u64) {
+        if id >= LINK_NOTICE {
+            self.link_notice = None;
+            return;
+        }
         self.notices.retain(|n| n.id != id);
         self.send(&Self::message("dismiss", [("notice", Value::int(id as i64))]));
     }
@@ -1205,9 +1785,10 @@ impl CorePort for RemotePort {
 
     fn display(&self, node: NodeId) -> Option<DisplayView> {
         if let Some(d) = self.displays.borrow().get(&node) {
-            return d.clone();
+            d.read.set(Instant::now());
+            return d.value.clone();
         }
-        self.displays.borrow_mut().insert(node, None);
+        self.displays.borrow_mut().insert(node, Watched::new(None));
         self.display_new.borrow_mut().push(node);
         None
     }
@@ -1316,30 +1897,77 @@ impl CorePort for RemotePort {
     }
 
     fn import(&mut self, path: PathBuf) -> Pending<Resource> {
+        self.upload(path, Value::NULL, Kind::Imported)
+    }
+
+    fn import_server(&mut self, path: PathBuf) -> Pending<Resource> {
+        self.request(Kind::Imported, Self::message("import_server", [("path", Value::text(path.display().to_string()))]))
+    }
+
+    fn send_file(&mut self, path: PathBuf, use_: lm_port::FileUse) -> Pending<()> {
+        let purpose = match use_ {
+            lm_port::FileUse::Midi { at } => Value::object([("kind", Value::text("midi")), ("at", Value::int(at))]),
+            lm_port::FileUse::Field { node, field } => Value::object([
+                ("kind", Value::text("field")),
+                ("node", c::id_to(node)),
+                ("field", Value::text(field.as_str())),
+            ]),
+            lm_port::FileUse::Tuning { track, keymap } => Value::object([
+                ("kind", Value::text("tuning")),
+                ("track", c::id_to(track)),
+                ("keymap", Value::bool(keymap)),
+            ]),
+        };
+        self.upload(path, purpose, Kind::Done)
+    }
+
+    fn download(&mut self, file: &str, to: PathBuf) -> Pending<()> {
         let id = self.next_request;
         self.next_request += 1;
         if self.live.is_none() {
             return Pending::Ready(Err(Error::new("remote.disconnected")));
         }
-        let ext = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(str::to_ascii_lowercase)
-            .filter(|e| (1..=8).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric()))
-            .unwrap_or_else(|| "audio".to_owned());
-        let job = Arc::new(UploadJob {
-            path,
-            ext,
-            hash: Mutex::new(None),
-            acked: AtomicU64::new(0),
-            known: AtomicBool::new(false),
-            generation: AtomicU64::new(0),
-            error: Mutex::new(None),
-        });
-        self.uploads.insert(id, job);
-        self.requests.insert(id, Kind::Imported);
-        self.start_upload(id);
+        let mut name = to.file_name().map(|n| n.to_os_string()).unwrap_or_default();
+        name.push(".lmpart");
+        let part = to.with_file_name(name);
+        self.downloads.insert(
+            id,
+            DownloadJob {
+                file: file.to_owned(),
+                to,
+                part,
+                started: Instant::now(),
+                size: None,
+                offset: 0,
+                received: 0,
+                tx: None,
+                thread: None,
+                written: Arc::new(AtomicU64::new(0)),
+                result: Arc::new(Mutex::new(None)),
+                restarted: false,
+            },
+        );
+        self.requests.insert(id, Kind::Download);
+        if let Err(e) = self.start_download(id) {
+            self.downloads.remove(&id);
+            self.requests.remove(&id);
+            return Pending::Ready(Err(e));
+        }
         Pending::Waiting(id)
+    }
+
+    fn remote(&self) -> Option<lm_port::RemoteInfo> {
+        let (server, role, link) = match &self.connection {
+            Connection::Connected { role, server } => (server.clone(), role.key().to_owned(), lm_port::Link::Connected),
+            Connection::Reconnecting { since, attempts, .. } => (
+                String::new(),
+                self.role_key(),
+                lm_port::Link::Reconnecting { attempts: *attempts, since: since.elapsed() },
+            ),
+            Connection::Failed(e) => (String::new(), self.role_key(), lm_port::Link::Failed(e.clone())),
+        };
+        let server = if server.is_empty() { self.server_name.clone() } else { server };
+        Some(lm_port::RemoteInfo { server, role, link })
     }
 
     fn set_favorite(&mut self, entry: EntryId, on: bool) -> Pending<()> {
@@ -1360,6 +1988,8 @@ mod upload_generation_tests {
         let job = UploadJob {
             path: PathBuf::new(),
             ext: String::new(),
+            purpose: Value::NULL,
+            started: Instant::now(),
             hash: Mutex::new(None),
             acked: AtomicU64::new(0),
             known: AtomicBool::new(false),

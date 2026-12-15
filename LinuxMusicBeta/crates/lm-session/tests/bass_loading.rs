@@ -13,6 +13,9 @@ use std::time::{Duration, Instant};
 #[test]
 fn a_first_build_of_a_new_string_set_shows_as_loading_and_never_blocks_the_main_thread() {
     let dir = TempDir::new("bass-loading");
+    // the factory sets come with their design tables (a first note loads them in microseconds, see
+    // `lm-plugins-modeling/tests/bass_tables.rs`): this test is about a build that takes seconds, so it plays without them
+    lm_plugins_modeling::bass::without_shipped_tables();
     let mut s = session(&dir);
     let n = s.document().root().get("tracks").map_or(0, Value::len);
     // the plugin's current schema version (a literal goes stale with every upgrade step)

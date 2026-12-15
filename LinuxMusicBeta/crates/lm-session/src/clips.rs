@@ -52,6 +52,18 @@ fn writable(s: &Session) -> bool {
 
 pub static ACTIONS: &[ActionSpec] = &[
     ActionSpec {
+        id: "clip.crop_to_take",
+        label: "action.clip.crop_to_take",
+        run: |s, p| s.crop_to_take(node(p, "item")?),
+        enabled: writable,
+    },
+    ActionSpec {
+        id: "clip.explode_takes",
+        label: "action.clip.explode_takes",
+        run: |s, p| s.explode_takes(node(p, "item")?).map(|_| ()),
+        enabled: writable,
+    },
+    ActionSpec {
         id: "clip.trim_start",
         label: "action.clip.trim_start",
         run: |s, p| {
@@ -206,6 +218,111 @@ fn notes_of(item: &Value) -> Vec<(u64, Value)> {
 }
 
 impl Session {
+    /// The lane an audio item plays: the one a single comp segment covers the item with, or the newest (what the
+    /// engine plays when no comp is written), else the lane the comp uses the most
+    fn playing_lane(v: &Value) -> Option<usize> {
+        let lanes: Vec<NodeId> =
+            v.get("lanes")?.items().filter_map(|l| NodeId::parse(l.get("id")?.as_text()?).ok()).collect();
+        let comp: Vec<&Value> = v.get("comp").map(|c| c.items().collect()).unwrap_or_default();
+        if comp.is_empty() {
+            return lanes.len().checked_sub(1);
+        }
+        let mut best: Option<(i64, usize)> = None;
+        for c in comp {
+            let Some(lane) = c.get("lane").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok()) else {
+                continue;
+            };
+            let Some(k) = lanes.iter().position(|l| *l == lane) else { continue };
+            let span = int(c, "to", 0) - int(c, "from", 0);
+            if best.is_none_or(|(b, _)| span > b) {
+                best = Some((span, k));
+            }
+        }
+        best.map(|(_, k)| k)
+    }
+
+    /// Keeps only the take an audio item plays and drops the others (REAPER's "crop to active take"): one undo
+    /// step. Errors: `clip.takes.not_audio`, `clip.takes.single` (nothing to drop)
+    pub fn crop_to_take(&mut self, item: NodeId) -> Result<()> {
+        let v = self.document().find(item).ok_or_else(|| Error::new("action.no_such_node"))?;
+        let lane_ids: Vec<NodeId> = v
+            .get("lanes")
+            .map(|l| l.items().filter_map(|l| NodeId::parse(l.get("id")?.as_text()?).ok()).collect())
+            .unwrap_or_default();
+        if v.get("kind").and_then(Value::as_text) != Some("audio") {
+            return Err(Error::new("clip.takes.not_audio"));
+        }
+        if lane_ids.len() < 2 {
+            return Err(Error::new("clip.takes.single"));
+        }
+        let keep = Self::playing_lane(&v).unwrap_or(lane_ids.len() - 1);
+        self.document_mut()
+            .transact(Label::new("action.clip.crop_to_take"), |e| {
+                // the comp goes first: its segments cite the lanes about to leave
+                e.set(item, &[PathStep::key("comp")], Value::list(Vec::<Value>::new()))?;
+                for (k, lane) in lane_ids.iter().enumerate() {
+                    if k != keep {
+                        e.remove(*lane)?;
+                    }
+                }
+                Ok(())
+            })
+            .map(|_| ())
+    }
+
+    /// Each take of an audio item becomes an item of its own, on a new track under the item's (REAPER's "explode
+    /// takes to new tracks"); the item is removed. One undo step; the new items
+    pub fn explode_takes(&mut self, item: NodeId) -> Result<Vec<NodeId>> {
+        let v = self.document().find(item).ok_or_else(|| Error::new("action.no_such_node"))?;
+        let track = self.document().loc(item).map(|l| l.parent).ok_or_else(|| Error::new("action.no_such_node"))?;
+        let track_v = self.document().find(track).ok_or_else(|| Error::new("action.no_such_node"))?;
+        if v.get("kind").and_then(Value::as_text) != Some("audio") {
+            return Err(Error::new("clip.takes.not_audio"));
+        }
+        let takes = v.get("lanes").map_or(0, Value::len);
+        if takes < 2 {
+            return Err(Error::new("clip.takes.single"));
+        }
+        let name = track_v.get("name").and_then(Value::as_text).unwrap_or("").to_owned();
+        let input = track_v.get("input").cloned().filter(|i| !i.is_null());
+        let at = self
+            .document()
+            .root()
+            .get("tracks")
+            .and_then(|l| {
+                l.items().position(|t| t.get("id").and_then(Value::as_text) == Some(track.to_string().as_str()))
+            })
+            .unwrap_or(0);
+        let clip = self.document().copy(item)?;
+        let mut made = Vec::new();
+        self.document_mut()
+            .transact(Label::new("action.clip.explode_takes"), |e| {
+                for k in 0..takes {
+                    let mut fields = vec![("name", Value::text(format!("{name} take {}", k + 1)))];
+                    if let Some(i) = &input {
+                        fields.push(("input", i.clone()));
+                    }
+                    let t = e.insert(ROOT, "tracks", at + 1 + k, Value::object(fields))?;
+                    let Some(copy) = e.paste(t, "items", 0, &clip)? else { continue };
+                    let lanes: Vec<NodeId> = e
+                        .find(copy)
+                        .and_then(|c| c.get("lanes").cloned())
+                        .map(|l| l.items().filter_map(|l| NodeId::parse(l.get("id")?.as_text()?).ok()).collect())
+                        .unwrap_or_default();
+                    e.set(copy, &[PathStep::key("comp")], Value::list(Vec::<Value>::new()))?;
+                    for (j, lane) in lanes.iter().enumerate() {
+                        if j != k {
+                            e.remove(*lane)?;
+                        }
+                    }
+                    made.push(copy);
+                }
+                e.remove(item)?;
+                Ok(())
+            })
+            .map(|_| made)
+    }
+
     /// The left edge of an item to `tick`, the content staying in place (F-CLP-003): the notes and the control
     /// points move back by what was cut, the audio takes start further on, the comp is clipped. Error:
     /// `clip.trim.outside` when the tick is not inside the item

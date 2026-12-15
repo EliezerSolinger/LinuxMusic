@@ -314,6 +314,7 @@ mod tests {
             spans,
             cuts,
             gaps: Vec::new(),
+            lags: Vec::new(),
             stopped: None,
             latency: 0,
             pdc: 0,

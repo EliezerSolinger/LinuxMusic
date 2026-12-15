@@ -34,12 +34,24 @@ pub struct TestCore {
     next: RequestId,
     /// How long a project action or an import takes (the 200 ms rule: they are operations)
     pub op_time: Duration,
+    /// The folders the core's library lists
+    pub library: Vec<PathBuf>,
+    /// A telemetry to show instead of the fake's (which moves its inputs all the time, like a live card)
+    pub frozen: Option<TelemetryView>,
 }
 
 impl TestCore {
     pub fn new(tracks: usize) -> TestCore {
         let fake = FakePort::new(Config { tracks, slow_delay: None, slow_track: 0 }).expect("fake");
-        TestCore { fake, log: Log::default(), ops: Vec::new(), next: 1 << 40, op_time: Duration::from_millis(30) }
+        TestCore {
+            fake,
+            log: Log::default(),
+            ops: Vec::new(),
+            next: 1 << 40,
+            op_time: Duration::from_millis(30),
+            library: Vec::new(),
+            frozen: None,
+        }
     }
 
     fn later<T>(&mut self, f: Finished) -> Pending<T> {
@@ -101,7 +113,10 @@ impl CorePort for TestCore {
         self.fake.apply(label, ops)
     }
     fn run_action(&mut self, action: ActionId, params: Value) -> Pending<()> {
-        if action.as_str().starts_with("project.") {
+        if ["project.", "midi.", "tuning.", "plugin.load_into_field", "clip.", "browser."]
+            .iter()
+            .any(|p| action.as_str().starts_with(p))
+        {
             self.log.actions.push((action.as_str().to_owned(), params));
             return self.later(Finished::Done(Ok(())));
         }
@@ -153,7 +168,7 @@ impl CorePort for TestCore {
         self.fake.dismiss_notice(id)
     }
     fn telemetry(&self) -> &TelemetryView {
-        self.fake.telemetry()
+        self.frozen.as_ref().unwrap_or_else(|| self.fake.telemetry())
     }
     fn peaks(&mut self, resource: &Resource, level: u8, from: u64, to: u64) -> Pending<PeakBlock> {
         let spp = 64u64 * 4u64.pow(u32::from(level.min(12)));
@@ -195,6 +210,9 @@ impl CorePort for TestCore {
     }
     fn set_favorite(&mut self, entry: EntryId, on: bool) -> Pending<()> {
         self.fake.set_favorite(entry, on)
+    }
+    fn library_roots(&self) -> Vec<PathBuf> {
+        self.library.clone()
     }
     fn import(&mut self, path: PathBuf) -> Pending<Resource> {
         self.log.imports.push(path.clone());

@@ -19,9 +19,12 @@ use lm_port::{EditOp, Label, Pending, ROOT, Ref, Resource, Value};
 use crate::core::Core;
 use crate::model;
 
-/// The files are this machine's (no remote core): the native dialogs can be used
+/// The core is in this process: the files it names are this machine's. With a remote core (a server, even on this
+/// same machine) the files it names are the server's: the screens name them by what the port lists, never by a path
+/// of this machine, and a file of this machine reaches the core only by `import`/`send_file` (an upload) and leaves it
+/// only by `download` (a copy the user asked for)
 pub fn local(core: &Entity<Core>, cx: &App) -> bool {
-    core.read(cx).port().status().get("connection").is_none_or(Value::is_null)
+    core.read(cx).port().remote().is_none()
 }
 
 /// What a dropped or chosen file is, by its extension
@@ -95,6 +98,76 @@ pub fn choose_new(cx: &mut App, folder: &Path, name: &str, then: impl FnOnce(Pat
     .detach();
 }
 
+/// The folder this machine's dialogs start in when nothing was chosen before: the user's home
+fn home() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
+/// "Save a copy" of a file the core made (an export's result, in the server's projects folder): this machine's own
+/// dialog for where, then the download (chunked, resumable, checked, its progress in the activity). The only thing
+/// written to this machine's disk for a project, and only because the user asked for it
+pub fn save_copy(core: &Entity<Core>, server_file: String, cx: &mut App) {
+    let name = Path::new(&server_file).file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string());
+    let core = core.clone();
+    choose_new(cx, &home(), &name, move |to, cx| {
+        core.update(cx, |c, cx| {
+            c.report(|pt| pt.download(&server_file, to));
+            cx.notify();
+        });
+    });
+}
+
+/// Where a remote core writes what an export-like action makes for the user to copy: the project's `exports` folder
+/// when the project lives in the projects folder, else the projects folder's `Exports` (an untitled project is
+/// kept elsewhere). Always inside the tree the server lets a client write to and read from
+pub fn server_staging(core: &Entity<Core>, name: &str, cx: &App) -> String {
+    let port = core.read(cx).port();
+    let projects = port.preferences().get("projectsFolder").and_then(Value::as_text).unwrap_or("").to_string();
+    let folder = port.status().get("project").and_then(|p| p.get("folder")).and_then(Value::as_text).unwrap_or("");
+    let base = if !projects.is_empty() && Path::new(folder).starts_with(&projects) && folder != projects {
+        format!("{folder}/exports")
+    } else {
+        format!("{projects}/Exports")
+    };
+    format!("{base}/{name}")
+}
+
+/// An export-like action that writes one file (`midi.export`, `clip.export_sample`, `tuning.save`) and lets the user keep
+/// it: in-process the dialog names the file and the action writes it; with a remote core the action writes into the
+/// server's tree and the file is copied to where the dialog said once the core's operations have ended
+pub fn export_one(
+    core: &Entity<Core>,
+    action: &'static str,
+    params: Value,
+    name: String,
+    start_in: &Path,
+    cx: &mut App,
+) {
+    let core = core.clone();
+    let start = if local(&core, cx) { start_in.to_path_buf() } else { home() };
+    let file = name.clone();
+    choose_new(cx, &start, &file, move |to, cx| export_to(&core, action, params, &name, to, cx));
+}
+
+/// `export_one` with the destination already chosen (a path typed in a screen): `to` is on THIS machine. In-process the
+/// action writes it; with a remote core the action writes into the server's tree and the copy comes down to `to`
+pub fn export_to(core: &Entity<Core>, action: &'static str, params: Value, name: &str, to: PathBuf, cx: &mut App) {
+    if local(core, cx) {
+        core.update(cx, |c, cx| {
+            c.report(|pt| pt.run_action(action.into(), params.with("path", Value::text(to.display().to_string()))));
+            cx.notify();
+        });
+        return;
+    }
+    let staged = server_staging(core, name, cx);
+    core.update(cx, |c, cx| {
+        c.report(|pt| pt.run_action(action.into(), params.with("path", Value::text(staged.as_str()))));
+        // the server holds the copy back until the operation that writes it has ended
+        c.report(|pt| pt.download(&staged, to));
+        cx.notify();
+    });
+}
+
 fn run(core: &Entity<Core>, action: &str, params: Value, cx: &mut App) {
     core.update(cx, |c, cx| {
         c.report(|pt| pt.run_action(action.into(), params));
@@ -102,17 +175,31 @@ fn run(core: &Entity<Core>, action: &str, params: Value, cx: &mut App) {
     });
 }
 
-/// Imports files at `tick` (a drop on the arrangement, or the Import command at the cursor)
+/// What a file named by its extension alone is (a file of the core's machine: this machine cannot look at it)
+pub fn kind_of_name(path: &Path) -> Kind {
+    match path.extension().and_then(|e| e.to_str()).map(str::to_lowercase).as_deref() {
+        Some("mid" | "midi" | "rmi" | "kar") => Kind::Midi,
+        Some("wav" | "flac" | "ogg" | "mp3" | "aif" | "aiff" | "rf64" | "w64" | "opus") => Kind::Audio,
+        Some("zip") => Kind::Project,
+        _ => Kind::Other,
+    }
+}
+
+/// Imports files of THIS machine at `tick` (a drop on the arrangement, or the Import command at the cursor). With a
+/// remote core they are uploaded (chunked, resumable, with a progress); a project folder is not a file to upload, so
+/// it is refused there with a notice (the server's projects are opened by name)
 pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
     for path in paths {
         match kind_of(path) {
-            Kind::Midi => run(
-                core,
-                "midi.import",
-                Value::object([("path", Value::text(path.display().to_string())), ("at", Value::int(tick))]),
-                cx,
-            ),
+            Kind::Midi => core.update(cx, |c, cx| {
+                c.report(|pt| pt.send_file(path.clone(), lm_port::FileUse::Midi { at: tick }));
+                cx.notify();
+            }),
             Kind::Audio => import_audio(core, path.clone(), tick, cx),
+            Kind::Project if !local(core, cx) => core.update(cx, |c, cx| {
+                c.fail(lm_port::Error::new("remote.project.drop_local"));
+                cx.notify();
+            }),
             Kind::Project => core.update(cx, |c, cx| {
                 c.run_guarded("project.open", Value::object([("folder", Value::text(path.display().to_string()))]));
                 cx.notify();
@@ -122,18 +209,42 @@ pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut 
     }
 }
 
-/// An audio file into the store, then a new audio track with the item at `tick` (F-ARR-011, F-PRJ-020)
+/// Imports files the CORE has (a Biblioteca entry's `path`) at `tick`: nothing is uploaded, the core reads its own
+/// file (in-process this is the same as `import_paths`)
+pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
+    for path in paths {
+        match kind_of_name(path) {
+            Kind::Midi => run(
+                core,
+                "midi.import",
+                Value::object([("path", Value::text(path.display().to_string())), ("at", Value::int(tick))]),
+                cx,
+            ),
+            Kind::Audio => import_audio_from(core, path.clone(), tick, true, cx),
+            _ => {}
+        }
+    }
+}
+
+/// An audio file of this machine into the store, then a new audio track with the item at `tick` (F-ARR-011, F-PRJ-020)
 pub fn import_audio(core: &Entity<Core>, path: PathBuf, tick: i64, cx: &mut App) {
+    import_audio_from(core, path, tick, false, cx);
+}
+
+/// `server`: the file is the core's own (a library entry) and is imported where it is
+pub fn import_audio_from(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, cx: &mut App) {
     let name = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_string());
-    let answer = core.update(cx, |c, _| c.import(path));
+    let answer = core.update(cx, |c, _| if server { c.import_server(path) } else { c.import(path) });
     let core = core.clone();
     match answer {
         Pending::Ready(Ok(res)) => wait_length(core, res, name, tick, cx),
         Pending::Ready(Err(_)) => {} // `Core::import` already reported it
         Pending::Waiting(id) => {
             cx.spawn(async move |cx| {
-                // the import is an operation: its answer comes in a later pump (at most a minute for a big file)
-                for _ in 0..1200 {
+                // the import is an operation: its answer comes in a later pump. An upload over a slow network takes
+                // as long as it takes (its progress is the activity's, shown as a loading); the answer always comes,
+                // a lost connection included (the request fails)
+                loop {
                     cx.background_executor().timer(Duration::from_millis(50)).await;
                     let done = cx.update(|cx| core.update(cx, |c, _| c.take_imported(id)));
                     if let Some(r) = done {
@@ -144,8 +255,6 @@ pub fn import_audio(core: &Entity<Core>, path: PathBuf, tick: i64, cx: &mut App)
                         return;
                     }
                 }
-                // gave up waiting: the answer, if it comes, is dropped
-                cx.update(|cx| core.update(cx, |c, _| c.forget_request(id)));
             })
             .detach();
         }

@@ -1,6 +1,6 @@
 //! The measurement harness shared by the three prototypes, so the numbers come from the same code.
 //!
-//! `LM_BENCH=scroll|play|idle` turns it on; `LM_BENCH_SECS` (default 15) is the measured time after 2 s of warm-up;
+//! `LM_BENCH=scroll|play|idle|drag` turns it on; `LM_BENCH_SECS` (default 15) is the measured time after 2 s of warm-up;
 //! `LM_BENCH_OUT` (default `results`) is where `<lib>-<mode>.json` goes. Each library calls `frame()` once per drawn
 //! frame (from its own "a frame was presented / is being built" hook) and `tick()` from the 10 ms pump timer, and quits
 //! when either says so.
@@ -9,6 +9,7 @@
 //!   redraws every visible waveform.
 //! - `play`: transport playing, the view still (meters at 60 Hz, cursor moving).
 //! - `idle`: transport stopped, nothing moves.
+//! - `drag`: `play`, and a knob of the master's first effect swept by gestures, as a drag's mouse moves do.
 //!
 //! CPU and memory are read from outside (`measure.sh`), so the harness costs nothing there.
 
@@ -22,6 +23,9 @@ pub enum Mode {
     Scroll,
     Play,
     Idle,
+    /// `play`, and a knob dragged all the time (`LM_BENCH_DRAG=<param of the master's first effect>`): what a drag's
+    /// mouse moves ask of the port, every 10 ms
+    Drag,
 }
 
 #[derive(Debug)]
@@ -53,6 +57,7 @@ impl Bench {
             Ok("scroll") => Mode::Scroll,
             Ok("play") => Mode::Play,
             Ok("idle") => Mode::Idle,
+            Ok("drag") => Mode::Drag,
             _ => Mode::Off,
         };
         let secs = std::env::var("LM_BENCH_SECS").ok().and_then(|s| s.parse().ok()).unwrap_or(15.0);
@@ -74,7 +79,7 @@ impl Bench {
 
     /// Whether the transport should be playing for this mode
     pub fn wants_play(&self) -> bool {
-        matches!(self.mode, Mode::Scroll | Mode::Play)
+        matches!(self.mode, Mode::Scroll | Mode::Play | Mode::Drag)
     }
 
     /// The view the scroll script wants now (None outside `scroll`)
@@ -149,6 +154,7 @@ impl Bench {
             Mode::Scroll => "scroll",
             Mode::Play => "play",
             Mode::Idle => "idle",
+            Mode::Drag => "drag",
             Mode::Off => "off",
         };
         let json = format!(

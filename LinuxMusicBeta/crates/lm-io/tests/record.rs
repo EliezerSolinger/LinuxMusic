@@ -488,3 +488,49 @@ fn full_disk_stops_cleanly() {
     check_ramp(&samples, ch, &[]);
     device.stop().expect("stop");
 }
+
+/// A device that measures its own latency per block and knows which blocks it damaged (a remote input, docs/
+/// streaming-audio.md 8), driven by hand: the take keeps every frame, marks the damaged blocks like an xrun, takes
+/// the lag from the median of the blocks and moves it only past the step, and is placed by it
+#[test]
+fn a_device_reports_its_own_lag_and_damaged_blocks() {
+    let dir = TempDir::new("lag");
+    let mut disk = DiskWriter::start().expect("disk");
+    let (mut sender, receiver) = recording_channel(plan(&dir.0, 48_000, &[&[0]])).expect("channel");
+    disk.record(receiver).expect("record");
+    sender.set_lag_step(64);
+    let block = 64usize;
+    let data: Vec<f32> = (0..block).map(|i| 0.25 + i as f32 * 0.001).collect();
+    let mut position = 0i64;
+    for n in 0..400 {
+        // 480 frames of lag, jittering by a few frames; at block 200 the network path changes to 900
+        let base = if n < 200 { 480 } else { 900 };
+        let lag = base + [0, 3, -2, 5, -4][n % 5];
+        sender.block_quality(BlockQuality { lag_frames: Some(lag), damaged: (50..52).contains(&n) });
+        let span = RecordSpan { offset: 0, frames: block, sample: position };
+        sender.capture(block, &[span], None, &[&data[..]], &[], true, position + block as i64);
+        position += block as i64;
+        if n % 20 == 0 {
+            disk.poll(|_| {});
+        }
+    }
+    sender.end();
+    let (t, _) = takes(&mut disk, 1, 20);
+    let take = &t[0];
+    assert_eq!(take.frames, 400 * block as i64, "no frame lost or added");
+    assert_eq!(
+        take.gaps,
+        vec![TakeGap { file_frame: 50 * 64, frames: 64 }, TakeGap { file_frame: 51 * 64, frames: 64 }]
+    );
+    assert_eq!(take.lags.len(), 2, "one settled lag, one move: {:?}", take.lags);
+    assert!((take.lags[0].lag - 480).abs() <= 5 && take.lags[0].file_frame == 0);
+    assert!((take.lags[1].lag - 900).abs() <= 5 && take.lags[1].file_frame > 200 * 64);
+    // placed by the lag of its first frames, with the plan's latency and PDC
+    assert_eq!(take.shift(), 123 + 45 + take.lags[0].lag);
+    // the damaged frames are still the device's: marked, not silenced
+    let (samples, _) = read_all(&take.path);
+    assert!(samples[50 * 64..52 * 64].iter().all(|x| *x > 0.2));
+    // and what the record says is what a crash would recover
+    let (_, lines) = read_record(&take.record).expect("record");
+    assert_eq!(lines.iter().filter(|l| matches!(l, RecordLine::Lag(_))).count(), 2);
+}

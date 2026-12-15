@@ -2051,7 +2051,7 @@ impl Render for PianoRoll {
             }
         }
         if moving {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let entity = cx.entity();
         let clip = self.clip(cx);

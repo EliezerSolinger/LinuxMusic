@@ -627,7 +627,7 @@ impl Render for StepEditor {
             }
         }
         if tick.is_some() {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let entity = cx.entity();
         let groups: Vec<Group> = self.items.iter().filter_map(|id| self.group(*id, cx)).collect();

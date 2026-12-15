@@ -51,6 +51,23 @@ pub struct Core {
     peaks_arrived: Vec<RequestId>,
     peaks_failed: Vec<(RequestId, Error)>,
     last_meters: Instant,
+    /// When the interface was last told to redraw for telemetry (the pace's period is the least between two)
+    last_notified: Option<Instant>,
+    /// The project, the preferences, the status and the interface's state as they were when the interface was last
+    /// told: a pump that finds them as they were has only the telemetry's news, which waits for the pace's beat
+    seen: [lm_port::Value; 4],
+    /// The gesture of `LM_BENCH=drag`
+    bench_gesture: Option<lm_port::GestureId>,
+    /// A redraw for telemetry waits for the pace's beat
+    notify_waits: bool,
+    /// How many times the pump told the interface to redraw, and how many of those waited for the pace's beat
+    pub notified: u64,
+    pub coalesced: u64,
+    /// Of `notified`: told at once for what the user waits for (errors, MIDI, peaks), and for a changed state
+    pub told_urgent: u64,
+    pub told_state: u64,
+    /// Which of the four (project, preferences, status, UI state) was another node, how many times
+    pub state_hits: [u64; 4],
     _pump: Task<()>,
 }
 
@@ -92,6 +109,15 @@ impl Core {
             peaks_arrived: Vec::new(),
             peaks_failed: Vec::new(),
             last_meters: Instant::now(),
+            last_notified: None,
+            seen: Default::default(),
+            bench_gesture: None,
+            notify_waits: false,
+            notified: 0,
+            coalesced: 0,
+            told_urgent: 0,
+            told_state: 0,
+            state_hits: [0; 4],
             _pump: pump,
         };
         if core.bench.wants_play() {
@@ -116,6 +142,7 @@ impl Core {
             cx.quit();
             return;
         }
+        self.bench_drag();
         self.port.drain_midi_ui(&mut self.midi_ui);
         let mut redraw = false;
         for (id, answer) in self.port.finished() {
@@ -157,9 +184,96 @@ impl Core {
         let midi_changed = midi != self.midi_seen || !self.midi_ui.is_empty();
         self.midi_seen = midi;
         // an error of a call made since the last pump: the workspace redraws to show it as a notice
-        if changed || redraw || midi_changed || !self.errors.is_empty() || self.shown.values().any(|m| *m > 0.0) {
-            cx.notify();
+        if redraw || midi_changed || !self.errors.is_empty() {
+            // what the user is waiting for: at once
+            self.told_urgent += 1;
+            self.tell(cx);
+        } else if changed && self.state_changed() {
+            // the document, the preferences or the status changed, which the user waits for (no beat to wait for)
+            self.told_state += 1;
+            self.tell(cx);
+        } else if changed || std::mem::take(&mut self.notify_waits) || self.shown.values().any(|m| *m > 0.0) {
+            // the port's changes (the telemetry's 30 Hz above all) and the meters' fall: on the pace's beat, however
+            // often the port has something (the pump runs every 10 ms; a frame is drawn at most once per period, and
+            // each one reads the latest of everything)
+            let clock = cx.background_executor().now();
+            let due = self
+                .last_notified
+                .is_none_or(|t| clock.saturating_duration_since(t) >= lm_gui_plugins::pace::period(cx));
+            if due {
+                self.tell(cx);
+            } else {
+                self.notify_waits = true;
+                self.coalesced += 1;
+            }
         }
+    }
+
+    /// `LM_BENCH=drag`: one mouse move of a knob drag per pump, as the panels do it (`param_write` and a gesture's
+    /// edit); the knob of the master's first effect named by `LM_BENCH_DRAG`
+    fn bench_drag(&mut self) {
+        if self.bench.mode != crate::bench::Mode::Drag {
+            return;
+        }
+        let key = std::env::var("LM_BENCH_DRAG").unwrap_or_else(|_| "threshold".into());
+        let Some(node) = self
+            .port
+            .find(NodeId { kind: b'm', number: 0 })
+            .and_then(|m| m.get("inserts").and_then(|l| l.items().next().cloned()))
+            .and_then(|i| crate::model::id_of(&i))
+        else {
+            return;
+        };
+        let gesture = match self.bench_gesture.take() {
+            Some(g) => g,
+            None => self.port.begin_gesture(Label::new("bench drag")),
+        };
+        // a triangle wave over the knob's range, every 2 s
+        let t = (self.pumps % 200) as f32 / 200.0;
+        let v = 1.0 - (2.0 * t - 1.0).abs();
+        let range = self.port.param_range(node, &key);
+        let value = range.map_or(v, |r| r.min + v * (r.max - r.min));
+        self.port.param_write(node, &key, value);
+        if let Ok(real) = lm_port::Value::real(value as f64) {
+            let op = EditOp::Set {
+                id: lm_port::Ref::Id(node),
+                path: vec![
+                    lm_port::PathStep::key("state"),
+                    lm_port::PathStep::key("params"),
+                    lm_port::PathStep::key(&key),
+                ],
+                value: real,
+            };
+            self.port.gesture_apply(&gesture, vec![op]);
+        }
+        self.bench_gesture = Some(gesture);
+    }
+
+    /// Whether the project, the preferences, the status or the interface's own state is another one than when the
+    /// interface was last told (an O(1) identity check: an edit makes a new node)
+    fn state_changed(&mut self) -> bool {
+        let now = [self.port.root(), self.port.preferences(), self.port.status(), self.port.ui()];
+        let mut any = false;
+        for (i, (a, b)) in now.iter().zip(&self.seen).enumerate() {
+            if !a.same_node(b) {
+                self.state_hits[i] += 1;
+                any = true;
+            }
+        }
+        any
+    }
+
+    fn tell(&mut self, cx: &mut Context<Self>) {
+        self.seen = [
+            self.port.root().clone(),
+            self.port.preferences().clone(),
+            self.port.status().clone(),
+            self.port.ui().clone(),
+        ];
+        self.last_notified = Some(cx.background_executor().now());
+        self.notify_waits = false;
+        self.notified += 1;
+        cx.notify();
     }
 
     /// The requests nobody takes the answer of stop being kept after this many pumps (10 ms each: two minutes)
@@ -200,6 +314,12 @@ impl Core {
     /// An import through the port; its `Waiting` answer is kept for `take_imported`
     pub fn import(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource> {
         PortHost::import(self, path)
+    }
+
+    /// An import of a file the core already has (a Biblioteca entry's path); the answer is kept like `import`'s
+    pub fn import_server(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource> {
+        let p = self.port.import_server(path);
+        self.expecting(p)
     }
 
     pub fn browse(

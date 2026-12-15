@@ -1,0 +1,5 @@
+[alias]
+# The program is a window and a server of its own (docs/remoto-auditoria.md): the two are built together, from the same sources,
+# or the window refuses a server of another build. `cargo app` builds both; `cargo app-dev` the same without optimizing
+app = "build --release -p lm-gui-app -p lm-headless"
+app-dev = "build -p lm-gui-app -p lm-headless"

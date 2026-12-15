@@ -43,11 +43,18 @@ pub fn shade(hex: u32, factor: f32) -> Rgba {
 }
 
 fn glass() -> gpui::Background {
+    // light mode: flat (the gradient costs the GPU of an old machine a blend per button and says nothing)
+    if lm_gui_plugins::pace::light_now() {
+        return rgba(0x1d2025aa).into();
+    }
     // the buttons' gradient: light at the top, dark at the bottom
     linear_gradient(180.0, linear_color_stop(rgba(0x3a3f4633), 0.0), linear_color_stop(rgba(0x10131766), 1.0))
 }
 
 fn lit(top: u32, bottom: u32) -> gpui::Background {
+    if lm_gui_plugins::pace::light_now() {
+        return rgb(bottom).into();
+    }
     linear_gradient(180.0, linear_color_stop(rgb(top), 0.0), linear_color_stop(rgb(bottom), 1.0))
 }
 

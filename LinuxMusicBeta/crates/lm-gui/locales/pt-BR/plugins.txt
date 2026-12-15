@@ -1041,4 +1041,3 @@ No project found = Nenhum projeto encontrado
 The projects in the projects folder appear here. = Os projetos da pasta de projetos aparecem aqui.
 No favourite yet = Nenhum favorito ainda
 Right-click an item and choose Add to the favourites. = Clique com o botão direito num item e escolha Adicionar aos favoritos.
-Tags, separated by commas = Etiquetas, separadas por vírgula

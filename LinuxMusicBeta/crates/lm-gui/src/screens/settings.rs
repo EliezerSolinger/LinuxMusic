@@ -1386,6 +1386,7 @@ impl Settings {
     fn appearance(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = self.get_text(cx, &["theme"], "dark");
         let lang = self.get_text(cx, &["language"], "pt-BR");
+        let light = self.get_text(cx, &["interface", "lightMode"], "auto");
         vec![
             row(
                 "Theme",
@@ -1408,6 +1409,27 @@ impl Settings {
                     |s, i, _, cx| s.set(cx, &["language"], Value::text(["pt-BR", "en"][i])),
                 ),
             ),
+            row(
+                "Light mode",
+                Apply::Now,
+                segmented(
+                    "light-mode",
+                    vec![
+                        (tr("Auto").into(), light == "auto", true),
+                        (tr("On").into(), light == "on", true),
+                        (tr("Off").into(), light == "off", true),
+                    ],
+                    cx,
+                    |s, i, _, cx| {
+                        let mode = ["auto", "on", "off"][i];
+                        lm_gui_plugins::pace::set_setting(cx, lm_gui_plugins::pace::Setting::parse(Some(mode)));
+                        s.set(cx, &["interface", "lightMode"], Value::text(mode));
+                    },
+                ),
+            )
+            .hint(tr(
+                "For small or old machines: the displays and meters draw 15 times a second, the pictures are smaller and nothing slides. Auto turns it on where the machine is small or slow",
+            )),
             self.toggle("Follow the cursor while playing", "follow", &["interface", "followCursor"], false, cx),
             self.toggle("Tooltips", "tooltips", &["interface", "tooltips"], true, cx),
             self.toggle("Note names in the Piano Roll", "note-names", &["interface", "noteNames"], true, cx),

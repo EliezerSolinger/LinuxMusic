@@ -796,7 +796,7 @@ impl Session {
             let name = entry.file_name().to_string_lossy().into_owned();
             let Some((stem, ext)) = name.split_once('.') else { continue };
             let audio = lm_io::AUDIO_EXTENSIONS.contains(&ext);
-            if !lm_io::is_valid_key(stem) || !(audio || ext == "peaks") || keys.contains(stem) {
+            if !lm_io::is_valid_key(stem) || !(audio || ext == "peaks" || ext == "name") || keys.contains(stem) {
                 continue;
             }
             let Ok(meta) = entry.metadata() else { continue };
@@ -984,7 +984,7 @@ impl Session {
         let mut out = Vec::new();
         for (kind, key) in keys {
             let Ok(Some(path)) = lm_io::resource_path_of(project, &kind, &key) else { continue };
-            for file in [path.clone(), path.with_extension("peaks")] {
+            for file in [path.clone(), path.with_extension("peaks"), path.with_extension("name")] {
                 if file.is_file()
                     && let Ok(rel) = file.strip_prefix(project)
                 {
@@ -1309,6 +1309,7 @@ impl Session {
         self.watchdog.shared.running.store(false, Ordering::Release);
         self.device = None;
         self.record_start = None;
+        self.record_live = false;
         self.builds_waiting.clear();
         self.build_ops.cancel_all();
         let rate = self.spec.sample_rate;

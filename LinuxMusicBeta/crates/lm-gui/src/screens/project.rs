@@ -241,7 +241,8 @@ impl ProjectDialog {
         })))
     }
 
-    /// Import or Export MIDI by a path typed (the server's files, with a remote core)
+    /// Import or Export MIDI by a path typed: a file of THIS machine (a remote core gets the import by upload and
+    /// sends the export back as a copy)
     fn part_path(&mut self, import: bool, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex()
@@ -265,12 +266,10 @@ impl ProjectDialog {
                                 };
                                 super::files::import_paths(&core, &[path], tick, cx);
                             } else {
-                                port_action(
-                                    &d.scx,
-                                    "midi.export",
-                                    obj(vec![("path", Value::text(path.display().to_string()))]),
-                                    cx,
-                                );
+                                let name = path
+                                    .file_name()
+                                    .map_or_else(|| "export.mid".into(), |n| n.to_string_lossy().to_string());
+                                super::files::export_to(&core, "midi.export", Value::empty_object(), &name, path, cx);
                             }
                             d.scx.close(cx);
                         })),

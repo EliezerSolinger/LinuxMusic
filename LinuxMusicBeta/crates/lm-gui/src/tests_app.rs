@@ -19,6 +19,9 @@ use crate::screens::Screen;
 use crate::screens::piano_roll::PianoRoll;
 use crate::workspace::{self, Workspace};
 
+#[path = "tests_remote.rs"]
+mod remote_flows;
+
 pub(crate) fn folder(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lm-gui-app-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
@@ -183,4 +186,42 @@ fn the_real_program_makes_music_saves_and_reopens(cx: &mut TestAppContext) {
     assert_eq!(after, before, "the reopened project is the saved one");
     let _ = std::fs::remove_dir_all(song.parent().unwrap().join(format!("lm-gui-app-{}-untitled", std::process::id())));
     let _ = std::fs::remove_dir_all(&song);
+}
+
+/// The thin client's rule (docs/cliente-leve.md): nothing moves, nothing is drawn; and what moves is drawn at the
+/// pace and no faster, however often the pump finds news
+#[gpui::test]
+fn the_interface_redraws_on_change_and_at_the_pace(cx: &mut TestAppContext) {
+    let song = folder("pace").join("song");
+    let (ws, cx) = open_real(cx, &song);
+    let core = core(&ws, cx);
+    // let the project settle, then stand still for 10 s of GPUI's clock
+    run_for(cx, Duration::from_millis(500));
+    let (pumps, told) = core.read_with(cx, |c, _| (c.pumps, c.notified));
+    cx.executor().advance_clock(Duration::from_secs(10));
+    cx.run_until_parked();
+    let (pumps2, told2) = core.read_with(cx, |c, _| (c.pumps, c.notified));
+    assert!(pumps2 - pumps >= 900, "the pump ran: {}", pumps2 - pumps);
+    assert!(told2 - told <= 3, "a stopped project told the interface {} times in 10 s", told2 - told);
+    // the transport rolls: the meters and the cursor move, the interface is told no more often than the pace
+    core.update(cx, |c, _| {
+        let _ = c.port_mut().run_action("transport.play".into(), Value::NULL);
+    });
+    let (pumps, told) = core.read_with(cx, |c, _| (c.pumps, c.notified));
+    let (urgent, state) = core.read_with(cx, |c, _| (c.told_urgent, c.told_state));
+    for _ in 0..200 {
+        run_for(cx, Duration::from_millis(10));
+    }
+    let (pumps2, told2) = core.read_with(cx, |c, _| (c.pumps, c.notified));
+    let seconds = (pumps2 - pumps) as f64 / 100.0;
+    let rate = (told2 - told) as f64 / seconds;
+    let (urgent2, state2) = core.read_with(cx, |c, _| (c.told_urgent, c.told_state));
+    assert!(
+        rate <= lm_gui_plugins::pace::NORMAL_HZ + 2.0,
+        "told {rate:.1} times a second, the pace is 30 ({} for errors/MIDI/peaks, {} for a changed state; which: {:?})",
+        urgent2 - urgent,
+        state2 - state,
+        core.read_with(cx, |c, _| c.state_hits)
+    );
+    let _ = std::fs::remove_dir_all(song.parent().unwrap());
 }

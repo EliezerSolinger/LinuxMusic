@@ -22,7 +22,7 @@ mod proto;
 mod server;
 pub mod wire;
 
-pub use client::{ClientConfig, Connecting, Connection, Endpoint, RemotePort, Traffic};
-pub use proto::{Mode, PROGRAM, PROTOCOL, Role, TOOL_APIS, admin_action};
+pub use client::{shutdown_server, ClientConfig, Connecting, Connection, Endpoint, Held, RemotePort, Traffic};
+pub use proto::{BUILD, Mode, PROGRAM, PROTOCOL, Role, TOOL_APIS, admin_action};
 pub use files::UploadQuota;
 pub use server::{ClientLimits, Server, ServerConfig};

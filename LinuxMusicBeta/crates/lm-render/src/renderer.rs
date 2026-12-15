@@ -1032,6 +1032,13 @@ impl Renderer {
             Command::Stop => {
                 self.counting = None;
                 self.transport.record_from = None;
+                // The recording ends here, at the position it stopped: the cursor may go back (and a Locate in the
+                // same batch may be taken) without waiting for the end of the block to notice
+                if self.transport.recording {
+                    let was = std::mem::replace(&mut self.transport.playing, false);
+                    self.update_recording();
+                    self.transport.playing = was;
+                }
                 if let Some(back) = self.transport.return_to.take()
                     && self.transport.armed
                 {
