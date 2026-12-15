@@ -1281,38 +1281,6 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
-];
-
-/// How much finer than the case's rate both run
-const OVERSAMPLING: usize = 16;
-
-fn spice_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
-}
-
-/// The netlist with its first input as a sine, the others at their DC volts
-fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> String {
-    let mut inputs = 0;
-    netlist
-        .lines()
-        .map(|line| {
-            let words: Vec<&str> = line.split_whitespace().collect();
-            if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
-                inputs += 1;
-                if inputs == 1 {
-                    format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
-                } else {
-                    format!("{} {} {} DC {}\n", words[0], words[1], words[2], dc[inputs - 2])
-                }
-            } else {
-                format!("{line}\n")
-            }
-        })
-        .collect()
-}
-
-/// The case's netlist, edited
-fn edited(case: &Case, netlist: &str) -> String {
     // The Gates Sta-Level's signal amplifier at rest and with 10 V on the control line (the 6386s bending), and its
     // delayed rectifier (the 6AL5s' conduction, the bias network's charge)
     Case {
@@ -1360,6 +1328,38 @@ fn edited(case: &Case, netlist: &str) -> String {
         dc: &[0.0],
         nodeset: "",
     },
+];
+
+/// How much finer than the case's rate both run
+const OVERSAMPLING: usize = 16;
+
+fn spice_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("spice")
+}
+
+/// The netlist with its first input as a sine, the others at their DC volts
+fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> String {
+    let mut inputs = 0;
+    netlist
+        .lines()
+        .map(|line| {
+            let words: Vec<&str> = line.split_whitespace().collect();
+            if words.first().is_some_and(|w| w.to_ascii_lowercase().starts_with("vin")) {
+                inputs += 1;
+                if inputs == 1 {
+                    format!("{} {} {} DC 0 SIN(0 {amplitude} {frequency})\n", words[0], words[1], words[2])
+                } else {
+                    format!("{} {} {} DC {}\n", words[0], words[1], words[2], dc[inputs - 2])
+                }
+            } else {
+                format!("{line}\n")
+            }
+        })
+        .collect()
+}
+
+/// The case's netlist, edited
+fn edited(case: &Case, netlist: &str) -> String {
     let mut text = netlist.to_string();
     for (from, to) in case.edits {
         assert!(text.contains(from), "{}: no {from}", case.name);

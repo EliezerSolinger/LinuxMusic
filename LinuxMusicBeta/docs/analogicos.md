@@ -1251,7 +1251,7 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - NÃO HÁ circuito de referência: o manual não traz esquema nem diagrama de blocos com valores, e o pedido de "circuito de
   referência" só se aplica onde existe esquema. Por isso não há A/B contra ngspice nem contra circuito. O que se testa são as
   afirmações do manual, em `crates/lm-dsp/tests/bad_hg2.rs`: harmônicos crescem com o PENTODE (THD em 1 kHz abaixo de 0,2 %
-  limpo a -20 dBFS e mais de 10 vezes com o PENTODE no máximo a -12 dBFS); a parte paralela soma nível (+5 %, no mínimo);
+  limpo a -20 dBFS, 0,57 % depois da mudança de som, e mais de 10 vezes com o PENTODE no máximo a -12 dBFS; o PENTODE gera 2o harmônico, o TRIODO é mais ímpar, o ALT tem mais 2o, sem DC, ganho de pequenos sinais igual); a parte paralela soma nível (+5 %, no mínimo);
   SAT. FREQ Low tira os agudos do caminho paralelo (mede-se o que o caminho acrescenta: menos da metade do Flat a 5 kHz);
   ALT TUBE é mais agressivo (THD 20 % acima); os graves saturam antes (60 Hz com mais que o dobro de THD do que 2 kHz, em
   ajuste quente); AIR eleva 16 kHz entre 2,5 e 4,5 dB e não mexe em 1 kHz; TRIM mexe só um lado (0,2 dB); o VU lê o nível
@@ -1261,10 +1261,41 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Parâmetros do plugin: `trim_l`, `trim_r` (-0,2 a +0,2 dB), `sat_on` (IN/OUT, 0/1), `saturation` (0 a 10), `sat_freq`
   (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1), `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1), `output` (0 a 10; 6),
   `meter` (0 VU, 1 VU/PEAK, 2 CENTER; só a face). Quadro vivo: VU em dBFS de cada lado, 2 x f32.
-- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, a 12AX7/12AT7 de verdade, a
-  polarização e o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
+- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
   carga de saída. Não há mix úmido/seco: o aparelho não tem (nenhum no manual).
-- Custo: 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
+- MUDANÇA DE SOM, 15/12/2026 (os renders antigos não valem mais; os hashes de `bad_hg2_bitexact.rs` foram regravados): as
+  curvas dos estágios eram `z|z|` dentro de um joelho, uma função ÍMPAR: só harmônicos ímpares (o 2o era zero), embora o
+  manual diga que o PENTODE gera harmônicos "de ordem par" e o TRIODO "de terceira ordem". Agora cada estágio é a curva
+  estática (tensão de grade -> tensão de placa, acoplada em AC, ganho de pequenos sinais 1) de um circuito de válvula
+  resolvido UMA vez em `new` (tabelas `Shaper`, compartilhadas pelo processo; ~115 ms na primeira unidade, fora do
+  caminho do áudio; sem libm por amostra): PENTODE = o pentodo da 6U8A, modelo novo `6U8A_P` (`circuit/devices.rs`) ajustado
+  ao ponto das folhas de dados (GE 6U8A: 125 V, tela 110 V, -1 V: 9,5 mA, gm 5,0 mA/V; TungSol 6U8: 250 V, 110 V, 68 ohm:
+  10 mA, gm 5,2; testes `tests/tube_6u8a.rs`: Ip, Is e gm a 2 %, rp +37 % e -27 %, porque as duas folhas são de tubos
+  parecidos e não iguais; sem curvas de placa publicadas: a forma é a de Koren), 250 V, tela 110 V, -0,92 V (68 ohm),
+  carga 10 k; o tubo da 6U8A é tetrodo de feixe, o expoente ficou em 1,5. TRIODO (o manual não diz qual válvula: DEDUZIDO)
+  = 12AX7 (a do manual nas cópias de 2016 e do plugin, "dois 12AX7") polarizada quente (300 V, 330 ohm: os dois lados
+  limitam parecido, mais ímpares; é o que o manual descreve: "terceira ordem, mais áspero"); caminho paralelo = 12AX7 a
+  250 V, 1,5 k e, no ALT TUBE, a mesma 12AX7 polarizada fria (2,7 k: mais assimétrica, mais 2o e mais agressiva).
+  DC: o pentodo tem um passa-altas de 3 Hz, a saída um de 2 Hz depois do ferro (o resíduo ímpar de uma onda assimétrica
+  tem DC próprio): DC na saída abaixo de -115 dBFS. O ganho de pequenos sinais não mudou (-60 dBFS: igual; -40 dBFS: 0,05 dB).
+  Medido, 1 kHz, harmônicos em dB re a fundamental (nível de entrada em dBFS; PENTODE/TRIODE em 0 a 10):
+  | ajuste | entrada | H2 | H3 | H4 |
+  | PENTODE 10, TRIODO 0 | -40 | -50,4 | -76,9 | -97 |
+  | PENTODE 10, TRIODO 0 | -30 | -42,8 | -53,9 | -64 |
+  | PENTODE 10, TRIODO 0 | -20 | -23,2 | -24,3 | -37 |
+  | PENTODE 10, TRIODO 10 | -40 | -64,5 | -46,9 | -54 |
+  | PENTODE 10, TRIODO 10 | -30 | -19,1 | -23,6 | -41 |
+  | neutro (5 / 4) | -40 | -55,4 | -83,1 | -124 |
+  | neutro (5 / 4) | -20 | -27,4 | -28,3 | -37 |
+  | SATURATION 10, normal | -30 | -45,6 | -73,5 | -92 |
+  | SATURATION 10, ALT | -30 | -38,2 | -65,5 | -79 |
+  (antes: H2 = zero em todas as linhas; H3 -55 a -35 dB no pentodo, a -40 dBFS: -55.) Em resumo: o PENTODE é par até
+  perto do limite (H2 domina H3 em 10 a 20 dB em níveis moderados) e vira ímpar ao limitar; o TRIODO polarizado quente
+  é ímpar-líder quando o pentodo o empurra (os dois no 10 a -40 dBFS: H3 17 dB acima do H2); o caminho paralelo é par
+  (H2 20 a 30 dB acima do H3), o ALT com 7 dB mais de H2. NOTA: a ideia de que o triodo é a válvula do 2o harmônico e
+  o ALT TUBE a mais ímpar foi COMPARADA com o manual e o manual manda: pentodo par, triodo terceira ordem. Custo (estéreo,
+  48 kHz): 0,38 % de um núcleo (antes ~0,3 %); o teste `cost` do plugin.
+- Custo (antes da mudança de som): 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
 - Face: 3U cheio (760 x 210). Legendas do manual; a cor da chapa, os botões e o medidor (30 segmentos ao vivo, sem escala)
   são escolhas do programa: NÃO medidos de foto (não houve foto usável aqui). A seletora METER é um seletor de três posições
   (o botão real cicla os mesmos três modos): um botão que cicla não passa no teste de um gesto, uma mudança. Teste de face
@@ -1273,7 +1304,55 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Em aberto: A/B com esquema (não há); face contra foto (falta uma foto livre do aparelho); a cópia do manual que diz 12AT7
   ou 12AX7 (divergência, nada decidido); o "tilt selector" do texto do manual (não existe no painel: é erro de texto).
 
-## Manley SLAM!, limitador estéreo com OPTO e FET (16/12; id `manley-slam`)
+## Black Box Analog Design HG-2, versão PLUGIN (Brainworx / Plugin Alliance; id `bad-hg2-plugin`)
+
+- Duas variações do HG-2: `bad-hg2` é o APARELHO como o manual do fabricante descreve (esquema do plugin e do motor não
+  mudam); `bad-hg2-plugin` é a versão de plugin ("HG-2 (plugin version)"), no mesmo motor `analog::bad_hg2`. O HG-2MS
+  (`bad-hg2ms`) é o plugin de dois canais com M/S, TMT, filtros avançados etc.: outra entrada.
+- [x] Motor: o MESMO `Hg2` do aparelho. Mudança aditiva: `Hg2Settings::air_amount` (dB do degrau de AIR; padrão 4,0 = o que o
+  aparelho sempre teve; a saída do `bad-hg2` é idêntica bit a bit: `lm-dsp/tests/bad_hg2_bitexact.rs`, hashes gravados ANTES
+  da mudança, conferidos também contra a versão do HEAD). O plugin usa também a extensão `Hg2Ext` (DENSITY como ganho antes do
+  pentodo desfeito depois do triodo; CALIBRATION como prateleira de 6 kHz; o filtro do SAT. FREQ pela extensão, com os mesmos
+  biquads do aparelho: LP 700 Hz e HP 1,5 kHz, 2a ordem, Q 0,707). Plugin `bad-hg2-plugin` (fora de `ALL`, esquema v1, 15
+  parâmetros), face `panels/bad_hg2_plugin.rs` com `assets-src/bad-hg2-plugin/faceplate.py`.
+- Fontes. LIDO: manual do plugin (Plugin Alliance, `files.plugin-alliance.com/products/black_box_analog_design_hg-2/..._manual.pdf`,
+  e a cópia da Universal Audio; mesmo texto; baixados para fora do repositório com SOURCES.txt): o plugin tem, além do aparelho,
+  INPUT GAIN contínuo de -12 a +12 dB ("trims gain for all active virtual tube circuits"), DENSITY de -100 % a +100 % ("adjusts the
+  input gain and compensates by making a comparable adjustment to the output gain"), MIX de 0 a 100 % ("the dry signal is not
+  affected by input gain"), CAL em 3 passos Dark / Norm / Bright (reflete a calibração interna do aparelho no agudo), AIR AMOUNT
+  contínuo de 0 a 10 ("bring up post-saturation frequencies around 10 kHz"; no aparelho AIR é só liga/desliga com valor fixo),
+  POWER/BYPASS ligados em sentidos opostos, desfazer/refazer de 32 passos e bancos A/B/C/D (do host/interface: NÃO
+  implementados aqui), 38 presets (não portados). Os tubos: dois 12AX7 virtuais no paralelo (o aparelho: 12AT7 na rev 3.6),
+  pentodo 6U8A e triodo em série entre transformadores modelados. Da imagem do plugin (dada pelo usuário): o layout da face,
+  os dois medidores de barras entre os tubos e a chave VU/PPM. O manual do HG-2MS (mesmo desenvolvedor) diz que seus medidores
+  de entrada e saída vão de -36 dBFS a 0 dBFS e são comutáveis entre VU e PPM.
+- NÃO ENCONTRADO: nenhuma menção a sobreamostragem/qualidade, tolerância de componentes (isso é do HG-2MS, "TMT", 20 canais),
+  curva de AIR em dB, passos de CAL em dB, balística do PPM, qual sinal os medidores do HG-2 (simples) mostram, nem latência.
+  Por isso nada disso foi inventado como recurso: NÃO há seletor de qualidade nem tolerância; o plugin roda a taxa nativa
+  (latência 0), como o aparelho do programa.
+- DEDUZIDO (nosso): AIR AMOUNT mapeia 0 a 10 em 0 a +8 dB na prateleira de 10 kHz (5 = os +4 dB do aparelho, o mesmo mapa do
+  HG-2MS); DENSITY +-12 dB de ganho antes do pentodo (desfeito depois do triodo: o nível pequeno é preservado, o sinal quente
+  satura mais; a compensação é a do motor); CAL -1 / 0 / +1 dB em 6 kHz ("sutil", como no HG-2MS); INPUT GAIN e MIX por
+  suavização de 5 ms; BYPASS é um fade de 5 ms para o sinal seco; os medidores leem a SAÍDA final: VU = 300 ms (média
+  quadrática), PPM = subida de 5 ms e queda de 20 dB em 1,7 s (tipo IEC II aproximado). Quadro vivo: níveis esquerdo e direito em
+  dBFS, 2 x f32; a face mostra -36 a 0 dBFS em 40 segmentos.
+- Parâmetros: `bypass` (0/1; 0), `sat_on` (0/1; 0), `saturation` (0 a 10; 0), `sat_freq` (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1; 0),
+  `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1; 0), `air_amount` (0 a 10; 5), `output` (0 a 10; 6), `input_gain`
+  (-12 a +12 dB; 0), `density` (-100 a +100 %; 0), `mix` (0 a 100 %; 100), `cal` (0 DARK, 1 NORMAL, 2 BRIGHT; 1), `meter` (0 VU,
+  1 PPM; só a face). Sem TRIM L/R (não aparece na imagem do plugin).
+- Testes: contrato (defaults batidos em `tests/data/bad-hg2-plugin/defaults.json`, sem alocação), o padrão é o neutro do
+  aparelho (mesma saída do `bad-hg2`), AIR AMOUNT escala a elevação em 16 kHz (0 -> 0 dB, 5 -> 2,5 a 4,3 dB, 10 -> o dobro do 5
+  com 12 %), INPUT GAIN só no caminho processado, MIX, BYPASS, DENSITY (nível pequeno igual, quente mais saturado), CAL (+-1 dB),
+  SAT. FREQ, canais; balística do VU (63 % em 300 ms, -3 dB em regime) e do PPM (rápido; -20 dB em 1,7 s) em `src/bad_hg2_plugin.rs`.
+- Custo: 0,35 % de um núcleo estéreo a 48 kHz (SATURATION, AIR, DENSITY, MIX e PPM ligados; duas execuções; meta 3 %).
+- Face: 3U cheio (760 x 210): a imagem dada tem proporção 1500 x 410 (3,66), a de uma chapa 3U, não 2U; seguiu-se a imagem. Texto
+  gravado nosso, SEM o logotipo da Brainworx nem da Black Box (só o nome em texto como no `bad-hg2`). A tira de cima (INPUT, DENSITY,
+  MIX, CAL) NÃO está na imagem: é nossa, no lugar do logotipo. Vivo: botões, lâmpadas, chaves, medidores de barras. Os
+  desenhos vêm da imagem só olhada, nada decalcado.
+- Não fiel: o aparelho real não tem nenhum destes extras; a curva do AIR AMOUNT, o CAL em dB, os tubos (12AX7 contra 12AT7) e
+  os medidores do plugin real não são medidos; o desfazer/refazer, bancos A-D e presets ficam com o programa/host.
+
+## Manley SLAM!, limitador estéreo com OPTO e FET (15/12; id `manley-slam`)
 
 - [x] Motor `analog::manley_slam` (API no topo do arquivo: `ManleySlam::new(taxa, semente, canais)/set(&[esquerda, direita],
   link)/process/reset/reduction_elop/reduction_fet/out_peak_dbu`; `ManleySlamSettings` por seção; sem alocação no áudio, a
@@ -1303,19 +1382,80 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   dB abaixo do máximo de +30 dBu), o estágio de saída (cortado em 36 V de pico, o máximo de +30 dBu), o CLIP (clip4 em 11,2 V
   de pico, o '+18 dBv'), o passa-alta de 5 Hz, a soma das duas metades na STEREO LINK e o maior dos dois na BOTH & EXT, e a
   bolha de 6 kHz (+4 dB, Q 1) do SC 200. Os dBm do manual são lidos como dBu (2 dB de diferença não modelada).
-- Diferenças da face contra o manual, declaradas: o manual tem 11 posições numeradas de RELEASE, a figura imprime 10 números e
-  DIST: usamos as 10 da figura mais o CLIP (11 posições). O CLIP é a posição DIST. O acabamento (cor) da placa NÃO é verificado:
-  a única fonte é um título de anúncio de segunda mão ("purple", Reverb), e a placa roxa escura é provisória até achar uma
-  foto licenciada. As chaves SOURCE, VU select e VU atenuador são desenhadas nas posições da figura (LINE, O/P, 0 dB), não são
-  parâmetros. O LIMIT esquerda e direita são duas chaves no painel e um parâmetro cada (`limit`, `limit_r`).
-- Medições (`lm-dsp/tests/manley_slam.rs`, 16 testes): unidade a -20 dBu com erro de 0,3 dB; resposta plana de 20 Hz a 20 kHz
-  (0,3 dB) e -3 dB em 5 Hz; THD 0,0002 % em +4 dBu (o máximo do manual: 0,05 %); OPTO em 6 dB em 9,9 ms (manual: cerca de 10 ms);
-  10:1 do OPTO (9,05 dB em 16 dBu com limiar em 6, contra 9,0); liberação do OPTO 2,51 s a 90 % (manual 2,5 s); ATAQUE do FET
-  VF 20,9 dB em 1 ms contra 12,2 dB em F e 1,8 dB em M; liberação do FET (50 ms, 0,5 s e 1,5 s voltam a 90 % no tempo do
-  marco); STEREO LINK: a soma dá 16,2 dB (contra 21,6 de um lado só) e a BOTH & EXT dá o maior; DUAL MONO com seções
-  separadas; LIMIT desligado passa o sinal; ganho de entrada e saída de ±6 dB; CLIP suave (+30 dBu entram e saem em 20,1 dBu,
-  abaixo de +10 dBu sem mudança); saída máxima +29,4 dBu em +30 dBu de entrada; ruído -84,2 dBu.
+- Face (15/12, refeita sobre as fotos do fabricante: a imagem frontal da página do produto em manley.com, 3840 x 713, e as
+  fotos da Thomann; só medidas, nada copiado nem embutido): placa de aço azul escovada (de #52667e em cima a #34445a embaixo; NÃO
+  é roxa, o título do anúncio de segunda mão estava errado), dois painéis pretos escovados em forma de barril, 2U (19 x 3,5 pol,
+  "occupies 2u" na página: a face já tinha o tamanho certo, 760 x 140), os botões pretos (INPUT e OUTPUT grandes sobre o anel
+  aberto de marcas, ELOP e FET pequenos e serrilhados, RELEASE pequeno), SC HZ e ATTACK são CHAVES de alavanca cromadas de três
+  posições (não botões: 200/100/FLAT e VF/F/M), os dois VU creme (escala 20 a 3 em VU e 0 a 100 em percentual, faixa vermelha 0 a 3)
+  entre duas escadas de LED de 20 segmentos com uma coluna de seis lâmpadas, a placa preta com MANLEY e SLAM! gravados (texto em
+  serifa fina, sem arte do logotipo), a lâmpada POWER vermelha, LED TRIM, STEREO LINK e GR/LED/PEAK (alavancas), os dois LIMIT
+  (botões azuis de lâmpada), o VU select (GR, O/P, INPUT) e o atenuador do VU (0 dB, -3dB, -6 dB). RELEASE tem 11 posições nas
+  fotos: CLIP, 10, 25, 50, 75 (mS), .1, .2, .5, 1, 1,5, 2 (Sec): batem com os 11 valores do plugin (0 a 9 mais CLIP). O SOURCE
+  tem 5 posições (LINE, DI, MIC, MIC com fase invertida, MIC 100Hz); o plugin só tem a linha: desenhado fixo em LINE. SOURCE, VU
+  select (no meio, O/P) e atenuador do VU (em 0 dB) são arte estática, não são parâmetros. O LIMIT esquerda e direita são um
+  parâmetro cada (`limit`, `limit_r`). Controles que as fotos mostram e o plugin não tem: SOURCE (DI e microfone), o VU select e o
+  atenuador, LED TRIM, e a posição MODE & RESET do G R/LED/PEAK (o plugin tem só PEAK e G R).
 - Custo (plugin, estéreo, 48 kHz, `lm-plugins-analog/tests/manley_slam.rs::cost`): 0,18 a 0,36 % de um núcleo (meta: menos de 3 %).
-- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; a cor da placa (foto licenciada); o VU select
-  e o atenuador do VU (só na face); a 11ª posição de liberação que o texto menciona e a figura não imprime; a integração com a mesa (não
+- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; o VU select
+  e o atenuador do VU (só na face); a integração com a mesa (não
   registrado em `ALL`, como as demais unidades novas).
+
+## Black Box Analog Design HG-2 MS, a versão mid/side do HG-2 (id `bad-hg2ms`)
+
+- É um PLUGIN (Brainworx com a Black Box Analog Design, distribuído pela Plugin Alliance); não existe aparelho. Reusa o motor
+  do HG-2 (`analog::bad_hg2::Hg2`) em dois canais, Mid e Side (ou Left e Right com M/S desligado).
+- [x] Motor `analog::bad_hg2ms` (`Hg2Ms::new(taxa)/set/process/reset/meters`, `Hg2MsSettings`, `ChannelSettings`, `Tmt`; só estéreo;
+  nada de alocação nem libm no caminho do áudio), extensão aditiva `Hg2Ext` em `analog/bad_hg2.rs` (filtro SAT. FREQ de cinco
+  tipos, DENSITY, CALIBRATION, SOLO e as tolerâncias; `Hg2::set_ext(None)` é o HG-2 de sempre, renders idênticos), plugin
+  `bad-hg2ms` (38 parâmetros, esquema v1, nome `plugin.bad-hg2ms.name`, fora de `ALL`), face `panels/bad_hg2ms.rs` com
+  `assets-src/bad-hg2ms/faceplate.py`. Sem `spice/`: não há esquema.
+- Fontes. LIDO no manual do HG-2 MS (files.plugin-alliance.com/products/black_box_analog_design_hg-2ms/..._manual.pdf, 15 páginas),
+  na página do produto (plugin-alliance.com/en/products/black_box_analog_design_hg-2ms.html), em Rekkerd e na resenha da Tape
+  Op: por canal IN/OUT, SATURATION, SOLO (só a parte saturada; PENTODE, TRIODE, AIR, OUTPUT, MONO MAKER e STEREO WIDTH ficam sem
+  efeito), SAT. FREQ com os tipos FLAT, HIGH PASS, LOW PASS, BANDPASS e BANDSTOP (FLAT mostra OFF), o segundo botão como
+  inclinação 6/12/18/24/30 dB/oitava (passa-altas e passa-baixas) ou Q de 0,1 (mais largo) a 1 (mais estreito) (bandas),
+  PENTODE, TRIODE, ALT TUBE (segundo par de 12AX7 do paralelo), AIR e AIR AMOUNT, OUTPUT passivo, BYPASS; globais: M/S (o canal
+  esquerdo processa o Mid = soma, o direito o Side = diferença), DENSITY ("ajusta o ganho de entrada e compensa o de saída, mais
+  denso e com o mesmo volume"), CALIBRATION Dark/Normal/Bright (três passos do trim interno de agudos do aparelho, "muito
+  sutil"), MONO MAKER (20 Hz a 2 kHz: dobra para mono o processado na frequência e abaixo), STEREO WIDTH, PARALLEL MIX (100 % só o
+  processado, 0 % só o original), OUTPUT de -12 a +12 dB, SOLO M e SOLO S na barra, medidores de entrada e saída VU/PPM de -36 a
+  0 dBFS; TMT (20 canais, a instância nova começa no canal 1 "em ajuste plano", STEREO MODE: analógico usa dois canais adjacentes,
+  digital o mesmo; RANDOM CHANNEL escolhe um canal livre da sessão), PARAMETER LINK (liga os valores dos canais: da interface).
+- DEDUZIDO (o manual não diz): a faixa do SAT. FREQ (20 Hz a 20 kHz, da legenda da face), as fórmulas dos filtros (Butterworth
+  por biquads RBJ, seção de primeira ordem nas ordens ímpares; banda: passa-faixa RBJ de pico 0 dB e notch, Q = o botão de 0,1 a
+  1), DENSITY = +-12 dB de ganho antes do pentodo, desfeito depois do triodo, AIR AMOUNT = 0 a +8 dB na prateleira de 10 kHz
+  (centro +4 dB = o HG-2), CALIBRATION = prateleira de 6 kHz de -1 / 0 / +1 dB, MONO MAKER = passa-altas Linkwitz-Riley de 4a
+  ordem no Side (20 Hz = desligado), STEREO WIDTH escala o Side (0 a 400 %) antes do mono maker, a ordem global (canais,
+  decodificação, WIDTH, MONO MAKER, PARALLEL MIX contra a entrada sem processar, OUTPUT; sem latência), medidores (VU 300 ms; PPM
+  5 ms de subida e 20 dB em 1,7 s), BYPASS por canal com rampa de 10 ms, o modo padrão digital (o manual diz só canal 1 plano).
+- TMT (nosso, pois os dados de canal da Brainworx não são publicados; a patente US 10.725.727 trata do método): o canal 1 é
+  nominal; os demais sorteiam por hash inteiro do número (igual em toda plataforma e versão, como `tolerance.rs` na mesa) e
+  variam: ganho do PENTODE e do TRIODE +-0,3 dB, ganho do paralelo +-0,5 dB, trim de entrada +-0,1 dB, o drive do DENSITY +-3 %
+  e o corte do SAT. FREQ +-2 %. Em STEREO MODE analógico o segundo canal usa o número seguinte (19 e 20 como na figura; o 20
+  dá a volta para o 1). RANDOM CHANNEL na face escolhe um número pelo relógio; a sessão (números livres) é do hospedeiro.
+- Parâmetros (`m_` Mid/primeiro canal, `s_` Side/segundo): `in`, `sat` (0 a 10), `type` (0 a 4 na ordem do seletor, do canto
+  inferior esquerdo ao direito: HIGH PASS, BANDPASS, FLAT, BANDSTOP, LOW PASS; 2), `freq` (20 a 20000 Hz, log; 1000), `qs` (0 a 1),
+  `solo`, `pentode` (5), `triode` (4), `alt`, `air`, `air_amount` (5), `output` (6), `bypass`; globais `ms` (1), `analog`, `tmt`
+  (1 a 20), `link`, `density` (-100 a 100 %), `calibration` (0 a 2; 1), `mono` (20 a 2000 Hz; 20), `width` (0 a 400 %; 100), `mix`
+  (0 a 100 %; 100), `out` (-12 a 12 dB), `monitor` (0 desligado, 1 SOLO M, 2 SOLO S), `meter` (0 VU, 1 PPM). O quadro vivo:
+  entrada E, D e saída E, D em dBFS, 4 x f32. Só estéreo: outras contagens de canais passam direto.
+- Testes: `crates/lm-dsp/tests/bad_hg2ms.rs` (16: cada tipo de filtro passa o que o manual diz, os degraus de inclinação 6 a 30
+  dB/oitava dentro de 4 + 2n dB, Q largo x estreito, SOLO só a saturação e sem efeito dos tubos, M/S, o PENTODE por canal +14 dB,
+  DENSITY preserva o nível pequeno, MONO MAKER derruba o Side a 60 Hz em mais de 30 dB e não toca em 4 kHz, WIDTH +6,02 e +12,04 dB e
+  zero = mono, MIX 0 = original, OUTPUT +-12 dB exatos, BYPASS, CALIBRATION sutil (menos de 3 dB), TMT determinístico, SOLO M/S, os
+  medidores) e `crates/lm-plugins-analog/tests/bad_hg2ms.rs` (contrato com a não-alocação, defaults batidos, 10 de
+  comportamento por controle, só estéreo, TMT).
+- Custo: ~0,65 % de um núcleo estéreo a 48 kHz (melhor de 5 execuções, filtros, paralelo, mono maker e largura ligados).
+- NÃO fiel / em aberto: nenhuma medida do aparelho nem do plugin (tudo acima de "deduzido" é nosso); INPUT GAIN (digital) e as A/B/C/D,
+  desfazer e cópia/cola da barra não existem; PARAMETER LINK só guarda o estado (a ligação é da interface); a face não tem controle
+  de SOLO M / SOLO S (o parâmetro `monitor` fica no editor genérico); com M/S desligado as letras M e S da face continuam (são L e
+  R); a ordem do DENSITY (antes do pentodo, não de cada válvula) e se o SOLO mantém o nível do botão SATURATION são suposições.
+- Face: 6U cheio (760 x 420: a janela do plugin é 1,72:1, o 6U cheio 1,81:1, o mais perto da grade), `panels/bad_hg2ms.rs` e
+  `assets-src/bad-hg2ms/faceplate.py`, em vetor medido da figura da interface do plugin (Plugin Alliance; só olhada, nada
+  traçado nem embutido) e das legendas do manual: duas faixas (Mid em cima, Side embaixo) com SATURATION, SAT. FREQ, Q, o seletor
+  de cinco formas com os ícones, PENTODE, TRIODE, AIR AMOUNT, OUTPUT, lâmpadas IN/OUT, SOLO, ALT TUBE, AIR e BYPASS e a janela
+  da válvula; a faixa dos medidores (INPUT e OUTPUT, duas barras de 40 segmentos vivas do quadro do plugin, botão VU/PPM);
+  embaixo STEREO MODE (A/d em sete segmentos), os números TMT com as setas e RANDOM CHANNEL, PARAMETER LINK, M/S, DENSITY, o seletor
+  CALIBRATION e MONO MAKER, STEREO WIDTH, PARALLEL MIX e OUTPUT. Os nomes "BRAINWORX" e "BLACK BOX ANALOG DESIGN" são texto
+  gravado, nunca a logo. Imagem: `LM_RACK_FACES=<dir> cargo test -p lm-gui-plugins --lib bad_hg2ms` salva `bad-hg2ms.png` (os controles).

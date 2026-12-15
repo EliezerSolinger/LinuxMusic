@@ -1,22 +1,29 @@
 #!/usr/bin/env python3
-"""The Manley SLAM! (Stereo Limiter And Micpre) front, drawn in vector (ImageMagick's MVG) from the front-panel figure of
-the unit's own owner's manual (rev. 4/21/11, "THE FRONT PANEL", page 8: a line drawing, numbered 1 to 15), measured and
-redrawn, rendered at twice the size and wrapped in an SVG file that GPUI draws at the screen's scale.
+"""The Manley SLAM! (Stereo Limiter And Micpre) front, drawn in vector (ImageMagick's MVG) from the manufacturer's
+own pictures of the unit, measured and redrawn, rendered at twice the size and wrapped in an SVG file that GPUI
+draws at the screen's scale.
 
-Sources (looked at and measured; nothing traced or embedded):
-- the manufacturer's front-panel figure (the manual's own drawing: the layout of both control sections, the VU meters,
-  the LED bars, the plate, the switches and buttons, and the scale legends: ELOP and FET 6, 12, 20, 26; RELEASE mS 10, 25,
-  50, 75, .1, .2, .5, 1, 1.5, 2 Sec and DIST; ATTACK VF, F, M; SC HZ FLAT, 100, 200; STEREO LINK, DUAL MONO, BOTH & EXT;
-  G R, LED, PEAK, MODE & RESET; LIMIT LEFT and RIGHT; POWER; VU, O/P, I/P, G R, VU 0 dB, -3 dB, VU -6 dB);
-- the manual's text (the controls' names; the CLIP position's "DIST" legend).
-The FINISH is not in the figure (a line drawing): the plate's colour is the one given by a used-market listing's title
-("purple", Reverb, 2010s units), NOT verified against a photograph: the plum plate below is a placeholder to correct when a
-licensed photograph is found. Knob caps, the needles and the LED segments are drawn live by the panel
-(panels/manley_slam.rs, analogwidgets.rs) over these. The unit's fixed controls (SOURCE at LINE, VU select at O/P,
-VU attenuator at 0 dB, the POWER lamp lit) are drawn here as they stand on the figure and are not plugin parameters.
+Sources (looked at and measured; nothing traced or embedded, no photograph is copied into the repository):
+- the maker's product page (manley.com, "SLAM! Mic Pre & Stereo Limiter"): the straight-on front picture of the unit
+  (3840 x 713) and Thomann's product pictures: the FACE: brushed steel-blue plate (about #52667e at the top to #34445a
+  at the bottom), two black brushed control panels with barrel-shaped outlines, the 2U ears (the same plate, a stadium
+  slot at each corner, four hex-socket screws each side), the knobs (large INPUT and OUTPUT over their open ring of ticks,
+  small serrated ELOP and FET, the small RELEASE with its 11 stops: CLIP, 10, 25, 50, 75 mS, .1, .2, .5, 1, 1.5, 2 Sec, the
+  five-position SOURCE: LINE, DI, MIC, MIC (phase), MIC 100Hz), the two chrome three-position toggles SC HZ (200,
+  100, FLAT) and ATTACK (VF, F, M), the two cream VU meters (two scales: 20 to 3 in VU and 0 to 100 in percent, the red band
+  0 to 3) between two 20-segment LED ladders with a column of six lamps, the black nameplate with the engraved MANLEY
+  and SLAM! (a thin high-contrast serif; the wordmark is drawn here as plain text in a similar typeface, no logo
+  artwork), the red POWER lamp, LED TRIM, the STEREO LINK and GR / LED / PEAK toggles, two blue LIMIT lamp buttons, the VU
+  select (GR, O/P, INPUT) and the VU attenuator (0 dB, -3dB, -6 dB), and the engraved lines "STEREO LIMITER AND MIC PRE,
+  & MORE" and "HANDCRAFTED IN CHINO, CALIFORNIA".
+- the owner's manual (rev. 4/21/11, "THE FRONT PANEL" page 8): the controls' names and numbering.
+The finish is brushed (a horizontal grain, added here as a noise streak). The INPUT/OUTPUT and ELOP/FET knobs, RELEASE, the
+toggles (SC HZ, ATTACK, STEREO LINK, GR/LED/PEAK), the LIMIT lamps, the VU needles and the LED ladders are drawn live by
+the panel (panels/manley_slam.rs, analogwidgets.rs) over this. The unit's fixed controls (SOURCE at LINE, VU select at
+O/P, VU attenuator at 0 dB, the POWER lamp lit) are drawn here as static art: the plugin has no parameter for them.
 
-The panel is a 2U rack unit (lm_gui_plugins::rack_size(2, Full)): 760 x 140 logical pixels; the figure's 19 inch panel
-is 2138 px wide, scaled by 760/2138.
+The panel is a 2U rack unit (lm_gui_plugins::rack_size(2, Full)): 760 x 140 logical pixels (the unit is 19 x 3.5 in); the
+photograph is 3840 x 713, scaled by 0.198.
 
 Run from this folder: python3 faceplate.py (writes ../../assets/manley-slam/front.svg).
 """
@@ -28,53 +35,73 @@ import subprocess
 import tempfile
 
 W, H, S = 760, 140, 2
-FONTS = "/System/Library/Fonts/Supplemental/"
-LETTERS = FONTS + "Copperplate.ttc"
-MONO = FONTS + "Courier New Bold.ttf"
-BOLD = FONTS + "Arial Narrow Bold.ttf"
-INK = "#15101b"
-LEGEND = "#ece6d6"
-PLATE = "#2c2233"
-PLATE_DARK = "#1d1524"
-CUT = "#3a2d43"
+FONTS = "/System/Library/Fonts/"
+SUPP = FONTS + "Supplemental/"
+UI = SUPP + "GillSans.ttc"
+SERIF = SUPP + "Didot.ttc"
+INK = "#1a1008"
+LEGEND = "#d9d9d4"
+PLATE_TEXT = "#eef2f6"
 
-# Where things are (logical pixels), measured from the figure: shared with panels/manley_slam.rs
+# Where things are (logical pixels), measured from the photograph: shared with panels/manley_slam.rs
 LEFT = {
-    "source": (91.0, 40.0), "input": (151.0, 35.0), "output": (151.0, 99.0), "elop": (91.0, 95.0),
-    "sc": (121.0, 69.0), "attack": (184.0, 69.0), "release": (210.0, 40.0), "fet": (210.0, 95.0),
+    "box": (67.7, 15.7, 233.5, 125.6),
+    "source": (91.0, 42.5), "input": (148.7, 38.0), "output": (148.7, 100.0), "elop": (90.1, 101.1),
+    "sc": (119.8, 70.7), "attack": (181.7, 70.7), "release": (207.9, 42.2), "fet": (207.9, 100.1),
+    "screws": ((74.8, 71.1), (227.2, 70.1)), "ear_y": (23.5, 49.7, 92.2, 118.3),
 }
 RIGHT = {
-    "source": (553.0, 40.0), "input": (610.0, 35.0), "output": (610.0, 99.0), "elop": (549.0, 95.0),
-    "sc": (581.0, 69.0), "attack": (640.0, 69.0), "release": (667.0, 40.0), "fet": (655.0, 95.0),
+    "box": (526.7, 13.7, 692.5, 123.7),
+    "source": (551.0, 39.3), "input": (611.0, 36.3), "output": (610.4, 99.2), "elop": (550.6, 99.2),
+    "sc": (576.7, 68.7), "attack": (638.7, 67.7), "release": (667.8, 40.2), "fet": (671.8, 98.2),
+    "screws": ((533.6, 68.7), (685.6, 68.3)), "ear_y": (21.2, 47.1, 89.3, 115.8),
 }
-LINK = (268.0, 118.0)
-METER = (306.0, 118.0)
-LIMIT_L = (349.0, 118.0)
-LIMIT_R = (408.0, 118.0)
-VU_SELECT = (450.0, 118.0)
-VU_ATTEN = (485.0, 118.0)
-POWER = (379.0, 92.0)
-VU_L = (242.0, 10.0, 358.0, 60.0)
-VU_R = (402.0, 10.0, 518.0, 60.0)
-VU_PIVOT_L = (300.0, 76.0)
-VU_PIVOT_R = (460.0, 76.0)
-VU_RADIUS = 58.0
-LED_L = (367.0, 12.0, 374.0, 56.0)
-LED_R = (380.0, 12.0, 387.0, 56.0)
-PLATE_BOX = (243.0, 70.0, 513.0, 101.0)
-SECTION_L = (69.0, 12.0, 234.0, 118.0)
-SECTION_R = (524.0, 12.0, 690.0, 118.0)
+LINK = (270.2, 120.7)
+METER = (309.8, 120.3)
+LIMIT_L = (351.5, 120.3)
+LIMIT_R = (409.3, 120.3)
+VU_SELECT = (449.4, 119.7)
+VU_ATTEN = (490.0, 119.7)
+POWER = (380.0, 92.6)
+VU_L = (244.4, 13.7, 356.2, 59.9)
+VU_R = (404.5, 13.7, 516.3, 59.9)
+VU_PIVOT_L = (294.1, 94.2)
+VU_PIVOT_R = (454.4, 94.2)
+LED_L = (368.6, 14.7, 376.2, 58.3)
+LED_R = (384.6, 14.7, 392.0, 58.3)
+PLATE_BOX = (245.4, 73.6, 514.6, 103.0)
+
+_adv_cache = {}
 
 
 def s(v):
     return v * S
 
 
-def text(x, y, t, size, font=LETTERS, fill=LEGEND, anchor="middle", kerning=0.0):
+def text(x, y, t, size, font=UI, fill=LEGEND, anchor="middle", kerning=0.0, sx=1.0, rot=0.0):
+    """Text with its BASELINE at y (logical); sx scales it horizontally, rot turns it (degrees) about (x, y)"""
+    t = t.replace("'", "\\'")
     return (
-        f"push graphic-context\nfont '{font}'\nfont-size {s(size)}\nfill '{fill}'\nstroke none\n"
-        f"text-anchor {anchor}\nkerning {s(kerning)}\ntext {s(x)},{s(y)} '{t}'\npop graphic-context\n"
+        f"push graphic-context\ntranslate {s(x)},{s(y)}\nrotate {rot}\nscale {sx},1\nfont '{font}'\nfont-size {s(size)}\n"
+        f"fill '{fill}'\nstroke none\ntext-anchor {anchor}\nkerning {s(kerning)}\ntext 0,0 '{t}'\npop graphic-context\n"
     )
+
+
+def ctext(x, cy, t, size, **kw):
+    """Text with the middle of its capitals at cy"""
+    return text(x, cy + 0.36 * size, t, size, **kw)
+
+
+def advance(font, size, ch):
+    key = (font, size, ch)
+    if key not in _adv_cache:
+        px = int(size * 20)
+        out = subprocess.run(
+            ["magick", "-font", font, "-pointsize", str(px), f"label:{ch}", "-trim", "-format", "%w", "info:"],
+            capture_output=True, text=True, check=True,
+        ).stdout
+        _adv_cache[key] = float(out) / 20.0 + 0.28 * size
+    return _adv_cache[key]
 
 
 def polar(c, angle, r):
@@ -82,227 +109,366 @@ def polar(c, angle, r):
     return c[0] + r * math.sin(a), c[1] - r * math.cos(a)
 
 
-def screw(x, y, r=3.0, turn=0.4):
-    out = f"fill '#6d6c64'\nstroke '#121015'\nstroke-width {s(0.4)}\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
-    out += f"fill '#b5b3a6'\nstroke none\ncircle {s(x - 0.5)},{s(y - 0.5)} {s(x - 0.5 + r * 0.6)},{s(y - 0.5)}\n"
-    out += f"stroke '#2a2730'\nstroke-width {s(0.8)}\n"
-    d = r * 0.7
-    out += f"line {s(x - d * math.cos(turn))},{s(y - d * math.sin(turn))} {s(x + d * math.cos(turn))},{s(y + d * math.sin(turn))}\n"
-    return out
-
-
-def tick(c, angle, r0, r1, width=0.7, fill=LEGEND):
-    p0, p1 = polar(c, angle, r0), polar(c, angle, r1)
-    return f"stroke '{fill}'\nstroke-width {s(width)}\nline {s(p0[0])},{s(p0[1])} {s(p1[0])},{s(p1[1])}\n"
-
-
-def ring(c, r, a0, a1, width=0.8, fill=LEGEND):
-    """An arc of radius r from angle a0 to a1 (degrees from upright, clockwise)"""
-    pts = []
-    n = 40
-    for i in range(n + 1):
-        a = a0 + (a1 - a0) * i / n
-        pts.append(polar(c, a, r))
-    out = f"fill 'none'\nstroke '{fill}'\nstroke-width {s(width)}\npolyline "
-    out += " ".join(f"{s(x)},{s(y)}" for x, y in pts) + "\n"
-    return out
-
-
-def dial_art(c, label=None, legends=(), stops=None, radius=21.0):
-    """The scale round a knob: the ticks over its travel and the legends (angle, text)"""
+def arc_text(c, r, mid, t, size, font=UI, fill=LEGEND, track=0.3):
+    """Text along the circle of radius r about c (the middle of its capitals on it), its middle at angle `mid`"""
+    widths = [advance(font, size, ch) + track for ch in t]
+    total = sum(widths)
+    a = mid - math.degrees(total / r) / 2.0
     out = ""
-    if stops is None:
-        stops = [-135.0 + 270.0 * k / 10.0 for k in range(11)]
-    for a in stops:
-        out += tick(c, a, radius, radius + 2.6)
-    for a, t, size in legends:
-        x, y = polar(c, a, radius + 8.0)
-        out += text(x, y + 1.6, t, size, font=BOLD, fill=LEGEND)
+    for ch, w in zip(t, widths):
+        a_mid = a + math.degrees(w / 2.0 / r)
+        # the baseline is 0.36 em under the capitals' middle, toward the centre
+        bx, by = polar(c, a_mid, r - 0.36 * size)
+        out += text(bx, by, ch, size, font=font, fill=fill, rot=a_mid)
+        a += math.degrees(w / r)
     return out
 
 
-def knob_well(c, r=18.0):
-    """The black knob's shadow on the plate (the knob itself is drawn live)"""
-    x, y = c
-    return f"fill '#0c0a0f80'\nstroke none\ncircle {s(x + 0.8)},{s(y + 1.4)} {s(x + 0.8 + r)},{s(y + 1.4)}\n"
+def line(p0, p1, width, fill):
+    return f"stroke '{fill}'\nstroke-width {s(width)}\nfill none\nline {s(p0[0])},{s(p0[1])} {s(p1[0])},{s(p1[1])}\n"
 
 
-def small_knob(c, angle, r=6.0):
-    """A fixed black knob on the figure (the controls with no parameter: drawn at their marks)"""
-    x, y = c
-    out = f"fill '#0d0b10'\nstroke '#4a4650'\nstroke-width {s(0.4)}\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
-    p0, p1 = (x, y), polar(c, angle, r - 1.2)
-    out += f"stroke '#f0ead8'\nstroke-width {s(0.9)}\nline {s(p0[0])},{s(p0[1])} {s(p1[0])},{s(p1[1])}\n"
+def poly(points, width, fill):
+    return f"stroke '{fill}'\nstroke-width {s(width)}\nfill none\npolyline " + " ".join(f"{s(x)},{s(y)}" for x, y in points) + "\n"
+
+
+def filled(points, fill, stroke="none", width=0.0):
+    return (
+        f"stroke '{stroke}'\nstroke-width {s(width)}\nfill '{fill}'\npolygon "
+        + " ".join(f"{s(x)},{s(y)}" for x, y in points) + "\n"
+    )
+
+
+def circle(x, y, r, fill, stroke="none", width=0.0):
+    return f"stroke '{stroke}'\nstroke-width {s(width)}\nfill '{fill}'\ncircle {s(x)},{s(y)} {s(x + r)},{s(y)}\n"
+
+
+def ring_arc(c, r, a0, a1, width, fill, n=60):
+    pts = [polar(c, a0 + (a1 - a0) * i / n, r) for i in range(n + 1)]
+    return poly(pts, width, fill)
+
+
+def stadium(cx, cy, w, h, fill, stroke="none", width=0.0):
+    return (
+        f"stroke '{stroke}'\nstroke-width {s(width)}\nfill '{fill}'\n"
+        f"roundrectangle {s(cx - w / 2)},{s(cy - h / 2)} {s(cx + w / 2)},{s(cy + h / 2)} {s(h / 2)},{s(h / 2)}\n"
+    )
+
+
+def hex_screw(x, y, r=2.7):
+    out = circle(x, y, r + 1.2, "#0e1319")
+    out += circle(x, y, r + 0.4, "#2b323c")
+    out += filled([polar((x, y), 30 + 60 * k, r) for k in range(6)], "#aeb2b6", "#5d6166", 0.3)
+    out += circle(x - 0.4, y - 0.5, r * 0.5, "#d9dcde")
+    out += filled([polar((x, y), 30 + 60 * k, r * 0.46) for k in range(6)], "#4a4e54")
     return out
 
 
-def section(k, title_src, title_pos):
-    """The legends and scales of one control section. k: its knob centres (LEFT or RIGHT)."""
-    out = ""
-    # SOURCE (fixed at LINE, as the figure draws it): its legends round it
-    out += knob_well(k["source"], 9)
-    out += small_knob(k["source"], -60.0, 8.0)
-    for a, t in [(-90.0, "LINE"), (-20.0, "DI"), (10.0, "MIC"), (45.0, "MIC 180"), (75.0, "MIC 100Hz")]:
-        x, y = polar(k["source"], a, 16.0)
-        out += text(x, y + 1.2, t, 3.6, font=BOLD, anchor="start" if a > 0 else "end")
-    out += text(k["source"][0], k["source"][1] + 17.5, "SOURCE", 4.2, font=BOLD, kerning=0.5)
-    # INPUT and OUTPUT: ticks, no legends on the figure
-    for key in ("input", "output"):
-        out += knob_well(k[key], 19.0)
-        out += dial_art(k[key], radius=21.0, stops=[-135.0 + 27.0 * i for i in range(11)])
-    out += text(k["input"][0], k["input"][1] + 26.0, "INPUT", 4.6, font=BOLD, kerning=0.6)
-    out += text(k["output"][0], k["output"][1] - 25.0, "OUTPUT", 4.6, font=BOLD, kerning=0.6)
-    # The two threshold knobs: the printed legends (6, 12, 20, 26 at their angles on the figure)
-    for key, label in (("elop", ("ELOP", "LIMITER")), ("fet", ("FET", "LIMITER"))):
-        out += knob_well(k[key], 19.0)
-        out += dial_art(
-            k[key], radius=21.0, stops=[-135.0 + 27.0 * i for i in range(11)],
-            legends=[(-135.0, "6", 4.2), (-90.0, "12", 4.2), (90.0, "20", 4.2), (135.0, "26", 4.2)],
-        )
-        out += text(k[key][0], k[key][1] + 27.5, label[0], 4.6, font=BOLD, kerning=0.5)
-        out += text(k[key][0], k[key][1] + 32.5, label[1], 4.6, font=BOLD, kerning=0.5)
-    # SC HZ: FLAT, 100 and 200 round the selector (the figure's places)
-    out += knob_well(k["sc"], 9)
-    for a, t in [(-120.0, "FLAT"), (0.0, "200"), (60.0, "100")]:
-        x, y = polar(k["sc"], a, 14.0)
-        out += text(x, y + 1.2, t, 3.4, font=BOLD)
-    out += text(k["sc"][0] - 12.0, k["sc"][1] - 4.0, "SC", 3.8, font=BOLD)
-    out += text(k["sc"][0] - 12.0, k["sc"][1] + 1.0, "HZ", 3.8, font=BOLD)
-    # ATTACK: the letters of the figure, VF up, F right, M lower right
-    out += knob_well(k["attack"], 9)
-    for a, t in [(0.0, "VF"), (60.0, "F"), (120.0, "M")]:
-        x, y = polar(k["attack"], a, 14.0)
-        out += text(x, y + 1.2, t, 3.6, font=BOLD)
-    out += text(k["attack"][0] - 16.0, k["attack"][1] + 1.0, "ATTACK", 3.4, font=BOLD, kerning=0.3)
-    # RELEASE: ten times and DIST (CLIP) at the figure's angles, the travel from DIST at the lower left
-    out += knob_well(k["release"], 19.0)
-    marks = ["10", "25", "50", "75", ".1", ".2", ".5", "1", "1.5", "2"]
-    out += dial_art(k["release"], radius=21.0, stops=[-135.0 + 27.0 * i for i in range(11)])
-    for i, t in enumerate(marks):
-        x, y = polar(k["release"], -108.0 + 27.0 * i, 29.0)
-        out += text(x, y + 1.2, t, 3.6, font=BOLD)
-    x, y = polar(k["release"], -135.0, 29.0)
-    out += text(x - 1.0, y + 1.2, "DIST", 3.2, font=BOLD, anchor="end")
-    out += text(k["release"][0], k["release"][1] + 27.0, "RELEASE", 4.4, font=BOLD, kerning=0.5)
-    out += text(k["release"][0], k["release"][1] - 33.5, "mS", 3.6, font=BOLD)
-    out += text(k["release"][0] + 10.5, k["release"][1] - 33.5, "Sec", 3.6, font=BOLD)
-    return out
-
-
-def vu(box, pivot, label_side):
-    """A VU meter's window: the cream face, the two scales of the figure, the arc"""
+def barrel(box, bulge, rc, n=30):
+    """A barrel outline: the top and bottom edges bow outward by `bulge`, the ends are rounded with radius rc"""
     x0, y0, x1, y1 = box
-    out = f"stroke '#1a1520'\nstroke-width {s(0.9)}\nfill '#e6dfcb'\n"
-    out += f"rectangle {s(x0)},{s(y0)} {s(x1)},{s(y1)}\n"
-    out += f"fill 'none'\nstroke '#1a1520'\nstroke-width {s(0.6)}\nrectangle {s(x0 + 2.5)},{s(y0 + 2.5)} {s(x1 - 2.5)},{s(y1 - 2.5)}\n"
-    out += ring(pivot, VU_RADIUS, -34.0, 34.0, 0.6, INK)
-    marks = [("20", 0.02), ("10", 0.15), ("7", 0.27), ("5", 0.36), ("3", 0.45), ("2", 0.53), ("1", 0.60),
-             ("0", 0.70), ("1", 0.78), ("2", 0.87), ("3", 0.97)]
-    for t, f in marks:
-        a = -34.0 + 68.0 * f
-        p0, p1 = polar(pivot, a, VU_RADIUS), polar(pivot, a, VU_RADIUS - 4.0)
-        out += f"stroke '{INK}'\nstroke-width {s(0.6)}\nline {s(p0[0])},{s(p0[1])} {s(p1[0])},{s(p1[1])}\n"
-        q = polar(pivot, a, VU_RADIUS - 8.0)
-        out += text(q[0], q[1] + 1.0, t, 3.3, font=BOLD, fill=INK)
-    # the red band over the 0 VU
-    out += ring(pivot, VU_RADIUS - 1.0, -34.0 + 68.0 * 0.70, 34.0, 1.2, "#a8281f")
-    out += text((x0 + x1) / 2.0, y1 - 4.0, "VU", 4.0, font=BOLD, fill=INK)
+    xm, hw = (x0 + x1) / 2.0, (x1 - x0) / 2.0
+    pts = []
+    for i in range(n + 1):
+        x = x0 + rc + (x1 - x0 - 2 * rc) * i / n
+        pts.append((x, y0 + bulge - bulge * (1 - ((x - xm) / hw) ** 2)))
+    for k in range(1, 8):
+        a = math.radians(-90 + 90 * k / 8)
+        pts.append((x1 - rc + rc * math.cos(a), y0 + bulge + rc + rc * math.sin(a)))
+    for i in range(n + 1):
+        x = x1 - rc - (x1 - x0 - 2 * rc) * i / n
+        pts.append((x, y1 - bulge + bulge * (1 - ((x - xm) / hw) ** 2)))
+    for k in range(1, 8):
+        a = math.radians(90 + 90 * k / 8)
+        pts.append((x0 + rc + rc * math.cos(a), y1 - bulge - rc + rc * math.sin(a)))
+    return pts
+
+
+def tick_ring(c, r, n, length, width, fill, a0=-135.0, a1=135.0):
+    out = ring_arc(c, r, a0, a1, width, fill)
+    for k in range(n):
+        a = a0 + (a1 - a0) * k / (n - 1)
+        out += line(polar(c, a, r), polar(c, a, r + length), width, fill)
+    return out
+
+
+def knob_art(c, r, angle):
+    """A black knob (static art: the source selector)"""
+    x, y = c
+    out = circle(x + 0.8, y + 1.4, r + 0.4, "#00000066")
+    out += circle(x, y, r, "#101012", "#34343a", 0.3)
+    out += circle(x - r * 0.15, y - r * 0.2, r * 0.86, "#1c1c1f")
+    out += circle(x - r * 0.3, y - r * 0.4, r * 0.45, "#2c2c30")
+    out += line(polar(c, angle, r * 0.1), polar(c, angle, r * 0.82), 1.5, "#f0eee6")
+    return out
+
+
+def toggle_art(c, position):
+    """A chrome three-position toggle (static art): position 0 up, 1 middle, 2 down"""
+    x, y = c
+    nut = [polar(c, 30 + 60 * k, 6.4) for k in range(6)]
+    out = filled([(px + 0.7, py + 1.2) for px, py in nut], "#00000066")
+    out += filled(nut, "#9ea3a8", "#4c5156", 0.35)
+    out += filled([polar(c, 30 + 60 * k, 5.8) for k in range(6)], "#b9bdc0")
+    if position == 1:
+        out += circle(x + 0.5, y + 1.0, 3.4, "#00000066")
+        out += circle(x, y, 3.4, "#aeb2b5", "#6b7074", 0.3)
+        out += circle(x - 0.9, y - 1.0, 0.9, "#ffffff")
+    else:
+        tip = (x, y - 8.0 if position == 0 else y + 8.0)
+        out += line((x + 1.2, y + 1.6), (tip[0] + 1.4, tip[1] + 2.0), 3.4, "#00000066")
+        out += line((x, y), tip, 2.8, "#c4c8ca")
+        out += circle(tip[0], tip[1], 2.3, "#d0d3d5", "#7b8083", 0.3)
+        out += circle(tip[0] - 0.7, tip[1] - 0.7, 0.8, "#ffffff")
+    return out
+
+
+def section(k):
+    """One control section's black panel and its two screws"""
+    pts = barrel(k["box"], 3.2, 9.0)
+    out = filled([(px + 0.5, py + 1.0) for px, py in pts], "#00000070")
+    out += filled(pts, "#242328", "#0a0a0c", 0.5)
+    for (sx_, sy_) in k["screws"]:
+        out += hex_screw(sx_, sy_, 2.1)
+    return out
+
+
+def section_top(k):
+    out = ""
+    src, inp, outp, elop, fet, rel, sc, att = (k[n] for n in ("source", "input", "output", "elop", "fet", "release", "sc", "attack"))
+    # SOURCE: five positions, the selector fixed at LINE
+    out += knob_art(src, 9.6, -42.0)
+    cx_, cy_ = src
+    out += poly([(cx_ - 9.0, cy_ - 14.2), (cx_ - 6.0, cy_ - 14.2), (cx_ - 1.8, cy_ - 8.6)], 0.45, LEGEND)
+    out += line((cx_ + 0.8, cy_ - 14.5), (cx_ + 0.8, cy_ - 11.0), 0.45, LEGEND)
+    out += poly([(cx_ + 11.6, cy_ - 14.2), (cx_ + 9.0, cy_ - 14.0), (cx_ + 6.2, cy_ - 9.4)], 0.45, LEGEND)
+    out += poly([(cx_ + 7.0, cy_ - 6.2), (cx_ + 10.0, cy_ - 7.3), (cx_ + 13.0, cy_ - 7.3)], 0.45, LEGEND)
+    out += line((cx_ + 8.5, cy_ - 0.6), (cx_ + 13.0, cy_ - 0.6), 0.45, LEGEND)
+    out += poly([(cx_ + 23.8, cy_ + 6.9), (cx_ + 26.8, cy_ + 2.9), (cx_ + 36.8, cy_ + 2.9)], 0.45, LEGEND)
+    out += ctext(cx_ - 11.9, cy_ - 14.2, "LINE", 5.7, anchor="end")
+    out += ctext(cx_ + 0.8, cy_ - 18.6, "DI", 5.7)
+    out += ctext(cx_ + 12.6, cy_ - 14.2, "MIC", 5.7, anchor="start")
+    out += ctext(cx_ + 14.4, cy_ - 7.3, "MIC Ø", 5.7, anchor="start")
+    out += ctext(cx_ + 14.4, cy_ - 0.6, "MIC 100Hz", 5.7, anchor="start")
+    out += ctext(cx_ + 0.5, cy_ + 20.0, "SOURCE", 5.8, kerning=0.25)
+    # INPUT / OUTPUT: the open ring of ticks
+    for c in (inp, outp):
+        out += tick_ring(c, 15.8, 11, 2.7, 0.9, LEGEND)
+    out += ctext(inp[0], inp[1] + 22.4, "INPUT", 5.8, kerning=0.25)
+    out += ctext(outp[0], outp[1] - 21.0, "OUTPUT", 5.8, kerning=0.25)
+    # ELOP / FET: the ring, the numbers 6 12 20 26 and dB, the arched LIMITER
+    for c, name in ((elop, "ELOP"), (fet, "FET")):
+        out += tick_ring(c, 14.6, 8, 2.5, 0.8, LEGEND)
+        out += ctext(*polar(c, -63.0, 18.2), "12", 5.6)
+        out += ctext(*polar(c, 68.0, 19.4), "20", 5.6)
+        out += ctext(*polar(c, -148.0, 16.6), "6", 5.6)
+        out += ctext(*polar(c, 140.0, 18.0), "26", 5.6)
+        out += ctext(c[0], c[1] + 17.6, "dB", 5.8)
+        out += arc_text(c, 19.4, 0.0, "LIMITER", 7.0, track=0.5)
+        out += ctext(c[0], c[1] - 24.6, name, 7.0, kerning=0.4)
+    # SC HZ toggle (live): its legends
+    out += ctext(sc[0] - 10.9, sc[1] - 3.0, "SC", 5.5)
+    out += ctext(sc[0] - 10.9, sc[1] + 2.4, "HZ", 5.5)
+    out += ctext(sc[0], sc[1] - 10.4, "200", 5.7)
+    out += ctext(sc[0] + 7.0, sc[1] - 1.2, "100", 5.7, anchor="start")
+    out += ctext(sc[0], sc[1] + 11.8, "FLAT", 5.7)
+    # ATTACK toggle (live): the vertical word and VF, F, M
+    for i, ch in enumerate("ATTACK"):
+        out += ctext(att[0] - 10.9, att[1] - 12.4 + 4.55 * i, ch, 5.4)
+    out += ctext(att[0] - 1.2, att[1] - 12.4, "VF", 5.4)
+    out += ctext(att[0] + 7.4, att[1] - 1.4, "F", 5.7, anchor="start")
+    out += ctext(att[0], att[1] + 10.4, "M", 5.7)
+    # RELEASE: eleven stops: CLIP, 10, 25, 50, 75, .1, .2, .5, 1, 1.5, 2 (the knob is live)
+    for i in range(11):
+        a = -135.0 + 27.0 * i
+        out += line(polar(rel, a, 10.7), polar(rel, a, 13.4), 0.5, LEGEND)
+    for t, y in [("75", -13.9), ("50", -6.5), ("25", -0.4), ("10", 6.9), ("CLIP", 14.3)]:
+        out += ctext(rel[0] - 10.9, rel[1] + y, t, 5.2, anchor="end")
+    for t, y in [(".2", -13.5), (".5", -6.9), ("1", -0.6), ("1.5", 6.7), ("2", 14.3)]:
+        out += ctext(rel[0] + 16.0, rel[1] + y, t, 5.6, anchor="start")
+    out += ctext(rel[0] - 6.9, rel[1] - 17.2, "mS", 5.6)
+    out += ctext(rel[0] + 2.0, rel[1] - 17.2, ".1", 5.6)
+    out += ctext(rel[0] + 10.0, rel[1] - 17.2, "Sec", 5.6)
+    out += ctext(rel[0] + 2.0, rel[1] + 19.2, "RELEASE", 5.8, kerning=0.25)
+    return out
+
+
+# The VU meter's scales, measured on the photograph: the angle from upright about the pivot and the label
+VU_BIG = [(-32.6, "20"), (-21.5, "10"), (-14.4, "7"), (-7.5, "5"), (1.2, "3"), (6.2, "2"), (12.4, "1"), (19.8, "0")]
+VU_RED = [(26.0, "1"), (33.5, "2"), (41.0, "3")]
+VU_MINOR = [-18.0, -10.9, -3.0, 3.6, 9.4, 16.0]
+VU_DOTS = [(-32.5, "0"), (-26.0, None), (-22.2, "20"), (-15.6, "40"), (-9.9, None), (-4.5, "60"), (1.2, None),
+           (6.4, "80"), (12.5, None), (18.7, "100")]
+R_SCALE = 68.3
+
+
+def window(box):
+    x0, y0, x1, y1 = box
+    return barrel(box, 2.0, 11.0, 24)
+
+
+def vu_face(box):
+    """The meter's window: a barrel-shaped, recessed bezel round the cream face"""
+    x0, y0, x1, y1 = box
+    out = ""
+    for grow, fill in ((3.0, "#26354a"), (2.2, "#1b2838")):
+        out += filled(window((x0 - grow, y0 - grow, x1 + grow, y1 + grow)), fill)
+    lip = [p for p in window((x0 - 2.6, y0 - 2.6, x1 + 2.6, y1 + 2.6)) if p[1] > (y0 + y1) / 2 + 6]
+    out += poly(lip, 0.7, "#6b809a")
+    out += filled(window(box), "#f3bf78")
+    return out
+
+
+def vu_scale(box, pivot):
+    """The two scales over the face: 20 to 3 in VU (red from 0), and the 0 to 100 percent dots"""
+    x0, y0, x1, y1 = box
+    out = ring_arc(pivot, R_SCALE, VU_BIG[0][0], 19.8, 0.55, INK)
+    for a, t in VU_BIG:
+        out += line(polar(pivot, a, R_SCALE), polar(pivot, a, R_SCALE + (5.6 if t in ("20", "10", "0") else 4.2)), 0.7, INK)
+        x, y = polar(pivot, a, R_SCALE + 10.6)
+        out += ctext(x, y, t, 9.0, fill=INK)
+    for a in VU_MINOR:
+        out += line(polar(pivot, a, R_SCALE), polar(pivot, a, R_SCALE + 2.8), 0.5, INK)
+    out += ring_arc(pivot, R_SCALE, 19.8, 41.0, 1.9, "#d8302a")
+    for a, t in VU_RED:
+        out += line(polar(pivot, a, R_SCALE + 0.5), polar(pivot, a, R_SCALE + 4.2), 0.7, "#d8302a")
+        x, y = polar(pivot, a, R_SCALE + 10.4)
+        out += ctext(x, y, t, 9.0, fill="#d8302a")
+    for a, t in VU_DOTS:
+        x, y = polar(pivot, a, 63.8)
+        out += circle(x, y, 0.75 if t is None else 0.9, INK)
+        if t is not None:
+            lx, ly = polar(pivot, a, 59.6)
+            out += ctext(lx, ly, t, 4.6, fill=INK)
+    out += ctext(x1 - 10.0, y1 - 7.6, "VU", 8.4, fill=INK)
     return out
 
 
 def led_bar(box):
     x0, y0, x1, y1 = box
-    out = f"stroke '#0f0c12'\nstroke-width {s(0.5)}\nfill '#1b161f'\nrectangle {s(x0)},{s(y0)} {s(x1)},{s(y1)}\n"
+    out = f"stroke '#05060a'\nstroke-width {s(0.5)}\nfill '#101114'\nroundrectangle {s(x0 - 1.4)},{s(y0 - 1.2)} {s(x1 + 1.4)},{s(y1 + 1.2)} {s(0.8)},{s(0.8)}\n"
+    out += f"stroke '#2c2e34'\nstroke-width {s(0.3)}\nfill 'none'\nrectangle {s(x0 - 0.7)},{s(y0 - 0.6)} {s(x1 + 0.7)},{s(y1 + 0.6)}\n"
+    return out
+
+
+def led_lamps():
+    out = ""
+    cx = (LED_L[2] + LED_R[0]) / 2.0
+    for y in (16.3, 24.1, 32.0, 40.2, 48.0, 56.5):
+        out += circle(cx, y, 0.95, "#f0f3f6", "#5b6a7d", 0.2)
+    return out
+
+
+def nameplate():
+    x0, y0, x1, y1 = PLATE_BOX
+    out = f"stroke 'none'\nfill '#00000070'\nroundrectangle {s(x0 + 0.5)},{s(y0 + 1.0)} {s(x1 + 0.5)},{s(y1 + 1.0)} {s(2.2)},{s(2.2)}\n"
+    out += f"stroke '#0a0a0c'\nstroke-width {s(0.5)}\nfill '#1a191d'\nroundrectangle {s(x0)},{s(y0)} {s(x1)},{s(y1)} {s(2.2)},{s(2.2)}\n"
+    return out
+
+
+def nameplate_top():
+    # MANLEY: a thin, high-contrast serif; SLAM! the same as an outline (the inline look)
+    out = text(272.0, 97.2, "MANLEY", 28.0, font=SERIF, fill="#cfcfcb", anchor="start", sx=0.62, kerning=1.6)
+    out += (
+        f"push graphic-context\ntranslate {s(408.5)},{s(97.2)}\nscale 0.62,1\nfont '{SERIF}'\nfont-size {s(28.0)}\n"
+        f"fill 'none'\nstroke '#d4d4d0'\nstroke-width {s(0.42)}\ntext-anchor start\nkerning {s(1.6)}\ntext 0,0 'SLAM!'\npop graphic-context\n"
+    )
+    out += hex_screw(250.0, 88.5, 1.5)
+    out += hex_screw(510.2, 88.0, 1.5)
+    # the POWER lamp: a red jewel in a black bezel (always lit here)
+    px, py = POWER
+    out += circle(px + 0.4, py + 0.8, 7.4, "#00000080")
+    out += circle(px, py, 7.1, "#0d0d0f", "#2b2b30", 0.4)
+    out += circle(px, py, 5.6, "#b8281c")
+    out += circle(px - 0.3, py - 0.4, 4.2, "#ee4a30")
+    out += circle(px - 0.6, py - 1.0, 2.4, "#ff8a62")
+    out += circle(px - 0.9, py - 1.6, 1.0, "#ffd2bc")
     return out
 
 
 def switch_art():
     out = ""
-    # STEREO LINK: STEREO LINK up, DUAL MONO left, BOTH & EXT down
-    out += text(LINK[0] + 2.0, LINK[1] - 14.0, "STEREO LINK", 3.8, font=BOLD)
-    out += text(LINK[0] - 19.0, LINK[1] + 1.0, "DUAL", 3.5, font=BOLD, anchor="end")
-    out += text(LINK[0] - 19.0, LINK[1] + 5.0, "MONO", 3.5, font=BOLD, anchor="end")
-    out += text(LINK[0], LINK[1] + 20.0, "BOTH & EXT", 3.8, font=BOLD)
-    # G R / LED / PEAK
-    out += text(METER[0], METER[1] - 12.0, "G R", 3.8, font=BOLD)
-    out += text(METER[0] - 14.0, METER[1] + 1.0, "LED", 3.5, font=BOLD, anchor="end")
-    out += text(METER[0] + 14.0, METER[1] + 1.0, "PEAK", 3.5, font=BOLD, anchor="start")
-    out += text(METER[0], METER[1] + 20.0, "MODE & RESET", 3.5, font=BOLD)
-    # LIMIT LEFT and RIGHT
+    pt = PLATE_TEXT
+    out += ctext(LINK[0] + 3.4, 108.2, "STEREO LINK", 5.7, fill=pt)
+    out += filled([(LINK[0] - 14.6, 108.2), (LINK[0] - 12.4, 106.8), (LINK[0] - 12.4, 109.6)], pt)
+    out += ctext(LINK[0] - 9.0, LINK[1] - 2.5, "DUAL", 5.7, fill=pt, anchor="end")
+    out += ctext(LINK[0] - 9.0, LINK[1] + 2.6, "MONO", 5.7, fill=pt, anchor="end")
+    out += ctext(LINK[0], 132.5, "BOTH & EXT", 5.7, fill=pt)
+    out += ctext(METER[0] + 1.4, 108.2, "GR", 5.7, fill=pt)
+    out += ctext(METER[0] - 13.3, METER[1] + 0.2, "LED", 5.7, fill=pt)
+    out += ctext(METER[0] + 19.7, METER[1] + 0.2, "PEAK", 5.7, fill=pt)
+    out += ctext(METER[0] + 1.7, 132.5, "MODE & RESET", 5.7, fill=pt)
     for c, side in ((LIMIT_L, "LEFT"), (LIMIT_R, "RIGHT")):
-        out += text(c[0], c[1] - 13.0, "LIMIT", 3.8, font=BOLD)
-        out += text(c[0], c[1] + 19.0, side, 3.8, font=BOLD)
-    # POWER: the red pilot lamp of the figure, lit
-    out += text(POWER[0], POWER[1] - 9.0, "POWER", 3.6, font=BOLD)
-    # VU select (fixed at O/P) and VU attenuator (fixed at 0 dB)
-    out += small_knob(VU_SELECT, 45.0, 6.5)
-    out += text(VU_SELECT[0], VU_SELECT[1] - 11.0, "VU", 3.6, font=BOLD)
-    out += text(VU_SELECT[0] - 10.0, VU_SELECT[1] + 1.5, "G R", 3.2, font=BOLD, anchor="end")
-    out += text(VU_SELECT[0] + 10.0, VU_SELECT[1] + 1.5, "O/P", 3.2, font=BOLD, anchor="start")
-    out += text(VU_SELECT[0], VU_SELECT[1] + 12.0, "I/P", 3.2, font=BOLD)
-    out += small_knob(VU_ATTEN, 0.0, 6.5)
-    out += text(VU_ATTEN[0], VU_ATTEN[1] - 11.0, "VU 0 dB", 3.4, font=BOLD)
-    out += text(VU_ATTEN[0] + 10.0, VU_ATTEN[1] + 1.5, "-3 dB", 3.2, font=BOLD, anchor="start")
-    out += text(VU_ATTEN[0], VU_ATTEN[1] + 12.0, "VU -6dB", 3.2, font=BOLD)
+        out += ctext(c[0], 108.2, "LIMIT", 5.7, fill=pt)
+        out += ctext(c[0], 132.5, side, 5.7, fill=pt)
+    out += ctext(381.0, 107.6, "POWER", 5.7, fill=pt)
+    out += circle(380.5, 120.3, 1.9, "#050506", "#2b3a4d", 0.3)
+    out += ctext(380.5, 127.6, "LED TRIM", 4.5, fill=pt)
+    # VU select (GR / O/P / INPUT; fixed in the middle: O/P) and VU attenuator (0 dB / -3dB / -6 dB; fixed at 0 dB)
+    out += toggle_art(VU_SELECT, 1)
+    out += ctext(VU_SELECT[0], 108.0, "GR", 5.7, fill=pt)
+    out += ctext(VU_SELECT[0] - 14.0, 120.3, "VU", 5.7, fill=pt)
+    out += ctext(VU_SELECT[0] + 16.6, 120.3, "O/P", 5.7, fill=pt)
+    out += ctext(VU_SELECT[0], 132.2, "INPUT", 5.7, fill=pt)
+    out += toggle_art(VU_ATTEN, 0)
+    out += ctext(VU_ATTEN[0], 107.7, "VU 0 dB", 5.7, fill=pt)
+    out += ctext(VU_ATTEN[0] + 15.8, 120.0, "-3dB", 5.7, fill=pt)
+    out += ctext(VU_ATTEN[0], 132.2, "VU -6 dB", 5.7, fill=pt)
+    out += ctext(152.6, 133.1, "STEREO LIMITER AND MIC PRE, & MORE", 4.3, fill="#cfd8e2", kerning=0.15)
+    out += ctext(610.2, 131.2, "HANDCRAFTED IN CHINO, CALIFORNIA", 4.3, fill="#cfd8e2", kerning=0.15)
     return out
 
 
-def plate():
-    x0, y0, x1, y1 = PLATE_BOX
-    out = f"stroke '#0b0910'\nstroke-width {s(0.8)}\nfill '#17111d'\nrectangle {s(x0)},{s(y0)} {s(x1)},{s(y1)}\n"
-    out += f"fill 'none'\nstroke '#8f8a9a'\nstroke-width {s(0.4)}\nrectangle {s(x0 + 1.2)},{s(y0 + 1.2)} {s(x1 - 1.2)},{s(y1 - 1.2)}\n"
-    out += text(311.0, 92.0, "MANLEY", 15.5, font=LETTERS, kerning=1.2)
-    out += text(450.0, 93.0, "SLAM!", 19.0, font=MONO, kerning=0.6)
-    out += screw(250.0, 85.5, 1.8, 0.2) + screw(506.0, 85.5, 1.8, 0.2)
-    return out
-
-
-def sections_art():
+def ears():
     out = ""
-    for box in (SECTION_L, SECTION_R):
-        x0, y0, x1, y1 = box
-        out += f"stroke '#14101a'\nstroke-width {s(0.8)}\nfill '{CUT}'\n"
-        out += f"roundrectangle {s(x0)},{s(y0)} {s(x1)},{s(y1)} {s(14)},{s(14)}\n"
+    for x in (13.9, W - 13.9):
+        for y in (11.8, 130.6):
+            out += stadium(x, y, 14.0, 9.6, "#0b0e12", "#2b3441", 0.4)
+            out += stadium(x, y - 0.4, 12.6, 7.6, "#161b22")
+    for x, k in ((54.4, LEFT), (W - 54.4, RIGHT)):
+        for y in k["ear_y"]:
+            out += hex_screw(x, y, 2.6)
     return out
 
 
-def front():
-    out = ""
-    # The rack ears: a darker strip each side, the slots and the screws
-    out += f"fill '#15121a'\nrectangle 0,0 {s(22)},{s(H)}\nrectangle {s(W - 22)},0 {s(W)},{s(H)}\n"
-    out += f"fill '#2a2531'\nrectangle {s(22)},0 {s(23)},{s(H)}\nrectangle {s(W - 23)},0 {s(W - 22)},{s(H)}\n"
-    for x, y in [(11, 14), (11, 126), (749, 14), (749, 126)]:
-        out += screw(x, y, 3.6, 0.5)
-    out += sections_art()
-    out += section(LEFT, "L", None) + section(RIGHT, "R", None)
-    out += vu(VU_L, VU_PIVOT_L, "L") + vu(VU_R, VU_PIVOT_R, "R")
-    out += led_bar(LED_L) + led_bar(LED_R)
-    out += text((LED_L[0] + LED_R[2]) / 2.0, 8.5, "PEAK", 2.8, font=BOLD)
-    out += plate()
-    out += switch_art()
-    # The power lamp: a red pilot jewel in its bezel (plain, lit)
-    px, py = POWER
-    out += f"stroke '#0b0910'\nstroke-width {s(0.5)}\nfill '#2a2630'\ncircle {s(px)},{s(py)} {s(px + 6.5)},{s(py)}\n"
-    out += f"stroke none\nfill '#8d1d16'\ncircle {s(px)},{s(py)} {s(px + 5.4)},{s(py)}\n"
-    out += f"fill '#d4402f'\ncircle {s(px - 0.6)},{s(py - 0.6)} {s(px + 3.4)},{s(py - 0.6)}\n"
-    out += f"fill '#f09a84'\ncircle {s(px - 1.2)},{s(py - 1.4)} {s(px - 0.2)},{s(py - 1.4)}\n"
-    return out
+def body():
+    out = ears() + section(LEFT) + section(RIGHT) + nameplate()
+    for box in (VU_L, VU_R):
+        out += vu_face(box)
+    return out + led_bar(LED_L) + led_bar(LED_R)
 
 
-def render(name, mvg, top, bottom, noise):
+def top():
+    out = vu_scale(VU_L, VU_PIVOT_L) + vu_scale(VU_R, VU_PIVOT_R) + led_lamps()
+    return out + section_top(LEFT) + section_top(RIGHT) + nameplate_top() + switch_art()
+
+
+def render(name):
     here = os.path.dirname(os.path.abspath(__file__))
     out_dir = os.path.join(here, "..", "..", "assets", "manley-slam")
     os.makedirs(out_dir, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
-        draw = os.path.join(tmp, "panel.mvg")
-        png = os.path.join(tmp, "panel.png")
-        with open(draw, "w") as f:
-            f.write(mvg)
+        b, t, png = (os.path.join(tmp, n) for n in ("body.mvg", "top.mvg", "panel.png"))
+        open(b, "w").write(body())
+        open(t, "w").write(top())
+        size = f"{W * S}x{H * S}"
+        grain = os.path.join(tmp, "grain.png")
+        # the brushed grain: horizontal streaks (one random value per row)
         subprocess.run(
             [
-                "magick", "-size", f"{W * S}x{H * S}", f"gradient:{top}-{bottom}",
-                "-attenuate", str(noise), "+noise", "Gaussian",
-                "-draw", f"@{draw}",
+                "magick",
+                "(", "-size", f"1x{H * S}", "xc:gray50", "+noise", "Random", "-colorspace", "Gray", "-scale", f"{W * S}x{H * S}!", ")",
+                "-auto-level", "-level", "10%,90%", grain,
+            ],
+            check=True,
+        )
+        subprocess.run(
+            [
+                "magick", "-size", size, "gradient:#566e8c-#34475f",
+                "-draw", f"@{b}",
+                grain, "-compose", "blend", "-define", "compose:args=4", "-composite",
+                "-compose", "over",
+                "-draw", f"@{t}",
                 "-strip", "-define", "png:compression-level=9", png,
             ],
             check=True,
@@ -316,4 +482,4 @@ def render(name, mvg, top, bottom, noise):
         f.write(svg)
 
 
-render("front.svg", front(), "#34283e", "#271e2f", 0.0)
+render("front.svg")

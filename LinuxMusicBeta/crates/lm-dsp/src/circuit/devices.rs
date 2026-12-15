@@ -136,6 +136,21 @@ pub const TRIODES: &[(&str, Triode)] = &[
             grid_to_cathode: 2.8e-12,
         },
     ),
+    // The 6U8A's triode (medium mu), fitted to GE's 6U8A (125 V, -1 V: 13.5 mA, gm 7.5 mA/V, rp 5.3 k, mu 40) and
+    // TungSol's 6U8 (150 V, 56 ohm: 18 mA, 8.5 mA/V, 5 k): 18.3 and 13.4 mA, 8.32 and 7.51 mA/V, 4.91 and 5.32 k
+    // (tests/tube_6u8a.rs; the capacitances are the 6U8's). No plate curves were found: the shape is Koren's
+    (
+        "6U8A_T",
+        Triode {
+            mu: 52.6487,
+            ex: 1.24616,
+            kg1: 284.154,
+            kp: 116.467,
+            kvb: 1478.23,
+            grid_to_plate: 1.8e-12,
+            grid_to_cathode: 2.5e-12,
+        },
+    ),
 ];
 
 /// A remote-cutoff triode's grid sections: (mu, kg1) each
@@ -291,6 +306,25 @@ pub const PENTODES: &[(&str, Pentode)] = &[
             grid_to_cathode: 9.0e-12,
             plate_to_cathode: 6.0e-12,
             grid_to_plate: 0.4e-12,
+        },
+    ),
+    // The 6U8A's pentode (a sharp-cutoff beam tetrode; the HG-2's PENTODE), fitted to GE's 6U8A (125 V, 110 V screen,
+    // -1 V: 9.5 mA, 3.5 mA to the screen, gm 5.0 mA/V, rp 200 k) and TungSol's 6U8 (250 V, 110 V, 68 ohm: -0.92 V: 10 mA,
+    // 3.5 mA, 5.2 mA/V, rp 400 k), exponent held at 1.5 and kp at 300 (the sheets cannot fix them): 10.2 and 9.3 mA,
+    // 3.57 and 3.43 mA, 5.26 and 4.95 mA/V, rp 549 k and 145 k (the two sheets' rp differ by 2x: the atan law gives 3.8x
+    // for the same voltages, so rp is +37 % and -27 %). No plate curves were found (tests/tube_6u8a.rs)
+    (
+        "6U8A_P",
+        Pentode {
+            mu: 28.7905,
+            ex: 1.5,
+            kg1: 1460.59,
+            kg2: 1382.22,
+            kp: 300.0,
+            kvb: 16.8925,
+            grid_to_cathode: 5.0e-12,
+            plate_to_cathode: 2.6e-12,
+            grid_to_plate: 0.01e-12,
         },
     ),
 ];

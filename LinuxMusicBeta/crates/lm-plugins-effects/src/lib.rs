@@ -87,6 +87,7 @@ pub mod valve_warmth;
 pub mod vinyl_lofi;
 pub mod vectorscope;
 pub mod vibrato_doppler;
+pub mod vocalchain;
 pub mod vocoder16;
 pub mod wave_folder;
 pub mod wave_shaper;
@@ -216,6 +217,7 @@ pub static ALL: &[&Descriptor] = &[
     &vinyl_lofi::DESCRIPTOR,
     &vectorscope::DESCRIPTOR,
     &vibrato_doppler::DESCRIPTOR,
+    &vocalchain::DESCRIPTOR,
     &vocoder16::DESCRIPTOR,
     &wave_folder::DESCRIPTOR,
     &wave_shaper::DESCRIPTOR,
