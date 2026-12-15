@@ -884,6 +884,63 @@ Faltam as chaves nas faces (`panels/rack/phaser.rs` e `panels/rack/bassdrive.rs`
   dobra) igual a 0,5 dB até 6 kHz; 10 kHz -14,5 contra -31 dB e 15 kHz -12 contra -27 dB (tubo/transistor; fuzz -14 contra
   -26 e -11 contra -24).
 
+## Chave LOW LATENCY: limitadores, clipper, maximizer, polish e pitchfamily (efeitos, 15/12)
+
+Campo `lowLatency` (`off`/`on`, `off` por padrão; estado com a versão seguinte, a anterior sobe com `off`; fixture
+`v<N>-before-low-latency.json` de cada um). Desligada o som é idêntico bit a bit ao de antes (hashes de 2 s de saída, 19
+casos, iguais antes e depois; e `off_is_the_state_without_the_field` em `tests/low_latency.rs`). Trocar a chave sob som
+refaz o processador sem herdar a memória (`no_adopt`): o motor troca com a cauda do antigo. Medidas em
+`crates/lm-plugins-effects/tests/low_latency.rs` (latência pelo clique, perda afirmada com margem; `LM_LL_CPU=1` imprime a
+CPU). Faltam as chaves nas faces (`panels/rack/maximizer.rs`, `peaklimiter.rs`, `polish.rs`, `pitchfamily.rs`; os da Calf
+(`calf-limiter`, `calf-multibandlimiter`, `calf-sidechainlimiter`, `calf-psyclipper`) têm a face de `panels/calf`, feita do XML do Calf: a chave é um campo a mais ali).
+CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 corridas de 1 s (a máquina é compartilhada).
+
+- **calf-limiter, calf-multibandlimiter, calf-sidechainlimiter**: ligada, o lookahead é no máximo 2 ms (o botão Lookahead
+  vale até 2) e a sobreamostragem fica em 1x. Latência no padrão (lookahead 5, 4 e 4 ms): 239 -> 95, 383 -> 191 e
+  383 -> 191 quadros (4,98 -> 1,98 ms; 7,98 -> 3,98 ms); com sobreamostragem 2x e 4x a de antes sobe 1 a 2 quadros e a de
+  agora não muda. CPU: igual com 1x (0,12 / 0,80 / 0,87 %); com 2x cai 0,23 -> 0,12 %, 1,15 -> 0,80 % e 1,77 -> 0,88 %.
+  Perda: o ganho chega ao limite em 2 ms, não em 4 ou 5: um grave quente (80 Hz, 1,5 de pico contra limite 0,5) tem
+  distorção -49,9 contra -60,8 dB (limitador) e -27,0 contra -54,8 dB (multibanda e sidechain; com pico 0,9: -31 contra
+  -59,5 dB). Abaixo de uns 2,5 ms o limitador não alcança a descida antes do pico de um grave e recorta (o limite de
+  saída vale em ambos); a 3 ms o multibanda com pico 0,9 volta a -57 dB (e com 1,5 a -34 dB) e a latência fica em 287. Sem sobreamostragem os picos entre
+  amostras não são vistos (a saída continua presa ao Limit).
+- **maximizer**: ligada, o modo lookahead olha 4 pedaços de 0,5 ms (2 ms, não 5), o scaling corta a janela em 1/160 s
+  (300 amostras, não 600) e o estágio de true peak interpola com 6 pontas e olha 3 amostras (6, não 12). Latência:
+  lookahead 252 -> 102 (5,25 -> 2,13 ms), scaling 612 -> 306, hard 12 -> 6. CPU 0,20 -> 0,16 % (lookahead sem true peak;
+  com true peak igual, 0,19 %). Perda: o true peak passa o teto em 0,079 dB, não 0,038 dB (seno a 0,3 da taxa, 1,3 de
+  pico); grave quente de 80 Hz no lookahead -35,9 contra -48,8 dB; um 50 Hz limitado no scaling -17,4 contra -22,2 dB
+  (meio ciclo maior que a janela). O satan (latência 15 no máximo) e o hard clip ficaram como estavam.
+- **peaklimiter** (ALDERCOTT PL-9): ligada, o detector tem 32 pontas (16 amostras de atraso, não 32), o half-band do
+  estágio de caráter 16 pontas por lado (16 de atraso, não 24) e o lookahead 1 ms (48, não 72). Latência 96 -> 64 quadros
+  (2,00 -> 1,33 ms) nos três caráteres. CPU: clean 0,44 -> 0,29 %, fet 0,43 -> 0,38 %. Perda: quase nada nas medidas: true
+  peak de 15 kHz +0,010 dB nos dois, de 19,3 kHz +0,034 contra -0,131 dB do teto; resto de um 15 kHz no diodo -18,2 contra
+  -18,8 dB e de um 1 kHz no FET -17,1 nos dois; ganho de um 18 kHz pequeno no FET -0,003 contra -0,054 dB; grave quente de
+  80 Hz -91,1 dB nos dois (o hold de 16 ms segura).
+- **polish** (NORTHGATE Q-1): o mesmo detector e half-band do peaklimiter (mais um half-band por banda e por lado). Latência
+  96 -> 64 quadros; o clique a 0 % é a árvore all-pass atrasada exatamente a latência (teste). CPU 1,13 a 1,19 -> 1,07 a
+  1,13 % (a máquina estava com carga 14 a 21: a diferença está dentro do ruído; o custo é dos filtros e do tanh). Perda:
+  ESR da saída ligada contra a desligada (alinhadas, 60 %) -41,2, -41,4 e -42,7 dB (punch, bright, loud); o muro de -1
+  dBTP vale nos dois; resto de um 15 kHz no bright -20,2 contra -20,0 dB. A fase grave da árvore (group delay de 300
+  amostras em 55 Hz) é do crossover e não encurta.
+- **calf-psyclipper**: ligada, o quadro tem metade (128 amostras a 48 kHz, sobreposição 32) e as rodadas valem no máximo 8.
+  Latência 256 -> 128 (5,33 -> 2,67 ms). CPU 1,76 -> 1,36 % (só o quadro: 1,76 -> 1,65 %; as rodadas 10 -> 8 dão o resto).
+  Perda: a máscara tem a metade da resolução (bins de 375 Hz) e o pico chega a 0,518 do Clip Level 0,5 (0,502 antes; com 5
+  rodadas 0,612: por isso 8); ESR da saída contra a de antes -21,0 dB (a distorção moldada é outra).
+- **pitchfamily**: ligada e conforme o modo: `granular` (padrão) lê o anel mais perto da cabeça de escrita, em idade média
+  fixa de 2048 amostras (42,7 ms) em vez de `anel - profundidade` (6972 a +4 semitons, 145 ms; 4007 na oitava); o som é o
+  mesmo (a mesma linha mais forte e o mesmo nível a +4, -5 e +7 st: 547,9 Hz -16,7 dB; 332,1 Hz -10,4 dB; 655,8 Hz
+  -12,5 dB), mas o intervalo para cima fica em 7 semitons (profundidade <= 2045, 51 % da taxa); `phase` 2048 -> 1024
+  pontos (atraso 2048 -> 1024; a CPU quase igual: 1,27 -> 1,23 %), graves menos resolvidos: o resto de uma nota de 110 Hz
+  sobe -19,4 -> -11,8 dB abaixo do tom; `hq` 4096/16x -> 2048/8x (atraso 4096 -> 2048; CPU 5,08 -> 2,47 %); `am` buffer no
+  máximo 3 (anel 256, não 512). Achado: o que a chave desligada anuncia (1536, 3840, 256, 8013 menos a profundidade) é o
+  `n - n/overlap` dos originais e a metade do anel; o atraso medido por correlação de ruído é 2048, 4096, 512 e 8012; a
+  chave ligada anuncia o medido (1024, 2048, 256, 2048). Quem quiser consertar a desligada muda só o número anunciado.
+- **gx-smbpitchshift** (Guitarix Detune): não ganhou a chave. O C++ já tem a escolha `smbPitchShift_latency` (high quality
+  / low quality / realtime: o quadro da FFT 512, 256 ou 64 a 12 kHz) e ela já é um campo que refaz a unidade; a chave
+  repetiria esse controle. Medido (impulso de ruído, 48 kHz, bloco 256): atraso real 4224, 2176 e 640 quadros (88, 45,
+  13 ms), enquanto o plugin anuncia 256 nos três (só a FIFO do bloco). Proposta: anunciar o atraso real por ajuste e
+  pôr "realtime" no ponto de partida de quem pede baixa latência; o som não muda.
+
 - [x] Chave LOW LATENCY dos sete pedais e aparelhos pesados (15/12): o campo `lowLatency` ("off" por padrão, "on") baixa a
       latência e a CPU com os métodos mais leves; "off" é o som de antes, idêntico bit a bit (teste `low_latency_off_is_the_old_sound`,
       com os hashes de antes da chave). Trocar o modo tocando refaz o processador, que mantém as unidades velhas 15 ms e faz
