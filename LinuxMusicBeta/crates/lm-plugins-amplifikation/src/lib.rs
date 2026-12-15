@@ -6,15 +6,20 @@
 //! The amp is mono, as the original: the two sides' mean goes in and the one result comes out on both sides (a mono
 //! channel has the one signal). The model runs at 48 kHz, the rate it was measured at: at another engine rate the
 //! audio is resampled to it and back (libsamplerate, streaming, medium quality) into a FIFO that starts with a cushion
-//! of silence; the reported latency is the model's (about 450 frames), the cushion and the two converters' delays, and
+//! of silence; the reported latency is the model's (about 450 frames, or about 15 with `lowLatency` on), the cushion and the two converters' delays, and
 //! the external cabinet's block when it convolves.
 //!
-//! Its state, version 1:
+//! Its state, version 2 (1 had no `lowLatency`):
 //! - parameters `input` (0.2), `gain`, `bass`, `middle`, `treble`, `presence`, `volume` (0.5 each), all 0 to 1, the
 //!   legacy knobs and ranges;
 //! - fields `channel` (`clean`, `rhythm`, `lead`), `cabinet` (`int`: the original's cabinet, measured; `off`;
 //!   `ext`: the impulse response of `ir`) and `ir` (an `audio` resource, or null; its first channel, normalized in
 //!   energy, convolved after the amp while the cabinet is `ext`; with none, `ext` passes the amp as it is).
+//!
+//! - field `lowLatency` (`off`, `on`): on, the model's linear filters lose their delay (minimum phase instead of linear
+//!   phase, the power amp's convolution without its block of delay, and the external cabinet's too): the reported latency
+//!   drops from 448 frames (9.3 ms) to about 20 (0.4 ms), at a measured deviation in the filters' phase
+//!   (`docs/amplifikation-lite.md`).
 //!
 //! Wet only: the host's dry/wet mixes the dry signal, delayed by the latency this reports. The input and volume
 //! gains glide over 5 ms (the legacy stepped them), so moving a knob does not click; a changed channel or cabinet
@@ -30,18 +35,18 @@
 
 pub mod data;
 pub mod dsp;
+pub mod minphase;
 
 use std::any::Any;
 
 use lm_base::{Error, Result};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, Ports, StateView, TestHints, Velocity};
-use lm_plugins_ampandir::convolver::{BLOCK, Convolver};
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};
 use lm_state::{FieldKind, FieldSpec, NodeSchema, ParamSpec, Resource, Value};
 use lm_sys_samplerate::{Quality, Resampler};
 
-use crate::dsp::{AmpLiteDsp, Settings};
+use crate::dsp::{AmpLiteDsp, HeadTail, Settings};
 
 pub const ID: &str = "amplifikation";
 /// The Lite variant's id (see [`KUASSA_LITE`])
@@ -91,7 +96,8 @@ fn lite_schemas() -> Vec<NodeSchema> {
 
 fn schema(node: &'static str) -> NodeSchema {
     {
-        NodeSchema::new(node, 1)
+        NodeSchema::new(node, 2)
+            .upgrade(1, upgrade_1)
             .param(ParamSpec::new("input", 0.0, 1.0, 0.2))
             .param(ParamSpec::new("gain", 0.0, 1.0, 0.5))
             .param(ParamSpec::new("bass", 0.0, 1.0, 0.5))
@@ -102,7 +108,17 @@ fn schema(node: &'static str) -> NodeSchema {
             .field(FieldSpec::choice("channel", CHANNELS, "clean"))
             .field(FieldSpec::choice("cabinet", CABINETS, "int"))
             .field(FieldSpec::new("ir", FieldKind::Resource("audio")).nullable().default(Value::NULL))
+            .field(FieldSpec::choice(LOW_LATENCY, LOW_LATENCY_CHOICES, "off"))
     }
+}
+
+/// The key and choices of the LOW LATENCY switch
+pub const LOW_LATENCY: &str = "lowLatency";
+pub const LOW_LATENCY_CHOICES: &[&str] = &["off", "on"];
+
+/// Version 1 had no low latency switch: it is off
+fn upgrade_1(state: Value) -> Result<Value> {
+    Ok(if state.get(LOW_LATENCY).is_some() { state } else { state.with(LOW_LATENCY, Value::text("off")) })
 }
 
 fn ports(_: &Value) -> Ports {
@@ -263,7 +279,7 @@ impl Chain {
 struct Pair {
     chain: Chain,
     fading: Chain,
-    ir: Option<Convolver>,
+    ir: Option<HeadTail>,
 }
 
 impl std::fmt::Debug for Pair {
@@ -281,6 +297,7 @@ pub struct Amplifikation {
     external: bool,
     dirty: bool,
     ir_key: Option<Resource>,
+    low_latency: bool,
     latency: u32,
     piece: [f32; GRID],
     old: [f32; GRID],
@@ -412,8 +429,9 @@ impl Processor for Amplifikation {
         if old.pairs.len() != self.pairs.len() {
             return Adopted::No;
         }
-        let same_ir = old.ir_key == self.ir_key;
-        let same_channel = old.settings.channel == self.settings.channel;
+        // (the two modes' filters differ: the other mode's chain plays out under a crossfade, like another channel's)
+        let same_ir = old.ir_key == self.ir_key && old.low_latency == self.low_latency;
+        let same_channel = old.settings.channel == self.settings.channel && old.low_latency == self.low_latency;
         for (new, old) in self.pairs.iter_mut().zip(old.pairs.iter_mut()) {
             if same_channel {
                 // the model goes on where it was, with the new settings (and so does a crossfade it was in)
@@ -471,13 +489,14 @@ fn build_variant(state: &Value, cx: &BuildContext<'_>, lite: bool) -> Result<Box
     settings.internal_cabinet = cabinet == 0;
     let external = cabinet == 2;
     let ir_key = s.resource("ir")?.cloned();
+    let low_latency = s.choice(LOW_LATENCY, |k| LOW_LATENCY_CHOICES.iter().position(|c| *c == k))? == 1;
     let ir = match &ir_key {
         Some(r) => {
             let data = cx.resources.audio(r)?;
             if data.channels() == 0 {
                 return Err(Error::new("plugin.amplifikation.ir_empty"));
             }
-            Some(Convolver::new(&impulse(data.channel(0))?))
+            Some(HeadTail::new(&impulse(data.channel(0))?, low_latency))
         }
         None => None,
     };
@@ -499,15 +518,15 @@ fn build_variant(state: &Value, cx: &BuildContext<'_>, lite: bool) -> Result<Box
     let mut pairs = Vec::new();
     for _ in 0..channels.div_ceil(2) {
         let chain = Chain {
-            dsp: Some(Box::new(if lite { AmpLiteDsp::lite(settings) } else { AmpLiteDsp::new(settings) })),
+            dsp: Some(Box::new(AmpLiteDsp::with_options(settings, lite, low_latency))),
             resampling: if resampled { Some(Resampling::new(quality, ratio)?) } else { None },
         };
         pairs.push(Pair { chain, fading: Chain::default(), ir: ir.clone() });
     }
     let model = pairs[0].chain.dsp.as_ref().map_or(0, |d| d.latency()) as f64 / ratio;
     let mut latency = model.round() as u32 + resample_latency.round() as u32;
-    if external && ir.is_some() {
-        latency += BLOCK as u32;
+    if external && let Some(ir) = &ir {
+        latency += ir.latency() as u32;
     }
     Ok(Box::new(Amplifikation {
         pairs,
@@ -516,6 +535,7 @@ fn build_variant(state: &Value, cx: &BuildContext<'_>, lite: bool) -> Result<Box
         external,
         dirty: false,
         ir_key,
+        low_latency,
         latency,
         piece: [0.0; GRID],
         old: [0.0; GRID],

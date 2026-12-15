@@ -79,3 +79,50 @@ at 48 kHz and 44.1 kHz:
 
 The clean channel differs only by f32 rounding. Rhythm and lead differ by the once-per-sample flux `tanh`. The test
 asserts these numbers with 5 dB of margin.
+
+## Chave LOW LATENCY (15/12)
+
+Os dois plugins (`amplifikation` e `kuassa-lite`) têm o campo `lowLatency` (`off` por padrão; a versão do estado sobe para
+2, com o `upgrade` que põe `off` nos estados antigos). Desligada, o som é idêntico bit a bit ao de antes (hashes de dez
+renders no teste `low_latency_off_is_the_old_sound`; o `tests/ab.rs` e o `lite_ab.rs` não mudaram). Ligada, o modelo e
+as curvas são os mesmos e os filtros lineares perdem o atraso (`AmpLiteDsp::with_options`, `src/minphase.rs`):
+
+- o protótipo de sobreamostragem (192 taps, fase linear: 48 quadros por estágio, 96 no total, 144 no lead) vira de fase
+  mínima, pelo método cepstral, com os mesmos 192 taps (cortar para 128 já levava a banda de rejeição de -80 para -40 dB);
+- o FIR de decimação entre os estágios (160 taps, atraso de 34) e a resposta do amplificador de potência (4096 taps,
+  atraso de 77) viram de fase mínima com a mesma magnitude;
+- a convolução particionada da resposta de potência (um bloco de 256 quadros de atraso) ganha os primeiros 256 taps como
+  soma direta, como o gabinete embutido já tinha: sem perda nenhuma (ESR -107 a -130 dB contra o desligado, alinhado), são
+  256 quadros a menos. O gabinete externo (`ext`) ganha o mesmo: seu bloco de 256 quadros some.
+
+Latência anunciada (48 kHz, quadros e ms): desligada 448 (9,3 ms; lead 496, 10,3 ms); ligada 14 (0,29 ms) na clean, 16
+(0,33 ms) na rhythm, 19 (0,40 ms) no lead. O que um impulso mostra (atraso de grupo de 80 Hz a 5 kHz, gabinete desligado):
+desligada 460,3 / 460,1 / 507,6 (a lista de 448 está 12 a 14 quadros curta, porque a resposta de potência atrasa 77 e não
+os 64 contados; não mudei o número desligado, o teste de comportamento o fixa), ligada 13,0 / 12,1 / 17,9 (o teste exige
+até 5 quadros de diferença do anunciado). Com o gabinete interno ligado o impulso mostra uns 42 a 55 quadros a mais nos
+dois modos: é a resposta do próprio gabinete, que a convenção do plugin não conta.
+
+O que se perde (medido com um sinal de guitarra de 3 s, notas e acordes, alinhado pelo melhor atraso; `tests/low_latency.rs`
+imprime a tabela): a fase. A forma de onda deixa de bater (ESR entre -4 e +2 dB, sem sentido como medida: os filtros
+mudaram de fase, não de magnitude) e a resposta de pequeno sinal tem a mesma magnitude (clean: diferença abaixo de 0,01 dB;
+rhythm e lead até 1,1 dB abaixo de 1 kHz, porque as curvas reagem à fase). Níveis por banda da saída, ligada menos
+desligada, de 100 Hz a 6 kHz: no máximo 0,3 dB (limite do teste 0,6); 6 a 10 kHz: 0,4 dB; 10 a 14 kHz: até 3,3 dB; 14 a 18
+kHz: até 6,0 dB. Essas duas bandas altas são o que muda de verdade, o conteúdo de distorção e dobras acima de 10 kHz, que
+depende da fase com que o sinal chega à curva. Com o gabinete interno, essas bandas estão 53 a 114 dB abaixo da banda mais
+alta: inaudível. Com o gabinete desligado (a pior situação, rhythm com todos os botões em 1) elas estão a -22 e -27 dB e
+ligada fica -1,5 e -6,0 dB mais baixa. Testado e descartado: manter o FIR de decimação ou a sobreamostragem como estão (as
+duas mudam as bandas altas de qualquer jeito, em até 8 dB, e custam 34 a 96 quadros).
+
+CPU (estéreo, 48 kHz, % de um núcleo, melhor de 8 execuções de 2 s, máquina quieta; `-- --ignored --nocapture`):
+amplifikation clean 3,7 desligada e 3,8 ligada, rhythm 3,7 e 3,8, lead 4,8 e 4,8; kuassa-lite clean 1,5 e 1,6, rhythm 1,5
+e 1,6, lead 1,9 e 2,0. A chave NÃO baixa a CPU nestes dois (sobe 2 a 7 %: os 256 taps da soma direta custam um pouco
+mais que a primeira partição da FFT); o ganho é só de latência.
+
+Outras taxas de amostragem: quando a engine não roda a 48 kHz, os dois conversores (libsamplerate, Medium) entram, e a
+latência anunciada soma a almofada de 256 quadros do FIFO e os atrasos dos conversores. A almofada não depende do modo, então
+a 44,1 kHz a latência ligada é 273 quadros no lead (6,2 ms; desligada 712, 16,1 ms) e fica acima dos 3 ms. A almofada é
+de 256 por herança do legado; as medidas mostram folga (a 44,1 kHz o FIFO nunca desce de 163 quadros depois do
+início), então ela poderia cair para uns 100 a 120, mas isso depende da taxa e não foi mudado aqui.
+
+Face: a chave ainda não tem alavanca; os painéis são `crates/lm-gui-plugins/src/panels/amplifikation.rs` e
+`crates/lm-gui-plugins/src/panels/rack/amplifikation.rs` (o `kuassa-lite` usa o mesmo painel de rack, `LITE_FACE`).
