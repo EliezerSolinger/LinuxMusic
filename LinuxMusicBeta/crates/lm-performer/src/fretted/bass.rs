@@ -2197,6 +2197,23 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
         notes
     }
 
+    /// The index where the look-behind of a seek to note `at` starts: the last reset point before it (a gap of at least
+    /// the rest of the performer, or the start of the phrase), and at most `MAX_BEHIND` notes back.
+    fn behind_since_reset(notes: &[ScoreNote], at: usize) -> usize {
+        let rest = crate::core::horizon::REST_MS;
+        let rest = ms_to_samples(rest, SR);
+        let mut start = at;
+        while start > 0 && at - start < crate::core::horizon::MAX_BEHIND {
+            let prev = &notes[start - 1];
+            let end = prev.start + SampleTime::from(prev.len);
+            if notes[start].start - end >= rest {
+                break;
+            }
+            start -= 1;
+        }
+        start
+    }
+
     /// The plan of a seek to note `at` of `notes` (generation 1): the look-behind is the notes before it (at most
     /// `MAX_BEHIND` of them, the engine's window), the window is the notes from it on, fed at `block`.
     fn seek_plan(
@@ -2207,8 +2224,7 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
         seed: u64,
         moving: bool,
     ) -> Vec<crate::action::Action<FrettedAction>> {
-        let before = &notes[..at];
-        let behind = &before[before.len().saturating_sub(crate::core::horizon::MAX_BEHIND)..];
+        let behind = &notes[behind_since_reset(notes, at)..at];
         let mut p =
             Performer::<BassFamily>::new(bass(), *Profile::system(profile), Amount::Forte, Ornaments::Nenhum, SR, 1);
         run_grid(&mut p, behind, &notes[at..], notes[at].start, 1, block, seed, moving)
@@ -2277,6 +2293,44 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
                     of_notes(&continuous_plan(&notes, ProfileId::Estudio, 512, seed, false), |id| id > at as u64);
                 assert_eq!(got, want, "seek at {at}, seed {seed}");
             }
+        }
+    }
+
+    #[test]
+    fn property_10_a_seek_converges_to_the_continuous_plan_in_95_percent_of_the_seeded_phrases() {
+        // property 10 of section 7.2: the seek's look-behind runs back to the last reset point, so the replay starts where the
+        // performer's state is known; the plan from the seek equals the continuous plan in at least 95 % of the phrases (the
+        // body steady; a body that moves is block-invariant, the test above)
+        let mut total = 0;
+        let mut converged = 0;
+        let mut failed = Vec::new();
+        for seed in 0..40u64 {
+            let notes = seeded_phrase(seed, 80, 30, 55, BEAT);
+            let want_all = continuous_plan(&notes, ProfileId::Estudio, 512, seed, false);
+            for at in [20usize, 40, 60] {
+                total += 1;
+                let want = of_notes(&want_all, |id| id > at as u64);
+                let got = of_notes(&seek_plan(&notes, at, ProfileId::Estudio, 512, seed, false), |id| id > at as u64);
+                if got == want {
+                    converged += 1;
+                } else {
+                    failed.push((seed, at));
+                }
+            }
+        }
+        assert!(converged * 100 >= total * 95, "{converged} of {total} seeks converge; failed {failed:?}");
+    }
+
+    #[test]
+    fn a_seek_beyond_the_look_behind_cap_is_block_invariant() {
+        // the cap (MAX_BEHIND notes): a seek whose reset point is further back replays from the cap. The plan may differ from the
+        // continuous one there, but it must not depend on the block size
+        let at = 180usize;
+        let notes = seeded_phrase(7, 200, 30, 55, BEAT);
+        let reference = seek_plan(&notes, at, ProfileId::Estudio, BLOCKS[0], 7, true);
+        assert!(!reference.is_empty());
+        for block in BLOCKS {
+            assert_eq!(seek_plan(&notes, at, ProfileId::Estudio, block, 7, true), reference, "block {block}");
         }
     }
 

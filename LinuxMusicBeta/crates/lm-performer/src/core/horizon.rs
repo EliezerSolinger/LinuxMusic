@@ -16,8 +16,12 @@ pub const MAX_HORIZON: usize = 32;
 /// The silent warm-up decisions one block may run after a seek (section 3.4: spread, not all at once).
 pub const MAX_WARM_PER_BLOCK: usize = 8;
 
-/// The look-behind of a seek, in notes (section 3.3). The window gives at most this many behind notes to the warm-up.
-pub const MAX_BEHIND: usize = 32;
+/// The look-behind of a seek, in notes (section 3.3): the notes back to the last reset point (a rest of at least
+/// [`REST_MS`], or the start of the score or of the loop lap), at most this many. The window gives these notes to the warm-up,
+/// so the replay starts where the performer state is known. A seek whose reset point is further back than this many notes
+/// replays from the cap: the plan may then differ from the continuous one until the carried hand state converges, and the
+/// engine's window must not be cut shorter than the cap for that to hold (lm-render's behind stretch, to be sized to it).
+pub const MAX_BEHIND: usize = 128;
 
 /// The commit guard: a note is decided this long before it starts (section 3.2), in milliseconds.
 pub const GUARD_MS: f32 = 250.0;

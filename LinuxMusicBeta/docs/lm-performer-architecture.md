@@ -329,9 +329,13 @@ time, technique, finger or stroke), plucking-hand state (last finger, last strok
 phase), the set of strings believed ringing (derived from committed notes: a decision-layer estimate; the tactical layer
 refines it with the snapshot). Fixed size, `Copy`.
 
-Seek: the engine provides `behind` (look-behind 2 s). On a new `generation` the performer replays the decisions of the
-`behind` notes silently (state only, no actions) to warm up; the Viterbi forgets quickly, so the state converges to what
-continuous play would have had in practice.
+Seek: the engine provides `behind`: the notes back to the reset point (a rest of 2 s, or the start of the score or lap), at
+most `MAX_BEHIND` = 128 notes. On a new `generation` the performer replays the decisions of the `behind` notes silently (the
+state moves exactly as it does when the actions are kept; the silent sink discards them) to warm up, at most 8 per grid piece
+(`MAX_WARM_PER_BLOCK`), so a replay of 128 notes spreads over 16 pieces (about 12 ms at 44.1 kHz) and the seek's first
+decisions land that late. Notes starting at or after the seek point are decided, never silenced. The replay of a look-behind
+that holds the whole history equals the continuous plan exactly; the reset point makes that hold for seeks deep in a long
+phrase as well. The engine's behind stretch (lm-render `lookahead.rs`) must provide at least the cap in notes for this.
 
 The rest rule (decided by the coordinator, built in P4 to P6): after a rest of at least the look-behind (2 s) between the
 last decided note and the next one, the first move is FREE and the strings are SILENT, in the continuous plan and after a
@@ -811,9 +815,13 @@ with notes outside the range. A change of weights shows as a diff of the goldens
    except in the `unplayable` cases, which are listed.
 9. Bounded work: decisions per block and edge evaluations per decision never exceed the constants (counters), including after
    a seek in the middle of a dense phrase.
-10. Seek: after a seek into a phrase the plan converges to the continuous plan within the look-behind in at least 95 % of
-    phrases (the rest differ only before the first rest longer than the look-behind); with a rest of at least the look-behind
-    before the seek, exact equality.
+10. Seek: a seek into a phrase reproduces the continuous plan from the seek on, in at least 95 % of the seeded phrases (the
+    body steady). The look-behind of a seek runs back to its reset point (a rest of at least the look-behind time, or the
+    start of the score or loop lap), at most `MAX_BEHIND` = 128 notes (`core/horizon.rs`); the replay starts where the state is
+    known. Beyond the cap the plan is block-invariant but is not claimed to equal the continuous one. With a rest of at least
+    the look-behind before the seek, exact equality. Tested: `property_10_a_seek_converges_...` (95 % over 40 seeded phrases at
+    seeks 20, 40, 60), `a_seek_whose_look_behind_is_the_whole_history_...`, `a_seek_after_a_rest_...`,
+    `a_seek_past_a_long_look_behind_...`, `a_seek_beyond_the_look_behind_cap_is_block_invariant`.
 11. Tempo awareness: scaling a phrase to double the tempo leaves the placements unchanged except where the cost's reach
     legitimately changes, and the timing deviations in ms never exceed `0.06 * IOI`.
 12. Live equals window for a single note stream when no future helps (the causal path is a prefix-consistent special case of
