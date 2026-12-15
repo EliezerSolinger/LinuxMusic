@@ -80,7 +80,7 @@ fn snapshots() {
         .chain([&lm_plugins_sid::DESCRIPTOR, &lm_plugins_freeboy::DESCRIPTOR, &lm_plugins_opulenz::DESCRIPTOR])
         .chain(lm_plugins_effects::ALL.iter().copied())
         .chain(lm_plugins_analog::ALL.iter().copied())
-        .chain([&lm_plugins_analog::ssl_bus_comp::DESCRIPTOR, &lm_plugins_analog::gates_sta_level::DESCRIPTOR, &lm_plugins_analog::altec436::DESCRIPTOR])
+        .chain([&lm_plugins_analog::ssl_bus_comp::DESCRIPTOR, &lm_plugins_analog::gates_sta_level::DESCRIPTOR, &lm_plugins_analog::altec436::DESCRIPTOR, &lm_plugins_analog::rca_ba6a::DESCRIPTOR])
         .map(|d| d.schema())
         .collect();
     let layers = std::env::var("LM_PANEL_LAYERS").is_ok();

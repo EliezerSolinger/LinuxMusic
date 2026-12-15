@@ -272,6 +272,7 @@ mod rack_tests {
                 "la2a" | "gates-sta-level" => Some((3, RackWidth::Full)),
                 "urei1176" | "neve33609" | "ssl-bus-comp" | "altec436" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
+                "rca-ba6a" => Some((5, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" | "vx2000" | "mdx1400" | "distressor" => Some((1, RackWidth::Full)),
                 "pultec-eqp1a" | "pultec-meq5" | "fender6g15" => Some((3, RackWidth::Full)),
                 "api2500" => Some((1, RackWidth::Full)),

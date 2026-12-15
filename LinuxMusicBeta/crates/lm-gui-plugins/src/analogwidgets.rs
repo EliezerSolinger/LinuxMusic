@@ -92,6 +92,11 @@ pub enum AnalogKnob {
     Neve73Wing,
     /// The Altec 436C's VOLUME (input gain): a black bakelite knob with a fluted skirt and a pointer, over its ring of dots
     Altec436Volume,
+    /// The RCA BA-6A's black bakelite knobs over their cream skirt rings (the skirts are the artwork's): INPUT and OUTPUT
+    /// over the full travel, the METER selector's five stops (-120 to +120, 60 apart), the BAL LIMIT's three (-50, 0, +50)
+    Ba6aDial,
+    Ba6aMeter,
+    Ba6aLimit,
 }
 
 impl AnalogKnob {
@@ -136,6 +141,7 @@ impl AnalogKnob {
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
             AnalogKnob::Neve73Wing => (40.0, 40.0),
             AnalogKnob::Altec436Volume => (44.0, 44.0),
+            AnalogKnob::Ba6aDial | AnalogKnob::Ba6aMeter | AnalogKnob::Ba6aLimit => (56.0, 56.0),
         }
     }
 }
@@ -895,6 +901,15 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
         AnalogKnob::PultecLarge => fluted(c, center, 26.0, angle as f32, enabled),
         AnalogKnob::Altec436Volume => fluted(c, center, 19.0, angle as f32, enabled),
+        AnalogKnob::Ba6aDial => bakelite(c, center, 25.0, 14.0, angle as f32, enabled),
+        AnalogKnob::Ba6aMeter => {
+            let stop = ((angle as f32 + 135.0) / 67.5).round().clamp(0.0, 4.0);
+            bakelite(c, center, 25.0, 14.0, -120.0 + 60.0 * stop, enabled)
+        }
+        AnalogKnob::Ba6aLimit => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
+            bakelite(c, center, 25.0, 14.0, (stop - 1.0) * 50.0, enabled)
+        }
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),

@@ -2013,3 +2013,15 @@ Choose an effect to edit its parameters = Escolha um efeito para editar seus par
 # Altec 436C (lm-plugins-analog)
 Release time: = Tempo de liberação:
 Compression meter = Medidor de compressão
+
+# RCA BA-6A (lm-plugins-analog)
+Input attenuator = Atenuador de entrada
+Input attenuator: = Atenuador de entrada:
+Output attenuator = Atenuador de saída
+Output attenuator: = Atenuador de saída:
+Meter selector = Seletor do medidor
+Balance-limit switch = Chave balance-limite
+Balance-limit: = Balance-limite:
+Diode bias (inside) = Polarização dos diodos (por dentro)
+Diode bias: = Polarização dos diodos:
+Gain reduction meter = Medidor de redução de ganho

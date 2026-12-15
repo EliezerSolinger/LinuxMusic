@@ -914,6 +914,11 @@ fn altec436(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn rca_ba6a(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::rca_ba6a::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn fairchild670(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
 }

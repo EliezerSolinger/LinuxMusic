@@ -1173,5 +1173,13 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   -1,7 dB a 50 Hz (o acoplamento de 0,01 uF com 470 k), plana até 15 kHz.
 - NÃO modelado: a saturação dos núcleos, a corrente de grade exceto a das 6V6, o B+ sob compressão, os ajustes BAL. A e B
   (o par é casado), os outros pontos do medidor como circuitos (as correntes vêm das tabelas).
+- Face: 5U cheio (760 x 350), `panels/rca_ba6a.rs` e `assets-src/rca-ba6a/faceplate.py`, em vetor medido da foto de duas BA-6A em
+  rack (historyofrecording.com, sem licença livre) e da foto de um aparelho sem o painel (vintageking.com, só para medir): dois
+  degraus verde-oliva, medidor DB GAIN REDUCTION (0 à direita, faixa vermelha CHECK, marca HEATER) na janela e duas lâmpadas
+  vermelhas no painel de cima; embaixo os quatro botões pretos em anéis creme: INPUT, METER, BAL LIMIT, OUTPUT. Ao vivo: a
+  agulha lê o quadro conforme o seletor (GR em dB, V1 e V2 relativas à corrente nominal com a faixa CHECK; BAL e FIL sem dado
+  no quadro: a agulha fica na marca CHECK e na HEATER). A posição OFF da chave real não existe no plugin e não é desenhada; as
+  legendas do seletor (GR, V1, V2, BAL, FIL) e as escalas 0 a 10 dos anéis são nossas (ilegíveis nas fotos), o DIODE BIAS é um
+  trimpot na face (na unidade fica por dentro). Só o texto "RCA" e "BA-6A", nunca a logo.
 - Custo: ~1,6 % de um núcleo estéreo a 48 kHz (tempo de CPU).
 - Face: ver a entrada da face quando existir.
