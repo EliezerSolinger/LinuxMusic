@@ -80,6 +80,12 @@ pub struct EntryInfo<'a> {
     pub third_party: bool,
 }
 
+/// The highest sample rate a plugin is built for (Hz): the fastest real PCM devices run at 768 kHz; above it a delay
+/// line of 64 channels is gigabytes and a build that scales with the rate takes seconds
+pub const MAX_BUILD_RATE: u32 = 768_000;
+/// The largest block a plugin is built for (frames)
+pub const MAX_BUILD_BLOCK: usize = 1 << 22;
+
 /// Every plugin of the program, immutable once made
 pub struct Registry {
     plugins: BTreeMap<String, Entry>,
@@ -344,7 +350,9 @@ impl Registry {
         let entry = self.plugins.get(id).ok_or_else(|| unknown(id))?;
         let complete = self.complete(id, state)?;
         self.schemas.validate(&entry.type_name, &complete).map_err(|e| e.arg("plugin", id))?;
-        if cx.spec.sample_rate == 0 || cx.spec.max_block == 0 {
+        // The rate and block a device can really have (a missing or changing device answers 0, 1, u32::MAX): a plugin
+        // sizes its delay lines and buffers from them, so a value outside is an error and not gigabytes
+        if !(1..=MAX_BUILD_RATE).contains(&cx.spec.sample_rate) || !(1..=MAX_BUILD_BLOCK).contains(&cx.spec.max_block) {
             return Err(Error::new("plugin.build.spec").arg("plugin", id));
         }
         if entry.kind() == PluginKind::Effect && cx.channels == 0 {
