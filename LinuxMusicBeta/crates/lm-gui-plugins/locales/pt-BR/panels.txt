@@ -2084,3 +2084,6 @@ Alt tube = Válvula alternativa
 Air = Ar
 Meter mode = Modo do medidor
 Level meter = Medidor de nível
+Air amount = Quantidade de ar
+Air amount: = Quantidade de ar:
+Calibration = Calibração

@@ -1273,6 +1273,54 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Em aberto: A/B com esquema (não há); face contra foto (falta uma foto livre do aparelho); a cópia do manual que diz 12AT7
   ou 12AX7 (divergência, nada decidido); o "tilt selector" do texto do manual (não existe no painel: é erro de texto).
 
+## Black Box Analog Design HG-2, versão PLUGIN (Brainworx / Plugin Alliance; id `bad-hg2-plugin`)
+
+- Duas variações do HG-2: `bad-hg2` é o APARELHO como o manual do fabricante descreve (esquema do plugin e do motor não
+  mudam); `bad-hg2-plugin` é a versão de plugin ("HG-2 (plugin version)"), no mesmo motor `analog::bad_hg2`. O HG-2MS
+  (`bad-hg2ms`) é o plugin de dois canais com M/S, TMT, filtros avançados etc.: outra entrada.
+- [x] Motor: o MESMO `Hg2` do aparelho. Mudança aditiva: `Hg2Settings::air_amount` (dB do degrau de AIR; padrão 4,0 = o que o
+  aparelho sempre teve; a saída do `bad-hg2` é idêntica bit a bit: `lm-dsp/tests/bad_hg2_bitexact.rs`, hashes gravados ANTES
+  da mudança, conferidos também contra a versão do HEAD). O plugin usa também a extensão `Hg2Ext` (DENSITY como ganho antes do
+  pentodo desfeito depois do triodo; CALIBRATION como prateleira de 6 kHz; o filtro do SAT. FREQ pela extensão, com os mesmos
+  biquads do aparelho: LP 700 Hz e HP 1,5 kHz, 2a ordem, Q 0,707). Plugin `bad-hg2-plugin` (fora de `ALL`, esquema v1, 15
+  parâmetros), face `panels/bad_hg2_plugin.rs` com `assets-src/bad-hg2-plugin/faceplate.py`.
+- Fontes. LIDO: manual do plugin (Plugin Alliance, `files.plugin-alliance.com/products/black_box_analog_design_hg-2/..._manual.pdf`,
+  e a cópia da Universal Audio; mesmo texto; baixados para fora do repositório com SOURCES.txt): o plugin tem, além do aparelho,
+  INPUT GAIN contínuo de -12 a +12 dB ("trims gain for all active virtual tube circuits"), DENSITY de -100 % a +100 % ("adjusts the
+  input gain and compensates by making a comparable adjustment to the output gain"), MIX de 0 a 100 % ("the dry signal is not
+  affected by input gain"), CAL em 3 passos Dark / Norm / Bright (reflete a calibração interna do aparelho no agudo), AIR AMOUNT
+  contínuo de 0 a 10 ("bring up post-saturation frequencies around 10 kHz"; no aparelho AIR é só liga/desliga com valor fixo),
+  POWER/BYPASS ligados em sentidos opostos, desfazer/refazer de 32 passos e bancos A/B/C/D (do host/interface: NÃO
+  implementados aqui), 38 presets (não portados). Os tubos: dois 12AX7 virtuais no paralelo (o aparelho: 12AT7 na rev 3.6),
+  pentodo 6U8A e triodo em série entre transformadores modelados. Da imagem do plugin (dada pelo usuário): o layout da face,
+  os dois medidores de barras entre os tubos e a chave VU/PPM. O manual do HG-2MS (mesmo desenvolvedor) diz que seus medidores
+  de entrada e saída vão de -36 dBFS a 0 dBFS e são comutáveis entre VU e PPM.
+- NÃO ENCONTRADO: nenhuma menção a sobreamostragem/qualidade, tolerância de componentes (isso é do HG-2MS, "TMT", 20 canais),
+  curva de AIR em dB, passos de CAL em dB, balística do PPM, qual sinal os medidores do HG-2 (simples) mostram, nem latência.
+  Por isso nada disso foi inventado como recurso: NÃO há seletor de qualidade nem tolerância; o plugin roda a taxa nativa
+  (latência 0), como o aparelho do programa.
+- DEDUZIDO (nosso): AIR AMOUNT mapeia 0 a 10 em 0 a +8 dB na prateleira de 10 kHz (5 = os +4 dB do aparelho, o mesmo mapa do
+  HG-2MS); DENSITY +-12 dB de ganho antes do pentodo (desfeito depois do triodo: o nível pequeno é preservado, o sinal quente
+  satura mais; a compensação é a do motor); CAL -1 / 0 / +1 dB em 6 kHz ("sutil", como no HG-2MS); INPUT GAIN e MIX por
+  suavização de 5 ms; BYPASS é um fade de 5 ms para o sinal seco; os medidores leem a SAÍDA final: VU = 300 ms (média
+  quadrática), PPM = subida de 5 ms e queda de 20 dB em 1,7 s (tipo IEC II aproximado). Quadro vivo: níveis esquerdo e direito em
+  dBFS, 2 x f32; a face mostra -36 a 0 dBFS em 40 segmentos.
+- Parâmetros: `bypass` (0/1; 0), `sat_on` (0/1; 0), `saturation` (0 a 10; 0), `sat_freq` (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1; 0),
+  `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1; 0), `air_amount` (0 a 10; 5), `output` (0 a 10; 6), `input_gain`
+  (-12 a +12 dB; 0), `density` (-100 a +100 %; 0), `mix` (0 a 100 %; 100), `cal` (0 DARK, 1 NORMAL, 2 BRIGHT; 1), `meter` (0 VU,
+  1 PPM; só a face). Sem TRIM L/R (não aparece na imagem do plugin).
+- Testes: contrato (defaults batidos em `tests/data/bad-hg2-plugin/defaults.json`, sem alocação), o padrão é o neutro do
+  aparelho (mesma saída do `bad-hg2`), AIR AMOUNT escala a elevação em 16 kHz (0 -> 0 dB, 5 -> 2,5 a 4,3 dB, 10 -> o dobro do 5
+  com 12 %), INPUT GAIN só no caminho processado, MIX, BYPASS, DENSITY (nível pequeno igual, quente mais saturado), CAL (+-1 dB),
+  SAT. FREQ, canais; balística do VU (63 % em 300 ms, -3 dB em regime) e do PPM (rápido; -20 dB em 1,7 s) em `src/bad_hg2_plugin.rs`.
+- Custo: 0,35 % de um núcleo estéreo a 48 kHz (SATURATION, AIR, DENSITY, MIX e PPM ligados; duas execuções; meta 3 %).
+- Face: 3U cheio (760 x 210): a imagem dada tem proporção 1500 x 410 (3,66), a de uma chapa 3U, não 2U; seguiu-se a imagem. Texto
+  gravado nosso, SEM o logotipo da Brainworx nem da Black Box (só o nome em texto como no `bad-hg2`). A tira de cima (INPUT, DENSITY,
+  MIX, CAL) NÃO está na imagem: é nossa, no lugar do logotipo. Vivo: botões, lâmpadas, chaves, medidores de barras. Os
+  desenhos vêm da imagem só olhada, nada decalcado.
+- Não fiel: o aparelho real não tem nenhum destes extras; a curva do AIR AMOUNT, o CAL em dB, os tubos (12AX7 contra 12AT7) e
+  os medidores do plugin real não são medidos; o desfazer/refazer, bancos A-D e presets ficam com o programa/host.
+
 ## Manley SLAM!, limitador estéreo com OPTO e FET (16/12; id `manley-slam`)
 
 - [x] Motor `analog::manley_slam` (API no topo do arquivo: `ManleySlam::new(taxa, semente, canais)/set(&[esquerda, direita],

@@ -27,6 +27,7 @@ pub mod pultec_meq5;
 pub mod manley_slam;
 pub mod rca_ba6a;
 pub mod bad_hg2;
+pub mod bad_hg2_plugin;
 pub mod re201;
 pub mod ssl_bus_comp;
 pub mod la2a;
