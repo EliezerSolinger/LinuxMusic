@@ -104,6 +104,8 @@ pub enum AnalogKnob {
     SlamSc,
     SlamAttack,
     SlamRelease,
+    /// Its ELOP and FET threshold knobs: the small black knob with the serrated skirt (from the maker's own photographs)
+    SlamThreshold,
     /// Its STEREO LINK (DUAL MONO, STEREO LINK, BOTH & EXT): a chrome lever with three stops
     SlamLink,
 }
@@ -151,9 +153,10 @@ impl AnalogKnob {
             AnalogKnob::Neve73Wing => (40.0, 40.0),
             AnalogKnob::Altec436Volume => (44.0, 44.0),
             AnalogKnob::Ba6aDial | AnalogKnob::Ba6aMeter | AnalogKnob::Ba6aLimit => (56.0, 56.0),
-            AnalogKnob::SlamDial => (40.0, 40.0),
-            AnalogKnob::SlamSc | AnalogKnob::SlamAttack => (26.0, 26.0),
-            AnalogKnob::SlamRelease | AnalogKnob::SlamLink => (34.0, 34.0),
+            AnalogKnob::SlamDial => (34.0, 34.0),
+            AnalogKnob::SlamThreshold => (26.0, 26.0),
+            AnalogKnob::SlamSc | AnalogKnob::SlamAttack | AnalogKnob::SlamLink => (26.0, 30.0),
+            AnalogKnob::SlamRelease => (26.0, 26.0),
         }
     }
 }
@@ -922,26 +925,28 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
             bakelite(c, center, 25.0, 14.0, (stop - 1.0) * 50.0, enabled)
         }
-        AnalogKnob::SlamDial => bakelite(c, center, 17.0, 12.5, angle as f32, enabled),
+        AnalogKnob::SlamDial => slam_knob(c, center, 12.8, false, angle as f32, enabled),
+        AnalogKnob::SlamThreshold => slam_knob(c, center, 10.0, true, angle as f32, enabled),
         AnalogKnob::SlamSc => {
-            // FLAT (at -120 degrees), 100 (60), 200 (the top): the stops as the figure has them
+            // A three-position toggle: 200 up, 100 in the middle, FLAT down (the value 2, 1, 0)
             let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
-            bakelite(c, center, 11.0, 8.0, [-120.0, 60.0, 0.0][stop], enabled)
+            draw_slam_toggle(c, center, [2, 1, 0][stop], enabled);
         }
         AnalogKnob::SlamAttack => {
-            // VF (the top), F (60), M (120)
+            // VF up, F in the middle, M down
             let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
-            bakelite(c, center, 11.0, 8.0, [0.0, 60.0, 120.0][stop], enabled)
+            draw_slam_toggle(c, center, [0, 1, 2][stop], enabled);
         }
         AnalogKnob::SlamRelease => {
-            // Eleven stops, 27 degrees apart: 10 ms at -108 up to 2 s at 135, and CLIP (the figure's DIST) at -135
+            // Eleven stops, 27 degrees apart: 10 ms at -108 up to 2 s at 135, and CLIP at -135
             let stop = ((angle as f32 + 135.0) / 27.0).round().clamp(0.0, 10.0) as usize;
             let pointer = if stop >= 10 { -135.0 } else { -108.0 + 27.0 * stop as f32 };
-            bakelite(c, center, 14.0, 10.0, pointer, enabled)
+            slam_knob(c, center, 10.0, false, pointer, enabled);
         }
         AnalogKnob::SlamLink => {
+            // STEREO LINK up, DUAL MONO in the middle, BOTH & EXT down (the value 1, 0, 2)
             let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
-            slam_lever(c, center, [-70.0, 0.0, 160.0][stop], enabled);
+            draw_slam_toggle(c, center, [1, 0, 2][stop], enabled);
         }
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
@@ -1038,23 +1043,91 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
     }
 }
 
-/// A toggle switch's chrome bat lever out of its bushing at `center`, up or down
-/// A chrome lever from the centre to its tip at `angle` degrees (0 up), for the three-stop switches
-fn slam_lever(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool) {
+/// The SLAM!'s black knob seen from the front: a glossy black cylinder (its skirt serrated when `serrated`), the white
+/// bar of its pointer over the top face at `angle`
+fn slam_knob(c: &mut Canvas, center: (f32, f32), r: f32, serrated: bool, angle: f32, enabled: bool) {
     let (cx, cy) = center;
-    let tip = polar(center, angle, 12.5);
-    let alpha = if enabled { 255 } else { 150 };
-    c.line((cx + 1.4, cy + 1.8), (tip.0 + 1.6, tip.1 + 2.2), 3.6, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
-    let chrome = Paint::Radial {
-        cx: cx - 1.6,
-        cy: (cy + tip.1) / 2.0 - 3.0,
-        radius: 12.0,
-        stops: vec![(0.0, Rgba::alpha(245, 246, 246, alpha)), (0.5, Rgba::alpha(160, 164, 166, alpha)), (1.0, Rgba::alpha(90, 94, 96, alpha))],
-    };
-    c.line(center, tip, 3.0, Cap::Round, &chrome);
-    c.fill_circle(tip.0, tip.1, 2.6, &chrome);
+    let dim = if enabled { 1.0 } else { 0.6 };
+    shadow(c, cx, cy, r, 0.9);
+    let shade = |v: u8| Rgba::rgb(v, v, v);
+    if serrated {
+        let teeth = 18;
+        let mut pts = Vec::with_capacity(teeth * 4);
+        for k in 0..teeth {
+            let base = 360.0 * k as f32 / teeth as f32;
+            for (da, rr) in [(0.0, 0.9), (4.0, 1.0), (10.0, 1.0), (14.0, 0.9)] {
+                pts.push(polar(center, base + da, r * rr));
+            }
+        }
+        c.fill_polygon(&pts, &Paint::Solid(shade(20)));
+        for k in 0..teeth {
+            let a = 360.0 * k as f32 / teeth as f32 + 7.0;
+            c.line(polar(center, a, r * 0.72), polar(center, a, r * 0.98), 0.5, Cap::Flat, &Paint::Solid(Rgba::alpha(190, 190, 195, 70)));
+        }
+    } else {
+        c.fill_circle(cx, cy, r, &Paint::Solid(shade(16)));
+        c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 100.0, 80.0, 0.8, Cap::Round, Rgba::alpha(255, 255, 255, 60));
+    }
+    // The top face: darker at the rim, a soft sheen up left
+    let top = r * 0.86;
+    c.fill_circle(
+        cx,
+        cy,
+        top,
+        &Paint::Radial {
+            cx: cx - top * 0.35,
+            cy: cy - top * 0.45,
+            radius: top * 1.7,
+            stops: vec![(0.0, shade((52.0 * dim) as u8)), (0.5, shade((20.0 * dim) as u8)), (1.0, shade(7))],
+        },
+    );
+    // The pointer: a white bar from near the middle to the rim, with a faint shadow
+    let (p0, p1) = (polar(center, angle, r * 0.12), polar(center, angle, r * 0.82));
+    c.line((p0.0 + 0.5, p0.1 + 0.7), (p1.0 + 0.5, p1.1 + 0.7), 1.7, Cap::Flat, &Paint::Solid(Rgba::alpha(0, 0, 0, 120)));
+    let ink = (236.0 * dim) as u8;
+    c.line(p0, p1, 1.5, Cap::Flat, &Paint::Solid(Rgba::rgb(ink, ink, (ink as f32 * 0.97) as u8)));
 }
 
+/// The SLAM!'s three-position toggle: a hexagonal nut and a chrome lever; `position` 0 up, 1 in the middle (the lever
+/// toward the viewer: a ball), 2 down
+pub fn draw_slam_toggle(c: &mut Canvas, center: (f32, f32), position: usize, enabled: bool) {
+    let (cx, cy) = center;
+    let alpha = if enabled { 255 } else { 150 };
+    let nut: Vec<(f32, f32)> = (0..6).map(|k| polar(center, 30.0 + 60.0 * k as f32, 6.4)).collect();
+    c.fill_polygon(&nut.iter().map(|p| (p.0 + 0.7, p.1 + 1.2)).collect::<Vec<_>>(), &Paint::Solid(Rgba::alpha(0, 0, 0, 90)));
+    c.fill_polygon(
+        &nut,
+        &Paint::Linear {
+            x0: cx - 6.0,
+            y0: cy - 6.0,
+            x1: cx + 6.0,
+            y1: cy + 6.0,
+            stops: vec![(0.0, Rgba::alpha(214, 216, 218, alpha)), (0.5, Rgba::alpha(126, 130, 134, alpha)), (1.0, Rgba::alpha(176, 180, 184, alpha))],
+        },
+    );
+    let chrome = |y: f32| Paint::Radial {
+        cx: cx - 1.0,
+        cy: y - 2.0,
+        radius: 9.0,
+        stops: vec![(0.0, Rgba::alpha(250, 250, 250, alpha)), (0.5, Rgba::alpha(165, 169, 172, alpha)), (1.0, Rgba::alpha(88, 92, 96, alpha))],
+    };
+    match position {
+        1 => {
+            c.fill_circle(cx + 0.5, cy + 1.0, 3.4, &Paint::Solid(Rgba::alpha(0, 0, 0, 90)));
+            c.fill_circle(cx, cy, 3.4, &chrome(cy));
+            c.fill_circle(cx - 0.9, cy - 1.0, 0.9, &Paint::Solid(Rgba::alpha(255, 255, 255, 220)));
+        }
+        p => {
+            let tip = (cx, if p == 0 { cy - 8.0 } else { cy + 8.0 });
+            c.line((cx + 1.2, cy + 1.6), (tip.0 + 1.4, tip.1 + 2.0), 3.4, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 80)));
+            c.line((cx, cy), tip, 2.8, Cap::Round, &chrome(cy));
+            c.fill_circle(tip.0, tip.1, 2.3, &chrome(tip.1));
+            c.fill_circle(tip.0 - 0.7, tip.1 - 0.7, 0.8, &Paint::Solid(Rgba::alpha(255, 255, 255, 220)));
+        }
+    }
+}
+
+/// A toggle switch's chrome bat lever out of its bushing at `center`, up or down
 pub fn draw_toggle(c: &mut Canvas, center: (f32, f32), up: bool) {
     let (cx, cy) = center;
     let tip = (cx, if up { cy - 12.5 } else { cy + 12.5 });

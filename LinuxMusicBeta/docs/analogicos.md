@@ -1321,7 +1321,7 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Não fiel: o aparelho real não tem nenhum destes extras; a curva do AIR AMOUNT, o CAL em dB, os tubos (12AX7 contra 12AT7) e
   os medidores do plugin real não são medidos; o desfazer/refazer, bancos A-D e presets ficam com o programa/host.
 
-## Manley SLAM!, limitador estéreo com OPTO e FET (16/12; id `manley-slam`)
+## Manley SLAM!, limitador estéreo com OPTO e FET (15/12; id `manley-slam`)
 
 - [x] Motor `analog::manley_slam` (API no topo do arquivo: `ManleySlam::new(taxa, semente, canais)/set(&[esquerda, direita],
   link)/process/reset/reduction_elop/reduction_fet/out_peak_dbu`; `ManleySlamSettings` por seção; sem alocação no áudio, a
@@ -1351,21 +1351,23 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   dB abaixo do máximo de +30 dBu), o estágio de saída (cortado em 36 V de pico, o máximo de +30 dBu), o CLIP (clip4 em 11,2 V
   de pico, o '+18 dBv'), o passa-alta de 5 Hz, a soma das duas metades na STEREO LINK e o maior dos dois na BOTH & EXT, e a
   bolha de 6 kHz (+4 dB, Q 1) do SC 200. Os dBm do manual são lidos como dBu (2 dB de diferença não modelada).
-- Diferenças da face contra o manual, declaradas: o manual tem 11 posições numeradas de RELEASE, a figura imprime 10 números e
-  DIST: usamos as 10 da figura mais o CLIP (11 posições). O CLIP é a posição DIST. O acabamento (cor) da placa NÃO é verificado:
-  a única fonte é um título de anúncio de segunda mão ("purple", Reverb), e a placa roxa escura é provisória até achar uma
-  foto licenciada. As chaves SOURCE, VU select e VU atenuador são desenhadas nas posições da figura (LINE, O/P, 0 dB), não são
-  parâmetros. O LIMIT esquerda e direita são duas chaves no painel e um parâmetro cada (`limit`, `limit_r`).
-- Medições (`lm-dsp/tests/manley_slam.rs`, 16 testes): unidade a -20 dBu com erro de 0,3 dB; resposta plana de 20 Hz a 20 kHz
-  (0,3 dB) e -3 dB em 5 Hz; THD 0,0002 % em +4 dBu (o máximo do manual: 0,05 %); OPTO em 6 dB em 9,9 ms (manual: cerca de 10 ms);
-  10:1 do OPTO (9,05 dB em 16 dBu com limiar em 6, contra 9,0); liberação do OPTO 2,51 s a 90 % (manual 2,5 s); ATAQUE do FET
-  VF 20,9 dB em 1 ms contra 12,2 dB em F e 1,8 dB em M; liberação do FET (50 ms, 0,5 s e 1,5 s voltam a 90 % no tempo do
-  marco); STEREO LINK: a soma dá 16,2 dB (contra 21,6 de um lado só) e a BOTH & EXT dá o maior; DUAL MONO com seções
-  separadas; LIMIT desligado passa o sinal; ganho de entrada e saída de ±6 dB; CLIP suave (+30 dBu entram e saem em 20,1 dBu,
-  abaixo de +10 dBu sem mudança); saída máxima +29,4 dBu em +30 dBu de entrada; ruído -84,2 dBu.
+- Face (15/12, refeita sobre as fotos do fabricante: a imagem frontal da página do produto em manley.com, 3840 x 713, e as
+  fotos da Thomann; só medidas, nada copiado nem embutido): placa de aço azul escovada (de #52667e em cima a #34445a embaixo; NÃO
+  é roxa, o título do anúncio de segunda mão estava errado), dois painéis pretos escovados em forma de barril, 2U (19 x 3,5 pol,
+  "occupies 2u" na página: a face já tinha o tamanho certo, 760 x 140), os botões pretos (INPUT e OUTPUT grandes sobre o anel
+  aberto de marcas, ELOP e FET pequenos e serrilhados, RELEASE pequeno), SC HZ e ATTACK são CHAVES de alavanca cromadas de três
+  posições (não botões: 200/100/FLAT e VF/F/M), os dois VU creme (escala 20 a 3 em VU e 0 a 100 em percentual, faixa vermelha 0 a 3)
+  entre duas escadas de LED de 20 segmentos com uma coluna de seis lâmpadas, a placa preta com MANLEY e SLAM! gravados (texto em
+  serifa fina, sem arte do logotipo), a lâmpada POWER vermelha, LED TRIM, STEREO LINK e GR/LED/PEAK (alavancas), os dois LIMIT
+  (botões azuis de lâmpada), o VU select (GR, O/P, INPUT) e o atenuador do VU (0 dB, -3dB, -6 dB). RELEASE tem 11 posições nas
+  fotos: CLIP, 10, 25, 50, 75 (mS), .1, .2, .5, 1, 1,5, 2 (Sec): batem com os 11 valores do plugin (0 a 9 mais CLIP). O SOURCE
+  tem 5 posições (LINE, DI, MIC, MIC com fase invertida, MIC 100Hz); o plugin só tem a linha: desenhado fixo em LINE. SOURCE, VU
+  select (no meio, O/P) e atenuador do VU (em 0 dB) são arte estática, não são parâmetros. O LIMIT esquerda e direita são um
+  parâmetro cada (`limit`, `limit_r`). Controles que as fotos mostram e o plugin não tem: SOURCE (DI e microfone), o VU select e o
+  atenuador, LED TRIM, e a posição MODE & RESET do G R/LED/PEAK (o plugin tem só PEAK e G R).
 - Custo (plugin, estéreo, 48 kHz, `lm-plugins-analog/tests/manley_slam.rs::cost`): 0,18 a 0,36 % de um núcleo (meta: menos de 3 %).
-- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; a cor da placa (foto licenciada); o VU select
-  e o atenuador do VU (só na face); a 11ª posição de liberação que o texto menciona e a figura não imprime; a integração com a mesa (não
+- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; o VU select
+  e o atenuador do VU (só na face); a integração com a mesa (não
   registrado em `ALL`, como as demais unidades novas).
 
 ## Black Box Analog Design HG-2 MS, a versão mid/side do HG-2 (id `bad-hg2ms`)
