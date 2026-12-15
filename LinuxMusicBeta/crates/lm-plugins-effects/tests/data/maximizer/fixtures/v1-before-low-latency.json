@@ -1,0 +1,7 @@
+{
+  "mode": "scaling",
+  "params": {
+    "ceiling": -3.0,
+    "truePeak": 1.0
+  }
+}

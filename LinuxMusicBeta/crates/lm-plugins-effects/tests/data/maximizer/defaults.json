@@ -1,6 +1,7 @@
 {
   "plugin:maximizer": {
     "defaults": {
+      "lowLatency": "off",
       "mode": "lookahead",
       "params": {
         "autoRelease": 0.0,
@@ -16,6 +17,6 @@
         "wet": 1.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }

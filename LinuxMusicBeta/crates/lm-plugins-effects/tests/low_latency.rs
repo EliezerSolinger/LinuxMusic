@@ -263,3 +263,120 @@ fn multiband_limiter() {
 fn sidechain_limiter() {
     band_limiter("sidechain", &lm_plugins_effects::calf::sidechain_limiter::DESCRIPTOR, true);
 }
+
+/// The true peak of a signal: the largest value of a 16-times interpolation by a 96-tap windowed sinc
+pub fn true_peak(x: &[f32]) -> f32 {
+    const HALF: i64 = 48;
+    let mut best = 0.0f32;
+    for n in HALF as usize..x.len() - HALF as usize {
+        for phase in 0..16 {
+            let frac = f64::from(phase) / 16.0;
+            let mut acc = 0.0f64;
+            for k in -HALF + 1..=HALF {
+                let d = k as f64 - frac;
+                let pd = std::f64::consts::PI * d;
+                let sinc = if d == 0.0 { 1.0 } else { pd.sin() / pd };
+                let w = 0.5 + 0.5 * (pd / (HALF as f64 + 1.0)).cos();
+                acc += f64::from(x[(n as i64 + k) as usize]) * sinc * w;
+            }
+            best = best.max(acc.abs() as f32);
+        }
+    }
+    best
+}
+
+mod maximizer {
+    use super::*;
+    use lm_plugins_effects::maximizer::DESCRIPTOR;
+
+    const LOW: [(&str, &str); 1] = [("lowLatency", "on")];
+    const OFF: [(&str, &str); 1] = [("lowLatency", "off")];
+
+    fn with<'a>(mode: &'a str, low: &'a str) -> [(&'a str, &'a str); 2] {
+        [("mode", mode), ("lowLatency", low)]
+    }
+
+    /// A hot 50 Hz note (its half-cycle, 480 samples, is longer than the low latency window of 300)
+    fn bass50(f: u64, _c: usize) -> f32 {
+        1.5 * (std::f32::consts::TAU * 50.0 * f as f32 / RATE as f32).sin()
+    }
+
+    /// A sine at 0.3 of the rate, at 1.3 of full scale (its inter-sample peaks are higher than its samples')
+    fn hf(f: u64, _c: usize) -> f32 {
+        1.3 * (std::f32::consts::TAU * 0.3 * f as f32 + 0.7).sin()
+    }
+
+    #[test]
+    fn off_is_the_state_without_the_field() {
+        for mode in ["hard", "scaling", "lookahead", "maximiser"] {
+            for params in [&[][..], &[("gain", 6.0), ("truePeak", 1.0)][..]] {
+                let a = render(&DESCRIPTOR, params, &[("mode", mode)], 2, false, 48_000, programme);
+                let b = render(&DESCRIPTOR, params, &with(mode, "off"), 2, false, 48_000, programme);
+                assert_eq!(a.out, b.out, "{mode}");
+                assert_eq!(a.latency, b.latency);
+            }
+        }
+    }
+
+    #[test]
+    fn the_latency_reported_is_the_delay_of_a_click_and_is_lower() {
+        for (mode, tp, max_on) in [("lookahead", 0.0, 110), ("lookahead", 1.0, 110), ("scaling", 0.0, 310), ("hard", 0.0, 8)] {
+            let params = [("truePeak", tp)];
+            let (d_off, l_off) = click_delay(&DESCRIPTOR, &params, &with(mode, "off"), 2);
+            let (d_on, l_on) = click_delay(&DESCRIPTOR, &params, &with(mode, "on"), 2);
+            println!("maximizer {mode} truePeak {tp}: off {l_off} frames (click +{d_off}), on {l_on} (click +{d_on})");
+            assert!((d_off - i64::from(l_off)).abs() <= 1, "{mode} off: +{d_off}, reported {l_off}");
+            assert!((d_on - i64::from(l_on)).abs() <= 1, "{mode} on: +{d_on}, reported {l_on}");
+            assert!(l_on <= max_on && l_on < l_off, "{mode}: on {l_on}, off {l_off}");
+        }
+    }
+
+    #[test]
+    fn the_loss_is_measured_and_held() {
+        // the true-peak stage: the overshoot of the inter-sample peak over the ceiling (-1 dB), on against off
+        let ceiling = 10f32.powf(-1.0 / 20.0);
+        let params = [("truePeak", 1.0), ("release", 0.05)];
+        let mut over = [0.0f32; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &params, &with("lookahead", low), 2, false, 24_000, hf);
+            let tail = &r.out[0][6_000..];
+            over[i] = 20.0 * (true_peak(tail) / ceiling).log10();
+        }
+        println!("maximizer true peak over the ceiling: off {:.3} dB, on {:.3} dB", over[0], over[1]);
+        assert!(over[0] < 0.2 && over[1] < 1.0, "off {}, on {}", over[0], over[1]);
+        // the lookahead limiter on a hot bass note: the distortion of a 2 ms ride against 5 ms
+        let params = [("ceiling", -6.0), ("release", 0.1)];
+        let mut thd = [0.0f64; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &params, &with("lookahead", low), 2, false, 48_000, bass);
+            assert!(r.out[0].iter().all(|x| x.abs() <= 0.5013 + 1e-3));
+            let (t, rest) = tone_and_rest(&r.out[0][24_000..], 80.0);
+            thd[i] = rest - t;
+        }
+        println!("maximizer lookahead 80 Hz hot: distortion off {:.1} dB, on {:.1} dB", thd[0], thd[1]);
+        assert!(thd[1] < thd[0] + 35.0 && thd[1] < -20.0, "{thd:?}");
+        // the scaling limiter on the same note: half the window
+        let mut thd = [0.0f64; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &params, &with("scaling", low), 2, false, 48_000, bass50);
+            let (t, rest) = tone_and_rest(&r.out[0][24_000..], 50.0);
+            thd[i] = rest - t;
+        }
+        println!("maximizer scaling 50 Hz hot: distortion off {:.1} dB, on {:.1} dB", thd[0], thd[1]);
+        assert!(thd[1] < thd[0] + 10.0, "{thd:?}");
+    }
+
+    #[test]
+    fn cpu() {
+        if std::env::var("LM_LL_CPU").is_err() {
+            return;
+        }
+        for mode in ["lookahead", "scaling"] {
+            for tp in [0.0, 1.0] {
+                let off = cpu_percent(&DESCRIPTOR, &[("truePeak", tp)], &with(mode, "off"), false, 2);
+                let on = cpu_percent(&DESCRIPTOR, &[("truePeak", tp)], &with(mode, "on"), false, 2);
+                println!("CPU maximizer {mode} truePeak {tp}: off {off:.2} %, on {on:.2} %");
+            }
+        }
+    }
+}

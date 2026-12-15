@@ -57,6 +57,14 @@
 //! limiter's window is cut on the stream (see above). Nothing else of the C is changed:
 //! the A/B cases (`tests/maximizer.rs`) hold each mode to its original's arithmetic at the originals' values.
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit). On, the windows are shorter, and the
+//! latency reported is the true one of the mode: the look-ahead limiter looks 4 chunks of 0.5 ms ahead (2 ms, not 5 ms:
+//! 96 samples at 48 kHz, not 240), the scaling limiter cuts its windows at 80 Hz (1/160 s: 300 samples, not 600; a
+//! half-cycle longer than the window is scaled in two parts: a 50 Hz note limited 10 dB is at -17 dB of distortion, against -22 dB),
+//! and the true-peak stage interpolates over 6 taps per phase and looks 3 samples ahead (a latency of 6, not 12; a peak
+//! between two samples is held to 0.08 dB over the ceiling, against 0.04 dB). The maximiser's own look-ahead (half its decay, at most
+//! 15) and the hard clip (none) are what they were.
+//!
 //! Copyright lines of the sources: swh (`hard_limiter_1413.c`, `fast_lookahead_limiter_1913.c`,
 //! `satan_maximiser_1408.c`), "Steve Harris <steve@plugin.org.uk>" and "Marcus Andersson" (the hard limiter), GPL;
 //! TAP (`tap_limiter.c`), "Copyright (C) 2004 Tom Szilagyi", GPL version 2 or later. Ported to Rust; distributed under
@@ -68,6 +76,7 @@ use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, Te
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
+use crate::low_latency;
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
 
 pub const ID: &str = "maximizer";
@@ -114,7 +123,8 @@ const DEFAULT_MODE: Mode = Mode::Lookahead;
 /// The true-peak stage: the half-length of its interpolator (samples), its taps per phase, and its latency
 const TP_HALF: usize = 6;
 const TP_TAPS: usize = 2 * TP_HALF;
-const TP_LATENCY: usize = 2 * TP_HALF;
+/// (the low latency mode's half-length)
+const LOW_TP_HALF: usize = 3;
 
 pub static DESCRIPTOR: Descriptor = Descriptor {
     id: ID,
@@ -125,12 +135,13 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: 8 }),
     build,
-    tests: TestHints::new(),
+    // (the low latency mode is another structure: the unit is built again and the old memory is not carried over)
+    tests: TestHints { no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:maximizer", 1)
+        NodeSchema::new("plugin:maximizer", 2)
             .param(ParamSpec::new(KEYS[CEILING], -20.0, 0.0, -1.0).unit("dB"))
             .param(ParamSpec::new(KEYS[GAIN], -20.0, 20.0, 0.0).unit("dB"))
             .param(ParamSpec::new(KEYS[RELEASE], 0.01, 2.0, 0.5075).unit("s"))
@@ -142,7 +153,9 @@ fn schemas() -> Vec<NodeSchema> {
             .param(ParamSpec::new(KEYS[DITHER], 0.0, 1.0, 0.0).scale(Scale::Stepped))
             .param(ParamSpec::new(KEYS[AUTO_RELEASE], 0.0, 1.0, 0.0).scale(Scale::Stepped))
             .param(ParamSpec::new(KEYS[LISTEN], 0.0, 1.0, 0.0).scale(Scale::Stepped))
-            .field(FieldSpec::choice("mode", &MODE_KEYS, DEFAULT_MODE.key())),
+            .field(FieldSpec::choice("mode", &MODE_KEYS, DEFAULT_MODE.key()))
+            .field(low_latency::field())
+            .upgrade(1, low_latency::upgrade),
     ]
 }
 
@@ -302,9 +315,9 @@ struct Scaling {
 }
 
 impl Scaling {
-    fn new(rate: u32) -> Scaling {
-        // `sample_rate / 80`: the window of the original (40 Hz is its lowest half-cycle)
-        let len = (rate / 80).max(1) as usize;
+    fn new(rate: u32, low: bool) -> Scaling {
+        // `sample_rate / 80`: the window of the original (40 Hz is its lowest half-cycle); low latency: half of it
+        let len = (rate / if low { 160 } else { 80 }).max(1) as usize;
         Scaling {
             sides: [
                 Tap { ring: vec![0.0; len], limits: vec![1.0; len], pos: 0 },
@@ -364,6 +377,8 @@ struct Lookahead {
     chunk_pos: u32,
     chunk_size: u32,
     delay: u32,
+    /// the chunks of 0.5 ms the attenuation looks ahead (10: 5 ms; 4 in the low latency mode)
+    ahead: u32,
     fs: f32,
     atten: f32,
     atten_lp: f32,
@@ -375,7 +390,7 @@ struct Lookahead {
 }
 
 impl Lookahead {
-    fn new(rate: u32) -> Lookahead {
+    fn new(rate: u32, low: bool) -> Lookahead {
         // a power-of-two interleaved delay buffer of at least 2 * 5.3 ms
         let mut len = 128usize;
         while (len as f64) < f64::from(rate) * 0.0053 * 2.0 {
@@ -389,7 +404,8 @@ impl Lookahead {
             chunk_pos: 0,
             // about 0.5 ms
             chunk_size: rate / 2000,
-            delay: (0.005 * f64::from(rate)) as u32,
+            delay: (if low { 0.002 } else { 0.005 } * f64::from(rate)) as u32,
+            ahead: if low { 4 } else { 10 },
             fs: rate as f32,
             atten: 1.0,
             atten_lp: 1.0,
@@ -417,8 +433,8 @@ impl Lookahead {
         if full {
             // a full chunk: the attenuation each of the next ten chunks asks for, the least of them taken
             let mut delta = round_to_zero((1.0 - self.atten) / (self.fs * self.release));
-            for i in 0..10u32 {
-                let p = (self.chunk_num.wrapping_sub(9).wrapping_add(i) & 15) as usize;
+            for i in 0..self.ahead {
+                let p = (self.chunk_num.wrapping_sub(self.ahead - 1).wrapping_add(i) & 15) as usize;
                 let this_delta = (max / self.chunks[p] - self.atten) / ((i + 1) as f32 * self.fs * 0.0005 + 1.0);
                 if this_delta < delta {
                     delta = this_delta;
@@ -554,11 +570,11 @@ enum Core {
 }
 
 impl Core {
-    fn new(mode: Mode, rate: u32) -> Core {
+    fn new(mode: Mode, rate: u32, low: bool) -> Core {
         match mode {
             Mode::Hard => Core::Hard(Hard::new(rate)),
-            Mode::Scaling => Core::Scaling(Scaling::new(rate)),
-            Mode::Lookahead => Core::Lookahead(Lookahead::new(rate)),
+            Mode::Scaling => Core::Scaling(Scaling::new(rate, low)),
+            Mode::Lookahead => Core::Lookahead(Lookahead::new(rate, low)),
             Mode::Maximiser => Core::Maximiser(Maximiser::new()),
         }
     }
@@ -637,6 +653,8 @@ impl Core {
 #[derive(Debug)]
 struct TruePeak {
     kernel: [[f32; TP_TAPS]; 3],
+    /// the half-length of the interpolator (6; 3 in the low latency mode), its taps (twice that) and its latency
+    half: usize,
     /// the input of both sides, in a ring of 64 frames (the newest at `count`)
     x: [[f32; 64]; 2],
     count: usize,
@@ -649,9 +667,10 @@ struct TruePeak {
 }
 
 impl TruePeak {
-    fn new() -> TruePeak {
+    fn new(half: usize) -> TruePeak {
         TruePeak {
-            kernel: tp_kernel(),
+            kernel: tp_kernel(half),
+            half,
             x: [[0.0; 64]; 2],
             count: 0,
             gains: [1.0; 16],
@@ -674,8 +693,9 @@ impl TruePeak {
             self.x[c][self.count & 63] = y[c];
         }
         // the gain of the frame TP_HALF back: the peak of its own sample and of its three phases in between
-        let first = self.count.wrapping_sub(TP_TAPS - 1);
-        let centre = self.count.wrapping_sub(TP_HALF) & 63;
+        let (half, taps) = (self.half, 2 * self.half);
+        let first = self.count.wrapping_sub(taps - 1);
+        let centre = self.count.wrapping_sub(half) & 63;
         let mut peak = 0.0f32;
         for c in 0..2 {
             peak = peak.max(self.x[c][centre].abs());
@@ -683,7 +703,7 @@ impl TruePeak {
         for phase in 0..3 {
             for c in 0..2 {
                 let mut acc = 0.0f32;
-                for j in 0..TP_TAPS {
+                for j in 0..taps {
                     acc += self.kernel[phase][j] * self.x[c][first.wrapping_add(j) & 63];
                 }
                 peak = peak.max(acc.abs());
@@ -693,7 +713,7 @@ impl TruePeak {
         self.gains[self.gains_pos & 15] = want;
         self.gains_pos = self.gains_pos.wrapping_add(1);
         let mut least = 1.0f32;
-        for i in 0..=2 * TP_HALF {
+        for i in 0..=2 * half {
             least = least.min(self.gains[self.gains_pos.wrapping_sub(1 + i) & 15]);
         }
         if on {
@@ -705,7 +725,7 @@ impl TruePeak {
         } else {
             self.env = 1.0;
         }
-        let out = self.count.wrapping_sub(TP_LATENCY) & 63;
+        let out = self.count.wrapping_sub(taps) & 63;
         ([self.x[0][out] * self.env, self.x[1][out] * self.env], self.env)
     }
 
@@ -717,13 +737,14 @@ impl TruePeak {
 }
 
 /// The interpolator's phases 1 to 3 (of 4): a windowed sinc over `TP_TAPS` samples, each phase normalised to unity gain
-fn tp_kernel() -> [[f32; TP_TAPS]; 3] {
-    let half = TP_HALF as f64;
+fn tp_kernel(half_len: usize) -> [[f32; TP_TAPS]; 3] {
+    let half = half_len as f64;
+    let taps_len = 2 * half_len;
     let mut k = [[0.0f32; TP_TAPS]; 3];
     for (phase, row) in k.iter_mut().enumerate() {
         let frac = (phase + 1) as f64 / 4.0;
         let mut taps = [0.0f64; TP_TAPS];
-        for (j, tap) in taps.iter_mut().enumerate() {
+        for (j, tap) in taps[..taps_len].iter_mut().enumerate() {
             // the distance from the tap's sample to the interpolated point
             let d = half - 1.0 + frac - j as f64;
             let pi_d = std::f64::consts::PI * d;
@@ -731,8 +752,8 @@ fn tp_kernel() -> [[f32; TP_TAPS]; 3] {
             let window = 0.5 + 0.5 * (pi_d / (half + 1.0)).cos();
             *tap = sinc * window;
         }
-        let sum: f64 = taps.iter().sum();
-        for (j, tap) in taps.iter().enumerate() {
+        let sum: f64 = taps[..taps_len].iter().sum();
+        for (j, tap) in taps[..taps_len].iter().enumerate() {
             row[j] = (tap / sum) as f32;
         }
     }
@@ -824,18 +845,21 @@ pub struct Maximizer {
     compare: Compare,
     /// the least gain and the peak of the output since the last frame of the window
     meter: [f32; 2],
+    /// LOW LATENCY: the shorter windows
+    low: bool,
 }
 
 impl Maximizer {
-    fn new(knobs: Knobs<11>, mode: Mode, rate: u32) -> Maximizer {
+    fn new(knobs: Knobs<11>, mode: Mode, rate: u32, low: bool) -> Maximizer {
         Maximizer {
             knobs,
             rate,
-            core: Core::new(mode, rate),
-            stage: TruePeak::new(),
+            core: Core::new(mode, rate, low),
+            stage: TruePeak::new(if low { LOW_TP_HALF } else { TP_HALF }),
             dither: Dither { state: 0x2545_f491 },
             compare: Compare::new(rate),
             meter: [1.0, 0.0],
+            low,
         }
     }
 
@@ -876,7 +900,7 @@ impl Maximizer {
 impl Effect for Maximizer {
     /// The mode's own delay plus the true-peak stage's, as the stage always runs its look-ahead
     fn latency(&self) -> u32 {
-        (self.core.latency() + TP_LATENCY) as u32
+        (self.core.latency() + 2 * self.stage.half) as u32
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -896,7 +920,7 @@ impl Effect for Maximizer {
                 let p = self.params_at(f, n);
                 self.configure(&p);
             }
-            let latency = self.core.delay() + TP_LATENCY as f32;
+            let latency = self.core.delay() + (2 * self.stage.half) as f32;
             let x = *frame;
             let (y, g_mode) = self.core.frame(x);
             let (z, g_stage) = self.stage.frame(y, true_peak);
@@ -917,6 +941,9 @@ impl Effect for Maximizer {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
+        if old.low != self.low {
+            return false;
+        }
         self.knobs.adopt(&old.knobs);
         self.core.adopt(&mut old.core);
         std::mem::swap(&mut self.stage, &mut old.stage);
@@ -936,6 +963,7 @@ impl Effect for Maximizer {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let mode = StateView::new(state).choice("mode", Mode::from_key)?;
+    let low = low_latency::read(state)?;
     let rate = cx.spec.sample_rate;
-    EffectProcessor::build(cx, || Ok(Maximizer::new(knobs, mode, rate)))
+    EffectProcessor::build(cx, || Ok(Maximizer::new(knobs, mode, rate, low)))
 }
