@@ -291,6 +291,28 @@ struct Item {
     description: Option<SharedString>,
 }
 
+/// The choices of the fields a way to start an instrument sets (the Sampler's source and kit), for its card's picture:
+/// the keys of the kits are the tables' own, kept for the program's life
+fn picture_fields(state: Option<&Value>) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    for key in ["format", "kit"] {
+        if let Some(v) = state.and_then(|s| s.get(key)).and_then(Value::as_text) {
+            static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+            let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+            let text = match kept.iter().find(|k| **k == v) {
+                Some(k) => *k,
+                None => {
+                    let leaked: &'static str = Box::leak(v.to_owned().into_boxed_str());
+                    kept.push(leaked);
+                    leaked
+                }
+            };
+            out.push((if key == "format" { "format" } else { "kit" }, text));
+        }
+    }
+    out
+}
+
 /// Plugins the explorers never list: test fixtures
 const HIDDEN: &[&str] = &["testsine", "modeling-test"];
 
@@ -715,14 +737,14 @@ impl EffectPicker {
 
     /// Starts drawing the pictures of the units shown that have none yet, a few at a time, in the order they are shown
     fn pump(&mut self, cx: &mut Context<Self>) {
-        let wanted: Vec<Arc<str>> = self
+        let wanted: Vec<(Arc<str>, Arc<str>, Vec<(&'static str, &'static str)>)> = self
             .shown()
             .into_iter()
-            // (a way to start the Sampler has no face of its own: its card is the generic plate)
-            .filter(|i| i.state.is_none() && lm_gui_plugins::thumbs::has_faceplate(&i.plugin))
-            .map(|i| i.plugin.clone())
+            // (a way to start the Sampler has the Sampler's face, in that source)
+            .filter(|i| lm_gui_plugins::thumbs::has_faceplate(&i.plugin))
+            .map(|i| (i.id.clone(), i.plugin.clone(), picture_fields(i.state.as_ref())))
             .collect();
-        for id in wanted {
+        for (id, plugin_id, fields) in wanted {
             let busy = {
                 let pics = cx.default_global::<Pictures>();
                 if pics.drawing >= DRAWING_AT_ONCE {
@@ -733,7 +755,7 @@ impl EffectPicker {
             if busy {
                 continue;
             }
-            let defaults: lm_gui_plugins::thumbs::Defaults = schema_of(&self.core, &id, cx)
+            let defaults: lm_gui_plugins::thumbs::Defaults = schema_of(&self.core, &plugin_id, cx)
                 .map(|s| s.params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect())
                 .unwrap_or_default();
             let svg = cx.svg_renderer();
@@ -741,7 +763,7 @@ impl EffectPicker {
             // (LM_PICKER, the screenshots' hook: a window nobody looks at is not painted, so the pictures are drawn
             // before its first frame)
             if std::env::var_os("LM_PICKER").is_some() {
-                let image = lm_gui_plugins::thumbs::render(&id, &defaults, width, &svg);
+                let image = lm_gui_plugins::thumbs::render_with(&plugin_id, &defaults, &fields, width, &svg);
                 cx.default_global::<Pictures>().by_plugin.insert(id, image.map_or(Picture::Failed, Picture::Ready));
                 continue;
             }
@@ -749,10 +771,10 @@ impl EffectPicker {
             pics.by_plugin.insert(id.clone(), Picture::Drawing);
             pics.drawing += 1;
             cx.spawn(async move |this, cx| {
-                let plugin = id.clone();
+                let plugin = plugin_id.clone();
                 let image = cx
                     .background_executor()
-                    .spawn(async move { lm_gui_plugins::thumbs::render(&plugin, &defaults, width, &svg) })
+                    .spawn(async move { lm_gui_plugins::thumbs::render_with(&plugin, &defaults, &fields, width, &svg) })
                     .await;
                 cx.update(|app| {
                     let pics = app.default_global::<Pictures>();
@@ -826,15 +848,14 @@ impl EffectPicker {
     /// the generic plate with the name for a unit without a face
     fn picture(&self, item: &Item, cx: &App) -> gpui::AnyElement {
         let plate = |w: f32, h: f32| div().w(px(w)).h(px(h)).flex().items_center().justify_center();
-        let face = item.state.is_none().then_some(&item.plugin);
-        let Some((fw, fh)) = face.and_then(|p| lm_gui_plugins::thumbs::faceplate_size(p)) else {
+        let Some((fw, fh)) = lm_gui_plugins::thumbs::faceplate_size(&item.plugin) else {
             return generic_plate(&item.name, PICTURE_W, PLATE_H);
         };
         // the card's full width, at the unit's own aspect ratio
         // (a panel of its own, nearly square, is held to a height: it is a card, not the unit)
         let k = (PICTURE_W / fw).min(PICTURE_MAX_H / fh);
         let (w, h) = ((fw * k).round(), (fh * k).round());
-        match cx.try_global::<Pictures>().and_then(|p| p.by_plugin.get(&item.plugin)) {
+        match cx.try_global::<Pictures>().and_then(|p| p.by_plugin.get(&item.id)) {
             Some(Picture::Ready(image)) => {
                 plate(w, h).child(img(image.clone()).w(px(w)).h(px(h)).object_fit(ObjectFit::Fill)).into_any_element()
             }

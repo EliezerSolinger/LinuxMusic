@@ -37,6 +37,7 @@ pub mod raster;
 pub mod spec;
 pub mod thumbs;
 pub mod widgets;
+pub mod zynface;
 
 use gpui::{AnyView, App, AppContext, Entity, Window};
 use lm_port::NodeId;
@@ -47,11 +48,14 @@ pub use panel::{PanelEvent, PluginPanel};
 
 /// Whether the plugin has its own panel (else the window shows the generic editor)
 pub fn has_panel(plugin: &str) -> bool {
-    panels::spec(plugin).is_some()
+    panels::spec(plugin).is_some() || plugin == zynface::ID
 }
 
 /// The panel's fixed size in logical pixels (the legacy view's)
 pub fn panel_size(plugin: &str) -> Option<(f32, f32)> {
+    if plugin == zynface::ID {
+        return Some(zynface::SIZE);
+    }
     panels::spec(plugin).map(|s| s.size)
 }
 

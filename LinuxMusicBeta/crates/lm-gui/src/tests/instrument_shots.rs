@@ -25,10 +25,8 @@ fn port_with(root: &std::path::Path, plugin: &str, state: Option<Value>) -> (Box
     let config = lm_session::SessionConfig::headless(root.join("untitled")).expect("config");
     let session = lm_session::Session::new(config).expect("a session");
     let mut port = lm_session::LocalPort::new(session);
-    let instrument = Value::object([
-        ("plugin", Value::text(plugin)),
-        ("state", state.unwrap_or_else(Value::empty_object)),
-    ]);
+    let instrument =
+        Value::object([("plugin", Value::text(plugin)), ("state", state.unwrap_or_else(Value::empty_object))]);
     let node = Value::object([("name", Value::text(plugin)), ("instrument", instrument)]);
     let index = crate::model::tracks(port.root()).len();
     let op = EditOp::Insert { temp: 0, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index, node };
@@ -77,9 +75,174 @@ fn instrument_shot(dir: &std::path::Path, name: &str, plugin: &str, state: Optio
     let _ = std::fs::remove_dir_all(&scratch);
 }
 
+/// Every instrument of the explorer in its window (LM_SHOTS): `instrument-<id>.png`; the Baixo LM in two models
 #[test]
-fn baixo_lm_window() {
+fn instrument_windows() {
     let Some(dir) = shots_dir() else { return };
+    let dir = dir.join("windows");
     std::fs::create_dir_all(&dir).unwrap();
+    let model = |m: &str| Some(Value::object([("model", Value::text(m))]));
     instrument_shot(&dir, "baixo-lm", "baixo-lm", None);
+    instrument_shot(&dir, "baixo-lm-jazz", "baixo-lm", model("jazz"));
+    instrument_shot(&dir, "baixo-lm-stingray", "baixo-lm", model("stingray"));
+    for id in [
+        "cmtanalogue",
+        "lb302",
+        "monstro",
+        "tripleoscillator",
+        "bitinvader",
+        "cmtphasemod",
+        "organic",
+        "watsyn",
+        "xpressive",
+        "zyn",
+        "cmtorgan",
+        "chaososc",
+        "sampler",
+        "slicert",
+        "kicker",
+        "syndrum",
+        "freeboy",
+        "nes",
+        "opulenz",
+        "sid",
+        "sfxr",
+        "mallets",
+        "vibed",
+    ] {
+        instrument_shot(&dir, id, id, None);
+    }
+    let format = |f: &str| Some(Value::object([("format", Value::text(f))]));
+    instrument_shot(&dir, "sampler-audio", "sampler", format("audio"));
+    instrument_shot(&dir, "sampler-sf2", "sampler", format("sf2"));
+    instrument_shot(&dir, "sampler-pads", "sampler", format("pads"));
+}
+
+/// The instrument explorer's cards, a shot for each subcategory (LM_SHOTS): `cards-<category>-<sub>.png`
+#[test]
+fn explorer_cards() {
+    let Some(dir) = shots_dir() else { return };
+    let dir = dir.join("cards");
+    std::fs::create_dir_all(&dir).unwrap();
+    // (run with LM_PICKER=1: the pictures are drawn before the first frame, nobody looks at the window until it is
+    // captured)
+    let scratch = dir.join("scratch");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch).unwrap();
+    let mut cx = context();
+    let config = lm_session::SessionConfig::headless(scratch.join("untitled")).expect("config");
+    let port: Box<dyn CorePort> =
+        Box::new(lm_session::LocalPort::new(lm_session::Session::new(config).expect("a session")));
+    let prefs = port.preferences().clone();
+    cx.update(|cx| workspace::start(cx, &prefs));
+    let core = cx.update(|cx| cx.new(|cx| crate::core::Core::new(port, cx)));
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let s2 = slot.clone();
+    let handle = cx
+        .open_window(
+            size(px(crate::screens::effect_picker::WINDOW_W), px(crate::screens::effect_picker::WINDOW_H)),
+            move |window, cx| {
+                let p = cx.new(|cx| {
+                    crate::screens::effect_picker::EffectPicker::new(
+                        core.clone(),
+                        crate::screens::effect_picker::Target::NewTrack,
+                        window,
+                        cx,
+                    )
+                });
+                *s2.borrow_mut() = Some(p.clone());
+                cx.new(|cx| Root::new(p, window, cx))
+            },
+        )
+        .expect("the window opens");
+    cx.run_until_parked();
+    let picker = slot.borrow_mut().take().unwrap();
+    let w: AnyWindowHandle = handle.into();
+    let folders = picker.read_with(&cx, |p, _| p.folder_list());
+    for (cat, _, _) in folders.iter().map(|f| (f.0.clone(), 0, 0)) {
+        let subs = picker.read_with(&cx, |p, _| p.sub_list(&cat));
+        for sub in subs.iter().map(|s| s.0.clone()) {
+            picker.update(&mut cx, |p, cx| p.choose_sub(&cat, &sub, cx));
+            cx.run_until_parked();
+            super::shots::save(&mut cx, w, &dir, &format!("cards-{cat}-{sub}"));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&scratch);
+}
+
+// ---- the faces of the instruments the user can add -----------------------------------------------------------------
+
+use gpui::{TestAppContext, VisualTestContext};
+
+use crate::core::Core;
+use crate::model;
+
+fn core_of(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Entity<Core> {
+    ws.read_with(cx, |ws, _| ws.core.clone())
+}
+
+/// A track with `plugin` made on the real session of the window, the instrument window opened on it
+fn open_instrument(ws: &Entity<Workspace>, cx: &mut VisualTestContext, plugin: &str) -> lm_port::NodeId {
+    let core = core_of(ws, cx);
+    let instrument = Value::object([("plugin", Value::text(plugin)), ("state", Value::empty_object())]);
+    let node = Value::object([("name", Value::text(plugin)), ("instrument", instrument)]);
+    let index = core.read_with(cx, |c, _| model::tracks(c.port().root()).len());
+    let op = EditOp::Insert { temp: 0, parent: Ref::Id(lm_port::ROOT), list: "tracks".into(), index, node };
+    core.update(cx, |c, _| {
+        let _ = c.port_mut().apply(Label::new("Add instrument track"), vec![op]);
+    });
+    let track = core.read_with(cx, |c, _| model::tracks(c.port().root()).last().expect("the track").id);
+    ws.update_in(cx, |ws, window, cx| ws.open(Screen::Instrument, Some(track), window, cx));
+    cx.run_until_parked();
+    track
+}
+
+/// The Baixo LM's window shows the whole face: the panel is in the window, not cut off by its right edge, and the
+/// window does not keep redrawing while nothing moves
+#[gpui::test]
+fn the_baixo_lm_window_shows_its_face_whole_and_is_idle(cx: &mut TestAppContext) {
+    let song = crate::tests_app::folder("baixo-face");
+    let (ws, cx) = crate::tests_app::open_real(cx, &song);
+    open_instrument(&ws, cx, "baixo-lm");
+    // (the width the dock gives is measured on a frame and the zoom follows on the next)
+    for _ in 0..3 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(50));
+        cx.run_until_parked();
+    }
+    let face = cx.debug_bounds("panel-baixo-lm").expect("the Baixo LM's face is drawn");
+    let viewport = cx.update(|window, _| window.viewport_size());
+    assert!(face.right() <= viewport.width, "the face is cut by the window's edge: {face:?} in {viewport:?}");
+    assert!(face.size.width > gpui::px(300.), "{face:?}");
+    // idle: after the frames settle, nothing asks for another one
+    let before = crate::screens::instrument::RENDERS.with(std::cell::Cell::get);
+    for _ in 0..4 {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        cx.run_until_parked();
+    }
+    let after = crate::screens::instrument::RENDERS.with(std::cell::Cell::get);
+    assert!(after - before <= 2, "an idle window keeps redrawing: {before} -> {after}");
+}
+
+/// Every instrument of the explorer has its own face in the instrument window and its own picture on its card: the
+/// Sampler's ways to start have the Sampler's face (in their own source), and the fixtures are not listed
+#[gpui::test]
+fn every_instrument_of_the_explorer_has_a_face_and_a_card_picture(cx: &mut TestAppContext) {
+    let song = crate::tests_app::folder("instrument-faces");
+    let (_ws, cx) = crate::tests_app::open_real(cx, &song);
+    super::click(cx, "add-instrument-track");
+    let picker = cx.update(|_, app| crate::screens::effect_picker::current(app)).expect("the explorer is open").0;
+    let ids = picker.read_with(cx, |p, _| p.shown_ids());
+    assert!(ids.len() > 40, "{ids:?}");
+    let mut missing = Vec::new();
+    for id in &ids {
+        let plugin = id.split('/').next().unwrap_or(id);
+        if !lm_gui_plugins::has_panel(plugin) {
+            missing.push(format!("{id}: no face"));
+        }
+        if !lm_gui_plugins::thumbs::has_faceplate(plugin) {
+            missing.push(format!("{id}: no card picture"));
+        }
+    }
+    assert!(missing.is_empty(), "{missing:?}");
+    assert!(!ids.iter().any(|i| i == "testsine" || i == "modeling-test"), "the fixtures are hidden");
 }

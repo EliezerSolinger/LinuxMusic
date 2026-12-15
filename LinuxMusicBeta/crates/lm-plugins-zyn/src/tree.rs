@@ -1208,6 +1208,19 @@ pub fn default_item_value() -> Value {
     item_value(&KitItem { enabled: true, add: Some(AddParams::default()), ..KitItem::default() }, &Customs::default())
 }
 
+/// The value of an engine of an item at its defaults (`add`, `sub` or `pad`): what the face puts in an item to turn
+/// the engine on
+pub fn default_engine_value(engine: &str) -> Option<Value> {
+    let it = KitItem {
+        enabled: true,
+        add: Some(AddParams::default()),
+        sub: Some(SubParams::default()),
+        pad: Some(PadParams::default()),
+        ..KitItem::default()
+    };
+    item_value(&it, &Customs::default()).get(engine).cloned()
+}
+
 /// An empty effect slot's value
 pub fn default_effect_value() -> Value {
     effect_value(&EffectParams::default())

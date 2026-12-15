@@ -21,7 +21,7 @@ use lm_port::{EditOp, Feed, HostTime, Label, NodeId, PathStep, Ref, Resource, Ta
 use lm_time::TempoMap;
 
 use crate::actions::{
-    ArrCopy, ArrCut, ArrPaste, BarLeft, BarRight, DeleteItem, NudgeLeft, NudgeLeftFine, NudgeRight, NudgeRightFine, Duplicate, EmptyItem, Glue, InsertBar, OpenItem,
+    ArrCopy, ArrCut, ArrPaste, BarLeft, BarRight, DeleteItem, NudgeLeft, NudgeLeftFine, NudgeRight, NudgeRightFine, SlipEarlier, SlipEarlierFine, SlipLater, SlipLaterFine, Duplicate, EmptyItem, Glue, InsertBar, OpenItem,
     RemoveBar, SelectAllItems, SelectNoItems, Split, TempoHere, ToolDraw, ToolKnife, ToolSelect, ZoomIn, ZoomOut,
     ZoomReset,
 };
@@ -85,6 +85,8 @@ enum ItemZone {
     ResizeEnd,
     /// the left edge: trims the start, the content stays (F-CLP-003)
     TrimStart,
+    /// Alt+drag on an audio item: the sound slides inside the item, which stays where it is (slip edit)
+    Slip,
 }
 
 struct ItemDrag {
@@ -96,6 +98,8 @@ struct ItemDrag {
     length: i64,
     /// the other selected items and their starts, moved with it
     others: Vec<(NodeId, i64)>,
+    /// A slip's takes and their source offsets when the drag began
+    lanes: Vec<(NodeId, i64)>,
     /// None for a copy: nothing changes until the button goes up (F-CLP-005)
     gesture: Option<Gesture>,
     /// Ctrl+drag on a selected item: the copy (F-CLP-005)
@@ -378,6 +382,21 @@ impl CompositionPage {
         }
         let items = Value::list(ids.iter().map(|i| Value::text(i.to_string())));
         self.action("clip.relocate", Value::object([("items", items), ("delta", Value::int(delta))]), cx);
+    }
+
+    /// The content of the selected audio items by `ms` milliseconds inside them (positive: the sound goes later), the
+    /// items staying where they are (REAPER's slip edit)
+    fn slip(&mut self, ms: i64, cx: &mut Context<Self>) {
+        let mut ids: Vec<NodeId> = self.ed.selection.iter().copied().collect();
+        if ids.is_empty() {
+            ids.extend(self.selected_item);
+        }
+        if ids.is_empty() {
+            return;
+        }
+        let rate = i64::from(self.core.read(cx).port().telemetry().position.sample_rate);
+        let items = Value::list(ids.iter().map(|i| Value::text(i.to_string())));
+        self.action("clip.slip", Value::object([("items", items), ("frames", Value::int(rate * ms / 1000))]), cx);
     }
 
     fn toggle(&mut self, track: NodeId, key: &str, now: bool, cx: &mut Context<Self>) {
@@ -670,6 +689,10 @@ impl Render for CompositionPage {
             .on_action(cx.listener(|p, _: &Glue, _, cx| p.glue(cx)))
             .on_action(cx.listener(|p, _: &SelectAllItems, _, cx| p.select_all(cx)))
             .on_action(cx.listener(|p, _: &SelectNoItems, _, cx| p.select_none(cx)))
+            .on_action(cx.listener(|p, _: &SlipEarlier, _, cx| p.slip(-10, cx)))
+            .on_action(cx.listener(|p, _: &SlipLater, _, cx| p.slip(10, cx)))
+            .on_action(cx.listener(|p, _: &SlipEarlierFine, _, cx| p.slip(-1, cx)))
+            .on_action(cx.listener(|p, _: &SlipLaterFine, _, cx| p.slip(1, cx)))
             .on_action(cx.listener(|p, _: &NudgeLeft, _, cx| p.nudge(-10, cx)))
             .on_action(cx.listener(|p, _: &NudgeRight, _, cx| p.nudge(10, cx)))
             .on_action(cx.listener(|p, _: &NudgeLeftFine, _, cx| p.nudge(-1, cx)))
@@ -2030,32 +2053,33 @@ impl CompositionPage {
                 let mut bg = c(col);
                 bg.a = if on { 0.85 } else { 0.22 };
                 let x0 = xa.max(0.0);
+                let width = (xz.min(2400.0) - x0).max(1.0);
+                // the tag lives in the band's own strip, below the bar numbers: whole when it fits, the first letter
+                // when narrow, none when the band is a sliver
+                let tag = if width > 40.0 {
+                    Some(tag.to_string())
+                } else if width > 12.0 {
+                    tag.chars().next().map(String::from)
+                } else {
+                    None
+                };
                 overlays.push(
                     div()
                         .absolute()
-                        .top(px(12.0 + row as f32 * 5.0))
+                        .top(px(14.0 + row as f32 * 8.0))
                         .left(px(x0))
-                        .w(px((xz.min(2400.0) - x0).max(1.0)))
-                        .h(px(5.0))
+                        .w(px(width))
+                        .h(px(8.0))
                         .bg(bg)
+                        .overflow_hidden()
+                        .pl(px(3.))
+                        .text_size(px(7.0))
+                        .line_height(px(8.0))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(c(if on { THEME.on_accent } else { THEME.text3 }))
+                        .when_some(tag, |d, t| d.child(t))
                         .into_any_element(),
                 );
-                if xz - x0 > 44.0 {
-                    overlays.push(
-                        div()
-                            .absolute()
-                            .top(px(2.0 + row as f32 * 0.0))
-                            .left(px(x0 + 2.0 + row as f32 * 36.0))
-                            .px(px(3.))
-                            .rounded(px(2.))
-                            .bg(bg)
-                            .text_size(px(8.))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(c(if on { THEME.on_accent } else { THEME.text3 }))
-                            .child(tag)
-                            .into_any_element(),
-                    );
-                }
             }
         }
         // the lane's line (steps and ramps); the points and their labels are the lane's overlay (tempo.rs)
@@ -2115,6 +2139,10 @@ impl CompositionPage {
             .relative()
             .overflow_hidden()
             .bg(c(THEME.bg1))
+            // sliding the content: the horizontal-resize cursor while it is dragged
+            .when(self.item_drag.as_ref().is_some_and(|d| d.zone == ItemZone::Slip), |d| {
+                d.cursor(gpui::CursorStyle::ResizeLeftRight)
+            })
             .on_scroll(cx.listener(Self::on_scroll))
             .on_pinch(cx.listener(Self::on_pinch))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_timeline_down))

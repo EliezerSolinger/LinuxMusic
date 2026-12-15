@@ -15,6 +15,8 @@ lm-port.workspace = true
 # The face reads the instrument's choices, knobs and string layout from the plugin (src/panels/baixo_lm.rs)
 lm-plugins-modeling.workspace = true
 lm-modeling = { path = "../lm-modeling" }
+# The Zyn face reads the default patch of the plugin's state (src/zynface)
+lm-plugins-zyn.workspace = true
 gpui.workspace = true
 # The legacy pixmaps (PNG) are decoded once and composited with the controls' drawing on the CPU (src/raster.rs)
 image = { workspace = true, features = ["png"] }

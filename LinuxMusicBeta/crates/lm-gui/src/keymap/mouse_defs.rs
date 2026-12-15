@@ -33,6 +33,13 @@ pub const MOUSE: &[MouseDef] = &[
         gestures: &["alt-drag", "secondary-drag"],
     },
     MouseDef {
+        id: "comp.item.slip",
+        ctx: "Composition",
+        label: "Slip the content inside the item",
+        target: "Audio item",
+        gestures: &["alt-drag"],
+    },
+    MouseDef {
         id: "comp.item.snap_edge",
         ctx: "Composition",
         label: "Edge on the grid",

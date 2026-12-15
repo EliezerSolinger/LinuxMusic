@@ -1400,6 +1400,32 @@ impl InstrumentWindow {
             return;
         }
         self.panel = want.and_then(|(node, plugin)| {
+            if &*plugin == lm_gui_plugins::zynface::ID {
+                // the Zyn's face is its own view (a deep state tree): its MIDI bindings and its preset keys
+                let entity = lm_gui_plugins::zynface::open(node, self.scx.core.clone(), cx);
+                let workspace = self.scx.workspace.clone();
+                let core = self.scx.core.clone();
+                let binding =
+                    cx.subscribe_in(&entity, window, move |_, _, e: &lm_gui_plugins::PanelEvent, window, cx| match e {
+                        lm_gui_plugins::PanelEvent::OpenBinding(target) => {
+                            crate::ui::midi::open_binding(&workspace, target.clone(), window, cx)
+                        }
+                        lm_gui_plugins::PanelEvent::OpenModulator(target) => {
+                            crate::ui::midi::open_modulator(&core, &workspace, target.clone(), window, cx)
+                        }
+                        lm_gui_plugins::PanelEvent::Grab(_) => {}
+                    });
+                let keys = cx.subscribe_in(&entity, window, |w, _, e: &lm_gui_plugins::zynface::ZynEvent, window, cx| {
+                    use lm_gui_plugins::zynface::ZynEvent as Ev;
+                    match e {
+                        Ev::Preset(d) => w.step_preset(*d, cx),
+                        // (a bank is a page of sixteen presets of the list)
+                        Ev::Bank(d) => w.step_preset(*d * 16, cx),
+                        Ev::Browse => w.scx.open(Screen::Browser, None, window, cx),
+                    }
+                });
+                return Some((node, plugin, entity.into(), Subscription::join(binding, keys)));
+            }
             let entity = lm_gui_plugins::open_entity(&plugin, node, self.scx.core.clone(), cx)?;
             let workspace = self.scx.workspace.clone();
             let core = self.scx.core.clone();
@@ -1927,6 +1953,7 @@ impl InstrumentWindow {
                 let room = self.panel_bounds.get().map_or(w, |b| b.size.width.as_f32());
                 let zoom = (room / w).clamp(0.25, 1.0);
                 let panel = view.clone().downcast::<lm_gui_plugins::PluginPanel<Core>>().ok();
+                let zyn = view.clone().downcast::<lm_gui_plugins::zynface::ZynFace<Core>>().ok();
                 let measure = self.panel_bounds.clone();
                 let me = cx.entity().downgrade();
                 out.push(
@@ -1943,10 +1970,13 @@ impl InstrumentWindow {
                                     let changed = measure.get().is_none_or(|o| o.size.width != b.size.width);
                                     measure.set(Some(b));
                                     let zoom = (b.size.width.as_f32() / w).clamp(0.25, 1.0);
-                                    let (panel, me) = (panel.clone(), me.clone());
+                                    let (panel, zyn, me) = (panel.clone(), zyn.clone(), me.clone());
                                     cx.defer(move |cx| {
                                         if let Some(panel) = panel {
                                             panel.update(cx, |p, cx| p.set_zoom(zoom, cx));
+                                        }
+                                        if let Some(zyn) = zyn {
+                                            zyn.update(cx, |p, cx| p.set_zoom(zoom, cx));
                                         }
                                         // the window lays out the panel's box again at the new zoom
                                         if changed {
@@ -3064,8 +3094,16 @@ fn paint_lfo(b: Bounds<Pixels>, shape: &str, speed: f64, amount: f64, window: &m
     }
 }
 
+/// How many times the window drew on this thread (the tests: an idle window draws no more)
+#[cfg(test)]
+thread_local! {
+    pub(crate) static RENDERS: Cell<usize> = const { Cell::new(0) };
+}
+
 impl Render for InstrumentWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        RENDERS.with(|n| n.set(n.get() + 1));
         // U38: the window follows the track by its feed, and closes when the track is gone
         if let Some(feed) = self.feed.as_mut() {
             let _ = self.scx.core.read(cx).port().drain(feed);

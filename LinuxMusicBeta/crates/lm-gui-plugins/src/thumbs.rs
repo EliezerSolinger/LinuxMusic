@@ -5,8 +5,8 @@
 //! through GPUI's renderer, so the whole thing can run on a background thread: [`render`] takes what it needs by value
 //! and touches no view.
 //!
-//! The fixed texts of a panel (its `labels`) are drawn by GPUI at paint time, not by the painter, so a picture of a
-//! unit that has them lacks those words; the faces draw their legends with the kit's stroke font and have them.
+//! The fixed texts of a panel (its `labels`) are drawn by GPUI at paint time, so the picture silk-screens them with
+//! the kit's stroke font (capitals); the faces draw their legends with that font already.
 
 use std::sync::Arc;
 
@@ -21,31 +21,52 @@ pub type Defaults = Vec<(&'static str, f64, f64, f64)>;
 /// The panel the plugin's faceplate is drawn from: its rack face, else its own panel when that is a rack unit, else
 /// its own panel when it has an artwork (a panel of its own look: the picture is its background)
 fn spec_of(plugin: &str) -> Option<&'static PanelSpec> {
-    crate::rack_face(plugin).or_else(|| {
-        crate::panels::spec(plugin).filter(|s| crate::rack_format_of(s.size).is_some() || s.background.is_some())
-    })
+    crate::rack_face(plugin).or_else(|| crate::panels::spec(plugin))
 }
 
 /// Whether the plugin has a faceplate to draw
 pub fn has_faceplate(plugin: &str) -> bool {
-    spec_of(plugin).is_some()
+    plugin == crate::zynface::ID || spec_of(plugin).is_some()
 }
 
 /// The faceplate's size in the rack's pixels (its proportions), `None` for a plugin without one
 pub fn faceplate_size(plugin: &str) -> Option<(f32, f32)> {
+    if plugin == crate::zynface::ID {
+        return Some(crate::zynface::SIZE);
+    }
     spec_of(plugin).map(|s| s.size)
 }
 
 /// The faceplate of `plugin` at its default parameters, `width` device pixels wide (its height follows its
 /// proportions); `None` for a plugin without a faceplate, or when drawing it failed. Pure: safe off the main thread
 pub fn render(plugin: &str, defaults: &Defaults, width: u32, svg: &SvgRenderer) -> Option<Arc<RenderImage>> {
+    render_with(plugin, defaults, &[], width, svg)
+}
+
+/// [`render`] with the choices of some fields shown (the Sampler's source format and kit of one of its ways to start)
+pub fn render_with(
+    plugin: &str,
+    defaults: &Defaults,
+    fields: &[(&'static str, &'static str)],
+    width: u32,
+    svg: &SvgRenderer,
+) -> Option<Arc<RenderImage>> {
+    if plugin == crate::zynface::ID {
+        return Some(crate::zynface::thumb(width));
+    }
     let spec = spec_of(plugin)?;
     let scale = width as f32 / spec.size.0;
     // a drawing that panics (a surface that expects a live frame) is a card without its picture, not a dead thread
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(spec, defaults, scale, svg))).ok().flatten()
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| draw(spec, defaults, fields, scale, svg))).ok().flatten()
 }
 
-fn draw(spec: &PanelSpec, defaults: &Defaults, scale: f32, svg: &SvgRenderer) -> Option<Arc<RenderImage>> {
+fn draw(
+    spec: &PanelSpec,
+    defaults: &Defaults,
+    fields: &[(&'static str, &'static str)],
+    scale: f32,
+    svg: &SvgRenderer,
+) -> Option<Arc<RenderImage>> {
     let mut out = Canvas::new(spec.size.0, spec.size.1, scale);
     out.fill_rect(0.0, 0.0, spec.size.0, spec.size.1, Rgba::hex(spec.fill));
     if let Some(bg) = spec.background_of(0) {
@@ -60,10 +81,20 @@ fn draw(spec: &PanelSpec, defaults: &Defaults, scale: f32, svg: &SvgRenderer) ->
             out.pixmap(crate::assets::image(bg), 0.0, 0.0, false);
         }
     }
-    // (only a rack unit has controls the painter draws as the rack does; a panel of its own look is its artwork)
-    if crate::rack_face(spec.plugin).is_some() || crate::rack_format_of(spec.size).is_some() {
-        let params = |key: &str| defaults.iter().find(|p| p.0 == key).map_or((0.0, 0.0, 1.0), |p| (p.1, p.2, p.3));
-        crate::rackkit::paint_controls(&mut out, spec, &params, &[]);
+    // the controls at their defaults over the plate or the artwork, then the panel's fixed texts (the live panel
+    // draws those with GPUI; here they are silk-screened with the kit's font, capitals only)
+    let params = |key: &str| defaults.iter().find(|p| p.0 == key).map_or((0.0, 0.0, 1.0), |p| (p.1, p.2, p.3));
+    crate::rackkit::paint_shown(&mut out, spec, &params, &crate::rackkit::Shown { fields, ..Default::default() });
+    for l in spec.labels.iter().filter(|l| l.view.is_none_or(|v| v == 0)) {
+        let text = l.text.show();
+        let mut size = (l.px * 0.6).max(4.0);
+        // (kept inside the plate: the live panel wraps a long text)
+        let room = (spec.size.0 - l.x - 2.0).max(8.0);
+        let width = crate::rackkit::text_width(&text, size);
+        if width > room {
+            size = (size * room / width).max(3.0);
+        }
+        crate::rackkit::text(&mut out, l.x, l.y, &text, size, l.color, crate::rackkit::Align::Left);
     }
     Some(out.into_image())
 }

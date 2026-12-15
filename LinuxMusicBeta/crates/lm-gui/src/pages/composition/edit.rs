@@ -749,7 +749,14 @@ impl CompositionPage {
             ItemZone::Move
         };
         let Some((_, it)) = self.selected(cx) else { return };
+        // Alt+drag on an audio item, away from its edges and handles: the content slips inside it
+        let zone = if audio && zone == ItemZone::Move && holds("comp.item.slip", &ev.modifiers) {
+            ItemZone::Slip
+        } else {
+            zone
+        };
         let start_value = match zone {
+            ItemZone::Slip => 0.0,
             ItemZone::Move | ItemZone::TrimStart => it.start as f64,
             ItemZone::ResizeEnd => it.length as f64,
             ItemZone::FadeIn => it.fade_in as f64,
@@ -776,6 +783,7 @@ impl CompositionPage {
             start_value,
             length: it.length,
             others,
+            lanes: it.lanes.iter().map(|l| (l.id, l.offset)).collect(),
             gesture,
             copy,
             ghost: None,
@@ -865,6 +873,19 @@ impl CompositionPage {
                 let my = ev.position.y.as_f32() - b.origin.y.as_f32();
                 let all: Vec<NodeId> = std::iter::once(item).chain(others.iter().map(|(i, _)| *i)).collect();
                 ghost = Some((new - sv as i64, self.move_targets(&all, my, cx).unwrap_or_default()));
+            }
+            ItemZone::Slip => {
+                // free of the grid: the pointer's distance in time, as the file's frames; no take goes before its
+                // file's first frame
+                let (start, lanes) = (
+                    self.selected(cx).map_or(0, |(_, it)| it.start),
+                    self.item_drag.as_ref().map(|d| d.lanes.clone()).unwrap_or_default(),
+                );
+                let frames = map.sample_at(start + dx as i64) - map.sample_at(start);
+                let frames = frames.min(lanes.iter().map(|(_, o)| *o).min().unwrap_or(0));
+                for (lane, offset) in lanes {
+                    ops.push(EditOp::set(lane, &["sourceOffset"], Value::int(offset - frames)));
+                }
             }
             ItemZone::ResizeEnd => {
                 let start = self.selected(cx).map_or(0, |(_, it)| it.start);
@@ -1650,7 +1671,13 @@ impl CompositionPage {
             .map(|(n, row)| {
                 let Some((label, cmd, enabled)) = row else { return Self::rule() };
                 let hint = hints::hint_of(&cmd, self.core.read(cx).port().preferences());
-                let row = Self::menu_row_hint(format!("clip-menu-{n}"), label, hint, enabled);
+                // the takes' commands are named, not numbered: the menu's length changes with the item
+                let id = match cmd {
+                    ClipCmd::CropToTake => "clip-menu-crop".to_owned(),
+                    ClipCmd::ExplodeTakes => "clip-menu-explode".to_owned(),
+                    _ => format!("clip-menu-{n}"),
+                };
+                let row = Self::menu_row_hint(id, label, hint, enabled);
                 if enabled {
                     row.on_click(
                         cx.listener(move |p, _, window, cx| p.run_clip_cmd(cmd, item, tick, track, window, cx)),

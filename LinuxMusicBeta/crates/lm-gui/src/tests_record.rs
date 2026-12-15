@@ -247,16 +247,95 @@ fn a_musician_overdubs_through_the_interface(cx: &mut TestAppContext) {
     keys(cx, "secondary-z");
     assert_eq!(tracks(&ws, cx)[1].items[0].start, start);
 
-    // crop to the active take: one layer left; undo brings the others back
-    core(&ws, cx).update(cx, |c, _| {
-        c.report(|pt| {
-            pt.run_action("clip.crop_to_take".into(), Value::object([("item", Value::text(item.id.to_string()))]))
+    // the item's menu (right button): crop to the active take leaves one layer, explode makes a track per take;
+    // each is one undo step
+    let right_click = |cx: &mut VisualTestContext, p: gpui::Point<gpui::Pixels>| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: p,
+            modifiers: Modifiers::none(),
+            button: gpui::MouseButton::Right,
+            click_count: 1,
+            first_mouse: false,
         });
-    });
+        cx.simulate_mouse_up(p, gpui::MouseButton::Right, Modifiers::none());
+        cx.run_until_parked();
+    };
+    let at = comp.read_with(cx, |c, _| c.item_point(item.id)).expect("the item is drawn");
+    right_click(cx, at);
+    click(cx, "clip-menu-crop");
     run_for(cx, Duration::from_millis(100));
     assert_eq!(tracks(&ws, cx)[1].items[0].lanes.len(), 1);
     keys(cx, "secondary-z");
     assert!(tracks(&ws, cx)[1].items[0].lanes.len() >= 3);
+    let n_tracks = tracks(&ws, cx).len();
+    let takes = tracks(&ws, cx)[1].items[0].lanes.len();
+    right_click(cx, at);
+    click(cx, "clip-menu-explode");
+    run_for(cx, Duration::from_millis(100));
+    assert_eq!(tracks(&ws, cx).len(), n_tracks + takes, "a track per take");
+    keys(cx, "secondary-z");
+    assert_eq!(tracks(&ws, cx).len(), n_tracks);
+
+    // slip: the sound moves inside the item (10 ms later with Alt+., 1 ms earlier with Shift+Alt+,), the item stays
+    comp.update(cx, |c, _| c.selected_item = Some(item.id));
+    let offset = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| tracks(ws, cx)[1].items[0].lanes[0].offset;
+    let (o0, start0) = (offset(&ws, cx), tracks(&ws, cx)[1].items[0].start);
+    keys(cx, "alt-.");
+    assert_eq!(offset(&ws, cx), o0 - 480, "10 ms at 48 kHz");
+    keys(cx, "shift-alt-,");
+    assert_eq!(offset(&ws, cx), o0 - 480 + 48, "1 ms the other way");
+    assert_eq!(tracks(&ws, cx)[1].items[0].start, start0, "the item stays");
+    keys(cx, "secondary-z");
+    keys(cx, "secondary-z");
+    assert_eq!(offset(&ws, cx), o0);
+    // and with the mouse: Alt+drag inside the item slides the sound, free of the grid, the item staying; one undo step
+    let alt = Modifiers { alt: true, ..Modifiers::none() };
+    let at = comp.read_with(cx, |c, _| c.item_point(item.id)).expect("the item is drawn");
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
+    for k in 1..=10 {
+        cx.simulate_mouse_move(point(at.x - px(4.0 * k as f32), at.y), gpui::MouseButton::Left, alt);
+    }
+    cx.simulate_mouse_up(point(at.x - px(40.0), at.y), gpui::MouseButton::Left, alt);
+    cx.run_until_parked();
+    // 40 px at 8 ticks a pixel, 25 frames a tick: the sound moved 8000 frames earlier in the item
+    assert!((offset(&ws, cx) - (o0 + 8000)).abs() <= 2, "{} -> {}", o0, offset(&ws, cx));
+    assert_eq!(tracks(&ws, cx)[1].items[0].start, start0, "the item stays");
+    keys(cx, "secondary-z");
+    assert_eq!(offset(&ws, cx), o0, "one undo step");
+
+    // punch in over part of a take, with a bar of pre-roll: a new track, armed alone, the punch region two beats
+    // inside bar 3, the cursor in bar 2
+    click(cx, "add-audio-track");
+    run_for(cx, Duration::from_millis(150));
+    let last = tracks(&ws, cx).len() - 1;
+    for t in tracks(&ws, cx) {
+        if t.armed {
+            click(cx, &format!("arm-{}", t.index));
+        }
+    }
+    click(cx, &format!("arm-{last}"));
+    set(&ws, cx, &["transport", "punch", "from"], Value::int(5760));
+    set(&ws, cx, &["transport", "punch", "to"], Value::int(7680));
+    set(&ws, cx, &["transport", "preRoll", "bars"], Value::int(1));
+    keys(cx, "secondary-shift-p");
+    assert!(model::song(&root(&ws, cx)).punch_on, "Ctrl/Cmd+Shift+P turns the punch on");
+    core(&ws, cx).update(cx, |c, _| c.port_mut().run_action("transport.locate".into(), Value::int(3840)).ok());
+    run_for(cx, Duration::from_millis(200));
+    keys(cx, "r");
+    run_until(cx, "the pre-roll is announced", |cx| telemetry(&ws, cx, |t| t.pre_roll));
+    run_until(cx, "recording", |cx| telemetry(&ws, cx, |t| t.position.recording));
+    run_until(cx, "past the punch", |cx| telemetry(&ws, cx, |t| t.position.samples > 8000 * 25));
+    keys(cx, "shift-space");
+    run_until(cx, "the punched take", |cx| tracks(&ws, cx)[last].items.len() == 1);
+    let punched = tracks(&ws, cx)[last].items[0].clone();
+    assert!(
+        (5700..=5760).contains(&punched.start),
+        "the item starts at the punch-in (less the latency): {}",
+        punched.start
+    );
+    assert_eq!(punched.length, 1920, "and is as long as the region");
+    keys(cx, "secondary-shift-p");
+    set(&ws, cx, &["transport", "preRoll", "bars"], Value::int(0));
 
     // four more overdubs on new tracks, each armed alone: the project stays responsive
     let mut worst = Duration::ZERO;
@@ -279,7 +358,7 @@ fn a_musician_overdubs_through_the_interface(cx: &mut TestAppContext) {
         }
         keys(cx, "shift-space");
         run_until(cx, "the overdub", |cx| tracks(&ws, cx)[count - 1].items.len() == 1);
-        assert_eq!(tracks(&ws, cx).len(), 3 + n);
+        assert_eq!(tracks(&ws, cx).len(), 4 + n);
     }
     assert!(worst < Duration::from_millis(250), "a frame took {worst:?} while recording");
 
@@ -440,10 +519,10 @@ mod shots {
         let mut s = session(&scratch.join("b"));
         transport(&mut s, &["loop", "on"], Value::bool(true));
         transport(&mut s, &["loop", "from"], Value::int(0));
-        transport(&mut s, &["loop", "to"], Value::int(3840));
+        transport(&mut s, &["loop", "to"], Value::int(7680));
         transport(&mut s, &["punch", "on"], Value::bool(true));
-        transport(&mut s, &["punch", "from"], Value::int(960));
-        transport(&mut s, &["punch", "to"], Value::int(2880));
+        transport(&mut s, &["punch", "from"], Value::int(1920));
+        transport(&mut s, &["punch", "to"], Value::int(6720));
         transport(&mut s, &["metronome", "countIn"], Value::int(1));
         let mut cx = context();
         let w = open(&mut cx, Box::new(LocalPort::new(s)));
@@ -452,16 +531,12 @@ mod shots {
         action(&mut cx, w, Box::new(crate::actions::Record));
         run_for(&mut cx, Duration::from_millis(700));
         shot(&mut cx, w, &dir, "06-count-in");
-        run_for(&mut cx, Duration::from_millis(7500));
+        run_for(&mut cx, Duration::from_millis(12000));
         shot(&mut cx, w, &dir, "07-loop-recording");
         action(&mut cx, w, Box::new(crate::actions::Stop));
         run_for(&mut cx, Duration::from_millis(2000));
         shot(&mut cx, w, &dir, "08-loop-takes-done");
-        for _ in 0..3 {
-            action(&mut cx, w, Box::new(crate::actions::ZoomIn));
-        }
-        run_for(&mut cx, Duration::from_millis(300));
-        shot(&mut cx, w, &dir, "09-zoomed-take-switch");
+
         let _ = std::fs::remove_dir_all(&scratch);
     }
 }
