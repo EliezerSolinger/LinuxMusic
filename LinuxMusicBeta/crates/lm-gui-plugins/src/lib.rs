@@ -135,6 +135,7 @@ pub fn rack_format_of(size: (f32, f32)) -> Option<(u8, RackWidth)> {
 pub fn rack_power(plugin: &str) -> Option<(f32, f32)> {
     match plugin {
         "la2a" => Some((643.0, 145.0)),
+        "gates-sta-level" => Some(panels::gates_sta_level::POWER_SWITCH),
         "maletomp" => Some(panels::rack::maletomp::POWER),
         "gx-ts9sim" => Some(panels::rack::ts9pedal::power()),
         _ => panels::calf::calf_power(plugin),
@@ -267,7 +268,7 @@ mod rack_tests {
         // window
         for id in plugins_with_panels() {
             let unit = match id {
-                "la2a" => Some((3, RackWidth::Full)),
+                "la2a" | "gates-sta-level" => Some((3, RackWidth::Full)),
                 "urei1176" | "neve33609" | "ssl-bus-comp" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" | "vx2000" | "mdx1400" | "distressor" => Some((1, RackWidth::Full)),

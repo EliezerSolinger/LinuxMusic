@@ -19,6 +19,10 @@ pub enum AnalogKnob {
     Urei1176Large,
     /// Its ATTACK and RELEASE: the same, small
     Urei1176Small,
+    /// The Gates Sta-Level's INPUT and OUTPUT: a black skirt under a brushed aluminium cap, a white line on the skirt
+    /// (the output's a little smaller)
+    GatesInput,
+    GatesOutput,
     /// The Fairchild 670's INPUT GAIN and THRESHOLD: a big black knurled knob, a white dot near its edge
     FairchildLarge,
     /// Its TIME CONSTANT: a black pointer knob ("chicken head"), turning with its steps
@@ -97,6 +101,8 @@ impl AnalogKnob {
             AnalogKnob::Trim => (24.0, 24.0),
             AnalogKnob::Urei1176Large => (52.0, 52.0),
             AnalogKnob::Urei1176Small => (28.0, 28.0),
+            AnalogKnob::GatesInput => (96.0, 96.0),
+            AnalogKnob::GatesOutput => (88.0, 88.0),
             AnalogKnob::FairchildLarge => (70.0, 70.0),
             AnalogKnob::FairchildPointer | AnalogKnob::FairchildMode => (44.0, 44.0),
             AnalogKnob::DbxRed | AnalogKnob::DbxBlue | AnalogKnob::DbxGreen => (30.0, 30.0),
@@ -939,6 +945,8 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             pointer(c, center, 20.0, if right { 40.0 } else { -40.0 }, enabled);
         }
         AnalogKnob::Urei1176Small => aluminium(c, center, 12.5, 7.5, angle as f32, enabled),
+        AnalogKnob::GatesInput => aluminium(c, center, 44.0, 29.0, angle as f32, enabled),
+        AnalogKnob::GatesOutput => aluminium(c, center, 40.0, 26.0, angle as f32, enabled),
         AnalogKnob::NeveThreshold
         | AnalogKnob::NeveLimitThreshold
         | AnalogKnob::NeveRecovery

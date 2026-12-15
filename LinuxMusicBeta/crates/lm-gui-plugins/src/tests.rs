@@ -904,6 +904,11 @@ fn neve33609(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn gates_sta_level(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::gates_sta_level::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn fairchild670(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
 }

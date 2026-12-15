@@ -30,6 +30,7 @@ pub mod dbx231;
 pub mod dbx_xl;
 pub mod distressor;
 pub mod fairchild670;
+pub mod gates_sta_level;
 pub mod fender6g15;
 pub mod pultec_eqp1a;
 pub mod pultec_eqh2;
@@ -108,6 +109,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (delay::ID, || &delay::PANEL),
     (la2a::ID, || &la2a::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
+    (gates_sta_level::ID, || &gates_sta_level::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
     (api560::ID, || &api560::PANEL),
     (dbx231::ID, || &dbx231::PANEL),
@@ -177,6 +179,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     delay::ASSETS,
     la2a::ASSETS,
     fairchild670::ASSETS,
+    gates_sta_level::ASSETS,
     dbx160x::ASSETS,
     api560::ASSETS,
     dbx231::ASSETS,
