@@ -51,6 +51,24 @@
 //! partial of the input as the vocoder hears it (MIDI, -1 for none, always -1 for the granular and AM modes), and the
 //! shift of the first voice in semitones.
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the windows are shorter, and the
+//! latency reported is the true one of the mode (granular at the default shift, 6972 samples, 145 ms, becomes 2048,
+//! 42.7 ms; the others below):
+//! - `phase`: 1024-point frames at 4x overlap (a delay of 1024, not 2048; the off mode reports 1536): bins are twice as wide (47 Hz), so the bass
+//!   is less resolved, which smears low notes and adds the phasiness of the vocoder below about 150 Hz;
+//! - `hq`: 2048 points at 8x (a delay of 2048, not 4096; the off mode reports 3840): the same resolution as `phase`, half the overlap, which is
+//!   half the work of the original and less of its smoothness;
+//! - `granular`: the taps read the ring nearer its write head, at a fixed mean age of 2048 samples (42.7 ms) instead of
+//!   `ring - depth` (6972 at the default +4 semitones, 4007 at the octave): the sweep, its crossfade and its rate are
+//!   the original's, so the sound is the same sound arriving earlier (to the fraction of a sample the shifted
+//!   interpolation changes). What is lost: the sweep needs `depth` samples of age, so the interval up is held at 7
+//!   semitones (the depth is at most 2045, 51 % of the rate; down to the octave is whole);
+//! - `am`: the buffer size is at most 3 (the ring offset 256, not 512 at the default 4; the knob above 3 is held there).
+//!
+//! The latency the low latency mode reports is the delay measured on a noise burst at no shift (the vocoder's whole
+//! frame, the AM's whole ring offset), which is more than the figures above that the originals report (`n - n/overlap`,
+//! half the offset): the off mode keeps reporting those. The click test of `tests/low_latency.rs` prints both.
+//!
 //! Settings: the original's LADSPA host reads its controls once per block; the port refreshes its settings on a
 //! 256-frame grid counted from the build (the renderer's blocks), so the granular mode's wandering phase is the
 //! original's in float, sample for sample.
@@ -63,6 +81,7 @@ use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::low_latency;
 
 pub const ID: &str = "pitchfamily";
 
@@ -107,13 +126,13 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: FRAME_BYTES }),
     build,
-    // a mode is a different algorithm (another engine): the unit is rebuilt, not adopted
-    tests: TestHints { no_adopt: &["mode"], ..TestHints::new() },
+    // a mode is a different algorithm (another engine), and the low latency mode another window: the unit is rebuilt, not adopted
+    tests: TestHints { no_adopt: &["mode", "lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:pitchfamily", 1)
+        NodeSchema::new("plugin:pitchfamily", 2)
             .param(ParamSpec::new(KEYS[RATIO], 0.5, 2.0, 1.26))
             .param(ParamSpec::new(KEYS[SEMITONE], -12.0, 12.0, 4.0).scale(Scale::Stepped).unit("st"))
             .param(ParamSpec::new(KEYS[RATE], -50.0, 100.0, 0.0).unit("%"))
@@ -129,7 +148,9 @@ fn schemas() -> Vec<NodeSchema> {
             .param(ParamSpec::new(KEYS[ROOT], 0.0, 11.0, 0.0).scale(Scale::Stepped))
             .param(ParamSpec::new(KEYS[FORMANT], 0.0, 1.0, 0.0).scale(Scale::Stepped))
             .field(FieldSpec::choice("mode", &MODE_KEYS, "granular"))
-            .field(FieldSpec::choice("scale", &SCALE_KEYS, "major")),
+            .field(FieldSpec::choice("scale", &SCALE_KEYS, "major"))
+            .field(low_latency::field())
+            .upgrade(1, low_latency::upgrade),
     ]
 }
 
@@ -512,6 +533,8 @@ impl Fft {
 const PM_BUFLEN: u64 = 16_027;
 const COS_TABLE: usize = 1024;
 const PM_FREQ: f32 = 6.0;
+/// The low latency mode's mean age of the taps, samples at 48 kHz
+const LOW_TAP_LATENCY: u64 = 2048;
 const ROOT_12_2: f32 = 1.059_463_094;
 
 struct Tap {
@@ -528,10 +551,15 @@ struct Tap {
     dry: f32,
     wet: f32,
     half: f32,
+    /// LOW LATENCY: the taps read nearer the write head, at a fixed mean age (`LOW_TAP_LATENCY`)
+    low: bool,
+    /// what the low latency mode adds to the taps' read offset (0 when off), and the dry tap's offset
+    shift: f32,
+    dry_at: usize,
 }
 
 impl Tap {
-    fn new(sample_rate: u64) -> Self {
+    fn new(sample_rate: u64, low: bool) -> Self {
         let buflen = (2 * PM_BUFLEN * sample_rate / 192_000) as usize;
         // (the original's cosf of a double argument: rounded to float first, then the float cosine)
         let cos_table = (0..COS_TABLE)
@@ -550,6 +578,9 @@ impl Tap {
             dry: 0.0,
             wet: 0.0,
             half: buflen as f32 / 2.0,
+            low,
+            shift: 0.0,
+            dry_at: 0,
         }
     }
 
@@ -577,6 +608,11 @@ impl Tap {
 
     fn begin(&mut self, plan: &Plan) {
         let (rate, depth) = self.depth_for(plan);
+        // low latency: the sweep is read `buflen - L - depth` nearer the write head, so that its mean age is `L`; the
+        // depth is held where the sweep still has its first sample ahead of the head
+        let depth = if self.low { depth.min((self.low_latency() - 3) as f32) } else { depth };
+        self.shift = if self.low { self.buflen as f32 - self.low_latency() as f32 - depth } else { 0.0 };
+        self.dry_at = if self.low { self.buflen - self.low_latency() } else { depth as usize };
         self.depth = depth;
         self.sign = if rate > 0.0 { -1.0 } else { 1.0 };
         self.dry = db2lin(plan.dry.clamp(-90.0, 20.0));
@@ -592,8 +628,17 @@ impl Tap {
         }
     }
 
-    /// The latency the TAP reports: its ring less the mean tap offset (see the header)
+    /// The mean age of the sweep in the low latency mode, samples: 2048 at 48 kHz (a delay of 42.7 ms, and a depth of
+    /// 2045 at most: 51 % of the rate, a shift of 7 semitones up or the octave down)
+    fn low_latency(&self) -> usize {
+        (LOW_TAP_LATENCY * self.sample_rate / 48_000) as usize
+    }
+
+    /// The latency the TAP reports: its ring less the mean tap offset (see the header); the low latency mode's is fixed
     fn latency(&self) -> u32 {
+        if self.low {
+            return self.low_latency() as u32;
+        }
         (self.buflen as f32 - self.depth).max(0.0).round() as u32
     }
 
@@ -632,7 +677,7 @@ impl Tap {
         }
 
         let tap = |phase: f32| {
-            let fpos = self.depth * (1.0 - self.sign * (2.0 * phase / COS_TABLE as f32 - 1.0));
+            let fpos = self.depth * (1.0 - self.sign * (2.0 * phase / COS_TABLE as f32 - 1.0)) + self.shift;
             let n = fpos.floor();
             let rem = fpos - n;
             let off = if n > 0.0 { n as usize } else { 0 };
@@ -646,7 +691,7 @@ impl Tap {
         let c0 = self.cos_table[phase_am_0 as usize];
         let c1 = self.cos_table[phase_am_1 as usize];
         let c2 = self.cos_table[phase_am_2 as usize];
-        let dry_tap = self.read(self.depth as usize);
+        let dry_tap = self.read(self.dry_at);
         self.wet * ((1.0 + c0) * v0 + (1.0 + c1) * v1 + (1.0 + c2) * v2) + self.dry * dry_tap
     }
 }
@@ -655,6 +700,8 @@ impl Tap {
 /// output crossfades the two readers by the sine of their distance to the writer (cubic interpolation, a gain that
 /// moves every 16 samples).
 const DELAY_SIZE: usize = 8192;
+/// The AM's largest buffer size in the low latency mode
+const LOW_AM_SIZE: f32 = 3.0;
 
 struct Am {
     delay: Vec<f32>,
@@ -791,11 +838,13 @@ enum Engine {
 }
 
 impl Engine {
-    fn new(mode: Mode, sample_rate: u64) -> Self {
+    fn new(mode: Mode, sample_rate: u64, low: bool) -> Self {
         match mode {
+            Mode::Phase if low => Engine::Vocoder(Box::new(Vocoder::new(1024, 4, sample_rate as f64))),
+            Mode::Hq if low => Engine::Vocoder(Box::new(Vocoder::new(2048, 8, sample_rate as f64))),
             Mode::Phase => Engine::Vocoder(Box::new(Vocoder::new(2048, 4, sample_rate as f64))),
             Mode::Hq => Engine::Vocoder(Box::new(Vocoder::new(4096, 16, sample_rate as f64))),
-            Mode::Granular => Engine::Tap(Box::new(Tap::new(sample_rate))),
+            Mode::Granular => Engine::Tap(Box::new(Tap::new(sample_rate, low))),
             Mode::Am => Engine::Am(Box::new(Am::new())),
         }
     }
@@ -841,6 +890,17 @@ impl Engine {
         }
     }
 
+    /// The delay the engine really has, measured on a noise burst at no shift: the vocoder's whole frame, the AM's whole
+    /// ring offset (the numbers the LADSPA originals report are `n - n / overlap` and half the offset: short of it), the
+    /// TAP's ring less the mean offset of its taps. The low latency mode reports these
+    fn true_latency(&self) -> u32 {
+        match self {
+            Engine::Vocoder(v) => v.n as u32,
+            Engine::Tap(t) => t.latency(),
+            Engine::Am(a) => a.delay_ofs,
+        }
+    }
+
     /// The shift the block's plan makes, in semitones (for the live frame)
     fn shift(&self, plan: &Plan) -> f32 {
         match self {
@@ -867,14 +927,16 @@ struct Pitch {
     latency: u32,
     shown: [f32; 3],
     peak: f32,
+    /// LOW LATENCY
+    low: bool,
 }
 
 impl Pitch {
-    fn new(knobs: Knobs<KNOBS>, mode: Mode, scale_is_minor: bool, sample_rate: u64) -> Self {
+    fn new(knobs: Knobs<KNOBS>, mode: Mode, scale_is_minor: bool, sample_rate: u64, low: bool) -> Self {
         let scale: &'static [u8] = if scale_is_minor { &MINOR } else { &MAJOR };
         let voices = [
-            [Engine::new(mode, sample_rate), Engine::new(mode, sample_rate)],
-            [Engine::new(mode, sample_rate), Engine::new(mode, sample_rate)],
+            [Engine::new(mode, sample_rate, low), Engine::new(mode, sample_rate, low)],
+            [Engine::new(mode, sample_rate, low), Engine::new(mode, sample_rate, low)],
         ];
         let mut unit = Self {
             knobs,
@@ -885,15 +947,18 @@ impl Pitch {
             latency: 0,
             shown: [0.0, -1.0, 0.0],
             peak: 0.0,
+            low,
         };
         unit.begin_block();
-        unit.latency = unit.voices[0][0].latency();
+        unit.latency = if low { unit.voices[0][0].true_latency() } else { unit.voices[0][0].latency() };
         unit
     }
 
     /// The plan of a voice from the knobs (voice 0: the mode's own interval; voice 1: the second interval)
     fn plan(&self, voice: usize) -> Plan {
         let k = &self.knobs;
+        // (the AM's grain, held at 3 in the low latency mode)
+        let size = if self.low { k.get(BUFFER).min(LOW_AM_SIZE) } else { k.get(BUFFER) };
         let plan = if voice == 0 {
             Plan {
                 ratio: k.get(RATIO) as f64,
@@ -903,7 +968,7 @@ impl Pitch {
                 wet: k.get(WET),
                 frequency: k.get(FREQUENCY),
                 cents: k.get(CENTS),
-                size: k.get(BUFFER),
+                size,
             }
         } else {
             let second = k.get(SECOND);
@@ -916,7 +981,7 @@ impl Pitch {
                 wet: k.get(WET),
                 frequency: f as f32,
                 cents: 0.0,
-                size: k.get(BUFFER),
+                size,
             }
         };
         plan
@@ -1007,7 +1072,7 @@ impl Effect for Pitch {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        if old.mode != self.mode {
+        if old.mode != self.mode || old.low != self.low {
             return false;
         }
         std::mem::swap(&mut self.voices, &mut old.voices);
@@ -1031,6 +1096,7 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     };
     let minor = view.choice("scale", scale_from_key)? > 0.5;
     let rate = u64::from(cx.spec.sample_rate);
-    EffectProcessor::build(cx, || Ok(Pitch::new(knobs, mode, minor, rate)))
+    let low = low_latency::read(state)?;
+    EffectProcessor::build(cx, || Ok(Pitch::new(knobs, mode, minor, rate, low)))
 }
 

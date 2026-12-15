@@ -123,6 +123,36 @@ pub fn tone_and_rest(x: &[f32], hz: f64) -> (f64, f64) {
     (10.0 * fund_power.max(1e-30).log10(), 10.0 * rest.log10())
 }
 
+/// [`tone_and_rest`] at the frequency near `hz` (within 1.5 %) where the tone is strongest
+pub fn tone_and_rest_near(x: &[f32], hz: f64) -> (f64, f64) {
+    let mut best = tone_and_rest(x, hz);
+    let mut f = hz * 0.985;
+    while f < hz * 1.015 {
+        let r = tone_and_rest(x, f);
+        if r.0 > best.0 {
+            best = r;
+        }
+        f += 0.5;
+    }
+    best
+}
+
+/// The spectrum near `hz` (within `width` Hz, on a 2 Hz grid): the centroid's error in cents against `hz`, and the
+/// strongest line's share of the power in the band, dB (0 for a pure tone, lower for a comb of lines)
+pub fn band_stats(x: &[f32], hz: f64, width: f64) -> (f64, f64) {
+    let (mut sum, mut moment, mut top) = (0.0f64, 0.0f64, 0.0f64);
+    let mut f = hz - width;
+    while f <= hz + width {
+        let p = 10f64.powf(tone_and_rest(x, f).0 / 10.0);
+        sum += p;
+        moment += p * f;
+        top = top.max(p);
+        f += 2.0;
+    }
+    let centroid = moment / sum;
+    (1200.0 * (centroid / hz).log2(), 10.0 * (top / sum).log10())
+}
+
 /// A throwaway timing: % of one core, for a stereo effect at 48 kHz, over `seconds` of the programme
 pub fn cpu_percent(d: &'static Descriptor, params: &[(&str, f64)], fields: &[(&str, &str)], keyed: bool, ch: usize) -> f64 {
     SRC.with(|s| s.set(programme));
@@ -631,5 +661,162 @@ mod psy_clipper {
         let off = cpu_percent(&DESCRIPTOR, &[("clip_level", 0.5)], &OFF, false, 2);
         let on = cpu_percent(&DESCRIPTOR, &[("clip_level", 0.5)], &LOW, false, 2);
         println!("CPU psyclipper: off {off:.2} %, on {on:.2} %");
+    }
+}
+
+mod pitch_family {
+    use super::*;
+    use lm_plugins_effects::pitch_family::DESCRIPTOR;
+
+    fn with<'a>(mode: &'a str, low: &'a str) -> [(&'a str, &'a str); 2] {
+        [("mode", mode), ("lowLatency", low)]
+    }
+
+    fn a440(f: u64, _c: usize) -> f32 {
+        0.5 * (std::f32::consts::TAU * 440.0 * f as f32 / RATE as f32).sin()
+    }
+
+    fn a110(f: u64, _c: usize) -> f32 {
+        0.5 * (std::f32::consts::TAU * 110.0 * f as f32 / RATE as f32).sin()
+    }
+
+    /// Settings that do not shift: the unit is a delay of its latency
+    fn unity(mode: &str) -> Vec<(&'static str, f64)> {
+        match mode {
+            "granular" => vec![("semitone", 0.0), ("rate", 0.0), ("dry", -90.0), ("wet", 0.0)],
+            "am" => vec![("frequency", 1.0), ("cents", 0.0)],
+            _ => vec![("ratio", 1.0)],
+        }
+    }
+
+    /// The lag (0..max) at which `out` best matches `input` (noise in, the output a delayed copy of it)
+    fn lag_of(input: &[f32], out: &[f32], max: usize) -> usize {
+        let n = 8_000;
+        let from = max + 2_000;
+        let mut best = (0usize, f64::MIN);
+        for lag in 0..max {
+            let mut acc = 0.0f64;
+            for i in 0..n {
+                acc += f64::from(input[from + i - lag]) * f64::from(out[from + i]);
+            }
+            if acc > best.1 {
+                best = (lag, acc);
+            }
+        }
+        best.0
+    }
+
+    fn a220(f: u64, _c: usize) -> f32 {
+        0.5 * (std::f32::consts::TAU * 220.0 * f as f32 / RATE as f32).sin()
+    }
+
+    fn noise_src(f: u64, c: usize) -> f32 {
+        0.3 * noise(f, c)
+    }
+
+    #[test]
+    fn off_is_the_state_without_the_field() {
+        for mode in ["phase", "hq", "granular", "am"] {
+            for params in [&[][..], &[("ratio", 1.5), ("semitone", -5.0), ("frequency", 0.8), ("voice2", 1.0)][..]] {
+                let a = render(&DESCRIPTOR, params, &[("mode", mode)], 1, false, 48_000, programme);
+                let b = render(&DESCRIPTOR, params, &with(mode, "off"), 1, false, 48_000, programme);
+                assert_eq!(a.out, b.out, "{mode}");
+                assert_eq!(a.latency, b.latency);
+            }
+        }
+    }
+
+    #[test]
+    fn the_latency_reported_is_the_delay_and_is_lower() {
+        for (mode, max_on) in [("phase", 1030u32), ("hq", 2050), ("granular", 2060), ("am", 260)] {
+            let mut lag = [0usize; 2];
+            let mut rep = [0u32; 2];
+            for (i, low) in ["off", "on"].iter().enumerate() {
+                let r = render(&DESCRIPTOR, &unity(mode), &with(mode, low), 1, false, 24_000, noise_src);
+                let input: Vec<f32> = (0..24_000).map(|f| noise_src(f, 0)).collect();
+                lag[i] = lag_of(&input, &r.out[0], 8_100);
+                rep[i] = r.latency;
+            }
+            println!("pitchfamily {mode}: reported off {} (measured {}), on {} (measured {})", rep[0], lag[0], rep[1], lag[1]);
+            // (the off mode reports the originals' figures, short of the measured delay for the vocoders and the AM; the
+            // low latency mode reports the measured one)
+            assert!((lag[1] as i64 - i64::from(rep[1])).abs() <= 4, "{mode} on: {} against {}", lag[1], rep[1]);
+            assert!((lag[0] as i64 - i64::from(rep[0])).abs() <= 520, "{mode} off: {} against {}", lag[0], rep[0]);
+            assert!(lag[1] * 3 / 2 <= lag[0], "{mode}: measured {lag:?}");
+            assert!(rep[1] <= max_on, "{mode}: {rep:?}");
+        }
+    }
+
+    /// The level of the shifted tone and what else is in the output (power, dB, over the tail), for a mode's shift
+    fn shifted(mode: &str, low: &str, params: &[(&str, f64)], src: Source, hz: f64) -> (f64, f64) {
+        let r = render(&DESCRIPTOR, params, &with(mode, low), 1, false, 96_000, src);
+        let (t, rest) = tone_and_rest_near(&r.out[0][30_000..90_000], hz);
+        (t, rest - t)
+    }
+
+    #[test]
+    fn the_loss_is_measured_and_held() {
+        // the vocoders: a 440 Hz tone up a major third, the shifted tone's level and what else is in the output
+        for mode in ["phase", "hq"] {
+            let params = vec![("ratio", 1.26)];
+            let hz = 440.0 * 1.26;
+            let (t_off, r_off) = shifted(mode, "off", &params, a440, hz);
+            let (t_on, r_on) = shifted(mode, "on", &params, a440, hz);
+            println!("pitchfamily {mode} 440 Hz +4 st: tone off {t_off:.1} dB, on {t_on:.1} dB; rest off {r_off:.1}, on {r_on:.1} dB under it");
+            assert!((t_on - t_off).abs() < 4.0, "{mode}: tone {t_off} {t_on}");
+            assert!(r_on < r_off + 15.0, "{mode}: rest {r_off} {r_on}");
+        }
+        // the granular shifter: the same sound, earlier (the sweep's schedule runs on the clock, so the two outputs are
+        // not copies of each other a delay apart, but each has the same lines: the strongest line's frequency and level)
+        for semitone in [4.0f64, -5.0, 7.0] {
+            let params = [("semitone", semitone), ("rate", 0.0), ("dry", -90.0), ("wet", 0.0)];
+            let hz = 440.0 * 2f64.powf(semitone / 12.0);
+            let mut line = [(0.0, 0.0); 2];
+            let mut lat = [0u32; 2];
+            for (i, low) in ["off", "on"].iter().enumerate() {
+                let r = render(&DESCRIPTOR, &params, &with("granular", low), 1, false, 120_000, a440);
+                let x = &r.out[0][40_000..100_000];
+                let (mut best_hz, mut best) = (0.0, -200.0);
+                let mut f = hz - 30.0;
+                while f <= hz + 30.0 {
+                    let t = tone_and_rest(x, f).0;
+                    if t > best {
+                        (best_hz, best) = (f, t);
+                    }
+                    f += 0.5;
+                }
+                line[i] = (best_hz, best);
+                lat[i] = r.latency;
+            }
+            println!(
+                "pitchfamily granular {semitone:+} st: strongest line off {:.1} Hz {:.1} dB (latency {}), on {:.1} Hz {:.1} dB (latency {})",
+                line[0].0, line[0].1, lat[0], line[1].0, line[1].1, lat[1]
+            );
+            if semitone <= 4.0 {
+                // (the same line, the same level)
+                assert!((line[0].0 - line[1].0).abs() < 1.0 && (line[0].1 - line[1].1).abs() < 1.5, "{semitone}: {line:?}");
+            }
+        }
+        // above its limit the low mode holds the interval at 7 semitones (the depth is capped)
+        // a low note (110 Hz) shifted by the vocoders: the bass is less resolved
+        for mode in ["phase", "hq"] {
+            let hz = 110.0 * 1.26;
+            let (t_off, r_off) = shifted(mode, "off", &[("ratio", 1.26)], a110, hz);
+            let (t_on, r_on) = shifted(mode, "on", &[("ratio", 1.26)], a110, hz);
+            println!("pitchfamily {mode} 110 Hz +4 st: tone off {t_off:.1} dB, on {t_on:.1} dB; rest off {r_off:.1}, on {r_on:.1} dB under it");
+            assert!((t_on - t_off).abs() < 6.0 && r_on < r_off + 20.0, "{mode}");
+        }
+    }
+
+    #[test]
+    fn cpu() {
+        if std::env::var("LM_LL_CPU").is_err() {
+            return;
+        }
+        for mode in ["phase", "hq", "granular", "am"] {
+            let off = cpu_percent(&DESCRIPTOR, &[], &with(mode, "off"), false, 1);
+            let on = cpu_percent(&DESCRIPTOR, &[], &with(mode, "on"), false, 1);
+            println!("CPU pitchfamily {mode} (mono): off {off:.2} %, on {on:.2} %");
+        }
     }
 }
