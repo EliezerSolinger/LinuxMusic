@@ -435,6 +435,36 @@ próximo.
       mais, troca de modelo). O A/B com o programa antigo desses quatro foi para `INTENTIONAL` (soam diferente de
       propósito). O 670 foi recalibrado também para o drive mais quente (INPUT em 0 dB até +22 dBu: segue o circuito até o
       ponto onde ele próprio quebra).
+  - [x] API 2500 na faixa (15/12): o quinto motor real, o do plugin `api2500` (`strip_units::Api2500Engine`): THRESH pelo
+        COMP (+10 a -20 dBu), RATIO nas sete marcas (1,5:1 a infinito), ATTACK 0,3 / 3 / 30 ms pela velocidade, RELEASE
+        50 ms a 3 s, KNEE MED, THRUST LOUD, TYPE OLD (o detector lê a saída: o API da faixa sempre foi o de realimentação),
+        par ligado a 100 %, make-up AUTO do próprio 2500 (a faixa soma só o que passa dos 24 dB dele), sem o
+        transformador (a faixa tem o seu). Os motores comportamentais continuam como reserva de cada modelo: nada saiu
+        da lista de nove. GANCHO GENÉRICO: o trait `StripEngine` (set, reset, process, reduction) e a tabela `PLUGS`
+        (`Plug`: a variante de `Real`, o `CompressorModel`, a fábrica, o ganho antes e o make-up depois); para ligar o
+        SSL, o Gates, o Altec e o RCA: uma variante em `Real`, o `impl StripEngine` e uma linha em `PLUGS`
+        (`real_of`, `set`, `process`, medidor e make-up seguem sozinhos). Testes: `strip_units.rs` (módulo `plugged`:
+        mapa dos controles, redução em regime igual à equação do plugin, linhas da tabela, motor qualquer), `strip_units_alloc.rs`
+        (sem alocar tocando nem ajustando).
+  - [x] Custo da mesa (15/12, `tests/desk_bench.rs`, `cargo test --release -p lm-dsp --test desk_bench -- --ignored
+        --nocapture`; `LM_BENCH_ONLY=texto`/`=nome exato` e `LM_BENCH_REPS` para pôr um `sample`): % de um núcleo a
+        48 kHz estéreo e quantas faixas cabem em 50 %. Hashes de ouro das renderizações (`tests/desk_golden.rs`,
+        `LM_GOLDEN=print`; `LM_GOLDEN_DUMP=dir` grava as amostras para medir uma mudança de som). Otimizações idênticas
+        bit a bit: filtros e EQ em regime sem a rampa por amostra (`RampedBiquad::process_steady`, `SslEq::process_steady`),
+        ganho do make-up e do bus não recalculado a cada amostra, última avaliação do circuito do tubo sem derivadas,
+        especificação do ampop uma vez por bloco. O que não saiu de graça: tubo em modo circuito (pow/exp da `libm`, 27 a
+        40 % de um núcleo por faixa), sobreamostragem 4x do estágio de ganho, compressores variable-mu comportamentais
+        (log1p/expm1/exp por amostra). Candidatos que MUDAM o som (não aplicados): sobreamostragem 2x no estágio de ganho
+        (tubo leve 0,50 para 0,23 %, circuito 27 para 14 %, ampop 0,22 para 0,12 %; mais aliasing em overdrive), cortar a
+        corrente de grade abaixo de -1 V (cerca de -140 dB).
+  - Blocos da mesa que seguem comportamentais, com o que há publicado: EQ (interação entre bandas, distorção do EQ: o
+    manual do 4000 G dá frequências, faixas e ganhos, não o esquema; fica comportamental); pré (NE5534: ruído 3,5 nV/raiz Hz,
+    GBW 10 MHz e slew 13 V/us são da folha de dados e já estão; a distorção contra o nível e a saturação são o
+    joelho/trilho nosso: a folha dá THD+N a poucos níveis, não a curva); tubos (Koren ajustado: contra as folhas Philips,
+    `tests/desk_published.rs`: 12AX7 gm +4 %, rp -14 %, mu -10 %, Ia -21 %; 12AU7 dentro de 13 %; 12AT7 até 31 %: a
+    curva de Koren do 12AT7 é um meio-termo); transformadores (núcleo e saturação por equação nossa, sem esquema);
+    compressores SSL/Gates/Altec/RCA e o bus (a folha do SSL G dá faixas e tempos, e o bus tem o detector do VCA 2252
+    mas o circuito não é publicado).
 - [x] Pultec MEQ-5 (09/12): as três seções passivas do esquema da gyraf.dk (LOW PEAK, MID DIP, HIGH PEAK) e o
       amplificador da EQP-1A, a realimentação de novo para ganho unitário (8 dB). Deduzidos: o par derivação/capacitor
       de cada frequência (a fiação das chaves do desenho não se lê par a par; os capacitores do MID DIP calculados para

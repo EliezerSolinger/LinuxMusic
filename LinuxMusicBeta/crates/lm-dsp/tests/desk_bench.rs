@@ -38,7 +38,7 @@ fn blocks() -> Vec<Vec<[f32; 2]>> {
 fn cost(mut run: impl FnMut(&mut Vec<[f32; 2]>, usize)) -> f64 {
     let input = blocks();
     let mut best = f64::MAX;
-    for _ in 0..3 {
+    for _ in 0..7 {
         let t = std::time::Instant::now();
         for (b, block) in input.iter().enumerate() {
             let mut f = block.clone();

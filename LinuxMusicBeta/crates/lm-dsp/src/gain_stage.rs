@@ -272,6 +272,23 @@ fn tube_model(model: GainModel) -> &'static TubeModel {
     }
 }
 
+/// The triode of a tube model (its Koren parameters), for checking it against the tube's datasheet
+pub fn tube_triode(model: GainModel) -> Triode {
+    tube_model(model).circuit.tube
+}
+
+/// The op-amp's full power bandwidth (Hz) at @p volts peak: the highest frequency at which a sine of that amplitude
+/// is not limited by the slew rate, SR / (2 pi V) (the datasheets' definition)
+pub fn full_power_bandwidth(model: GainModel, volts: f32) -> f32 {
+    op_amp_spec(model).slew_rate * 1e6 / (2.0 * PI * volts)
+}
+
+/// The op-amp's closed loop bandwidth (Hz) at a noninverting gain of @p gain: the gain bandwidth product over it
+/// (the datasheets' GBW)
+pub fn closed_loop_bandwidth(model: GainModel, gain: f32) -> f32 {
+    op_amp_spec(model).gain_bandwidth / gain.max(1.0)
+}
+
 /// The tube's static curve, with unity gain and the same polarity for small signals, and no offset
 pub fn tube(model: GainModel, sample: f32) -> f32 {
     let stage = tube_model(model);
