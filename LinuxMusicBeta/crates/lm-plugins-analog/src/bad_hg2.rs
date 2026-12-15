@@ -79,6 +79,7 @@ fn settings(k: &[f32; 11]) -> Hg2Settings {
         pentode: f64::from(k[6]) / 10.0,
         triode: f64::from(k[7]) / 10.0,
         air: k[8].round() >= 1.0,
+        air_amount: 4.0,
         output: f64::from(k[9]) / 10.0,
     }
 }

@@ -107,6 +107,9 @@ pub struct Hg2Settings {
     pub triode: f64,
     /// AIR
     pub air: bool,
+    /// AIR AMOUNT: the lift above 10 kHz when AIR is in (dB, 0 to 12); the hardware's is fixed at 4 dB (`AIR_DB`), and
+    /// so is the default
+    pub air_amount: f64,
     /// OUTPUT attenuation (0 to 1, 1 is unity)
     pub output: f64,
 }
@@ -123,6 +126,7 @@ impl Default for Hg2Settings {
             pentode: 0.5,
             triode: 0.4,
             air: false,
+            air_amount: AIR_DB,
             output: 0.6,
         }
     }
@@ -400,7 +404,7 @@ impl Hg2 {
                 SatFreq::Flat => side.sat_filter = Biquad::bypass(),
             }
             if s.air {
-                side.air.high_shelf(rate, AIR_HZ, AIR_DB);
+                side.air.high_shelf(rate, AIR_HZ, s.air_amount);
             } else {
                 side.air = Biquad::bypass();
             }
