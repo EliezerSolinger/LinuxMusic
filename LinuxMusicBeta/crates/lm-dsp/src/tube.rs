@@ -1,6 +1,7 @@
 //! A triode stage, as at the input of a tube preamp (legacy `TubeStage`).
 
 use crate::math::{exp, f64c::PI, log1p, pow};
+use std::sync::{Mutex, OnceLock};
 
 /// log(1 + e^x), without overflow
 fn softplus(x: f64) -> f64 {
@@ -25,6 +26,200 @@ fn bisect(f: impl Fn(f64) -> f64, mut low: f64, mut high: f64) -> f64 {
 const GRID_CONDUCTANCE: f64 = 6.06e-4;
 const GRID_EXPONENT: f64 = 1.354;
 const GRID_SHARPNESS: f64 = 13.9;
+
+/// A cubic Hermite table of a smooth function: each segment's coefficients of y = c0 + t (c1 + t (c2 + t c3)), t the
+/// fraction of the segment
+#[derive(Clone, Debug)]
+struct Hermite {
+    start: f64,
+    inverse_step: f64,
+    segments: Vec<[f64; 4]>,
+}
+
+impl Hermite {
+    /// From the value and the slope of the function at @p count nodes
+    fn new(start: f64, step: f64, count: usize, function: impl Fn(f64) -> (f64, f64)) -> Self {
+        let node = |i: usize| {
+            let (value, slope) = function(start + step * i as f64);
+            (value, slope * step)
+        };
+        let segments = (0..count - 1)
+            .map(|i| {
+                let ((f0, s0), (f1, s1)) = (node(i), node(i + 1));
+                [f0, s0, 3.0 * (f1 - f0) - 2.0 * s0 - s1, 2.0 * (f0 - f1) + s0 + s1]
+            })
+            .collect();
+        Self { start, inverse_step: 1.0 / step, segments }
+    }
+
+    /// The value and the slope at @p x, which must be inside the table
+    #[inline(always)]
+    fn eval(&self, x: f64) -> (f64, f64) {
+        let u = (x - self.start) * self.inverse_step;
+        let k = (u as usize).min(self.segments.len() - 1);
+        let t = u - k as f64;
+        let [c0, c1, c2, c3] = self.segments[k];
+        let value = c0 + t * (c1 + t * (c2 + t * c3));
+        let slope = (c1 + t * (2.0 * c2 + 3.0 * t * c3)) * self.inverse_step;
+        (value, slope)
+    }
+
+    /// The value alone
+    #[inline(always)]
+    fn value(&self, x: f64) -> f64 {
+        let u = (x - self.start) * self.inverse_step;
+        let k = (u as usize).min(self.segments.len() - 1);
+        let t = u - k as f64;
+        let [c0, c1, c2, c3] = self.segments[k];
+        c0 + t * (c1 + t * (c2 + t * c3))
+    }
+}
+
+/// log(1 + e^x) to the power p and its derivative, by two Hermite tables (fine where it bends, coarse where it is
+/// the power of x). The relative error is under 2e-7 over [LOW, HIGH).
+#[derive(Clone, Debug)]
+struct SoftplusPower {
+    fine: Hermite,
+    coarse: Hermite,
+}
+
+impl SoftplusPower {
+    const LOW: f64 = -30.0;
+    const SWITCH: f64 = 16.0;
+    const HIGH: f64 = 528.0;
+
+    fn new(p: f64) -> Self {
+        let function = move |x: f64| {
+            let soft = softplus(x);
+            (pow(soft, p), p * pow(soft, p - 1.0) * logistic(x))
+        };
+        Self {
+            fine: Hermite::new(Self::LOW, 1.0 / 16.0, ((Self::SWITCH - Self::LOW) * 16.0) as usize + 1, function),
+            coarse: Hermite::new(Self::SWITCH, 1.0, (Self::HIGH - Self::SWITCH) as usize + 1, function),
+        }
+    }
+
+    /// For LOW < x < HIGH
+    #[inline(always)]
+    fn eval(&self, x: f64) -> (f64, f64) {
+        if x < Self::SWITCH { self.fine.eval(x) } else { self.coarse.eval(x) }
+    }
+}
+
+/// The tables of a triode with Koren's exponent @p ex: log(1 + e^x)^ex (the plate current's dependence on the
+/// controlling voltage), and v^ex of the plate voltage (as a table of w = sqrt(v), where it has no cusp at 0)
+#[derive(Debug)]
+pub struct KorenTables {
+    softplus: SoftplusPower,
+    plate_power: Hermite,
+}
+
+impl KorenTables {
+    const PLATE_LIMIT: f64 = 1000.0;
+
+    fn new(ex: f64) -> Self {
+        let w_end = Self::PLATE_LIMIT.sqrt() + 0.2;
+        Self {
+            softplus: SoftplusPower::new(ex),
+            plate_power: Hermite::new(0.0, 0.05, (w_end / 0.05) as usize + 1, |w| {
+                (pow(w, 2.0 * ex), if w > 0.0 { 2.0 * ex * pow(w, 2.0 * ex - 1.0) } else { 0.0 })
+            }),
+        }
+    }
+}
+
+/// The tables for an exponent, built once (here, never on the audio path) and kept for the program's life
+fn koren_tables(ex: f64) -> &'static KorenTables {
+    static TABLES: Mutex<Vec<(u64, &'static KorenTables)>> = Mutex::new(Vec::new());
+    let mut tables = TABLES.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, t)) = tables.iter().find(|(bits, _)| *bits == ex.to_bits()) {
+        return t;
+    }
+    let built: &'static KorenTables = Box::leak(Box::new(KorenTables::new(ex)));
+    tables.push((ex.to_bits(), built));
+    built
+}
+
+/// The grid current's table (log(1 + e^y)^GRID_EXPONENT), the same for every triode
+fn grid_table() -> &'static SoftplusPower {
+    static TABLE: OnceLock<SoftplusPower> = OnceLock::new();
+    TABLE.get_or_init(|| SoftplusPower::new(GRID_EXPONENT))
+}
+
+/// A triode's currents by tables, for the circuit solver: no `pow` or `exp` per call. Plate current
+/// I = k v^ex G(x), x = kp (1/mu + vgk / sqrt(kvb + v^2)), G = log(1 + e^x)^ex; grid current
+/// C s^(-p) G_g(s vgk). Outside the tables' range they fall back to the exact formulas.
+#[derive(Clone, Copy, Debug)]
+pub struct FastTriode {
+    triode: Triode,
+    tables: &'static KorenTables,
+    grid: &'static SoftplusPower,
+    /// 2 / (kg1 kp^ex)
+    plate_scale: f64,
+    inverse_mu: f64,
+    /// C s^(-p)
+    grid_scale: f64,
+}
+
+impl FastTriode {
+    /// Builds (or finds) the tables: allocates, not for the audio path
+    pub fn new(triode: Triode) -> Self {
+        Self {
+            triode,
+            tables: koren_tables(triode.ex),
+            grid: grid_table(),
+            plate_scale: 2.0 / (triode.kg1 * pow(triode.kp, triode.ex)),
+            inverse_mu: 1.0 / triode.mu,
+            grid_scale: GRID_CONDUCTANCE / pow(GRID_SHARPNESS, GRID_EXPONENT),
+        }
+    }
+
+    /// [`Triode::plate_current`] by tables (within 1e-6 of it, relative to the current at the bias)
+    #[inline(always)]
+    #[allow(clippy::neg_cmp_op_on_partial_ord)] // (a NaN goes to the exact formula)
+    pub fn plate_current(&self, vgk: f64, vpk: f64) -> Current {
+        if vpk <= 0.0 {
+            return Current::default();
+        }
+        let t = &self.triode;
+        if !(vpk < KorenTables::PLATE_LIMIT) {
+            return t.plate_current(vgk, vpk);
+        }
+        let rs = 1.0 / (t.kvb + vpk * vpk).sqrt();
+        let x = t.kp * (self.inverse_mu + vgk * rs);
+        if x <= SoftplusPower::LOW {
+            return Current::default();
+        }
+        if !(x < SoftplusPower::HIGH) {
+            return t.plate_current(vgk, vpk);
+        }
+        let (g, g_slope) = self.tables.softplus.eval(x);
+        let p = self.tables.plate_power.value(vpk.sqrt());
+        let kp_slope = self.plate_scale * p * g_slope;
+        let by_plate_x = -t.kp * vgk * vpk * rs * rs * rs;
+        Current {
+            value: self.plate_scale * p * g,
+            by_grid: kp_slope * t.kp * rs,
+            by_plate: self.plate_scale * t.ex * p / vpk * g + kp_slope * by_plate_x,
+        }
+    }
+
+    /// [`Triode::grid_current`] by tables
+    #[inline(always)]
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    pub fn grid_current(&self, vgk: f64) -> Current {
+        let y = GRID_SHARPNESS * vgk;
+        // (under -22 the grid current is below 1e-17 A, 1e-12 V across the grid stopper: nothing)
+        if y <= -22.0 {
+            return Current::default();
+        }
+        if !(y < SoftplusPower::HIGH) {
+            return self.triode.grid_current(vgk);
+        }
+        let (g, g_slope) = self.grid.eval(y);
+        Current { value: self.grid_scale * g, by_grid: self.grid_scale * g_slope * GRID_SHARPNESS, by_plate: 0.0 }
+    }
+}
 
 /// A triode, after Norman Koren ("Improved VT models for SPICE simulations", 1996) for its plate current, and
 /// Kristjan Dempwolf and Udo Zölzer ("A physically-motivated triode model for circuit simulations", DAFx 2011) for
@@ -203,6 +398,8 @@ pub struct TubeModel {
     /// The input peak at which it starts to clip, on whichever side comes first (V)
     pub headroom: f64,
     table: Vec<[f32; 3]>,
+    /// The circuit solver's tables of the tube's currents
+    fast: FastTriode,
 }
 
 impl TubeModel {
@@ -228,6 +425,7 @@ impl TubeModel {
             gain: 0.0,
             headroom: 0.0,
             table: Vec::with_capacity(TABLE_SIZE),
+            fast: FastTriode::new(c.tube),
         };
 
         for i in 0..TABLE_SIZE {
@@ -318,8 +516,8 @@ const CATHODE: usize = 2;
 const PLATE: usize = 3;
 const B_PLUS: usize = 4;
 const OUTPUT: usize = 5;
-/// "Ground": a node that is not one of the six
-const GROUND: usize = usize::MAX;
+/// "Ground": a seventh node, whose voltage is 0 and whose sources are ignored
+const GROUND: usize = NODES;
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Capacitor {
@@ -354,17 +552,24 @@ pub struct TubeStage {
     // Circuit
     nonlinear: [[f64; 2]; NODES],
     inverse: [[f64; NODES]; NODES],
+    /// The inverse's columns, for the fast solver's vectorised product
+    inverse_columns: [[f64; NODES]; NODES],
     k: [[f64; 2]; 2],
     capacitors: [Capacitor; 5],
     input_conductance: f64,
     input_history: f64,
-    voltages: [f64; NODES],
+    voltages: [f64; NODES + 1],
     vgk: f64,
     vpk: f64,
+    /// The controlling voltages of the sample before (for the warm start)
+    last_vgk: f64,
+    last_vpk: f64,
+    older_vgk: f64,
+    older_vpk: f64,
 }
 
-fn voltage(v: &[f64; NODES], node: usize) -> f64 {
-    if node == GROUND { 0.0 } else { v[node] }
+fn voltage(v: &[f64; NODES + 1], node: usize) -> f64 {
+    v[node]
 }
 
 impl TubeStage {
@@ -465,13 +670,18 @@ impl TubeStage {
             sag_coefficient: (1.0 - exp(-t / (c.supply_resistor * c.supply_capacitor))) as f32,
             nonlinear,
             inverse,
+            inverse_columns: std::array::from_fn(|c| std::array::from_fn(|r| inverse[r][c])),
             k,
             capacitors,
             input_conductance,
             input_history: 0.0,
-            voltages: [0.0; NODES],
+            voltages: [0.0; NODES + 1],
             vgk: 0.0,
             vpk: 0.0,
+            last_vgk: 0.0,
+            last_vpk: 0.0,
+            older_vgk: 0.0,
+            older_vpk: 0.0,
         };
         stage.reset(model);
         stage
@@ -482,13 +692,17 @@ impl TubeStage {
         self.miller = 0.0;
         self.blocking = 0.0;
         self.average_current = model.current as f32;
-        self.voltages = [0.0, 0.0, model.cathode, model.plate, model.circuit.b_plus, 0.0];
+        self.voltages = [0.0, 0.0, model.cathode, model.plate, model.circuit.b_plus, 0.0, 0.0];
         for capacitor in &mut self.capacitors {
             capacitor.j = capacitor.g * (voltage(&self.voltages, capacitor.a) - voltage(&self.voltages, capacitor.b));
         }
         self.input_history = 0.0;
         self.vgk = -model.cathode;
         self.vpk = model.plate - model.cathode;
+        self.last_vgk = self.vgk;
+        self.last_vpk = self.vpk;
+        self.older_vgk = self.vgk;
+        self.older_vpk = self.vpk;
     }
 
     #[inline]
@@ -504,21 +718,18 @@ impl TubeStage {
         point.plate * supply
     }
 
-    #[inline]
-    pub fn process_circuit(&mut self, model: &TubeModel, input: f32) -> f32 {
+    /// The linear part solved for the sample: the node voltages with no nonlinear currents, and the controlling
+    /// voltages they give
+    #[inline(always)]
+    fn linear_part(&self, model: &TubeModel, input: f64) -> ([f64; NODES], f64, f64) {
         let c = &model.circuit;
-        let input = f64::from(input);
         // The linear part's sources: the input through its capacitor, the supply, the capacitors' histories
-        let mut b = [0.0f64; NODES];
+        let mut b = [0.0f64; NODES + 1];
         b[COUPLING] += self.input_conductance * input - self.input_history;
         b[B_PLUS] += model.supply / c.supply_resistor;
         for capacitor in &self.capacitors {
-            if capacitor.a != GROUND {
-                b[capacitor.a] += capacitor.j;
-            }
-            if capacitor.b != GROUND {
-                b[capacitor.b] -= capacitor.j;
-            }
+            b[capacitor.a] += capacitor.j;
+            b[capacitor.b] -= capacitor.j;
         }
         let mut v0 = [0.0f64; NODES];
         for n in 0..NODES {
@@ -530,6 +741,110 @@ impl TubeStage {
         }
         let p0g = v0[GRID] - v0[CATHODE];
         let p0p = v0[PLATE] - v0[CATHODE];
+        (v0, p0g, p0p)
+    }
+
+    /// [`linear_part`](Self::linear_part) with the product by the inverse's columns (the same up to rounding; it
+    /// vectorises)
+    #[inline(always)]
+    fn linear_part_fast(&self, model: &TubeModel, input: f64) -> ([f64; NODES], f64, f64) {
+        let mut b = [0.0f64; NODES + 1];
+        b[COUPLING] = self.input_conductance * input - self.input_history;
+        b[B_PLUS] = model.supply / model.circuit.supply_resistor;
+        for capacitor in &self.capacitors {
+            b[capacitor.a] += capacitor.j;
+            b[capacitor.b] -= capacitor.j;
+        }
+        let mut v0 = [0.0f64; NODES];
+        for (column, bk) in self.inverse_columns.iter().zip(&b) {
+            for n in 0..NODES {
+                v0[n] += column[n] * bk;
+            }
+        }
+        (v0, v0[GRID] - v0[CATHODE], v0[PLATE] - v0[CATHODE])
+    }
+
+    /// The node voltages for the nonlinear currents found, the capacitors' histories for the next sample, the output
+    #[inline(always)]
+    fn finish(&mut self, input: f64, v0: &[f64; NODES], vgk: f64, vpk: f64, ig: f64, ip: f64) -> f32 {
+        self.older_vgk = self.last_vgk;
+        self.older_vpk = self.last_vpk;
+        self.last_vgk = self.vgk;
+        self.last_vpk = self.vpk;
+        self.vgk = vgk;
+        self.vpk = vpk;
+
+        for n in 0..NODES {
+            self.voltages[n] = v0[n] + self.nonlinear[n][0] * ig + self.nonlinear[n][1] * ip;
+        }
+
+        // The capacitors' histories for the next sample
+        for capacitor in &mut self.capacitors {
+            let across = voltage(&self.voltages, capacitor.a) - voltage(&self.voltages, capacitor.b);
+            capacitor.j = 2.0 * capacitor.g * across - capacitor.j;
+        }
+        self.input_history = 2.0 * self.input_conductance * (input - self.voltages[COUPLING]) - self.input_history;
+
+        self.voltages[OUTPUT] as f32
+    }
+
+    /// The circuit mode: Newton's method on the controlling voltages, the tube's currents by tables
+    /// ([`FastTriode`]), started from the quadratic extrapolation of the three samples before and stopped when a step is under 4e-5 V
+    /// at the grid and 4e-4 V at the plate (the error after it is quadratic in the step: under 1e-9 V), the
+    /// currents then taken at the last point by their derivatives rather than evaluated again.
+    #[inline]
+    pub fn process_circuit(&mut self, model: &TubeModel, input: f32) -> f32 {
+        let input = f64::from(input);
+        let (v0, p0g, p0p) = self.linear_part_fast(model, input);
+        let fast = &model.fast;
+
+        let k = &self.k;
+        let mut vgk = 3.0 * (self.vgk - self.last_vgk) + self.older_vgk;
+        let mut vpk = 3.0 * (self.vpk - self.last_vpk) + self.older_vpk;
+        let mut ig = Current::default();
+        let mut ip = Current::default();
+        let mut converged = false;
+        for _ in 0..40 {
+            ig = fast.grid_current(vgk);
+            ip = fast.plate_current(vgk, vpk);
+            let f0 = vgk - p0g - (k[0][0] * ig.value + k[0][1] * ip.value);
+            let f1 = vpk - p0p - (k[1][0] * ig.value + k[1][1] * ip.value);
+            let j00 = 1.0 - (k[0][0] * ig.by_grid + k[0][1] * ip.by_grid);
+            let j01 = -k[0][1] * ip.by_plate;
+            let j10 = -(k[1][0] * ig.by_grid + k[1][1] * ip.by_grid);
+            let j11 = 1.0 - k[1][1] * ip.by_plate;
+            let determinant = j00 * j11 - j01 * j10;
+            if determinant == 0.0 {
+                converged = true;
+                break;
+            }
+            let inverse = 1.0 / determinant;
+            let dg = ((f0 * j11 - f1 * j01) * inverse).clamp(-1.0, 1.0);
+            let dp = ((f1 * j00 - f0 * j10) * inverse).clamp(-50.0, 50.0);
+            vgk -= dg;
+            vpk -= dp;
+            if dg.abs() < 4e-5 && dp.abs() < 4e-4 {
+                // the currents at the new point, to first order
+                ig.value -= ig.by_grid * dg;
+                ip.value -= ip.by_grid * dg + ip.by_plate * dp;
+                converged = true;
+                break;
+            }
+        }
+        if !converged {
+            ig = fast.grid_current(vgk);
+            ip = fast.plate_current(vgk, vpk);
+        }
+        self.finish(input, &v0, vgk, vpk, ig.value, ip.value)
+    }
+
+    /// The circuit mode with the exact formulas (`pow` and `exp` of the `libm` at each iteration, a fixed
+    /// tolerance of 1e-9 V): what [`process_circuit`](Self::process_circuit) is checked against. Slow; not for the
+    /// audio path.
+    pub fn process_circuit_exact(&mut self, model: &TubeModel, input: f32) -> f32 {
+        let c = &model.circuit;
+        let input = f64::from(input);
+        let (v0, p0g, p0p) = self.linear_part(model, input);
 
         // Newton's method on the controlling voltages
         let k = &self.k;
@@ -559,21 +874,7 @@ impl TubeStage {
         // (only the currents' values: no derivatives are needed past the iteration)
         let ig = c.tube.grid_current_value(vgk);
         let ip = c.tube.plate_current_value(vgk, vpk);
-        self.vgk = vgk;
-        self.vpk = vpk;
-
-        for n in 0..NODES {
-            self.voltages[n] = v0[n] + self.nonlinear[n][0] * ig + self.nonlinear[n][1] * ip;
-        }
-
-        // The capacitors' histories for the next sample
-        for capacitor in &mut self.capacitors {
-            let across = voltage(&self.voltages, capacitor.a) - voltage(&self.voltages, capacitor.b);
-            capacitor.j = 2.0 * capacitor.g * across - capacitor.j;
-        }
-        self.input_history = 2.0 * self.input_conductance * (input - self.voltages[COUPLING]) - self.input_history;
-
-        self.voltages[OUTPUT] as f32
+        self.finish(input, &v0, vgk, vpk, ig, ip)
     }
 }
 
@@ -620,5 +921,38 @@ mod tests {
             }
         }
         assert!((pl / pc - 1.0).abs() < 0.1, "{pl} {pc}");
+    }
+
+    /// The tables against the exact formulas over the operating range, relative to the plate current at each tube's
+    /// own bias
+    #[test]
+    #[allow(clippy::print_stderr)]
+    fn the_tables_follow_the_exact_currents() {
+        let triodes = [
+            Triode { mu: 100.0, ex: 1.4, kg1: 1060.0, kp: 600.0, kvb: 300.0, grid_to_plate: 0.0, grid_to_cathode: 0.0 },
+            Triode { mu: 60.0, ex: 1.35, kg1: 460.0, kp: 300.0, kvb: 300.0, grid_to_plate: 0.0, grid_to_cathode: 0.0 },
+            Triode { mu: 21.5, ex: 1.3, kg1: 1180.0, kp: 84.0, kvb: 300.0, grid_to_plate: 0.0, grid_to_cathode: 0.0 },
+        ];
+        for t in triodes {
+            let fast = FastTriode::new(t);
+            let bias = t.plate_current(-2.0, 250.0).value;
+            let (mut worst, mut worst_slope, mut worst_grid) = (0.0f64, 0.0f64, 0.0f64);
+            for ig in 0..=300 {
+                let vgk = -8.0 + 11.0 * f64::from(ig) / 300.0;
+                for ip in 1..=400 {
+                    let vpk = 1.5 * f64::from(ip);
+                    let (a, b) = (t.plate_current(vgk, vpk), fast.plate_current(vgk, vpk));
+                    worst = worst.max((a.value - b.value).abs() / bias);
+                    let scale = (a.by_grid.abs() + a.by_plate.abs()).max(bias * 1e-3);
+                    worst_slope = worst_slope.max((a.by_grid - b.by_grid).abs().max((a.by_plate - b.by_plate).abs()) / scale);
+                }
+                let (a, b) = (t.grid_current(vgk), fast.grid_current(vgk));
+                worst_grid = worst_grid.max((a.value - b.value).abs() / a.value.max(1e-9));
+            }
+            eprintln!("mu {}: plate {worst:.2e} of the bias, slopes {worst_slope:.2e}, grid {worst_grid:.2e}", t.mu);
+            assert!(worst < 1e-6, "{worst}");
+            assert!(worst_slope < 1e-4, "{worst_slope}");
+            assert!(worst_grid < 1e-6, "{worst_grid}");
+        }
     }
 }

@@ -1,9 +1,10 @@
 //! Golden hashes of the desk's renders (the channel strip's stages, each compressor, the master's chain): an
-//! optimisation of the desk must leave them as they are, bit for bit. A change that is meant to alter the sound
+//! optimisation of the desk must leave them as they are, bit for bit (but for the tubes' circuit mode, solved with
+//! tables: its renders are checked against the exact formulas by their ESR, see the test). A change that is meant to alter the sound
 //! edits the entry here, with the deviation measured (see `docs/analogicos.md`).
 //!
 //! `LM_GOLDEN=print cargo test --release --test desk_golden -- --nocapture` prints the table.
-#![allow(clippy::print_stderr)]
+#![allow(clippy::print_stderr, clippy::disallowed_methods)]
 
 use lm_dsp::channel_strip::{ChannelStrip, InsertPoint, StripSettings, UNITY_POSITION};
 use lm_dsp::dynamics::{CompressorModel, CompressorSettings, CompressorSpeed, GateMode, GateSettings};
@@ -298,14 +299,25 @@ const GOLDEN: &[(&str, u64)] = &[
     ("master 7", 0x8f0e9385caaad015),
 ];
 
+/// The renders that run a tube's circuit mode (a gain stage with `realistic`, a strip or the master with a tube in
+/// circuit mode): solved with tables of Koren's currents, so not bit for bit what the exact formulas gave
+fn is_circuit(name: &str) -> bool {
+    name.ends_with("real=true") || (name.starts_with("strip ") && name.ends_with("12ax7")) || name == "master 6"
+}
+
+/// The samples of the render @p i of the last `renders()` call
+fn dump(i: usize) -> Vec<f32> {
+    DUMPS.with(|d| d.borrow()[i].clone())
+}
+
 #[test]
 fn the_desks_renders_are_bit_for_bit_the_golden_ones() {
+    DUMPS.with(|d| d.borrow_mut().clear());
     let all = renders();
     if let Ok(dir) = std::env::var("LM_GOLDEN_DUMP") {
         // The renders' samples, for measuring what a change that is meant to alter the sound alters
         for (i, (n, _)) in all.iter().enumerate() {
-            let samples = DUMPS.with(|d| d.borrow()[i].clone());
-            let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+            let bytes: Vec<u8> = dump(i).iter().flat_map(|v| v.to_le_bytes()).collect();
             std::fs::write(format!("{dir}/{}.f32", n.replace([' ', '='], "_")), bytes).unwrap();
         }
         return;
@@ -319,11 +331,46 @@ fn the_desks_renders_are_bit_for_bit_the_golden_ones() {
     assert!(!GOLDEN.is_empty(), "no golden hashes recorded");
     for (name, hash) in &all {
         match GOLDEN.iter().find(|(n, _)| n == name) {
-            Some((_, g)) => assert_eq!(hash, g, "{name}"),
+            // (the circuit renders are checked below, against the exact formulas)
+            Some((_, g)) => {
+                if !is_circuit(name) {
+                    assert_eq!(hash, g, "{name}");
+                }
+            }
             None => panic!("{name} has no golden hash"),
         }
     }
     for (n, _) in GOLDEN {
         assert!(all.iter().any(|(m, _)| m == n), "{n} is golden but not rendered");
     }
+
+    // The circuit renders, by the tables, against the same renders with the exact `libm` formulas: the exact ones are
+    // still bit for bit the golden ones (the reference is what it was), and the tables deviate from them by an ESR
+    // (error energy over signal energy) under -100 dB
+    let fast: Vec<Vec<f32>> = (0..all.len()).map(dump).collect();
+    DUMPS.with(|d| d.borrow_mut().clear());
+    lm_dsp::gain_stage::use_exact_tube_circuit(true);
+    let exact = renders();
+    lm_dsp::gain_stage::use_exact_tube_circuit(false);
+    let mut checked = 0;
+    for (i, (name, hash)) in exact.iter().enumerate() {
+        if !is_circuit(name) {
+            continue;
+        }
+        let golden = GOLDEN.iter().find(|(n, _)| n == name).unwrap().1;
+        assert_eq!(*hash, golden, "{name}: the exact reference has changed");
+        let reference = dump(i);
+        let (mut error, mut energy, mut largest) = (0.0f64, 0.0f64, 0.0f32);
+        for (a, b) in fast[i].iter().zip(&reference) {
+            error += f64::from(a - b).powi(2);
+            energy += f64::from(*b).powi(2);
+            largest = largest.max((a - b).abs());
+        }
+        let esr_db = 10.0 * (error / energy).log10();
+        eprintln!("{name}: ESR {esr_db:.1} dB, largest difference {largest:.2e}");
+        assert!(esr_db < -100.0, "{name}: ESR {esr_db} dB");
+        assert!(largest < 1e-4, "{name}: largest difference {largest}");
+        checked += 1;
+    }
+    assert_eq!(checked, 9, "the circuit renders");
 }

@@ -7,6 +7,16 @@ use crate::oversampling::{Downsampler, Upsampler};
 use crate::rbj::{CrossfadedBiquad, Shape};
 use crate::tube::{Triode, TubeCircuit, TubeModel, TubeStage};
 
+thread_local! {
+    static EXACT_CIRCUIT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Makes the tubes' circuit mode of this thread's gain stages solve with the exact formulas (`libm` `pow` and `exp` at
+/// each Newton iteration) instead of the tables: the reference the tables are checked against (slow; for tests)
+pub fn use_exact_tube_circuit(exact: bool) {
+    EXACT_CIRCUIT.with(|e| e.set(exact));
+}
+
 /// 4 times
 const OVERSAMPLING_STAGES: usize = 2;
 const OVERSAMPLING: usize = 1 << OVERSAMPLING_STAGES;
@@ -424,14 +434,21 @@ impl GainStage {
             let stage = tube_model(model);
             let volts = tube_models().volts_per_unit;
             let back = 1.0 / (stage.gain * f64::from(volts)) as f32;
+            let exact = EXACT_CIRCUIT.with(std::cell::Cell::get);
             for frame in frames.iter_mut() {
                 for ch in 0..2 {
                     self.upsamplers[ch].process(&mut oversampled, frame[ch]);
                     let tube = &mut self.tubes[ch];
                     if self.realistic {
                         // The circuit's coupling capacitors take the offset away
-                        for sample in &mut oversampled[..OVERSAMPLING] {
-                            *sample = tube.process_circuit(stage, *sample * volts) * back;
+                        if exact {
+                            for sample in &mut oversampled[..OVERSAMPLING] {
+                                *sample = tube.process_circuit_exact(stage, *sample * volts) * back;
+                            }
+                        } else {
+                            for sample in &mut oversampled[..OVERSAMPLING] {
+                                *sample = tube.process_circuit(stage, *sample * volts) * back;
+                            }
                         }
                         frame[ch] = self.downsamplers[ch].process(&mut oversampled);
                     } else {

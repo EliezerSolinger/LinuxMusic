@@ -457,6 +457,14 @@ próximo.
         (log1p/expm1/exp por amostra). Candidatos que MUDAM o som (não aplicados): sobreamostragem 2x no estágio de ganho
         (tubo leve 0,50 para 0,23 %, circuito 27 para 14 %, ampop 0,22 para 0,12 %; mais aliasing em overdrive), cortar a
         corrente de grade abaixo de -1 V (cerca de -140 dB).
+        Tubo em modo circuito, depois (15/12): as correntes de Koren por tabelas Hermite cúbicas (log(1+e^x)^ex em x, v^ex em
+        sqrt(v); erro abaixo de 4e-7 da corrente de repouso), Newton partindo da extrapolação quadrática das três
+        amostras anteriores e parando com passo abaixo de 4e-5 V na grade e 4e-4 V na placa (erro depois do passo abaixo
+        de 1e-9 V), cerca de 1 a 2 iterações por amostra, sem `pow`/`exp` por amostra: 725 ns para 43 ns por amostra de
+        4x (28 % para 1,7 % de um núcleo por canal estéreo, só o tubo). A versão exata fica como referência
+        (`TubeStage::process_circuit_exact`, `use_exact_tube_circuit`); `tests/desk_golden.rs` confere o circuito contra
+        ela por ESR (-145 a -158 dB) e as demais linhas continuam bit a bit. O ajuste dos parâmetros de Koren às folhas
+        (não aplicado, o som não muda): `tests/triode_datasheet_fit.rs` com `LM_FIT=1`.
   - Blocos da mesa que seguem comportamentais, com o que há publicado: EQ (interação entre bandas, distorção do EQ: o
     manual do 4000 G dá frequências, faixas e ganhos, não o esquema; fica comportamental); pré (NE5534: ruído 3,5 nV/raiz Hz,
     GBW 10 MHz e slew 13 V/us são da folha de dados e já estão; a distorção contra o nível e a saturação são o

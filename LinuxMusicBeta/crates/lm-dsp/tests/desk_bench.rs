@@ -36,6 +36,8 @@ fn blocks() -> Vec<Vec<[f32; 2]>> {
 
 /// % of a core of @p run over the signal (best of three)
 fn cost(mut run: impl FnMut(&mut Vec<[f32; 2]>, usize)) -> f64 {
+    // LM_BENCH_EXACT=1: the tubes' circuit mode with the exact `libm` formulas, what it cost before its tables
+    lm_dsp::gain_stage::use_exact_tube_circuit(std::env::var("LM_BENCH_EXACT").is_ok());
     let input = blocks();
     let mut best = f64::MAX;
     for _ in 0..7 {
