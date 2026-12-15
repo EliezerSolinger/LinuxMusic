@@ -1926,19 +1926,37 @@ impl InstrumentWindow {
                 // controls answer where they are drawn (the panel's zoom); the room is measured one frame behind
                 let room = self.panel_bounds.get().map_or(w, |b| b.size.width.as_f32());
                 let zoom = (room / w).clamp(0.25, 1.0);
-                if let Ok(panel) = view.clone().downcast::<lm_gui_plugins::PluginPanel<Core>>() {
-                    panel.update(cx, |p, cx| p.set_zoom(zoom, cx));
-                }
+                let panel = view.clone().downcast::<lm_gui_plugins::PluginPanel<Core>>().ok();
                 let measure = self.panel_bounds.clone();
+                let me = cx.entity().downgrade();
                 out.push(
                     div()
                         .w_full()
                         .flex_none()
                         .h(px(h * zoom))
                         .child(
-                            gpui::canvas(move |b, _, _| measure.set(Some(b)), |_, _, _, _| {})
-                                .absolute()
-                                .size_full(),
+                            // (the zoom is set from the paint, where the app is mutable: the width of the room is
+                            // measured, and the panel is told to draw itself to fit)
+                            gpui::canvas(
+                                move |b, _, _| b,
+                                move |b, _, _, cx| {
+                                    let changed = measure.get().is_none_or(|o| o.size.width != b.size.width);
+                                    measure.set(Some(b));
+                                    let zoom = (b.size.width.as_f32() / w).clamp(0.25, 1.0);
+                                    let (panel, me) = (panel.clone(), me.clone());
+                                    cx.defer(move |cx| {
+                                        if let Some(panel) = panel {
+                                            panel.update(cx, |p, cx| p.set_zoom(zoom, cx));
+                                        }
+                                        // the window lays out the panel's box again at the new zoom
+                                        if changed {
+                                            let _ = me.update(cx, |_, cx| cx.notify());
+                                        }
+                                    });
+                                },
+                            )
+                            .absolute()
+                            .size_full(),
                         )
                         .child(div().flex_none().w(px(w * zoom)).h(px(h * zoom)).child(view.clone()))
                         .into_any_element(),
