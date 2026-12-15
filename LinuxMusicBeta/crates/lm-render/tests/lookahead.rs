@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use lm_render::*;
+
+/// The rest that ends a replayed phrase (as lm-performer's `REST_MS`)
+const REPLAY_REST_MS: i64 = 2_000;
 use lm_time::{Bpm, Ppq, TempoMap, TempoPoint, TimeSignature};
 
 #[cfg(debug_assertions)]
@@ -240,6 +243,32 @@ fn expect(notes: &[N], tempo: &TempoMap, from: i64, to: i64, lap: u32) -> Vec<(u
     v
 }
 
+/// What the behind list must hold, by brute force: the notes that started in the `behind_s` before `block`, and, while
+/// they are fewer than `replay`, the ones before them, each taken only if it ended less than the replay rest before the
+/// start of the one taken before it (the block's start for the first when nothing is in the stretch). No loop
+fn expect_behind(
+    notes: &[N],
+    tempo: &TempoMap,
+    block: i64,
+    behind_s: i64,
+    replay: usize,
+) -> Vec<(u64, u32, u32, i64, u32, u8, f32)> {
+    let all = expect(notes, tempo, i64::MIN / 2, block, 0);
+    let rest = ms(REPLAY_REST_MS);
+    let (mut taken, mut next) = (Vec::new(), block);
+    for t in all.iter().rev() {
+        let end = t.3 + i64::from(t.4);
+        if t.3 >= block - behind_s || (taken.len() < replay && next - end < rest) {
+            taken.push(*t);
+            next = t.3;
+        } else {
+            break;
+        }
+    }
+    taken.reverse();
+    taken
+}
+
 fn as_tuple(u: &UpNote) -> (u64, u32, u32, i64, u32, u8, f32) {
     (u.origin.item, u.origin.n, u.origin.lap, u.start, u.len, u.key, u.velocity)
 }
@@ -274,7 +303,7 @@ fn the_window_holds_the_items_notes_in_the_stretch_for_constant_and_ramping_temp
             assert_eq!(r.block_start, r.position, "{name}: no loop, the timeline");
             let want = expect(&notes, &t, r.block_start, r.block_start + ahead_s, 0);
             assert_eq!(summary(log.ahead(r)), want, "{name}: ahead at {}", r.block_start);
-            let want = expect(&notes, &t, r.block_start - behind_s, r.block_start, 0);
+            let want = expect_behind(&notes, &t, r.block_start, behind_s, 128);
             assert_eq!(summary(log.behind(r)), want, "{name}: behind at {}", r.block_start);
             assert!(!r.truncated);
         }
@@ -959,4 +988,51 @@ fn a_seek_deep_into_a_dense_phrase_delivers_the_notes_a_performer_replays_from()
     let want = expect(&notes, &t, 0, r.block_start, 0);
     let latest = &want[want.len() - behind.len()..];
     assert_eq!(summary(behind), latest);
+}
+
+#[test]
+fn a_seek_after_a_sparse_passage_reaches_back_for_the_notes_a_performer_replays_from() {
+    // Sparse: a note every 2400 ticks (60000 samples, 1.25 s): 2 s hold one or two, the replay wants 128, and no gap
+    // reaches the 2 s rest, so the behind list goes back to the start of the score or 128 notes
+    let mut events = Vec::new();
+    for k in 0..200u32 {
+        let on = i64::from(k) * 2_400;
+        events.push(ItemEvent {
+            tick: on,
+            kind: ItemEventKind::NoteOn { n: k, channel: 0, key: 40 + (k % 40) as u8, velocity: 0.5 },
+        });
+        events.push(ItemEvent { tick: on + 120, kind: ItemEventKind::NoteOff { n: k } });
+    }
+    let item = Arc::new(MidiItem::new(7, events).expect("item"));
+    let t = tempo(120);
+    let (mut control, mut dummy, log) = rig(&[item], t.clone(), None, Some(LookaheadSpec::DEFAULT));
+    play(&mut control);
+    render(&mut dummy, 1024, 256);
+    // note 150 starts at tick 360000 = sample 9_000_000
+    let seek = t.sample_at(150 * 2_400) + 30_000;
+    control.commands().send(Command::Locate { sample: seek }).expect("locate");
+    render(&mut dummy, 2048, 256);
+    let log = log.lock().unwrap();
+    let r = log.blocks.last().expect("block");
+    let behind = log.behind(r);
+    assert_eq!(behind.len(), 128, "the replay's notes, far past the 2 s");
+    assert_eq!(behind.last().map(|u| u.origin.n), Some(150));
+    assert_eq!(behind.first().map(|u| u.origin.n), Some(150 - 127));
+    // A rest of 2 s or more ends it: the notes after a long silence are all there is
+    let mut events = Vec::new();
+    for k in 0..40u32 {
+        let on = if k < 20 { i64::from(k) * 600 } else { 400_000 + i64::from(k - 20) * 600 };
+        events.push(ItemEvent { tick: on, kind: ItemEventKind::NoteOn { n: k, channel: 0, key: 50, velocity: 0.5 } });
+        events.push(ItemEvent { tick: on + 120, kind: ItemEventKind::NoteOff { n: k } });
+    }
+    let item = Arc::new(MidiItem::new(8, events).expect("item"));
+    let (mut control, mut dummy, log) = rig(&[item], t.clone(), None, Some(LookaheadSpec::DEFAULT));
+    play(&mut control);
+    render(&mut dummy, 1024, 256);
+    control.commands().send(Command::Locate { sample: t.sample_at(400_000 + 19 * 600) + 1_000 }).expect("locate");
+    render(&mut dummy, 2048, 256);
+    let log = log.lock().unwrap();
+    let r = log.blocks.last().expect("block");
+    let ns: Vec<u32> = log.behind(r).iter().map(|u| u.origin.n).collect();
+    assert_eq!(ns, (20..40).collect::<Vec<u32>>(), "back to the phrase's start, not past the rest");
 }

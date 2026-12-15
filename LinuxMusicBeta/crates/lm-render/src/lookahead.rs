@@ -49,10 +49,18 @@ pub const MAX_WINDOW: u16 = 4_096;
 
 /// The notes of the behind stretch a performer replays a seek from: it rebuilds its state from the last reset point
 /// with at most this many notes (lm-performer's `MAX_BEHIND`). A spec that asks for the behind stretch must hold at
-/// least this many notes in it (`max_notes`), or the replay starts later than the performer wants; [`LookaheadSpec::DEFAULT`] does
-/// (`LookaheadSpec::DEFAULT.max_notes` is checked against it below). The behind stretch is bounded by time
-/// (`behind_ms`) as well: it holds the notes of both bounds' intersection, the latest first when full
+/// least this many notes in it (`max_notes`), or the replay starts later than the performer wants;
+/// [`LookaheadSpec::DEFAULT`] does (checked below).
+///
+/// The behind list is **the notes of the last `behind_ms`, and, when those are fewer than `min(REPLAY_NOTES,
+/// max_notes)`, the notes before them as far back as that count, stopping at the last reset point**: a gap of
+/// [`REPLAY_REST_MS`] or more between a note's end and the start of the note after it, or the start of the current loop
+/// lap (the start of the score is the end of what there is). A spec with `behind_ms == 0` asks for no behind stretch
+/// and gets none. The reach is bounded by the work cap ([`LookaheadSpec::work_cap`])
 pub const REPLAY_NOTES: u16 = 128;
+
+/// The rest that starts a phrase for the performer's replay (lm-performer's `REST_MS`), ms
+pub const REPLAY_REST_MS: i64 = 2_000;
 
 const _: () = assert!(LookaheadSpec::DEFAULT.max_notes >= REPLAY_NOTES);
 
@@ -193,6 +201,8 @@ pub(crate) struct LookStore {
     spec: LookaheadSpec,
     ahead: Vec<UpNote>,
     behind: Vec<UpNote>,
+    /// The candidates of one chunk of the walk behind the time stretch (see [`REPLAY_NOTES`])
+    ext: Vec<UpNote>,
     /// The messages of the behind part and of the ahead part, in one list, by time once filled
     midi: Vec<UpMidi>,
     /// The note-ons of the pass, with their origin, by note id (sorted by the renderer at the end of the item events)
@@ -225,6 +235,9 @@ struct Cache {
     loop_range: Option<(i64, i64)>,
     /// The continuous time of its block's first frame
     start: i64,
+    /// Nothing older than the behind list's oldest note can join it: it holds `REPLAY_NOTES`, or a reset point (a rest,
+    /// the lap's start) or the start of the score ends it. Only then can it move forward without a walk back
+    closed: bool,
 }
 
 impl std::fmt::Debug for LookStore {
@@ -242,6 +255,7 @@ impl LookStore {
             spec,
             ahead: Vec::with_capacity(usize::from(spec.max_notes)),
             behind: Vec::with_capacity(usize::from(spec.max_notes)),
+            ext: Vec::with_capacity(usize::from(spec.max_notes)),
             midi: Vec::with_capacity(2 * usize::from(spec.max_midi)),
             origins: Vec::with_capacity(usize::from(spec.max_notes).max(64)),
             cursors: Vec::with_capacity(items.max(1)),
@@ -337,6 +351,8 @@ struct Part<'a> {
     midi_cap: usize,
     /// Messages this part has taken from `midi`
     midi_used: usize,
+    /// Whether the part takes messages (the notes behind the time stretch do not)
+    wants_midi: bool,
 }
 
 /// What a fill is doing: the items, the budget and the loop's end
@@ -447,7 +463,8 @@ impl Fill<'_, '_> {
                 ItemEventKind::Midi { bytes } => {
                     // (the capacity check is the guard that a list never grows: the parts hold `midi_cap` each, so it
                     // only matters when an incremental fill finds the lists fuller than a rebuild would make them)
-                    if part.midi_used < part.midi_cap && part.midi.len() < part.midi.capacity() {
+                    if !part.wants_midi {
+                    } else if part.midi_used < part.midi_cap && part.midi.len() < part.midi.capacity() {
                         part.midi_used += 1;
                         part.midi.push(UpMidi { at: tempo.sample_at(ev.tick).saturating_add(shift), bytes });
                     } else {
@@ -550,17 +567,24 @@ pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock
     let start = clock.position.saturating_add(clock.shift);
     // The loop matters to the window only while the playhead is before its end (the engine wraps at the end)
     let lp = clock.loop_range.filter(|&(a, b)| b > a && clock.position < b);
-    let now = Cache { signature: signature(items, clock), generation: store.generation, loop_range: lp, start };
-    let cut = match advance(store, items, clock, &now, ahead_samples, behind_samples) {
-        Some(cut) => {
+    let mut now = Cache {
+        signature: signature(items, clock),
+        generation: store.generation,
+        loop_range: lp,
+        start,
+        closed: false,
+    };
+    let (cut, closed) = match advance(store, items, clock, &now, ahead_samples, behind_samples) {
+        Some(done) => {
             #[cfg(test)]
             {
                 store.advances += 1;
             }
-            cut
+            done
         }
         None => rebuild(store, items, clock, lp, ahead_samples, behind_samples),
     };
+    now.closed = closed;
     store.cache = (cut == 0).then_some(now);
     store.active = true;
     store.block_start = start;
@@ -578,7 +602,7 @@ fn advance(
     now: &Cache,
     ahead_samples: i64,
     behind_samples: i64,
-) -> Option<u8> {
+) -> Option<(u8, bool)> {
     let last = store.cache?;
     let delta = now.start.checked_sub(last.start)?;
     if last.signature != now.signature
@@ -600,9 +624,28 @@ fn advance(
     }
     behind.extend_from_slice(&ahead[..moved]);
     ahead.drain(..moved);
-    // What left the behind stretch goes
+    // What left the behind list goes: the notes of the time stretch stay, the ones before it only while the replay
+    // rule keeps them (see `REPLAY_NOTES`; the same rule the rebuild applies)
     let floor = cont.saturating_sub(behind_samples);
-    behind.drain(..behind.partition_point(|u| u.start < floor));
+    let replay = replay_notes(spec);
+    let lap_start = lap_start(now.loop_range, clock);
+    let (mut count, mut next, mut keep_from, mut rejected) = (0usize, cont, 0usize, false);
+    for k in (0..behind.len()).rev() {
+        let u = &behind[k];
+        if u.start >= floor || (replay > 0 && count < replay && u.start >= lap_start && next - u.end() < rest(clock)) {
+            count += 1;
+            next = u.start;
+        } else {
+            (keep_from, rejected) = (k + 1, true);
+            break;
+        }
+    }
+    behind.drain(..keep_from);
+    if !rejected && count < replay && !last.closed {
+        // (an older note might still belong: only a walk back can tell)
+        return None;
+    }
+    let closed = last.closed || rejected || count >= replay;
     midi.drain(..midi.partition_point(|m| m.at < floor));
     let ahead_midi = midi.len() - midi.partition_point(|m| m.at < cont);
     if midi.len() - ahead_midi > midi_cap {
@@ -621,7 +664,8 @@ fn advance(
             visit_cap: spec.work_cap(),
             cut: 0,
         };
-        let mut part = Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: ahead_midi };
+        let mut part =
+            Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: ahead_midi, wants_midi: true };
         if !walk_ahead(&mut fill, &mut part, lp, ahead_samples, ahead_samples - delta) || fill.cut != 0 {
             return None;
         }
@@ -629,7 +673,25 @@ fn advance(
         ahead[notes_before..].sort_unstable_by(note_order);
         midi[midi_before..].sort_unstable_by(midi_order);
     }
-    Some(0)
+    Some((0, closed))
+}
+
+/// How many notes the behind list is to hold at least (0: the spec asks for no behind stretch)
+fn replay_notes(spec: LookaheadSpec) -> usize {
+    if spec.behind_ms == 0 { 0 } else { usize::from(spec.max_notes.min(REPLAY_NOTES)) }
+}
+
+/// The rest that ends a phrase, in samples
+fn rest(clock: &Clock<'_>) -> i64 {
+    REPLAY_REST_MS * i64::from(clock.tempo.sample_rate()) / 1000
+}
+
+/// The continuous time of the current lap's start: nothing before it is replayed (`i64::MIN` outside a loop's laps)
+fn lap_start(lp: Option<(i64, i64)>, clock: &Clock<'_>) -> i64 {
+    match lp {
+        Some((a, _)) if clock.lap > 0 => a.saturating_add(clock.shift),
+        _ => i64::MIN,
+    }
 }
 
 /// Builds the window of the block at `clock.position` from scratch. Returns the `CUT_*` bits
@@ -640,11 +702,11 @@ fn rebuild(
     lp: Option<(i64, i64)>,
     ahead_samples: i64,
     behind_samples: i64,
-) -> u8 {
+) -> (u8, bool) {
     let spec = store.spec;
     let note_cap = usize::from(spec.max_notes);
     let midi_cap = usize::from(spec.max_midi);
-    let LookStore { ahead, behind, midi, cursors, .. } = store;
+    let LookStore { ahead, behind, ext, midi, cursors, .. } = store;
     ahead.clear();
     behind.clear();
     midi.clear();
@@ -654,14 +716,16 @@ fn rebuild(
 
     // Ahead: from the block's start; through each wrap the notes of the loop's start carry on
     {
-        let mut part = Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: 0 };
+        let mut part =
+            Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: 0, wants_midi: true };
         walk_ahead(&mut fill, &mut part, lp, ahead_samples, 0);
     }
 
     // Behind: the stretch before the block, going back through earlier laps of a loop. Walked latest first, so the
     // notes that do not fit are the oldest
     {
-        let mut part = Part { notes: &mut *behind, note_cap, midi: &mut *midi, midi_cap, midi_used: 0 };
+        let mut part =
+            Part { notes: &mut *behind, note_cap, midi: &mut *midi, midi_cap, midi_used: 0, wants_midi: true };
         let mut hi = pos;
         let mut remaining = behind_samples;
         let (mut lap, mut shift) = (clock.lap, clock.shift);
@@ -688,12 +752,75 @@ fn rebuild(
             }
         }
     }
+    let replay = replay_notes(spec);
+    let mut closed = behind.len() >= replay;
+    let lap_start = lap_start(lp, clock);
+    let floor = pos.saturating_add(clock.shift).saturating_sub(behind_samples);
+    if replay > 0 && !closed && fill.cut == 0 && lap_start < floor {
+        closed = extend_behind(&mut fill, behind, ext, midi, floor, replay, lap_start);
+    }
     let cut = fill.cut;
     // (the lists are sorted for consumers by their total orders)
     ahead.sort_unstable_by(note_order);
     behind.sort_unstable_by(note_order);
     midi.sort_unstable_by(midi_order);
-    cut
+    (cut, closed)
+}
+
+/// The notes before the time stretch of the behind list, from `floor` (continuous time) back, in chunks of a second,
+/// while the list holds fewer than `replay` notes and no reset point comes: a note is taken if its end is less than
+/// [`REPLAY_REST_MS`] before the start of the one taken before it (the oldest of the time stretch, or the block's
+/// start for the first), and not before `lap_start`. Returns whether the list is closed: nothing older can join
+fn extend_behind(
+    fill: &mut Fill<'_, '_>,
+    behind: &mut Vec<UpNote>,
+    ext: &mut Vec<UpNote>,
+    midi: &mut Vec<UpMidi>,
+    floor: i64,
+    replay: usize,
+    lap_start: i64,
+) -> bool {
+    let clock = fill.clock;
+    let rest = rest(clock);
+    let chunk = i64::from(clock.tempo.sample_rate());
+    let shift = clock.shift;
+    // The first sample any item has an event at: nothing is before it
+    let first = fill.items.iter().filter_map(|it| it.events().first()).map(|e| e.tick).min();
+    let first = first.map_or(i64::MAX, |t| clock.tempo.sample_at(t));
+    let lower = lap_start.saturating_sub(shift).max(first.saturating_sub(1));
+    // (the notes are taken in order of their start, the oldest of the time stretch is where the rest is counted from)
+    let mut next = behind.iter().map(|u| u.start).min().unwrap_or(clock.position.saturating_add(shift));
+    let mut hi = floor - shift;
+    let note_cap = ext.capacity();
+    while behind.len() < replay {
+        if hi <= lower {
+            return true;
+        }
+        let lo = (hi - chunk).max(lower);
+        ext.clear();
+        let before = fill.cut;
+        {
+            let mut part =
+                Part { notes: &mut *ext, note_cap, midi: &mut *midi, midi_cap: 0, midi_used: 0, wants_midi: false };
+            let ok = fill.segment(lo, hi, (clock.lap, shift), true, &mut part);
+            // (a chunk with more notes than the list holds: the latest ones are all the rule can use)
+            if !ok && fill.cut & CUT_NOTES != 0 && before & CUT_NOTES == 0 {
+                fill.cut &= !CUT_NOTES;
+            } else if !ok {
+                return false;
+            }
+        }
+        ext.sort_unstable_by(|x, y| note_order(y, x));
+        for u in ext.iter() {
+            if behind.len() >= replay || next - u.end() >= rest {
+                return true;
+            }
+            behind.push(*u);
+            next = u.start;
+        }
+        hi = lo;
+    }
+    true
 }
 
 /// The renderer's loops are at least 50 ms (`render.program.loop_too_short`): the largest window then crosses 80 laps,
