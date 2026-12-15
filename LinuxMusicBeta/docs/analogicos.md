@@ -1183,3 +1183,52 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   trimpot na face (na unidade fica por dentro). Só o texto "RCA" e "BA-6A", nunca a logo.
 - Custo: ~1,6 % de um núcleo estéreo a 48 kHz (tempo de CPU).
 - Face: ver a entrada da face quando existir.
+
+## Black Box Analog Design HG-2, gerador de harmônicos do bus (id `bad-hg2`)
+
+- O nome: o produto é o HG-2 (o pedido escreveu HG-20; não existe). Há o HG-2MS, que na página do fabricante aparece como
+  "HG-2MS Plugin": é a versão de plugin (com Brainworx), não o aparelho; o plugin implementa o aparelho estéreo.
+- [x] Motor `analog::bad_hg2` (API no topo do arquivo: `Hg2::new(taxa, canais)/set/process/reset/vu_db/latency`,
+  `Hg2Settings { trim_db, sat_on, saturation, sat_freq, alt, pentode, triode, air, output }`; tabelas de moldagem
+  construídas em `new`, sem alocação nem libm no caminho do áudio), plugin `bad-hg2` (nome `plugin.bad-hg2.name`, fora de
+  `ALL`), face `panels/bad_hg2.rs` com `assets-src/bad-hg2/faceplate.py`. Sem `spice/`: não há esquema publicado.
+- Fontes. LIDO no manual (rev 3.6, cópia da KMR Audio, e a rev de 31 de fevereiro de 2016, cópia da Vintage King, ambas
+  em PDF): os controles e as posições (PENTODE, TRIODE, SATURATION, OUTPUT, SAT. FREQ Low/Flat/High, IN/OUT, ALT TUBE, AIR,
+  TRIM L/R de 0,4 dB no total, o medidor com VU, VU/PEAK e CENTER e sem escala); o caminho do sinal em texto (transformador
+  de entrada, PENTODO, TRÍODO, atenuação passiva de saída, transformadores de saída; paralelo de saturação a partir do
+  transformador de entrada, misturado ao sinal seco antes do pentodo); AIR "a partir de cerca de 10 kHz", inserido no
+  estágio do triodo; ALT TUBE "voiced slightly more aggressively"; a ordem de ajuste (neutro: PENTODE às 12, TRIODE às 10-11,
+  SATURATION e AIR desligados). Página do produto (blackboxanalog.com/hg-2): pentodo 6U8A; transformadores "custom"; o
+  fabricante não publica nenhum número (ganho, resposta, THD, ruído, níveis, impedância). Tape Op (resenha): 3 RU, 26 lb,
+  "no numbers anywhere on it". DIVERGÊNCIA: a rev 3.6 diz 12AT7 no paralelo; a de 2016 diz 12AX7, e a de 2016 diz
+  transformadores de saída Cinemag (a rev 3.6 diz "custom"). Fusível: 4 A (rev 3.6), 5 A (2016).
+- DEDUZIDO (nosso, sem medida): ganhos (PENTODE 0 a +14 dB, TRIODE 0 a +12 dB, OUTPUT -24 a 0 dB, SATURATION elevado ao
+  quadrado), os trilhos (pentodo 1,2, triodo 1,0, 12AT7 0,8, alt com 6 dB a mais de excitação e curva mais assimétrica),
+  as curvas (`y/(1+|y|^4)^(1/4)` com um termo z|z| de assimetria: inclinação 1 em zero, sem termo cúbico, joelho perto do
+  trilho), os transformadores (HP de 15 Hz e 8 Hz, LP de 60 kHz e 50 kHz, e o resíduo de ferro só na banda abaixo de 120 Hz,
+  com joelhos 3,0 e 1,6), SAT. FREQ (LP de 700 Hz e HP de 1,5 kHz, Q 0,707), AIR (prateleira de 10 kHz, +4 dB, inclinação 1),
+  o VU (300 ms). O manual não diz nada disto em números.
+- NÃO HÁ circuito de referência: o manual não traz esquema nem diagrama de blocos com valores, e o pedido de "circuito de
+  referência" só se aplica onde existe esquema. Por isso não há A/B contra ngspice nem contra circuito. O que se testa são as
+  afirmações do manual, em `crates/lm-dsp/tests/bad_hg2.rs`: harmônicos crescem com o PENTODE (THD em 1 kHz abaixo de 0,2 %
+  limpo a -20 dBFS e mais de 10 vezes com o PENTODE no máximo a -12 dBFS); a parte paralela soma nível (+5 %, no mínimo);
+  SAT. FREQ Low tira os agudos do caminho paralelo (mede-se o que o caminho acrescenta: menos da metade do Flat a 5 kHz);
+  ALT TUBE é mais agressivo (THD 20 % acima); os graves saturam antes (60 Hz com mais que o dobro de THD do que 2 kHz, em
+  ajuste quente); AIR eleva 16 kHz entre 2,5 e 4,5 dB e não mexe em 1 kHz; TRIM mexe só um lado (0,2 dB); o VU lê o nível
+  RMS (1,5 dB). Não testado: "o triodo satura de um jeito mais agradável" (qualitativo no manual; sem número, sem teste).
+  Plugin: contrato (20 testes com a não-alocação), defaults batidos (`tests/data/bad-hg2/defaults.json`), nível de saída
+  (24 dB pela faixa do OUTPUT), PENTODE (14 dB de ganho), saturação, canais, trim.
+- Parâmetros do plugin: `trim_l`, `trim_r` (-0,2 a +0,2 dB), `sat_on` (IN/OUT, 0/1), `saturation` (0 a 10), `sat_freq`
+  (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1), `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1), `output` (0 a 10; 6),
+  `meter` (0 VU, 1 VU/PEAK, 2 CENTER; só a face). Quadro vivo: VU em dBFS de cada lado, 2 x f32.
+- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, a 12AX7/12AT7 de verdade, a
+  polarização e o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
+  carga de saída. Não há mix úmido/seco: o aparelho não tem (nenhum no manual).
+- Custo: 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
+- Face: 3U cheio (760 x 210). Legendas do manual; a cor da chapa, os botões e o medidor (30 segmentos ao vivo, sem escala)
+  são escolhas do programa: NÃO medidos de foto (não houve foto usável aqui). A seletora METER é um seletor de três posições
+  (o botão real cicla os mesmos três modos): um botão que cicla não passa no teste de um gesto, uma mudança. Teste de face
+  (`tests::bad_hg2`) e de unidade de rack passam. O quadro do medidor foi conferido em PNG exportado do SVG; não há captura
+  do gpui (a exportação de faces `LM_RACK_FACES` só percorre o rack).
+- Em aberto: A/B com esquema (não há); face contra foto (falta uma foto livre do aparelho); a cópia do manual que diz 12AT7
+  ou 12AX7 (divergência, nada decidido); o "tilt selector" do texto do manual (não existe no painel: é erro de texto).
