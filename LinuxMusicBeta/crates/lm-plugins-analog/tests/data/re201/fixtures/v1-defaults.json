@@ -1,0 +1,12 @@
+{
+  "params": {
+    "bass": 0.4,
+    "echo": 0.7,
+    "intensity": 0.5,
+    "mode": 10.0,
+    "repeatRate": 0.3,
+    "reverb": 0.6,
+    "treble": 0.6,
+    "volume": 0.5
+  }
+}

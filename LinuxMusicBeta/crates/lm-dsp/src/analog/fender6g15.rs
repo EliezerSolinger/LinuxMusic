@@ -154,17 +154,28 @@ pub struct F6g15 {
     drive: f64,
     up: Upsampler<2>,
     down: Downsampler<2>,
+    /// The low-latency mode's pair, one stage (2x)
+    up_low: Upsampler<1>,
+    down_low: Downsampler<1>,
+    low_latency: bool,
 }
 
 impl F6g15 {
     /// Allocates: never on the audio thread
     pub fn new(sample_rate: f64) -> Self {
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode runs the driver at 2x instead of 4x (one half-band stage: half the saturation's solves and
+    /// the filters, a shorter delay on the wet path, more aliasing of the power tube's tanh) and its spring tank is the
+    /// light one (half of the dispersion stages, [`Tank::light`]); the dry path is straight in both modes
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
         let mut u = Self {
             rate: sample_rate,
             pre: [FirstOrder::default(); 2],
             coil: LowPass2::default(),
             gain: 0.0,
-            tank: Tank::new(&TANK, sample_rate),
+            tank: if low_latency { Tank::light(&TANK, sample_rate) } else { Tank::new(&TANK, sample_rate) },
             wet: NetworkFilter::new(sample_rate),
             dry: NetworkFilter::new(sample_rate),
             nets: (Network::new(11, 1, 7), Network::new(11, 1, 7)),
@@ -172,6 +183,9 @@ impl F6g15 {
             drive: 0.0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
+            up_low: Upsampler::new(sample_rate as f32),
+            down_low: Downsampler::new(sample_rate as f32),
+            low_latency,
         };
         u.set(&F6g15Settings::default());
         u
@@ -182,7 +196,7 @@ impl F6g15 {
             return;
         }
         let (g, h1, h2, l1, l2) = driver(s.dwell);
-        let fast = 4.0 * self.rate;
+        let fast = if self.low_latency { 2.0 } else { 4.0 } * self.rate;
         self.gain = g;
         self.pre[0].set(h1, fast, true);
         self.pre[1].set(h2, fast, true);
@@ -203,6 +217,8 @@ impl F6g15 {
         self.tank.clear();
         self.up.reset();
         self.down.reset();
+        self.up_low.reset();
+        self.down_low.reset();
         self.wet.reset();
         self.dry.reset();
     }
@@ -227,12 +243,17 @@ impl F6g15 {
         let input = f64::from(*x) * volts;
         // The driver at four times the rate (in amperes per volt: the oversamplers carry it as a sample)
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
-        for v in buffer.iter_mut().take(4) {
+        let os = if self.low_latency { 2 } else { 4 };
+        if self.low_latency {
+            self.up_low.process(&mut buffer, *x);
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
+        for v in buffer.iter_mut().take(os) {
             let i = self.drive_current(f64::from(*v) * volts);
             *v = self.coil.run(i) as f32;
         }
-        let current = f64::from(self.down.process(&mut buffer));
+        let current = f64::from(if self.low_latency { self.down_low.process(&mut buffer) } else { self.down.process(&mut buffer) });
         self.drive = self.drive.max(current.abs());
         let pickup = PICKUP * self.tank.run(current);
         let y = self.wet.process(V1A.0 * pickup) + self.dry.process(V1B.0 * input);

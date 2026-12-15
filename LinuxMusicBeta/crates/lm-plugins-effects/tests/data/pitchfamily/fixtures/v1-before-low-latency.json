@@ -1,0 +1,8 @@
+{
+  "mode": "phase",
+  "scale": "minor",
+  "params": {
+    "ratio": 1.5,
+    "voice2": 1.0
+  }
+}

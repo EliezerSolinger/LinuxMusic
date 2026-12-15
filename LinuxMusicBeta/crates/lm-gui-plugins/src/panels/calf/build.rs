@@ -19,6 +19,10 @@ const EAR: f32 = 56.0;
 const PAD_X: f32 = 15.0;
 const PAD_Y: f32 = 5.0;
 
+/// The Calf ports with the `lowLatency` choice field: their face gets the LOW LAT lever
+pub const LOW_LATENCY: &[&str] =
+    &["calf-limiter", "calf-multibandlimiter", "calf-sidechainlimiter", "calf-psyclipper"];
+
 /// A built face and where the rack's bypass switch goes on it
 #[derive(Debug)]
 pub struct Face {
@@ -656,6 +660,16 @@ pub fn build(plugin: &'static str, unit: &'static Unit, xml: &Node) -> Face {
         controls.push(c);
     }
     controls.append(&mut b.controls);
+    if LOW_LATENCY.contains(&plugin) {
+        // the LOW LAT lever, in the silver left ear (its own rack-kit toggle: the face's XML has no such control)
+        controls.extend(crate::rackkit::low_latency(
+            EAR * k / 2.0,
+            height / 2.0,
+            crate::rackkit::SwitchKind::MiniToggle,
+            0x3c4452,
+            false,
+        ));
+    }
     let _ = (b.plugin, b.size, PF_CTLMASK, line_h(1.0));
     Face {
         spec: PanelSpec {

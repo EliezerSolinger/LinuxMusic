@@ -1,0 +1,14 @@
+{
+  "params": {
+    "bass": 0.4,
+    "gain": 0.7,
+    "input": 0.3,
+    "middle": 0.5,
+    "presence": 0.6,
+    "treble": 0.55,
+    "volume": 0.45
+  },
+  "channel": "rhythm",
+  "cabinet": "int",
+  "ir": null
+}

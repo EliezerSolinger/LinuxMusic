@@ -1,6 +1,9 @@
 //! Boss BD-2 Blues Driver (`lm_dsp::analog::bd2`): GAIN, TONE, LEVEL and the footswitch.
 //!
-//! State, version 1: `gain`, `tone`, `level` (0–1 each as the knobs turn; 0.5), `engaged` (the footswitch; on).
+//! State, version 2: `gain`, `tone`, `level` (0–1 each as the knobs turn; 0.5), `engaged` (the footswitch; on), and
+//! `lowLatency` ("off"; "on" plays the fitted model, [`lm_dsp::analog::bd2::Bd2::with_low_latency`]: about half the
+//! cost, a little off the circuit at high GAIN with a strong signal). The delay reported is the half-band filters'
+//! (4 frames) in both modes.
 //!
 //! The pedal is mono: each channel of the insert its own, the same controls. A sample of 1 is a volt at the input and at
 //! the output (an instrument's signal).
@@ -8,6 +11,7 @@
 use std::any::Any;
 
 use lm_base::Result;
+use crate::lowlat::{self, Fade};
 use lm_dsp::analog::bd2::{Bd2, Bd2Settings};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, PluginKind, Ports, StateView, TestHints, Velocity};
@@ -40,11 +44,11 @@ fn no_ports(_: &Value) -> Ports {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:bd2", 1);
+    let mut s = NodeSchema::new("plugin:bd2", 2).upgrade(1, lowlat::upgrade);
     for (key, min, max, def, scale) in PARAMS {
         s = s.param(ParamSpec::new(key, min, max, def).scale(scale));
     }
-    vec![s]
+    vec![s.field(lowlat::field())]
 }
 
 fn settings(k: &[f32; 4]) -> Bd2Settings {
@@ -54,6 +58,10 @@ fn settings(k: &[f32; 4]) -> Bd2Settings {
 struct Bd2Processor {
     units: Vec<Bd2>,
     knobs: [f32; 4],
+    low_latency: bool,
+    /// The units of the processor this one took over from in the other mode, fading out
+    old: Vec<Bd2>,
+    fade: Fade,
 }
 
 impl std::fmt::Debug for Bd2Processor {
@@ -84,10 +92,24 @@ impl Bd2Processor {
     }
 
     fn run(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
+        let fading = self.fade.active() && self.old.len() == self.units.len();
         for (c, unit) in self.units.iter_mut().enumerate() {
-            for x in &mut cx.buffers.in_out(c)[at..at + n] {
+            let buffer = &mut cx.buffers.in_out(c)[at..at + n];
+            if fading {
+                let old = self.fade.scratch(buffer);
+                for x in old {
+                    self.old[c].process(x);
+                }
+            }
+            for x in &mut *buffer {
                 unit.process(x);
             }
+            if fading {
+                self.fade.mix(buffer);
+            }
+        }
+        if fading {
+            self.fade.advance(n);
         }
     }
 }
@@ -116,6 +138,10 @@ impl Processor for Bd2Processor {
         }
     }
 
+    fn latency(&self) -> u32 {
+        self.units.first().map_or(0, Bd2::latency)
+    }
+
     fn reset(&mut self) {
         self.units.iter_mut().for_each(Bd2::reset);
     }
@@ -125,7 +151,13 @@ impl Processor for Bd2Processor {
         if old.units.len() != self.units.len() {
             return Adopted::No;
         }
-        std::mem::swap(&mut self.units, &mut old.units);
+        if old.low_latency == self.low_latency {
+            std::mem::swap(&mut self.units, &mut old.units);
+        } else {
+            // the modes' units differ in structure: the old ones fade out under the new ones
+            std::mem::swap(&mut self.old, &mut old.units);
+            self.fade.start();
+        }
         self.apply();
         Adopted::Yes
     }
@@ -142,8 +174,10 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
         *k = view.param_f32(key)?;
     }
     let rate = f64::from(cx.spec.sample_rate);
-    let units = (0..usize::from(cx.channels).max(1)).map(|_| Bd2::new(rate)).collect();
-    let mut p = Bd2Processor { units, knobs };
+    let low_latency = lowlat::read(&view)?;
+    let units = (0..usize::from(cx.channels).max(1)).map(|_| Bd2::with_low_latency(rate, low_latency)).collect();
+    let fade = Fade::new(cx.spec.max_block, cx.spec.sample_rate);
+    let mut p = Bd2Processor { units, knobs, low_latency, old: Vec::new(), fade };
     p.apply();
     Ok(Box::new(p))
 }

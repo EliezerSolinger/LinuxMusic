@@ -344,6 +344,14 @@ impl Pedal {
         out
     }
 
+    /// The LOW LAT mini toggle ([`kit::low_latency`]) of a pedal whose unit has the choice field `lowLatency`: beside
+    /// the status LED, on the side the pedal's own legends leave free, its legend over it in the pedal's ink
+    pub fn low_latency(&self) -> Vec<Control> {
+        let l = self.layout();
+        let dx = (l.body.2 * 0.34).min(34.0);
+        kit::low_latency(l.led.0 + dx, l.led.1 + 4.0, SwitchKind::MiniToggle, self.ink, true)
+    }
+
     /// The whole face of a pedal unit: `draw` is the face's backdrop (it calls [`Pedal::draw`]), then the controls
     pub fn panel(&self, plugin: &'static str, draw: SurfDrawFn) -> PanelSpec {
         // a footswitch on a parameter: the backdrop is drawn again when that parameter changes (the LED)

@@ -25,7 +25,13 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::text_bold(c, l.body.0 + 9.0, l.led.1 - 2.0, "BOSS", 4.4, 0xf2f0e8, Align::Left);
 }
 
-pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| PEDAL.panel(ID, draw_face));
+pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
+    let mut face = PEDAL.panel(ID, draw_face);
+    // LOW LAT beside the LED, a little lower than the kit's default so its legend clears BLUES DRIVER
+    let l = PEDAL.layout();
+    face.controls.extend(kit::low_latency(l.led.0 + 36.0, l.led.1 + 8.0, kit::SwitchKind::MiniToggle, 0xf2f0e8, true));
+    face
+});
 
 #[cfg(test)]
 mod tests {

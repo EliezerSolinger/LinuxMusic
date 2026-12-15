@@ -163,7 +163,7 @@ pub fn internal_descriptors() -> Vec<&'static lm_plugin::Descriptor> {
     all.extend(lm_plugins_guitarix::ALL.iter().map(|(_, d)| *d));
     all.extend(lm_plugins_effects::ALL.iter().copied());
     all.extend(lm_plugins_analog::ALL.iter().copied());
-    all.extend(lm_plugins_amplifikation::PEDALS.iter().copied());
+    all.push(&lm_plugins_amplifikation::KUASSA_LITE);
     all.extend(lm_plugins_instruments::ALL.iter().copied());
     all.extend(lm_plugins_noteeffects::ALL.iter().copied());
     all
@@ -1931,8 +1931,12 @@ impl Session {
             Telemetry::TailEnded { node, .. } => self.compiler.tail_ended(node),
             Telemetry::PluginRequest { node, request: lm_render::PluginRequest::LatencyChanged, .. } => {
                 if let Some(key) = table.key_of(node) {
-                    // The new latency is read from the processor when it is built again (U23)
-                    self.compiler.latency_changed(key, 0);
+                    // The new latency is read from the processor when it is built again (U23): the node's processor is
+                    // built anew from the same state (the old one plays until the new one is ready, and its tail goes on),
+                    // and the next compilation aligns with what the new one reports. (The request carries no number, and
+                    // the processor lives on the audio thread: a latency of 0 set here would misalign the node's feeds
+                    // until a rebuild that nothing asked for.)
+                    self.compiler.renew(key);
                     self.needs_compile = true;
                 }
             }

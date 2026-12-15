@@ -5,6 +5,7 @@ pub mod api2500;
 pub mod api550;
 pub mod api560;
 pub mod bd2;
+pub mod bd2_fit;
 pub mod ce2;
 pub mod dbx160x;
 pub mod dbx160x_fit;

@@ -1,0 +1,8 @@
+{
+  "mode": "lr4",
+  "params": {
+    "attack": 4.0,
+    "limit": 0.5,
+    "oversampling": 2.0
+  }
+}

@@ -2,7 +2,7 @@
 //! THRESHOLD (the AC THRESHOLD), TIME CONSTANT and METERING switch, the AGC mode switch (LEFT-RIGHT or LAT-VERT), and
 //! inside each channel's DC THRESHOLD.
 //!
-//! State, version 2: `inputL`, `inputR` (0–20, the dial's steps clockwise: the attenuation is 20 less the step; 7,
+//! State, version 3 (`lowLatency`: "off", or "on" for the equations at 2x instead of 4x), as version 2: `inputL`, `inputR` (0–20, the dial's steps clockwise: the attenuation is 20 less the step; 7,
 //! the unity gain the manual asks for), `thresholdL`, `thresholdR` (0–10; 10, the factory's curve), `timeL`, `timeR`
 //! (1–6; 3), `meterL`, `meterR` (0 BAL, 1 ZERO, 2 BAL; 1), `mode` (0 LEFT-RIGHT, 1 LAT-VERT; 0), `dcL`, `dcR` (the DC
 //! THRESHOLD, 0–1; the factory's); fields `unit` (the instance's unit, drawn when it is inserted) and `reference` (the
@@ -20,6 +20,7 @@ use lm_base::Result;
 use lm_dsp::analog::fairchild670::{DC_FACTORY, Fairchild670, Fairchild670Settings, Mode};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, Ports, StateView, TestHints, Velocity};
+use crate::lowlat;
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};
 use lm_state::{FieldSpec, MAX_SAFE_INT, NodeSchema, ParamSpec, Scale, Value};
 
@@ -76,7 +77,7 @@ fn upgrade_1(state: Value) -> Result<Value> {
 }
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut s = NodeSchema::new("plugin:fairchild670", 2).upgrade(1, upgrade_1);
+    let mut s = NodeSchema::new("plugin:fairchild670", 3).upgrade(1, upgrade_1).upgrade(2, lowlat::upgrade);
     for (key, min, max, def, scale, unit) in PARAMS {
         let mut p = ParamSpec::new(key, min, max, def).scale(scale);
         if !unit.is_empty() {
@@ -84,7 +85,7 @@ fn schemas() -> Vec<NodeSchema> {
         }
         s = s.param(p);
     }
-    vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false))]
+    vec![s.field(FieldSpec::int("unit", 0, MAX_SAFE_INT, 0).drawn()).field(FieldSpec::bool("reference", false)).field(lowlat::field())]
 }
 
 /// The settings the knobs make
@@ -107,6 +108,11 @@ struct Fairchild670Processor {
     knobs: [f32; 11],
     /// Whose units these are: the unit's seed (`None`: the reference units)
     unit: Option<u64>,
+    low_latency: bool,
+    /// The units of the processor this one took over from in the other mode, fading out under the new ones
+    old: Vec<Fairchild670>,
+    fade_left: usize,
+    fade_total: usize,
 }
 
 impl std::fmt::Debug for Fairchild670Processor {
@@ -138,14 +144,29 @@ impl Fairchild670Processor {
 
     fn run(&mut self, cx: &mut ProcessContext<'_>, at: usize, n: usize) {
         let mut channel = 0;
-        for unit in &mut self.units {
+        let paired = self.old.len() == self.units.len();
+        for (unit_index, unit) in self.units.iter_mut().enumerate() {
             let width = unit.channels();
             for i in at..at + n {
                 let mut frame = [0.0f32; 2];
                 for (c, x) in frame.iter_mut().enumerate().take(width) {
                     *x = cx.buffers.in_out(channel + c)[i];
                 }
-                unit.process(&mut frame[..width]);
+                let fading = self.fade_left > 0 && paired;
+                if fading {
+                    let mut old = frame;
+                    self.old[unit_index].process(&mut old[..width]);
+                    unit.process(&mut frame[..width]);
+                    let new = 1.0 - self.fade_left as f32 / self.fade_total as f32;
+                    for (x, o) in frame.iter_mut().zip(old).take(width) {
+                        *x = o + (*x - o) * new;
+                    }
+                    if channel + width >= self.channels {
+                        self.fade_left -= 1;
+                    }
+                } else {
+                    unit.process(&mut frame[..width]);
+                }
                 for (c, x) in frame.iter().enumerate().take(width) {
                     cx.buffers.in_out(channel + c)[i] = *x;
                 }
@@ -199,6 +220,10 @@ impl Processor for Fairchild670Processor {
         }
     }
 
+    fn latency(&self) -> u32 {
+        self.units.first().map_or(0, Fairchild670::latency)
+    }
+
     fn reset(&mut self) {
         self.units.iter_mut().for_each(Fairchild670::reset);
     }
@@ -208,7 +233,13 @@ impl Processor for Fairchild670Processor {
         if old.channels != self.channels || old.unit != self.unit {
             return Adopted::No;
         }
-        std::mem::swap(&mut self.units, &mut old.units);
+        if old.low_latency == self.low_latency {
+            std::mem::swap(&mut self.units, &mut old.units);
+        } else {
+            // the modes' units differ in structure: the old ones fade out under the new ones
+            std::mem::swap(&mut self.old, &mut old.units);
+            self.fade_left = self.fade_total;
+        }
         self.apply();
         Adopted::Yes
     }
@@ -227,17 +258,27 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let unit = if view.boolean("reference")? { None } else { Some(view.int("unit")? as u64) };
     let channels = usize::from(cx.channels).max(1);
     let rate = f64::from(cx.spec.sample_rate);
+    let low_latency = lowlat::read(&view)?;
     let mut units = Vec::new();
     let mut left = channels;
     let mut index = 0u64;
     while left > 0 {
         let width = left.min(2);
         let seed = unit.map(|u| u.wrapping_add(index.wrapping_mul(0x9e37_79b9_7f4a_7c15)));
-        units.push(Fairchild670::new(rate, seed, width));
+        units.push(Fairchild670::with_low_latency(rate, seed, width, low_latency));
         left -= width;
         index += 1;
     }
-    let mut p = Fairchild670Processor { units, channels, knobs, unit };
+    let mut p = Fairchild670Processor {
+        units,
+        channels,
+        knobs,
+        unit,
+        low_latency,
+        old: Vec::new(),
+        fade_left: 0,
+        fade_total: ((lowlat::FADE_SECONDS * rate) as usize).max(1),
+    };
     p.apply();
     Ok(Box::new(p))
 }

@@ -24,7 +24,11 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     kit::text_bold(c, l.body.0 + 6.0, l.led.1 - 2.0, "MXR", 4.2, 0xf2f0e8, Align::Left);
 }
 
-pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| PEDAL.panel(ID, draw_face));
+pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
+    let mut face = PEDAL.panel(ID, draw_face);
+    face.controls.extend(PEDAL.low_latency());
+    face
+});
 
 #[cfg(test)]
 mod tests {

@@ -56,27 +56,29 @@ fn draw_lever(c: &mut Canvas, on: bool) {
     draw_toggle(c, (TOGGLE.0 / 2.0, TOGGLE.1 / 2.0), on);
 }
 
-/// A white square push button (cream, pushed in when `on`) at the box's `(cx, cy)`
+/// A white push button (cream, pushed in when `on`) at the box's `(cx, cy)`: a soft shadow under it, not a dark frame
 fn white_button(c: &mut Canvas, cx: f32, cy: f32, size: f32, on: bool) {
     let h = size / 2.0;
-    c.fill_rrect(cx - h - 1.2, cy - h - 1.2, size + 2.4, size + 2.4, 2.5, &Paint::Solid(Rgba::rgb(8, 8, 9)));
-    let cap = if on { Rgba::rgb(206, 204, 196) } else { Rgba::rgb(240, 238, 230) };
-    let (inset, dy) = if on { (1.0, 0.8) } else { (0.0, 0.0) };
-    c.fill_rrect(cx - h + inset, cy - h + inset + dy, size - 2.0 * inset, size - 2.0 * inset, 2.0, &Paint::Solid(cap));
+    let r = size * 0.32;
+    let dy = if on { 0.6 } else { 1.4 };
+    c.fill_rrect(cx - h - 0.4, cy - h + dy, size + 0.8, size + 0.8, r + 0.4, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
+    let cap = if on { Rgba::rgb(210, 208, 200) } else { Rgba::rgb(242, 240, 232) };
+    let (inset, press) = if on { (0.8, 0.8) } else { (0.0, 0.0) };
+    c.fill_rrect(cx - h + inset, cy - h + inset + press, size - 2.0 * inset, size - 2.0 * inset, r, &Paint::Solid(cap));
     if !on {
-        c.fill_rect(cx - h + 2.0, cy - h + 1.0, size - 4.0, 1.0, Rgba::alpha(255, 255, 255, 160));
+        c.fill_rect(cx - h + 2.5, cy - h + 1.0, size - 5.0, 1.0, Rgba::alpha(255, 255, 255, 160));
     }
 }
 
 /// The 550A's LF / HF shelf push buttons: pushed in is SHELF, out is PEAK
 fn draw_shelf_button(c: &mut Canvas, on: bool) {
-    white_button(c, BUTTON.0 / 2.0, BUTTON.1 / 2.0, 14.0, on);
+    white_button(c, BUTTON.0 / 2.0, BUTTON.1 / 2.0, 16.0, on);
 }
 
 /// The IN push button, white, with its red LED above it (lit when the EQ is in the circuit)
 fn draw_in(c: &mut Canvas, on: bool) {
     let (w, _) = BUTTON;
-    white_button(c, w / 2.0, 19.0, 14.0, on);
+    white_button(c, w / 2.0, 19.0, 16.0, on);
     let (lamp, glow) = if on { (Rgba::rgb(240, 40, 30), 90) } else { (Rgba::rgb(96, 20, 18), 0) };
     if on {
         c.fill_circle(w / 2.0, 4.5, 4.2, &Paint::Solid(Rgba::alpha(255, 60, 40, glow)));
@@ -87,7 +89,8 @@ fn draw_in(c: &mut Canvas, on: bool) {
 /// The first band's left edge and the bands' width, the band-pass lever's x, the IN button's x
 type Layout = (f32, f32, Option<f32>, f32);
 const LAYOUT_A: Layout = (110.0, 160.0, Some(640.0), 700.0);
-const LAYOUT_B: Layout = (100.0, 152.0, None, 738.0);
+// the IN column is left of the right mounting hole (its lamp overlapped the hole at 738)
+const LAYOUT_B: Layout = (100.0, 152.0, None, 716.0);
 
 fn panel(id: &'static str, front: &'static Asset, layout: Layout, bands: &[Band]) -> PanelSpec {
     let (x0, bw, band_pass, in_x) = layout;

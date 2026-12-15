@@ -1,6 +1,7 @@
 {
   "plugin:pitchfamily": {
     "defaults": {
+      "lowLatency": "off",
       "mode": "granular",
       "params": {
         "buffer": 4.0,
@@ -20,6 +21,6 @@
       },
       "scale": "major"
     },
-    "version": 1
+    "version": 2
   }
 }

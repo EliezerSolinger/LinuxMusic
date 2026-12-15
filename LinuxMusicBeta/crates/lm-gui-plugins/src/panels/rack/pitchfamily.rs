@@ -125,7 +125,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| PanelSpec {
     background: None,
     view_backgrounds: &[],
     fill: GREEN,
-    controls: vec![
+    controls: [vec![
         kit::backdrop(760.0, 140.0, draw_face),
         kit::live("display", WINDOW.0, WINDOW.1, WINDOW.2, WINDOW.3, &[], draw_display),
         kit::knob("mode", MODE_X, ROW_A, MODE_KNOB.steps(4), 1.0, "Mode", "").choices(&["phase", "hq", "granular", "am"]),
@@ -144,7 +144,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| PanelSpec {
         kit::knob("level2", VOICE2[1].0, ROW_B, CAP, 0.5, "Second voice level", "dB"),
         kit::switch("snap", SNAP_SW, ROW_B - 6.0, SwitchKind::LedButton, AMBER, "Scale snap"),
         kit::switch("formant", FORMANT_SW, ROW_B - 6.0, SwitchKind::LedButton, AMBER, "Formant hold"),
-    ],
+    ], kit::low_latency(736.0, 104.0, kit::SwitchKind::MiniToggle, CREAM, true)].concat(),
     labels: vec![],
     file_drop: None,
 });

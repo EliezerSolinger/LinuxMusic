@@ -1,6 +1,7 @@
 {
   "plugin:bd2": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "engaged": 1.0,
         "gain": 0.5,
@@ -8,6 +9,6 @@
         "tone": 0.5
       }
     },
-    "version": 1
+    "version": 2
   }
 }

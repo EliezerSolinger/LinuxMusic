@@ -627,6 +627,8 @@ impl Effect for SpringReverb {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    // The shared tables are built here, never on the audio thread (the first sample would allocate)
+    lm_dsp::math::warm_tables();
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x5b21_9a37u64;

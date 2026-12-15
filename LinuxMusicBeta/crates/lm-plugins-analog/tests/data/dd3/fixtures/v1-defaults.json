@@ -1,0 +1,8 @@
+{
+  "params": {
+    "d_time": 120.0,
+    "e_level": 0.6,
+    "engaged": 1.0,
+    "f_back": 0.4
+  }
+}

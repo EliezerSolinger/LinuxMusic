@@ -1,6 +1,7 @@
 {
   "plugin:emt140": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "decay": 2.5,
         "drive": 0.0,
@@ -8,6 +9,6 @@
         "mix": 1.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }

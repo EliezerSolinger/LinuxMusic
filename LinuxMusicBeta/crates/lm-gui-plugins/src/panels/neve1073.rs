@@ -43,6 +43,12 @@ pub(crate) struct Places {
     pub flip: f32,
 }
 
+/// The LOW LATENCY lever's place: the free corner between the EQL/PHASE strip and the right mounting screw, above the
+/// flip button (its x centre per model; the 1084's strip sits a little further right), top edge of the lever's box
+pub(crate) const LOW_LAT_X_73: f32 = 346.0;
+pub(crate) const LOW_LAT_X_84: f32 = 349.0;
+pub(crate) const LOW_LAT_Y: f32 = 3.0;
+
 const PLACES: Places = Places { gain: 59.5, high: 118.7, mid: 175.3, low: 232.7, filter: 290.7, strip: 331.0, flip: 361.0 };
 
 // -- the gain knob: the mic's 13 steps and the line's 7 on one wing knob -------------------------------------------
@@ -183,9 +189,11 @@ pub(crate) fn band(
             knob(key, x - 19.0, CY - h / 2.0, KnobStyle::Analog(style), 1.0, name, "", "").in_view_n(0),
         );
     }
-    let (w, h) = AnalogKnob::Neve73Cap.size();
+    // the ringless high shelf (the 1073's) is the bigger knob on its black skirt
+    let cap = if ring.is_none() { AnalogKnob::Neve73Hf } else { AnalogKnob::Neve73Cap };
+    let (w, h) = cap.size();
     controls.push(
-        knob(gain, x - w / 2.0, CY - h / 2.0, KnobStyle::Analog(AnalogKnob::Neve73Cap), 0.1, gain_name, "", "dB")
+        knob(gain, x - w / 2.0, CY - h / 2.0, KnobStyle::Analog(cap), 0.1, gain_name, "", "dB")
             .in_view_n(0),
     );
 }
@@ -236,6 +244,65 @@ pub(crate) fn hiq_button(controls: &mut Vec<Control>, x: f32) {
         )
         .in_view_n(0),
     );
+}
+
+/// The LOW LATENCY lever's box (its legend is engraved in the artwork under it)
+pub(crate) const LOW_LAT: (f32, f32) = (12.0, 14.0);
+
+fn draw_low_latency(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+    let up = (cx.field)("lowLatency").as_text() == Some("on");
+    neve73::draw_mini_lever(c, cx.w, cx.h, up);
+}
+
+/// The LOW LATENCY lever of the plugin's choice field `lowLatency` (up is `on`, as the lever's legend says), its box's
+/// top-left corner at `(x, y)` on the front: a drawn lever with a button over each half (the upper picks `on`, the lower
+/// `off`), as the Amplifikation's switches are made
+pub(crate) fn low_latency_lever(controls: &mut Vec<Control>, x: f32, y: f32, view: Option<u8>) {
+    let (w, h) = LOW_LAT;
+    let mut lever = surface(
+        SurfaceSpec {
+            w,
+            h,
+            primary: "",
+            reads: &[],
+            field_reads: &["lowLatency"],
+            draw: draw_low_latency,
+            texts: None,
+            handles: None,
+            drag: None,
+            grab: 0.0,
+            set_on_press: false,
+            live: false,
+            wheel: false,
+            wheel_edit: None,
+            wheel_at: None,
+            peaks: None,
+            markers: None,
+            field_drag: None,
+            tag: 0,
+        },
+        "lowLatency",
+        x,
+        y,
+        "Low latency",
+    );
+    lever.view = view;
+    controls.push(lever);
+    for (key, top, id) in [("on", 0.0, "lowLatency-on"), ("off", h / 2.0, "lowLatency-off")] {
+        let mut half = toggle(
+            Bind::Choice { field: "lowLatency", key },
+            id,
+            x,
+            y + top,
+            w,
+            h / 2.0,
+            |_: &mut Canvas, _: bool| {},
+            "Low latency",
+        )
+        .tip("Low latency: lower latency and CPU, a slight loss of fidelity");
+        half.view = view;
+        controls.push(half);
+    }
 }
 
 /// The back: the impedance lever (up is 1200 ohms), the output level, optionally another lever, the reference unit
@@ -307,6 +374,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         .in_view_n(0),
     );
     strip(&mut controls, p.strip, p.flip);
+    low_latency_lever(&mut controls, LOW_LAT_X_73 - LOW_LAT.0 / 2.0, LOW_LAT_Y, Some(0));
     rear(&mut controls, None);
     PanelSpec {
         plugin: ID,

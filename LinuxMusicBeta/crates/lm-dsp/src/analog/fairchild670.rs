@@ -26,6 +26,8 @@ pub const SIDECHAIN_NETLIST: &str = include_str!("../../spice/fairchild670-sidec
 /// nonlinearity: its harmonics must not fold back)
 const OVERSAMPLING: usize = 2;
 const EQUATIONS_OVERSAMPLING: usize = 4;
+/// The low-latency mode's oversampling
+const EQUATIONS_OVERSAMPLING_LOW: usize = 2;
 /// Ohms: a pot's end; a switch closed and open
 const POT_END: f64 = 1.0;
 const CLOSED: f64 = 0.1;
@@ -1198,6 +1200,11 @@ pub struct Fairchild670 {
     fall: f64,
     up: [Upsampler<2>; 2],
     down: [Downsampler<2>; 2],
+    /// The low-latency mode's pair, one stage (2x)
+    up_low: [Upsampler<1>; 2],
+    down_low: [Downsampler<1>; 2],
+    /// 4 normally, 2 in the low-latency mode
+    os: usize,
     settings: Fairchild670Settings,
 }
 
@@ -1205,7 +1212,15 @@ impl Fairchild670 {
     /// @p channels channels (1 or 2) whose seed is @p unit (`None`: the reference unit). Allocates: never on the audio
     /// thread
     pub fn new(sample_rate: f64, unit: Option<u64>, channels: usize) -> Self {
+        Self::with_low_latency(sample_rate, unit, channels, false)
+    }
+
+    /// The low-latency mode runs the line and the sidechain at 2x instead of 4x: one half-band stage in place of two (a
+    /// shorter delay through the unit), half the solves of the line, the sidechain and the bridge; the sidechain's
+    /// diodes' and the drive's nonlinearities alias more
+    pub fn with_low_latency(sample_rate: f64, unit: Option<u64>, channels: usize, low_latency: bool) -> Self {
         let channels = channels.clamp(1, 2);
+        let os = if low_latency { EQUATIONS_OVERSAMPLING_LOW } else { EQUATIONS_OVERSAMPLING };
         let draw = |seed: u64, k: u64| {
             let mut z = seed ^ k.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -1219,7 +1234,7 @@ impl Fairchild670 {
             Some(s) => (1.0 + 0.02 * draw(s, 1), 1.0 + 0.03 * draw(s, 2), 0.5 * draw(s, 3)),
             None => (1.0, 1.0, 0.0),
         };
-        let rate = sample_rate * EQUATIONS_OVERSAMPLING as f64;
+        let rate = sample_rate * os as f64;
         let rate32 = sample_rate as f32;
         let b3 = |s: &[super::sections::Section]| [s[0].biquad(rate), s[1].biquad(rate), s[2].biquad(rate)];
         let mut f = Self {
@@ -1258,6 +1273,9 @@ impl Fairchild670 {
             fall: crate::math::exp(-1.0 / (METER_FALL * sample_rate)),
             up: [Upsampler::new(rate32), Upsampler::new(rate32)],
             down: [Downsampler::new(rate32), Downsampler::new(rate32)],
+            up_low: [Upsampler::new(rate32), Upsampler::new(rate32)],
+            down_low: [Downsampler::new(rate32), Downsampler::new(rate32)],
+            os,
             settings: Fairchild670Settings { input_db: [-1.0; 2], ..Default::default() },
         };
         f.set(&Fairchild670Settings::default());
@@ -1266,6 +1284,11 @@ impl Fairchild670 {
 
     pub fn channels(&self) -> usize {
         self.channels
+    }
+
+    /// The delay (samples) of the half-band filters of the oversampling
+    pub fn latency(&self) -> u32 {
+        crate::oversampling::round_trip_latency(if self.os == EQUATIONS_OVERSAMPLING_LOW { 1 } else { 2 })
     }
 
     /// (for the fit generator: DC THRESHOLD's gain, held at @p gain)
@@ -1319,6 +1342,8 @@ impl Fairchild670 {
         }
         self.up.iter_mut().for_each(Upsampler::reset);
         self.down.iter_mut().for_each(Downsampler::reset);
+        self.up_low.iter_mut().for_each(Upsampler::reset);
+        self.down_low.iter_mut().for_each(Downsampler::reset);
     }
 
     /// Channel @p c's control line (V)
@@ -1353,7 +1378,11 @@ impl Fairchild670 {
         for c in 0..n {
             let input = f64::from(frame[c]);
             let mut buffer = [0.0f32; 8];
-            self.up[c].process(&mut buffer, frame[c]);
+            if self.os == EQUATIONS_OVERSAMPLING_LOW {
+                self.up_low[c].process(&mut buffer, frame[c]);
+            } else {
+                self.up[c].process(&mut buffer, frame[c]);
+            }
             let (gain, side, offset) = self.parts[c];
             let lane = &mut self.lanes[c];
             let dt = 1.0 / self.rate;
@@ -1364,7 +1393,7 @@ impl Fairchild670 {
             let k_c = dt / (2.0 * C101);
             let k_g = dt / C103;
             let side_gain = self.ac[c] * side * self.calibration[0] * self.dc_gain[c];
-            for sample in buffer.iter_mut().take(EQUATIONS_OVERSAMPLING) {
+            for sample in buffer.iter_mut().take(self.os) {
                 // The 6386s at the control (the sidechain's last), the line
                 let row = (lane.held - offset) / CONTROL_STEP;
                 let g = lane.input.process(f64::from(*sample) * volts) * T101_TURNS;
@@ -1412,7 +1441,11 @@ impl Fairchild670 {
                 lane.u = if bu { (lane.u + au * held) / (1.0 + au) } else { lane.u };
                 lane.v = if bv { (lane.v + av * held) / (1.0 + av) } else { lane.v };
             }
-            frame[c] = self.down[c].process(&mut buffer);
+            frame[c] = if self.os == EQUATIONS_OVERSAMPLING_LOW {
+                self.down_low[c].process(&mut buffer)
+            } else {
+                self.down[c].process(&mut buffer)
+            };
             for (e, v) in lane.envelope.iter_mut().zip([input.abs(), f64::from(frame[c]).abs()]) {
                 *e = if v > *e { v } else { *e * self.fall };
             }

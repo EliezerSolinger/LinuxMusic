@@ -11,9 +11,28 @@
 //! legacy's was transposed, whose memory is a sum of terms far larger than the signal). The legacy stepped all of
 //! them at the block's start; a jump of the tone stack made it ring at +60 dB.
 //!
+//! The Lite variant ([`AmpLiteDsp::lite`], plugin `kuassa-lite`) is the same model, tables and filters at a lower
+//! cost, accepting a small deviation from the measured one (numbers in `docs/amplifikation-lite.md` and
+//! `tests/lite_ab.rs`): the oversampling filters, the decimation filter and the cabinet's head run as 8-lane f32 dot
+//! products (the original's serial f64 sums are latency bound; the same taps: cutting the oversampling prototype or the
+//! long responses cost far more in fidelity than they saved), the curves' `asinh` is a polynomial logarithm, and the
+//! output transformer's flux is skipped where the channel has none (clean) and its `tanh` is evaluated once per
+//! sample elsewhere. The tables are the original's (no copy but the f32 filter layouts).
+//!
+//! The LOW LATENCY mode (`low_latency` of [`AmpLiteDsp::with_options`], either variant) keeps the model and its curves
+//! and takes the delay out of its linear filters: the oversampling prototype (linear phase, 192 taps), the decimation
+//! FIR and the power amp's response become minimum-phase filters of the same length and magnitude response
+//! ([`crate::minphase`]), and the power amp's partitioned convolution (a block of delay) gets its first block as a
+//! direct sum, like the cabinet's, so it needs none. 448 frames become about 20; what changes is the phase of those
+//! filters (numbers in `docs/amplifikation-lite.md` and `tests/low_latency.rs`).
+//!
 //! Made off the audio thread; [`AmpLiteDsp::process`] and [`AmpLiteDsp::set`] neither allocate nor lock.
 
+use std::sync::LazyLock;
+
 use lm_plugins_ampandir::convolver::{BLOCK, Convolver};
+
+use crate::minphase::{band_delay, minimum_phase};
 
 use crate::data::{
     CABINET_HEAD, GAIN_STEPS, MID_LATENCY, MODEL_RATE, Mode, NL_LUT_SIZE, NL_LUT_U_0, NL_LUT_W, OVERSAMPLE,
@@ -287,8 +306,223 @@ impl Gain {
     }
 }
 
+/// A sum of products over 8 lanes (autovectorized): `a` and `b` of one length, a multiple of 8
+#[inline(always)]
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    for (x, y) in a.chunks_exact(8).zip(b.chunks_exact(8)) {
+        for k in 0..8 {
+            acc[k] += x[k] * y[k];
+        }
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]))
+}
+
+/// asinh by a logarithm made of the exponent and an odd series of the mantissa (error below 1e-10 over the range
+/// the curves use, with no libm call)
+#[inline]
+fn fast_asinh(a: f64) -> f64 {
+    const LN_2: f64 = std::f64::consts::LN_2;
+    let x = a.abs();
+    let m = x + (x * x + 1.0).sqrt();
+    let bits = m.to_bits();
+    let mut e = ((bits >> 52) & 0x7ff) as i64 - 1023;
+    let mut f = f64::from_bits((bits & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000);
+    if f > std::f64::consts::SQRT_2 {
+        f *= 0.5;
+        e += 1;
+    }
+    let s = (f - 1.0) / (f + 1.0);
+    let s2 = s * s;
+    let series = 1.0
+        + s2 * (1.0 / 3.0
+            + s2 * (1.0 / 5.0 + s2 * (1.0 / 7.0 + s2 * (1.0 / 9.0 + s2 * (1.0 / 11.0 + s2 * (1.0 / 13.0))))));
+    (e as f64 * LN_2 + 2.0 * s * series).copysign(a)
+}
+
+/// [`shape`] with [`fast_asinh`] and no branches
+#[inline]
+fn shape_fast(table: &[f32], u: f64) -> f64 {
+    let top = (NL_LUT_SIZE - 1) as f64;
+    let x = ((fast_asinh(u * (1.0 / NL_LUT_U_0)) + NL_LUT_W) * (top / (2.0 * NL_LUT_W))).clamp(0.0, top - 1.0e-6);
+    let i = x as usize;
+    let frac = x - i as f64;
+    let (a, b) = (f64::from(table[i]), f64::from(table[i + 1]));
+    a + (b - a) * frac
+}
+
+/// The oversampling prototype in the f32 layouts the dot products read: per up phase, and for the down filter
+/// (with its 1/`OVERSAMPLE`)
+#[derive(Debug)]
+struct FastFilter {
+    taps: usize,
+    per_phase: usize,
+    up: Vec<f32>,
+    down: Vec<f32>,
+}
+
+impl FastFilter {
+    fn new(h: &[f32]) -> Self {
+        let taps = h.len();
+        let per_phase = taps / OVERSAMPLE;
+        let mut up = vec![0.0; taps];
+        for phase in 0..OVERSAMPLE {
+            for j in 0..per_phase {
+                up[phase * per_phase + j] = h[j * OVERSAMPLE + phase];
+            }
+        }
+        Self { taps, per_phase, up, down: h.iter().map(|c| c / OVERSAMPLE as f32).collect() }
+    }
+}
+
+/// One oversampler's memory (double rings: the newest first at `pos`, a slice of them always contiguous)
+#[derive(Clone, Debug)]
+struct FastOs {
+    up_hist: Vec<f32>,
+    up_pos: usize,
+    down_hist: Vec<f32>,
+    down_pos: usize,
+}
+
+impl FastOs {
+    fn new(f: &FastFilter) -> Self {
+        Self { up_hist: vec![0.0; 2 * f.per_phase], up_pos: 0, down_hist: vec![0.0; 2 * f.taps], down_pos: 0 }
+    }
+
+    #[inline]
+    fn up(&mut self, f: &FastFilter, x: f64, out: &mut [f64; OVERSAMPLE]) {
+        let n = f.per_phase;
+        self.up_pos = if self.up_pos == 0 { n - 1 } else { self.up_pos - 1 };
+        self.up_hist[self.up_pos] = x as f32;
+        self.up_hist[self.up_pos + n] = x as f32;
+        let h = &self.up_hist[self.up_pos..self.up_pos + n];
+        for (phase, o) in out.iter_mut().enumerate() {
+            *o = f64::from(dot(&f.up[phase * n..(phase + 1) * n], h));
+        }
+    }
+
+    #[inline]
+    fn down(&mut self, f: &FastFilter, input: &[f64; OVERSAMPLE]) -> f64 {
+        let t = f.taps;
+        self.down_pos = if self.down_pos == 0 { t - OVERSAMPLE } else { self.down_pos - OVERSAMPLE };
+        for (i, v) in input.iter().enumerate() {
+            self.down_hist[self.down_pos + OVERSAMPLE - 1 - i] = *v as f32;
+            self.down_hist[self.down_pos + OVERSAMPLE - 1 - i + t] = *v as f32;
+        }
+        f64::from(dot(&f.down, &self.down_hist[self.down_pos..self.down_pos + t]))
+    }
+
+    fn reset(&mut self) {
+        self.up_hist.fill(0.0);
+        self.down_hist.fill(0.0);
+    }
+}
+
+/// What only the Lite variant carries
+#[derive(Debug)]
+struct Lite {
+    filter: FastFilter,
+    os: [FastOs; 3],
+    /// The decimation filter's memory, a double ring of its taps
+    mid_hist: Vec<f32>,
+    mid_pos: usize,
+}
+
 /// Scratch for the cabinet's tail and the most frames a piece may hold at once
 const TAIL: usize = 8192;
+
+/// The filters of the LOW LATENCY mode, made once (off the audio thread, on first use)
+#[derive(Debug)]
+pub struct LowLatencyTables {
+    /// The oversampling prototype, minimum phase
+    pub oversample: Vec<f32>,
+    /// Its delay (frames of the model's rate) per stage, up and down
+    pub oversample_delay: f64,
+    pub mid: [Vec<f32>; 3],
+    pub mid_delay: [f64; 3],
+    pub post: [Vec<f32>; 3],
+    pub post_delay: [f64; 3],
+}
+
+/// The guitar's band as fractions of the sample rate (80 Hz to 5 kHz at 48 kHz), where a delay is measured
+const BAND: (f64, f64) = (80.0 / MODEL_RATE, 5000.0 / MODEL_RATE);
+
+pub static LOW_LATENCY: LazyLock<LowLatencyTables> = LazyLock::new(|| {
+    let t = &*TABLES;
+    let oversample = minimum_phase(&t.oversample_fir, t.oversample_fir.len(), 1 << 16, 1.0e-9);
+    // (the prototype's rate is OVERSAMPLE times the model's: its delay in frames, up and down)
+    let oversample_delay =
+        2.0 * band_delay(&oversample, BAND.0 / OVERSAMPLE as f64, BAND.1 / OVERSAMPLE as f64) / OVERSAMPLE as f64;
+    let mid = [0, 1, 2].map(|m| minimum_phase(&t.modes[m].mid_fir, t.modes[m].mid_fir.len(), 1 << 13, 1.0e-9));
+    let post = [0, 1, 2].map(|m| minimum_phase(&t.modes[m].post_fir, t.modes[m].post_fir.len(), 1 << 17, 1.0e-9));
+    let mid_delay = [0, 1, 2].map(|m| band_delay(&mid[m], BAND.0, BAND.1));
+    let post_delay = [0, 1, 2].map(|m| band_delay(&post[m], BAND.0, BAND.1));
+    LowLatencyTables { oversample, oversample_delay, mid, mid_delay, post, post_delay }
+});
+
+/// A convolution with an impulse response: whole and partitioned (one block of delay, [`BLOCK`]), or with its first
+/// [`BLOCK`] taps as a direct sum and the rest partitioned (no delay: the tail's block lands where its taps start)
+#[derive(Clone, Debug)]
+pub struct HeadTail {
+    head: Vec<f32>,
+    history: Vec<f32>,
+    position: usize,
+    tail: Convolver,
+    scratch: Vec<f32>,
+}
+
+impl HeadTail {
+    /// Made off the audio thread; `split` takes the first block out of the partitioning
+    pub fn new(impulse: &[f32], split: bool) -> Self {
+        if !split {
+            return Self {
+                head: Vec::new(),
+                history: Vec::new(),
+                position: 0,
+                tail: Convolver::new(impulse),
+                scratch: Vec::new(),
+            };
+        }
+        let mut head = vec![0.0f32; BLOCK];
+        let n = impulse.len().min(BLOCK);
+        head[..n].copy_from_slice(&impulse[..n]);
+        Self {
+            head,
+            history: vec![0.0; 2 * BLOCK],
+            position: 0,
+            tail: Convolver::new(impulse.get(BLOCK..).unwrap_or(&[])),
+            scratch: vec![0.0; TAIL],
+        }
+    }
+
+    /// Frames of delay it adds
+    pub fn latency(&self) -> usize {
+        if self.head.is_empty() { BLOCK } else { 0 }
+    }
+
+    pub fn process(&mut self, io: &mut [f32]) {
+        if self.head.is_empty() {
+            self.tail.process(io);
+            return;
+        }
+        for chunk in io.chunks_mut(TAIL) {
+            let count = chunk.len();
+            self.scratch[..count].copy_from_slice(chunk);
+            self.tail.process(&mut self.scratch[..count]);
+            for (f, out) in chunk.iter_mut().enumerate() {
+                self.position = (self.position + BLOCK - 1) % BLOCK;
+                self.history[self.position] = *out;
+                self.history[self.position + BLOCK] = *out;
+                *out = dot(&self.head, &self.history[self.position..self.position + BLOCK]) + self.scratch[f];
+            }
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.tail.reset();
+        self.history.fill(0.0);
+    }
+}
 
 /// The measured model (see `data`)
 #[derive(Debug)]
@@ -333,8 +567,11 @@ pub struct AmpLiteDsp {
     mid_history: [f64; 512],
     mid_pos: usize,
 
-    post: [Convolver; 3],
+    post: [HeadTail; 3],
+    /// The LOW LATENCY mode's filters, when it is on
+    low: Option<&'static LowLatencyTables>,
     cabinet_tail: Convolver,
+    lite: Option<Box<Lite>>,
     cabinet_history: Vec<f32>,
     cabinet_pos: usize,
     tail: Vec<f32>,
@@ -343,11 +580,27 @@ pub struct AmpLiteDsp {
 impl AmpLiteDsp {
     /// The model at rest, with `settings` (built off the audio thread)
     pub fn new(settings: Settings) -> Self {
+        Self::build(settings, false, false)
+    }
+
+    /// The Lite variant: the same model, lighter (see the module's header)
+    pub fn lite(settings: Settings) -> Self {
+        Self::build(settings, true, false)
+    }
+
+    /// The model (`lite`: its Lite variant) with the LOW LATENCY mode on or off (see the module's header)
+    pub fn with_options(settings: Settings, lite: bool, low_latency: bool) -> Self {
+        Self::build(settings, lite, low_latency)
+    }
+
+    fn build(settings: Settings, lite: bool, low_latency: bool) -> Self {
         let tables = &*TABLES;
-        let taps = tables.oversample_fir.len();
+        let low = low_latency.then(|| &*LOW_LATENCY);
+        let oversample: &[f32] = low.map_or(&tables.oversample_fir, |l| &l.oversample);
+        let taps = oversample.len();
         let mut dsp = Self {
             tables,
-            fir: tables.oversample_fir.iter().map(|&c| f64::from(c)).collect(),
+            fir: oversample.iter().map(|&c| f64::from(c)).collect(),
             settings,
             mode: usize::MAX,
             k1: 1.0,
@@ -381,8 +634,15 @@ impl AmpLiteDsp {
             os2: Oversampler::new(taps),
             mid_history: [0.0; 512],
             mid_pos: 0,
-            post: [0, 1, 2].map(|m| Convolver::new(&tables.modes[m].post_fir)),
+            post: [0, 1, 2]
+                .map(|m| HeadTail::new(low.map_or(&tables.modes[m].post_fir, |l| &l.post[m]), low.is_some())),
+            low,
             cabinet_tail: Convolver::new(&tables.cabinet_ir[CABINET_HEAD..]),
+            lite: lite.then(|| {
+                let filter = FastFilter::new(oversample);
+                let os = [FastOs::new(&filter), FastOs::new(&filter), FastOs::new(&filter)];
+                Box::new(Lite { filter, os, mid_hist: vec![0.0; 2 * tables.modes[0].mid_fir.len()], mid_pos: 0 })
+            }),
             cabinet_history: vec![0.0; 2 * CABINET_HEAD],
             cabinet_pos: 0,
             tail: vec![0.0; TAIL],
@@ -532,20 +792,44 @@ impl AmpLiteDsp {
         }
         self.cabinet_tail.reset();
         self.cabinet_history.fill(0.0);
+        if let Some(lite) = self.lite.as_mut() {
+            for os in &mut lite.os {
+                os.reset();
+            }
+            lite.mid_hist.fill(0.0);
+        }
     }
 
     /// Samples the output comes after the input (the response's FIR and its partitions, the oversamplers'
     /// linear-phase filters, one more for the lead)
     pub fn latency(&self) -> usize {
         let stages = if self.stage0 { 3 } else { 2 };
-        POST_LATENCY + MID_LATENCY + BLOCK + stages * self.tables.oversample_fir.len() / OVERSAMPLE
+        if let Some(low) = self.low {
+            // the minimum-phase filters' delays where they pass the guitar's band
+            let delay = low.mid_delay[self.mode] + low.post_delay[self.mode] + stages as f64 * low.oversample_delay;
+            return (delay + self.post[self.mode].latency() as f64).round() as usize;
+        }
+        let taps = self.lite.as_ref().map_or(self.tables.oversample_fir.len(), |l| l.filter.taps);
+        POST_LATENCY + MID_LATENCY + BLOCK + stages * taps / OVERSAMPLE
     }
 
     /// `io`, mono at 48 kHz, in place
     pub fn process(&mut self, io: &mut [f32]) {
+        if let Some(mut lite) = self.lite.take() {
+            self.nonlinear_lite(&mut lite, io);
+            self.lite = Some(lite);
+        } else {
+            self.nonlinear(io);
+        }
+        self.finish(io);
+    }
+
+    /// The model up to the stage 2's output, the original's way
+    fn nonlinear(&mut self, io: &mut [f32]) {
         let data = self.mode_data();
         let mut up = [0.0f64; OVERSAMPLE];
-        let mid_len = data.mid_fir.len();
+        let mid_fir: &[f32] = self.low.map_or(&data.mid_fir, |l| &l.mid[self.mode]);
+        let mid_len = mid_fir.len();
         let ring = self.mid_history.len() / 2;
         for sample in io.iter_mut() {
             if self.tone_now != self.tone_target {
@@ -586,7 +870,7 @@ impl AmpLiteDsp {
             self.mid_history[self.mid_pos + ring] = y;
             let mut acc = 0.0;
             for k in 0..mid_len {
-                acc += f64::from(data.mid_fir[k]) * self.mid_history[self.mid_pos + k];
+                acc += f64::from(mid_fir[k]) * self.mid_history[self.mid_pos + k];
             }
             y = acc;
 
@@ -599,7 +883,71 @@ impl AmpLiteDsp {
             }
             *sample = self.os2.down(&self.fir, &up) as f32;
         }
+    }
 
+    /// The same, the Lite way
+    fn nonlinear_lite(&mut self, lite: &mut Lite, io: &mut [f32]) {
+        let data = self.mode_data();
+        let mut up = [0.0f64; OVERSAMPLE];
+        let mid_fir: &[f32] = self.low.map_or(&data.mid_fir, |l| &l.mid[self.mode]);
+        let mid_len = mid_fir.len();
+        let Lite { filter, os, mid_hist, mid_pos } = lite;
+        let [os0, os1, os2] = os;
+        let flux_on = self.flux_amount != 0.0;
+        for sample in io.iter_mut() {
+            if self.tone_now != self.tone_target {
+                self.tone_tick += 1;
+                if self.tone_tick >= TONE_STEP {
+                    self.tone_tick = 0;
+                    self.glide_tone();
+                }
+            }
+            let scale = self.input_gain.next(self.coefficient);
+            let mut x = f64::from(*sample) * scale;
+            x = self.gain_filter.process(x);
+            x = self.pre_lp.process(self.pre_shelf.process(self.pre_hp.process(x)));
+            x *= self.k1;
+
+            if self.stage0 {
+                os0.up(filter, x, &mut up);
+                for v in &mut up {
+                    *v = shape_fast(&data.nl0, *v);
+                }
+                x = self.a_lp.process(self.a_hp.process(os0.down(filter, &up) * self.stage0_drive));
+            }
+
+            os1.up(filter, x, &mut up);
+            for v in &mut up {
+                *v = shape_fast(&data.nl1, *v);
+            }
+            let mut y = os1.down(filter, &up);
+
+            y = self.tone_stack.process(y * self.mid);
+            y = self.e_lp.process(self.e_hp.process(y));
+            *mid_pos = if *mid_pos == 0 { mid_len - 1 } else { *mid_pos - 1 };
+            mid_hist[*mid_pos] = y as f32;
+            mid_hist[*mid_pos + mid_len] = y as f32;
+            y = f64::from(dot(mid_fir, &mid_hist[*mid_pos..*mid_pos + mid_len]));
+
+            os2.up(filter, y, &mut up);
+            if flux_on {
+                // the flux's saturation once per sample, from where the flux stood at its start
+                let saturated = self.flux - self.flux_saturation * (self.flux / self.flux_saturation).tanh();
+                for v in &mut up {
+                    self.flux += self.flux_alpha * (*v - self.flux);
+                    *v = shape_fast(&data.nl2, *v) - self.flux_amount * saturated;
+                }
+            } else {
+                for v in &mut up {
+                    *v = shape_fast(&data.nl2, *v);
+                }
+            }
+            *sample = os2.down(filter, &up) as f32;
+        }
+    }
+
+    /// The power amp's response, presence, volume, the cabinet (the same code for both variants but the head's sum)
+    fn finish(&mut self, io: &mut [f32]) {
         // the power amp's response (FIR, partitioned), presence, volume
         self.post[self.mode].process(io);
         for sample in io.iter_mut() {
@@ -621,10 +969,15 @@ impl AmpLiteDsp {
                 self.cabinet_history[self.cabinet_pos] = *out;
                 self.cabinet_history[self.cabinet_pos + CABINET_HEAD] = *out;
                 let x = &self.cabinet_history[self.cabinet_pos..self.cabinet_pos + CABINET_HEAD];
-                let mut acc = 0.0f32;
-                for k in 0..CABINET_HEAD {
-                    acc += cabinet[k] * x[k];
-                }
+                let acc = if self.lite.is_some() {
+                    dot(&cabinet[..CABINET_HEAD], x)
+                } else {
+                    let mut acc = 0.0f32;
+                    for k in 0..CABINET_HEAD {
+                        acc += cabinet[k] * x[k];
+                    }
+                    acc
+                };
                 *out = acc + self.tail[f];
             }
         }

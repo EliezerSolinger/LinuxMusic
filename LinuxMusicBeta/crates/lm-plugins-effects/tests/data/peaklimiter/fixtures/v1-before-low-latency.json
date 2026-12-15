@@ -1,0 +1,7 @@
+{
+  "character": "fet",
+  "params": {
+    "drive": 6.0,
+    "ceiling": -3.0
+  }
+}

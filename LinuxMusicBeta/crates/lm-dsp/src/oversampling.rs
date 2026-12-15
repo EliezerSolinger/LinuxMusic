@@ -178,6 +178,16 @@ impl<const N: usize> Stages<N> {
 /// The passband kept by default, Hz
 pub const DEFAULT_PASSBAND: f32 = 19600.0;
 
+/// The delay (host samples, at low frequencies, rounded) of a round trip through @p stages stages at the default
+/// passband: up and back down, measured with a sine (3.75 samples for one stage, 4.88 for two)
+pub const fn round_trip_latency(stages: usize) -> u32 {
+    match stages {
+        0 => 0,
+        1 => 4,
+        _ => 5,
+    }
+}
+
 /// The most stages: 32 times
 pub const MAX_STAGES: usize = 5;
 /// The samples of the most stages

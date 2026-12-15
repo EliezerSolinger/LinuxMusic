@@ -1,8 +1,10 @@
 {
-  "plugin:kuassa-clean": {
+  "plugin:kuassa-lite": {
     "defaults": {
       "cabinet": "int",
+      "channel": "clean",
       "ir": null,
+      "lowLatency": "off",
       "params": {
         "bass": 0.5,
         "gain": 0.5,
@@ -13,6 +15,6 @@
         "volume": 0.5
       }
     },
-    "version": 1
+    "version": 2
   }
 }

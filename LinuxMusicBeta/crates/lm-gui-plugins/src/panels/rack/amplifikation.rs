@@ -9,12 +9,12 @@ use std::sync::LazyLock;
 
 use super::super::amplifikation::{
     decoration, draw_nothing, draw_switch, leak, leak_fields, BACKGROUND, CABINETS, CABINET_SWITCH, CHANNELS,
-    CHANNEL_SWITCH, IR_BUTTON, IR_LOAD, KNOBS, SILVER_SWITCH, SWITCH_FRAME_H, SWITCH_W,
+    CHANNEL_SWITCH, IR_BUTTON, IR_LOAD, KNOBS, LOW_LAT, LOW_LAT_INK, SWITCH_FRAME_H, SWITCH_W,
 };
 use crate::assets;
 use crate::rackkit::{self as kit, Finish, Plate};
 use crate::raster::Canvas;
-use crate::spec::{button, knob, surface, toggle, Bind, PanelSpec, SurfDrawFn, SurfaceCx};
+use crate::spec::{button, knob, surface, toggle, Bind, PanelSpec, SurfaceCx};
 use crate::widgets::{KnobStyle, StripKnob};
 use crate::{rack_size, RackWidth};
 
@@ -47,22 +47,8 @@ fn draw_face(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     }
 }
 
-/// The channel selector: the amp's own three-way switch, or (the Kuassa pedals) fixed on one channel, its lever drawn
-/// at that channel and no selector
-#[derive(Clone, Copy)]
-enum Channel {
-    Selector,
-    Fixed(SurfDrawFn),
-}
-
-/// The lever at a fixed channel: `N` is its index in [`CHANNELS`]
-fn draw_lever<const N: u32>(c: &mut Canvas, _: &SurfaceCx<'_>) {
-    let strip = assets::image(&SILVER_SWITCH);
-    c.pixmap_part(strip, (0, N * SWITCH_FRAME_H as u32, SWITCH_W as u32, SWITCH_FRAME_H as u32), 0.0, 0.0, false);
-}
-
-/// The face of the amp (`plugin` = `amplifikation`) or of one of its pedals (the same controls, the channel fixed)
-fn build(plugin: &'static str, channel: Channel) -> PanelSpec {
+/// The face of the amp (`plugin` = `amplifikation`) or of its lighter variant `kuassa-lite` (the same controls)
+fn build(plugin: &'static str) -> PanelSpec {
     let mut controls = vec![kit::backdrop(760.0, HEIGHT, draw_face)];
     for (param, x, y, name) in KNOBS {
         let (x, y) = at(x, y);
@@ -90,10 +76,6 @@ fn build(plugin: &'static str, channel: Channel) -> PanelSpec {
     ];
     for &(field, name, keys, origin, tag, tip) in fields {
         let (x, y) = at(origin.0, origin.1);
-        if let (Channel::Fixed(lever), "channel") = (channel, field) {
-            controls.push(surface(decoration(SWITCH_W, SWITCH_FRAME_H, lever, &[], tag), field, x, y, name));
-            continue;
-        }
         controls.push(surface(
             decoration(SWITCH_W, SWITCH_FRAME_H, draw_switch, leak_fields(field), tag),
             field,
@@ -119,6 +101,9 @@ fn build(plugin: &'static str, channel: Channel) -> PanelSpec {
             );
         }
     }
+    // LOW LAT: the unit's low-latency mode, on the grille (both plugin ids have the field)
+    let (lx, ly) = at(LOW_LAT.0, LOW_LAT.1);
+    controls.extend(kit::low_latency(lx, ly, kit::SwitchKind::MiniToggle, LOW_LAT_INK, false));
     let (x, y) = at(IR_BUTTON.0, IR_BUTTON.1);
     let mut load = button(
         Bind::Open { field: "ir", action: None, extensions: &[] },
@@ -144,12 +129,8 @@ fn build(plugin: &'static str, channel: Channel) -> PanelSpec {
     }
 }
 
-pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(ID, Channel::Selector));
+pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(ID));
 
-/// The Kuassa pedals: the amp fixed on one channel (`kuassa-clean`, `kuassa-rhythm`, `kuassa-lead`)
-pub const CLEAN_ID: &str = "kuassa-clean";
-pub const RHYTHM_ID: &str = "kuassa-rhythm";
-pub const LEAD_ID: &str = "kuassa-lead";
-pub static CLEAN_FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(CLEAN_ID, Channel::Fixed(draw_lever::<0>)));
-pub static RHYTHM_FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(RHYTHM_ID, Channel::Fixed(draw_lever::<1>)));
-pub static LEAD_FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(LEAD_ID, Channel::Fixed(draw_lever::<2>)));
+/// Kuassa Lite: the same amp, lighter on the CPU: the same face
+pub const LITE_ID: &str = "kuassa-lite";
+pub static LITE_FACE: LazyLock<PanelSpec> = LazyLock::new(|| build(LITE_ID));

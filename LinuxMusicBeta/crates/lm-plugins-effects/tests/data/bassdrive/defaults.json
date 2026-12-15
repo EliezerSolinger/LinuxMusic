@@ -1,6 +1,7 @@
 {
   "plugin:bassdrive": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "blend": 100.0,
         "drive1": 0.0,
@@ -28,6 +29,6 @@
       "type2": "tube",
       "type3": "transistor"
     },
-    "version": 1
+    "version": 2
   }
 }

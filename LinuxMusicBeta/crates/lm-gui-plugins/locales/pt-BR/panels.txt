@@ -1854,3 +1854,7 @@ Gain reduction = Redução de ganho
 Compressor, limiter and gate = Compressor, limitador e gate
 Hard = Rígido
 On = Ligado
+
+# The LOW LAT lever of the units with a low-latency mode
+Low latency = Baixa latência
+Low latency: lower latency and CPU, a slight loss of fidelity = Baixa latência: menos latência e CPU, com uma pequena perda de fidelidade

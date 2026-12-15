@@ -1,12 +1,13 @@
 {
   "plugin:fender6g15": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "dwell": 0.5,
         "mixer": 0.5,
         "tone": 0.5
       }
     },
-    "version": 1
+    "version": 2
   }
 }

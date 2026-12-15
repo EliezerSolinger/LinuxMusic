@@ -127,14 +127,14 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| PanelSpec {
     background: None,
     view_backgrounds: &[],
     fill: PLATE,
-    controls: vec![
+    controls: [vec![
         kit::backdrop(380.0, 140.0, draw_face),
         kit::live("reduction", WINDOW.0, WINDOW.1, WINDOW.2, WINDOW.3, &[], draw_columns),
         kit::knob("amount", AMOUNT.0, AMOUNT.1, AMOUNT_KNOB, 1.0, "Amount", "%"),
         kit::knob("character", SELECTOR.0, SELECTOR.1, SELECTOR_KNOB, 1.0, "Character", "").choices(&CHARACTERS),
         kit::switch("compare", COMPARE.0, COMPARE.1, SwitchKind::SquareButton, CYAN, "Compare"),
         kit::knob("trim", TRIM.0, TRIM.1, TRIM_KNOB, 0.5, "Out", "dB"),
-    ],
+    ], kit::low_latency(276.0, 100.0, kit::SwitchKind::MiniToggle, INK, false)].concat(),
     labels: vec![],
     file_drop: None,
 });

@@ -52,6 +52,7 @@ pub mod juicy_core;
 pub mod juicy_limiter;
 pub mod lomm;
 pub mod maletomp;
+pub mod low_latency;
 pub mod maximizer;
 pub mod modulator_family;
 pub mod multitap_echo;

@@ -217,6 +217,8 @@ def front():
     out += text(497, 116.5, "PRECISION STEREO", 5.8, anchor="start")
     out += text(497, 124.5, "LIMITER/COMPRESSOR", 5.8, anchor="start")
     out += text(590, 30, "Neve", 18.0, font=LIGHT, fill=INK, anchor="start")
+    # the LOW LATENCY lever's legend (the live lever, panels/neve33609.rs's LOW_LAT_AT, is above it)
+    out += text(30, 76, "LOW LAT", 4.4, kerning=0.2)
     out += ear(13, 11) + ear(13, 129) + ear(747, 11) + ear(747, 129)
     for x, y in [(42, 38), (42, 102), (717, 38), (717, 102)]:
         out += screw(x, y)

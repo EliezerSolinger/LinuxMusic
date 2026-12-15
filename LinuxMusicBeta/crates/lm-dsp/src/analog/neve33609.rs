@@ -456,7 +456,13 @@ pub struct Neve33609 {
     bd: f64,
     noise: Vec<super::noise::Noise>,
     noise_sigma: f64,
+    /// The low latency mode's tables and switch: the bridge's gain (not its dB) at four times the fit's resolution
+    low_latency: bool,
+    atten: Vec<f64>,
 }
+
+/// The attenuation table's points a bridge step is divided into
+const ATTEN_SUBSTEPS: usize = 4;
 
 /// The manual's noise: -75 dBu, the input terminated, by-passed in; -55 dBu with the compressor in and the make-up
 /// at its most (the make-up's gain adds to it)
@@ -521,6 +527,13 @@ impl Neve33609 {
                 .map(|i| super::noise::Noise::new(unit.unwrap_or(0x33609) ^ super::noise::SALT ^ i.wrapping_mul(0x9e37_79b9)))
                 .collect(),
             noise_sigma: super::noise::white_sigma(NOISE_DBU, NOISE_BAND, sample_rate),
+            low_latency: false,
+            atten: (0..(fit::BRIDGE.len() - 1) * ATTEN_SUBSTEPS + 1)
+                .map(|k| {
+                    let db = lerp(&fit::BRIDGE, fit::BRIDGE_FROM, fit::BRIDGE_STEP, fit::BRIDGE_FROM + k as f64 * fit::BRIDGE_STEP / ATTEN_SUBSTEPS as f64);
+                    crate::math::exp(db / 20.0 * core::f64::consts::LN_10)
+                })
+                .collect(),
         };
         u.set(&Neve33609Settings::default());
         u
@@ -528,6 +541,13 @@ impl Neve33609 {
 
     pub fn channels(&self) -> usize {
         self.lanes.len()
+    }
+
+    /// The low latency mode (the state is the same in both, so it can change at any time): the bridge's gain from a
+    /// table, the output stage's soft limit by square roots, the detector's Newton iteration capped at three steps (four) and
+    /// the ratio network's index from the junction's voltage (no exponential and logarithm)
+    pub fn set_low_latency(&mut self, on: bool) {
+        self.low_latency = on;
     }
 
     /// The controls; the knobs move at once (call at block rate with smoothed values)
@@ -597,6 +617,9 @@ impl Neve33609 {
         let volts = f64::from(VOLTS_PER_UNIT);
         let dt = self.dt;
         let vd = D_N * VT;
+        let low = self.low_latency;
+        let iterations = if low { 3 } else { 4 };
+        let ln_is = crate::math::log(TR5_IS);
         // The control lines: each channel's, or the larger of the two when linked
         let mut ctl = [self.lanes[0].ctl, self.lanes[n - 1].ctl];
         if s.stereo && n == 2 {
@@ -606,9 +629,13 @@ impl Neve33609 {
         for (c, x) in frame.iter_mut().enumerate().take(n) {
             let d = self.derived[c];
             let lane = &mut self.lanes[c];
-            let atten = crate::math::exp(
-                lerp(&fit::BRIDGE, fit::BRIDGE_FROM, fit::BRIDGE_STEP, ctl[c]) / 20.0 * core::f64::consts::LN_10,
-            );
+            let atten = if low {
+                lerp(&self.atten, fit::BRIDGE_FROM, fit::BRIDGE_STEP / ATTEN_SUBSTEPS as f64, ctl[c])
+            } else {
+                crate::math::exp(
+                    lerp(&fit::BRIDGE, fit::BRIDGE_FROM, fit::BRIDGE_STEP, ctl[c]) / 20.0 * core::f64::consts::LN_10,
+                )
+            };
             let input = f64::from(*x) * volts;
             // The audio: the make-up (with the compressor in) and the output stage's swing
             let makeup = if d.compress_in { d.makeup } else { 1.0 };
@@ -616,7 +643,12 @@ impl Neve33609 {
             let r = linear / fit::OUTPUT_SWING;
             let r2 = r * r;
             let r8 = r2 * r2 * r2 * r2;
-            let y = linear / crate::math::exp(crate::math::log(1.0 + r8) / 8.0);
+            let y = if low {
+                // (1 + r^8)^(1/8): the series under 0.1, the roots beyond
+                if r8 < 0.1 { linear * (1.0 - r8 * (0.125 - 0.070_312_5 * r8)) } else { linear / (1.0 + r8).sqrt().sqrt().sqrt() }
+            } else {
+                linear / crate::math::exp(crate::math::log(1.0 + r8) / 8.0)
+            };
             // The sidechains read what the amplifier made the sample before (the wiper: ahead of it)
             let wiper = input * fit::WIPER * atten;
             // --- the compressor
@@ -628,7 +660,7 @@ impl Neve33609 {
                 let u = u / (1.0 + (u / TR15_SWING) * (u / TR15_SWING)).sqrt();
                 // tt: D1 from the rail and the coupling C7 and R59 against TR5's emitter
                 let mut tt = lane.tt;
-                for _ in 0..4 {
+                for _ in 0..iterations {
                     let e1 = crate::math::exp((VS - tt) / vd);
                     let e5 = crate::math::exp((tt - self.bd) / VT);
                     let ie = TR5_IS * (1.0 + 1.0 / TR5_BF) * e5;
@@ -642,9 +674,14 @@ impl Neve33609 {
                 }
                 lane.tt = tt;
                 lane.w += dt / C7 * (u - lane.w - (tt - self.tt0)) / R59;
-                let ic = TR5_IS * crate::math::exp((tt - self.bd) / VT);
                 let table = &self.chains[d.ratio];
-                let cc = lerp(table, CHAIN_FROM, CHAIN_STEP, crate::math::log(ic.max(1e-30)));
+                let cc = if low {
+                    // ln(TR5's collector current) is its junction's voltage over VT less a constant
+                    lerp(table, CHAIN_FROM, CHAIN_STEP, ln_is + (tt - self.bd) / VT)
+                } else {
+                    let ic = TR5_IS * crate::math::exp((tt - self.bd) / VT);
+                    lerp(table, CHAIN_FROM, CHAIN_STEP, crate::math::log(ic.max(1e-30)))
+                };
                 let charge = (cc - fit::VBE_COMPRESS - lane.c13).max(0.0) / CHARGE_COMPRESS;
                 let leak = (lane.c13 - VREF) * d.release_c + (lane.c13 - VREF - AUTO_KNEE).max(0.0) * d.auto_c;
                 lane.c13 = (lane.c13 + dt / C_STORE * (charge - leak)).max(VREF * 0.0);

@@ -1,6 +1,7 @@
 {
   "plugin:neve33609": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "bypass": 0.0,
         "c_gain": 0.0,
@@ -26,6 +27,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

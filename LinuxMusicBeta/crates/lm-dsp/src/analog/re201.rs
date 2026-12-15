@@ -266,6 +266,12 @@ pub struct Re201 {
 impl Re201 {
     /// Allocates the tape (head 3 at the slowest speed, and some): never on the audio thread
     pub fn new(sample_rate: f64) -> Self {
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode's spring tank is the light one (half of the dispersion stages, [`Tank::light`]); the unit
+    /// adds no delay to the dry path in either mode
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
         let length = (3.0 * HEAD1.1 * 1.1 * sample_rate) as usize + 8;
         let head = || (Biquad::pass(TAPE_BAND.0, sample_rate, true), Biquad::pass(TAPE_BAND.1, sample_rate, false));
         let mut u = Self {
@@ -278,7 +284,7 @@ impl Re201 {
             phase: 0.0,
             heads: [head(), head(), head()],
             tone: ToneEq::new(sample_rate),
-            tank: Tank::new(&TANK, sample_rate),
+            tank: if low_latency { Tank::light(&TANK, sample_rate) } else { Tank::new(&TANK, sample_rate) },
             settings: Re201Settings::default(),
             last: 0.0,
             steps: (

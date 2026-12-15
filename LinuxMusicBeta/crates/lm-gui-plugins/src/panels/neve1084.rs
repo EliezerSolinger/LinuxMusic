@@ -8,7 +8,7 @@
 
 use std::sync::LazyLock;
 
-use super::neve1073::{CY, band, hiq_button, rear, rear_labels, strip};
+use super::neve1073::{CY, LOW_LAT, LOW_LAT_X_84, LOW_LAT_Y, band, hiq_button, low_latency_lever, rear, rear_labels, strip};
 use crate::analogwidgets::AnalogKnob;
 use crate::asset;
 use crate::assets::Asset;
@@ -125,6 +125,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     );
     hiq_button(&mut controls, HIQ);
     strip(&mut controls, STRIP, FLIP);
+    low_latency_lever(&mut controls, LOW_LAT_X_84 - LOW_LAT.0 / 2.0, LOW_LAT_Y, Some(0));
     rear(&mut controls, Some(("midRange", "Mid range")));
     PanelSpec {
         plugin: ID,

@@ -18,11 +18,15 @@
 //!
 //! Levels: a sample of 1 is [`VOLTS_PER_UNIT`] volts at the input and at the output.
 
+use super::bd2_fit;
 use crate::oversampling::{Downsampler, Upsampler};
 
 /// Volts of a sample of 1, at the input and the output
 pub const VOLTS_PER_UNIT: f64 = 1.0;
 const OVERSAMPLING: usize = 2;
+/// The low latency mode's factor: 2, as the exact model's. At 1x the fitted model measured -20 to -25 dB ESR against the
+/// exact one and its aliasing rose to -25 dB (against -63) for 0.08 ms less delay: not worth it (`docs/analogicos.md`)
+pub const LOW_LATENCY_OVERSAMPLING: usize = 2;
 
 // The parts (the pedal's, `spice/bd2.cir`)
 const C1: f64 = 0.1e-6;
@@ -394,7 +398,7 @@ fn pnp(v1: f64, v2: f64) -> ([f64; 2], [[f64; 2]; 2]) {
 /// a cubic Hermite interpolation (relative error under 1e-8) so that evaluating it takes no exponential and no
 /// iteration. Outside the nodes `eval` answers `None` and the caller solves it the long way. Each segment k, between
 /// the nodes k and k + 1, is [x, y, h * slope, h * slope at the next node, 1 / h, y at the next node] (h in x)
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Curve {
     seg: Vec<[f64; 6]>,
 }
@@ -557,6 +561,8 @@ struct Eval {
 }
 
 /// The most a junction's voltage may change in one Newton step (V)
+/// The passes of the fitted model's two scalar equations
+const FIT_PASSES: usize = 1;
 const STEP_LIMIT: f64 = 0.12;
 /// A Newton step (sum of the unknowns' changes, V) under which the iteration is done
 /// The same for the gyrator transistor's base-emitter voltage (V)
@@ -581,13 +587,15 @@ struct Stage {
     /// The currents' deviations and slopes there
     cur: [f64; 3],
     slope: [[f64; 3]; 3],
+    /// The experimental fitted model's tables (only when asked for)
+    fit: Option<Fit>,
 }
 
 impl Stage {
     fn new(net: Nodal, d: usize, o: usize, t: usize) -> Self {
         let rest = [VCC - V_BASE, V_OUT - V_BASE, 0.0];
         let (rest_i, _) = pnp(rest[0], rest[1]);
-        let mut st = Self { net, d, o, t, rest, rest_i, x: rest, cur: [0.0; 3], slope: [[0.0; 3]; 3] };
+        let mut st = Self { net, d, o, t, rest, rest_i, x: rest, cur: [0.0; 3], slope: [[0.0; 3]; 3], fit: None };
         st.anchor();
         st
     }
@@ -604,6 +612,57 @@ impl Stage {
     fn reset(&mut self) {
         self.net.reset();
         self.anchor();
+        if let Some(f) = &mut self.fit {
+            f.id = 0.0;
+        }
+    }
+
+
+    /// The experimental model: the stage's sample by the fitted tables (see [`Fit`])
+    #[inline]
+    fn run_fit(&mut self, u: f64) -> ([f64; MAX_NODES], [f64; 3]) {
+        let base = self.net.base(u);
+        let z = &self.net.z;
+        let (d, t) = (self.d, self.t);
+        let Some(f) = self.fit.as_mut() else { return (base, [0.0; 3]) };
+        let mut id = f.id;
+        let (mut a, mut c) = (0.0, 0.0);
+        // (the diodes' current, last sample's for the first pass, then the pass's own: the clipper loads the amplifier a
+        // little, so that the two scalar equations settle in a few passes)
+        for _ in 0..FIT_PASSES {
+            let [_, a1, c1] = f.solve(-base[d] + z[2][d] * id);
+            (a, c) = (a1, c1);
+            if t != 0 {
+                if let Some(table) = &f.diode {
+                    let bt = base[t] + z[0][t] * a + z[1][t] * c;
+                    let v = match table.eval(bt, &mut f.dhint) {
+                        Some(v) => v,
+                        None => {
+                            // beyond the table (a volt and a fifth across the pair): the nearest end's current
+                            let (lo, hi) = (table.seg[0], table.seg[table.seg.len() - 1]);
+                            if bt < lo[0] { lo[1] } else { hi[1] }
+                        }
+                    };
+                    id = (bt - v) / f.zt;
+                }
+            } else {
+                break;
+            }
+        }
+        f.id = id;
+        let cs = [a, c, -id];
+        self.net.advance(&base, cs);
+        (base, cs)
+    }
+
+    /// Prepares the fitted tables for the network as it is now
+    fn build_fit(&mut self) {
+        let (d, t) = (self.d, self.t);
+        let z = &self.net.z;
+        let zt = if t != 0 { z[2][t] } else { 0.0 };
+        if let Some(f) = self.fit.as_mut() {
+            f.build(z[0][d], z[1][d], zt);
+        }
     }
 
     /// Solved for the unknowns at this sample (the states advance): the voltages with no injections and the injections'
@@ -702,6 +761,136 @@ impl Stage {
         let cs = [cur[0], cur[1], -cur[2]];
         self.net.advance(&base, cs);
         (base, cs)
+    }
+}
+
+
+/// The experimental fitted model of an amplifier (`Bd2::new_fitted`; not what the plugin plays). The PNP is not solved
+/// by Newton's method on its junctions: its currents are taken from the reference circuit's measured static curves
+/// along the collector's audio-band load line (`bd2_fit.rs`), a function of the emitter-base voltage alone, so that the
+/// amplifier's loop is one scalar equation, delta + zab a(x) + zcb c(x) = B (the network's responses to the PNP's two
+/// currents, B from the no-injection voltages), solved by the lookup of its tabulated inverse (cubic Hermite in B, with
+/// the voltage and both currents together): no exponential, no iteration. The clipper's diodes are the same kind of
+/// scalar equation (a table, exact), their current coupled back one sample late.
+#[derive(Clone, Debug)]
+struct Fit {
+    nodes: &'static [[f64; 4]],
+    /// The PNP's currents at rest (base, collector)
+    rest_i: [f64; 2],
+    /// The inverse's segments: [B, 1 / width, y0 (x, a, c), y1, slope0 * width, slope1 * width]
+    seg: Vec<[f64; 14]>,
+    hint: usize,
+    ok: bool,
+    /// The diodes' table of K(v) = v + z * i(v), its hint and z; the diodes' last current
+    diode: Option<Curve>,
+    dhint: usize,
+    zt: f64,
+    id: f64,
+}
+
+/// A cubic Hermite interpolation's value and slope between two nodes
+fn hermite(x: f64, h: f64, p: ([f64; 2], [f64; 2])) -> (f64, f64) {
+    let t = x / h;
+    let (t2, t3) = (t * t, t * t * t);
+    let v = (2.0 * t3 - 3.0 * t2 + 1.0) * p.0[0] + (3.0 * t2 - 2.0 * t3) * p.0[1] + h * ((t3 - 2.0 * t2 + t) * p.1[0] + (t3 - t2) * p.1[1]);
+    let d = (6.0 * t2 - 6.0 * t) / h * (p.0[0] - p.0[1]) + (3.0 * t2 - 4.0 * t + 1.0) * p.1[0] + (3.0 * t2 - 2.0 * t) * p.1[1];
+    (v, d)
+}
+
+impl Fit {
+    fn new(nodes: &'static [[f64; 4]], with_diodes: bool) -> Self {
+        let rest0 = VCC - V_BASE;
+        let k = ((rest0 - bd2_fit::X0_LO) / bd2_fit::X0_STEP).floor() as usize;
+        let x = rest0 - (bd2_fit::X0_LO + k as f64 * bd2_fit::X0_STEP);
+        let (a, b) = (nodes[k], nodes[k + 1]);
+        let rest_i = [
+            hermite(x, bd2_fit::X0_STEP, ([a[0], b[0]], [a[2], b[2]])).0,
+            hermite(x, bd2_fit::X0_STEP, ([a[1], b[1]], [a[3], b[3]])).0,
+        ];
+        Self {
+            nodes,
+            rest_i,
+            seg: vec![[0.0; 14]; nodes.len()],
+            hint: 0,
+            ok: false,
+            diode: with_diodes.then(|| Curve { seg: Vec::new() }),
+            dhint: 0,
+            zt: 0.0,
+            id: 0.0,
+        }
+    }
+
+    /// The tables for a network whose responses are @p zab (the base node to the base current) and @p zcb (to the
+    /// collector current), and @p zt (the diodes' node to its own current; 0: none)
+    fn build(&mut self, zab: f64, zcb: f64, zt: f64) {
+        let rest0 = VCC - V_BASE;
+        let n = self.nodes.len();
+        let row = |j: usize| {
+            let r = self.nodes[j];
+            let x = bd2_fit::X0_LO + j as f64 * bd2_fit::X0_STEP;
+            let dk = 1.0 + zab * r[2] + zcb * r[3];
+            let k = (x - rest0) + zab * (r[0] - self.rest_i[0]) + zcb * (r[1] - self.rest_i[1]);
+            (k, [x, r[0] - self.rest_i[0], r[1] - self.rest_i[1]], [1.0 / dk, r[2] / dk, r[3] / dk], dk)
+        };
+        self.ok = true;
+        let mut prev = row(0);
+        for j in 0..n - 1 {
+            let next = row(j + 1);
+            let h = next.0 - prev.0;
+            if h <= 0.0 || prev.3 <= 0.0 {
+                self.ok = false;
+                return;
+            }
+            let s = &mut self.seg[j];
+            s[0] = prev.0;
+            s[1] = 1.0 / h;
+            for c in 0..3 {
+                s[2 + c] = prev.1[c];
+                s[5 + c] = next.1[c];
+                s[8 + c] = prev.2[c] * h;
+                s[11 + c] = next.2[c] * h;
+            }
+            prev = next;
+        }
+        self.hint = self.hint.min(n - 2);
+        if zt > 0.0 && (zt != self.zt || self.diode.as_ref().is_some_and(|d| d.seg.is_empty())) {
+            self.zt = zt;
+            self.diode = Some(Curve::new(-1.2, 1.2, 400, |v| {
+                let (i, g) = diodes(v);
+                (v + zt * i, 1.0 + zt * g)
+            }));
+        }
+    }
+
+    /// The emitter-base voltage and the PNP's currents' deviations for the equation's right side @p b
+    #[inline]
+    fn solve(&mut self, b: f64) -> [f64; 3] {
+        let n = self.seg.len() - 1;
+        let first = &self.seg[0];
+        if b < first[0] {
+            return [first[2] + (b - first[0]), first[3], first[4]];
+        }
+        let mut k = self.hint.min(n - 1);
+        let s = &self.seg;
+        if s[k][0] > b {
+            k = if k > 0 && s[k - 1][0] <= b { k - 1 } else { s[..n].partition_point(|p| p[0] <= b).saturating_sub(1) };
+        } else if k + 1 < n && s[k + 1][0] <= b {
+            k = if k + 2 < n && s[k + 2][0] > b { k + 1 } else { s[..n].partition_point(|p| p[0] <= b).saturating_sub(1) };
+        }
+        let sg = &s[k];
+        let t = (b - sg[0]) * sg[1];
+        if t >= 1.0 && k + 1 >= n {
+            // (beyond the last node: held there)
+            return [sg[5], sg[6], sg[7]];
+        }
+        self.hint = k;
+        let (t2, t3) = (t * t, t * t * t);
+        let (h00, h01, h10, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, 3.0 * t2 - 2.0 * t3, t3 - 2.0 * t2 + t, t3 - t2);
+        [
+            h00 * sg[2] + h01 * sg[5] + h10 * sg[8] + h11 * sg[11],
+            h00 * sg[3] + h01 * sg[6] + h10 * sg[9] + h11 * sg[12],
+            h00 * sg[4] + h01 * sg[7] + h10 * sg[10] + h11 * sg[13],
+        ]
     }
 }
 
@@ -839,9 +1028,13 @@ pub struct Bd2 {
     q7_hint: usize,
     up: Upsampler<1>,
     down: Downsampler<1>,
+    /// The oversampling factor: 2, or 1 (no half-band filters) in the low latency mode
+    os: usize,
     engaged: f32,
     step: f32,
     settings: Bd2Settings,
+    /// The experimental fitted amplifiers instead of Newton's method (`new_fitted`)
+    fitted: bool,
     /// The last sample's inner voltages, for the tests: the first amplifier's output, the clipper's node, the second's
     /// output (deviations from the bias, volts), at the oversampled rate
     pub taps: [f64; 3],
@@ -850,7 +1043,19 @@ pub struct Bd2 {
 impl Bd2 {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
-        let rate = sample_rate * OVERSAMPLING as f64;
+        Self::with_mode(sample_rate, false, OVERSAMPLING)
+    }
+
+    /// The low latency mode: the fitted model (see [`Bd2::new_fitted`]) at @p os times the rate (1 or 2; the plugin
+    /// plays [`LOW_LATENCY_OVERSAMPLING`]). Allocates like [`Bd2::new`]
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        if low_latency { Self::with_mode(sample_rate, true, LOW_LATENCY_OVERSAMPLING) } else { Self::new(sample_rate) }
+    }
+
+    /// The model (exact, or the fitted one) at @p os times the rate (1 or 2)
+    pub fn with_mode(sample_rate: f64, fitted: bool, os: usize) -> Self {
+        let os = os.clamp(1, OVERSAMPLING);
+        let rate = sample_rate * os as f64;
         let mut last = Nodal::new(rate, 9, C_IN);
         last.set(&last_elements(), [C_E, C_B, 0]);
         let mut b = Self {
@@ -867,14 +1072,43 @@ impl Bd2 {
             q7_hint: 0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
+            os,
             engaged: 1.0,
             step: (1.0 / (0.001 * sample_rate)) as f32,
             settings: Bd2Settings { gain: -1.0, tone: -1.0, level: -1.0, engaged: true },
+            fitted: false,
             taps: [0.0; 3],
         };
         b.set(&Bd2Settings::default());
         b.prepare_q7();
+        if fitted {
+            b.fit_on();
+        }
         b
+    }
+
+    /// The delay (host samples, at low frequencies) of the half-band filters of the oversampling: none at 1x
+    pub fn latency(&self) -> u32 {
+        if self.os == 1 { 0 } else { crate::oversampling::round_trip_latency(1) }
+    }
+
+    fn fit_on(&mut self) {
+        self.first.fit = Some(Fit::new(&bd2_fit::CURVE_A, true));
+        self.second.fit = Some(Fit::new(&bd2_fit::CURVE_B, false));
+        self.fitted = true;
+        self.first.build_fit();
+        self.second.build_fit();
+    }
+
+    /// The EXPERIMENTAL fitted model (`bd2_fit.rs`: the PNPs' measured static curves, tabulated scalar loops, no Newton
+    /// iteration): not the plugin's; see the study in `docs/analogicos.md`. Allocates like [`Bd2::new`]
+    pub fn new_fitted(sample_rate: f64) -> Self {
+        Self::with_mode(sample_rate, true, OVERSAMPLING)
+    }
+
+    /// Whether the fitted tables are usable at the current knobs (the loop's inverse is monotone)
+    pub fn fit_ok(&self) -> bool {
+        !self.fitted || (self.first.fit.as_ref().is_some_and(|f| f.ok) && self.second.fit.as_ref().is_some_and(|f| f.ok))
     }
 
     /// The gyrator's table (its network is fixed: once)
@@ -897,6 +1131,7 @@ impl Bd2 {
 
     /// The knobs (call at block rate: a pot's change solves small matrices)
     pub fn set(&mut self, s: &Bd2Settings) {
+        let moved = s.gain != self.settings.gain || s.tone != self.settings.tone || s.level != self.settings.level;
         if s.gain != self.settings.gain {
             self.first.net.set(&first_elements(s.gain), [A_D, A_O, A_T]);
         }
@@ -904,6 +1139,10 @@ impl Bd2 {
             self.second.net.set(&second_elements(s.gain, s.tone, s.level), [B_D, B_O, 0]);
         }
         self.settings = *s;
+        if self.fitted && moved {
+            self.first.build_fit();
+            self.second.build_fit();
+        }
     }
 
     pub fn reset(&mut self) {
@@ -998,10 +1237,20 @@ impl Bd2 {
         let target = if self.settings.engaged { 1.0 } else { 0.0 };
         self.engaged += (target - self.engaged).clamp(-self.step, self.step);
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
-        for sample in buffer.iter_mut().take(OVERSAMPLING) {
-            let (a, ac) = self.first.run(f64::from(*sample) * VOLTS_PER_UNIT);
-            let (b, bc) = self.second.run(self.first.net.node(&a, ac, A_G2));
+        if self.os == 1 {
+            buffer[0] = *x;
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
+        for sample in buffer.iter_mut().take(self.os) {
+            let (a, ac, b, bc);
+            if self.fitted {
+                (a, ac) = self.first.run_fit(f64::from(*sample) * VOLTS_PER_UNIT);
+                (b, bc) = self.second.run_fit(self.first.net.node(&a, ac, A_G2));
+            } else {
+                (a, ac) = self.first.run(f64::from(*sample) * VOLTS_PER_UNIT);
+                (b, bc) = self.second.run(self.first.net.node(&a, ac, A_G2));
+            }
             self.taps = [
                 self.first.net.node(&a, ac, A_O),
                 self.first.net.node(&a, ac, A_T),
@@ -1010,7 +1259,7 @@ impl Bd2 {
             let out = clip(self.last_stage(self.second.net.node(&b, bc, B_X)), SWING, 8.0);
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
-        let wet = self.down.process(&mut buffer);
+        let wet = if self.os == 1 { buffer[0] } else { self.down.process(&mut buffer) };
         *x = dry + (wet - dry) * self.engaged;
     }
 }

@@ -5,6 +5,8 @@
 
 lm_plugin::contract_tests!(lm_plugins_analog::dynacomp::DESCRIPTOR, "dynacomp");
 
+mod common;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -87,4 +89,104 @@ fn it_compresses() {
 fn channels_do_not_mix() {
     let p = peak(state(&[]), 2, -20.0);
     assert!(p[0] > 0.01 && p[1] < 1e-4, "{p:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// LOW LATENCY: 1x instead of 2x
+
+fn d() -> &'static lm_plugin::Descriptor {
+    &lm_plugins_analog::dynacomp::DESCRIPTOR
+}
+
+/// A sine of 3.3 kHz at about -12 dBFS: the OTA's tanh and the diodes make harmonics at 9.9, 16.5, 23.1 kHz...; the
+/// ones above 24 kHz fold back (29.7 -> 18.3 kHz, 36.3 -> 11.7 kHz)
+fn probe(f: f32, x: u64, ch: usize, rate: u32) -> f32 {
+    let _ = ch;
+    0.25 * lm_dsp::math::sinf(2.0 * std::f32::consts::PI * f * x as f32 / rate as f32)
+}
+fn probe_3300(x: u64, ch: usize, rate: u32) -> f32 {
+    probe(3300.0, x, ch, rate)
+}
+
+/// Off is the sound the plugin made before the switch existed (hashes of two renders, kept from then)
+#[test]
+fn low_latency_off_is_the_old_sound() {
+    let st = Value::empty_object();
+    let a = common::fnv(&common::render(d(), &common::low(&st, false), common::material, 96000));
+    let b = common::fnv(&common::render(d(), &st, common::material, 96000));
+    assert_eq!(a, b);
+    assert_eq!(a, OLD_MATERIAL, "{a:016x}");
+    let p = common::fnv(&common::render(d(), &st, common::phrase, 96000));
+    assert_eq!(p, OLD_PHRASE, "{p:016x}");
+}
+const OLD_MATERIAL: u64 = 0x1bb55a2d4b91abfa;
+const OLD_PHRASE: u64 = 0xdb62aad4af24bb15;
+
+/// The latency reported is the real delay: the half-band filters' 4 samples off, none on (an impulse's peak)
+#[test]
+fn low_latency_reports_the_true_latency() {
+    let off = common::low(&Value::empty_object(), false);
+    let on = common::low(&Value::empty_object(), true);
+    assert_eq!(common::latency(d(), &off), 4);
+    assert_eq!(common::latency(d(), &on), 0);
+    let (po, pn) = (common::impulse_peak(d(), &off), common::impulse_peak(d(), &on));
+    assert!((po as i64 - pn as i64 - 4).abs() <= 1, "the modes' impulses are {po} and {pn} frames late");
+}
+
+/// What the mode costs: the sound stays within -24 dB (ESR, the delay aligned) of the full one, the compression curve
+/// within 0.6 dB, and the aliasing the 1x makes is measured: the folded harmonics stay 40 dB under the fundamental
+#[test]
+fn low_latency_deviation() {
+    let st = Value::empty_object();
+    let off = common::low(&st, false);
+    let on = common::low(&st, true);
+    for input in [common::material, common::phrase] {
+        let a = common::render(d(), &off, input, 96000);
+        let b = common::render(d(), &on, input, 96000);
+        let (esr, lag) = common::esr(&a, &b, 6);
+        eprintln!("dynacomp low latency: ESR {esr:.1} dB, lag {lag}");
+        assert!(esr < -24.0 && lag == -4, "{esr} {lag}");
+    }
+    // the compression curve: the peak of a 1 kHz sine at -46, -26, -6 dBFS
+    for level in [-46.0f32, -26.0, -6.0] {
+        let (p_off, p_on) = (peak(off.clone(), 1, level)[0], peak(on.clone(), 1, level)[0]);
+        let dev = 20.0 * lm_dsp::math::log10(f64::from(p_on / p_off));
+        eprintln!("dynacomp low latency: {level} dBFS: curve {dev:+.3} dB");
+        assert!(dev.abs() < 0.6, "{level}: {dev}");
+    }
+    let a = common::render(d(), &off, probe_3300, 96000);
+    let b = common::render(d(), &on, probe_3300, 96000);
+    let fundamental = common::bin_db(&a[0], 3300.0);
+    for hz in [18300.0, 11700.0] {
+        let (alias_off, alias_on) = (common::bin_db(&a[0], hz) - fundamental, common::bin_db(&b[0], hz) - fundamental);
+        eprintln!("dynacomp low latency: alias at {hz}: off {alias_off:.1} dB, on {alias_on:.1} dB (re the fundamental)");
+        assert!(alias_on < -40.0, "{hz}: {alias_on}");
+    }
+}
+
+
+/// Changing the mode while playing: no click (the old units fade under the new ones for 15 ms)
+#[test]
+fn low_latency_switch_without_a_click() {
+    use lm_plugin::testing::{Bench, test_resources};
+    let registry = Registry::new(&[d()]).unwrap();
+    let st = Value::empty_object();
+    let mut bench = {
+        let (p, spec) = common::build(d(), &common::low(&st, false), 2);
+        Bench::effect(p, spec, 2, 0, common::phrase)
+    };
+    let before = bench.render(24000, 256, &[], false);
+    let (p, _) = common::build(d(), &common::low(&st, true), 2);
+    let (adopted, _old) = bench.replace(p, true);
+    assert_eq!(adopted, lm_render::Adopted::Yes);
+    let after = bench.render(24000, 256, &[], false);
+    let mut worst = 0.0f32;
+    let seam: Vec<f32> = before[0][23990..].iter().chain(&after[0][..64]).copied().collect();
+    for w in seam.windows(2) {
+        worst = worst.max((w[1] - w[0]).abs());
+    }
+    let normal = before[0][12000..24000].windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    eprintln!("dynacomp switch: seam step {worst:.4}, normal step {normal:.4}");
+    assert!(worst < 1.5 * normal + 0.01, "{worst} vs {normal}");
+    let _ = (registry, test_resources);
 }

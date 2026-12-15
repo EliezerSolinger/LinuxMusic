@@ -5,6 +5,8 @@
 
 lm_plugin::contract_tests!(lm_plugins_analog::bd2::DESCRIPTOR, "bd2");
 
+mod common;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -77,4 +79,99 @@ fn the_knobs_move_the_sound() {
 fn channels_do_not_mix() {
     let p = peak(state(&[]), 2, -20.0);
     assert!(p[0] > 0.01 && p[1] < 1e-4, "{p:?}");
+}
+
+fn d() -> &'static lm_plugin::Descriptor {
+    &lm_plugins_analog::bd2::DESCRIPTOR
+}
+
+/// An instrument's phrase at about 0.14 V peak (a guitar's pickup) and at 0.4 V (a hot one)
+fn guitar_quiet(frame: u64, ch: usize, rate: u32) -> f32 {
+    0.15 * common::phrase(frame, ch, rate)
+}
+fn guitar_hot(frame: u64, ch: usize, rate: u32) -> f32 {
+    0.45 * common::phrase(frame, ch, rate)
+}
+
+/// Off is the sound the plugin made before the switch existed (hashes of renders, kept from then)
+#[test]
+fn low_latency_off_is_the_old_sound() {
+    let st = Value::empty_object();
+    let off = common::low(&st, false);
+    let hashes = [
+        common::fnv(&common::render(d(), &off, common::material, 96000)),
+        common::fnv(&common::render(d(), &off, common::phrase, 96000)),
+        common::fnv(&common::render(d(), &off, guitar_quiet, 96000)),
+        common::fnv(&common::render(d(), &off, guitar_hot, 96000)),
+    ];
+    let plain = [
+        common::fnv(&common::render(d(), &st, common::material, 96000)),
+        common::fnv(&common::render(d(), &st, common::phrase, 96000)),
+        common::fnv(&common::render(d(), &st, guitar_quiet, 96000)),
+        common::fnv(&common::render(d(), &st, guitar_hot, 96000)),
+    ];
+    assert_eq!(hashes, plain);
+    assert_eq!(hashes, OLD, "{hashes:016x?}");
+}
+const OLD: [u64; 4] = [0xfb50d79bbb755df0, 0x9ed4f1810952bf22, 0x8304161a078c6537, 0x8f70ebbf9c0a2344];
+
+/// The latency reported is the real delay in both modes: the half-band filters' 4 samples (an impulse's peak)
+#[test]
+fn low_latency_reports_the_true_latency() {
+    let off = common::low(&Value::empty_object(), false);
+    let on = common::low(&Value::empty_object(), true);
+    assert_eq!(common::latency(d(), &off), 4);
+    assert_eq!(common::latency(d(), &on), 4);
+    for st in [&off, &on] {
+        let p = common::impulse_peak(d(), st);
+        assert!((p as i64 - 4).abs() <= 1, "the impulse comes out {p} frames late");
+    }
+}
+
+/// What the mode costs: the fitted model's ESR against the circuit's at a guitar's levels and at the worst case (GAIN
+/// at the top, a hot signal), and its level at 150 Hz in saturation
+#[test]
+fn low_latency_deviation() {
+    let gain = |g: f64| state(&[("gain", g)]);
+    for (label, st, input, limit) in [
+        ("default, quiet", Value::empty_object(), guitar_quiet as fn(u64, usize, u32) -> f32, -25.0),
+        ("default, hot", Value::empty_object(), guitar_hot, -20.0),
+        ("gain 0, hot", gain(0.0), guitar_hot, -27.0),
+        ("gain 1, quiet", gain(1.0), guitar_quiet, -15.0),
+        ("gain 1, hot", gain(1.0), guitar_hot, -13.0),
+    ] {
+        let a = common::render(d(), &common::low(&st, false), input, 96000);
+        let b = common::render(d(), &common::low(&st, true), input, 96000);
+        let (esr, lag) = common::esr(&a, &b, 6);
+        eprintln!("bd2 low latency: {label}: ESR {esr:.1} dB, lag {lag}");
+        assert!(esr < limit && lag == 0, "{label}: {esr} {lag}");
+    }
+    // the level of a 1 kHz sine at -40, -26, -12 dBFS (the circuit's own is the exact model's)
+    let (off, on) = (common::low(&Value::empty_object(), false), common::low(&Value::empty_object(), true));
+    for level in [-40.0f32, -26.0, -12.0] {
+        let (p_off, p_on) = (peak(off.clone(), 1, level)[0], peak(on.clone(), 1, level)[0]);
+        let dev = 20.0 * lm_dsp::math::log10(f64::from(p_on / p_off));
+        eprintln!("bd2 low latency: {level} dBFS at 1 kHz: level {dev:+.3} dB");
+        assert!(dev.abs() < 0.7, "{level}: {dev}");
+    }
+}
+
+/// Changing the mode while playing: no click (the old units fade under the new ones for 15 ms)
+#[test]
+fn low_latency_switch_without_a_click() {
+    let st = Value::empty_object();
+    let mut bench = {
+        let (p, spec) = common::build(d(), &common::low(&st, false), 2);
+        Bench::effect(p, spec, 2, 0, guitar_hot)
+    };
+    let before = bench.render(24000, 256, &[], false);
+    let (p, _) = common::build(d(), &common::low(&st, true), 2);
+    let (adopted, _old) = bench.replace(p, true);
+    assert_eq!(adopted, lm_render::Adopted::Yes);
+    let after = bench.render(24000, 256, &[], false);
+    let seam: Vec<f32> = before[0][23990..].iter().chain(&after[0][..64]).copied().collect();
+    let worst = seam.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    let normal = before[0][12000..24000].windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    eprintln!("bd2 switch: seam step {worst:.4}, normal step {normal:.4}");
+    assert!(worst < 1.5 * normal + 0.01, "{worst} vs {normal}");
 }

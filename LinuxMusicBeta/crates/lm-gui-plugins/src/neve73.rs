@@ -80,6 +80,28 @@ pub fn draw_cap_tinted(c: &mut Canvas, center: (f32, f32), radius: f32, angle: f
     c.line(polar(center, angle, radius * 0.18), polar(center, angle, radius * 0.92), 1.3, Cap::Round, &Paint::Solid(color));
 }
 
+/// The high shelf's gain knob (the 1073's, the 1084's): the grey fluted knob of the photos (about 30 units across)
+/// standing on a black skirt (about 40 across) with a faint rim light, its white line at the face angle `angle`
+pub fn draw_cap_skirted(c: &mut Canvas, center: (f32, f32), skirt: f32, cap: f32, angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    shadow(c, center, skirt);
+    c.fill_circle(cx, cy, skirt + 0.5, &Paint::Solid(shade(14)));
+    c.fill_circle(
+        cx,
+        cy,
+        skirt,
+        &Paint::Radial {
+            cx: cx - skirt * 0.3,
+            cy: cy - skirt * 0.4,
+            radius: skirt * 1.6,
+            stops: vec![(0.0, shade(58)), (0.45, shade(30)), (1.0, shade(12))],
+        },
+    );
+    c.arc(cx - skirt + 1.0, cy - skirt + 1.0, 2.0 * skirt - 2.0, 105.0, 60.0, 0.9, Cap::Round, Rgba::alpha(255, 255, 255, 90));
+    c.fill_circle(cx, cy, cap + 1.2, &Paint::Solid(shade(20)));
+    draw_cap(c, center, cap, angle, enabled);
+}
+
 /// The frequency ring: bright knurled aluminium round the grey knob, a dark pointer line at `angle`. (`_tint` is
 /// kept for the callers: no ring is coloured on the real unit.)
 pub fn draw_ring(c: &mut Canvas, center: (f32, f32), radius: f32, _tint: Rgba, angle: Option<f32>, enabled: bool) {
@@ -184,4 +206,29 @@ pub fn draw_button(c: &mut Canvas, w: f32, h: f32, pushed: bool) {
         c.fill_rect(0.0, 0.0, w, 1.0, Rgba::alpha(255, 255, 255, 90));
         c.fill_rect(0.0, h - 1.4, w, 1.4, Rgba::alpha(0, 0, 0, 120));
     }
+}
+
+/// A small mechanical toggle lever in a `w` by `h` box (the LOW LATENCY switch): a chrome hex nut on the plate and a
+/// bright lever pointing up (`up`) or down, its ball tip lit
+pub fn draw_mini_lever(c: &mut Canvas, w: f32, h: f32, up: bool) {
+    let (cx, cy) = (w / 2.0, h / 2.0);
+    let tip = (cx, if up { 1.9 } else { h - 1.9 });
+    c.fill_circle(cx + 0.4, cy + 0.9, 3.7, &Paint::Solid(Rgba::alpha(0, 0, 0, 110)));
+    c.fill_circle(cx, cy, 3.5, &Paint::Solid(shade(36)));
+    c.fill_circle(
+        cx,
+        cy,
+        3.0,
+        &Paint::Radial { cx: cx - 1.0, cy: cy - 1.2, radius: 4.5, stops: vec![(0.0, shade(228)), (0.6, shade(150)), (1.0, shade(84))] },
+    );
+    c.line((cx + 0.9, cy + 1.2), (tip.0 + 0.9, tip.1 + 1.2), 2.6, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 90)));
+    let chrome = Paint::Radial {
+        cx: cx - 1.0,
+        cy: (cy + tip.1) / 2.0 - 2.0,
+        radius: 7.0,
+        stops: vec![(0.0, shade(248)), (0.5, shade(168)), (1.0, shade(96))],
+    };
+    c.line((cx, cy), tip, 2.2, Cap::Round, &chrome);
+    c.fill_circle(tip.0, tip.1, 1.9, &chrome);
+    c.fill_circle(tip.0 - 0.5, tip.1 - 0.5, 0.6, &Paint::Solid(Rgba::alpha(255, 255, 255, 220)));
 }

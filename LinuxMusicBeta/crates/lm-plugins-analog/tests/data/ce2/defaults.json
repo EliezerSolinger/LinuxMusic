@@ -1,12 +1,13 @@
 {
   "plugin:ce2": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "depth": 0.5,
         "engaged": 1.0,
         "rate": 0.5
       }
     },
-    "version": 1
+    "version": 2
   }
 }

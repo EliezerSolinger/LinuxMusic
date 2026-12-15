@@ -102,6 +102,7 @@ impl Stage {
     /// A stage that clips `headroom_db` above 0 VU (a tube line stage: 14 to 18; an op-amp: 18 to 22; tape: 9 to 12
     /// over its own reference; a pedal's diodes: 0 to 6)
     pub fn new(colour: Colour, headroom_db: f32, sample_rate: f32) -> Self {
+        TanhTable::get();
         Self {
             colour,
             clip: NOMINAL * db(headroom_db),
@@ -162,6 +163,7 @@ pub struct Hum {
 impl Hum {
     /// `mains` is 50 or 60 Hz
     pub fn new(mains: f32, sample_rate: f32) -> Self {
+        SinTable::get();
         Self { phase: 0.0, step: std::f32::consts::TAU * mains / sample_rate.max(1.0) }
     }
 

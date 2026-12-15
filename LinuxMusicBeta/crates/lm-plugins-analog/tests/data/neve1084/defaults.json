@@ -1,6 +1,7 @@
 {
   "plugin:neve1084": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "eqIn": 1.0,
         "highFrequency": 1.0,
@@ -23,6 +24,6 @@
       "reference": false,
       "unit": 0
     },
-    "version": 1
+    "version": 2
   }
 }

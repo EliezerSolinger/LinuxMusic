@@ -125,6 +125,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
     for (param, x, name) in BUTTONS {
         controls.push(kit::switch(param, x, SWITCH_Y, SwitchKind::SquareButton, BUTTON, name));
     }
+    controls.extend(kit::low_latency(734.0, 26.0, kit::SwitchKind::MiniToggle, SILK, false));
     PanelSpec {
         plugin: ID,
         size: rack_size(3, RackWidth::Full),

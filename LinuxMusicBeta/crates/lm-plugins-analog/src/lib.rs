@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 mod api550_plugin;
+mod lowlat;
 pub mod api2500;
 pub mod api550a;
 pub mod api550b;
