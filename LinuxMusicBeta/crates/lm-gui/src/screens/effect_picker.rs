@@ -31,6 +31,7 @@ use lm_port::{BrowsePage, EditOp, EntryKind, NodeId, Pending, PluginInfo, Ref, V
 use super::instrument::{apply_ops, plugin_name, schema_of};
 use crate::core::Core;
 use crate::model;
+use crate::ui::gradient::{Along, Gradient};
 use crate::ui::{THEME, c, tr, tr_str, trf};
 
 /// Cards per row: the window is not resizable, so the grid has a fixed number of columns (the arrows walk by it)
@@ -44,13 +45,10 @@ const PICTURE_W: f32 = 390.0;
 const PICTURE_MAX_H: f32 = 190.0;
 /// The height of the plate of a unit without a face
 const PLATE_H: f32 = 56.0;
-/// How wide the faceplates are drawn (device pixels): twice the box, for a sharp picture on a dense screen
-const PICTURE_DEVICE_W: u32 = 800;
-/// ... and in light mode (a quarter of the memory and of the drawing: the cards are small on a 1366 px screen)
-const PICTURE_DEVICE_W_LIGHT: u32 = 400;
-
-fn picture_width(cx: &App) -> u32 {
-    if lm_gui_plugins::pace::is_light(cx) { PICTURE_DEVICE_W_LIGHT } else { PICTURE_DEVICE_W }
+/// How wide the faceplates are drawn (device pixels): the box at the window's scale factor, so a picture has the
+/// pixels it is shown with and no more (390 px on a 1x screen, 780 on a 2x one)
+fn picture_width(scale: f32) -> u32 {
+    (PICTURE_W * scale.max(1.0)).round() as u32
 }
 /// How many pictures are drawn at once
 const DRAWING_AT_ONCE: usize = 3;
@@ -523,6 +521,8 @@ pub struct EffectPicker {
     query: String,
     scroll: ScrollHandle,
     focus: FocusHandle,
+    /// The window's scale factor (the pictures are drawn at the pixels they are shown with)
+    scale: f32,
     _subs: Vec<Subscription>,
 }
 
@@ -575,6 +575,7 @@ impl EffectPicker {
             query: String::new(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
+            scale: window.scale_factor(),
             _subs: vec![typed, observe],
         };
         // (LM_PICKER=<category key> starts on that folder, for screenshots; `<category>/<sub>` on a subcategory)
@@ -759,7 +760,7 @@ impl EffectPicker {
                 .map(|s| s.params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect())
                 .unwrap_or_default();
             let svg = cx.svg_renderer();
-            let width = picture_width(cx);
+            let width = picture_width(self.scale);
             // (LM_PICKER, the screenshots' hook: a window nobody looks at is not painted, so the pictures are drawn
             // before its first frame)
             if std::env::var_os("LM_PICKER").is_some() {
@@ -897,11 +898,7 @@ impl EffectPicker {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(gpui::linear_gradient(
-                        180.0,
-                        gpui::linear_color_stop(gpui::rgb(0x1b1c1f), 0.0),
-                        gpui::linear_color_stop(gpui::rgb(0x0b0b0c), 1.0),
-                    ))
+                    .gradient(Along::Down, gpui::rgb(0x1b1c1f), gpui::rgb(0x0b0b0c), 0.0)
                     .child(self.picture(item, cx))
                     // where it comes from: a small badge on the corner of the picture
                     .children(item.origin.as_deref().map(|o| {
@@ -1059,7 +1056,7 @@ impl Render for EffectPicker {
         let shown: Vec<Item> = self.shown().into_iter().cloned().collect();
         // (pictures being drawn: another frame, so the window never waits for the next event to show them)
         if cx.try_global::<Pictures>().is_some_and(|p| p.drawing > 0) {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         let searching = !self.query.is_empty();
         // the tree's counts: what the search and the origin chip leave in each, else what each holds

@@ -155,7 +155,7 @@ fn polarisations_age_and_dead_spots_off_are_the_plain_string_bit_for_bit() {
     // the golden: the six channels one after the other as one signal
     let mono: Vec<f32> = (0..CHANNELS).flat_map(|ch| plain.iter().skip(ch).step_by(CHANNELS).copied()).collect();
     let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, "polarisation.plain", 1, &mono, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "polarisation.plain", 2, &mono, 48_000.0) {
         panic!("{m}");
     }
 }

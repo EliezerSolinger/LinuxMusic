@@ -30,6 +30,7 @@ use lm_render::{Command, EngineControl, Limits, NodeCore, ProcessSpec, Processor
 use lm_state::{NodeId, PathStep, Resource, SchemaRegistry, Value, from_json};
 
 use crate::activity::{Activity, Finished, Op, OpList, Ops, loading_of};
+use crate::client_card::{ClientCard, ClientCardConfig};
 use crate::folder::{DiskFaults, ProjectFolder};
 use crate::journal::{Journal, JournalEvent, base_hash, read_autosave, read_journal, set_aside};
 use crate::lock::{Locking, ProjectLock};
@@ -131,6 +132,9 @@ pub struct SessionConfig {
     pub record_faults: lm_io::DiskFaults,
     /// What the Dummy device's inputs hear (silence when `None`)
     pub dummy_source: Option<fn() -> Box<dyn lm_io::DummySource>>,
+    /// The client's card (`docs/streaming-audio.md`): offered as a second input device; `None`: the preferences
+    /// (`netaudio.client`) say
+    pub client_card: Option<crate::client_card::ClientCardConfig>,
 }
 
 impl std::fmt::Debug for SessionConfig {
@@ -187,6 +191,7 @@ impl SessionConfig {
             untitled,
             record_faults: lm_io::DiskFaults::default(),
             dummy_source: None,
+            client_card: None,
         })
     }
 }
@@ -332,6 +337,29 @@ pub struct Clipboard {
     pub project: PathBuf,
 }
 
+/// What the status tree was built from (see `Session::status_stale`)
+#[derive(Debug)]
+struct StatusKey {
+    root: Value,
+    saved: Value,
+    prefs: Value,
+    device: Value,
+    safe_mode: bool,
+    untitled: bool,
+    read_only: bool,
+    locked: bool,
+    folder: PathBuf,
+}
+
+#[derive(Debug, Default)]
+struct StatusSeen {
+    key: Option<StatusKey>,
+    interrupted: Vec<Value>,
+    /// How many times the tree was built and the disk scanned for interrupted takes (the tests read them)
+    builds: u64,
+    scans: u64,
+}
+
 /// A take to close: one just recorded, or an interrupted one to recover first
 #[derive(Debug)]
 enum TakeJob {
@@ -366,6 +394,8 @@ pub struct Session {
     /// The arrangement's clipboard (F-ARR-006): the items copied, each with its track and start (`arrange.rs`)
     pub(crate) arrange_clipboard: Vec<crate::arrange::Copied>,
     device: Option<Device>,
+    /// The client's card, when it is offered: its inputs are the engine's after the main card's
+    pub(crate) client_card: Option<ClientCard>,
     disk: Option<DiskWriter>,
     journal: Journal,
     /// After the journal: removes the untitled folder of a session that ends without a recording or a save in it
@@ -382,6 +412,8 @@ pub struct Session {
     /// Takes being closed, by the recording they belong to (0: a recovered take, alone)
     take_ops: Ops<FinalizedTake, u64>,
     generic_ops: Ops<Value, &'static str>,
+    /// The track freeze in flight and the renders waiting to turn on (freeze.rs)
+    pub(crate) freezes: crate::freeze::Freezes,
     pub(crate) activity: Activity,
     pub(crate) notices: Notices,
     /// The browser entries given out, for the actions that name one
@@ -408,6 +440,10 @@ pub struct Session {
     calibrating: Option<Arc<Mutex<Option<Device>>>>,
     /// When the slow parts of the status (the unused files, the templates) were last read (host ns)
     slow_status_at: u64,
+    /// What the status tree was last built from, and the interrupted takes found when the project opened: the tree
+    /// is rebuilt when one of them moves (an event), not every pump, and the disk is scanned for takes only at
+    /// open and after they are recovered or discarded
+    status_seen: StatusSeen,
     untitled: PathBuf,
     /// A "save as" copying the audio: where the project goes, with the lock already taken
     pending_save_as: Option<(lm_base::OperationId, ProjectFolder, ProjectLock)>,
@@ -426,7 +462,7 @@ pub struct Session {
     compiling_since: Option<HostTime>,
     needs_compile: bool,
     telemetry: TelemetryView,
-    status: Value,
+    pub(crate) status: Value,
     save_serial: u64,
     export_serial: u64,
     saving: Option<(u64, Value, HostTime)>,
@@ -541,6 +577,8 @@ fn interface_schemas() -> Result<Arc<SchemaRegistry>> {
             // Step recording's cursor `{item, at, step}` and the item a recording goes into (I-21.4); null when off
             .field(lm_state::FieldSpec::new("stepRecord", lm_state::FieldKind::Any).default(Value::NULL))
             .field(lm_state::FieldSpec::new("recordInto", lm_state::FieldKind::Any).default(Value::NULL))
+            // The file dialog's recent folders: `{ recent: [path, ...] }`
+            .field(lm_state::FieldSpec::new("filedialog", lm_state::FieldKind::Any).default(Value::empty_object()))
             // The Library's state (the Biblioteca): its dock collapsed, the tab and the samples mode it shows, and
             // whether it lists hidden files
             .field(lm_state::FieldSpec::new("library", lm_state::FieldKind::Object(LIBRARY_TYPE))),
@@ -556,11 +594,13 @@ fn interface_schemas() -> Result<Arc<SchemaRegistry>> {
     Ok(Arc::new(registry))
 }
 
-fn open_device(
+/// Opens the device of `setup`, with the client's card riding on it when there is one: its inputs come after the card's
+pub(crate) fn open_device_with(
     setup: &DeviceSetup,
     rate: u32,
     block: u32,
     source: Option<fn() -> Box<dyn lm_io::DummySource>>,
+    remote: Option<&lm_io::SharedRemote>,
 ) -> Result<(Device, lm_io::DeviceInfo)> {
     let backend: Box<dyn lm_io::Backend> = match setup {
         DeviceSetup::Dummy(o) => match source {
@@ -606,6 +646,9 @@ fn open_device(
     };
     let mut device = Device::new(backend, crate::crashnote::render_threads());
     let info = device.open(&config)?;
+    if let Some(r) = remote {
+        device.set_remote(Box::new(r.clone()));
+    }
     Ok((device, info))
 }
 
@@ -619,7 +662,9 @@ impl Session {
         // a session with real preferences (the program, the headless server) keeps its errors in the data folder
         if config.preferences.file().is_some() {
             // the design tables of the instruments that are built on this machine are kept in its cache folder
-            lm_plugins_modeling::bass::set_table_cache_dir(Some(crate::prefs::data_dir().join("cache").join("design-tables")));
+            lm_plugins_modeling::bass::set_table_cache_dir(Some(
+                crate::prefs::data_dir().join("cache").join("design-tables"),
+            ));
             let logs = crate::prefs::data_dir().join("logs");
             notices.set_log(logs.join("errors.log"));
             if let Some(report) = crate::crashreport::take_previous(&logs) {
@@ -632,11 +677,30 @@ impl Session {
         let folder = ProjectFolder::new(config.untitled.join(format!("untitled-{}", lm_io::new_uuid())));
         folder.create(&config.faults)?;
         let rate = project_rate(document.root());
-        let (device, info) = match open_device(&config.device, rate, config.block, config.dummy_source) {
+        // The client's card: offered by the config or the preferences; a hub that cannot listen is a notice, not an end
+        let client_card =
+            match config.client_card.clone().or_else(|| ClientCardConfig::from_preferences(&config.preferences)) {
+                Some(cfg) => match ClientCard::start(&cfg, rate) {
+                    Ok(card) => Some(card),
+                    Err(e) => {
+                        notices.error(&e, Some(Target::Device), None);
+                        None
+                    }
+                },
+                None => None,
+            };
+        let remote = client_card.as_ref().map(|c| &c.remote);
+        let (device, info) = match open_device_with(&config.device, rate, config.block, config.dummy_source, remote) {
             Ok(d) => d,
             Err(e) => {
                 notices.error(&e, Some(Target::Device), None);
-                open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, config.block, config.dummy_source)?
+                open_device_with(
+                    &DeviceSetup::Dummy(DummyOptions::default()),
+                    rate,
+                    config.block,
+                    config.dummy_source,
+                    remote,
+                )?
             }
         };
         let mut spec = info.spec();
@@ -647,8 +711,13 @@ impl Session {
             // the session still comes up, on the Dummy, and says why
             let (error, renderer) = failed.into_parts();
             notices.error(&error, Some(Target::Device), None);
-            let (dummy, dummy_info) =
-                open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, config.block, config.dummy_source)?;
+            let (dummy, dummy_info) = open_device_with(
+                &DeviceSetup::Dummy(DummyOptions::default()),
+                rate,
+                config.block,
+                config.dummy_source,
+                remote,
+            )?;
             let renderer = match renderer {
                 Some(r) => r,
                 None => {
@@ -714,6 +783,7 @@ impl Session {
             import_ops: Ops::default(),
             take_ops: Ops::default(),
             generic_ops: Ops::default(),
+            freezes: Default::default(),
             activity: Activity::default(),
             notices,
             browser: Default::default(),
@@ -742,8 +812,10 @@ impl Session {
             delay: config.delay,
             device_setup: config.device.clone(),
             dummy_source: config.dummy_source,
+            client_card,
             calibrating: None,
             slow_status_at: 0,
+            status_seen: StatusSeen::default(),
             untitled: config.untitled.clone(),
             pending_save_as: None,
             block: config.block,
@@ -784,6 +856,8 @@ impl Session {
             main,
         };
         s.external_start();
+        s.register_client_midi();
+        s.scan_interrupted();
         s.refresh_status();
         s.submit();
         // A real device: the machine's MIDI devices open too, in an operation (I-21.1); the Dummy (tests) has none
@@ -850,6 +924,12 @@ impl Session {
 
     pub fn status(&self) -> &Value {
         &self.status
+    }
+
+    /// (times the status tree was built, times the disk was scanned for interrupted takes): the tree is built when
+    /// something it shows changes, the scan runs when a project opens and when takes are recovered or discarded
+    pub fn status_work(&self) -> (u64, u64) {
+        (self.status_seen.builds, self.status_seen.scans)
     }
 
     /// Sets one key of the status tree (what the screens read; nothing of the project)
@@ -994,6 +1074,7 @@ impl Session {
             && self.table.node(NodeKey::Instrument(id)).is_none()
             && self.table.node(NodeKey::Insert(id)).is_none()
             && self.table.node(NodeKey::NoteEffect(id)).is_none()
+            && !self.freeze_suspends(id)
         {
             return true;
         }
@@ -1008,6 +1089,7 @@ impl Session {
             && self.load_ops.is_empty()
             && !self.generic_ops.list.iter().any(|op| op.data == "stretch")
             && self.kind_ops.is_empty()
+            && self.freezes.is_idle()
             && self.builds_waiting.is_empty()
             && self.waiting_nodes.is_empty()
             && self.replacing_nodes.is_empty()
@@ -1163,6 +1245,7 @@ impl Session {
         changed |= self.poll_disk();
         // 4. the operations
         changed |= self.poll_operations();
+        changed |= self.freeze_pump();
         // 5. gestures dropped without commit, feeds dropped
         let delivered = self.document.deliver();
         for (_, r) in delivered.committed {
@@ -1200,7 +1283,9 @@ impl Session {
         for r in finished_recordings {
             self.commit_recording_if_whole(r);
         }
-        self.refresh_status();
+        if self.status_stale() {
+            self.refresh_status();
+        }
         changed
     }
 
@@ -1260,6 +1345,60 @@ impl Session {
         let _ = self.engine.commands().send(cmd);
     }
 
+    /// Where the client's card's inputs start in the engine's input list: after the main card's
+    pub(crate) fn client_base(&self) -> Option<u16> {
+        self.client_card.as_ref()?;
+        let main = self.device.as_ref().and_then(|d| d.info()).map_or(0, |i| i.inputs);
+        u16::try_from(main).ok()
+    }
+
+    /// The input channels of the engine: the main card's and the client's card's
+    pub(crate) fn engine_inputs(&self) -> usize {
+        let main = self.device.as_ref().and_then(|d| d.info()).map_or(0, |i| i.inputs);
+        main + self.client_card.as_ref().map_or(0, |c| c.inputs)
+    }
+
+    /// The client's card, when it is offered
+    pub fn client_card(&self) -> Option<&ClientCard> {
+        self.client_card.as_ref()
+    }
+
+    /// The input devices a track can read, in the order of the engine's inputs, with the name each is shown by
+    pub fn input_devices(&self) -> Vec<lm_port::InputDeviceView> {
+        let main = self.device.as_ref().and_then(|d| d.info()).map_or(0, |i| i.inputs);
+        let name = {
+            let n = self.preferences.text(&["audio", "input"]).unwrap_or("");
+            if n.is_empty() {
+                self.device.as_ref().and_then(|d| d.info()).map_or(String::new(), |i| i.name.clone())
+            } else {
+                n.to_owned()
+            }
+        };
+        let mut out = vec![lm_port::InputDeviceView {
+            id: lm_doc::schemas::INPUT_MAIN.into(),
+            name,
+            first: 0,
+            channels: u16::try_from(main).unwrap_or(u16::MAX),
+            outputs: self
+                .device
+                .as_ref()
+                .and_then(|d| d.info())
+                .map_or(0, |i| u16::try_from(i.outputs).unwrap_or(u16::MAX)),
+            connected: self.device.is_some(),
+        }];
+        if let Some(card) = &self.client_card {
+            out.push(lm_port::InputDeviceView {
+                id: lm_doc::schemas::INPUT_CLIENT.into(),
+                name: card.remote.status().0,
+                first: u16::try_from(main).unwrap_or(u16::MAX),
+                channels: u16::try_from(card.inputs).unwrap_or(u16::MAX),
+                outputs: u16::try_from(card.outputs).unwrap_or(u16::MAX),
+                connected: card.remote.status().1,
+            });
+        }
+        out
+    }
+
     fn environment(&self) -> Environment {
         Environment {
             playhead: self.telemetry.position.samples,
@@ -1279,6 +1418,7 @@ impl Session {
             metronome_volume: self.preferences.get(&["metronome", "volume"]).and_then(Value::as_real).map(|v| v as f32),
             metronome_flat: self.preferences.bool(&["metronome", "accent"]) == Some(false),
             audition: self.midi.audition,
+            client_input_base: self.client_base(),
             ..Environment::default()
         }
     }
@@ -1809,6 +1949,7 @@ impl Session {
                     self.notices.error(&e, Some(target), None);
                 }
             }
+            ("track.freeze", Ok(result)) => self.freeze_finished(&result),
             ("midi_import", Ok(result)) => self.midi_import_finished(result),
             ("resample", Ok(result)) => self.resample_finished(result),
             ("slicert.analyze", Ok(result)) => {
@@ -1834,8 +1975,15 @@ impl Session {
                 self.needs_compile = true;
             }
             (_, Ok(_)) => {}
-            (_, Err(e)) if e.is_cancelled() => {}
+            (kind, Err(e)) if e.is_cancelled() => {
+                if kind == "track.freeze" {
+                    self.freeze_failed();
+                }
+            }
             (kind, Err(e)) => {
+                if kind == "track.freeze" {
+                    self.freeze_failed();
+                }
                 if kind == "export" {
                     let report = Value::object([("ok", Value::bool(false)), ("error", Value::text(e.key()))]);
                     self.status = self.status.with("lastExport", report);
@@ -1885,7 +2033,11 @@ impl Session {
         self.telemetry.counting_in = frame.counting_in;
         self.telemetry.pre_roll = frame.pre_roll;
         // The input meters (F-REC-009): one peak per device input channel, falling smoothly
-        let inputs = self.device.as_ref().and_then(|d| d.info()).map_or(0, |i| i.inputs).min(frame.inputs.len());
+        let inputs = self.engine_inputs().min(frame.inputs.len());
+        let devices = self.input_devices();
+        if self.telemetry.input_devices != devices {
+            self.telemetry.input_devices = devices;
+        }
         self.telemetry.inputs.resize(inputs, 0.0);
         for (level, peak) in self.telemetry.inputs.iter_mut().zip(frame.inputs.iter()) {
             *level = peak.max(*level * 0.85);
@@ -2044,11 +2196,12 @@ impl Session {
         let Some(mut device) = self.device.take() else { return };
         match device.stop() {
             Ok(renderer) => {
-                match open_device(
+                match open_device_with(
                     &DeviceSetup::Dummy(DummyOptions::default()),
                     self.spec.sample_rate,
                     self.block,
                     self.dummy_source,
+                    self.client_card.as_ref().map(|c| &c.remote),
                 ) {
                     Ok((mut dummy, _)) => match dummy.start(renderer) {
                         Ok(()) => self.device = Some(dummy),
@@ -2348,6 +2501,7 @@ impl Session {
             saved_root: self.document.root().clone(),
             locked_by: None,
         };
+        self.scan_interrupted();
         self.refresh_status();
         Ok(())
     }
@@ -2402,15 +2556,24 @@ impl Session {
 
     /// A project at another rate: the device is opened again at it, with a new engine and compiler
     fn restart_audio(&mut self, rate: u32) -> Result<()> {
+        let remote = self.client_card.as_ref().map(|c| c.remote.clone());
         self.watchdog.shared.running.store(false, Ordering::Release);
         if let Some(mut d) = self.device.take() {
             let _ = d.stop();
             d.close();
         }
         let (mut device, info) =
-            open_device(&self.device_setup, rate, self.block, self.dummy_source).or_else(|_| {
-                open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, self.block, self.dummy_source)
-            })?;
+            open_device_with(&self.device_setup, rate, self.block, self.dummy_source, remote.as_ref()).or_else(
+                |_| {
+                    open_device_with(
+                        &DeviceSetup::Dummy(DummyOptions::default()),
+                        rate,
+                        self.block,
+                        self.dummy_source,
+                        remote.as_ref(),
+                    )
+                },
+            )?;
         let spec = info.spec();
         let (engine, renderer) = lm_render::engine_with(spec, self.limits, crate::crashnote::render_threads());
         device.start(renderer).map_err(lm_io::StartError::into_error)?;
@@ -2532,6 +2695,7 @@ impl Session {
         }
         self.preferences.add_recent(&self.project.folder.name(), &self.project.folder.root().display().to_string());
         self.request_all_resources();
+        self.scan_interrupted();
         self.refresh_status();
         Ok(())
     }
@@ -2560,6 +2724,9 @@ impl Session {
         });
         all.sort();
         all.dedup();
+        // (the render of an unfrozen track waits on the disk until it is frozen again)
+        let lazy = crate::freeze::lazy_renders(self.document.root());
+        all.retain(|r| !lazy.contains(r.key()));
         for r in all {
             // Audio, and the tuning files the compiler reads (the plugins' resources are asked by their builds)
             if r.kind() == "audio" || r.kind() == lm_doc::schemas::TUNING_KIND {
@@ -2569,6 +2736,43 @@ impl Session {
     }
 
     // ---- the status tree (lm-port `trees::status`) ----
+
+    /// Looks for the interrupted takes on the disk (a scan of `audio/`): when a project opens, and after the takes
+    /// are recovered or discarded; the status shows what this found
+    pub(crate) fn scan_interrupted(&mut self) {
+        self.status_seen.scans += 1;
+        self.status_seen.interrupted = lm_io::find_interrupted(&self.project.folder.audio())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|path| {
+                let track =
+                    lm_io::read_record(&path).ok().and_then(|(h, _)| h.tracks.first().cloned()).unwrap_or_default();
+                Value::object([
+                    ("track", Value::text(track)),
+                    ("file", Value::text(path.display().to_string())),
+                    ("seconds", Value::real(0.0).unwrap_or(Value::NULL)),
+                ])
+            })
+            .collect();
+        self.status_seen.key = None;
+    }
+
+    /// Whether anything the status tree is built from moved since it was last built: the project's tree or its saved
+    /// one (the unused files), the preferences, the device, the project's flags, the safe mode. Identity checks, no
+    /// disk, no rebuild
+    fn status_stale(&self) -> bool {
+        let seen = &self.status_seen;
+        let Some(key) = &seen.key else { return true };
+        !self.document.root().same_node(&key.root)
+            || !self.project.saved_root.same_node(&key.saved)
+            || !self.preferences.tree().same_node(&key.prefs)
+            || self.device_status() != key.device
+            || self.safe_mode_on != key.safe_mode
+            || self.slow_status_at == 0
+            || (self.project.untitled, self.project.read_only, self.project.locked_by.is_some())
+                != (key.untitled, key.read_only, key.locked)
+            || self.project.folder.root() != key.folder
+    }
 
     fn refresh_status(&mut self) {
         if let Ok(mut f) = self.watchdog.shared.folder.lock()
@@ -2583,19 +2787,8 @@ impl Session {
             self.crash.update(&self.table, &self.engine.watch());
         }
         let p = &self.project;
-        let interrupted: Vec<Value> = lm_io::find_interrupted(&p.folder.audio())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|path| {
-                let track =
-                    lm_io::read_record(&path).ok().and_then(|(h, _)| h.tracks.first().cloned()).unwrap_or_default();
-                Value::object([
-                    ("track", Value::text(track)),
-                    ("file", Value::text(path.display().to_string())),
-                    ("seconds", Value::real(0.0).unwrap_or(Value::NULL)),
-                ])
-            })
-            .collect();
+        let _ = p;
+        let interrupted = self.status_seen.interrupted.clone();
         let (unused, templates) = self.slow_status();
         let project = Value::object([
             // an unsaved project is just "untitled" to the interface: its folder's unique id is an internal detail
@@ -2628,6 +2821,18 @@ impl Session {
         if self.status.get("autosave").is_none() {
             self.status = self.status.with("autosave", Value::NULL);
         }
+        self.status_seen.builds += 1;
+        self.status_seen.key = Some(StatusKey {
+            root: self.document.root().clone(),
+            saved: self.project.saved_root.clone(),
+            prefs: self.preferences.tree().clone(),
+            device: self.device_status(),
+            safe_mode: self.safe_mode_on,
+            untitled: self.project.untitled,
+            read_only: self.project.read_only,
+            locked: self.project.locked_by.is_some(),
+            folder: self.project.folder.root().to_path_buf(),
+        });
     }
 
     // ---- preferences ----
@@ -2742,6 +2947,8 @@ impl Session {
             }
             let instrument = t.get("instrument").is_some_and(|i| !i.is_null());
             let name = Value::text(t.get("name").and_then(Value::as_text).unwrap_or(""));
+            let on_client = t.get("input").and_then(|i| i.get("device")).and_then(Value::as_text)
+                == Some(lm_doc::schemas::INPUT_CLIENT);
             let channels: Vec<u16> = t
                 .get("input")
                 .and_then(|i| i.get("channels"))
@@ -2771,7 +2978,19 @@ impl Session {
                 refused += 1;
                 continue;
             }
-            if let (Some(have), Some(worst)) = (device_inputs, channels.iter().max())
+            // The client's card: it must be offered, and a client connected to it
+            if on_client {
+                match &self.client_card {
+                    Some(card) if card.remote.status().1 => {}
+                    _ => {
+                        self.notices.warn("session.record.client_not_connected", vec![("track", name)]);
+                        refused += 1;
+                        continue;
+                    }
+                }
+            }
+            let have_here = if on_client { self.client_card.as_ref().map(|c| c.inputs) } else { device_inputs };
+            if let (Some(have), Some(worst)) = (have_here, channels.iter().max())
                 && usize::from(*worst) >= have
             {
                 let input = Value::int(i64::from(*worst) + 1);
@@ -2779,6 +2998,9 @@ impl Session {
                 refused += 1;
                 continue;
             }
+            // The engine's channels: the client's card's come after the main card's
+            let base = if on_client { self.client_base().unwrap_or(0) } else { 0 };
+            let channels: Vec<u16> = channels.into_iter().map(|c| c + base).collect();
             let channels = match wet.iter().find(|w| w.track == id) {
                 Some(w) => (w.first..w.first + w.count).map(|k| lm_render::TAP_BASE + k).collect(),
                 None => channels,
@@ -2813,6 +3035,8 @@ impl Session {
             .collect();
         let mut plan = RecordPlan::new(audio, inputs, self.spec.sample_rate);
         plan.latency = self.recording_latency();
+        // The client's card measures its own latency block by block: the inputs that read it are placed by that
+        plan.remote_from = self.client_base();
         let plan_latency = plan.latency;
         let (sender, receiver) = lm_io::recording_channel(plan)?;
         let disk = self.disk.as_mut().ok_or_else(|| err("session.record.no_disk"))?;
@@ -2969,6 +3193,8 @@ impl Session {
         }
         if recording == 0 {
             self.commit_recording(vec![f]);
+            // (a recovered take's record is gone from the disk)
+            self.scan_interrupted();
             return;
         }
         self.recordings.entry(recording).or_default().takes.push(f);
@@ -3261,6 +3487,7 @@ pub(crate) fn empty_telemetry(rate: u32) -> TelemetryView {
         position: Position { samples: 0, host_time: HostTime(0), sample_rate: rate, playing: false, recording: false },
         meters: std::collections::HashMap::new(),
         inputs: Vec::new(),
+        input_devices: Vec::new(),
         recording: Vec::new(),
         counting_in: false,
         pre_roll: false,

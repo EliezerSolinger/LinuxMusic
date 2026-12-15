@@ -633,6 +633,8 @@ pub(crate) struct PNode {
     pub(crate) has_midi: bool,
     /// The chain of note effects before this node (an index into `Program::chains`), or `NONE`
     pub(crate) chain: u32,
+    /// Frames the lead engine rendered ahead for this node (`lead.rs`), copied into its input before the feeds
+    pub(crate) lead: Option<crate::lead::LeadReader>,
 }
 
 /// The events one chain holds at once (the capacity of each of its lists)
@@ -918,6 +920,7 @@ pub struct ProgramBuilder {
     params: Vec<(ParamSlot, NodeIndex, u32, ParamInfo, Option<Curve>)>,
     param_limits: Vec<(NodeIndex, u32, f32, f32, bool)>,
     audio: Vec<(NodeIndex, Vec<AudioItem>)>,
+    leads: Vec<(NodeIndex, crate::lead::LeadReader)>,
     inputs: Vec<(NodeIndex, Vec<u16>)>,
     midi: Vec<(NodeIndex, Vec<Arc<MidiItem>>)>,
     ports: Vec<PortRoute>,
@@ -960,6 +963,7 @@ impl ProgramBuilder {
             params: Vec::new(),
             param_limits: Vec::new(),
             audio: Vec::new(),
+            leads: Vec::new(),
             inputs: Vec::new(),
             midi: Vec::new(),
             ports: Vec::new(),
@@ -1048,6 +1052,14 @@ impl ProgramBuilder {
     /// The audio items played into `node`'s input
     pub fn audio_items(&mut self, node: NodeIndex, items: Vec<AudioItem>) -> &mut Self {
         self.audio.push((node, items));
+        self
+    }
+
+    /// The frames of the lead engine's ring (`lead.rs`) become `node`'s input channels, in order: the node stands
+    /// for an anticipated node of the lead engine's program and must have at least as many inputs as the ring
+    /// has channels
+    pub fn lead_input(&mut self, node: NodeIndex, reader: crate::lead::LeadReader) -> &mut Self {
+        self.leads.push((node, reader));
         self
     }
 
@@ -1263,6 +1275,7 @@ impl ProgramBuilder {
                 pan,
                 has_midi: false,
                 chain: NONE,
+                lead: None,
             });
         }
 
@@ -1521,6 +1534,13 @@ impl ProgramBuilder {
             }
             pnodes[i].audio_max_len = items.iter().map(|it| it.length).max().unwrap_or(0);
             pnodes[i].audio = items.into_boxed_slice();
+        }
+        for (node, reader) in self.leads {
+            let i = find(node)? as usize;
+            if reader.channels() > usize::from(pnodes[i].desc.inputs) {
+                return Err(node_arg(invalid("render.program.lead_channels"), node));
+            }
+            pnodes[i].lead = Some(reader);
         }
         for (node, chans) in self.inputs {
             let i = find(node)? as usize;

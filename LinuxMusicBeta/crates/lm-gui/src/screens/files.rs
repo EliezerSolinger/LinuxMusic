@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use gpui::{App, Entity, PathPromptOptions, SharedString};
 use lm_gui_plugins::PortHost;
+use lm_gui_plugins::filepick::{self, FileRequest, Filter, Pick, Picked};
 use lm_port::{EditOp, Label, Pending, ROOT, Ref, Resource, Value};
 
 use crate::core::Core;
@@ -133,8 +134,10 @@ pub fn server_staging(core: &Entity<Core>, name: &str, cx: &App) -> String {
 }
 
 /// An export-like action that writes one file (`midi.export`, `clip.export_sample`, `tuning.save`) and lets the user keep
-/// it: in-process the dialog names the file and the action writes it; with a remote core the action writes into the
-/// server's tree and the file is copied to where the dialog said once the core's operations have ended
+/// it. In-process the system's dialog names the file and the action writes it. With a remote core the program's own
+/// dialog browses the server: the action writes where it says (inside the server's projects tree), or, from "Salvar uma
+/// cópia neste computador", into the server's tree and the file is copied to the place the system's dialog named once
+/// the core's operations have ended
 pub fn export_one(
     core: &Entity<Core>,
     action: &'static str,
@@ -144,9 +147,30 @@ pub fn export_one(
     cx: &mut App,
 ) {
     let core = core.clone();
-    let start = if local(&core, cx) { start_in.to_path_buf() } else { home() };
+    if local(&core, cx) {
+        let file = name.clone();
+        choose_new(cx, start_in, &file, move |to, cx| export_to(&core, action, params, &name, to, cx));
+        return;
+    }
+    // the dialog starts where the server keeps the exports of the project
+    let staged = server_staging(&core, &name, cx);
+    let start = Path::new(&staged).parent().map(Path::to_path_buf).unwrap_or_default();
+    let title = crate::ui::tr("Export").to_string();
     let file = name.clone();
-    choose_new(cx, &start, &file, move |to, cx| export_to(&core, action, params, &name, to, cx));
+    let request = FileRequest::new(title, Pick::Save { name: file }, move |picked, cx| match picked {
+        Picked::Server(paths) => {
+            if let Some(to) = paths.into_iter().next() {
+                run(&core, action, params.with("path", Value::text(to.display().to_string())), cx);
+            }
+        }
+        Picked::Client(paths) => {
+            if let Some(to) = paths.into_iter().next() {
+                export_to(&core, action, params, &name, to, cx);
+            }
+        }
+    })
+    .start(start);
+    filepick::ask(cx, true, request);
 }
 
 /// `export_one` with the destination already chosen (a path typed in a screen): `to` is on THIS machine. In-process the
@@ -317,6 +341,88 @@ pub fn add_audio_track(core: &Entity<Core>, res: &Resource, name: &str, tick: i6
         });
         cx.notify();
     });
+}
+
+/// The extensions of the audio files the program reads
+pub const AUDIO: &[&str] = &["wav", "flac", "ogg", "mp3", "aif", "aiff", "rf64", "w64", "opus"];
+/// The extensions of the MIDI files the program reads
+pub const MIDI: &[&str] = &["mid", "midi", "rmi", "kar"];
+
+/// The filters of the dialogs that take sounds and MIDI: both, then each alone
+pub fn sound_filters() -> Vec<Filter> {
+    let both: Vec<&str> = AUDIO.iter().chain(MIDI).copied().collect();
+    vec![
+        Filter::new(crate::ui::tr("Audio and MIDI"), &both),
+        Filter::new(crate::ui::tr("Audio"), AUDIO),
+        Filter::new(crate::ui::tr("MIDI"), MIDI),
+    ]
+}
+
+/// Asks the user for files the core is to use. In-process the system's dialog answers with the core's own paths; with
+/// a remote core the program's dialog browses the server's disk (`Picked::Server`) and offers "Deste computador…"
+/// (`Picked::Client`: files to upload)
+pub fn pick(core: &Entity<Core>, request: FileRequest, cx: &mut App) {
+    if !local(core, cx) {
+        return filepick::ask(cx, true, request);
+    }
+    // this machine is the core's: the system's dialogs, remembering where the last one ended
+    let FileRequest { title, pick, then, .. } = request;
+    match pick {
+        Pick::Save { name } => {
+            let folder = home();
+            choose_new(cx, &folder, &name, move |path, cx| then(Picked::Server(vec![path]), cx));
+        }
+        Pick::Open { multiple } => {
+            let prompt: &'static str = lm_port::intern(&title);
+            choose(cx, prompt, false, multiple, move |paths, cx| then(Picked::Server(paths), cx));
+        }
+        Pick::Folder => {
+            let prompt: &'static str = lm_port::intern(&title);
+            choose(cx, prompt, true, false, move |paths, cx| then(Picked::Server(paths), cx));
+        }
+    }
+}
+
+/// Gives the core the file the user picked for `use_`: a file of the core's disk is named to the action; a file of
+/// this computer is uploaded (`send_file`)
+pub fn send_picked(core: &Entity<Core>, picked: Picked, use_: lm_port::FileUse, cx: &mut App) {
+    match picked {
+        Picked::Server(paths) => {
+            let (action, params) = use_.action();
+            if let Some(path) = paths.into_iter().next() {
+                run(core, action, params.with("path", Value::text(path.display().to_string())), cx);
+            }
+        }
+        Picked::Client(paths) => {
+            if let Some(path) = paths.into_iter().next() {
+                core.update(cx, |c, cx| {
+                    c.report(|pt| pt.send_file(path, use_));
+                    cx.notify();
+                });
+            }
+        }
+    }
+}
+
+/// The Import command: sounds and MIDI files, at `tick`
+pub fn import_dialog(core: &Entity<Core>, cx: &mut App) {
+    let at = core.clone();
+    let mut request = FileRequest::new(
+        crate::ui::tr("Import (MIDI, audio)"),
+        Pick::Open { multiple: true },
+        move |picked, cx| {
+            let tick = {
+                let p = at.read(cx).port();
+                p.tempo_map().tick_at(p.telemetry().position.samples)
+            };
+            match picked {
+                Picked::Server(paths) => import_server_paths(&at, &paths, tick, cx),
+                Picked::Client(paths) => import_paths(&at, &paths, tick, cx),
+            }
+        },
+    );
+    request.filters = sound_filters();
+    pick(core, request, cx);
 }
 
 #[cfg(test)]

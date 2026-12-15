@@ -239,6 +239,9 @@ const RANK_WEIGHT: f64 = 6.0;
 const PARTIAL_WEIGHT: f64 = 3.0;
 /// The loss fit is made at this rate, whatever the loop's: the same problem at every rate.
 const FIT_RATE_HZ: f64 = 48_000.0;
+/// The shortest rail a string's loop may be left with, samples (the kernels' reach, and the margins of the excitation and
+/// pickup points: see `positions`).
+const MIN_RAIL: f64 = 8.0;
 /// The most loss per pass the floor above the partials asks (nepers): dead is dead.
 const GUARD_MAX_NEPERS: f64 = 3.0;
 /// Share of its weight a partial above the curve's end carries (it is asked only the extension).
@@ -387,7 +390,18 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
             Kind::Second(max) => {
                 // the first pass designs; the later ones only follow the other filters' small changes
                 bq = if pass == 0 || bq.sections == 0 {
-                    dispersion::fit_biquads(max, BIQUAD_TOL_CENTS, &w[..n], &other[..n])
+                    // the cascade's delay comes out of the loop's length: past what the rails need (`MIN_RAIL` samples
+                    // each, for the kernels that read and inject on them) a stiff string at a high pitch gets fewer
+                    // sections, and the partials a little less exact, rather than rails with no room
+                    let room = p1 - loss_fit.phase_delay(w1) - MIN_RAIL * lines as f64;
+                    let mut sections = max;
+                    loop {
+                        let fit = dispersion::fit_biquads(sections, BIQUAD_TOL_CENTS, &w[..n], &other[..n]);
+                        if fit.delay0 <= room || fit.sections <= 1 {
+                            break fit;
+                        }
+                        sections = fit.sections - 1;
+                    }
                 } else {
                     dispersion::refit_biquads(&bq, &w[..n], &other[..n])
                 };
@@ -395,7 +409,7 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
             }
         };
         let tau_loss1 = loss_fit.phase_delay(w1);
-        let l_target = (p1 - tau_loss1 - tau_ap1).max(2.0 * lines as f64 + 2.0);
+        let l_target = (p1 - tau_loss1 - tau_ap1).max(MIN_RAIL * lines as f64);
         for i in 0..lines {
             tau_eff[i] = l_target / lines as f64;
             read[i] = (tau_eff[i] - offsets[i]).max(1.0);
@@ -1154,7 +1168,7 @@ impl Waveguide {
         let p1 = fs / hz;
         let offsets = [0.0, 1.0];
         let tau_filters = d.loss.phase_delay(w1) + d.biquad.phase_delay(w1);
-        let l_target = (p1 - tau_filters).max(2.0 * d.lines as f64 + 2.0);
+        let l_target = (p1 - tau_filters).max(MIN_RAIL * d.lines as f64);
         let mut tau = [0.0f64; 2];
         let mut read = [1.0f64; 2];
         for i in 0..2 {
@@ -1947,7 +1961,7 @@ mod tests {
         eprintln!("design fingerprint {fp:#018x}");
         assert_eq!(
             (DESIGN_VERSION, fp),
-            (1, 6062684295867087510),
+            (2, 11180976211944643651),
             "the design changed (or the fingerprint was never set): bump DESIGN_VERSION and set the fingerprint to the printed value"
         );
     }

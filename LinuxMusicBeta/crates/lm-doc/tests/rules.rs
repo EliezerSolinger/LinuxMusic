@@ -399,3 +399,114 @@ fn an_unavailable_plugin_is_kept_intact_with_a_notice() {
     assert_eq!(p.state(&opened.document).unwrap().get("chunk"), Some(&text("opaque")));
     assert_eq!(to_json(&opened.document.saved()).unwrap(), json, "saved back intact");
 }
+
+fn freeze_value(on: bool, point: &str) -> Value {
+    Value::object([
+        ("on", Value::bool(on)),
+        ("point", text(point)),
+        ("render", Value::resource(lm_state::Resource::new("audio", &"a".repeat(64)).unwrap())),
+        ("start", Value::int(0)),
+        ("frames", Value::int(44_100)),
+        ("channels", Value::int(2)),
+        ("hash", text("h")),
+    ])
+}
+
+#[test]
+fn a_frozen_track_refuses_what_its_render_was_made_of() {
+    let mut doc = new_doc();
+    let t = add_track(&mut doc, "a", Some(synth()));
+    let item = add_item(&mut doc, t, "midi");
+    let before = content(&doc);
+    doc.transact(label("freeze"), |e| e.set(t, &[k("freeze")], freeze_value(true, "pre"))).unwrap();
+    let plugin = lm_doc::TrackRef(t).instrument(&doc).unwrap().id();
+    fn refused<T>(r: lm_base::Result<T>) -> String {
+        r.map(|_| ()).unwrap_err().key().to_owned()
+    }
+    let frozen = refused;
+    // items: edit, create, remove; the instrument's parameters; the track's own locked fields
+    assert_eq!(frozen(doc.transact(label("x"), |e| e.set(item, &[k("start")], Value::int(960)))), "doc.track.frozen");
+    assert_eq!(
+        frozen(
+            doc.transact(label("x"), |e| e.insert(t, "items", 0, Value::object([("kind", text("midi"))])).map(|_| ()))
+        ),
+        "doc.track.frozen"
+    );
+    assert_eq!(frozen(doc.transact(label("x"), |e| e.remove(item))), "doc.track.frozen");
+    assert_eq!(
+        frozen(doc.transact(label("x"), |e| e.set(plugin, &[k("bypass")], Value::bool(true)))),
+        "doc.track.frozen"
+    );
+    assert_eq!(frozen(doc.transact(label("x"), |e| e.set(t, &[k("instrument")], synth()))), "doc.track.frozen");
+    assert_eq!(
+        frozen(doc.transact(label("x"), |e| e.set(t, &[k("transpose")], Value::bool(false)))),
+        "doc.track.frozen"
+    );
+    // a lane of the instrument's parameters
+    let lane = |node: NodeId, param: &str| {
+        Value::object([
+            ("target", Value::object([("node", id_text(node)), ("param", text(param))])),
+            ("points", Value::list([Value::object([("tick", Value::int(0)), ("value", real(0.5))])])),
+        ])
+    };
+    assert_eq!(
+        frozen(doc.transact(label("x"), |e| e.insert(t, "automation", 0, lane(plugin, "vol1")).map(|_| ()))),
+        "doc.track.frozen"
+    );
+    // what stays editable: volume, mute, name, solo, a lane of the volume (before the fader)
+    doc.transact(label("x"), |e| {
+        e.set(t, &[k("volume")], real(0.5))?;
+        e.set(t, &[k("mute")], Value::bool(true))?;
+        e.set(t, &[k("name")], text("renamed"))?;
+        e.set(t, &[k("solo")], Value::bool(true))?;
+        e.insert(t, "automation", 0, lane(t, "volume")).map(|_| ())
+    })
+    .unwrap();
+    // `post` bakes the volume in: its lane is locked then
+    doc.transact(label("x"), |e| e.set(t, &[k("freeze"), k("point")], text("post"))).unwrap();
+    assert_eq!(
+        frozen(doc.transact(label("x"), |e| e.insert(t, "automation", 0, lane(t, "volume")).map(|_| ()))),
+        "doc.track.frozen"
+    );
+    // unfrozen again: everything goes through, and undoing the unfreeze is one step
+    doc.transact(label("unfreeze"), |e| e.set(t, &[k("freeze"), k("on")], Value::bool(false))).unwrap();
+    doc.transact(label("x"), |e| e.set(item, &[k("start")], Value::int(960))).unwrap();
+    doc.undo().unwrap();
+    doc.undo().unwrap();
+    assert_ne!(content(&doc), before, "the freeze is there, the track is as it was otherwise");
+    doc.verify_index().unwrap();
+}
+
+#[test]
+fn a_frozen_track_can_be_cloned_whole() {
+    let mut doc = new_doc();
+    let t = add_track(&mut doc, "a", Some(synth()));
+    add_item(&mut doc, t, "midi");
+    doc.transact(label("freeze"), |e| e.set(t, &[k("freeze")], freeze_value(true, "pre"))).unwrap();
+    let clip = doc.copy(t).unwrap();
+    doc.transact(label("paste"), |e| e.paste(ROOT, "tracks", 1, &clip).map(|_| ())).unwrap();
+}
+
+#[test]
+fn a_frozen_channel_refuses_its_strip_and_lets_the_fader_through() {
+    let mut doc = new_doc();
+    let c = add_channel(&mut doc, "strip");
+    doc.transact(label("x"), |e| e.insert(c, "inserts", 0, plugin("synth", Value::empty_object())).map(|_| ()))
+        .unwrap();
+    let insert = lm_doc::ChannelRef(c).inserts(&doc)[0].id();
+    doc.transact(label("freeze"), |e| e.set(c, &[k("freeze")], freeze_value(true, "channel"))).unwrap();
+    fn refused<T>(r: lm_base::Result<T>) -> String {
+        r.map(|_| ()).unwrap_err().key().to_owned()
+    }
+    assert_eq!(
+        refused(doc.transact(label("x"), |e| e.set(insert, &[k("bypass")], Value::bool(true)))),
+        "doc.channel.frozen"
+    );
+    assert_eq!(refused(doc.transact(label("x"), |e| e.set(c, &[k("trim")], real(3.0)))), "doc.channel.frozen");
+    doc.transact(label("x"), |e| {
+        e.set(c, &[k("volume")], real(0.5))?;
+        e.set(c, &[k("pan")], real(0.2))?;
+        e.set(c, &[k("mute")], Value::bool(true))
+    })
+    .unwrap();
+}

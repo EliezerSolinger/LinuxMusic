@@ -147,12 +147,24 @@ pub struct TrackView {
     pub record_mode: Arc<str>,
     /// the input's channels (1-based): none, one, or a stereo pair; for the input meter and the input menu
     pub input: Vec<i64>,
+    /// The input device the channels belong to (`main`, `client`): `track.input.device`
+    pub input_device: Arc<str>,
+    /// An instrument track's MIDI input: the ports it listens to (none: every port of the instrument role) and the
+    /// channel (-1: omni)
+    pub midi_ports: Vec<Arc<str>>,
+    pub midi_channel: i64,
     pub instrument: Option<(NodeId, Arc<str>)>,
     /// The instrument plays a drum kit (a row per piece): the Sampler on a kit, or a kit instrument of the fake core
     pub kit: bool,
     pub outputs: Vec<OutputView>,
     pub items: Vec<ItemView>,
     pub automation: Vec<AutomationView>,
+    /// The track plays its freeze (docs/congelar-faixas.md): its content is locked
+    pub frozen: bool,
+    /// The freeze's point (`pre`, `post`) when it has one (on or kept)
+    pub freeze_point: Option<Arc<str>>,
+    /// The track has a kept freeze (off): the render is there for a quick freeze again
+    pub freeze_kept: bool,
 }
 
 /// The `color` field (0xRRGGBB); 0 or absent is the default one
@@ -221,6 +233,14 @@ pub fn tracks(root: &Value) -> Vec<TrackView> {
         .enumerate()
         .filter_map(|(index, t)| {
             Some(TrackView {
+                frozen: t.get("freeze").is_some_and(|f| !f.is_null() && flag(f, "on")),
+                freeze_kept: t.get("freeze").is_some_and(|f| !f.is_null() && !flag(f, "on")),
+                freeze_point: t
+                    .get("freeze")
+                    .filter(|f| !f.is_null())
+                    .and_then(|f| f.get("point"))
+                    .and_then(Value::as_shared_text)
+                    .cloned(),
                 index,
                 id: id_of(t)?,
                 color: int_color_of(t),
@@ -238,6 +258,19 @@ pub fn tracks(root: &Value) -> Vec<TrackView> {
                     .and_then(Value::as_shared_text)
                     .cloned()
                     .unwrap_or_else(|| Arc::from("input")),
+                input_device: t
+                    .get("input")
+                    .filter(|i| !i.is_null())
+                    .and_then(|i| i.get("device"))
+                    .and_then(Value::as_shared_text)
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from("main")),
+                midi_ports: t
+                    .get("midiInput")
+                    .and_then(|m| m.get("ports"))
+                    .map(|l| l.items().filter_map(Value::as_shared_text).cloned().collect())
+                    .unwrap_or_default(),
+                midi_channel: t.get("midiInput").and_then(|m| m.get("channel")).and_then(Value::as_int).unwrap_or(-1),
                 input: t
                     .get("input")
                     .filter(|i| !i.is_null())

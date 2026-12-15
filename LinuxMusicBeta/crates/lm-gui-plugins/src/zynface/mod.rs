@@ -472,6 +472,7 @@ impl<H: PortHost> Render for ZynFace<H> {
         }
         self.scene = layout::build(&doc, &self.ui, &building, phase);
         let scale = window.scale_factor() * z;
+        self.images.begin_frame();
         let mut images: Vec<(Bounds<Pixels>, Arc<RenderImage>)> = Vec::with_capacity(self.scene.prims.len());
         for p in &self.scene.prims {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -482,7 +483,7 @@ impl<H: PortHost> Render for ZynFace<H> {
                 Some(i) => i,
                 None => {
                     let i = p.draw(scale).into_image();
-                    self.images.insert(key, i.clone(), 96 << 20);
+                    self.images.insert(key, i.clone(), false);
                     i
                 }
             };

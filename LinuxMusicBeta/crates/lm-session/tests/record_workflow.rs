@@ -57,7 +57,7 @@ fn audio_track(s: &mut Session, name: &str, channels: &[i64], armed: bool) -> No
     s.document_mut()
         .transact(Label::new("test.track"), |e| {
             let input = Value::object([
-                ("device", Value::text("in")),
+                ("device", Value::text("main")),
                 ("channels", Value::list(channels.iter().map(|c| Value::int(*c)))),
             ]);
             let t = Value::object([("name", Value::text(name)), ("armed", Value::bool(armed)), ("input", input)]);
@@ -567,7 +567,10 @@ fn a_free_pre_roll_and_count_in_are_recorded_around_and_persisted() {
     // the playhead was 1.5 s = 3 beats of 960 ticks in; the take sits a few milliseconds earlier by the device's
     // round-trip latency (the Dummy reports some), not a count-in (5 bars) or a pre-roll (3 bars and 0.4 s) earlier
     let start = item.get("start").and_then(Value::as_int).expect("start");
-    assert!((2880 - 60..=2880).contains(&start), "the take is at the playhead, not in the count-in or the pre-roll: {start}");
+    assert!(
+        (2880 - 60..=2880).contains(&start),
+        "the take is at the playhead, not in the count-in or the pre-roll: {start}"
+    );
     s.save().expect("save");
     drop(s);
     let mut s = recording_session(&dir);
@@ -586,7 +589,8 @@ fn take_levels(s: &Session, item: &Value) -> (usize, Vec<f64>) {
     let _ = r.read_f32(&mut buf).expect("read");
     let from = 4_800;
     let n = 19_200;
-    let mean = (0..ch).map(|c| (from..from + n).map(|f| f64::from(buf[f * ch + c].abs())).sum::<f64>() / n as f64).collect();
+    let mean =
+        (0..ch).map(|c| (from..from + n).map(|f| f64::from(buf[f * ch + c].abs())).sum::<f64>() / n as f64).collect();
     (ch, mean)
 }
 

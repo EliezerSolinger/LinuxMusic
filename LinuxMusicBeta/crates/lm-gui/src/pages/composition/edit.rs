@@ -187,6 +187,9 @@ enum TrackCmd {
     LeaveFolder,
     ExportAudio,
     Resample,
+    Freeze(&'static str),
+    Unfreeze,
+    FreezeChannel,
     Rename,
     Color,
     ColorDefault,
@@ -220,8 +223,8 @@ const RECORD_GRIDS: [(&str, i64); 5] = [("1/4", 960), ("1/8", 480), ("1/16", 240
 /// What the I/O button's menu does (F-TRK-024)
 #[derive(Clone, Debug, PartialEq)]
 enum IoCmd {
-    /// The device channels of the input (1-based): none, one, or a stereo pair (F-REC-002)
-    Input(Vec<i64>),
+    /// The input device (`main`, `client`) and its channels (1-based): none, one, or a stereo pair (F-REC-002)
+    Input(String, Vec<i64>),
     MidiChannel(i64),
     Output(NodeId),
     PerOutput,
@@ -1651,7 +1654,11 @@ impl CompositionPage {
                 if i.lanes.len() > 1 {
                     rows.push(None);
                     rows.push(Some((tr_str("Crop to the active take").to_string(), ClipCmd::CropToTake, true)));
-                    rows.push(Some((tr_str("Explode the takes to new tracks").to_string(), ClipCmd::ExplodeTakes, true)));
+                    rows.push(Some((
+                        tr_str("Explode the takes to new tracks").to_string(),
+                        ClipCmd::ExplodeTakes,
+                        true,
+                    )));
                     for n in 0..i.lanes.len().min(12) {
                         rows.push(Some((trf("Listen to take {0}", &[&(n + 1)]), ClipCmd::Listen(n), true)));
                     }
@@ -1711,6 +1718,36 @@ impl CompositionPage {
             }
             TrackCmd::Resample => {
                 self.action("track.resample", Value::object([("track", Value::text(track.to_string()))]), cx)
+            }
+            TrackCmd::Freeze(point) => {
+                self.action("track.freeze", Value::object([("track", id), ("point", Value::text(point))]), cx)
+            }
+            TrackCmd::Unfreeze => self.action("track.unfreeze", Value::object([("track", id)]), cx),
+            TrackCmd::FreezeChannel => {
+                // alone on its channel: with the strip (`channel`); on a shared one: the channel and every track on it
+                let node = self.core.read(cx).port().find(track);
+                let to = node
+                    .as_ref()
+                    .and_then(|n| n.get("outputs"))
+                    .and_then(|o| o.items().next())
+                    .and_then(|o| o.get("to").cloned());
+                let root = self.core.read(cx).port().root().clone();
+                let feeders = root
+                    .get("tracks")
+                    .map(|l| {
+                        l.items()
+                            .filter(|t| t.get("outputs").is_some_and(|o| o.items().any(|x| x.get("to") == to.as_ref())))
+                            .count()
+                    })
+                    .unwrap_or(0);
+                match (feeders > 1, to) {
+                    (true, Some(ch)) => self.action("channel.freeze", Value::object([("channel", ch)]), cx),
+                    _ => self.action(
+                        "track.freeze",
+                        Value::object([("track", id), ("point", Value::text("channel"))]),
+                        cx,
+                    ),
+                }
             }
             TrackCmd::Rename => self.start_rename(track, window, cx),
             TrackCmd::Color => self.ed.palette = Some((ColorTarget::Track(track), window.mouse_position())),
@@ -1890,6 +1927,15 @@ impl CompositionPage {
             Some((tr_str("Export the track as audio").into(), Some(TrackCmd::ExportAudio), !t.folder)),
             Some((tr_str("Record the track's output").into(), Some(TrackCmd::Resample), !t.folder)),
             Some((tr_str("Export the track as MIDI").into(), Some(TrackCmd::ExportMidi), t.instrument.is_some())),
+            None,
+            Some((tr_str("Freeze the track (before the fader)").into(), Some(TrackCmd::Freeze("pre")), !t.frozen)),
+            Some((tr_str("Freeze the track (after the fader)").into(), Some(TrackCmd::Freeze("post")), !t.frozen)),
+            Some((
+                tr_str("Freeze the channel (with its inserts)").into(),
+                Some(TrackCmd::FreezeChannel),
+                !t.frozen && !t.folder,
+            )),
+            Some((tr_str("Unfreeze the track").into(), Some(TrackCmd::Unfreeze), t.frozen)),
             None,
             Some((tr_str("Enter the folder above").into(), Some(TrackCmd::EnterFolder), can_enter)),
             Some((tr_str("Leave the folder").into(), Some(TrackCmd::LeaveFolder), t.parent.is_some())),
@@ -2233,12 +2279,12 @@ impl CompositionPage {
         let tracks = self.tracks(cx);
         let Some(t) = tracks.iter().find(|t| t.id == track) else { return };
         match cmd {
-            IoCmd::Input(channels) if channels.is_empty() => {
+            IoCmd::Input(_, channels) if channels.is_empty() => {
                 self.apply("Input", vec![EditOp::set(track, &["input"], Value::NULL)], cx)
             }
-            IoCmd::Input(channels) => {
+            IoCmd::Input(device, channels) => {
                 let v = Value::object([
-                    ("device", Value::text("in")),
+                    ("device", Value::text(device)),
                     ("channels", Value::list(channels.into_iter().map(Value::int))),
                 ]);
                 self.apply("Input", vec![EditOp::set(track, &["input"], v)], cx);
@@ -2274,7 +2320,6 @@ impl CompositionPage {
         let root = core.port().root();
         let tracks = model::tracks(root);
         let t = tracks.iter().find(|t| t.id == track)?;
-        let inputs = core.port().telemetry().inputs.len() as i64;
         let channels = model::channels(root);
         let mut rows: Vec<(String, Option<IoCmd>, bool)> = Vec::new();
         if t.instrument.is_some() {
@@ -2285,20 +2330,33 @@ impl CompositionPage {
             }
         } else {
             rows.push((tr_str("Audio input").to_string(), None, false));
-            rows.push((tr_str("None").to_string(), Some(IoCmd::Input(Vec::new())), !t.input.is_empty()));
-            if inputs == 0 {
+            rows.push((tr_str("None").to_string(), Some(IoCmd::Input(String::new(), Vec::new())), !t.input.is_empty()));
+            let devices = core.port().telemetry().input_devices.clone();
+            if devices.iter().all(|d| d.channels == 0) {
                 rows.push((tr_str("The device has no inputs").to_string(), None, false));
             }
-            for ch in 1..=inputs.min(32) {
-                rows.push((trf("Input {0}", &[&ch]), Some(IoCmd::Input(vec![ch])), t.input != [ch]));
-            }
-            // stereo pairs, odd and even: 1/2, 3/4 (F-REC-002)
-            for ch in (1..inputs.min(32)).step_by(2) {
-                rows.push((
-                    trf("Input {0}/{1}", &[&ch, &(ch + 1)]),
-                    Some(IoCmd::Input(vec![ch, ch + 1])),
-                    t.input != [ch, ch + 1],
-                ));
+            // one section per input device: the main card, and the client's when it is offered
+            for d in devices.iter().filter(|d| d.channels > 0) {
+                let name = super::super::composition::device_name(&d.id, &devices);
+                let live = if d.connected { String::new() } else { format!(" ({})", tr_str("offline")) };
+                rows.push((format!("{name}{live}"), None, false));
+                let here = *t.input_device == *d.id;
+                let n = i64::from(d.channels);
+                for ch in 1..=n.min(32) {
+                    rows.push((
+                        trf("Input {0}", &[&ch]),
+                        Some(IoCmd::Input(d.id.to_string(), vec![ch])),
+                        !(here && t.input == [ch]),
+                    ));
+                }
+                // stereo pairs, odd and even: 1/2, 3/4 (F-REC-002)
+                for ch in (1..n.min(32)).step_by(2) {
+                    rows.push((
+                        trf("Input {0}/{1}", &[&ch, &(ch + 1)]),
+                        Some(IoCmd::Input(d.id.to_string(), vec![ch, ch + 1])),
+                        !(here && t.input == [ch, ch + 1]),
+                    ));
+                }
             }
         }
         rows.push((tr_str("Monitoring").to_string(), Some(IoCmd::Monitor), true));

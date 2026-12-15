@@ -636,18 +636,19 @@ impl Render for CompositionPage {
             self.view.scroll_y = v.scroll_y * (content_h - view_h).max(0.0);
         }
         self.view.scroll_y = self.view.scroll_y.clamp(0.0, (content_h - view_h).max(0.0));
-        let (cursor, playing) = {
+        let (cursor, playing, recording) = {
             let port = self.core.read(cx).port();
             let map = port.tempo_map();
             let pos = port.telemetry().position;
-            (map.tick_at(pos.at(HostTime::now()) as i64) as f64, pos.playing)
+            (map.tick_at(pos.at(HostTime::now()) as i64) as f64, pos.playing, pos.recording)
         };
-        // the automatic scroll while playing (F-REG-003): by page, continuous, or off
+        // the automatic scroll while playing (F-REG-003): by page, continuous, or off. A take that is being recorded
+        // is never left out of the window: with the scroll off, recording still turns the page
         let (follow, continuous) = self.scroll_mode(cx);
-        if follow && playing {
+        if (follow && playing) || recording {
             let w = window.viewport_size().width.as_f32() - view::HEADER_W;
             let x = self.view.x(cursor);
-            if continuous {
+            if continuous && follow {
                 self.view.scroll_ticks = (cursor - (w * 0.3) as f64 * self.view.ticks_per_px).max(0.0);
             } else if x < 0.0 || x > w * 0.9 {
                 self.view.scroll_ticks = (cursor - (w * 0.1) as f64 * self.view.ticks_per_px).max(0.0);
@@ -668,7 +669,7 @@ impl Render for CompositionPage {
             t.waiting()
         });
         if waiting {
-            window.request_animation_frame();
+            lm_gui_plugins::pace::again(window, cx);
         }
         div()
             .size_full()
@@ -1050,15 +1051,21 @@ impl CompositionPage {
         let n = existing.len();
         // A new audio track listens to the first device input no other audio track listens to (the last one is
         // shared when they are all taken), so arming it is all the musician has to do. No input on the device: none
-        let device_inputs = self.core.read(cx).port().telemetry().inputs.len() as i64;
-        let taken: Vec<i64> =
-            existing.iter().filter(|t| t.instrument.is_none() && !t.folder).flat_map(|t| t.input.clone()).collect();
+        let device_inputs = {
+            let tele = self.core.read(cx).port().telemetry();
+            tele.input_devices.iter().find(|d| &*d.id == "main").map_or(tele.inputs.len() as i64, |d| i64::from(d.channels))
+        };
+        let taken: Vec<i64> = existing
+            .iter()
+            .filter(|t| t.instrument.is_none() && !t.folder && &*t.input_device == "main")
+            .flat_map(|t| t.input.clone())
+            .collect();
         let free = (1..=device_inputs).find(|c| !taken.contains(c)).or((device_inputs > 0).then_some(device_inputs));
         let mut fields = vec![("name", Value::text(trf("Audio {0}", &[&(n + 1)])))];
         if let Some(channel) = free {
             fields.push((
                 "input",
-                Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(channel)]))]),
+                Value::object([("device", Value::text("main")), ("channels", Value::list([Value::int(channel)]))]),
             ));
         }
         let node = Value::object(fields);
@@ -1171,6 +1178,8 @@ impl CompositionPage {
         let auto_on = self.show_automation.contains(&id);
         let monitor = t.monitor.clone();
         let compact = r.h < 50.0;
+        let stale_render = t.freeze_kept
+            && core.port().status().get("freezeStale").is_some_and(|l| l.items().any(|v| v.as_text() == Some(id.to_string().as_str())));
         let name = self.name_label(t, icon, cx);
         let first_row = div()
             .flex()
@@ -1211,14 +1220,43 @@ impl CompositionPage {
             })
             .child(self.activity_lamp(t, main_out, main_to, core, cx))
             .child(name)
+            // a frozen track: a snowflake the size of a button; the words are in its tooltip. A kept render that is out of
+            // date (the track was edited after it was unfrozen) is a dimmer one that says so
+            .when(t.frozen || stale_render, |d| {
+                let tip = if t.frozen {
+                    "Frozen: the track plays its render; unfreeze to edit it"
+                } else {
+                    "Outdated render: freezing again renders it again"
+                };
+                d.child(
+                    div()
+                        .id(SharedString::from(format!("frozen-{i}")))
+                        .debug_selector(move || format!("frozen-{i}"))
+                        .w(px(18.))
+                        .h(px(18.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(3.))
+                        .text_size(px(12.))
+                        .text_color(c(if t.frozen { THEME.cyan } else { THEME.yellow }))
+                        .border_1()
+                        .border_color(c(if t.frozen { THEME.cyan } else { THEME.yellow }))
+                        .tooltip(crate::screens::piano_roll::kit::tip(tip))
+                        .child("❄"),
+                )
+            })
             .child(mute_b)
             .child(solo_b);
+        let input_devices = core.port().telemetry().input_devices.clone();
         let meter_h = r.h - if outs > 1 { 14.0 } else { 6.0 };
         let input_level =
             t.input.iter().filter_map(|ch| inputs.get((ch - 1).max(0) as usize).copied()).fold(0.0f32, f32::max);
         base.child(
             div()
                 .flex_1()
+                .min_w(px(0.))
+                .overflow_hidden()
                 .flex()
                 .flex_col()
                 .gap(px(6.))
@@ -1232,6 +1270,8 @@ impl CompositionPage {
                             .flex_row()
                             .gap(px(4.))
                             .items_center()
+                            .min_w(px(0.))
+                            .overflow_hidden()
                             .child(
                                 div()
                                     .id(("tknob", i))
@@ -1266,8 +1306,8 @@ impl CompositionPage {
                             )
                             .child(
                                 div()
-                                    .w(px(46.))
-                                    .text_size(px(9.5))
+                                    .w(px(38.))
+                                    .text_size(px(9.))
                                     .text_color(c(THEME.text2))
                                     .child(view::format_gain(volume)),
                             )
@@ -1290,12 +1330,19 @@ impl CompositionPage {
                                 }))
                                 .on_click(cx.listener(move |p, _, _, cx| p.cycle_monitor(id, &monitor, cx))),
                             )
-                            // the input it listens to (a click changes it)
-                            .when(t.instrument.is_none(), |d| {
+                            // the input it listens to, with its device (a click changes it; the tooltip says it in full)
+                            .when(true, |d| {
+                                let (short, full) = input_summary(t, &input_devices);
                                 d.child(
-                                    button(SharedString::from(format!("in{i}")), input_label(&t.input), armed, THEME.red)
+                                    button(SharedString::from(format!("in{i}")), short, armed && t.instrument.is_none(), THEME.red)
                                         .debug_selector(move || format!("input-{i}"))
-                                        .tooltip(crate::screens::piano_roll::kit::tip("The input this track records (click to change)"))
+                                        .flex_1()
+                                        .justify_start()
+                                        .min_w(px(0.))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .tooltip(super::gear::tip_text(full))
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
@@ -1305,7 +1352,6 @@ impl CompositionPage {
                                         ),
                                 )
                             })
-                            .child(div().flex_1())
                             .when(has_takes, |d| {
                                 d.child(
                                     button(SharedString::from(format!("tk{i}")), tr("Takes"), takes_on, THEME.blue)
@@ -1801,7 +1847,7 @@ impl CompositionPage {
                             h: r.h,
                             x,
                             w,
-                            color: if it.mute { THEME.text3 } else { it.color.unwrap_or(color) },
+                            color: if it.mute || t.frozen { THEME.text3 } else { it.color.unwrap_or(color) },
                             body,
                         });
                         for (gx, gw) in gaps {
@@ -2492,6 +2538,48 @@ fn paint_one(window: &mut Window, cache: &mut TileCache, p: &Paint, o: gpui::Poi
     }
 }
 
+
+/// How an input device is shown: the client's card by its own name, the main card by the name of the device the
+/// program runs on ("Placa principal" when it has none)
+pub(crate) fn device_name(id: &str, devices: &[lm_port::InputDeviceView]) -> String {
+    if id == "client" {
+        return tr("Client card").to_string();
+    }
+    let named = devices.iter().find(|d| &*d.id == id).map(|d| d.name.as_str()).filter(|n| !n.is_empty() && *n != "default");
+    named.map_or_else(|| tr("Main card").to_string(), str::to_owned)
+}
+
+/// What a track listens to, as its header says it, and the same in full for the tooltip: an audio track's device and
+/// channels ("Placa 1 · Ent. 1-2", "Placa do cliente · Ent. 1"), an instrument track's MIDI ports and channel
+/// ("Todas as portas · Omni")
+pub(crate) fn input_summary(t: &TrackView, devices: &[lm_port::InputDeviceView]) -> (SharedString, SharedString) {
+    if t.instrument.is_some() {
+        let ports = if t.midi_ports.is_empty() {
+            tr("All ports").to_string()
+        } else {
+            t.midi_ports.iter().map(|p| p.to_string()).collect::<Vec<_>>().join(", ")
+        };
+        let channel =
+            if t.midi_channel < 0 { tr("Omni").to_string() } else { trf("Channel {0}", &[&(t.midi_channel + 1)]) };
+        let short = format!("{ports} · {channel}");
+        return (short.clone().into(), trf("MIDI input: {0}", &[&short]).into());
+    }
+    if t.input.is_empty() {
+        return (tr("No input").into(), tr("No input").into());
+    }
+    let device = device_name(&t.input_device, devices);
+    let channels = input_label(&t.input);
+    // the header has room for about fourteen characters: the device name is cut and the channels are the bare numbers
+    // ("1", "1-2"); the tooltip has everything
+    let numbers = match &t.input[..] {
+        [a] => a.to_string(),
+        [a, .., z] => format!("{a}-{z}"),
+        [] => String::new(),
+    };
+    let cut: String =
+        if device.chars().count() > 9 { device.chars().take(8).chain(['…']).collect() } else { device.clone() };
+    (format!("{cut} · {numbers}").into(), trf("Input: {0}, {1}", &[&device, &channels]).into())
+}
 
 /// The input a track records, as the header says it: "Ent. 1", "Ent. 1-2", or "Sem entrada"
 fn input_label(channels: &[i64]) -> SharedString {

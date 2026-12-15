@@ -17,6 +17,10 @@ pub enum BrowsePage {
     Projects,
     ProjectFiles,
     Favorites,
+    /// The file dialog's places (the in-app dialog that browses the core's disk): the folders the core lets a client
+    /// reach (the projects folder, the sample folders, the factory content) and everything inside them, of every
+    /// kind. Confined by construction: only folders listed from these roots can be browsed
+    Files,
 }
 
 /// An entry's id, stable while the library does not change

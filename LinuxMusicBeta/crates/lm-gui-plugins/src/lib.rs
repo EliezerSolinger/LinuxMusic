@@ -17,6 +17,7 @@
 #![forbid(unsafe_code)]
 
 pub mod analogwidgets;
+pub mod filepick;
 pub mod neve73;
 pub mod rackkit;
 pub mod rackkit_catalogue;

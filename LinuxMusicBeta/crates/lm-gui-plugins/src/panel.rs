@@ -36,7 +36,11 @@ use crate::spec::{
     Bind, ButtonSpec, Kind, KnobSpec, NotesFn, PanelSpec, SurfaceCx, SurfaceHandle, Target, Text, ToggleSpec,
 };
 use crate::widgets::{self, Range, theme};
+use crate::filepick::{self, FileRequest, Filter, Pick, Picked};
 use crate::{Gesture, PortHost, assets};
+
+/// The audio files the program reads (the "open" buttons' filter)
+const AUDIO: &[&str] = &["wav", "flac", "ogg", "mp3", "aif", "aiff", "rf64", "w64", "opus"];
 
 /// The value copied by "Copy value", for "Paste value" in any panel (the legacy keeps one for all controls)
 static CLIPBOARD: Mutex<Option<f64>> = Mutex::new(None);
@@ -255,8 +259,7 @@ impl<H: PortHost> PluginPanel<H> {
             let host = p.host.clone();
             Self::end_note(&host, &mut p.note, cx);
             // the pictures' textures stay in the window's atlas until dropped: the next frame of a window does it
-            let pictures = p.images.release();
-            crate::image_cache::orphan(cx, pictures);
+            p.release_pictures(cx);
         });
         let schema = host.read(cx).port().plugin_schema(spec.plugin);
         // the port's pump notifies the host when something shown changed (an undo, automation, another client)
@@ -364,6 +367,17 @@ impl<H: PortHost> PluginPanel<H> {
     }
 
     /// A parameter's value: the one being dragged, the tree's, or the schema's default (the tree omits defaults)
+    /// Hands every picture to the window's drop list (the panel is going away)
+    pub(crate) fn release_pictures(&mut self, cx: &mut App) {
+        let pictures = self.images.release();
+        crate::image_cache::orphan(cx, pictures);
+    }
+
+    /// What the picture cache did (hits, misses, the last frame's working set) and the bytes it holds
+    pub fn image_cache_stats(&self) -> (crate::image_cache::Stats, usize) {
+        (self.images.stats(), self.images.bytes())
+    }
+
     pub fn param(&self, key: &str, cx: &App) -> f64 {
         if let Some(v) = self.overrides.get(key) {
             return *v;
@@ -1676,8 +1690,8 @@ impl<H: PortHost> PluginPanel<H> {
         }
     }
 
-    /// An "open" button: asks for a file. An audio file is imported through the port and set in `field`; any other
-    /// goes to the core's `action` through the port (`send_file`)
+    /// An "open" button: asks for a file, on the core's disk (the program's file dialog, with a remote core) or on this
+    /// computer. An audio file is imported through the port and set in `field`; any other goes to the core's `action`
     fn open_file(
         &mut self,
         ctrl: usize,
@@ -1686,43 +1700,95 @@ impl<H: PortHost> PluginPanel<H> {
         extensions: &'static [&'static str],
         cx: &mut Context<Self>,
     ) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(Text::new("Open audio file").show().into()),
-        });
-        let node = self.node;
-        self.timer = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut chosen))) = paths.await else { return };
-            let Some(path) = chosen.pop() else { return };
-            match action {
-                None => {
-                    let _ = this.update(cx, |p, cx| p.import_open(ctrl, field, path, cx));
-                }
-                Some(action) => {
-                    if !extensions.is_empty()
-                        && !path
-                            .extension()
-                            .and_then(|e| e.to_str())
-                            .is_some_and(|e| extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
-                    {
-                        return;
-                    }
-                    let _ = this.update(cx, |p, cx| p.send_open(action, node, field, path, cx));
-                }
-            }
-        }));
+        let remote = self.host.read(cx).port().remote().is_some();
+        let me = cx.weak_entity();
+        let mut request = FileRequest::new(
+            Text::new("Open audio file").show(),
+            Pick::Open { multiple: false },
+            move |picked, cx| {
+                let _ = me.update(cx, |p, cx| p.picked_file(ctrl, field, action, extensions, picked, cx));
+            },
+        );
+        if !extensions.is_empty() {
+            request = request.filter(Filter::new(Text::new("Files").show(), extensions));
+        } else if action.is_none() {
+            request = request.filter(Filter::new(Text::new("Audio").show(), AUDIO));
+        }
+        filepick::ask(cx, remote, request);
     }
 
-    /// Imports `path` through the port and sets `field` with it (the "open" button of an audio file)
+    /// The file the user picked for an "open" button
+    fn picked_file(
+        &mut self,
+        ctrl: usize,
+        field: &'static str,
+        action: Option<&'static str>,
+        extensions: &[&str],
+        picked: Picked,
+        cx: &mut Context<Self>,
+    ) {
+        let (Picked::Server(mut chosen) | Picked::Client(mut chosen)) = picked.clone();
+        let server = matches!(picked, Picked::Server(_));
+        let Some(path) = chosen.pop() else { return };
+        let node = self.node;
+        match action {
+            None => self.import_open_from(ctrl, field, path, server, cx),
+            Some(action) => {
+                if !extensions.is_empty()
+                    && !path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .is_some_and(|e| extensions.iter().any(|x| x.eq_ignore_ascii_case(e)))
+                {
+                    return;
+                }
+                if server {
+                    self.send_open_server(action, node, field, path, cx);
+                } else {
+                    self.send_open(action, node, field, path, cx);
+                }
+            }
+        }
+    }
+
+    /// Imports `path` through the port and sets `field` with it (the "open" button of an audio file): a file of this
+    /// computer (uploaded with a remote core)
     pub fn import_open(&mut self, ctrl: usize, field: &'static str, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let pending = self.host.update(cx, |h, _| h.import(path));
+        self.import_open_from(ctrl, field, path, false, cx);
+    }
+
+    /// `import_open`; `server`: the file is the core's own (nothing is uploaded)
+    pub fn import_open_from(
+        &mut self,
+        ctrl: usize,
+        field: &'static str,
+        path: std::path::PathBuf,
+        server: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let pending = self.host.update(cx, |h, _| if server { h.import_server(path) } else { h.import(path) });
         match pending {
             Pending::Ready(Ok(res)) => self.field_imported(ctrl, field, res, cx),
             Pending::Ready(Err(_)) => {}
             Pending::Waiting(id) => self.open_imports.push((id, ctrl, field)),
         }
+    }
+
+    /// A file the core has, for a field of the node: the generic `plugin.load_into_field` names it
+    pub fn send_open_server(
+        &mut self,
+        action: &'static str,
+        node: NodeId,
+        field: &str,
+        path: std::path::PathBuf,
+        cx: &mut Context<Self>,
+    ) {
+        debug_assert_eq!(action, "plugin.load_into_field", "the one loader of files into fields");
+        let (action, params) = lm_port::FileUse::Field { node, field: field.to_owned() }.action();
+        let params = params.with("path", Value::text(path.display().to_string()));
+        self.host.update(cx, |h, _| {
+            h.report(|pt| pt.run_action(action.into(), params));
+        });
     }
 
     fn field_imported(&mut self, ctrl: usize, field: &'static str, res: lm_port::Resource, cx: &mut Context<Self>) {
@@ -1760,17 +1826,16 @@ impl<H: PortHost> PluginPanel<H> {
         if b.file_field.is_none() {
             return;
         }
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(Text::new("Open audio file").show().into()),
-        });
-        self.timer = Some(cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(mut chosen))) = paths.await else { return };
+        let remote = self.host.read(cx).port().remote().is_some();
+        let me = cx.weak_entity();
+        let request = FileRequest::new(Text::new("Open audio file").show(), Pick::Open { multiple: false }, move |picked, cx| {
+            let server = matches!(picked, Picked::Server(_));
+            let (Picked::Server(mut chosen) | Picked::Client(mut chosen)) = picked;
             let Some(path) = chosen.pop() else { return };
-            let _ = this.update(cx, |p, cx| p.import_file(ctrl, path, cx));
-        }));
+            let _ = me.update(cx, |p, cx| p.import_file_from(ctrl, path, server, cx));
+        })
+        .filter(Filter::new(Text::new("Audio").show(), AUDIO));
+        filepick::ask(cx, remote, request);
     }
 
     /// Files dropped on the panel: the first with one of `extensions` goes to the core's `action` through the port
@@ -1793,7 +1858,12 @@ impl<H: PortHost> PluginPanel<H> {
 
     /// Imports `path` for the file field of `ctrl` (also what the double click ends in; the tests call it)
     pub fn import_file(&mut self, ctrl: usize, path: std::path::PathBuf, cx: &mut Context<Self>) {
-        let pending = self.host.update(cx, |h, _| h.import(path));
+        self.import_file_from(ctrl, path, false, cx);
+    }
+
+    /// `import_file`; `server`: the file is the core's own (a pick in the program's dialog): nothing is uploaded
+    pub fn import_file_from(&mut self, ctrl: usize, path: std::path::PathBuf, server: bool, cx: &mut Context<Self>) {
+        let pending = self.host.update(cx, |h, _| if server { h.import_server(path) } else { h.import(path) });
         match pending {
             Pending::Ready(Ok(res)) => self.file_imported(ctrl, res, cx),
             Pending::Ready(Err(_)) => {}
@@ -2858,13 +2928,10 @@ impl<H: PortHost> PluginPanel<H> {
         let mut canvas = Canvas::new(w, h, scale);
         draw(&mut canvas);
         let image = canvas.into_image();
-        // one picture per state seen, within a budget (a live display never repeats a state)
-        let budget = if crate::pace::is_light(cx) {
-            crate::image_cache::BUDGET_LIGHT
-        } else {
-            crate::image_cache::BUDGET
-        };
-        self.images.insert(key, Arc::clone(&image), budget);
+        // one picture per state seen; a live display's frames never repeat, so they live for one frame only
+        let transient = matches!(&self.spec.controls[ctrl].kind, Kind::Surface(sf) if sf.live)
+            || matches!(&self.spec.controls[ctrl].kind, Kind::Fader(f) if f.meters.is_some());
+        self.images.insert(key, Arc::clone(&image), transient);
         image
     }
 
@@ -3206,10 +3273,12 @@ impl<H: PortHost> Render for PluginPanel<H> {
             *s && matches!(&c.kind, Kind::Surface(sf) if sf.live)
                 || matches!(&c.kind, Kind::Fader(f) if *s && f.meters.is_some())
         });
-        // (light mode: the live displays move while the window is the one being used, and stand still behind it)
-        if live && (!crate::pace::is_light(cx) || window.is_window_active()) {
+        // (a live display moves only while its window is presented: `again` parks the view while it is covered or
+        // minimized, and wakes it when the window is shown again)
+        if live {
             crate::pace::again(window, cx);
         }
+        self.images.begin_frame();
         let images: Vec<(Bounds<Pixels>, Arc<RenderImage>)> = (0..spec.controls.len())
             .filter(|i| shown[*i] && !matches!(spec.controls[*i].kind, Kind::Readout(_)))
             .map(|i| {

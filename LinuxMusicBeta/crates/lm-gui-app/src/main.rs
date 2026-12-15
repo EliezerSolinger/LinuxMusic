@@ -25,6 +25,8 @@ use lm_base::{Error, Result};
 use lm_port::CorePort;
 use lm_session::{LocalPort, Session, SessionConfig, internal_plugins};
 
+mod book;
+mod clientmidi;
 mod server;
 
 const USAGE: &str = "usage:\n  linuxmusicbeta [<project folder>] [--server <name>]\n  linuxmusicbeta --connect <host:port | socket path> [--token <token>]\n  linuxmusicbeta --add-server <name> <host:port | socket path> [--token <token>]\n  linuxmusicbeta --servers\n  linuxmusicbeta --stop-server [<name>]\n  linuxmusicbeta --in-process [<project folder>]";
@@ -168,8 +170,9 @@ fn client_config(endpoint: lm_remote::Endpoint, token: Option<String>) -> Result
     let mut config = lm_remote::ClientConfig::new(endpoint, schemas);
     config.token = token;
     config.name = "LinuxMusicBeta".into();
-    // 30 Hz: the meters are smoothed by the interface, and a client with two slow cores has frames to spare
-    config.telemetry_hz = 30.0;
+    // the rate the interface draws at (`pace::HZ`): a frame more than it can show is wire and wakeups for nothing; the
+    // meters are smoothed by the interface between frames
+    config.telemetry_hz = lm_gui_plugins::pace::HZ;
     // No peaks cache on this machine's disk: a thin client keeps nothing of the project (the waveforms are the
     // server's, asked for again and held in memory)
     config.peaks_cache = None;
@@ -271,7 +274,7 @@ fn main() {
         return;
     }
     // Everything else has a server to find, start or reach: the window opens at once and shows how the start goes
-    lm_gui::run_launching(Starting::begin(mode), options);
+    lm_gui::run_launching_with(Starting::begin(mode), Some(std::rc::Rc::new(book::Book)), options);
 }
 
 /// How the window's core is made, step by step, polled by the window (nothing here blocks it): this computer's server found or
@@ -399,7 +402,13 @@ impl lm_gui::launcher::Launch for Starting {
                     *self = Starting::Connecting { connecting, local, replaced, target, project };
                     Launched::Waiting("app.server.connecting")
                 }
-                Some(Ok(port)) => Launched::Ready(Box::new(port)),
+                Some(Ok(port)) => {
+                    // this computer's MIDI keyboards play on the server the window is connected to
+                    if let Some(source) = clientmidi::machine_source() {
+                        clientmidi::start(source, port.midi_forward());
+                    }
+                    Launched::Ready(Box::new(port))
+                }
                 // a server of another build is running here: it is stopped and the one beside this program started, once
                 Some(Err(e)) if local && !replaced && e.key() == "remote.version_mismatch" => {
                     *self = Starting::Server { done: spawn_server(true, project.clone()), replace: true, target, project };

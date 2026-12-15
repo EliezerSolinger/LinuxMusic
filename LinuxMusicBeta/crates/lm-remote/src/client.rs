@@ -572,6 +572,55 @@ pub fn shutdown_server(endpoint: &Endpoint, token: Option<&str>) -> Result<()> {
     }
 }
 
+/// What `probe_server` found
+#[derive(Clone, Debug, PartialEq)]
+pub struct Probed {
+    /// The server's name
+    pub server: String,
+    /// The server's build id (`BUILD`): the window connects to it only when it is its own
+    pub build: String,
+    /// The handshake's round trip (the connection's latency, without the server's work), and the time to connect
+    pub round_trip: Duration,
+    pub connect: Duration,
+}
+
+/// Looks at a server as an external tool does (the stable subset's handshake, with the observer role, which needs no
+/// admin and does not need the same build): is it there, who is it, how far. Blocking, bounded by 5 s: run it on a thread
+pub fn probe_server(endpoint: &Endpoint, token: Option<&str>) -> Result<Probed> {
+    let timeout = Duration::from_secs(5);
+    let began = std::time::Instant::now();
+    let mut stream = open(endpoint, timeout)?;
+    let connect = began.elapsed();
+    stream.set_read_timeout(Some(timeout));
+    let mut hello = Value::object([
+        ("t", Value::text("hello")),
+        ("protocol", Value::int(PROTOCOL)),
+        ("program", Value::text(PROGRAM)),
+        ("mode", Value::text("tool")),
+        ("tool_api", Value::int(crate::proto::TOOL_APIS[0])),
+        ("name", Value::text("probe")),
+        ("role", Value::text(Role::Observe.key())),
+    ]);
+    if let Some(t) = token {
+        hello = hello.with("token", Value::text(t));
+    }
+    let asked = std::time::Instant::now();
+    wire::write_frame(&mut stream, KIND_JSON, &wire::json(&hello)?)?;
+    let f = wire::read_frame(&mut stream, wire::MAX_FRAME_FROM_SERVER)?;
+    let round_trip = asked.elapsed();
+    let w = wire::parse_json(&f.payload)?;
+    match text(&w, "t")? {
+        "welcome" => Ok(Probed {
+            server: w.get("server").and_then(Value::as_text).unwrap_or("").to_owned(),
+            build: w.get("build").and_then(Value::as_text).unwrap_or("").to_owned(),
+            round_trip,
+            connect,
+        }),
+        "refused" => Err(c::error_from(get(&w, "error")?)?),
+        _ => Err(bad("handshake")),
+    }
+}
+
 fn final_error(e: &Error) -> bool {
     e.key() == "remote.version_mismatch" || e.key().starts_with("remote.auth")
 }
@@ -580,6 +629,8 @@ fn final_error(e: &Error) -> bool {
 pub struct RemotePort {
     cfg: ClientConfig,
     live: Option<Live>,
+    /// The way for the MIDI devices of this machine to the server (`midi_forward`), following the connection
+    midi: crate::midi::MidiForward,
     connection: Connection,
     retry: Option<(Instant, Receiver<Result<Welcome>>)>,
     /// When the reconnect thread could not be spawned: try again then (M7), the connection stays `Reconnecting`
@@ -707,6 +758,7 @@ impl RemotePort {
             },
             meters: HashMap::new(),
             inputs: Vec::new(),
+            input_devices: Vec::new(),
             recording: Vec::new(),
             counting_in: false,
             pre_roll: false,
@@ -721,6 +773,7 @@ impl RemotePort {
             connection: Connection::Connected { role: w.role, server: w.server.clone() },
             cfg,
             live: None,
+            midi: crate::midi::MidiForward::new(),
             retry: None,
             respawn_at: None,
             doc,
@@ -761,12 +814,25 @@ impl RemotePort {
         };
         port.session_state(&w.snapshot)?;
         port.live = Some(w.live);
+        port.publish_midi_link();
         port.subscribe_all();
         Ok(port)
     }
 
     pub fn connection(&self) -> &Connection {
         &self.connection
+    }
+
+    /// The handle that forwards the MIDI devices of this machine to the server (from any thread; it follows the
+    /// connection through reconnections)
+    pub fn midi_forward(&self) -> crate::midi::MidiForward {
+        self.midi.clone()
+    }
+
+    fn publish_midi_link(&self) {
+        if let Ok(mut slot) = self.midi.slot.lock() {
+            *slot = self.live.as_ref().map(|l| l.out.clone());
+        }
     }
 
     /// The bytes received so far, by kind
@@ -840,6 +906,7 @@ impl RemotePort {
 
     fn on_disconnect(&mut self, e: Error) {
         self.live = None;
+        self.publish_midi_link();
         let final_now = final_error(&e);
         // A download's writer ends with what arrived (the `.part` stays); it resumes after the reconnection
         for job in self.downloads.values_mut() {
@@ -955,6 +1022,9 @@ impl RemotePort {
         self.connection = Connection::Connected { role: w.role, server: w.server };
         self.set_link_notice("remote.link.back", lm_port::Severity::Info, vec![("server", Value::text(self.server_name.as_str()))]);
         self.live = Some(w.live);
+        self.publish_midi_link();
+        // the server knows nothing of this machine's devices on a new connection
+        self.midi.resend_devices();
         self.subscribe_all();
         self.updates += 1;
         let downloads: Vec<RequestId> = self.downloads.keys().copied().collect();
@@ -1499,6 +1569,7 @@ fn same_telemetry(a: &TelemetryView, b: &TelemetryView) -> bool {
     pa == pb
         && a.meters == b.meters
         && a.inputs == b.inputs
+        && a.input_devices == b.input_devices
         && a.recording == b.recording
         && a.counting_in == b.counting_in
         && a.pre_roll == b.pre_roll

@@ -19,7 +19,7 @@ use std::sync::Mutex;
 /// The version of the design code (the loop design, the dispersion and loss fits, the key's meaning). Bump it whenever
 /// the algorithm or a constant it uses changes the designs: every stored table then stops matching and is built again.
 /// `the_design_fingerprint_holds` fails when a change forgets to.
-pub const DESIGN_VERSION: u32 = 1;
+pub const DESIGN_VERSION: u32 = 2;
 
 const ENTRY_MAGIC: &[u8; 4] = b"LMDT";
 const BUNDLE_MAGIC: &[u8; 4] = b"LMDB";
@@ -40,7 +40,18 @@ fn fnv64(bytes: &[u8]) -> u64 {
 /// The key's full text: the `Debug` of every field (a float prints as the shortest text that reads back to the same
 /// bits, so equal texts are equal keys).
 fn key_text(key: &TableKey) -> String {
+    // a development build also names the design source it was built from (see `build.rs`), so that editing the design
+    // never serves the tables the old code made; the tables shipped with the program are looked up by the plain key
     format!("{key:?}")
+}
+
+/// The text a table is looked up by in the folder.
+fn folder_text(key: &TableKey) -> String {
+    if cfg!(debug_assertions) || option_env!("LM_DESIGN_DEV").is_some() {
+        format!("{key:?}|source={}", env!("LM_DESIGN_SOURCE_HASH"))
+    } else {
+        key_text(key)
+    }
 }
 
 /// The hash a table is stored under.
@@ -170,7 +181,10 @@ fn get_design(r: &mut Reader) -> Option<LoopDesign> {
 
 /// One table as an entry (`None` if some design cannot be written exactly, which never happens to a built one).
 pub fn encode(table: &DesignTable) -> Option<Vec<u8>> {
-    let text = key_text(&table.key);
+    encode_as(table, &key_text(&table.key))
+}
+
+fn encode_as(table: &DesignTable, text: &str) -> Option<Vec<u8>> {
     let mut w = Writer(Vec::with_capacity(64 + text.len() + table.nodes.len() * 280));
     w.0.extend_from_slice(ENTRY_MAGIC);
     w.u32(DESIGN_VERSION);
@@ -189,6 +203,10 @@ pub fn encode(table: &DesignTable) -> Option<Vec<u8>> {
 /// The table of `key` from an entry, or `None` when the entry is damaged, from another design version, or of another
 /// key.
 pub fn decode(bytes: &[u8], key: &TableKey) -> Option<DesignTable> {
+    decode_as(bytes, key, &key_text(key))
+}
+
+fn decode_as(bytes: &[u8], key: &TableKey, text: &str) -> Option<DesignTable> {
     let (body, sum) = bytes.split_at(bytes.len().checked_sub(8)?);
     if u64::from_le_bytes(sum.try_into().ok()?) != fnv64(body) {
         return None;
@@ -197,7 +215,6 @@ pub fn decode(bytes: &[u8], key: &TableKey) -> Option<DesignTable> {
     if r.take(4)? != ENTRY_MAGIC || r.u32()? != DESIGN_VERSION {
         return None;
     }
-    let text = key_text(key);
     let len = r.u32()? as usize;
     if r.take(len)? != text.as_bytes() {
         return None;
@@ -318,7 +335,7 @@ fn file_of(dir: &Path, hash: u64) -> PathBuf {
 
 /// The file the folder keeps `key`'s table in (`None` if there is no folder).
 pub fn path_of(key: &TableKey) -> Option<PathBuf> {
-    Some(file_of(&dir()?, key_hash(&key_text(key))))
+    Some(file_of(&dir()?, key_hash(&folder_text(key))))
 }
 
 /// The table of `key` from the shipped bundles only.
@@ -330,20 +347,19 @@ pub fn load_shipped(key: &TableKey) -> Option<DesignTable> {
 
 /// The stored table of `key`: from the shipped bundles, else from the folder; `None` if there is none that holds.
 pub fn load(key: &TableKey) -> Option<DesignTable> {
-    let hash = key_hash(&key_text(key));
-    let shipped: Option<&'static [u8]> = state().shipped.iter().find_map(|m| m.get(&hash).copied());
-    if let Some(t) = shipped.and_then(|b| decode(b, key)) {
+    if let Some(t) = load_shipped(key) {
         return Some(t);
     }
+    let hash = key_hash(&folder_text(key));
     let bytes = std::fs::read(file_of(&dir()?, hash)).ok()?;
-    decode(&bytes, key)
+    decode_as(&bytes, key, &folder_text(key))
 }
 
 /// Writes the table to the folder (atomically: a file under another name, then a rename), best effort.
 pub fn save(table: &DesignTable) {
     let Some(dir) = dir() else { return };
-    let Some(bytes) = encode(table) else { return };
-    let hash = key_hash(&key_text(&table.key));
+    let Some(bytes) = encode_as(table, &folder_text(&table.key)) else { return };
+    let hash = key_hash(&folder_text(&table.key));
     static COUNTER: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let tmp = dir.join(format!(
         "{hash:016x}.tmp-{}-{}",

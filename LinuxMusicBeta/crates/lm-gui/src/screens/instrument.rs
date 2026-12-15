@@ -2825,51 +2825,42 @@ impl InstrumentWindow {
     }
 
     /// A Scala file (`.scl`, `.kbm`) for the track: the core copies it into the project (`tuning.set_scale`,
-    /// `tuning.set_keymap`, one undo step)
+    /// `tuning.set_keymap`, one undo step). The file is the server's (the program's dialog) or this computer's (uploaded)
     fn pick_tuning(&mut self, keymap: bool, cx: &mut Context<Self>) {
         let Some(track) = self.track else { return };
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn(async move |w, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.first().cloned() else { return };
-            // a file of THIS machine: the port sends it to the core (in the client, an upload)
-            let _ = w.update(cx, |w, cx| {
-                let core = w.scx.core.clone();
-                core.update(cx, |c, cx| {
-                    c.report(|pt| pt.send_file(path, lm_port::FileUse::Tuning { track, keymap }));
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+        let core = self.scx.core.clone();
+        let (title, ext): (&'static str, &'static [&'static str]) =
+            if keymap { ("Open keyboard mapping", &["kbm"]) } else { ("Open scale", &["scl"]) };
+        let request = lm_gui_plugins::filepick::FileRequest::new(
+            tr(title),
+            lm_gui_plugins::filepick::Pick::Open { multiple: false },
+            {
+                let core = core.clone();
+                move |picked, cx| {
+                    super::files::send_picked(&core, picked, lm_port::FileUse::Tuning { track, keymap }, cx)
+                }
+            },
+        )
+        .filter(lm_gui_plugins::filepick::Filter::new(tr(if keymap { "Keyboard mappings" } else { "Scales" }), ext));
+        super::files::pick(&core, request, cx);
     }
 
     /// An audio file for an LFO's user wave (`plugin.load_into_field` on the track's instrument)
     fn pick_lfo_wave(&mut self, field: String, cx: &mut Context<Self>) {
         let Some(track) = self.track else { return };
-        let rx = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: None,
-        });
-        cx.spawn(async move |w, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(path) = paths.first().cloned() else { return };
-            let _ = w.update(cx, |w, cx| {
-                let core = w.scx.core.clone();
-                core.update(cx, |c, cx| {
-                    c.report(|pt| pt.send_file(path, lm_port::FileUse::Field { node: track, field }));
-                    cx.notify();
-                });
-            });
-        })
-        .detach();
+        let core = self.scx.core.clone();
+        let request = lm_gui_plugins::filepick::FileRequest::new(
+            tr("Open audio file"),
+            lm_gui_plugins::filepick::Pick::Open { multiple: false },
+            {
+                let core = core.clone();
+                move |picked, cx| {
+                    super::files::send_picked(&core, picked, lm_port::FileUse::Field { node: track, field }, cx)
+                }
+            },
+        )
+        .filter(lm_gui_plugins::filepick::Filter::new(tr("Audio"), super::files::AUDIO));
+        super::files::pick(&core, request, cx);
     }
 
     /// The track's `.scl` or `.kbm` written to a file the user names (`tuning.save`)

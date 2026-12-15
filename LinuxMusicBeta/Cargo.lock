@@ -3611,8 +3611,10 @@ dependencies = [
  "lm-base",
  "lm-gui",
  "lm-gui-plugins",
+ "lm-io",
  "lm-port",
  "lm-remote",
+ "lm-render",
  "lm-session",
  "lm-state",
 ]
@@ -3903,8 +3905,11 @@ dependencies = [
  "lm-modeling",
  "lm-performer",
  "lm-plugin",
+ "lm-plugins-analog",
+ "lm-plugins-zyn",
  "lm-render",
  "lm-state",
+ "lm-time",
 ]
 
 [[package]]
@@ -4055,6 +4060,7 @@ dependencies = [
  "lm-base",
  "lm-doc",
  "lm-io",
+ "lm-midimap",
  "lm-port",
  "lm-port-fake",
  "lm-session",
@@ -4100,6 +4106,7 @@ dependencies = [
  "lm-dsp",
  "lm-io",
  "lm-midimap",
+ "lm-netaudio",
  "lm-osc",
  "lm-plugin",
  "lm-plugin-proxy",

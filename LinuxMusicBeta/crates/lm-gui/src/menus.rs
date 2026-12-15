@@ -81,6 +81,8 @@ pub const MENUS: &[MenuDef] = &[
             Action("file.export"),
             Action("file.export_midi"),
             Separator,
+            Action("file.server"),
+            Separator,
             Action("app.quit"),
         ],
     },

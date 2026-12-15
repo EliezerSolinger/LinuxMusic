@@ -20,7 +20,11 @@ use crate::screens::piano_roll::PianoRoll;
 use crate::workspace::{self, Workspace};
 
 #[path = "tests_remote.rs"]
-mod remote_flows;
+pub(crate) mod remote_flows;
+#[path = "tests_remote_files.rs"]
+pub(crate) mod remote_files;
+#[path = "tests_servers.rs"]
+pub(crate) mod servers_flows;
 
 pub(crate) fn folder(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lm-gui-app-{}-{name}", std::process::id()));
@@ -217,7 +221,7 @@ fn the_interface_redraws_on_change_and_at_the_pace(cx: &mut TestAppContext) {
     let rate = (told2 - told) as f64 / seconds;
     let (urgent2, state2) = core.read_with(cx, |c, _| (c.told_urgent, c.told_state));
     assert!(
-        rate <= lm_gui_plugins::pace::NORMAL_HZ + 2.0,
+        rate <= lm_gui_plugins::pace::HZ + 2.0,
         "told {rate:.1} times a second, the pace is 30 ({} for errors/MIDI/peaks, {} for a changed state; which: {:?})",
         urgent2 - urgent,
         state2 - state,

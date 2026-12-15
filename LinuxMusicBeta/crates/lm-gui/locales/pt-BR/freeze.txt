@@ -1,0 +1,26 @@
+# Track freeze (docs/congelar-faixas.md)
+Freeze the track (before the fader) = Congelar faixa (pré-fader)
+Freeze the track (after the fader) = Congelar faixa (pós-fader)
+Unfreeze the track = Descongelar faixa
+frozen = congelada
+outdated render = render desatualizado
+doc.track.frozen = Faixa congelada: descongele para editar
+session.freeze.empty = Esta faixa não tem nada para congelar
+session.freeze.armed = Faixa armada para gravar: não dá para congelar
+session.freeze.busy = Já há uma faixa sendo congelada
+session.freeze.channels = Saídas demais para congelar esta faixa
+session.freeze.changed = A faixa mudou durante o congelamento: nada foi congelado
+session.freezing = Congelando faixa
+action.track.freeze = Congelar faixa
+action.track.unfreeze = Descongelar faixa
+Freeze the channel (with its inserts) = Congelar o canal (com os inserts)
+Frozen: the track plays its render; unfreeze to edit it = Congelada: a faixa toca o render dela; descongele para editar
+Outdated render: freezing again renders it again = Render desatualizado: congelar de novo renderiza outra vez
+doc.channel.frozen = Canal congelado: descongele para editar
+session.freeze.shared_channel = O canal tem mais de uma faixa: use "Congelar o canal"
+session.freeze.channel_inputs = O canal recebe de outros canais ou envios: não dá para congelar
+session.freeze.channel_sends = O canal tem envios de inserts: não dá para congelar
+session.freeze.channel_outputs = A faixa tem mais de uma saída: não dá para congelar o canal
+session.freeze.no_channel = A faixa não vai para um canal da mesa
+action.channel.freeze = Congelar o canal
+action.channel.unfreeze = Descongelar o canal

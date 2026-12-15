@@ -4,10 +4,13 @@
 //! the workspace takes its place when the port is ready. A failure stays on the screen, with its message, until the window
 //! is closed.
 
+use std::rc::Rc;
+
 use gpui::{Context, Entity, FontWeight, IntoElement, Render, Window, div, prelude::*, px};
 use lm_port::{CorePort, Error};
 
-use crate::ui::{THEME, c, tr};
+use crate::servers::{ServerBook, ServerPicker};
+use crate::ui::{THEME, button, c, tr};
 use crate::workspace::Workspace;
 
 /// How far the start is
@@ -23,24 +26,65 @@ pub trait Launch: 'static {
     fn poll(&mut self) -> Launched;
 }
 
+impl Launch for Box<dyn Launch> {
+    fn poll(&mut self) -> Launched {
+        (**self).poll()
+    }
+}
+
 /// What the window shows
 pub(crate) struct Launcher {
     launch: Option<Box<dyn Launch>>,
+    /// The user's servers, when the application has them: the way to another server while this one starts, fails or
+    /// plays (reconnecting is starting again)
+    book: Option<Rc<dyn ServerBook>>,
+    picker: Option<Entity<ServerPicker>>,
     stage: &'static str,
     failed: Option<Error>,
     began: std::time::Instant,
     ws: Option<Entity<Workspace>>,
-    /// Makes the workspace once the port is there (the shell's own start: its settings, its first screen)
-    build: Option<Box<dyn FnOnce(Box<dyn CorePort>, &mut Window, &mut Context<Launcher>) -> Entity<Workspace>>>,
+    /// Makes the workspace once the port is there (the shell's own start: its settings, its first screen); it is made
+    /// again for each server the window is switched to
+    build: Box<dyn Fn(Box<dyn CorePort>, &mut Window, &mut Context<Launcher>) -> Entity<Workspace>>,
 }
 
 impl Launcher {
     pub(crate) fn new(
         launch: impl Launch,
-        build: impl FnOnce(Box<dyn CorePort>, &mut Window, &mut Context<Launcher>) -> Entity<Workspace> + 'static,
+        book: Option<Rc<dyn ServerBook>>,
+        build: impl Fn(Box<dyn CorePort>, &mut Window, &mut Context<Launcher>) -> Entity<Workspace> + 'static,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        Self::watch(window, cx);
+        if let Some(book) = &book {
+            crate::servers::install(book.clone(), cx);
+            // reconnecting to a server: the workspace goes, the start begins again
+            let (me, handle, book) = (cx.weak_entity(), window.window_handle(), book.clone());
+            cx.set_global(crate::servers::Switch(Rc::new(move |server, cx| {
+                let launch = book.launch(server.as_deref());
+                let me = me.clone();
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = me.update(cx, |l, cx| l.restart(launch, window, cx));
+                    });
+                });
+            })));
+        }
+        Launcher {
+            launch: Some(Box::new(launch)),
+            book,
+            picker: None,
+            stage: "Starting",
+            failed: None,
+            began: std::time::Instant::now(),
+            ws: None,
+            build: Box::new(build),
+        }
+    }
+
+    /// The loop that looks at the start every 40 ms until it is over
+    fn watch(window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(40)).await;
@@ -51,14 +95,24 @@ impl Launcher {
             }
         })
         .detach();
-        Launcher {
-            launch: Some(Box::new(launch)),
-            stage: "Starting",
-            failed: None,
-            began: std::time::Instant::now(),
-            ws: None,
-            build: Some(Box::new(build)),
+    }
+
+    /// Starts again, on another server (or the same): the workspace of the old port is dropped, which closes that
+    /// connection, and the screen shows the start like the first time
+    pub(crate) fn restart(&mut self, launch: Box<dyn Launch>, window: &mut Window, cx: &mut Context<Self>) {
+        crate::overlay::dismiss(cx);
+        self.ws = None;
+        self.picker = None;
+        self.failed = None;
+        self.stage = "Starting";
+        self.began = std::time::Instant::now();
+        let first = self.launch.is_none();
+        self.launch = Some(launch);
+        // (a loop is still running when the last start had not ended)
+        if first {
+            Self::watch(window, cx);
         }
+        cx.notify();
     }
 
     #[cfg(test)]
@@ -90,9 +144,8 @@ impl Launcher {
             }
             Launched::Ready(port) => {
                 self.launch = None;
-                if let Some(build) = self.build.take() {
-                    self.ws = Some(build(port, window, cx));
-                }
+                self.picker = None;
+                self.ws = Some((self.build)(port, window, cx));
                 cx.notify();
                 true
             }
@@ -100,10 +153,35 @@ impl Launcher {
     }
 }
 
+impl Launcher {
+    /// The server picker, in place of the start's status
+    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(book) = self.book.clone() else { return };
+        let me = cx.weak_entity();
+        let done: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {
+            let _ = me.update(cx, |l, cx| {
+                l.picker = None;
+                cx.notify();
+            });
+        });
+        self.picker = Some(cx.new(|cx| ServerPicker::new(book, None, done, window, cx)));
+        cx.notify();
+    }
+}
+
 impl Render for Launcher {
-    fn render(&mut self, _: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(ws) = &self.ws {
             return div().size_full().child(ws.clone());
+        }
+        if let Some(picker) = &self.picker {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(c(THEME.bg1))
+                .child(picker.clone());
         }
         let (title, detail) = match &self.failed {
             Some(e) => (tr("The server could not be reached").to_string(), crate::screens::notices::error_text(e)),
@@ -120,5 +198,13 @@ impl Render for Launcher {
             .text_color(c(if self.failed.is_some() { THEME.red } else { THEME.text }))
             .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(title))
             .child(div().text_size(px(12.)).text_color(c(THEME.text3)).child(detail))
+            .children(self.book.is_some().then(|| {
+                button("choose-server", tr("Choose another server…"), false, 0)
+                    .h(px(26.))
+                    .px(px(12.))
+                    .mt(px(8.))
+                    .debug_selector(|| "choose-server".into())
+                    .on_click(cx.listener(|l, _, window, cx| l.open_picker(window, cx)))
+            }))
     }
 }

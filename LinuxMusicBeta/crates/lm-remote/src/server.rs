@@ -163,6 +163,9 @@ struct Conn {
     window: (Instant, u32),
     closing: bool,
     uploads: HashMap<u64, crate::files::Upload>,
+    /// The client's MIDI devices (the names of its last `midi_devices`) and its clock mapped on this one
+    midi_devices: Vec<String>,
+    midi_clock: crate::midi::ClockMap,
 }
 
 impl Conn {
@@ -674,6 +677,8 @@ impl Server {
                 window: (now, 0),
                 closing: false,
                 uploads: HashMap::new(),
+                midi_devices: Vec::new(),
+                midi_clock: crate::midi::ClockMap::default(),
             },
         );
     }
@@ -732,6 +737,10 @@ impl Server {
                 d.stop.store(true, Ordering::Release);
             }
             c.stream.shutdown();
+            // the devices of its machine go with it
+            if !c.midi_devices.is_empty() {
+                port.client_midi_devices(conn, Vec::new());
+            }
             self.forwards.retain(|_, f| f.conn != conn);
             self.held.retain(|h| h.conn != conn);
             self.sync(port);
@@ -1154,6 +1163,41 @@ impl Server {
         };
         match t {
             "ping" => self.answer(conn, rid()?, Ok(Value::NULL)),
+            // The MIDI devices of the client's machine (crate::midi): listed, then forwarded with the instant played
+            "midi_devices" => {
+                Self::need(role, Role::Control)?;
+                gui_only(mode)?;
+                let devices = crate::midi::devices_from(msg)?;
+                port.client_midi_devices(conn, devices.clone());
+                if let Some(c) = self.conns.get_mut(&conn) {
+                    c.midi_devices = devices;
+                }
+                Ok(())
+            }
+            "midi_sync" => {
+                Self::need(role, Role::Control)?;
+                gui_only(mode)?;
+                let t = u64::try_from(int(msg, "at")?).map_err(|_| bad("at"))?;
+                if let Some(c) = self.conns.get_mut(&conn) {
+                    c.midi_clock.observe(t, lm_base::HostTime::now().0);
+                }
+                Ok(())
+            }
+            "midi_in" => {
+                Self::need(role, Role::Control)?;
+                gui_only(mode)?;
+                let events = crate::midi::events_from(msg)?;
+                // one reading of the clock for the batch: they arrived together
+                let arrived = lm_base::HostTime::now().0;
+                let c = self.conns.get_mut(&conn).ok_or_else(|| bad("connection"))?;
+                for e in events {
+                    let at = lm_base::HostTime(c.midi_clock.map(e.t, arrived));
+                    if let Some(name) = c.midi_devices.get(e.device) {
+                        port.client_midi(conn, name, e.bytes, at);
+                    }
+                }
+                Ok(())
+            }
             "apply" => {
                 Self::need(role, Role::Control)?;
                 let label = self.named(conn, label(msg)?);

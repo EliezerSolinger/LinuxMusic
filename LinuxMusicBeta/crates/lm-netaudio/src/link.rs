@@ -218,7 +218,7 @@ pub fn spawn_inbound(
     ended: Arc<AtomicBool>,
     budget_per_second: u32,
 ) -> std::io::Result<JoinHandle<Inbound>> {
-    std::thread::Builder::new().name(name.to_owned()).spawn(move || {
+    crate::threads::spawn(name.to_owned(), move || {
         let mut buf = vec![0u8; 2048];
         let mut window_start = clock.now_ns();
         let mut in_window = 0u32;

@@ -34,15 +34,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use lm_base::{Arg, Error, HostTime, Label, OperationId, ParamRange, RangeScale, Result, intern};
+pub use lm_doc::schemas::NOTES_MAX;
 pub use lm_doc::{Diff, Feed, GestureId, Topic};
 pub use lm_render::{METER_CHANNELS, Meter};
-pub use lm_doc::schemas::NOTES_MAX;
 pub use lm_state::{FieldKind, FieldSpec, NodeId, NodeSchema, ParamSpec, PathStep, ROOT, Resource, Scale, Value};
 
-pub use lm_time::TempoMap;
-pub use tempo::{TempoCache, tempo_map, tempo_map_or_default};
 pub use browse::{BrowseEntry, BrowsePage, EntryId, EntryKind, PluginInfo, Preview};
 pub use lm_midimap::{Button, DocSource, MapScope, MapTarget, Mapping, Message as MidiMessage, NodeRef, SelRole};
+pub use lm_time::TempoMap;
+pub use tempo::{TempoCache, tempo_map, tempo_map_or_default};
 
 /// A MIDI learn under way (I-21.2): its number, to cancel it
 pub type LearnId = u64;
@@ -284,6 +284,20 @@ pub struct RecordingTake {
     pub length: i64,
 }
 
+/// An input device of the engine, as a track's input names it (`track.input.device`): its id (`main`, `client`), its
+/// name for the header and the menus, where its channels start in `TelemetryView::inputs`, how many it has, and
+/// whether it is delivering (the main card always is; the client's card only while a client is connected)
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct InputDeviceView {
+    pub id: Arc<str>,
+    pub name: String,
+    pub first: u16,
+    pub channels: u16,
+    /// How many outputs the card has for the program to play to (the client's card: the mix it hears)
+    pub outputs: u16,
+    pub connected: bool,
+}
+
 /// The continuous values (I-8, H16), by node: what the interface draws each frame
 #[derive(Clone, Debug)]
 pub struct TelemetryView {
@@ -292,6 +306,8 @@ pub struct TelemetryView {
     pub meters: HashMap<NodeId, Meter>,
     /// The inputs' levels (linear peak), shown in an armed track's header even without monitoring (F-REC-009)
     pub inputs: Vec<f32>,
+    /// The input devices the engine reads, in the order of `inputs`: the main card first, the client's card after
+    pub input_devices: Vec<InputDeviceView>,
     pub recording: Vec<RecordingTake>,
     /// The count-in is running: recording armed, the cursor still before the take's start
     pub counting_in: bool,
@@ -364,7 +380,10 @@ pub struct RemoteInfo {
 pub enum Link {
     Connected,
     /// Lost, retrying in the background (nothing is lost: the core goes on playing and recording)
-    Reconnecting { attempts: u32, since: Duration },
+    Reconnecting {
+        attempts: u32,
+        since: Duration,
+    },
     /// A refusal that retrying cannot change (another program version, a wrong token)
     Failed(Error),
 }
@@ -379,6 +398,24 @@ pub enum FileUse {
     Field { node: NodeId, field: String },
     /// A Scala scale (`tuning.set_scale`) or keyboard mapping (`tuning.set_keymap`) of a track
     Tuning { track: NodeId, keymap: bool },
+}
+
+impl FileUse {
+    /// The core's action that takes the file as its `path`, and the parameters that are not the path (what the core
+    /// runs when the file is already on its disk, or once an upload of it has arrived)
+    pub fn action(&self) -> (&'static str, Value) {
+        match self {
+            FileUse::Midi { at } => ("midi.import", Value::object([("at", Value::int(*at))])),
+            FileUse::Field { node, field } => (
+                "plugin.load_into_field",
+                Value::object([("node", Value::text(node.to_string())), ("field", Value::text(field.as_str()))]),
+            ),
+            FileUse::Tuning { track, keymap } => (
+                if *keymap { "tuning.set_keymap" } else { "tuning.set_scale" },
+                Value::object([("track", Value::text(track.to_string()))]),
+            ),
+        }
+    }
 }
 
 /// Everything the GUI may do with the core (I-15)
@@ -492,17 +529,7 @@ pub trait CorePort {
     /// over the network it is uploaded (chunked, resumable, hash-checked) and the core runs the action with it. The
     /// default is the in-process case: the path is the core's own
     fn send_file(&mut self, path: std::path::PathBuf, use_: FileUse) -> Pending<()> {
-        let (action, params) = match use_ {
-            FileUse::Midi { at } => ("midi.import", Value::object([("at", Value::int(at))])),
-            FileUse::Field { node, field } => (
-                "plugin.load_into_field",
-                Value::object([("node", Value::text(node.to_string())), ("field", Value::text(field.as_str()))]),
-            ),
-            FileUse::Tuning { track, keymap } => (
-                if keymap { "tuning.set_keymap" } else { "tuning.set_scale" },
-                Value::object([("track", Value::text(track.to_string()))]),
-            ),
-        };
+        let (action, params) = use_.action();
         self.run_action(action.into(), params.with("path", Value::text(path.display().to_string())))
     }
 
@@ -588,6 +615,19 @@ pub trait CorePort {
     fn midi_activity(&self, since: u64) -> (u64, Vec<MidiActivity>) {
         (since, Vec::new())
     }
+
+    // --- the MIDI devices of the interface's machine (a client over the network)
+    /// The MIDI input devices plugged into the machine of the interface, by name: the core lists them with its own
+    /// ports (`status.midiPorts`, backend `remote`) and takes the ones the user configured. `owner` says whose they
+    /// are (a connection), so that several interfaces may each bring theirs. An empty list withdraws them
+    fn client_midi_devices(&mut self, owner: u64, devices: Vec<String>) {
+        let _ = (owner, devices);
+    }
+    /// A MIDI message from one of those devices, stamped on the CORE's host clock: the instant it was played (the
+    /// network's delay does not move it). It sounds at once and is recorded where it was played
+    fn client_midi(&mut self, owner: u64, device: &str, bytes: [u8; 3], at: HostTime) {
+        let _ = (owner, device, bytes, at);
+    }
 }
 
 #[cfg(test)]
@@ -637,6 +677,7 @@ mod tests {
             },
             meters,
             inputs: Vec::new(),
+            input_devices: Vec::new(),
             recording: Vec::new(),
             counting_in: false,
             pre_roll: false,

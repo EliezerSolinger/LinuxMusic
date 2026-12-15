@@ -18,7 +18,7 @@ use crate::model;
 use crate::screens::files;
 use crate::workspace::{self, Workspace};
 
-fn temp(name: &str) -> PathBuf {
+pub(crate) fn temp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("lm-gui-remote-{}-{name}", std::process::id()));
     let _ = std::fs::remove_dir_all(&d);
     std::fs::create_dir_all(&d).unwrap();
@@ -27,14 +27,14 @@ fn temp(name: &str) -> PathBuf {
 
 /// A server in a thread of its own: a real session and its `LocalPort`, pumped with the network server as
 /// `lm-headless serve` does, until dropped
-struct Hosted {
+pub(crate) struct Hosted {
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
-    socket: PathBuf,
+    pub(crate) socket: PathBuf,
 }
 
 impl Hosted {
-    fn start(root: &Path, projects: &Path) -> Hosted {
+    pub(crate) fn start(root: &Path, projects: &Path) -> Hosted {
         let socket = root.join("server.sock");
         let stop = Arc::new(AtomicBool::new(false));
         let (s, sock, proj, up) = (stop.clone(), socket.clone(), projects.to_path_buf(), root.join("uploads"));
@@ -72,7 +72,7 @@ impl Drop for Hosted {
     }
 }
 
-fn open_client<'a>(
+pub(crate) fn open_client<'a>(
     cx: &'a mut TestAppContext,
     host: &Hosted,
 ) -> (Entity<Workspace>, Entity<Core>, &'a mut VisualTestContext) {
@@ -88,7 +88,7 @@ fn open_client<'a>(
 }
 
 /// Lets real time pass (the server is another thread) until `done`, with the clock of GPUI running the pump
-fn wait_for(cx: &mut VisualTestContext, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
+pub(crate) fn wait_for(cx: &mut VisualTestContext, what: &str, mut done: impl FnMut(&mut VisualTestContext) -> bool) {
     let end = Instant::now() + Duration::from_secs(60);
     while !done(cx) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
@@ -99,7 +99,7 @@ fn wait_for(cx: &mut VisualTestContext, what: &str, mut done: impl FnMut(&mut Vi
 }
 
 /// A 16-bit mono WAV of one second of a tone at 8 kHz
-fn tone() -> Vec<u8> {
+pub(crate) fn tone() -> Vec<u8> {
     let rate = 8000u32;
     let samples: Vec<u8> =
         (0..rate).flat_map(|n| (((f64::from(n) * 0.2).sin() * 8000.0) as i16).to_le_bytes()).collect();
@@ -254,6 +254,7 @@ fn the_window_shows_the_start_then_the_workspace(cx: &mut TestAppContext) {
     let (launcher, cx) = cx.add_window_view(move |window, cx| {
         Launcher::new(
             script,
+            None,
             |port, window, cx| cx.new(|cx| Workspace::new(port, window, cx)),
             window,
             cx,
@@ -268,7 +269,7 @@ fn the_window_shows_the_start_then_the_workspace(cx: &mut TestAppContext) {
     let fake = lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
     let _keep = fake;
     let (launcher, cx2) = cx.add_window_view(move |window, cx| {
-        Launcher::new(failing, |_, _, _| unreachable!("no port"), window, cx)
+        Launcher::new(failing, None, |_, _, _| unreachable!("no port"), window, cx)
     });
     wait_for(cx2, "the failure", |cx| launcher.read_with(cx, |l, _| l.failure().is_some()));
     assert_eq!(launcher.read_with(cx2, |l, _| l.failure().map(|e| e.key())), Some("app.server.exited"));

@@ -11,6 +11,7 @@ use gpui::{
 };
 
 use super::desk::{rgb, shade};
+use crate::ui::gradient::{Along, Gradient};
 use crate::view;
 
 /// The module's palette, 0xRRGGBB
@@ -283,6 +284,8 @@ pub fn sbutton(
 ) -> Stateful<Div> {
     let (top, bottom) = if on { (shade(led, 118.0), shade(led, 82.0)) } else { (rgb(0xdcdacd), rgb(0xa9a79b)) };
     div()
+        .relative()
+        .gradient(Along::Down, top, bottom, 1.2 * u)
         .id(id.into())
         .w(px(w * u))
         .h(px(h * u))
@@ -292,7 +295,6 @@ pub fn sbutton(
         .rounded(px(1.2 * u))
         .border_1()
         .border_color(rgb(pal::SHADOW))
-        .bg(linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0)))
         .cursor_pointer()
         .child(
             div()
@@ -332,11 +334,8 @@ pub fn route_button(
                 .rounded(px(1.2 * u))
                 .border_1()
                 .border_color(rgb(pal::SHADOW))
-                .bg(linear_gradient(
-                    180.0,
-                    linear_color_stop(rgb(0xdcdacd), 0.0),
-                    linear_color_stop(rgb(0xa9a79b), 1.0),
-                ))
+                .relative()
+                .gradient(Along::Down, rgb(0xdcdacd), rgb(0xa9a79b), 1.2 * u)
                 .text_size(px(5.4 * u))
                 .line_height(px(6.0 * u))
                 .font_weight(FontWeight::BOLD)
@@ -358,6 +357,8 @@ pub fn big_button(
 ) -> Stateful<Div> {
     let (top, bottom) = if on { (shade(lit, 125.0), shade(lit, 78.0)) } else { (rgb(0xe0e1de), rgb(0xa8aaa6)) };
     div()
+        .relative()
+        .gradient(Along::Down, top, bottom, 2.5 * u)
         .id(id.into())
         .w(px(w * u))
         .h(px(h * u))
@@ -367,7 +368,6 @@ pub fn big_button(
         .rounded(px(2.5 * u))
         .border_1()
         .border_color(if on { shade(lit, 55.0) } else { rgb(pal::SHADOW) })
-        .bg(linear_gradient(180.0, linear_color_stop(top, 0.0), linear_color_stop(bottom, 1.0)))
         .text_size(px(8.5 * u))
         .font_weight(FontWeight::BOLD)
         .text_color(rgb(if on { 0xffffff } else { pal::INK }))

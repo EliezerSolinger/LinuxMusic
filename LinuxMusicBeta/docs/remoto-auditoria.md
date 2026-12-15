@@ -118,19 +118,33 @@ também for recusado, o erro `app.server.stale` diz qual programa está velho. T
 
 ## 4. Chamadas de diálogo nativo e o que viraram
 
+Desde o diálogo de arquivos próprio (`screens/filedialog.rs`), todo pedido de arquivo passa por `lm_gui_plugins::filepick::{ask, FileRequest, Pick,
+Filter, Picked}`. Com o núcleo no servidor o diálogo é **nosso**, navega o disco do **servidor** (`BrowsePage::Files`, só os "locais": a pasta de
+projetos, as pastas de amostras, o conteúdo de fábrica, o áudio do projeto) e responde `Picked::Server(caminhos)`; a segunda fonte "Deste
+computador…" (e, ao salvar, "Salvar uma cópia neste computador…") chama o diálogo nativo do cliente e responde `Picked::Client(caminhos)` (arquivo a
+subir, ou destino de uma cópia). No núcleo em processo (`--in-process`, testes) o diálogo nativo responde `Picked::Server`.
+
 | Onde | Para que | Agora |
 |------|----------|-------|
-| `files::choose` / `choose_new` (genéricos) | base | continuam: são o **diálogo do computador do usuário** (origem de upload, destino de cópia) |
-| `palette.rs` Importar | MIDI/áudio | sempre o diálogo do cliente → `import_paths` (upload no remoto) |
-| `palette.rs` Exportar MIDI | destino | `export_one`: grava na árvore do servidor e baixa a cópia |
-| `project.rs` Abrir / Salvar como "Escolher…" | pasta de projeto | só local; no remoto o campo de nome (servidor) |
-| `project.rs` Importar / Exportar MIDI por caminho digitado | — | arquivo **deste computador** (upload / cópia) |
-| `edit.rs` exportar amostra, clipe MIDI, faixa MIDI | destino | `export_one` |
-| `instrument.rs` afinação (.scl/.kbm), onda do LFO | origem | `send_file` |
-| `instrument.rs` salvar afinação | destino | `export_one` |
-| `modulator.rs` onda do LFO | origem | `send_file` |
-| `lm-gui-plugins/panel.rs` abrir arquivo, duplo clique, soltar | origem | `import` (áudio) ou `send_file` (`plugin.load_into_field`) |
-| `settings/keys.rs` presets de atalho | origem/destino | sem pasta no remoto (aviso); exportar = cópia no cliente |
+| `files::choose` / `choose_new` (genéricos) | base | continuam: são o **diálogo do computador do usuário** (a segunda fonte, e tudo no modo em processo) |
+| `files::pick` | novo ponto único | núcleo em processo: `choose`/`choose_new` (lembra a última pasta); núcleo remoto: o diálogo próprio |
+| `palette.rs` Importar (`ImportFiles`) | MIDI/áudio | `files::import_dialog`: diálogo próprio (filtros áudio/MIDI, vários arquivos); `Server` → `import_server_paths` (nada sobe), `Client` → `import_paths` (upload) |
+| `palette.rs` Exportar MIDI, `edit.rs` exportar amostra/clipe/faixa MIDI, `instrument.rs` salvar afinação | destino | `files::export_one`: diálogo próprio para salvar, começa na pasta de exportações do projeto; `Server` → a ação grava ali; "Salvar uma cópia neste computador…" → `export_to` (grava na árvore do servidor e baixa) |
+| `project.rs` Abrir "Escolher…" | pasta/zip de projeto | diálogo próprio (`Pick::Open`, os projetos aparecem como itens a abrir) → `project.open` |
+| `project.rs` Salvar como "Escolher…" | pasta do projeto | diálogo próprio (`Pick::Save`, só nos locais graváveis) → `project.save_as` |
+| `project.rs` Importar / Exportar MIDI por caminho digitado | — | continuam: o caminho é **deste computador** (upload / cópia) |
+| `instrument.rs` afinação (.scl/.kbm), onda do LFO | origem | `files::pick` + `files::send_picked`: arquivo do servidor → a ação com `path`; deste computador → `send_file` (upload) |
+| `modulator.rs` onda do LFO | origem | idem; saiu o estado `loading_wave` (o upload e a ação são operações na atividade) |
+| `lm-gui-plugins/panel.rs` abrir arquivo, duplo clique | origem | `filepick::ask`: servidor → `import_server` / `plugin.load_into_field` com `path`; este computador → `import` / `send_file` (upload). `PortHost::import_server` novo |
+| `lm-gui-plugins/panel.rs` soltar arquivos | origem | continua `send_file` (o que se solta é do computador) |
+| `settings.rs` pasta de trabalho, SoundFont padrão, pastas que um projeto pode ler | pasta/arquivo do servidor | botão "Escolher…" ao lado de cada campo → diálogo próprio (os campos de texto continuam) |
+| `settings/keys.rs` presets de atalho | origem/destino | sem pasta no remoto (aviso); exportar = cópia no cliente (não é arquivo do servidor) |
+
+O diálogo: migalhas, voltar/avançar/subir, locais e pastas recentes (guardadas no documento de interface do servidor, `filedialog.recent`), filtro de
+texto, filtro de tipo, ordem por nome (natural)/tamanho/data/tipo, arquivos ocultos, teclado (setas, Enter, Backspace, Alt+setas, Espaço para ouvir,
+Ctrl/Cmd+F), prévia de áudio tocada pelo núcleo (`prepare_preview`/`preview_play`: o som do servidor, ou o cartão do cliente quando roteado), estado
+"Carregando…" depois de 200 ms. Fica fora de todos os locais? O servidor nem lista: um elo simbólico que sai dos locais não aparece, e uma entrada que ele
+nunca listou não é pasta que ele liste. Sobreposição do diálogo (`overlay.rs`): fica acima de qualquer modal, então a tela que pediu o arquivo continua onde estava.
 
 ## 5. Medições
 
@@ -164,16 +178,33 @@ mensagens e o mesmo retorno (o caminho remoto continua como reserva).
 
 ## 6. Pendências
 
-1. **Diálogo de arquivos próprio (do servidor)**: não feito. A porta já tem tudo o que ele precisa (`browse` por páginas confinadas às raízes,
-   política de caminhos, `import_server`, `send_file`, `download`); falta o widget (migalhas, busca, ordenação, filtro, recentes, prévia,
-   teclado, fonte "Deste computador…", "Salvar uma cópia neste computador"), que é um desenho novo a ser aprovado. Hoje: o diálogo nativo
-   do cliente só serve como origem de upload ou destino de cópia; o servidor é navegado pela Biblioteca e pelos campos de nome.
-2. **Tela de escolha de servidor** (menu "Servidor: Este computador / <nome>") e a pergunta ao fechar ("parar o servidor ou deixar
-   tocando"): a mecânica existe (`servers.json`, `--server`, `--add-server`, `--servers`, `--stop-server`, `app.shutdown`); a interface não.
+1. ~~Diálogo de arquivos próprio (do servidor)~~ **feito** (seção 4). Testes: `lm-gui/src/tests_remote_files.rs` (navegação, filtros, ordem,
+   confinamento, abrir/salvar/pasta, teclado, prévia, "Deste computador…" e cópia por download) e os de `filedialog.rs` (ordem natural, filtros).
+   Ver as imagens em `~/Desktop/ui-checks/remote/` (`LM_SHOTS=<pasta> cargo test -p lm-gui remote_shots`).
+2. ~~Tela de escolha de servidor e pergunta ao fechar~~ **feito**: `lm-gui/src/servers.rs` (o seletor: lista com estado e latência a cada 3 s —
+   `lm_remote::probe_server`, aperto de mão de ferramenta, papel `observe`—, adicionar/editar/remover, conectar = reconectar pelo `Launcher`,
+   "Ao fechar a janela: perguntar / parar / deixar rodando"), `launcher.rs` (`restart`, "Escolher outro servidor…" na tela de partida ou de falha),
+   `lm-gui-app/src/book.rs` (a lista em `servers.json`, com `onClose`; iniciar, olhar, parar), menu Arquivo > "Servidor…". Pergunta ao fechar:
+   `servers::closing` (chamado por `Workspace::finish`): parar o servidor roda numa thread com a tela "Parando o servidor…". Testes:
+   `tests_servers.rs`.
 3. ~~Estado de carregamento na partida~~ **feito**: `lm_gui::run_launching` abre a janela na hora (`launcher.rs`) mostrando "Iniciando o
    servidor…" / "Conectando…" com os segundos, e troca pelo `Workspace` quando a porta chega; uma falha fica na janela com a mensagem.
    A partida roda numa thread (achar/iniciar o servidor) e a conexão em segundo plano (`RemotePort::start`).
-4. MIDI do cliente para o servidor (desenho acima).
+4. ~~MIDI do cliente para o servidor~~ **feito**, pelo protocolo da interface (não pelo `MidiSender` do lm-netaudio). Desenho e porquê em
+   `lm-remote/src/midi.rs`: o `MidiSender`/`RemoteMidi` viaja no uplink de áudio de um cliente que é o **cartão** da sessão e carimba o evento com a
+   posição do downlink (`heard`), relógio desse cartão; uma janela que só toca um teclado, com o áudio do próprio servidor, não tem essa sessão nem esse
+   relógio, só a conexão da interface. Quando o cartão do cliente É roteado, o teclado dele continua pelo `MidiSender` (porta `client` do motor); os dois
+   nunca levam o mesmo dispositivo. Mensagens `midi_devices`, `midi_in` (lotes `[dispositivo, b0, b1, b2, t]`) e `midi_sync`, `t` no relógio monotônico do
+   cliente; o servidor mapeia para o seu relógio com o **menor** `agora − t` visto (deslocamento + menor atraso), então o evento nunca fica no futuro, a
+   ordem e o ritmo do músico se mantêm e a rede atrasada não move a nota gravada. Isolamento do áudio: leitor da conexão → caixa de entrada limitada →
+   `Server::pump` na thread da sessão → anel de comandos do motor (`Command::Midi`); a thread de áudio nunca toca a rede, e o cliente que inunda é
+   limitado como os outros. No cliente, `lm-gui-app/src/clientmidi.rs` lê os dispositivos da máquina com os serviços do `lm-io` (ALSA seq no Linux,
+   CoreMIDI no macOS) e manda tudo; o servidor só toca os que o usuário configurou. Na sessão, `lm-session/src/midi/client.rs`: aparecem em
+   `status.midiPorts` (backend `remote`, "<dispositivo> (deste computador)" na tela de MIDI), configuram-se na mesma preferência `midi.ports`
+   (`client: "remote"`), tocam o instrumento armado, gravam, participam do aprender MIDI e dos mapeamentos. Testes: `lm-remote/tests/client_midi.rs`
+   (ponta a ponta com sessão real) e a lógica do relógio em `lm-remote/src/midi.rs`.
 5. Telemetria só dos nós visíveis (`nodes` já existe no protocolo; a interface ainda pede tudo).
 6. O teste `tests_app::the_interface_redraws_on_change_and_at_the_pace` (porta em processo, ritmo de redesenho) falha na árvore atual
    (66 vezes por segundo contra 30): é do trabalho de desempenho do cliente (`pace.rs`), não do protocolo.
+7. Janelas destacadas (instrumento/efeito fora da janela principal) abrem o diálogo de arquivos na janela principal (o gancho é do programa, o
+   overlay é do `Workspace` principal): com a janela destacada à frente, o diálogo aparece atrás dela até o usuário trazer a principal.

@@ -83,48 +83,36 @@ pub struct Modulator {
     scx: ScreenCx,
     target: Option<MapTarget>,
     pick: Option<(Pick, Point<Pixels>)>,
-    /// the file being read for the LFO's own wave (shown while it loads: a file may take long)
-    loading_wave: bool,
-    _read: Option<gpui::Task<()>>,
 }
 
 impl Modulator {
     pub fn new(scx: ScreenCx, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         let target = scx.binding.clone();
-        Modulator { scx, target, pick: None, loading_wave: false, _read: None }
+        Modulator { scx, target, pick: None }
     }
 
     /// Asks for an audio file and gives it to the core as the LFO's own wave (`plugin.load_into_field` on the
-    /// modulator's `userWave`) through the port, which moves the file (an upload in the client)
+    /// modulator's `userWave`): a file of the server's disk (the program's dialog) is named to the action; one of this
+    /// computer is moved by the port (an upload)
     fn choose_wave(&mut self, id: NodeId, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some(tr("Open audio file").to_string().into()),
-        });
-        self.loading_wave = true;
-        cx.notify();
-        self._read = Some(cx.spawn(async move |this, cx| {
-            let chosen = paths.await.ok().and_then(Result::ok).flatten().and_then(|mut v| v.pop());
-            let Some(path) = chosen else {
-                let _ = this.update(cx, |me, cx| {
-                    me.loading_wave = false;
-                    cx.notify();
-                });
-                return;
-            };
-            let _ = this.update(cx, |me, cx| {
-                me.loading_wave = false;
-                // a file of THIS machine: the port sends it to the core (in the client, an upload)
-                me.scx.core.update(cx, |core, _| {
-                    core.report(|pt| {
-                        pt.send_file(path, lm_port::FileUse::Field { node: id, field: "userWave".into() })
-                    });
-                });
-                cx.notify();
-            });
-        }));
+        let core = self.scx.core.clone();
+        let request = lm_gui_plugins::filepick::FileRequest::new(
+            tr("Open audio file"),
+            lm_gui_plugins::filepick::Pick::Open { multiple: false },
+            {
+                let core = core.clone();
+                move |picked, cx| {
+                    super::files::send_picked(
+                        &core,
+                        picked,
+                        lm_port::FileUse::Field { node: id, field: "userWave".into() },
+                        cx,
+                    )
+                }
+            },
+        )
+        .filter(lm_gui_plugins::filepick::Filter::new(tr("Audio"), super::files::AUDIO));
+        super::files::pick(&core, request, cx);
     }
 
     /// A parameter of a node becomes a target of the modulator (`modulator.add_target`)
@@ -324,11 +312,8 @@ impl Render for Modulator {
         // The LFO's own wave: an audio file (one cycle of it), played when the wave is "User"
         let wave_row = (kind == "lfo").then(|| {
             let loaded = m.get("userWave").and_then(Value::as_resource).and_then(|r| r.name().map(str::to_string));
-            let label: SharedString = if self.loading_wave {
-                tr("Loading the file").to_string().into()
-            } else {
-                loaded.filter(|n| !n.is_empty()).unwrap_or_else(|| tr("User wave").to_string()).into()
-            };
+            let label: SharedString =
+                loaded.filter(|n| !n.is_empty()).unwrap_or_else(|| tr("User wave").to_string()).into();
             div().flex().items_center().gap(px(6.)).text_size(px(11.)).child(div().w(px(90.)).child(tr("User"))).child(
                 button("mod-wave-file", label, m.get("userWave").is_some_and(|w| !w.is_null()), THEME.blue)
                     .debug_selector(|| "mod-wave-file".into())

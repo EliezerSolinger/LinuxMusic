@@ -534,3 +534,39 @@ fn a_device_reports_its_own_lag_and_damaged_blocks() {
     let (_, lines) = read_record(&take.record).expect("record");
     assert_eq!(lines.iter().filter(|l| matches!(l, RecordLine::Lag(_))).count(), 2);
 }
+
+/// A card's input and a remote card's input in one recording: the remote device's lag and damaged blocks belong to
+/// the input that reads its channels (from `set_remote_from`), and the card's input has none
+#[test]
+fn the_remote_devices_quality_belongs_only_to_its_inputs() {
+    let dir = TempDir::new("lag-two");
+    let mut disk = DiskWriter::start().expect("disk");
+    // input 0 reads channel 0 (the card), input 1 reads channel 2 (the remote card's first)
+    let mut two = plan(&dir.0, 48_000, &[&[0], &[2]]);
+    two.remote_from = Some(2);
+    let (mut sender, receiver) = recording_channel(two).expect("channel");
+    disk.record(receiver).expect("record");
+    let block = 64usize;
+    let a: Vec<f32> = vec![0.3; block];
+    let b: Vec<f32> = vec![0.6; block];
+    let silent: Vec<f32> = vec![0.0; block];
+    let mut position = 0i64;
+    for n in 0..100 {
+        sender.block_quality(BlockQuality { lag_frames: Some(700), damaged: n == 10 });
+        let span = RecordSpan { offset: 0, frames: block, sample: position };
+        sender.capture(block, &[span], None, &[&a[..], &silent[..], &b[..]], &[], true, position + block as i64);
+        position += block as i64;
+        if n % 20 == 0 {
+            disk.poll(|_| {});
+        }
+    }
+    sender.end();
+    let (t, _) = takes(&mut disk, 2, 20);
+    let card = t.iter().find(|x| x.input.0 == 0).expect("the card's take");
+    let remote = t.iter().find(|x| x.input.0 == 1).expect("the remote's take");
+    assert!(card.gaps.is_empty() && card.lags.is_empty(), "the card says nothing: {card:?}");
+    assert_eq!(remote.gaps, vec![TakeGap { file_frame: 10 * 64, frames: 64 }]);
+    assert_eq!(remote.lags.len(), 1);
+    assert_eq!(remote.shift(), 45 + 700, "the remote card's lag is the whole figure: not the main card's latency");
+    assert_eq!(card.shift(), 123 + 45);
+}

@@ -11,9 +11,9 @@
 
 use std::any::Any;
 use std::fmt;
-use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use lm_base::ring::{Consumer, Producer, ring};
@@ -21,7 +21,8 @@ use lm_base::{Error, Result};
 use lm_render::{DeviceBlock, RecordSpan, RenderThreads, Renderer};
 
 use crate::backend::{Backend, CallbackGuard, CallbackHandle, DeviceCallback, DeviceConfig, DeviceEvent, DeviceInfo};
-use crate::record::{MAX_SPANS, RecordSender};
+use crate::record::{BlockQuality, MAX_SPANS, RecordSender};
+use crate::remote::{MAX_ENGINE_INPUTS, RemoteInputs};
 
 /// How long `stop` waits for the last callback (U16)
 pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
@@ -112,6 +113,13 @@ struct Driver {
     spans: [RecordSpan; MAX_SPANS],
     /// Arms taken from the ring (the device compares with the arms it sent)
     arms_taken: Arc<AtomicU64>,
+    /// The remote card, with a buffer per channel
+    remote: Option<RemoteSide>,
+}
+
+struct RemoteSide {
+    card: Box<dyn RemoteInputs>,
+    buffers: Vec<Vec<f32>>,
 }
 
 impl Driver {
@@ -137,8 +145,68 @@ impl DeviceCallback for Driver {
     fn process(&mut self, block: DeviceBlock<'_, '_>) {
         self.take_messages();
         let frames = block.frames;
-        let inputs = block.inputs;
-        let report = self.renderer.render(block);
+        let mut quality = None;
+        let mut combined: [&[f32]; MAX_ENGINE_INPUTS] = [&[]; MAX_ENGINE_INPUTS];
+        let mut n_in = 0;
+        for c in block.inputs.iter().take(MAX_ENGINE_INPUTS) {
+            combined[n_in] = c;
+            n_in += 1;
+        }
+        let mut tap_outs: [&[f32]; MAX_ENGINE_INPUTS] = [&[]; MAX_ENGINE_INPUTS];
+        let mut n_tap = 0;
+        let (mut card, buffers) = match self.remote.as_mut() {
+            Some(RemoteSide { card, buffers }) if buffers.first().is_none_or(|b| frames <= b.len()) => {
+                (Some(card), Some(buffers))
+            }
+            _ => (None, None),
+        };
+        if let (Some(card), Some(buffers)) = (card.as_mut(), buffers) {
+            {
+                let mut refs: [&mut [f32]; MAX_ENGINE_INPUTS] = std::array::from_fn(|_| -> &mut [f32] { &mut [] });
+                let n = buffers.len().min(MAX_ENGINE_INPUTS);
+                for (slot, b) in refs.iter_mut().zip(buffers.iter_mut()) {
+                    *slot = &mut b[..frames];
+                }
+                quality = Some(card.begin_block(frames, &mut refs[..n]));
+            }
+            for b in buffers.iter().take(MAX_ENGINE_INPUTS - n_in.min(MAX_ENGINE_INPUTS)) {
+                combined[n_in] = &b[..frames];
+                n_in += 1;
+            }
+        }
+        // The remote musician's MIDI: it sounds in this block, and is recorded where they heard it
+        if let Some(card) = card.as_mut()
+            && let Some(port) = card.midi_port()
+        {
+            while let Some(m) = card.pop_midi() {
+                self.renderer.inject_midi(lm_render::PortIndex(port), m.bytes, m.back);
+            }
+        }
+        let host_time = block.host_time;
+        let (capture_lost, late_by) = (block.capture_lost, block.late_by);
+        let mut outs: [&mut [f32]; MAX_ENGINE_INPUTS] = std::array::from_fn(|_| -> &mut [f32] { &mut [] });
+        let mut n_out = 0;
+        for o in block.outputs.iter_mut().take(MAX_ENGINE_INPUTS) {
+            outs[n_out] = &mut **o;
+            n_out += 1;
+        }
+        let inputs = &combined[..n_in];
+        let report = self.renderer.render(DeviceBlock {
+            frames,
+            host_time,
+            inputs,
+            outputs: &mut outs[..n_out],
+            capture_lost,
+            late_by,
+        });
+        if let Some(card) = card.as_mut() {
+            let t = card.out_channels().min(n_out);
+            for (slot, o) in tap_outs.iter_mut().zip(outs.iter()).take(t) {
+                *slot = &o[..frames];
+                n_tap += 1;
+            }
+            card.end_block(frames, &tap_outs[..n_tap]);
+        }
         let mut count = 0;
         for (slot, span) in self.spans.iter_mut().zip(report.recorded()) {
             *slot = *span;
@@ -148,6 +216,9 @@ impl DeviceCallback for Driver {
         if let Some(recorder) = self.recorder.as_mut() {
             let playing = self.renderer.is_playing();
             let position = self.renderer.position();
+            if let Some(q) = quality {
+                recorder.block_quality(q);
+            }
             recorder.capture(frames, &self.spans[..count], gap, inputs, self.renderer.taps(), playing, position);
         }
     }
@@ -189,6 +260,9 @@ pub struct Device {
     disconnected: bool,
     arms_sent: u64,
     arms_taken: Arc<AtomicU64>,
+    /// The remote card that rides on this device (`set_remote`): it is the driver's while the device runs
+    remote: Option<Box<dyn RemoteInputs>>,
+    remote_channels: usize,
 }
 
 impl fmt::Debug for Device {
@@ -219,7 +293,27 @@ impl Device {
             disconnected: false,
             arms_sent: 0,
             arms_taken: Arc::new(AtomicU64::new(0)),
+            remote: None,
+            remote_channels: 0,
         }
+    }
+
+    /// Puts a remote card on the device (before `start`): its inputs come after the card's. Replaces a remote card
+    /// that was set before
+    pub fn set_remote(&mut self, card: Box<dyn RemoteInputs>) {
+        self.remote_channels = card.in_channels();
+        self.remote = Some(card);
+    }
+
+    /// The channels the remote card adds to the device's inputs (0: none)
+    pub fn remote_channels(&self) -> usize {
+        self.remote_channels
+    }
+
+    /// Takes the remote card back (after `stop`), to put it on the next device
+    pub fn take_remote(&mut self) -> Option<Box<dyn RemoteInputs>> {
+        self.remote_channels = 0;
+        self.remote.take()
     }
 
     /// Opens the device (blocks: inside an `Operation`). The negotiated [`DeviceInfo::spec`] is what the engine must
@@ -290,6 +384,10 @@ impl Device {
             back: back_tx,
             spans: [RecordSpan::default(); MAX_SPANS],
             arms_taken: self.arms_taken.clone(),
+            remote: self.remote.take().map(|card| {
+                let n = card.in_channels();
+                RemoteSide { card, buffers: vec![vec![0.0; info.max_block]; n] }
+            }),
         };
         let (returned_tx, returned) = mpsc::sync_channel(1);
         self.guard = Arc::new(CallbackGuard::default());
@@ -435,6 +533,10 @@ impl Device {
                         }
                     }
                 }
+                if let Some(r) = driver.remote.take() {
+                    self.remote_channels = r.card.in_channels();
+                    self.remote = Some(r.card);
+                }
                 Ok(driver.renderer)
             }
             Err(RecvTimeoutError::Timeout) | Err(RecvTimeoutError::Disconnected) => {
@@ -524,7 +626,9 @@ impl Drop for Device {
 /// The A7 policy: a hardware backend is refused while `stuck` abandoned callbacks still hold their resources
 fn check_stuck(stuck: u64, kind: &str) -> Result<()> {
     if stuck >= MAX_STUCK_DEVICES && kind != "dummy" {
-        return Err(Error::new("io.device.too_many_abandoned").arg("stuck", stuck as i64).arg("max", MAX_STUCK_DEVICES as i64));
+        return Err(Error::new("io.device.too_many_abandoned")
+            .arg("stuck", stuck as i64)
+            .arg("max", MAX_STUCK_DEVICES as i64));
     }
     Ok(())
 }

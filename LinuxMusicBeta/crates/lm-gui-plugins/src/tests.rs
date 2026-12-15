@@ -1317,3 +1317,52 @@ fn baixo_lm_note_is_released(cx: &mut TestAppContext) {
     o.settle();
     assert!(o.panel.read_with(o.cx, |p, _| p.held_note()).is_none(), "losing the focus ends it");
 }
+
+/// The picture cache against real faces: a face's static controls are drawn once and then hit on every frame
+/// (the cache is never smaller than what a frame shows), the working set is measured per face, and a closed
+/// panel hands all its pictures back
+#[gpui::test]
+fn the_picture_cache_holds_the_working_set_of_big_faces(cx: &mut TestAppContext) {
+    use lm_plugins_modeling::bass;
+    let limiter = &lm_plugins_effects::juicy_limiter::DESCRIPTOR;
+    let compressor = &lm_plugins_effects::juicy_compressor::DESCRIPTOR;
+    let faces: Vec<(&str, &Descriptor, bool, &str)> = vec![
+        ("juicy-limiter", limiter, false, limiter.id),
+        ("juicy-compressor", compressor, false, compressor.id),
+        ("baixo-lm", &bass::DESCRIPTOR, true, "baixo-lm"),
+    ];
+    let mut report = Vec::new();
+    for (name, d, instrument, id) in faces {
+        let mut o = open(cx, &[(d, instrument)], id);
+        // frames: a notify and the clock moving, as the panel's own animation does
+        for _ in 0..30 {
+            let panel = o.panel.clone();
+            o.cx.update(|_, cx| panel.update(cx, |_, cx| cx.notify()));
+            o.settle();
+        }
+        let (warm, _) = o.panel.read_with(o.cx, |p, _| p.image_cache_stats());
+        for _ in 0..30 {
+            let panel = o.panel.clone();
+            o.cx.update(|_, cx| panel.update(cx, |_, cx| cx.notify()));
+            o.settle();
+        }
+        let (after, held) = o.panel.read_with(o.cx, |p, _| p.image_cache_stats());
+        let (hits, misses) = (after.hits - warm.hits, after.misses - warm.misses);
+        let rate = hits as f64 / (hits + misses).max(1) as f64;
+        report.push(format!(
+            "{name}: working set {:.2} MB, held {:.2} MB, {:.1} % hits over 30 frames ({misses} drawn)",
+            after.working_set as f64 / 1_048_576.0,
+            held as f64 / 1_048_576.0,
+            rate * 100.0
+        ));
+        assert!(rate >= 0.95, "{name}: {misses} pictures drawn again over 30 frames");
+        assert!(held <= crate::image_cache::CEILING, "{name}: holds {held} bytes");
+        // closing the panel hands every picture back (its release is what the entity's `on_release` runs)
+        let before = o.cx.update(|_, cx| crate::image_cache::orphan_bytes(cx));
+        let panel = o.panel.clone();
+        o.cx.update(|_, cx| panel.update(cx, |p, cx| p.release_pictures(cx)));
+        let after_close = o.cx.update(|_, cx| crate::image_cache::orphan_bytes(cx));
+        assert!(after_close >= before + held, "{name}: closing hands {held} bytes to the atlas's drop list");
+    }
+    eprintln!("working sets:\n{}", report.join("\n"));
+}

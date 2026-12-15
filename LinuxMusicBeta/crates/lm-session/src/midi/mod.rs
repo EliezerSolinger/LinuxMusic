@@ -9,6 +9,7 @@
 
 pub(crate) mod actions;
 pub(crate) mod audition;
+pub mod client;
 pub(crate) mod automation;
 pub(crate) mod devices;
 pub(crate) mod mcu;
@@ -114,6 +115,8 @@ pub(crate) struct MidiCore {
     ever_connected: BTreeSet<u16>,
     /// The machine's ports as last compiled
     ports_seen: Value,
+    /// The MIDI devices of the clients' machines
+    pub(crate) client: client::ClientDevices,
     /// The program each track's MIDI output was sent, by track: (ports, channel, program)
     programs_sent: HashMap<NodeId, (Vec<PortIndex>, u8, u8)>,
     /// "Test the control": the actions a control would run are listed instead of run
@@ -165,6 +168,7 @@ impl MidiCore {
             devices: devices::Devices::default(),
             ever_connected: BTreeSet::new(),
             ports_seen: Value::NULL,
+            client: client::ClientDevices::default(),
             programs_sent: HashMap::new(),
             dry_run: None,
         }
@@ -373,6 +377,7 @@ impl Session {
         let mut changed = false;
         let now0 = self.clock.now();
         self.midi_devices_in(now0);
+        self.midi_client_in();
         let mut events = Vec::new();
         self.engine.map_events(|e| events.push(e));
         changed |= !events.is_empty();

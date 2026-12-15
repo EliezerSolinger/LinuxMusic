@@ -79,10 +79,40 @@ arquitetura (um índice nome-do-recurso no projeto), não um ajuste da gravaçã
 mas os quadros ficam no arquivo, só marcados). O lag medido passa por uma mediana das últimas 128 blocos e só se move
 quando difere do em uso por mais que o passo (`set_lag_step`, o tamanho do pacote; padrão 64): o take continua contínuo na
 amostra. Cada valor assentado vira `TakeLag { file_frame, lag }` no take e no registro à prova de queda
-(`RecordLine::Lag`). `Take::shift()` = latência do plano + PDC + o lag dos primeiros quadros tocados; a sessão coloca o
-item por ele. Mudanças posteriores do lag ficam registradas em `Take::lags` (o deslize por trecho é trabalho da edição).
-Teste com dispositivo falso: `lm-io/tests/record.rs::a_device_reports_its_own_lag_and_damaged_blocks`. Falta (rede, não
-meu): o dispositivo remoto chamar `block_quality`; o MIDI com `heard` (o gravador MIDI usa hoje o carimbo do evento).
+(`RecordLine::Lag`). `Take::shift()` = latência + PDC + o lag dos primeiros quadros tocados; a sessão coloca o item por
+ele. Mudanças posteriores do lag ficam registradas em `Take::lags` (o deslize por trecho é trabalho da edição).
+
+**Por entrada (16/12).** A qualidade do bloco é de quem a mede: `RecordPlan::remote_from` diz onde começam os canais de uma
+placa remota no motor; só as entradas que leem esses canais recebem o lag e as marcas de dano (`Marker::Lag/Damaged` levam
+a entrada, o disco guarda por entrada), e elas são colocadas só pelo lag medido (`RecordPlan::latency_of` = 0: o lag é a
+figura inteira, a latência da placa principal não se soma). Uma faixa da placa principal e uma da placa do cliente podem
+gravar na mesma gravação. Testes: `lm-io/tests/record.rs::the_remote_devices_quality_belongs_only_to_its_inputs`.
+
+## Placa do cliente como dispositivo de entrada (16/12)
+
+Modelo: o motor tem **dispositivos de entrada** com id: `main` (a placa em que o programa roda: relógio e mestre) e `client`
+(a placa do cliente, `lm-netaudio`). `track.input.device` é esse id (esquema `track.input` v2: o `in` antigo virou
+`main`); os canais são numerados de 1 dentro do dispositivo. Os canais do cliente vêm depois dos da placa principal na lista
+de entradas do motor (`Compiler`: `Environment::client_input_base`; sessão: `Session::client_base`).
+
+- `lm_io::RemoteInputs` (trait) + `SharedRemote` (alça que sobrevive à troca de dispositivo, lida com `try_lock` no áudio:
+  bloco que não pode ser lido é silêncio marcado danificado). `lm_netaudio::ClientDevice` a implementa (`card.rs`):
+  `begin_block` dá `lag_frames` (ou `lag_smooth`) e `damaged`; sem cliente conectado: silêncio danificado. O `Driver` do
+  `lm-io` junta as entradas, chama `begin_block`/`end_block` (a mixagem completa vai ao cliente) e passa a qualidade ao
+  gravador. A placa principal continua sendo o relógio; o cliente nunca a perturba (`lm-netaudio/tests/isolation.rs`).
+- Ligar: `SessionConfig::client_card` ou as preferências `netaudio.client` (`enabled`, `bind`, `token`, `inputs`,
+  `outputs`, `jitterMs`); Configurações > Áudio mostra as placas (entradas, saídas, estado) e o botão "Oferecer a placa do
+  cliente" (vale ao reiniciar). A telemetria traz `input_devices` (também no fio do `lm-remote`).
+- Gravar: faixa no `client` sem cliente conectado é recusada com aviso (`session.record.client_not_connected`); com cliente,
+  o take é colocado pelo lag da placa e os trechos perdidos/ocultados saem em `gaps` do take.
+- MIDI do cliente: porta `client` (alias), papel instrumento; a mensagem toca no bloco seguinte e é gravada
+  `back` quadros antes do bloco, onde o músico ouviu (`Renderer::inject_midi`, `RemoteInputs::pop_midi`).
+- Testes de ponta a ponta (`lm-session/tests/client_record.rs`, hub e cliente reais no loopback, cabo da saída à entrada
+  do cliente): o clique do metrônomo vai ao cliente, volta, e o primeiro clique do take cai na batida (dentro do tick de
+  25 quadros); um cliente que para de responder marca ~0,6 s do take como danificado enquanto a placa principal segue o
+  relógio; a nota que o cliente toca ao ouvir cada clique é gravada a menos de 1 ms das batidas.
+  Os cliques seguintes oscilam até ~8 ms com o jitter da rede do próprio teste (o cliente é pausado por `sleep`): o take
+  é contínuo na amostra e as mudanças do lag ficam em `Take::lags`.
 
 ## Perspectiva do usuário (cenário completo, dentro do processo)
 
@@ -92,10 +122,7 @@ compasso (palavra "Contagem" no transporte, depois gravando) -> a onda cresce ao
 o item aparece com nome da faixa, em 0 (a contagem não entra) -> desfazer remove, refazer devolve -> arrastar o item o
 move, na batida, e desfazer o põe exatamente de volta -> `S` divide no cursor -> salvar, reabrir, projeto idêntico.
 
-**Não consegui verificar no harness, e fica como pendência para olho humano:** imagens da janela (o harness de teste do GPUI
-não renderiza para imagem aqui; não usei captura de tela). Portanto não avaliei visualmente: contraste do botão armado,
-onde fica o intervalo de punch na régua, qual take é o ativo na pista de takes, tremor do item que cresce, rolagem que
-segue o cursor.
+(As imagens da janela vieram depois, na segunda rodada: renderização fora da tela, `tests_record.rs::shots`.)
 
 ## Lista de pequenos detalhes (corrigidos [x] ou pendentes [ ])
 
@@ -105,19 +132,17 @@ segue o cursor.
 - [x] Botão de armar sem dica do estado.
 - [x] Sem atalho para armar a faixa selecionada, nem metrônomo, nem punch.
 - [x] Faixa de instrumento armada: arquivo de áudio indevido.
-- [ ] A faixa de áudio não tem menu no botão de armar (instrumento tem: modo, quantização). Modo de gravação de áudio
-      (normal / punch / sobrepor) é global (transporte); um menu por faixa seria o caminho do REAPER.
-- [ ] O medidor de entrada só aparece com a faixa armada; no REAPER também com monitoramento ligado.
-- [ ] Gravar não rola a tela para seguir o cursor se ele sai da janela (não verificado no harness).
-- [ ] Contagem em compassos (0, 1, 2 no chip): REAPER aceita qualquer número; o ciclo 0/1/2 é curto.
-- [ ] Pré-roll em compassos (0, 1, 2), mesma limitação.
-- [ ] O item recém-gravado não é selecionado ao parar (REAPER seleciona o take novo).
-- [ ] Os nomes de arquivo continuam hash (decisão acima).
-- [ ] Imagens da arrumação em passos-chave (precisam de renderização fora da tela, não disponível).
-- [ ] Cenário de sobreposição completo na interface (punch com pré-roll no meio de um take, escolher takes por seção,
-      explodir/cortar, nudge de milissegundos, fades, deslizar o conteúdo, dez sobreposições pela interface): o núcleo
-      está coberto por testes de sessão (punch, loop em camadas, dez sobreposições, mute/solo, latência), mas só o
-      cenário do músico acima foi escrito na interface.
+- [x] A faixa de áudio tem menu no botão de armar (botão direito): modos de gravação, monitoramento, entrada e saída.
+- [x] O medidor de entrada aparece também com a monitoração ligada (já era assim em `composition.rs`: armada ou `monitor`
+      "on").
+- [x] Gravar rola a página quando o cursor sai da janela, mesmo com o rolar automático desligado
+      (`the_page_turns_while_recording`).
+- [x] Contagem e pré-roll com qualquer número (0 a 64 compassos; o pré-roll também em segundos), por um popover do chip.
+- [x] O item recém-gravado é selecionado ao parar.
+- [ ] Os nomes de arquivo continuam hash (decisão acima: é arquitetura, não ajuste da gravação).
+- [x] Imagens da arrumação em passos-chave (`tests_record.rs::shots`, `LM_SHOTS=<pasta>`).
+- [x] Cenário de sobreposição completo na interface (punch com pré-roll, takes, explodir/cortar, nudge, fades, slip,
+      dez sobreposições).
 
 
 ## Estado final (15/12, rodadas 3 a 5)
@@ -135,9 +160,45 @@ Feito, com teste:
 - "Do projeto" da Biblioteca mostra o nome legível do take (`<chave>.name`); sidecars não aparecem.
 - Memória: take longo fica no disco; carregamento fora da thread principal; teste de longa duração.
 
+## Rodada 6 (16/12): o que faltava
+
+- **Pré-roll e contagem livres.** `transport.preRoll.bars` 0 a 64 e `transport.preRoll.seconds` (opcional, 0 a 60);
+  `transport.metronome.countIn` 0 a 64. O motor volta primeiro os compassos (pelo mapa de andamento) e depois os segundos,
+  nunca antes de 0; vale com punch (o take só dentro do punch) e com loop. Clique simples no chip: 0, 1, 2, 4; botão
+  direito: popover com campos de compassos (e segundos no pré-roll), Enter ou OK aplica os dois num passo de desfazer,
+  fora do intervalo não aplica, clique fora fecha. Esquemas `transport` v2, `transport.preroll` v2 e `project` v9 (o
+  padrão do pré-roll já era 0 sem aumento de versão: `defaults.json` abençoado). Testes: `lm-render/tests/record_flow.rs`
+  (5 novos), `lm-session/tests/record_workflow.rs::a_free_pre_roll_and_count_in...`, GUI
+  `the_pre_roll_and_the_count_in_take_free_values`. Imagens `10` a `12`.
+- **Entrada com dispositivo no cabeçalho.** "Placa · Ent. 1-2", "Placa do cliente · Ent. 1", ou as portas MIDI e o canal
+  de uma faixa de instrumento ("Todas as portas · Omni"); o nome do dispositivo é cortado com reticências quando longo e a
+  dica tem tudo ("Entrada: <dispositivo>, <canais>"). Clicar abre o menu E/S, que agora tem uma seção por placa (a do
+  cliente aparece "(desconectada)" sem cliente). Teste `the_header_names_the_input_device_and_the_menu_lists_both_cards`;
+  imagens `14` e `15`.
+- **Menu do botão de armar da faixa de áudio** (botão direito), com modos próprios como o REAPER: gravar entrada, entrada
+  com efeitos, saída estéreo, saída mono, desligado (só monitorar); monitoração automática/sempre/desligada; "Entrada e
+  saída…". Persistido por faixa (`track.recordMode`, esquema `track` v7; `recordWet` virou `input-fx`). O motor honra cada
+  modo: a faixa grava **a própria cadeia**, nunca a soma de outras faixas no mesmo canal: a entrada como o dispositivo dá
+  (`input`), a entrada monitorada (`input-fx`), a saída da faixa estéreo (`output`) ou mixada em mono pela média dos lados
+  (`output-mono`); quando a faixa é a única que alimenta um canal da mesa (não o master), o sinal é o do canal, depois das
+  inserções (e do fader, na saída). `off`: armada para ouvir e medir, nada é escrito. Testes:
+  `each_record_mode_captures_its_own_signal` (nível de cada modo) e
+  `tracks_on_the_master_each_record_only_themselves` (quatro faixas no master, cada take só o seu sinal);
+  GUI `the_audio_arm_menu_chooses_the_record_mode_and_the_monitoring`. Imagem `13`.
+  Não feito: "gravar com punch automático no intervalo": o punch é uma faixa do projeto, não da faixa; por faixa pediria
+  porteiro por entrada no gravador.
+- **Placa do cliente**: ver "Placa do cliente como dispositivo de entrada" acima. Configurações > Áudio lista as placas.
+- Pequenos: a página vira quando se grava (`the_page_turns_while_recording`); o teste de isolamento do `lm-netaudio`
+  conta só as threads da própria biblioteca (`lm_netaudio::threads::running`) e os dois testes do arquivo rodam um por vez.
+- `lm-doc`: o limite genérico de texto de 64 KiB escondia a regra própria das notas do projeto
+  (`doc.notes.too_long`); as notas agora respondem pela regra própria.
+
 O que resta:
-- Pré-roll e contagem passam por 0, 1, 2, 4 compassos; um campo para outro número ainda não existe.
-- A interface não mostra qual é o dispositivo de entrada (só o canal); a escolha do dispositivo está nas configurações.
-- Menu de armar das faixas de áudio é o menu E/S (sem modos de gravação próprios para áudio).
-- Latência por bloco de um dispositivo remoto: a API existe (`BlockQuality`), falta o dispositivo de rede chamá-la.
-- Revisão visual com olhos humanos das imagens em `~/Desktop/ui-checks/recording/` (o cursor do slip não aparece em imagem).
+- Revisão visual com olhos humanos das imagens em `~/Desktop/ui-checks/recording/` (o cursor do slip não aparece em imagem;
+  o nome do dispositivo é cortado nos cabeçalhos estreitos).
+- Ligar e desligar a placa do cliente em tempo de execução (hoje: ao abrir a sessão ou ao reiniciar; o hub nasce na
+  taxa do projeto) e o endereço/token na interface (as preferências `netaudio.client` já existem).
+- Desconexão do cliente no meio de um take: o take segue com silêncio marcado como danificado (a spec do U11 diz que
+  o take acaba); a decisão de terminar o take do cliente ao desconectar fica para o uso real.
+- Um cliente que mede o próprio lag: só o lag dos primeiros quadros coloca o take; as mudanças ficam em `Take::lags` (o
+  deslize por trecho é trabalho de edição).

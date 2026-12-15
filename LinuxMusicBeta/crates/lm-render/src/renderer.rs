@@ -245,6 +245,9 @@ struct LiveMidi {
     seq: u32,
     port: PortIndex,
     bytes: [u8; 3],
+    /// Frames before the block that it is stamped earlier when recorded (a message from a remote card that was
+    /// played when the musician heard the block `back` frames ago); it sounds at its `offset`
+    back: u32,
 }
 
 /// By offset, arrival order kept among equal offsets (producers in index order). The unstable sort works in place:
@@ -399,6 +402,13 @@ pub struct Renderer {
     look_shift: i64,
     look_seq: u32,
     look_dirty: bool,
+    /// Counts the transport commands that move the playhead or the play state (play, stop, locate), each one an
+    /// epoch of the lead ring: the lead engine counts the same commands
+    epoch: u64,
+    /// The engine frame of the last transport command (play, stop, locate): the automation and modulation grids
+    /// count from it, so two engines that took the same commands put their grid points on the same timeline
+    /// samples whatever each has rendered before (the lead engine is ahead and drops frames at a flush)
+    grid_origin: u64,
 }
 
 impl std::fmt::Debug for Renderer {
@@ -511,6 +521,8 @@ impl Renderer {
             look_shift: 0,
             look_seq: 0,
             look_dirty: true,
+            epoch: 0,
+            grid_origin: 0,
         }
     }
 
@@ -533,6 +545,22 @@ impl Renderer {
     }
 
     /// The playhead
+    /// A message from a card that is not the host's (the client's): it sounds at the start of the block about to be
+    /// rendered, and is recorded `back` frames before it (the instant the musician heard when playing it). Called
+    /// from the device callback, before `render`; real-time safe; a full block's worth of live messages drops it
+    pub fn inject_midi(&mut self, port: PortIndex, bytes: [u8; 3], back: u32) {
+        if self.live.len() < self.live.capacity() {
+            self.live.push(LiveMidi { offset: 0, seq: self.live.len() as u32, port, bytes, back });
+        } else {
+            self.dropped[3] = self.dropped[3].saturating_add(1);
+        }
+    }
+
+    /// The lead epoch: how many play, stop and locate commands were taken (`lead.rs`)
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub fn position(&self) -> i64 {
         self.transport.position
     }
@@ -939,7 +967,7 @@ impl Renderer {
             let (port, at, bytes) = self.held[k];
             let offset = offset_of(at, timing);
             if offset < frames as i64 && self.live.len() < self.live.capacity() {
-                self.live.push(LiveMidi { offset: offset as u32, seq: self.live.len() as u32, port, bytes });
+                self.live.push(LiveMidi { offset: offset as u32, seq: self.live.len() as u32, port, bytes, back: 0 });
             } else {
                 if offset < frames as i64 {
                     self.dropped[3] = self.dropped[3].saturating_add(1);
@@ -986,7 +1014,13 @@ impl Renderer {
                         }
                         let Some(rx) = self.receivers[p].as_mut() else { break };
                         let Ok(Command::Midi { port, bytes, .. }) = rx.rx.pop() else { break };
-                        self.live.push(LiveMidi { offset: offset as u32, seq: self.live.len() as u32, port, bytes });
+                        self.live.push(LiveMidi {
+                            offset: offset as u32,
+                            seq: self.live.len() as u32,
+                            port,
+                            bytes,
+                            back: 0,
+                        });
                     }
                     Next::Preview => {
                         let Some(i) = self.free_preview() else { break };
@@ -1006,6 +1040,11 @@ impl Renderer {
     }
 
     fn command(&mut self, cmd: Command) {
+        if matches!(cmd, Command::Play | Command::Stop | Command::Locate { .. }) {
+            // Counted whatever the command does, so that two engines given the same commands agree
+            self.epoch += 1;
+            self.grid_origin = self.frame;
+        }
         match cmd {
             Command::Play => {
                 if !self.transport.playing && self.counting.is_none() {
@@ -1582,7 +1621,7 @@ impl Renderer {
             port: m.port,
             bytes: m.bytes,
             len,
-            sample: self.transport.position + i64::from(offset),
+            sample: self.transport.position + i64::from(offset) - i64::from(m.back),
             frame: self.frame + u64::from(offset),
         };
         if self.out.recorded_midi.push(r).is_err() {
@@ -1963,6 +2002,8 @@ impl Renderer {
     fn automation_events(&mut self, n: usize) {
         let pos0 = self.transport.position;
         let frame0 = self.frame;
+        // The grid's own count (see `grid_origin`)
+        let gframe0 = self.frame - self.grid_origin;
         let jump = self.jump;
         let playing = self.transport.playing;
         let ret_len = u64::from(self.spec.sample_rate) / RETURN_DIV;
@@ -2068,9 +2109,9 @@ impl Renderer {
                 // Stopped, the playhead does not move: the curve holds its value there (the return ramp still
                 // runs, on the grid)
                 emit(0, curve.value_at(pos0), false);
-                let mut f = frame0.div_ceil(AUTOMATION_GRID) * AUTOMATION_GRID;
-                while returning && f < frame0 + n as u64 {
-                    emit((f - frame0) as usize, curve.value_at(pos0), false);
+                let mut f = gframe0.div_ceil(AUTOMATION_GRID) * AUTOMATION_GRID;
+                while returning && f < gframe0 + n as u64 {
+                    emit((f - gframe0) as usize, curve.value_at(pos0), false);
                     f += AUTOMATION_GRID;
                 }
                 continue;
@@ -2080,9 +2121,9 @@ impl Renderer {
                     if resume {
                         emit(0, curve.value_at(pos0), false);
                     }
-                    let mut f = frame0.div_ceil(AUTOMATION_GRID) * AUTOMATION_GRID;
-                    while f < frame0 + n as u64 {
-                        let off = (f - frame0) as usize;
+                    let mut f = gframe0.div_ceil(AUTOMATION_GRID) * AUTOMATION_GRID;
+                    while f < gframe0 + n as u64 {
+                        let off = (f - gframe0) as usize;
                         if !(resume && off == 0) {
                             emit(off, curve.value_at(pos0 + off as i64), false);
                         }
@@ -2113,11 +2154,13 @@ impl Renderer {
         let playing = self.transport.playing;
         let rate = self.spec.sample_rate;
         let ppq = self.program.tempo.ppq().get();
-        // The steps are the grid points (absolute engine frames that are multiples of the grid), so what they read
+        // The steps are the grid points (frames since the last transport command that are multiples of the grid,
+        // `grid_origin`), so what they read
         // does not depend on where the host cuts the stream. A pass that starts between two points begins with a
         // lead step on the point before it (`rel` < 0): an envelope holds the value its last pass ended on, the
         // other modulators are evaluated there, which gives the same value as that pass's last step
-        let back = (frame0 % AUTOMATION_GRID) as i64;
+        let origin = self.grid_origin;
+        let back = ((frame0 - self.grid_origin) % AUTOMATION_GRID) as i64;
         let lead = back != 0;
         let first = if lead { grid - back as usize } else { 0 };
         let g1 = if first == 0 { grid } else { first };
@@ -2179,7 +2222,7 @@ impl Renderer {
                         }
                     }
                     ModKind::Peak => {
-                        let cell = frame as u64 / AUTOMATION_GRID;
+                        let cell = (frame as u64 - origin) / AUTOMATION_GRID;
                         md.peak.value_at(cell, &p, rate)
                     }
                 };
@@ -2489,6 +2532,13 @@ impl Renderer {
             let (generation, node) = (self.program.generation, self.program.nodes[i as usize].desc.node);
             let frames = u32::try_from(missing).unwrap_or(u32::MAX);
             self.telemetry(Telemetry::StreamUnderrun { generation, node, frames });
+        }
+        if let Some(lead) = &self.program.nodes[i as usize].lead {
+            let lost = lead.read(self.epoch, n, &mut io.buffer, |ch| layout.input_offset(ch));
+            if lost > 0 {
+                let (generation, node) = (self.program.generation, self.program.nodes[i as usize].desc.node);
+                self.telemetry(Telemetry::LeadUnderrun { generation, node, frames: lost as u32 });
+            }
         }
         if let Some((mi, _)) = &self.program.metronome
             && *mi == i
@@ -2890,7 +2940,7 @@ impl Renderer {
             if m.kind == ModKind::Peak && m.input == i && outputs > 0 {
                 let l = layout.output_offset(0);
                 let r = layout.output_offset(1.min(outputs - 1));
-                m.peak.accumulate(self.frame, &io.buffer[l..l + n], &io.buffer[r..r + n]);
+                m.peak.accumulate(self.frame - self.grid_origin, &io.buffer[l..l + n], &io.buffer[r..r + n]);
             }
         }
         self.program.nodes[i as usize].io = Some(io);
@@ -3541,7 +3591,13 @@ mod live_sort_tests {
         // Past the size where the stable sort would allocate
         let n = 1000u32;
         let mut live: Vec<LiveMidi> = (0..n)
-            .map(|i| LiveMidi { offset: (n - i) % 7, seq: i, port: PortIndex(0), bytes: [0x90, (i % 128) as u8, 1] })
+            .map(|i| LiveMidi {
+                offset: (n - i) % 7,
+                seq: i,
+                port: PortIndex(0),
+                bytes: [0x90, (i % 128) as u8, 1],
+                back: 0,
+            })
             .collect();
         sort_live(&mut live);
         assert!(live.windows(2).all(|w| (w[0].offset, w[0].seq) < (w[1].offset, w[1].seq)));

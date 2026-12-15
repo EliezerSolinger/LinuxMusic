@@ -106,6 +106,8 @@ pub(crate) struct Caches {
     midi: HashMap<NodeId, MidiEntry>,
     audio: HashMap<NodeId, AudioEntry>,
     curves: HashMap<NodeId, CurveEntry>,
+    /// The render item of each frozen track
+    pub(crate) frozen: crate::frozen::FrozenItems,
     /// The current compilation's number (mark and sweep)
     pass: u64,
     /// Bumped whenever the tempo map changes
@@ -123,6 +125,11 @@ pub struct Made {
 }
 
 impl Caches {
+    /// The current compilation's number
+    pub(crate) fn pass(&self) -> u64 {
+        self.pass
+    }
+
     pub(crate) fn begin(&mut self) {
         self.pass += 1;
         self.made = Made::default();
@@ -134,6 +141,7 @@ impl Caches {
         self.midi.retain(|_, e| e.used == pass);
         self.audio.retain(|_, e| e.used == pass);
         self.curves.retain(|_, e| e.used == pass);
+        self.frozen.sweep(pass);
     }
 
     /// The event list of a MIDI item (`None` for an item with nothing to play)

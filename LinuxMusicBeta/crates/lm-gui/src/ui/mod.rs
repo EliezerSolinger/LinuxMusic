@@ -1,6 +1,7 @@
 //! The shared interface kit: the theme as data, the translation, and the widgets every screen uses.
 
 pub mod color;
+pub mod gradient;
 pub mod i18n;
 pub mod icons;
 pub mod midi;

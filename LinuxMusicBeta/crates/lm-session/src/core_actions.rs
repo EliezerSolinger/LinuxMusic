@@ -29,7 +29,7 @@ use lm_io::{Device, DeviceConfig, DummyOptions};
 use lm_port::{ActionId, Severity, Target};
 use lm_state::{NodeId, PathStep, Resource, Value, from_json, to_json};
 
-use super::{DeviceSetup, Session, open_device, project_options, project_rate};
+use super::{DeviceSetup, Session, open_device_with, project_options, project_rate};
 use crate::actions::ActionSpec;
 use crate::activity::OpList;
 
@@ -69,7 +69,7 @@ pub fn factory_template(
                             ("name", Value::text(format!("Audio {i}"))),
                             (
                                 "input",
-                                Value::object([("device", Value::text("in")), ("channels", Value::list([n(i)]))]),
+                                Value::object([("device", Value::text("main")), ("channels", Value::list([n(i)]))]),
                             ),
                         ]),
                     )?;
@@ -130,7 +130,7 @@ pub fn factory_template(
                     e,
                     Value::object([
                         ("name", Value::text("Voice")),
-                        ("input", Value::object([("device", Value::text("in")), ("channels", Value::list([n(1)]))])),
+                        ("input", Value::object([("device", Value::text("main")), ("channels", Value::list([n(1)]))])),
                     ]),
                 )?;
             }
@@ -743,8 +743,10 @@ fn dummy_device(
     rate: u32,
     block: u32,
     source: Option<fn() -> Box<dyn lm_io::DummySource>>,
+    remote: Option<&lm_io::SharedRemote>,
 ) -> Option<Device> {
-    let (mut device, _) = open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, block, source).ok()?;
+    let (mut device, _) =
+        open_device_with(&DeviceSetup::Dummy(DummyOptions::default()), rate, block, source, remote).ok()?;
     device.start(renderer).ok()?;
     Some(device)
 }
@@ -1142,6 +1144,7 @@ impl Session {
                 }
             }
         }
+        self.scan_interrupted();
         Ok(())
     }
 
@@ -1253,6 +1256,7 @@ impl Session {
             self.preferences.int(&["audio", "block"]).map_or(self.block, |b| u32::try_from(b).unwrap_or(self.block));
         let block = block.clamp(32, u32::try_from(spec.max_block).unwrap_or(u32::MAX));
         let (mut old, slot) = self.take_device()?;
+        let remote = self.client_card.as_ref().map(|c| c.remote.clone());
         self.start(Label::new("session.device.opening"), Target::Device, false, "device.reopen", move |_, _| {
             let mut renderer = Some(match old.stop() {
                 Ok(r) => r,
@@ -1265,23 +1269,24 @@ impl Session {
             drop(old.poll(|_| {}));
             old.close();
             drop(old);
-            let outcome: Result<Device> = match open_device(&setup, spec.sample_rate, block, source) {
-                Ok((mut device, info)) => {
-                    if info.rate != spec.sample_rate || info.max_block > spec.max_block {
-                        Err(Error::new("io.device.spec_mismatch").arg("rate", i64::from(info.rate)))
-                    } else {
-                        match device.start(renderer.take().expect("the renderer")) {
-                            Ok(()) => Ok(device),
-                            Err(failed) => {
-                                let (e, back) = failed.into_parts();
-                                renderer = back;
-                                Err(e)
+            let outcome: Result<Device> =
+                match open_device_with(&setup, spec.sample_rate, block, source, remote.as_ref()) {
+                    Ok((mut device, info)) => {
+                        if info.rate != spec.sample_rate || info.max_block > spec.max_block {
+                            Err(Error::new("io.device.spec_mismatch").arg("rate", i64::from(info.rate)))
+                        } else {
+                            match device.start(renderer.take().expect("the renderer")) {
+                                Ok(()) => Ok(device),
+                                Err(failed) => {
+                                    let (e, back) = failed.into_parts();
+                                    renderer = back;
+                                    Err(e)
+                                }
                             }
                         }
                     }
-                }
-                Err(e) => Err(e),
-            };
+                    Err(e) => Err(e),
+                };
             match outcome {
                 Ok(device) => {
                     put_device(&slot, device);
@@ -1289,7 +1294,8 @@ impl Session {
                 }
                 Err(e) => {
                     if let Some(r) = renderer
-                        && let Some(d) = dummy_device(r, spec.sample_rate, spec.max_block as u32, source)
+                        && let Some(d) =
+                            dummy_device(r, spec.sample_rate, spec.max_block as u32, source, remote.as_ref())
                     {
                         put_device(&slot, d);
                     }
@@ -1313,7 +1319,13 @@ impl Session {
         self.builds_waiting.clear();
         self.build_ops.cancel_all();
         let rate = self.spec.sample_rate;
-        let opened = open_device(&DeviceSetup::Dummy(DummyOptions::default()), rate, self.block, self.dummy_source);
+        let opened = open_device_with(
+            &DeviceSetup::Dummy(DummyOptions::default()),
+            rate,
+            self.block,
+            self.dummy_source,
+            self.client_card.as_ref().map(|c| &c.remote),
+        );
         let (mut device, info) = match opened {
             Ok(d) => d,
             Err(e) => {
@@ -1369,6 +1381,7 @@ impl Session {
         let (spec, source, block) = (self.spec, self.dummy_source, self.block);
         let threads = crate::crashnote::render_threads();
         let (mut old, slot) = self.take_device()?;
+        let remote = self.client_card.as_ref().map(|c| c.remote.clone());
         self.start(
             Label::new("session.device.calibrating"),
             Target::Device,
@@ -1385,7 +1398,7 @@ impl Session {
                 drop(old.poll(|_| {}));
                 old.close();
                 let Some(backend) = old.into_backend() else {
-                    if let Some(d) = dummy_device(renderer, spec.sample_rate, block, source) {
+                    if let Some(d) = dummy_device(renderer, spec.sample_rate, block, source, remote.as_ref()) {
                         put_device(&slot, d);
                     }
                     return Err(Error::new("session.device.calibrate.backend"));
@@ -1401,6 +1414,9 @@ impl Session {
                 // The device goes on as it was
                 let mut renderer = Some(renderer);
                 let mut device = Device::new(backend, threads);
+                if let Some(r) = &remote {
+                    device.set_remote(Box::new(r.clone()));
+                }
                 let restarted =
                     device.open(&config).and_then(|_| match device.start(renderer.take().expect("the renderer")) {
                         Ok(()) => Ok(()),
@@ -1414,7 +1430,7 @@ impl Session {
                     Ok(()) => put_device(&slot, device),
                     Err(_) => {
                         if let Some(r) = renderer
-                            && let Some(d) = dummy_device(r, spec.sample_rate, block, source)
+                            && let Some(d) = dummy_device(r, spec.sample_rate, block, source, remote.as_ref())
                         {
                             put_device(&slot, d);
                         }

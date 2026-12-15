@@ -15,7 +15,7 @@ use lm_port::Value;
 
 use super::{Screen, ScreenCx};
 use crate::actions::{
-    ActionDef, ExportMidi, ImportFiles, OpenAbout, OpenExport, OpenNewProject, OpenNotes, OpenNotices, OpenProject,
+    ActionDef, ExportMidi, ImportFiles, OpenAbout, OpenExport, OpenNewProject, OpenNotes, OpenNotices, OpenProject, OpenServers,
     REGISTRY, SaveAs, keys_of,
 };
 use crate::ui::{THEME, c, caption, tr};
@@ -56,19 +56,12 @@ pub fn screen_actions(d: Div, cx: &mut Context<Workspace>) -> Div {
         .on_action(cx.listener(|ws, _: &OpenNewProject, window, cx| open(ws, Screen::NewProject, None, window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNotes, window, cx| open(ws, Screen::Project, Some("notes"), window, cx)))
         .on_action(cx.listener(|ws, _: &OpenAbout, window, cx| open(ws, Screen::About, None, window, cx)))
+        .on_action(cx.listener(|ws, _: &OpenServers, window, cx| crate::servers::open_picker(&ws.core.clone(), window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNotices, window, cx| open(ws, Screen::Notices, None, window, cx)))
         // Import (F-PRJ-019, F-PRJ-020): the system's dialog, at the cursor
         .on_action(cx.listener(|ws, _: &ImportFiles, _window, cx| {
-            let core = ws.core.clone();
-            // the dialog is this machine's in both modes: the files chosen are this machine's, and a remote core gets
-            // them by upload
-            super::files::choose(cx, "Import (MIDI, audio)", false, true, move |paths, cx| {
-                let tick = {
-                    let p = core.read(cx).port();
-                    p.tempo_map().tick_at(p.telemetry().position.samples)
-                };
-                super::files::import_paths(&core, &paths, tick, cx);
-            });
+            // the server's files in the program's own dialog, or this computer's (uploaded); in-process the system's
+            super::files::import_dialog(&ws.core.clone(), cx);
         }))
         // Export MIDI (F-PRJ-021)
         .on_action(cx.listener(|ws, _: &ExportMidi, _window, cx| {

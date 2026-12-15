@@ -28,3 +28,6 @@ lm-gui.workspace = true
 lm-gui-plugins.workspace = true
 lm-session.workspace = true
 lm-remote.workspace = true
+# This computer's MIDI devices, forwarded to the server (clientmidi.rs)
+lm-io.workspace = true
+lm-render.workspace = true

@@ -133,7 +133,7 @@ fn opener(e: &BrowseEntry) -> Option<Opener> {
     })
 }
 
-fn kind_icon_of(k: EntryKind, open: bool, ty: Option<&str>) -> &'static str {
+pub(crate) fn kind_icon_of(k: EntryKind, open: bool, ty: Option<&str>) -> &'static str {
     match (k, ty) {
         (EntryKind::Other, Some("soundfont" | "sfz" | "gig" | "patch" | "scale" | "keymap")) => return "soundfont_file",
         (EntryKind::Other, Some("drumsynth" | "voc" | "nam")) => return "sample_file",

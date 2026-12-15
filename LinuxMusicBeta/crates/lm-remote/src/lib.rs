@@ -18,11 +18,13 @@ mod client;
 pub mod codec;
 pub mod delta;
 mod files;
+mod midi;
 mod proto;
 mod server;
 pub mod wire;
 
-pub use client::{shutdown_server, ClientConfig, Connecting, Connection, Endpoint, Held, RemotePort, Traffic};
+pub use client::{probe_server, shutdown_server, ClientConfig, Probed, Connecting, Connection, Endpoint, Held, RemotePort, Traffic};
 pub use proto::{BUILD, Mode, PROGRAM, PROTOCOL, Role, TOOL_APIS, admin_action};
 pub use files::UploadQuota;
+pub use midi::MidiForward;
 pub use server::{ClientLimits, Server, ServerConfig};

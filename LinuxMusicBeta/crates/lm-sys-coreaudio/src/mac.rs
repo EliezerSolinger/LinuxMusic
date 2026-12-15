@@ -934,3 +934,36 @@ mod tests {
         let _ = list();
     }
 }
+
+/// A Quality of Service class of the calling thread (`pthread_set_qos_class_self_np`). The audio thread is not one
+/// of them (it has the device's time-constraint workgroup): these are for threads that work for it
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Qos {
+    /// The highest class (UI and animations): above the lead thread
+    UserInteractive,
+    /// Work the user is waiting for: what the lead engine's thread uses (it is ahead of the playhead, never above
+    /// the audio thread)
+    UserInitiated,
+    Default,
+    Utility,
+    Background,
+}
+
+unsafe extern "C" {
+    fn pthread_set_qos_class_self_np(qos_class: u32, relative_priority: i32) -> i32;
+}
+
+/// Puts the calling thread in `class` (relative priority 0). Safe to call from any thread; not real-time safe (a
+/// system call): once, as the thread starts
+pub fn set_current_thread_qos(class: Qos) -> Result<()> {
+    let raw = match class {
+        Qos::UserInteractive => 0x21,
+        Qos::UserInitiated => 0x19,
+        Qos::Default => 0x15,
+        Qos::Utility => 0x11,
+        Qos::Background => 0x09,
+    };
+    // SAFETY: plain integer arguments; the call only changes the calling thread's scheduling attributes
+    let status = unsafe { pthread_set_qos_class_self_np(raw, 0) };
+    if status == 0 { Ok(()) } else { Err(CaError { call: "pthread_set_qos_class_self_np", status }) }
+}

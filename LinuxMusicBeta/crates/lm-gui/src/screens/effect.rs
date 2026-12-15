@@ -19,6 +19,7 @@ use gpui::{
 use lm_port::{BrowsePage, EditOp, Feed, Loading, NodeId, Pending, PluginInfo, Ref, Target, Topic, Value};
 
 use super::ScreenCx;
+use crate::ui::gradient::{Along, Gradient};
 use super::rack_flow::{self, COLUMNS, Home, Rect, Slot};
 use super::instrument::{
     EditorState, MenuItem, ParamHost, Popup, PresetEntry, apply_ops, cancel_target, controls_of, drag_end, drag_move,
@@ -84,11 +85,8 @@ pub(crate) fn rack_ear_with(w: f32, between: Vec<AnyElement>) -> gpui::Div {
         .items_center()
         .justify_between()
         .py(px(4.))
-        .bg(gpui::linear_gradient(
-            90.0,
-            gpui::linear_color_stop(gpui::rgb(0x2b2c30), 0.0),
-            gpui::linear_color_stop(gpui::rgb(0x1b1c1f), 1.0),
-        ))
+        .relative()
+        .gradient(Along::Right, gpui::rgb(0x2b2c30), gpui::rgb(0x1b1c1f), 0.0)
         .border_l_1()
         .border_r_1()
         .border_color(gpui::rgb(0x0e0f10))
@@ -112,11 +110,8 @@ pub(crate) fn rack_cheek() -> gpui::Div {
     div()
         .w(px(9.))
         .flex_none()
-        .bg(gpui::linear_gradient(
-            90.0,
-            gpui::linear_color_stop(gpui::rgb(0x6b4526), 0.0),
-            gpui::linear_color_stop(gpui::rgb(0x3d2613), 1.0),
-        ))
+        .relative()
+        .gradient(Along::Right, gpui::rgb(0x6b4526), gpui::rgb(0x3d2613), 0.0)
         .border_l_1()
         .border_r_1()
         .border_color(gpui::rgb(0x21140a))
@@ -199,11 +194,8 @@ fn blank_panel(w: f32, h: f32) -> AnyElement {
         .flex_col()
         .justify_between()
         .p(px(4.))
-        .bg(gpui::linear_gradient(
-            180.0,
-            gpui::linear_color_stop(gpui::rgb(0x1d1e20), 0.0),
-            gpui::linear_color_stop(gpui::rgb(0x161719), 1.0),
-        ))
+        .relative()
+        .gradient(Along::Down, gpui::rgb(0x1d1e20), gpui::rgb(0x161719), 0.0)
         .border_1()
         .border_color(gpui::rgb(0x0c0d0e))
         .child(div().flex().justify_between().child(screw()).child(screw()))

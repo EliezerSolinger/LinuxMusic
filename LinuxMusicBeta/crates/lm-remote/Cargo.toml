@@ -23,3 +23,5 @@ rustix = { workspace = true, features = ["fs"] }
 lm-port-fake.workspace = true
 lm-session.workspace = true
 lm-io.workspace = true
+# the mappings of the client-MIDI test
+lm-midimap.workspace = true

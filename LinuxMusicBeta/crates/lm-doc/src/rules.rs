@@ -166,6 +166,7 @@ pub fn project_rules() -> Vec<Rule> {
             check_routing,
         ),
         Rule::new("items", RuleKind::Check, &[types::ITEM], check_items),
+        Rule::new("frozen", RuleKind::Check, &[], check_frozen),
         Rule::new("tempo", RuleKind::Check, &[PROJECT], check_tempo),
         Rule::new("notes", RuleKind::Check, &[PROJECT], check_notes),
         Rule::new("marks", RuleKind::Check, &[PROJECT, types::MARKER, types::REGION], check_marks),
@@ -476,8 +477,7 @@ fn check_routing(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
                     Error::new("doc.send.bad_source").arg("source", source.to_string()).arg("problem", what)
                 };
                 let Some(loc) = e.loc(source) else { continue };
-                let is_insert =
-                    loc.parent == id && loc.container.len() == 1 && &*loc.container[0] == "inserts";
+                let is_insert = loc.parent == id && loc.container.len() == 1 && &*loc.container[0] == "inserts";
                 if !is_insert {
                     return Err(bad("not_an_insert_of_the_channel"));
                 }
@@ -520,6 +520,211 @@ fn check_routing(e: &mut Edit<'_>, _: &Touched) -> Result<()> {
                     colour.insert(node, 2);
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+/// The fields of a track that decide what its freeze renders: a frozen track refuses their change (docs/congelar-faixas.md
+/// 7). Everything else of the track (name, colour, volume, mute, solo, outputs, arming, its input) stays editable
+const FROZEN_LOCKED: &[&str] = &[
+    "items",
+    "instrument",
+    "noteEffects",
+    "modulators",
+    "transpose",
+    "channels",
+    "tuning",
+    "keys",
+    "ccRack",
+    "cc",
+    "baseVelocity",
+];
+
+/// The track that holds a node (the node itself when it is a track), if any
+fn owning_track(e: &Edit<'_>, id: NodeId) -> Option<NodeId> {
+    let mut at = id;
+    loop {
+        if e.type_of(at).ok()? == types::TRACK {
+            return Some(at);
+        }
+        let parent = e.loc(at)?.parent;
+        if parent == ROOT {
+            return None;
+        }
+        at = parent;
+    }
+}
+
+/// Whether a lane is of its own track's volume or mute while the freeze is before the fader (`pre`)
+fn volume_lane(e: &Edit<'_>, lane: NodeId, track: NodeId) -> bool {
+    let target = e.find(lane).and_then(|l| l.get("target"));
+    let pre = e.find(track).and_then(|t| t.get("freeze")).and_then(|f| f.get("point")).and_then(Value::as_text)
+        != Some("post");
+    pre && target.and_then(|t| ref_of(t, "node")) == Some(track)
+        && matches!(target.and_then(|t| t.get("param")).and_then(Value::as_text), Some("volume" | "mute"))
+}
+
+/// A frozen track plays its render instead of running its instrument, so what the render was made of is locked: its
+/// items, notes, instrument, note effects, their automation and modulators. A refusal is the whole transaction's
+/// (`doc.track.frozen`). The track's volume and mute (and the automation lane of its volume, while the freeze is
+/// before the fader), its outputs and its desk stay editable
+fn check_frozen(e: &mut Edit<'_>, touched: &Touched) -> Result<()> {
+    let frozen = |e: &Edit<'_>, track: NodeId| -> bool {
+        e.find(track)
+            .and_then(|t| t.get("freeze"))
+            .is_some_and(|f| !f.is_null() && f.get("on").and_then(Value::as_bool) == Some(true))
+    };
+    let refuse = |track: NodeId| Error::new("doc.track.frozen").arg("track", track.to_string());
+    for (id, type_name, paths) in &touched.changed {
+        let Some(track) = owning_track(e, *id) else { continue };
+        // (a track made by this transaction, a clone or a paste, arrives whole)
+        if !frozen(e, track) || touched.is_created(track) {
+            continue;
+        }
+        match *type_name {
+            types::TRACK => {
+                // (a lane of the list is judged as a node when it is made; one taken out of the list, whose owner
+                // is gone with it, is refused whoever owned it: the lanes of the volume are a wish, not a need)
+                let lanes_removed = touched.removed.iter().any(|(_, t)| *t == types::AUTOMATION)
+                    && paths.iter().any(|p| matches!(p.first(), Some(PathStep::Key(k)) if &**k == "automation"));
+                let point =
+                    e.find(track).and_then(|t| t.get("freeze")).and_then(|f| f.get("point")).and_then(Value::as_text);
+                let locked = lanes_removed
+                    || paths.iter().any(|p| match p.first() {
+                        Some(PathStep::Key(k)) => {
+                            FROZEN_LOCKED.contains(&&**k)
+                                // the volume is in the render (after the fader, or in the channel's); so is the
+                                // mute of a track whose sound is the channel's
+                                || (&**k == "volume" && matches!(point, Some("post" | "channel")))
+                                || (&**k == "mute" && point == Some("channel"))
+                        }
+                        _ => false,
+                    });
+                if locked {
+                    return Err(refuse(track));
+                }
+            }
+            types::OUTPUT
+            | types::TRACK_FREEZE
+            | types::TRACK_INPUT
+            | types::TRACK_MIDI_INPUT
+            | types::TRACK_MIDI_OUTPUT => {}
+            types::AUTOMATION => {
+                if !volume_lane(e, *id, track) {
+                    return Err(refuse(track));
+                }
+            }
+            _ => return Err(refuse(track)),
+        }
+    }
+    for (id, type_name) in &touched.created {
+        let Some(track) = owning_track(e, *id) else { continue };
+        if frozen(e, track)
+            && !touched.is_created(track)
+            && !matches!(
+                *type_name,
+                types::TRACK
+                    | types::OUTPUT
+                    | types::TRACK_FREEZE
+                    | types::TRACK_INPUT
+                    | types::TRACK_MIDI_INPUT
+                    | types::TRACK_MIDI_OUTPUT
+            )
+        {
+            let volume_lane = *type_name == types::AUTOMATION && volume_lane(e, *id, track);
+            if !volume_lane {
+                return Err(refuse(track));
+            }
+        }
+    }
+    check_frozen_channels(e, touched)
+}
+
+/// The fields of a channel that are before its fader: what a channel's freeze renders (docs/congelar-faixas.md 10)
+const CHANNEL_LOCKED: &[&str] = &[
+    "inserts",
+    "rack",
+    "trim",
+    "mono",
+    "width",
+    "stereo",
+    "channels",
+    "phaseLeft",
+    "phaseRight",
+    "ms",
+    "monoLeft",
+    "monoRight",
+    "modulators",
+];
+
+/// The channel that holds a node (the node itself when it is one), if any
+fn owning_channel(e: &Edit<'_>, id: NodeId) -> Option<NodeId> {
+    let mut at = id;
+    loop {
+        if e.type_of(at).ok()? == types::CHANNEL {
+            return Some(at);
+        }
+        let parent = e.loc(at)?.parent;
+        if parent == ROOT {
+            return None;
+        }
+        at = parent;
+    }
+}
+
+/// A frozen channel plays its render in place of its strip: the rack, the inserts and what they hear are locked; the
+/// fader, the pan, the mute, the solo, the sends and the output stay editable
+fn check_frozen_channels(e: &mut Edit<'_>, touched: &Touched) -> Result<()> {
+    let frozen = |e: &Edit<'_>, ch: NodeId| -> bool {
+        e.find(ch)
+            .and_then(|t| t.get("freeze"))
+            .is_some_and(|f| !f.is_null() && f.get("on").and_then(Value::as_bool) == Some(true))
+    };
+    let refuse = |ch: NodeId| Error::new("doc.channel.frozen").arg("channel", ch.to_string());
+    let live_lane = |e: &Edit<'_>, lane: NodeId, ch: NodeId| -> bool {
+        let target = e.find(lane).and_then(|l| l.get("target"));
+        target.and_then(|t| ref_of(t, "node")) == Some(ch)
+            && matches!(target.and_then(|t| t.get("param")).and_then(Value::as_text), Some("volume" | "pan"))
+    };
+    for (id, type_name, paths) in &touched.changed {
+        let Some(ch) = owning_channel(e, *id) else { continue };
+        if !frozen(e, ch) || touched.is_created(ch) {
+            continue;
+        }
+        match *type_name {
+            types::CHANNEL => {
+                let lanes_removed = touched.removed.iter().any(|(_, t)| *t == types::AUTOMATION)
+                    && paths.iter().any(|p| matches!(p.first(), Some(PathStep::Key(k)) if &**k == "automation"));
+                let locked = lanes_removed
+                    || paths
+                        .iter()
+                        .any(|p| matches!(p.first(), Some(PathStep::Key(k)) if CHANNEL_LOCKED.contains(&&**k)));
+                if locked {
+                    return Err(refuse(ch));
+                }
+            }
+            types::SEND | types::TRACK_FREEZE => {}
+            types::AUTOMATION => {
+                if !live_lane(e, *id, ch) {
+                    return Err(refuse(ch));
+                }
+            }
+            _ => return Err(refuse(ch)),
+        }
+    }
+    for (id, type_name) in &touched.created {
+        let Some(ch) = owning_channel(e, *id) else { continue };
+        if !frozen(e, ch) || touched.is_created(ch) {
+            continue;
+        }
+        let ok = match *type_name {
+            types::CHANNEL | types::SEND | types::TRACK_FREEZE => true,
+            types::AUTOMATION => live_lane(e, *id, ch),
+            _ => false,
+        };
+        if !ok {
+            return Err(refuse(ch));
         }
     }
     Ok(())

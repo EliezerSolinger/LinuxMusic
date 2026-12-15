@@ -16,6 +16,7 @@
 
 use gpui::{AnyElement, App, Context, Entity, FontWeight, Render, Subscription, Window, div, prelude::*, px};
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use lm_gui_plugins::filepick::{FileRequest, Filter, Pick, Picked};
 use lm_port::{EditOp, Label, ROOT, Target, Value};
 
 use super::ScreenCx;
@@ -208,37 +209,54 @@ impl ProjectDialog {
             .into_any_element()
     }
 
-    /// "Choose…": the system's dialog, when the files are this machine's (a remote core keeps the path field)
+    /// "Choose…": the file dialog over the core's disk (the system's, in-process)
     fn choose_button(&self, id: &'static str, open: bool, cx: &mut Context<Self>) -> Option<gpui::Stateful<gpui::Div>> {
-        if !super::files::local(&self.scx.core, cx) {
-            return None;
-        }
-        Some(button(id, tr("Choose..."), false, 0).h(px(24.)).flex_none().on_click(cx.listener(move |d, _, _, cx| {
-            let me = cx.entity().downgrade();
-            if open {
-                super::files::choose(cx, "Open project", true, false, move |paths, cx| {
-                    if let Some(p) = paths.first() {
-                        let _ = me.update(cx, |d, cx| d.open_folder(p.display().to_string(), cx));
-                    }
-                });
-            } else {
-                let current = std::path::PathBuf::from(super::palette::expand_home(&d.folder.read(cx).value()));
-                let parent = current.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-                let name = current.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string());
-                super::files::choose_new(cx, &parent, &name, move |path, cx| {
-                    let _ = me.update(cx, |d, cx| {
-                        port_action(
-                            &d.scx,
-                            "project.save_as",
-                            obj(vec![("folder", Value::text(path.display().to_string()))]),
-                            cx,
-                        );
-                        d.part = Part::State;
-                        cx.notify();
-                    });
-                });
-            }
-        })))
+        Some(button(id, tr("Choose..."), false, 0).h(px(24.)).flex_none().debug_selector(move || id.into()).on_click(
+            cx.listener(move |d, _, _, cx| {
+                let me = cx.entity().downgrade();
+                let core = d.scx.core.clone();
+                if open {
+                    let projects = core
+                        .read(cx)
+                        .port()
+                        .preferences()
+                        .get("projectsFolder")
+                        .and_then(Value::as_text)
+                        .map(std::path::PathBuf::from);
+                    let mut request = FileRequest::new(tr("Open project"), Pick::Open { multiple: false }, move |picked, cx| {
+                        let (Picked::Server(paths) | Picked::Client(paths)) = picked;
+                        if let Some(p) = paths.first() {
+                            let _ = me.update(cx, |d, cx| d.open_folder(p.display().to_string(), cx));
+                        }
+                    })
+                    .filter(Filter::new(tr("Project archives"), &["zip"]))
+                    .this_computer(false);
+                    request.start = projects;
+                    super::files::pick(&core, request, cx);
+                } else {
+                    let current = std::path::PathBuf::from(super::palette::expand_home(&d.folder.read(cx).value()));
+                    let parent = current.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+                    let name = current.file_name().map_or_else(String::new, |n| n.to_string_lossy().to_string());
+                    let request = FileRequest::new(tr("Save as"), Pick::Save { name }, move |picked, cx| {
+                        let (Picked::Server(mut paths) | Picked::Client(mut paths)) = picked;
+                        let Some(path) = paths.pop() else { return };
+                        let _ = me.update(cx, |d, cx| {
+                            port_action(
+                                &d.scx,
+                                "project.save_as",
+                                obj(vec![("folder", Value::text(path.display().to_string()))]),
+                                cx,
+                            );
+                            d.part = Part::State;
+                            cx.notify();
+                        });
+                    })
+                    .start(parent)
+                    .this_computer(false);
+                    super::files::pick(&core, request, cx);
+                }
+            }),
+        ))
     }
 
     /// Import or Export MIDI by a path typed: a file of THIS machine (a remote core gets the import by upload and

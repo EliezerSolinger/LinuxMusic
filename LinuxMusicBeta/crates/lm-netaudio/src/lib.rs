@@ -1,6 +1,7 @@
 //! LinuxMusic: audio and MIDI streaming between the server and the client's card (docs/streaming-audio.md).
 #![forbid(unsafe_code)]
 
+pub mod card;
 pub mod conceal;
 pub mod inbound;
 pub mod link;
@@ -12,6 +13,7 @@ pub mod pcm;
 pub mod playout;
 pub mod session;
 pub mod stats;
+pub mod threads;
 pub mod tee;
 
 pub use session::{

@@ -37,3 +37,27 @@ fn a_file_from_before_keeps_the_moved_values() {
     assert_eq!(prefs.int(&["backup", "autosaveMinutes"]), Some(5));
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn the_removed_light_mode_keys_are_dropped_on_loading() {
+    // `interface.lightMode` (the settings row) and `display.light` (what the pace read) are gone: there is no light
+    // mode, the program is light by itself. A file written before loses both and keeps everything else of its
+    // sections; the screen can no longer write them.
+    let dir = std::env::temp_dir().join(format!("lm-prefs-light-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("preferences.json");
+    std::fs::write(
+        &file,
+        r#"{"interface": {"lightMode": "on", "tooltips": false}, "display": {"light": "on"}}"#,
+    )
+    .unwrap();
+    let (mut prefs, error) = Preferences::load(file);
+    assert!(error.is_none());
+    assert!(prefs.get(&["interface", "lightMode"]).is_none());
+    assert!(prefs.get(&["display"]).is_none());
+    assert_eq!(prefs.bool(&["interface", "tooltips"]), Some(false), "the rest of the section is kept");
+    let written = lm_state::to_json_compact(prefs.tree()).unwrap_or_default();
+    assert!(!written.contains("lightMode") && !written.contains("light\""), "{written}");
+    assert!(prefs.set(&key(&["interface", "lightMode"]), Value::text("on")).is_err());
+    std::fs::remove_dir_all(dir).ok();
+}

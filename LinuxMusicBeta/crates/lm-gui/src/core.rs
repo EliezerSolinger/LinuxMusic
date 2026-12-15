@@ -150,12 +150,18 @@ impl Core {
             match answer {
                 lm_port::Finished::Imported(r) if wanted => {
                     self.imported.insert(id, r);
+                    // whoever waits for it looks at it in its next frame
+                    redraw = true;
                 }
                 lm_port::Finished::Entries(r) if wanted => {
                     self.entries.insert(id, r);
+                    // whoever waits for it looks at it in its next frame
+                    redraw = true;
                 }
                 lm_port::Finished::Preview(r) if wanted => {
                     self.previews.insert(id, r);
+                    // whoever waits for it looks at it in its next frame
+                    redraw = true;
                 }
                 // nobody waits for it any more (its screen closed): an error is still the user's to know
                 lm_port::Finished::Imported(Err(e)) => self.fail(e),
@@ -498,6 +504,10 @@ impl PortHost for Core {
     fn import(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource> {
         let p = self.port.import(path);
         self.expecting(p)
+    }
+
+    fn import_server(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource> {
+        Core::import_server(self, path)
     }
 
     fn take_imported(&mut self, id: RequestId) -> Option<lm_port::Result<lm_port::Resource>> {

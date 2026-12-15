@@ -51,8 +51,6 @@ pub fn defaults() -> Value {
                 ("confirmTrackRemoval", Value::bool(true)),
                 ("tooltips", Value::bool(true)),
                 ("noteNames", Value::bool(true)),
-                // Light mode (docs/cliente-leve.md): "auto" (on where the machine is small or slow), "on" or "off"
-                ("lightMode", Value::text("auto")),
                 ("loopEditMode", Value::text("buttons")),
                 ("scrollMode", Value::text("page")),
                 ("stopBehavior", Value::text("origin")),

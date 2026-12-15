@@ -151,6 +151,13 @@ pub enum Telemetry {
         node: NodeIndex,
         frames: u32,
     },
+    /// The lead engine's ring (`lead.rs`) did not have frames the node needed (the lead thread was late, or the
+    /// engines are not in the same epoch yet): they played as silence
+    LeadUnderrun {
+        generation: ProgramGen,
+        node: NodeIndex,
+        frames: u32,
+    },
     /// The master went above +24 dBFS: the output is cut (U20)
     MasterProtection {
         generation: ProgramGen,

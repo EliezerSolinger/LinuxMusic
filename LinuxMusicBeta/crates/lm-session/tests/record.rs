@@ -16,7 +16,7 @@ fn audio_track(s: &mut Session, name: &str, channel: i64) -> NodeId {
     s.document_mut()
         .transact(Label::new("test.track"), |e| {
             let input =
-                Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(channel)]))]);
+                Value::object([("device", Value::text("main")), ("channels", Value::list([Value::int(channel)]))]);
             let t = Value::object([("name", Value::text(name)), ("armed", Value::bool(true)), ("input", input)]);
             id = Some(e.insert(ROOT, "tracks", n, t)?);
             Ok(())

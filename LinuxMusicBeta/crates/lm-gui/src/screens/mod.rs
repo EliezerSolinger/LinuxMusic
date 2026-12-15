@@ -22,6 +22,7 @@ pub mod effect;
 pub mod effect_picker;
 pub mod rack_flow;
 pub mod export;
+pub mod filedialog;
 pub mod files;
 pub mod instrument;
 pub mod live;

@@ -47,6 +47,20 @@ pub(crate) fn device_channels(v: Option<&Value>) -> Vec<u16> {
     .unwrap_or_default()
 }
 
+/// The engine's input channels (0-based) a track's `input` reads: the main card's are the first, the client's card's
+/// come after them (`client_base` is where they start; none when the client's card is not in the engine, and then
+/// its channels read nothing)
+pub(crate) fn input_channels(input: &Value, client_base: Option<u16>) -> Vec<u16> {
+    let own = device_channels(input.get("channels"));
+    match input.get("device").and_then(Value::as_text) {
+        Some(lm_doc::schemas::INPUT_CLIENT) => match client_base {
+            Some(base) => own.into_iter().map(|c| base.saturating_add(c)).collect(),
+            None => Vec::new(),
+        },
+        _ => own,
+    }
+}
+
 /// A stable 64-bit number for an id (the kind letter in the top byte; numbers stay below 2^53), for the item keys
 /// of the renderer (U25) and the seeds of the nodes (C13)
 pub fn id_number(id: NodeId) -> u64 {

@@ -157,13 +157,19 @@ fn a_pre_roll_in_seconds_alone_goes_back_that_long() {
 #[test]
 fn bars_and_seconds_of_pre_roll_add_up_and_stop_at_zero() {
     let (mut control, mut dummy) = make(0);
-    install(&mut control, program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None));
+    install(
+        &mut control,
+        program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None),
+    );
     let (started, first) = record_from(&mut control, &mut dummy, 3 * BAR);
     assert_eq!(first, Some(3 * BAR));
     assert!((started - (2 * BAR - 12_000)).abs() <= 512, "one bar and a quarter second back: {started}");
     // too close to the start: it goes back only as far as zero
     let (mut control, mut dummy) = make(0);
-    install(&mut control, program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None));
+    install(
+        &mut control,
+        program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None),
+    );
     let (started, first) = record_from(&mut control, &mut dummy, BAR / 2);
     assert_eq!(first, Some(BAR / 2));
     assert!(started <= 512, "it started from the beginning of the song: {started}");

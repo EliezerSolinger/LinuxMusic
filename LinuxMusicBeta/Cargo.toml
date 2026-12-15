@@ -109,6 +109,7 @@ lm-sys-resid = { path = "crates/lm-sys-resid" }
 lm-plugin-proxy = { path = "crates/lm-plugin-proxy" }
 lm-plugin-host = { path = "crates/lm-plugin-host" }
 lm-io = { path = "crates/lm-io" }
+lm-netaudio = { path = "crates/lm-netaudio" }
 lm-compile = { path = "crates/lm-compile" }
 lm-port = { path = "crates/lm-port" }
 lm-port-fake = { path = "crates/lm-port-fake" }

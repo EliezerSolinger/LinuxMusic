@@ -332,7 +332,7 @@ pub fn chip(
         .flex_none()
         .items_center()
         .gap(px(3.))
-        .w(px(70.))
+        .w(px(86.))
         .h(px(16.))
         .px(px(4.))
         .rounded(px(2.))

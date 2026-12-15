@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+mod anticipate;
 mod automation;
 mod command;
 pub mod dummy;
@@ -22,6 +23,7 @@ mod exec;
 mod handoff;
 mod ids;
 mod install;
+pub mod lead;
 pub mod lookahead;
 pub mod midimap;
 pub mod modulation;
@@ -40,6 +42,7 @@ mod sync;
 mod telemetry;
 mod voice;
 
+pub use anticipate::{LeadConfig, LeadEngine, lead_engine};
 pub use automation::{CURVE_STEEPNESS, Curve, CurvePoint, Segment, shape};
 pub use command::{COMMAND_RING_CAPACITY, Command, CommandReceiver, CommandSender, PreviewCommand, command_ring};
 pub use dummy::Dummy;
@@ -48,6 +51,7 @@ pub use event::{Event, EventKind, Expression, NoteOut};
 pub use exec::Watch;
 pub use ids::{GUI_PORT_BASE, NodeIndex, NoteId, ParamSlot, PortIndex, PreviewId, ProducerIndex, ProgramGen, gui_port};
 pub use install::{Install, NodeCore, Relocate, Retired, Returned};
+pub use lead::{LeadReader, LeadWriter, lead_link};
 pub use lookahead::{
     BEND_PRESSURE, BEND_TIMBRE, BEND_TUNING, CUT_LAPS, CUT_MIDI, CUT_NOTES, CUT_WORK, LookaheadSpec, NoteKey,
     REPLAY_NOTES, UpMidi, UpNote, Upcoming,

@@ -268,6 +268,7 @@ pub fn all() -> impl Iterator<Item = &'static ActionSpec> {
         .iter()
         .chain(crate::arrange::ACTIONS.iter())
         .chain(crate::clips::ACTIONS.iter())
+        .chain(crate::freeze::ACTIONS.iter())
         .chain(crate::session::midi::actions::ACTIONS.iter())
         .chain(crate::session::external::ACTIONS.iter())
         .chain(crate::session::midi::actions::ACTIONS.iter())

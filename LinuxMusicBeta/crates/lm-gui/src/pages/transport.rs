@@ -6,8 +6,8 @@
 //! Everything through the port: the song's fields as `EditOp`s on the root, the transport as actions.
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, Subscription, Window,
-    anchored, deferred, div, prelude::*, px,
+    AnyElement, Context, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, Subscription,
+    Window, anchored, deferred, div, prelude::*, px,
 };
 use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -160,8 +160,11 @@ pub fn open_bars_field(
         BarsKind::CountIn => (song.count_in, 0.0),
     };
     let bars = cx.new(|cx| InputState::new(window, cx).default_value(bars_now.to_string()));
-    let seconds = (kind == BarsKind::PreRoll)
-        .then(|| cx.new(|cx| InputState::new(window, cx).default_value(pre_roll_label(0, secs_now).trim_end_matches('s').to_string())));
+    let seconds = (kind == BarsKind::PreRoll).then(|| {
+        cx.new(|cx| {
+            InputState::new(window, cx).default_value(pre_roll_label(0, secs_now).trim_end_matches('s').to_string())
+        })
+    });
     bars.update(cx, |i, cx| i.focus(window, cx));
     let mut subs = Vec::new();
     for input in std::iter::once(&bars).chain(seconds.iter()) {
@@ -183,7 +186,8 @@ pub fn apply_bars_field(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     match f.kind {
         BarsKind::CountIn => ops.push(EditOp::set(ROOT, &["transport", "metronome", "countIn"], Value::int(bars))),
         BarsKind::PreRoll => {
-            let Some(secs) = f.seconds.as_ref().map_or(Some(0.0), |s| parse_seconds(s.read(cx).value().as_ref())) else {
+            let Some(secs) = f.seconds.as_ref().map_or(Some(0.0), |s| parse_seconds(s.read(cx).value().as_ref()))
+            else {
                 return;
             };
             ops.push(EditOp::set(ROOT, &["transport", "preRoll", "bars"], Value::int(bars)));
@@ -212,8 +216,13 @@ fn bars_popover(ws: &Workspace, cx: &Context<Workspace>) -> Option<AnyElement> {
             .flex_row()
             .items_center()
             .gap(px(6.))
-            .child(div().w(px(54.)).text_size(px(11.)).child(label.to_string()))
-            .child(div().w(px(64.)).debug_selector(move || sel.into()).child(crate::ui::text_entry(Input::new(input).small())))
+            .child(div().w(px(78.)).flex_none().text_size(px(11.)).child(label.to_string()))
+            .child(
+                div()
+                    .w(px(64.))
+                    .debug_selector(move || sel.into())
+                    .child(crate::ui::text_entry(Input::new(input).small())),
+            )
             .child(div().text_size(px(11.)).child(unit.to_string()))
     };
     let mut card = div()
@@ -245,15 +254,13 @@ fn bars_popover(ws: &Workspace, cx: &Context<Workspace>) -> Option<AnyElement> {
     Some(
         deferred(
             anchored().position(f.at).snap_to_window_with_margin(px(8.)).child(
-                card.child(
-                    div().flex().justify_end().child(
-                        crate::ui::button("bars-ok", tr("OK"), false, 0).debug_selector(|| "bars-ok".into()).on_click(
-                            move |_, _, cx| {
-                                let _ = me.update(cx, |ws, cx| apply_bars_field(ws, cx));
-                            },
-                        ),
+                card.child(div().flex().justify_end().child(
+                    crate::ui::button("bars-ok", tr("OK"), false, 0).debug_selector(|| "bars-ok".into()).on_click(
+                        move |_, _, cx| {
+                            let _ = me.update(cx, |ws, cx| apply_bars_field(ws, cx));
+                        },
                     ),
-                )
+                ))
                 .on_mouse_down_out(move |_, _, cx| {
                     let _ = dismiss.update(cx, |ws, cx| {
                         ws.bars_field = None;
@@ -699,28 +706,28 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
             pre_roll > 0 || pre_roll_seconds > 0.0,
             amber,
         )
-            .debug_selector(|| "preroll".into())
-            .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll_label(pre_roll, pre_roll_seconds)])))
-            .on_click(cx.listener(move |ws, _, _, cx| {
-                // the quick steps are bars only: a pre-roll in seconds goes off at the first click
-                if pre_roll_seconds > 0.0 {
-                    let ops = vec![
-                        EditOp::set(ROOT, &["transport", "preRoll", "bars"], Value::int(0)),
-                        EditOp::set(ROOT, &["transport", "preRoll", "seconds"], Value::real(0.0).expect("zero")),
-                    ];
-                    ws.core.update(cx, |core, _| core.report(|pt| pt.apply(Label::new("Transport"), ops)));
-                    cx.notify();
-                } else {
-                    set_song(ws, &["transport", "preRoll", "bars"], Value::int(next_bars(pre_roll)), cx)
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(|ws, ev: &MouseDownEvent, window, cx| {
-                    open_bars_field(ws, BarsKind::PreRoll, ev.position, window, cx)
-                }),
-            )
-            .into_any_element(),
+        .debug_selector(|| "preroll".into())
+        .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll_label(pre_roll, pre_roll_seconds)])))
+        .on_click(cx.listener(move |ws, _, _, cx| {
+            // the quick steps are bars only: a pre-roll in seconds goes off at the first click
+            if pre_roll_seconds > 0.0 {
+                let ops = vec![
+                    EditOp::set(ROOT, &["transport", "preRoll", "bars"], Value::int(0)),
+                    EditOp::set(ROOT, &["transport", "preRoll", "seconds"], Value::real(0.0).expect("zero")),
+                ];
+                ws.core.update(cx, |core, _| core.report(|pt| pt.apply(Label::new("Transport"), ops)));
+                cx.notify();
+            } else {
+                set_song(ws, &["transport", "preRoll", "bars"], Value::int(next_bars(pre_roll)), cx)
+            }
+        }))
+        .on_mouse_down(
+            MouseButton::Right,
+            cx.listener(|ws, ev: &MouseDownEvent, window, cx| {
+                open_bars_field(ws, BarsKind::PreRoll, ev.position, window, cx)
+            }),
+        )
+        .into_any_element(),
         chip("countin", tr("Count-in").to_uppercase(), Some(count_in.to_string()), count_in > 0, amber)
             .debug_selector(|| "countin".into())
             .tooltip(tip_text(trf("Count-in {0}", &[&count_in])))
@@ -812,7 +819,7 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
         );
     }
     let columns = if chips.len() > 6 { 4 } else { 3 };
-    let annunciators = div().flex().flex_row().flex_wrap().w(px(70. * columns as f32)).gap_y(px(2.)).children(chips);
+    let annunciators = div().flex().flex_row().flex_wrap().w(px(86. * columns as f32)).gap_y(px(2.)).children(chips);
 
     let display = window_frame(
         edge,

@@ -371,7 +371,7 @@ fn monitoring_is_outside_the_pdc() {
         e.set(
             voice,
             &[k("input")],
-            Value::object([("device", text("in")), ("channels", Value::list([Value::int(1)]))]),
+            Value::object([("device", text("main")), ("channels", Value::list([Value::int(1)]))]),
         )?;
         e.set(voice, &[k("armed")], Value::bool(true))
     });

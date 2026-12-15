@@ -23,7 +23,6 @@
 //! glides); the DC gain is kept below 1 after the rounding (a gain `g` closer to 1 than `2^-20` cannot be resolved in
 //! `f32`, so `1 - g` is floored there).
 
-use crate::numeric::flush;
 use core::f64::consts::PI;
 
 /// `ln(1000)`: 60 dB as a natural-log amplitude ratio.
@@ -179,43 +178,18 @@ pub fn period_gain(f1: f64, t60: f64) -> f64 {
 }
 
 /// Second-order sections of the loss filter.
-pub const LOSS_SECTIONS: usize = 3;
+pub const LOSS_SECTIONS: usize = 4;
 
 /// Passivity margin: `|H(w)| <= exp(-PASSIVE_MARGIN)` at every frequency (nepers). Also the floor of the fundamental's
 /// loss per pass, which caps the T60 at `LN_1000 / (PASSIVE_MARGIN f_1)` (690 s at 1 kHz).
 pub const PASSIVE_MARGIN: f64 = 1e-5;
 
-/// Largest pole or zero radius of a section (the real-root bound of the triangle).
-const RADIUS_MAX: f64 = 0.9995;
-/// Largest `|d2|` (and `|n2|`): the radius of a complex pair is `sqrt(C2)`.
-const C2: f64 = 0.999;
-/// The same bounds for the zeros: a zero close to the unit circle makes a notch whose phase swings, which the loop's
-/// dispersion design cannot follow, so the zeros keep to a smaller radius.
-const RADIUS_MAX_N: f64 = 0.985;
-const C2_N: f64 = 0.97;
-
-/// Starts of a fresh fit: at least `MIN_STARTS` are always tried (the best of them is kept), up to `RESTARTS` until a
-/// start is exact.
-const RESTARTS: usize = 24;
-const MIN_STARTS: usize = 2;
-/// Kicks of the basin hopping after the starts.
-const HOPS: usize = 14;
-
 /// Points of the grid the passivity peak is searched on (refined afterwards).
 const GRID: usize = 128;
 /// Most partials a loss fit takes.
 const MAX_TARGETS: usize = 64;
-/// Parameters of the fit: four per section (`u_d`, `v_d`, `u_n`, `v_n`) and the loss offset.
-const NP: usize = 4 * LOSS_SECTIONS + 1;
-/// Residuals: one per partial and one for the phase bound.
-/// Rows of the dense floor: the passivity grid's points and three around each section's pole angle.
-const FLOOR_ROWS: usize = GRID + 3 * LOSS_SECTIONS;
-const NR: usize = MAX_TARGETS + 1 + FLOOR_ROWS;
 /// Number of points of a dense floor (the angles `pi i / (FLOOR_POINTS - 1)`, see [`fit_loss_floored`]).
 pub const FLOOR_POINTS: usize = GRID;
-/// Weight of the floor rows at a section's pole (a resonance: the thing the floor is there to stop).
-const POLE_FLOOR_WEIGHT: f64 = 0.0;
-
 /// One second-order section of the loss shape: `N(z) / D(z)`, `N = 1 + n[0] z^-1 + n[1] z^-2`,
 /// `D = 1 + d[0] z^-1 + d[1] z^-2`. A pole at `D = 0` inside the unit circle is a resonance of the loss.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -229,17 +203,6 @@ pub struct Section {
 impl Section {
     /// No section: `N = D = 1`.
     pub const UNITY: Section = Section { n: [0.0; 2], d: [0.0; 2] };
-
-    /// From the free parameters `x = [u_d, v_d, u_n, v_n]`: `d2 = C2 tanh v_d`, `d1 = (1 + d2) C1 tanh u_d`, and the
-    /// same for the zeros. Every real `x` gives a section with both roots inside the unit circle.
-    fn from_params(x: &[f64; 4]) -> Section {
-        let d2 = C2 * libm::tanh(x[1]);
-        let n2 = C2_N * libm::tanh(x[3]);
-        Section {
-            d: [(1.0 + d2) * RADIUS_MAX * libm::tanh(x[0]), d2],
-            n: [(1.0 + n2) * RADIUS_MAX_N * libm::tanh(x[2]), n2],
-        }
-    }
 
     /// `ln |N/D|` at the trigonometric values of the angle (the magnitude only: the fit's inner loop).
     fn mag_trig(s: &Section, c1: f64, s1: f64, c2: f64, s2: f64) -> f64 {
@@ -421,303 +384,9 @@ pub fn onepole_phase_delay(p: f64, w: f64) -> f64 {
     libm::atan2(p * libm::sin(w), 1.0 - p * libm::cos(w)) / w
 }
 
-/// The residuals of a loss fit: `sqrt(weight) (N(w_k) - L_k) / L_k` per partial, and the phase bound at the fundamental.
-struct Problem<'a> {
-    w: &'a [f64],
-    l: &'a [f64],
-    wt: &'a [f64],
-    /// Targets that only ask for at least that much loss (a negative weight on entry).
-    floor: [bool; MAX_TARGETS],
-    w1: f64,
-    max_delay: f64,
-    /// `cos w, sin w, cos 2w, sin 2w` of each target.
-    tr: [[f64; 4]; MAX_TARGETS],
-    /// the passivity grid: the fit's offset is kept above its peak on it (exact peak in `finish`).
-    grid: &'a Grid,
-    /// Least loss (nepers) at each grid angle, `0` where none is asked (a one-sided row of the residual).
-    dense: [f64; GRID],
-    /// Weight of the dense floor's grid rows.
-    fw: f64,
-}
-
-/// The sections, and the loss offset that keeps the passivity margin.
-fn unpack(x: &[f64; NP]) -> ([Section; LOSS_SECTIONS], f64) {
-    let mut sec = [Section::UNITY; LOSS_SECTIONS];
-    for (i, s) in sec.iter_mut().enumerate() {
-        let p = [x[4 * i], x[4 * i + 1], x[4 * i + 2], x[4 * i + 3]];
-        *s = Section::from_params(&p);
-    }
-    (sec, x[NP - 1])
-}
-
-impl Problem<'_> {
-    /// The loss offset in nepers: the fit's, raised to the passivity bound if it is below it.
-    fn offset(sec: &[Section; LOSS_SECTIONS], lam: f64, grid: &Grid) -> f64 {
-        lam.max(peak_log(sec, grid) + PASSIVE_MARGIN)
-    }
-
-    /// Writes the residuals; returns their sum of squares.
-    fn resid(&self, x: &[f64; NP], out: &mut [f64; NR]) -> f64 {
-        let (sec, lam) = unpack(x);
-        let mut peak = f64::MIN;
-        let mut vals = [0.0f64; GRID];
-        for i in 0..GRID {
-            vals[i] = cascade_mag_trig(&sec, self.grid.c1[i], self.grid.s1[i], self.grid.c2[i], self.grid.s2[i]);
-            peak = peak.max(vals[i]);
-        }
-        // a sharp resonance falls between the grid's points: look at each section's pole angle and a pole-width
-        // either side of it (the radius gives the width)
-        let mut extra = [(0.0f64, 0.0f64); 3 * LOSS_SECTIONS];
-        for (j, s) in sec.iter().enumerate() {
-            let r = libm::sqrt(s.d[1].max(0.0));
-            if r > 0.0 {
-                let c = (-s.d[0] / (2.0 * r)).clamp(-1.0, 1.0);
-                let th = libm::acos(c);
-                let width = 1.0 - r;
-                for (q, w) in [th, th - width, th + width].into_iter().enumerate() {
-                    let w = w.clamp(0.0, PI);
-                    let v = cascade_mag(&sec, w);
-                    peak = peak.max(v);
-                    extra[3 * j + q] = (w, v);
-                }
-            }
-        }
-        let lam = lam.max(peak + PASSIVE_MARGIN);
-        let mut cost = 0.0;
-        for k in 0..self.w.len() {
-            let t = self.tr[k];
-            let nep = lam - cascade_mag_trig(&sec, t[0], t[1], t[2], t[3]);
-            let r = if self.floor[k] && nep >= self.l[k] { 0.0 } else { self.wt[k].max(0.0).sqrt() * (nep - self.l[k]) / self.l[k] };
-            out[k] = r;
-            cost += r * r;
-        }
-        // the dense floor: no band, resonance included, is allowed to lose less than the loss asked above the partials
-        let base = self.w.len() + 1;
-        let fw = self.fw.sqrt();
-        let pw = POLE_FLOOR_WEIGHT.sqrt();
-        let step = PI / (GRID - 1) as f64;
-        for i in 0..GRID {
-            let need = self.dense[i];
-            let r = if need > 0.0 && lam - vals[i] < need { fw * (lam - vals[i] - need) / need } else { 0.0 };
-            out[base + i] = r;
-            cost += r * r;
-        }
-        for (j, &(w, v)) in extra.iter().enumerate() {
-            let pos = (w / step).clamp(0.0, (GRID - 1) as f64);
-            let (i0, fr) = (pos as usize, pos - (pos as usize) as f64);
-            let need = self.dense[i0] * (1.0 - fr) + self.dense[(i0 + 1).min(GRID - 1)] * fr;
-            let r = if need > 0.0 && lam - v < need { pw * (lam - v - need) / need } else { 0.0 };
-            out[base + GRID + j] = r;
-            cost += r * r;
-        }
-        let tau = -cascade_at(&sec, self.w1).1 / self.w1;
-        let over = 100.0 * ((tau - self.max_delay) / self.max_delay).max(0.0);
-        out[self.w.len()] = over;
-        cost + over * over
-    }
-}
-
-/// Solves `a b = rhs` in place by Gaussian elimination with partial pivoting; `false` if singular.
-fn solve(a: &mut [[f64; NP]; NP], rhs: &mut [f64; NP]) -> bool {
-    for c in 0..NP {
-        let piv = (c..NP).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap_or(c);
-        if a[piv][c].abs() < 1e-300 {
-            return false;
-        }
-        a.swap(c, piv);
-        rhs.swap(c, piv);
-        for r in c + 1..NP {
-            let f = a[r][c] / a[c][c];
-            for k in c..NP {
-                a[r][k] -= f * a[c][k];
-            }
-            rhs[r] -= f * rhs[c];
-        }
-    }
-    for r in (0..NP).rev() {
-        let mut s = rhs[r];
-        for k in r + 1..NP {
-            s -= a[r][k] * rhs[k];
-        }
-        rhs[r] = s / a[r][r];
-    }
-    true
-}
-
-/// Levenberg-Marquardt on the residuals of `p`, from `x` (improved in place; the cost never rises).
-fn levenberg(p: &Problem, x: &mut [f64; NP]) {
-    let m = p.w.len() + 1 + FLOOR_ROWS;
-    let mut r = [0.0f64; NR];
-    let mut c = p.resid(x, &mut r);
-    let mut mu = 1e-3;
-    for _ in 0..60 {
-        let mut jac = [[0.0f64; NP]; NR];
-        for j in 0..NP {
-            let h = 1e-7 * (1.0 + x[j].abs());
-            let mut xp = *x;
-            xp[j] += h;
-            let mut rp = [0.0f64; NR];
-            p.resid(&xp, &mut rp);
-            for i in 0..m {
-                jac[i][j] = (rp[i] - r[i]) / h;
-            }
-        }
-        let mut a = [[0.0f64; NP]; NP];
-        let mut g = [0.0f64; NP];
-        for i in 0..m {
-            for j in 0..NP {
-                g[j] += jac[i][j] * r[i];
-                for k in 0..NP {
-                    a[j][k] += jac[i][j] * jac[i][k];
-                }
-            }
-        }
-        let mut accepted = false;
-        for _ in 0..20 {
-            let mut aa = a;
-            let mut b = [0.0f64; NP];
-            for j in 0..NP {
-                aa[j][j] += mu * (a[j][j] + 1e-12);
-                b[j] = -g[j];
-            }
-            if !solve(&mut aa, &mut b) {
-                mu *= 10.0;
-                continue;
-            }
-            let mut xn = *x;
-            for j in 0..NP {
-                xn[j] += b[j];
-            }
-            let mut rn = [0.0f64; NR];
-            let cn = p.resid(&xn, &mut rn);
-            if cn < c {
-                let gain = c - cn;
-                *x = xn;
-                r = rn;
-                c = cn;
-                mu = (mu / 3.0).max(1e-12);
-                accepted = true;
-                if gain <= 1e-10 * c.max(1e-30) {
-                    return;
-                }
-                break;
-            }
-            mu *= 4.0;
-        }
-        if !accepted {
-            return;
-        }
-    }
-}
-
-/// The best pair of one-poles to the per-pass gains (the weighted fit of the earlier design): returns the loss
-/// offset `lambda` (`-ln g` plus the one-poles' `-ln(1 - p)`, so the loss is `lambda + sum 0.5 ln(1 - 2 p cos w + p^2)`)
-/// and the two poles, each `0 <= p <= p_max`.
-fn fit_onepoles(targets: &[(f64, f64)], weights: &[f64], p_max: f64) -> (f64, [f64; 2]) {
-    let mut lk = [0.0f64; MAX_TARGETS];
-    let n = targets.len().min(MAX_TARGETS);
-    for k in 0..n {
-        lk[k] = (-libm::log(targets[k].1.clamp(1e-12, 1.0 - 1e-12))).max(1e-9);
-    }
-    // the loss of one pole at every target (`onepole_loss_nepers`, with the cosines and the `ln(1 - p)` shared:
-    // identical values, the same operations in the same order)
-    let mut cw = [0.0f64; MAX_TARGETS];
-    for k in 0..n {
-        cw[k] = libm::cos(targets[k].0);
-    }
-    let pole_loss = |p: f64, out: &mut [f64; MAX_TARGETS]| {
-        let l1p = libm::log(1.0 - p);
-        for k in 0..n {
-            out[k] = 0.5 * libm::log(1.0 - 2.0 * p * cw[k] + p * p) - l1p;
-        }
-    };
-    let weight = {
-        let mut om = [0.0f64; MAX_TARGETS];
-        for k in 0..n {
-            om[k] = weights[k].max(0.0) / (lk[k] * lk[k]);
-        }
-        om
-    };
-    // the cost of a pair of poles given their per-target losses; returns (cost, lambda)
-    let eval = |m1: &[f64; MAX_TARGETS], m2: &[f64; MAX_TARGETS]| -> (f64, f64) {
-        let (mut num, mut den) = (0.0, 0.0);
-        let mut mu = [0.0f64; MAX_TARGETS];
-        for k in 0..n {
-            mu[k] = m1[k] + m2[k];
-            num += weight[k] * (lk[k] - mu[k]);
-            den += weight[k];
-        }
-        let lambda = (num / den).max(MIN_LOSS * 1.5);
-        let mut cost = 0.0;
-        for k in 0..n {
-            let m = lambda + mu[k];
-            let e = (m - lk[k]) / lk[k];
-            cost += weights[k].max(0.0) * e * e;
-        }
-        (cost, lambda)
-    };
-    let p_max = p_max.clamp(0.0, 0.999);
-    const STEPS: usize = 24;
-    let at = |i: usize| {
-        let u = i.min(STEPS) as f64 / STEPS as f64;
-        p_max * u * u
-    };
-    // scan pairs p1 <= p2 on a grid denser near 0
-    let mut grid = [[0.0f64; MAX_TARGETS]; STEPS + 1];
-    for (i, row) in grid.iter_mut().enumerate() {
-        pole_loss(at(i), row);
-    }
-    let (mut bi, mut bj, mut bc) = (0usize, 0usize, f64::INFINITY);
-    for i in 0..=STEPS {
-        for j in i..=STEPS {
-            let (c, _) = eval(&grid[i], &grid[j]);
-            if c < bc {
-                bc = c;
-                bi = i;
-                bj = j;
-            }
-        }
-    }
-    let (mut p1, mut p2) = (at(bi), at(bj));
-    let (mut m1, mut m2) = (grid[bi], grid[bj]);
-    let gr = 0.618_033_988_749_894_9;
-    for _round in 0..3 {
-        for which in 0..2 {
-            let cur = if which == 0 { p1 } else { p2 };
-            let idx = |p: f64| (libm::sqrt(p / p_max.max(1e-12)) * STEPS as f64) as usize;
-            let k = idx(cur);
-            let (mut lo, mut hi) = (at(k.saturating_sub(1)), at(k + 1));
-            let mut ma = [0.0f64; MAX_TARGETS];
-            let mut mb = [0.0f64; MAX_TARGETS];
-            for _ in 0..30 {
-                let x1 = hi - gr * (hi - lo);
-                let x2 = lo + gr * (hi - lo);
-                pole_loss(x1, &mut ma);
-                pole_loss(x2, &mut mb);
-                let (c1, c2) = if which == 0 { (eval(&ma, &m2).0, eval(&mb, &m2).0) } else { (eval(&m1, &ma).0, eval(&m1, &mb).0) };
-                if c1 < c2 {
-                    hi = x2;
-                } else {
-                    lo = x1;
-                }
-            }
-            let x = 0.5 * (lo + hi);
-            let mut mx = [0.0f64; MAX_TARGETS];
-            pole_loss(x, &mut mx);
-            let better = if which == 0 { eval(&mx, &m2).0 <= eval(&m1, &m2).0 } else { eval(&m1, &mx).0 <= eval(&m1, &m2).0 };
-            if better {
-                if which == 0 {
-                    p1 = x;
-                    m1 = mx;
-                } else {
-                    p2 = x;
-                    m2 = mx;
-                }
-            }
-        }
-    }
-    let (_, lambda) = eval(&m1, &m2);
-    (lambda, [p1, p2])
+/// The loss offset in nepers: the fit's, raised to the passivity bound if it is below it.
+fn offset(sec: &[Section; LOSS_SECTIONS], lam: f64, grid: &Grid) -> f64 {
+    lam.max(peak_log(sec, grid) + PASSIVE_MARGIN)
 }
 
 /// The largest pole for which one pole's phase delay at `w1` stays within `max_delay` samples.
@@ -739,7 +408,7 @@ pub fn max_pole_for_delay(w1: f64, max_delay: f64) -> f64 {
 
 /// The loss of a fit's sections as a [`LossFit`] with the passivity bound applied to its gain.
 fn finish(sec: [Section; LOSS_SECTIONS], lam: f64, grid: &Grid, rms_rel_err: f64) -> LossFit {
-    let lam = Problem::offset(&sec, lam, grid);
+    let lam = offset(&sec, lam, grid);
     LossFit { g: libm::exp(-lam), sec, rms_rel_err }
 }
 
@@ -767,54 +436,422 @@ pub fn refit_loss(targets: &[(f64, f64)], weights: &[f64], w1: f64, max_delay: f
     fit_core(targets, weights, w1, max_delay, Some(prev), None)
 }
 
-/// The coefficients `x` of a fit (the inverse of [`Section::from_params`]), with the loss offset `-ln g`.
-fn params_of(fit: &LossFit) -> [f64; NP] {
-    let atanh = |v: f64| {
-        let v = v.clamp(-1.0 + 1e-13, 1.0 - 1e-13);
-        0.5 * libm::log((1.0 + v) / (1.0 - v))
-    };
-    let mut x = [0.0f64; NP];
-    for i in 0..LOSS_SECTIONS {
-        let s = fit.sec[i];
-        let (d2, n2) = (s.d[1], s.n[1]);
-        x[4 * i] = atanh(s.d[0] / ((1.0 + d2) * RADIUS_MAX));
-        x[4 * i + 1] = atanh(d2 / C2);
-        x[4 * i + 2] = atanh(s.n[0] / ((1.0 + n2) * RADIUS_MAX_N));
-        x[4 * i + 3] = atanh(n2 / C2_N);
-    }
-    x[NP - 1] = -libm::log(fit.g);
-    x
-}
-
 /// Starts the fit from the one-poles (and, when no previous fit is given, from perturbed copies of it until one is
 /// exact: the loss fit has local minima, and a single descent from the one-poles can stall far from the targets).
 /// The perturbations come from a fixed sequence, so a design is reproducible.
-fn fit_core(targets: &[(f64, f64)], weights: &[f64], w1: f64, max_delay: f64, prev: Option<&LossFit>, dense_in: Option<&[f64]>) -> LossFit {
-    // first without the dense floor's grid rows (the fit is then the same problem at every rate, and exact); only a
-    // fit that loses too little somewhere the floor asks for loss (a resonance between the targets) is made again with
-    // them (they cost a few percent of the partials' accuracy, and make it rate-dependent at that level)
-    let Some(d) = dense_in else { return fit_core_w(targets, weights, w1, max_delay, prev, None, 0.0) };
-    let good = |f: &LossFit| floor_kept(f, d) && fit_error(f, targets, weights) < GOOD_FIT;
-    let score = |f: &LossFit| fit_error(f, targets, weights) + if floor_kept(f, d) { 0.0 } else { 1.0 };
-    let mut best: Option<LossFit> = None;
-    for fw in FLOOR_WEIGHTS {
-        let f = fit_core_w(targets, weights, w1, max_delay, prev, dense_in, fw);
-        if good(&f) {
-            return f;
-        }
-        if best.as_ref().is_none_or(|b| score(&f) < score(b)) {
-            best = Some(f);
-        }
-    }
-    best.unwrap_or(LossFit::flat(1.0 - 1e-3))
+// ---------------------------------------------------------------------------------------------------------------
+// The shelf fit and the dead band: a structured loss filter with one optimum.
+//
+// The loss of a string loop has two parts. In the band of the partials it is a smooth, slowly rising curve of frequency
+// (the T60 falls from the fundamental to the top of the string's range by a factor of a few). Above the top partial the
+// design asks for a floor (the physical `f^2` extension of the decay: nothing above the range may ring on).
+//
+// A general second-order cascade can imitate the partials' curve in many ways (13 coefficients for about 20 smooth
+// targets: pole-zero pairs that nearly cancel, sections that swap), and a fit with that freedom has no isolated optimum:
+// what it returns moves with the last bit of its input. And a fit asked for both the partials and the floor trades one
+// against the other, differently at every rate.
+//
+// So the two jobs are separate. The floor is met by the last section, `dead_band`: a Butterworth low-pass of the second
+// order (a closed form), whose corner is the highest one that still loses at every grid angle at least what the floor asks
+// (the loss of the low-pass is `0.5 ln(1 + (tan(w/2)/tan(w_c/2))^4)`, so the corner follows from each point of the floor
+// at once). Its loss in the band of the partials is known exactly and is taken out of the targets. The rest is fitted
+// by *shelves*: each is a real pole `p_i` and a real zero `q_i` (`ln |1 - p e^{-jw}| - ln |1 - q e^{-jw}|`), a smooth step
+// of the loss at the corner `1 - p_i` whose height is the gap between the pole's and the zero's `a = -ln(1 - root)`. The
+// corners sit at fixed places relative to the fundamental, so the loss is `lam + sum_i h_i phi_i(w)` for small heights,
+// the offset and the heights are the only unknowns, and with the penalties of the passivity and of the phase delay as
+// smooth one-sided terms the problem is convex with one minimum: a Levenberg-Marquardt from zero heights finds it.
+
+/// Corners of the shelves, from `CORNER_LO` to `CORNER_HI` times the fundamental's angle (but at most `CORNER_TOP` rad).
+const CORNER_LO: f64 = 1.1;
+const CORNER_HI: f64 = 18.0;
+const CORNER_TOP: f64 = 0.8;
+/// Shelves: a pole and a zero each, two of each to a section (so `SHELVES / 2` of the sections; the last is the dead
+/// band). More shelves fit the partials closer, and make the fit's minimum less sharp: with four, a 1e-12 change of its
+/// input moves the loss by under 1e-7 (five: 2e-5, six: 5e-4).
+const SHELVES: usize = 4;
+/// Coordinates: the offset and the heights.
+const NH: usize = 1 + SHELVES;
+const A_MIN: f64 = 1e-4;
+/// The largest root, `1 - e^{-A_MAX}` = 0.9995.
+const A_MAX: f64 = 7.6;
+const SHELF_ITERS: usize = 100;
+/// Rows that keep the loss below the fundamental at least what the floor asks there (at `0 ..= 0.9` of its angle).
+const LOW_ROWS: usize = 4;
+/// The most rows the problem has (no allocation: a design made on the audio thread, in the slow path, must not allocate).
+const ROWS_MAX: usize = MAX_TARGETS + 1 + GRID + SHELVES + LOW_ROWS;
+const GN_POLISH: usize = 4;
+
+fn root_of(a: f64) -> f64 {
+    1.0 - libm::exp(-a.clamp(A_MIN, A_MAX))
 }
 
-/// Weights of the floor's grid rows tried in turn (see `fit_core`).
-const FLOOR_WEIGHTS: [f64; 3] = [0.01, 0.1, 0.5];
+/// The dead band: its section (the monic `N / D`), its gain and the corner's `tan(w_c / 2)`.
+struct DeadBand {
+    sec: Section,
+    gain: f64,
+    omega_c: f64,
+}
 
-/// Fit error that counts as good: the weighted rms relative error of the T60 of the partials, measured on the filter as
-/// it stands (after the passivity bound has raised its gain).
-const GOOD_FIT: f64 = 0.03;
+impl DeadBand {
+    /// No dead band: the identity.
+    const NONE: DeadBand = DeadBand { sec: Section::UNITY, gain: 1.0, omega_c: f64::INFINITY };
+
+    /// The corner from the floor: `dense[i]` is the least loss at the angle `pi i / (GRID - 1)`; only the angles above
+    /// `w_top` (the highest fitted partial, where the loss asked is `l_top`) count.
+    fn from_floor(dense: &[f64], w_top: f64, l_top: f64) -> DeadBand {
+        let step = PI / (GRID - 1) as f64;
+        let mut omega_c = f64::INFINITY;
+        for (i, &need) in dense.iter().enumerate() {
+            let w = step * i as f64;
+            // what the shelves leave to it: the floor above the loss they hold past the top partial (flat, the last
+            // corner being at the top of the band)
+            let excess = need - l_top;
+            if excess > 0.0 && w > w_top && w < PI * 0.999 {
+                // `0.5 ln(1 + x^4) >= excess` for `x = tan(w/2) / omega_c`
+                let x_min = libm::pow(libm::exp(2.0 * excess) - 1.0, 0.25);
+                omega_c = omega_c.min(libm::tan(0.5 * w) / x_min);
+            }
+        }
+        if !omega_c.is_finite() {
+            return Self::NONE;
+        }
+        let r2 = core::f64::consts::SQRT_2;
+        let (o, o2) = (omega_c, omega_c * omega_c);
+        let den = 1.0 + r2 * o + o2;
+        DeadBand {
+            sec: Section { n: [2.0, 1.0], d: [2.0 * (o2 - 1.0) / den, (1.0 - r2 * o + o2) / den] },
+            gain: o2 / den,
+            omega_c,
+        }
+    }
+
+    /// The loss in nepers at the angle `w`.
+    fn loss(&self, w: f64) -> f64 {
+        if !self.omega_c.is_finite() {
+            return 0.0;
+        }
+        let x = libm::tan(0.5 * w) / self.omega_c;
+        0.5 * libm::log(1.0 + x * x * x * x)
+    }
+}
+
+/// The shelves' corners as the coordinates `a = -ln(1 - p)` of their poles, for a fundamental at the angle `w1`: a
+/// geometric series from just under it up to where the partials end (or `CORNER_TOP` rad: a root nearer the origin than
+/// that is no corner of a loss, and the shelves would pile up on one place).
+fn corner_coordinates(w1: f64) -> [f64; SHELVES] {
+    let lo = CORNER_LO * w1;
+    let hi = (CORNER_HI * w1).min(CORNER_TOP).max(3.0 * lo);
+    let mut a = [0.0f64; SHELVES];
+    for i in 0..SHELVES {
+        let corner = lo * libm::pow(hi / lo, i as f64 / (SHELVES - 1) as f64);
+        a[i] = (-libm::log(corner.min(0.9))).clamp(A_MIN, A_MAX);
+    }
+    a
+}
+
+/// The sections of shelves (poles `p`, zeros `q`) and a dead band, and the fit they make with the offset `lam`.
+fn assemble(p: &[f64; SHELVES], q: &[f64; SHELVES], dead: &DeadBand, lam: f64, grid: &Grid) -> LossFit {
+    // the roots, packed two to a section: `(1 - r1 z^-1)(1 - r2 z^-1) = 1 - (r1 + r2) z^-1 + r1 r2 z^-2`
+    let (mut poles, mut zeros) = (*p, *q);
+    poles.sort_by(|a, b| a.total_cmp(b));
+    zeros.sort_by(|a, b| a.total_cmp(b));
+    let pack = |roots: &[f64], i: usize| -> [f64; 2] {
+        match (roots.get(2 * i), roots.get(2 * i + 1)) {
+            (Some(&a), Some(&b)) => [-(a + b), a * b],
+            (Some(&a), None) => [-a, 0.0],
+            _ => [0.0, 0.0],
+        }
+    };
+    let mut sec = [Section::UNITY; LOSS_SECTIONS];
+    for (i, s) in sec.iter_mut().enumerate().take(LOSS_SECTIONS - 1) {
+        *s = Section { d: pack(&poles, i), n: pack(&zeros, i) };
+    }
+    sec[LOSS_SECTIONS - 1] = dead.sec;
+    // `H = g prod N / D`: the dead band's gain goes into `g`
+    finish(sec, lam - libm::log(dead.gain), grid, 0.0)
+}
+
+/// The smooth fit problem of the shelves.
+struct ShelfProblem<'a> {
+    w: &'a [f64],
+    /// What the shelves are to supply at each target: the asked loss less the dead band's.
+    l: &'a [f64],
+    wt: &'a [f64],
+    floor: &'a [bool],
+    w1: f64,
+    max_delay: f64,
+    grid_c: [f64; GRID],
+    low_need: f64,
+    l_min: f64,
+    /// The phase delay of the dead band at the fundamental, samples (the shelves' share of the bound is what is left)
+    dead_tau: f64,
+    /// The corners' `a`.
+    a: [f64; SHELVES],
+}
+
+impl ShelfProblem<'_> {
+    fn roots(&self, h: &[f64]) -> ([f64; SHELVES], [f64; SHELVES]) {
+        let (mut p, mut q) = ([0.0; SHELVES], [0.0; SHELVES]);
+        for i in 0..SHELVES {
+            p[i] = root_of(self.a[i]);
+            q[i] = root_of(self.a[i] - h[i]);
+        }
+        (p, q)
+    }
+
+    /// `ln |D / N|` of the shelves at the angle with cosine `c`.
+    fn shape(p: &[f64; SHELVES], q: &[f64; SHELVES], c: f64) -> f64 {
+        let (mut num, mut den) = (1.0, 1.0);
+        for i in 0..SHELVES {
+            num *= 1.0 - 2.0 * p[i] * c + p[i] * p[i];
+            den *= 1.0 - 2.0 * q[i] * c + q[i] * q[i];
+        }
+        0.5 * libm::log(num / den)
+    }
+
+    fn rows(&self) -> usize {
+        self.w.len() + 1 + GRID + SHELVES + LOW_ROWS
+    }
+
+    /// The residuals at `x = [lam, h...]`: the targets' relative errors (a smooth one-sided row for a floor target), the
+    /// phase delay at the fundamental, the passivity at every grid point, a faint ridge on the heights (which makes the
+    /// minimum strict) and the loss below the fundamental.
+    fn eval(&self, x: &[f64; NH], out: &mut [f64]) {
+        let (p, q) = self.roots(&x[1..]);
+        let lam = x[0];
+        let eps = 1e-3;
+        let below = |d: f64| 0.5 * (libm::sqrt(d * d + eps * eps) - d);
+        let n = self.w.len();
+        for k in 0..n {
+            let nep = lam + Self::shape(&p, &q, libm::cos(self.w[k]));
+            let d = (nep - self.l[k]) / self.l[k];
+            out[k] = if self.floor[k] { -self.wt[k].sqrt() * below(d) } else { self.wt[k].sqrt() * d };
+        }
+        let tau = self.dead_tau
+            + (0..SHELVES)
+                .map(|i| onepole_phase_delay(p[i], self.w1) - onepole_phase_delay(q[i], self.w1))
+                .sum::<f64>();
+        let v = (tau - self.max_delay) / self.max_delay;
+        out[n] = 100.0 * 0.5 * (libm::sqrt(v * v + eps * eps) + v);
+        for i in 0..GRID {
+            let nep = lam + Self::shape(&p, &q, self.grid_c[i]);
+            out[n + 1 + i] = 10.0 * below((nep - 0.02 * self.l_min) / self.l_min);
+        }
+        for i in 0..SHELVES {
+            out[n + 1 + GRID + i] = 1e-4 * x[1 + i];
+        }
+        for j in 0..LOW_ROWS {
+            let w = 0.9 * self.w1 * j as f64 / (LOW_ROWS - 1) as f64;
+            let nep = lam + Self::shape(&p, &q, libm::cos(w));
+            out[n + 1 + GRID + SHELVES + j] =
+                if self.low_need > 0.0 { -below((nep - self.low_need) / self.low_need) } else { 0.0 };
+        }
+    }
+
+    fn cost(&self, x: &[f64; NH], buf: &mut [f64]) -> f64 {
+        self.eval(x, buf);
+        buf[..self.rows()].iter().map(|r| r * r).sum()
+    }
+
+    /// Levenberg-Marquardt from zero heights: the minimum of the convex problem.
+    fn solve(&self, mut x: [f64; NH]) -> [f64; NH] {
+        let rows = self.rows();
+        let mut r = [0.0f64; ROWS_MAX];
+        let mut c = self.cost(&x, &mut r);
+        let mut mu = 1e-3;
+        for _ in 0..SHELF_ITERS {
+            let mut jac = [[0.0f64; NH]; ROWS_MAX];
+            for j in 0..NH {
+                let h = 1e-6 * (1.0 + x[j].abs());
+                let (mut xp, mut xm) = (x, x);
+                xp[j] += h;
+                xm[j] -= h;
+                let (mut rp, mut rm) = ([0.0f64; ROWS_MAX], [0.0f64; ROWS_MAX]);
+                self.eval(&xp, &mut rp);
+                self.eval(&xm, &mut rm);
+                for i in 0..rows {
+                    jac[i][j] = (rp[i] - rm[i]) / (2.0 * h);
+                }
+            }
+            let mut a = [[0.0f64; NH]; NH];
+            let mut g = [0.0f64; NH];
+            for i in 0..rows {
+                for j in 0..NH {
+                    g[j] += jac[i][j] * r[i];
+                    for k in 0..NH {
+                        a[j][k] += jac[i][j] * jac[i][k];
+                    }
+                }
+            }
+            let mut accepted = false;
+            let mut converged = false;
+            for _ in 0..30 {
+                let mut aa = a;
+                let mut b = [0.0f64; NH];
+                for j in 0..NH {
+                    aa[j][j] += mu * (a[j][j] + 1e-12);
+                    b[j] = -g[j];
+                }
+                if !solve_small(&mut aa, &mut b) {
+                    mu *= 10.0;
+                    continue;
+                }
+                let mut xn = x;
+                for j in 0..NH {
+                    xn[j] += b[j];
+                }
+                let mut rn = [0.0f64; ROWS_MAX];
+                let cn = self.cost(&xn, &mut rn);
+                if cn < c {
+                    let step = b.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+                    x = xn;
+                    r = rn;
+                    c = cn;
+                    mu = (mu / 3.0).max(1e-12);
+                    accepted = true;
+                    converged = step <= 1e-13;
+                    break;
+                }
+                mu *= 4.0;
+            }
+            if !accepted || converged {
+                break;
+            }
+        }
+        // the last steps are Gauss-Newton steps taken as they come: the cost no longer tells a better point from a worse
+        // one (its noise is above what the flat directions of the problem change it by), the normal equations still do
+        for _ in 0..GN_POLISH {
+            self.eval(&x, &mut r);
+            let mut jac = [[0.0f64; NH]; ROWS_MAX];
+            for j in 0..NH {
+                let h = 1e-6 * (1.0 + x[j].abs());
+                let (mut xp, mut xm) = (x, x);
+                xp[j] += h;
+                xm[j] -= h;
+                let (mut rp, mut rm) = ([0.0f64; ROWS_MAX], [0.0f64; ROWS_MAX]);
+                self.eval(&xp, &mut rp);
+                self.eval(&xm, &mut rm);
+                for i in 0..rows {
+                    jac[i][j] = (rp[i] - rm[i]) / (2.0 * h);
+                }
+            }
+            let mut a = [[0.0f64; NH]; NH];
+            let mut b = [0.0f64; NH];
+            for i in 0..rows {
+                for j in 0..NH {
+                    b[j] -= jac[i][j] * r[i];
+                    for k in 0..NH {
+                        a[j][k] += jac[i][j] * jac[i][k];
+                    }
+                }
+            }
+            if !solve_small(&mut a, &mut b) {
+                break;
+            }
+            let mut xn = x;
+            for j in 0..NH {
+                xn[j] += b[j];
+            }
+            // taken unless it makes the cost worse by more than the noise of its evaluation
+            let (c0, c1) = (self.cost(&x, &mut r), self.cost(&xn, &mut r));
+            if c1 > c0 * (1.0 + 1e-9) {
+                break;
+            }
+            x = xn;
+        }
+        x
+    }
+}
+
+/// The loss fit (see above).
+fn fit_core(
+    targets: &[(f64, f64)],
+    weights: &[f64],
+    w1: f64,
+    max_delay: f64,
+    _prev: Option<&LossFit>,
+    dense_in: Option<&[f64]>,
+) -> LossFit {
+    let n = targets.len().min(MAX_TARGETS);
+    if n == 0 {
+        return LossFit::flat(1.0 - 1e-3);
+    }
+    let grid = Grid::new();
+    let (mut w, mut l, mut wt) = ([0.0f64; MAX_TARGETS], [0.0f64; MAX_TARGETS], [0.0f64; MAX_TARGETS]);
+    let mut floor = [false; MAX_TARGETS];
+    for k in 0..n {
+        w[k] = targets[k].0;
+        l[k] = (-libm::log(targets[k].1.clamp(1e-12, 1.0 - 1e-12))).max(1e-9);
+        wt[k] = weights[k].abs();
+        floor[k] = weights[k] < 0.0;
+    }
+    let w_top = w[..n].iter().copied().fold(0.0, f64::max);
+    let l_top = (0..n).filter(|&k| w[k] == w_top).map(|k| l[k]).fold(0.0, f64::max);
+    let dead = dense_in.map_or(DeadBand::NONE, |d| DeadBand::from_floor(d, w_top, l_top));
+    // what the shelves are to supply: the asked loss less the dead band's (kept above a small share of it)
+    let mut l_shelf = [0.0f64; MAX_TARGETS];
+    for k in 0..n {
+        l_shelf[k] = (l[k] - dead.loss(w[k])).max(0.05 * l[k]);
+    }
+    let low_need = dense_in.map_or(0.0, |d| d[0].max(0.0));
+    let l_min = l_shelf[..n].iter().copied().fold(f64::MAX, f64::min);
+    let a = corner_coordinates(w1);
+    // the weighted mean of the targets' losses: where the offset starts
+    let (mut num, mut den) = (0.0, 0.0);
+    for k in 0..n {
+        if !floor[k] {
+            num += wt[k] / l_shelf[k];
+            den += wt[k] / (l_shelf[k] * l_shelf[k]);
+        }
+    }
+    let lam0 = if den > 0.0 { num / den } else { l_min };
+    let prob = ShelfProblem {
+        w: &w[..n],
+        l: &l_shelf[..n],
+        wt: &wt[..n],
+        floor: &floor[..n],
+        w1,
+        max_delay,
+        grid_c: grid.c1,
+        low_need,
+        l_min,
+        dead_tau: -dead.sec.arg(w1) / w1,
+        a,
+    };
+    let mut x0 = [0.0f64; NH];
+    x0[0] = lam0;
+    let x = prob.solve(x0);
+    let (p, q) = prob.roots(&x[1..]);
+    let fit = assemble(&p, &q, &dead, x[0], &grid);
+    LossFit { rms_rel_err: fit_error(&fit, targets, weights), ..fit }
+}
+
+/// Solves a small system in place (Gaussian elimination with partial pivoting); `false` if singular.
+fn solve_small(a: &mut [[f64; NH]; NH], rhs: &mut [f64; NH]) -> bool {
+    for c in 0..NH {
+        let piv = (c..NH).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs())).unwrap_or(c);
+        if a[piv][c].abs() < 1e-300 {
+            return false;
+        }
+        a.swap(c, piv);
+        rhs.swap(c, piv);
+        for r in c + 1..NH {
+            let f = a[r][c] / a[c][c];
+            for k in c..NH {
+                a[r][k] -= f * a[c][k];
+            }
+            rhs[r] -= f * rhs[c];
+        }
+    }
+    for i in (0..NH).rev() {
+        let mut v = rhs[i];
+        for k in i + 1..NH {
+            v -= a[i][k] * rhs[k];
+        }
+        rhs[i] = v / a[i][i];
+    }
+    true
+}
 
 fn fit_error(fit: &LossFit, targets: &[(f64, f64)], weights: &[f64]) -> f64 {
     let (mut num, mut den) = (0.0, 0.0);
@@ -830,149 +867,56 @@ fn fit_error(fit: &LossFit, targets: &[(f64, f64)], weights: &[f64]) -> f64 {
     libm::sqrt(num / den.max(1e-12))
 }
 
-/// True if `fit` loses at least half of what the dense floor asks, everywhere on a fine grid.
-fn floor_kept(fit: &LossFit, dense: &[f64]) -> bool {
-    const FINE: usize = 4096;
-    let step = PI / (GRID - 1) as f64;
-    for i in 0..FINE {
-        let w = PI * (i as f64 + 0.5) / FINE as f64;
-        let pos = w / step;
-        let (i0, fr) = (pos as usize, pos - (pos as usize) as f64);
-        let need = dense[i0.min(GRID - 1)] * (1.0 - fr) + dense[(i0 + 1).min(GRID - 1)] * fr;
-        if need > 0.0 && fit.nepers(w) < 0.5 * need {
-            return false;
-        }
-    }
-    true
-}
-
-fn fit_core_w(targets: &[(f64, f64)], weights: &[f64], w1: f64, max_delay: f64, prev: Option<&LossFit>, dense_in: Option<&[f64]>, fw: f64) -> LossFit {
-    let n = targets.len().min(MAX_TARGETS);
-    if n == 0 {
-        return LossFit::flat(1.0 - 1e-3);
-    }
-    let grid = Grid::new();
-    let (lam0, p) = fit_onepoles(&targets[..n], &weights[..n], max_pole_for_delay(w1, max_delay));
-    // `-ln(1 - p)` is part of the one-poles' loss: the fit's offset is the loss without it
-    let lam_start = lam0 - p.iter().map(|&q| libm::log(1.0 - q)).sum::<f64>();
-    let mut l = [0.0f64; MAX_TARGETS];
-    let mut wt = [0.0f64; MAX_TARGETS];
-    let mut floor = [false; MAX_TARGETS];
-    let mut w = [0.0f64; MAX_TARGETS];
-    for k in 0..n {
-        w[k] = targets[k].0;
-        l[k] = (-libm::log(targets[k].1.clamp(1e-12, 1.0 - 1e-12))).max(1e-9);
-        wt[k] = weights[k].abs();
-        floor[k] = weights[k] < 0.0;
-    }
-    let mut tr = [[0.0f64; 4]; MAX_TARGETS];
-    for k in 0..n {
-        tr[k] = [libm::cos(w[k]), libm::sin(w[k]), libm::cos(2.0 * w[k]), libm::sin(2.0 * w[k])];
-    }
-    let mut dense = [0.0f64; GRID];
-    if let Some(d) = dense_in {
-        for (o, v) in dense.iter_mut().zip(d) {
-            *o = v.max(0.0);
-        }
-    }
-    let problem = Problem { w: &w[..n], l: &l[..n], wt: &wt[..n], floor, w1, max_delay, tr, grid: &grid, dense, fw };
-    let weight_sum: f64 = wt[..n].iter().sum::<f64>().max(1e-12);
-    // the one-poles as the start: `d1 = -p`, no zeros, and their offset
-    let mut x_start = [0.0f64; NP];
-    for i in 0..LOSS_SECTIONS {
-        x_start[4 * i] = pole_param(p.get(i).copied().unwrap_or(0.0));
-    }
-    x_start[NP - 1] = lam_start;
-    let mut best_x = x_start;
-    let mut best_c = f64::INFINITY;
-    let run = |x0: [f64; NP], best_x: &mut [f64; NP], best_c: &mut f64| {
-        let mut x = x0;
-        levenberg(&problem, &mut x);
-        let c = problem.resid(&x, &mut [0.0f64; NR]);
-        if c < *best_c {
-            *best_c = c;
-            *best_x = x;
-        }
-    };
-    match prev {
-        Some(f) => run(params_of(f), &mut best_x, &mut best_c),
-        None => {
-            // deterministic restarts: an exact fit (rms 0.4 %) ends the search
-            const EXACT: f64 = 0.015 * 0.015;
-            let mut seed = 0x9E37_79B9_7F4A_7C15u64;
-            for start in 0..RESTARTS {
-                let mut x0 = x_start;
-                if start > 0 {
-                    for v in x0.iter_mut().take(NP - 1) {
-                        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                        *v += ((seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 2.0;
-                    }
-                }
-                run(x0, &mut best_x, &mut best_c);
-                if best_c <= EXACT * weight_sum && start >= MIN_STARTS {
-                    break;
-                }
-            }
-            // basin hopping: small kicks around the best so far, each a descent (the fit's local minima sit close
-            // together, and a start that is merely near one is often a few percent short of the best)
-            for _ in 0..HOPS {
-                if best_c <= EXACT * weight_sum {
-                    break;
-                }
-                let mut x0 = best_x;
-                for v in x0.iter_mut().take(NP - 1) {
-                    seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                    *v += ((seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.6;
-                }
-                let bx = best_x;
-                run(x0, &mut best_x, &mut best_c);
-                let _ = bx;
-            }
-        }
-    }
-    let x = best_x;
-    let (sec, lam) = unpack(&x);
-    let mut out = [0.0f64; NR];
-    let cost = problem.resid(&x, &mut out);
-    let phase_ok = -cascade_at(&sec, w1).1 / w1 <= max_delay * (1.0 + 1e-3);
-    if phase_ok && cost.is_finite() {
-        return finish(sec, lam, &grid, libm::sqrt((cost - out[n] * out[n]) / weight_sum));
-    }
-    // the fit broke the phase bound: the one-poles, which respect it, with their own offset
-    let mut x1 = [0.0f64; NP];
-    for i in 0..LOSS_SECTIONS {
-        x1[4 * i] = pole_param(p.get(i).copied().unwrap_or(0.0));
-    }
-    x1[NP - 1] = lam_start;
-    let mut out1 = [0.0f64; NR];
-    let cost1 = problem.resid(&x1, &mut out1);
-    finish(unpack(&x1).0, lam_start, &grid, libm::sqrt((cost1 - out1[n] * out1[n]) / weight_sum))
-}
-
-/// The free parameter `u_d` whose section has `d1 = -p` (and `d2 = 0`).
-fn pole_param(p: f64) -> f64 {
-    let x = (p / RADIUS_MAX).clamp(0.0, 0.999_999);
-    0.5 * libm::log((1.0 - x) / (1.0 + x))
-}
-
 /// [`fit_loss_weighted`] with every target weighted equally.
 pub fn fit_loss(targets: &[(f64, f64)], w1: f64, max_delay: f64) -> LossFit {
     let ones = [1.0f64; MAX_TARGETS];
     fit_loss_weighted(targets, &ones[..targets.len().min(MAX_TARGETS)], w1, max_delay)
 }
 
-/// The runtime loop filter: gain (slewed, for damping) times the sections, each in transposed direct form II.
+/// The runtime loop filter: gain (slewed, for damping) times the sections.
+///
+/// A section whose roots are all real (the shelves of the fit) is run as two first-order sections in *delta form*. The
+/// roots of a loss filter sit a hair from `z = 1` (a corner at a few hundred hertz at 192 kHz is `1 - p` = 1e-3), and in
+/// the coefficients of a biquad (`d1` near -2, `d2` near 1) a single-precision rounding is as large as the difference of
+/// the pole and the zero that makes the shelf (a loss error of 3 % at 192 kHz). With `a = 1 - p` and `b = 1 - q`,
+/// `y = x + u`, `u[n] = (1 - a) u[n-1] + (b - a) x[n-1]` carries only the small numbers, each with its full relative
+/// precision. The other sections (complex roots: the dead band's) are transposed direct form II.
 #[derive(Clone, Copy, Debug)]
 pub struct LossFilter {
     g_now: f32,
     g_target: f32,
     slew: f32,
-    /// Numerator coefficients `n1, n2` of each section (the leading 1 is implicit).
+    /// Per section: delta form (two first-order sections) or direct form
+    delta: [bool; LOSS_SECTIONS],
+    /// Delta form: the pole's `a`, the gap `b - a` of the zero's, per first-order section (two to a section), and the state
+    /// `u` and the last input
+    fa: [[f32; 2]; LOSS_SECTIONS],
+    fg: [[f32; 2]; LOSS_SECTIONS],
+    fu: [[f32; 2]; LOSS_SECTIONS],
+    fx: [[f32; 2]; LOSS_SECTIONS],
+    /// Direct form
     n: [[f32; 2]; LOSS_SECTIONS],
-    /// Denominator coefficients `d1, d2` of each section.
     d: [[f32; 2]; LOSS_SECTIONS],
-    /// Transposed direct form II states of each section.
     s: [[f32; 2]; LOSS_SECTIONS],
+    /// The fit's sections, in double precision (for `coefficients` and `dc_gain`)
+    sec: [Section; LOSS_SECTIONS],
+}
+
+/// The two roots of `1 + c1 z^-1 + c2 z^-2`, as `1 - r` (`a`), when they are real; the smaller first.
+fn deltas(c1: f64, c2: f64) -> Option<[f64; 2]> {
+    // with `z = 1 - a`: `a^2 - (2 + c1) a + (1 + c1 + c2) = 0` (both terms are small and exact when the roots are near 1)
+    let (sum, prod) = (2.0 + c1, 1.0 + c1 + c2);
+    let disc = sum * sum - 4.0 * prod;
+    if disc < 0.0 {
+        return None;
+    }
+    let r = libm::sqrt(disc);
+    // the larger root by the sum, the smaller from the product: no cancellation
+    let big = 0.5 * (sum + libm::copysign(r, sum));
+    let small = if big != 0.0 { prod / big } else { 0.0 };
+    let mut out = [small, big];
+    out.sort_by(|a, b| a.total_cmp(b));
+    Some(out)
 }
 
 impl LossFilter {
@@ -982,9 +926,15 @@ impl LossFilter {
             g_now: 0.0,
             g_target: 0.0,
             slew: 0.0,
+            delta: [false; LOSS_SECTIONS],
+            fa: [[0.0; 2]; LOSS_SECTIONS],
+            fg: [[0.0; 2]; LOSS_SECTIONS],
+            fu: [[0.0; 2]; LOSS_SECTIONS],
+            fx: [[0.0; 2]; LOSS_SECTIONS],
             n: [[0.0; 2]; LOSS_SECTIONS],
             d: [[0.0; 2]; LOSS_SECTIONS],
             s: [[0.0; 2]; LOSS_SECTIONS],
+            sec: [Section::UNITY; LOSS_SECTIONS],
         };
         f.set(fit, rate_hz);
         f.g_now = f.g_target;
@@ -997,9 +947,23 @@ impl LossFilter {
     /// designs' gains would run the loop at the wrong gain for a few milliseconds: several dB too loud or too quiet,
     /// the more so the higher the rate (a note's first pitch set on a string still at its open-string design).
     pub fn set(&mut self, fit: &LossFit, rate_hz: f64) {
+        self.sec = fit.sec;
         for i in 0..LOSS_SECTIONS {
-            self.n[i] = [fit.sec[i].n[0] as f32, fit.sec[i].n[1] as f32];
-            self.d[i] = [fit.sec[i].d[0] as f32, fit.sec[i].d[1] as f32];
+            let s = fit.sec[i];
+            match (deltas(s.d[0], s.d[1]), deltas(s.n[0], s.n[1])) {
+                (Some(a), Some(b)) => {
+                    self.delta[i] = true;
+                    for j in 0..2 {
+                        self.fa[i][j] = a[j] as f32;
+                        self.fg[i][j] = (b[j] - a[j]) as f32;
+                    }
+                }
+                _ => {
+                    self.delta[i] = false;
+                    self.n[i] = [s.n[0] as f32, s.n[1] as f32];
+                    self.d[i] = [s.d[0] as f32, s.d[1] as f32];
+                }
+            }
         }
         self.g_target = (fit.g as f32).min((1.0 - MIN_LOSS) as f32);
         self.g_now = self.g_target;
@@ -1011,32 +975,30 @@ impl LossFilter {
         self.g_target
     }
 
-    /// Numerator and denominator coefficients `([n1, n2], [d1, d2])` of section `i` as the filter holds them (`f32`,
-    /// in `f64`).
+    /// The coefficients `(n, d)` of section `i` as the fit gave them (double precision).
     pub fn coefficients(&self, i: usize) -> ([f64; 2], [f64; 2]) {
-        let n = self.n[i];
-        let d = self.d[i];
-        ([f64::from(n[0]), f64::from(n[1])], [f64::from(d[0]), f64::from(d[1])])
+        (self.sec[i].n, self.sec[i].d)
     }
 
-    /// The gain the loop settles to (damping multiplies it).
+    /// New gain target (the damper); the gain glides to it.
     pub fn set_gain_target(&mut self, g: f32) {
         self.g_target = g.min((1.0 - MIN_LOSS) as f32);
     }
 
-    /// The DC gain after rounding to `f32`, in `f64` (must stay below 1).
+    /// DC gain of the whole filter (the gain target times the sections').
     pub fn dc_gain(&self) -> f64 {
         let mut g = f64::from(self.g_target);
-        for i in 0..LOSS_SECTIONS {
-            let (n, d) = (&self.n[i], &self.d[i]);
-            g *= (1.0 + f64::from(n[0]) + f64::from(n[1])) / (1.0 + f64::from(d[0]) + f64::from(d[1]));
+        for s in &self.sec {
+            g *= (1.0 + s.n[0] + s.n[1]) / (1.0 + s.d[0] + s.d[1]);
         }
         g
     }
 
-    /// Silence the state (the gain is kept).
+    /// Clears the state; the gain goes to its target at once.
     pub fn reset(&mut self) {
         self.s = [[0.0; 2]; LOSS_SECTIONS];
+        self.fu = [[0.0; 2]; LOSS_SECTIONS];
+        self.fx = [[0.0; 2]; LOSS_SECTIONS];
         self.g_now = self.g_target;
     }
 
@@ -1046,13 +1008,28 @@ impl LossFilter {
         self.g_now += (self.g_target - self.g_now) * self.slew;
         let mut v = self.g_now * x;
         for i in 0..LOSS_SECTIONS {
-            let y = flush(v + self.s[i][0]);
-            self.s[i][0] = flush(self.n[i][0] * v - self.d[i][0] * y + self.s[i][1]);
-            self.s[i][1] = flush(self.n[i][1] * v - self.d[i][1] * y);
-            v = y;
+            if self.delta[i] {
+                for j in 0..2 {
+                    // y = x + u; u' = (1 - a) u + (b - a) x
+                    let u = self.fu[i][j];
+                    let y = v + u;
+                    self.fu[i][j] = flush64f(u - self.fa[i][j] * u + self.fg[i][j] * v);
+                    v = y;
+                }
+            } else {
+                let y = flush64f(v + self.s[i][0]);
+                self.s[i][0] = flush64f(self.n[i][0] * v - self.d[i][0] * y + self.s[i][1]);
+                self.s[i][1] = flush64f(self.n[i][1] * v - self.d[i][1] * y);
+                v = y;
+            }
         }
         v
     }
+}
+
+#[inline]
+fn flush64f(x: f32) -> f32 {
+    if x.abs() < f32::MIN_POSITIVE { 0.0 } else { x }
 }
 
 /// Two pi.
@@ -1073,7 +1050,7 @@ mod tests {
 
     fn one_poles(g: f64, p1: f64, p2: f64) -> LossFit {
         let one = |p: f64| Section { n: [0.0; 2], d: [-p, 0.0] };
-        LossFit { g, sec: [one(p1), one(p2), Section::UNITY], rms_rel_err: 0.0 }
+        LossFit { g, sec: [one(p1), one(p2), Section::UNITY, Section::UNITY], rms_rel_err: 0.0 }
     }
 
     #[test]
@@ -1088,36 +1065,26 @@ mod tests {
     }
 
     #[test]
-    fn section_roots_stay_inside_the_unit_circle() {
-        // every coefficient pair the parametrisation can give: z^2 + a1 z + a2 has its roots inside (Schur-Cohn)
-        let mut seed = 12345u64;
-        for _ in 0..20000 {
-            let mut x = [0.0f64; 4];
-            for v in &mut x {
-                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-                *v = ((seed >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 16.0;
-            }
-            let s = Section::from_params(&x);
-            for c in [s.d, s.n] {
-                assert!(c[1].abs() < 1.0 && c[0].abs() < 1.0 + c[1], "{x:?} -> {s:?}");
-            }
-        }
-    }
-
-    #[test]
     fn fit_recovers_a_model_curve_exactly() {
-        // targets generated by the filter family itself
-        let fit0 = one_poles(0.9985 * 0.65, 0.35, 0.0); // unity DC: the loss is never negative
-        let fs = 48000.0;
-        let f1 = 110.0;
+        // targets generated by the filter family itself: shelves at the fit's corners
+        let (fs, f1) = (48000.0, 110.0);
+        let w1 = TWO_PI * f1 / fs;
+        let a = corner_coordinates(w1);
+        let h = [0.004, 0.012, -0.003, 0.006];
+        let (mut p, mut q) = ([0.0; SHELVES], [0.0; SHELVES]);
+        for i in 0..SHELVES {
+            p[i] = root_of(a[i]);
+            q[i] = root_of(a[i] - h[i]);
+        }
+        let fit0 = assemble(&p, &q, &DeadBand::NONE, 0.015, &Grid::new());
         let t: Vec<(f64, f64)> = (1..=20)
             .map(|k| {
                 let w = TWO_PI * f1 * k as f64 / fs;
                 (w, libm::exp(-fit0.nepers(w)))
             })
             .collect();
-        let fit = fit_loss(&t, TWO_PI * f1 / fs, 0.125 * fs / f1);
-        assert!(fit.rms_rel_err < 1e-2, "{fit:?}");
+        let fit = fit_loss(&t, w1, 0.125 * fs / f1);
+        assert!(fit.rms_rel_err < 1e-3, "{fit:?}");
         for k in [1usize, 5, 10, 20] {
             let w = TWO_PI * f1 * k as f64 / fs;
             assert!((fit.t60_at(f1, w) / fit0.t60_at(f1, w) - 1.0).abs() < 1e-2);
@@ -1129,11 +1096,16 @@ mod tests {
         // T60 = 1 / (1/t0 + (f/fc)^2 / t1): constant-rate plus frequency-squared loss; two poles follow it
         let fs = 48000.0;
         for &(f1, t0) in &[(41.2, 12.0), (110.0, 6.0), (440.0, 3.0), (1000.0, 1.5)] {
-            let nmax = ((0.45 * fs / f1) as usize).min(20);
             let t60 = |f: f64| 1.0 / (1.0 / t0 + (f / 900.0) * (f / 900.0) / 3.0);
+            // the partials that live long enough to be fitted: the design gives the ones that die within a tenth of a second
+            // (a hundredfold more loss than the fundamental's) to the dead band and the floor
+            let nmax =
+                (((0.45 * fs / f1) as usize).min(20)).min((1..=20).take_while(|&k| t60(f1 * k as f64) >= 0.1).count());
             let t: Vec<(f64, f64)> =
                 (1..=nmax).map(|k| (TWO_PI * f1 * k as f64 / fs, period_gain(f1, t60(f1 * k as f64)))).collect();
-            let fit = fit_loss(&t, TWO_PI * f1 / fs, 0.125 * fs / f1);
+            // the weights the design gives (the fundamental carries eight times a high partial's)
+            let weights: Vec<f64> = (1..=nmax).map(|k| if k == 1 { 8.0 } else { 3.0 + 6.0 / k as f64 }).collect();
+            let fit = fit_loss_weighted(&t, &weights, TWO_PI * f1 / fs, 0.125 * fs / f1);
             for k in 1..=nmax {
                 let f = f1 * k as f64;
                 if t60(f) < 0.02 {
@@ -1177,8 +1149,9 @@ mod tests {
     fn runtime_filter_is_the_design() {
         // a steady sine through the runtime filter: its gain and phase delay are the design's at that frequency
         let fs = 48000.0;
-        let t: Vec<(f64, f64)> =
-            (1..=12).map(|k| (TWO_PI * 200.0 * k as f64 / fs, period_gain(200.0, 2.0 / (1.0 + 0.1 * k as f64)))).collect();
+        let t: Vec<(f64, f64)> = (1..=12)
+            .map(|k| (TWO_PI * 200.0 * k as f64 / fs, period_gain(200.0, 2.0 / (1.0 + 0.1 * k as f64))))
+            .collect();
         let fit = fit_loss(&t, TWO_PI * 200.0 / fs, 0.125 * fs / 200.0);
         let mut f = LossFilter::new(&fit, fs);
         for &k in &[1.0f64, 4.0, 9.0] {

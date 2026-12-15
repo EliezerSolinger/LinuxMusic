@@ -33,7 +33,7 @@ fn seed(port: &mut dyn CorePort, path: &[&str], value: Value) {
 }
 
 /// A headless app context on the real text system and the headless Metal renderer
-fn context() -> HeadlessAppContext {
+pub(crate) fn context() -> HeadlessAppContext {
     let text = Arc::new(gpui_apple::AppleTextSystem::new());
     HeadlessAppContext::with_platform(text, Arc::new(()), || gpui_platform::current_headless_renderer())
 }
@@ -109,7 +109,7 @@ fn real_port(root: &Path, saved: bool) -> Box<dyn CorePort> {
     Box::new(lm_session::LocalPort::new(session))
 }
 
-fn mouse(cx: &mut HeadlessAppContext, w: AnyWindowHandle, at: Point<Pixels>, button: Option<MouseButton>, down: bool) {
+pub(crate) fn mouse(cx: &mut HeadlessAppContext, w: AnyWindowHandle, at: Point<Pixels>, button: Option<MouseButton>, down: bool) {
     let event = match (down, button) {
         (true, Some(b)) => PlatformInput::MouseDown(MouseDownEvent {
             position: at,

@@ -463,7 +463,8 @@ pub fn entry_id(page: BrowsePage, key: &str) -> EntryId {
     h.update(key.as_bytes());
     let mut b = [0u8; 8];
     b.copy_from_slice(&h.finalize().as_bytes()[..8]);
-    EntryId(u64::from_le_bytes(b) >> 1)
+    // 53 bits: an id crosses the network as a JSON integer, which is exact only up to 2^53 (`state.json.int_out_of_range`)
+    EntryId(u64::from_le_bytes(b) >> 11)
 }
 
 fn entry_of(item: &Item, favorite: bool, tags: &[String]) -> BrowseEntry {

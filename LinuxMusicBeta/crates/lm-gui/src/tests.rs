@@ -2837,6 +2837,8 @@ fn a_forgotten_request_leaves_no_answer(cx: &mut TestAppContext) {
 }
 
 mod effect_picker;
+mod freeze_shots;
 mod keymap_tests;
 mod instrument_shots;
+mod remote_shots;
 mod shots;

@@ -17,6 +17,7 @@
 mod alloc;
 mod catalog;
 mod core;
+mod frozen;
 mod items;
 mod keys;
 mod map;

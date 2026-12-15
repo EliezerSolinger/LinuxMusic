@@ -382,7 +382,7 @@ pub fn project(doc: &mut Document, tracks: usize) -> Result<()> {
                 node = node.with(
                     "input",
                     Value::object([
-                        ("device", Value::text("in")),
+                        ("device", Value::text("main")),
                         ("channels", Value::list([int((i % 8) as i64 + 1)])),
                     ]),
                 );

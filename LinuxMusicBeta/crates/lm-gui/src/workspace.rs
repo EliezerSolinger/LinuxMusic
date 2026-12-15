@@ -117,7 +117,23 @@ impl Render for Hosted {
         if self.activation.is_none() {
             self.activation = Some(lm_gui_plugins::guard_activation(self.core.clone(), window, cx));
         }
-        div().size_full().child(self.view.clone()).child(lm_gui_plugins::release_guard(self.core.downgrade()))
+        div()
+            .size_full()
+            .child(self.view.clone())
+            .child(lm_gui_plugins::release_guard(self.core.downgrade()))
+            .children(crate::overlay::current(window, cx).map(|v| {
+                div()
+                    .id("file-scrim-detached")
+                    .absolute()
+                    .top(px(0.))
+                    .left(px(0.))
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(gpui::rgba(THEME.scrim))
+                    .child(v)
+            }))
     }
 }
 
@@ -307,7 +323,6 @@ impl DockEdge {
 
 impl Workspace {
     pub fn new(port: Box<dyn CorePort>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        lm_gui_plugins::pace::set_machine(cx, &lm_gui_plugins::pace::Machine::here().with_gpu(window.gpu_specs().as_ref()));
         let core = cx.new(|cx| Core::new(port, cx));
         let weak = cx.weak_entity();
         let composition = cx.new(|cx| CompositionPage::new(core.clone(), weak.clone(), cx));
@@ -382,6 +397,8 @@ impl Workspace {
             zooms: Vec::new(),
             _activation: activation,
         };
+        // the program's own file dialog answers for the files of the core's disk
+        crate::screens::filedialog::install(cx.weak_entity(), ws.core.clone(), window, cx);
         // what is there at the start is not news: only the notices that come later float
         let first = ws.core.update(cx, |core, _| core.port_mut().notices());
         ws.seen_notices = first.iter().map(|n| (n.id, n.repeats)).collect();
@@ -864,13 +881,23 @@ impl Workspace {
     fn finish(&mut self, what: Pending, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm = None;
         match what {
+            // what becomes of the server (stop it, or leave it running) is decided before the window goes
             Pending::Quit => {
                 self.closing(false, cx);
-                cx.quit()
+                let core = self.core.clone();
+                crate::servers::closing(&core, window, |cx| cx.quit(), cx)
             }
             Pending::Close => {
                 self.closing(false, cx);
-                window.remove_window()
+                let (core, handle) = (self.core.clone(), window.window_handle());
+                crate::servers::closing(
+                    &core,
+                    window,
+                    move |cx| {
+                        let _ = handle.update(cx, |_, window, _| window.remove_window());
+                    },
+                    cx,
+                )
             }
             Pending::Run(id, params) => self.run(&id, params, cx),
         }
@@ -1060,6 +1087,10 @@ impl Render for Workspace {
                 ws.open(Screen::About, None, window, cx);
             }))
             .on_action(cx.listener(|ws, _: &CloseModal, window, cx| {
+                if crate::overlay::dismiss(cx) {
+                    cx.notify();
+                    return;
+                }
                 if ws.confirm.take().is_none() {
                     ws.open.retain(|(s, _)| s.placement() != Placement::Modal);
                 }
@@ -1126,6 +1157,7 @@ impl Render for Workspace {
                 crate::screens::piano_roll::kit::capture(cx.weak_entity(), Self::splitter_move, Self::splitter_up)
             }))
             .children(modal.map(|v| scrim("modal-scrim").child(v)))
+            .children(crate::overlay::current(window, cx).map(|v| scrim("file-scrim").child(v)))
             .children(confirm.map(|what| self.render_confirm(what, cx)))
             .children(self.learning_banner(cx))
             .children((!self.toasts.is_empty()).then(|| self.render_toasts(cx)))
@@ -1145,20 +1177,10 @@ impl Render for Workspace {
                         }),
                     )
             }))
-            // painted last: the cost of the frame, for the bench and for the pace (`auto` goes light where frames are slow)
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |_, _, _, cx| {
-                        if let Some(probe) = &probe {
-                            probe(started);
-                        }
-                        lm_gui_plugins::pace::note_frame(cx, started.elapsed());
-                    },
-                )
-                .absolute()
-                .size(px(0.)),
-            )
+            // painted last: the cost of the frame, for the bench
+            .children(probe.map(|probe| {
+                canvas(|_, _, _| {}, move |_, _, _, _| probe(started)).absolute().size(px(0.))
+            }))
     }
 }
 
@@ -1372,8 +1394,7 @@ pub fn start(cx: &mut App, preferences: &Value) {
     };
     gpui_component::Theme::change(mode, None, cx);
     let _ = bind_keys(cx, preferences);
-    let light = preferences.get("display").and_then(|d| d.get("light")).and_then(Value::as_text);
-    lm_gui_plugins::pace::install(cx, light, Some(&lm_gui_plugins::pace::Machine::here()));
+    lm_gui_plugins::pace::install(cx);
     crate::menus::install_native(cx, &Value::NULL);
 }
 

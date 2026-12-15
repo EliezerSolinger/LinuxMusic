@@ -54,11 +54,24 @@ pub struct RecordPlan {
     pub latency: i64,
     /// The PDC of the playback path at the start of the recording (H5), in samples
     pub pdc: i64,
+    /// The first engine input channel of a remote card, when one rides on the device: the inputs that read its
+    /// channels have its block quality (lag, damaged) and are placed by the lag it measures alone, without the
+    /// main card's `latency`
+    pub remote_from: Option<u16>,
 }
 
 impl RecordPlan {
+    /// The latency an input is placed by: the plan's, unless a remote card measures its own (its lag is the whole
+    /// figure: what the musician heard against what was captured)
+    pub fn latency_of(&self, input: &RecordInput) -> i64 {
+        match self.remote_from {
+            Some(from) if input.channels.iter().any(|c| *c >= from && *c < lm_render::TAP_BASE) => 0,
+            _ => self.latency,
+        }
+    }
+
     pub fn new(folder: PathBuf, inputs: Vec<RecordInput>, rate: u32) -> Self {
-        Self { folder, inputs, rate, seconds: DEFAULT_SECONDS, latency: 0, pdc: 0 }
+        Self { folder, inputs, rate, seconds: DEFAULT_SECONDS, latency: 0, pdc: 0, remote_from: None }
     }
 }
 
@@ -237,7 +250,7 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
     }
     let (mtx, mrx) = ring(marker_capacity(&plan));
     let failed = Arc::new(AtomicBool::new(false));
-    let sender = RecordSender {
+    let mut sender = RecordSender {
         inputs: inputs.into_boxed_slice(),
         markers: mtx,
         marker_room: 0,
@@ -252,6 +265,9 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
         remote_from: 0,
         lag_step: 64,
     };
+    if let Some(from) = plan.remote_from {
+        sender.set_remote_from(from);
+    }
     Ok((sender, RecordReceiver { plan, data, markers: mrx, failed }))
 }
 

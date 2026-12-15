@@ -129,6 +129,11 @@ pub trait PortHost: 'static {
     fn settle(&mut self, outcome: Outcome);
     /// An import through the port, its answer kept for [`PortHost::take_imported`] while somebody waits for it
     fn import(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource>;
+    /// An import of a file the core already has (picked in the program's file dialog, which browses the core's disk):
+    /// nothing is uploaded. The default is for a host without a remote core
+    fn import_server(&mut self, path: std::path::PathBuf) -> Pending<lm_port::Resource> {
+        self.import(path)
+    }
     /// The answer of an import that answered `Waiting` (`Finished::Imported` for `id`), once it arrived. The host
     /// collects `CorePort::finished()` in its pump and keeps the imports' answers until asked; a host that does not
     /// (the tests' fake answers at once) returns `None`

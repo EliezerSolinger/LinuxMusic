@@ -105,6 +105,15 @@ impl Out {
         self.u8(id.kind);
         self.u64(id.number);
     }
+    fn text(&mut self, s: &str) {
+        let b = &s.as_bytes()[..s.len().min(255)];
+        let mut n = b.len();
+        while n > 0 && !s.is_char_boundary(n) {
+            n -= 1;
+        }
+        self.u8(n as u8);
+        self.0.extend_from_slice(&b[..n]);
+    }
 }
 
 struct In<'a> {
@@ -148,6 +157,10 @@ impl<'a> In<'a> {
     }
     fn f32(&mut self) -> Result<f32> {
         Ok(f32::from_bits(self.u32()?))
+    }
+    fn text(&mut self) -> Result<String> {
+        let n = usize::from(self.u8()?);
+        Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
     }
     fn id(&mut self) -> Result<NodeId> {
         let kind = self.u8()?;
@@ -194,7 +207,10 @@ pub fn telemetry_to(t: &TelemetryView, only: Option<&[NodeId]>) -> Vec<u8> {
     o.i64(p.samples);
     o.u64(p.host_time.0);
     o.u32(p.sample_rate);
-    o.u8(u8::from(p.playing) | (u8::from(p.recording) << 1) | (u8::from(t.counting_in) << 2) | (u8::from(t.pre_roll) << 3));
+    o.u8(u8::from(p.playing)
+        | (u8::from(p.recording) << 1)
+        | (u8::from(t.counting_in) << 2)
+        | (u8::from(t.pre_roll) << 3));
     o.u32(t.xruns);
     let marks = &t.xrun_marks[t.xrun_marks.len().saturating_sub(64)..];
     o.u32(marks.len() as u32);
@@ -204,6 +220,15 @@ pub fn telemetry_to(t: &TelemetryView, only: Option<&[NodeId]>) -> Vec<u8> {
     o.u32(t.inputs.len().min(256) as u32);
     for x in t.inputs.iter().take(256) {
         o.f32(*x);
+    }
+    o.u8(t.input_devices.len().min(8) as u8);
+    for d in t.input_devices.iter().take(8) {
+        o.text(&d.id);
+        o.text(&d.name);
+        o.u16(d.first);
+        o.u16(d.channels);
+        o.u16(d.outputs);
+        o.u8(u8::from(d.connected));
     }
     o.f32(t.load);
     let mut meters: Vec<(&NodeId, &Meter)> = match only {
@@ -245,6 +270,18 @@ pub fn telemetry_from(b: &[u8], t: &mut TelemetryView) -> Result<()> {
     for _ in 0..n {
         inputs.push(i.f32()?);
     }
+    let n = usize::from(i.u8()?);
+    let mut input_devices = Vec::with_capacity(n);
+    for _ in 0..n {
+        input_devices.push(lm_port::InputDeviceView {
+            id: Arc::from(i.text()?),
+            name: i.text()?,
+            first: i.u16()?,
+            channels: i.u16()?,
+            outputs: i.u16()?,
+            connected: i.u8()? != 0,
+        });
+    }
     let load = i.f32()?;
     let n = i.count(11)?;
     let mut meters = std::collections::HashMap::with_capacity(n);
@@ -271,6 +308,7 @@ pub fn telemetry_from(b: &[u8], t: &mut TelemetryView) -> Result<()> {
     t.xruns = xruns;
     t.xrun_marks = marks;
     t.inputs = inputs;
+    t.input_devices = input_devices;
     t.load = load;
     t.meters = meters;
     Ok(())

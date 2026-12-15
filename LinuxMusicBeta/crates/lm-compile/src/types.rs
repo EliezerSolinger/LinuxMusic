@@ -203,6 +203,9 @@ pub struct Environment {
     pub midi_timing: MidiTiming,
     /// The playhead in samples, for the informative tick of a relocation (H9)
     pub playhead: i64,
+    /// Where the client's card's inputs start in the engine's input list (the main card's input count); none when
+    /// the client's card is not in the engine
+    pub client_input_base: Option<u16>,
     /// The count-in (`transport.metronome.countIn`) also when playing, not only when recording (a preference)
     pub count_in_on_play: bool,
     /// Low-latency monitoring (P-10, a preference): on the output path of an armed track, the inserts that have
@@ -213,6 +216,12 @@ pub struct Environment {
     pub monitor: Option<Value>,
     /// An editor playing one item alone: the other items are silent and the loop is the item's (see [`Audition`])
     pub audition: Option<Audition>,
+    /// A freeze's render (docs/congelar-faixas.md 4): this track's output nodes also write their channels, side by
+    /// side, to the renderer's taps (`TAP_BASE`, from 0), before anything else sums into them
+    pub freeze_capture: Option<NodeId>,
+    /// A channel freeze's render (docs/congelar-faixas.md 10): this channel's signal after its strip (rack and inserts),
+    /// before its fader, to the taps, one per channel of the strip
+    pub freeze_capture_channel: Option<NodeId>,
 }
 
 /// A processor in the renderer's table, as the compiler knows it

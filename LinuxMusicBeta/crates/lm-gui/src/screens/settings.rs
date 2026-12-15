@@ -163,6 +163,16 @@ pub fn modal_size(window: &Window, w: f32, h: f32) -> (f32, f32) {
     (w.min(v.width.as_f32() - 40.0), h.min(v.height.as_f32() - 30.0))
 }
 
+/// How a MIDI port is named in the list: a device of the window's own machine, which the window forwards, is shown
+/// by its name with "(deste computador)"; the server's own ports by their client
+fn port_title(p: &Value) -> String {
+    if text_of(p, "backend") == "remote" {
+        format!("{} ({})", text_of(p, "port"), tr("on this computer"))
+    } else {
+        text_of(p, "client")
+    }
+}
+
 pub fn khz(r: i64) -> String {
     let k = r as f64 / 1000.0;
     if (k - k.round()).abs() < 1e-9 { format!("{k:.0} kHz") } else { format!("{k:.1} kHz").replace('.', ",") }
@@ -192,6 +202,14 @@ pub fn real(x: f64) -> Value {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+
+/// The fields of the Folders page that take a path of the core's disk
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum PathField {
+    Working,
+    Allowed,
+    SoundFont,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Apply {
@@ -506,6 +524,51 @@ impl Settings {
             cx.background_executor().timer(Duration::from_millis(400)).await;
             cx.update(|cx| port_action(&scx, "device.reopen", Value::NULL, cx));
         }));
+    }
+
+    /// A folder or file of the core's disk for one of the Folders page's fields, chosen in the file dialog (the program's
+    /// own over the server's disk with a remote core, the system's in-process)
+    fn choose_path(&mut self, what: PathField, window: &mut Window, cx: &mut Context<Self>) {
+        use lm_gui_plugins::filepick::{FileRequest, Filter, Pick, Picked};
+        let (me, handle, core) = (cx.entity().downgrade(), window.window_handle(), self.scx.core.clone());
+        let (title, pick) = match what {
+            PathField::Working => (tr("Working folder"), Pick::Folder),
+            PathField::Allowed => (tr("Folders a project may read"), Pick::Folder),
+            PathField::SoundFont => (tr("Default SoundFont"), Pick::Open { multiple: false }),
+        };
+        let mut request = FileRequest::new(title, pick, move |picked, cx| {
+            let (Picked::Server(mut paths) | Picked::Client(mut paths)) = picked;
+            let Some(path) = paths.pop().map(|p| p.display().to_string()) else { return };
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = me.update(cx, |s, cx| match what {
+                    PathField::Working => {
+                        s.projects_dir.update(cx, |i, cx| i.set_value(path.clone(), window, cx));
+                        s.set(cx, &["projectsFolder"], Value::text(path));
+                    }
+                    PathField::SoundFont => {
+                        s.soundfont.update(cx, |i, cx| i.set_value(path.clone(), window, cx));
+                        s.set(cx, &["folders", "soundfont"], Value::text(path));
+                    }
+                    PathField::Allowed => {
+                        s.new_folder.update(cx, |i, cx| i.set_value(path, window, cx));
+                        s.add_folder(cx);
+                    }
+                });
+            });
+        })
+        .this_computer(false);
+        if what == PathField::SoundFont {
+            request = request.filter(Filter::new(tr("Sound fonts"), &["sf2", "sf3"]));
+        }
+        super::files::pick(&core, request, cx);
+    }
+
+    fn choose_button(&self, id: &'static str, what: PathField, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        button(id, tr("Choose..."), false, 0)
+            .h(px(24.))
+            .flex_none()
+            .debug_selector(move || id.into())
+            .on_click(cx.listener(move |s, _, window, cx| s.choose_path(what, window, cx)))
     }
 
     fn add_folder(&mut self, cx: &mut Context<Self>) {
@@ -882,6 +945,52 @@ impl Settings {
             )
             .hint(tr("Bypasses the effects that add latency on the armed track while it is monitored")),
         );
+        // The cards the engine reads (docs/streaming-audio.md): the main card is the clock and the master; the client's
+        // card, when it is offered, adds its inputs after the main card's and gets the full mix on its outputs
+        let cards = self.scx.core.read(cx).port().telemetry().input_devices.clone();
+        let card_line = |d: &lm_port::InputDeviceView| {
+            let name = if &*d.id == "client" { tr("Client card").to_string() } else { d.name.clone() };
+            let state = if &*d.id == "client" {
+                if d.connected { tr("connected") } else { tr("waiting for the client") }
+            } else {
+                tr("the clock and the master")
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .text_size(px(12.))
+                .child(div().w(px(170.)).child(name))
+                .child(div().w(px(110.)).child(trf("{0} inputs", &[&d.channels])))
+                .child(div().w(px(110.)).child(trf("{0} outputs", &[&d.outputs])))
+                .child(div().text_color(c(THEME.text3)).child(state))
+        };
+        let client_on = self.get_bool(cx, &["netaudio", "client", "enabled"], false);
+        rows.push(
+            wide(
+                "Cards",
+                None,
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .debug_selector(|| "cards".into())
+                    .children(cards.iter().map(card_line)),
+            )
+            .hint(tr(
+                "The inputs of the client's card come after the main card's: a track picks them in its input menu",
+            )),
+        );
+        rows.push(
+            row(
+                "Offer the client's card",
+                Apply::Restart,
+                switch("client-card", client_on, cx, |s, v, cx| s.set(cx, &["netaudio", "client", "enabled"], b(v))),
+            )
+            .hint(tr(
+                "Opens the audio port that a client connects to (on this machine's loopback until the address is set)",
+            )),
+        );
         // real-time permission on Linux (H1)
         let rt = status.get("realtime").cloned().unwrap_or(Value::NULL);
         let rtkit = rt.get("rtkit").and_then(Value::as_bool).unwrap_or(false);
@@ -977,14 +1086,18 @@ impl Settings {
                                     .flex()
                                     .gap(px(6.))
                                     .items_center()
-                                    .child(div().text_size(px(12.)).child(text_of(p, "client")))
+                                    .child(div().text_size(px(12.)).child(port_title(p)))
                                     .child(if connected {
                                         badge(tr("connected"), THEME.green, false)
                                     } else {
                                         badge(tr("disconnected"), THEME.text3, false)
                                     }),
                             )
-                            .child(caption(format!("{} · {}", text_of(p, "port"), text_of(p, "backend")))),
+                            .child(caption(if text_of(p, "backend") == "remote" {
+                                tr("Forwarded by the window to the server").to_string()
+                            } else {
+                                format!("{} · {}", text_of(p, "port"), text_of(p, "backend"))
+                            })),
                     )
                     .child(div().w(px(110.)).flex_none().children(alias.map(|a| crate::ui::text_entry(Input::new(&a)))))
                     .child(switch(
@@ -1074,8 +1187,8 @@ impl Settings {
                 .items_center()
                 .gap(px(8.))
                 .py(px(3.))
-                .child(div().w(px(200.)).text_size(px(12.)).text_color(c(THEME.text2)).child(text_of(x, "client")))
-                .child(caption(text_of(x, "port")))
+                .child(div().w(px(200.)).text_size(px(12.)).text_color(c(THEME.text2)).child(port_title(x)))
+                .child(caption(if text_of(x, "backend") == "remote" { String::new() } else { text_of(x, "port") }))
                 .child(
                     button(("midi-add", k), tr("Use this port"), false, 0)
                         .debug_selector(move || format!("midi-add-{k}"))
@@ -1364,13 +1477,29 @@ impl Settings {
             })
             .collect();
         vec![
-            row("Working folder", Apply::Restart, div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.projects_dir)))),
-            row("Default SoundFont", Apply::Now, div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.soundfont)))),
+            row(
+                "Working folder",
+                Apply::Restart,
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.projects_dir))))
+                    .child(self.choose_button("choose-working", PathField::Working, cx)),
+            ),
+            row(
+                "Default SoundFont",
+                Apply::Now,
+                div()
+                    .flex()
+                    .gap(px(6.))
+                    .child(div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.soundfont))))
+                    .child(self.choose_button("choose-soundfont", PathField::SoundFont, cx)),
+            ),
             wide(
                 "Folders a project may read",
                 Some(Apply::Now),
                 div().flex().flex_col().gap(px(3.)).children(lines).child(
-                    div().flex().gap(px(6.)).child(div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.new_folder)))).child(
+                    div().flex().gap(px(6.)).child(div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.new_folder)))).child(self.choose_button("choose-allowed", PathField::Allowed, cx)).child(
                         button("add-allowed", tr("Allow"), false, 0)
                             .debug_selector(|| "add-allowed".into())
                             .on_click(cx.listener(|s, _, _, cx| s.add_folder(cx))),
@@ -1386,7 +1515,6 @@ impl Settings {
     fn appearance(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
         let theme = self.get_text(cx, &["theme"], "dark");
         let lang = self.get_text(cx, &["language"], "pt-BR");
-        let light = self.get_text(cx, &["interface", "lightMode"], "auto");
         vec![
             row(
                 "Theme",
@@ -1409,27 +1537,6 @@ impl Settings {
                     |s, i, _, cx| s.set(cx, &["language"], Value::text(["pt-BR", "en"][i])),
                 ),
             ),
-            row(
-                "Light mode",
-                Apply::Now,
-                segmented(
-                    "light-mode",
-                    vec![
-                        (tr("Auto").into(), light == "auto", true),
-                        (tr("On").into(), light == "on", true),
-                        (tr("Off").into(), light == "off", true),
-                    ],
-                    cx,
-                    |s, i, _, cx| {
-                        let mode = ["auto", "on", "off"][i];
-                        lm_gui_plugins::pace::set_setting(cx, lm_gui_plugins::pace::Setting::parse(Some(mode)));
-                        s.set(cx, &["interface", "lightMode"], Value::text(mode));
-                    },
-                ),
-            )
-            .hint(tr(
-                "For small or old machines: the displays and meters draw 15 times a second, the pictures are smaller and nothing slides. Auto turns it on where the machine is small or slow",
-            )),
             self.toggle("Follow the cursor while playing", "follow", &["interface", "followCursor"], false, cx),
             self.toggle("Tooltips", "tooltips", &["interface", "tooltips"], true, cx),
             self.toggle("Note names in the Piano Roll", "note-names", &["interface", "noteNames"], true, cx),

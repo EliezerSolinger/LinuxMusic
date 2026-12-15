@@ -11,6 +11,9 @@
 //!   (the `audio` group and the limits): [`RtReport::take_failure`].
 //! - **Memory:** [`lock_memory`] locks the whole process (`mlockall`) only when `RLIMIT_MEMLOCK` is unlimited (V6);
 //!   otherwise the device buffers are locked one by one ([`RtBuffer`]).
+//! - **The lead engine's thread** ([`LeadRealtime`]): real time below the render threads (Linux: priority minus
+//!   `below`; Mac: QoS `UserInitiated`), never above the audio thread. Give it to `lm_render::lead_engine` through
+//!   [`realtime_hook`] as the lead engine's own `RenderThreads`.
 //! - **Mac** (later): the workgroup of the device and the time-constraint policy. Until then joining gives a
 //!   membership without priority, and the report says so.
 
@@ -155,6 +158,16 @@ impl Default for SystemRealtime {
     }
 }
 
+#[cfg(test)]
+impl SystemRealtime {
+    fn default_for_tests() -> Self {
+        #[cfg(target_os = "linux")]
+        return Self::new(None);
+        #[cfg(not(target_os = "linux"))]
+        Self::new()
+    }
+}
+
 impl RealtimeThreads for SystemRealtime {
     #[cfg(target_os = "linux")]
     fn join(&self, _period: Duration) -> Result<RtMembership> {
@@ -180,6 +193,45 @@ impl RealtimeThreads for SystemRealtime {
     #[cfg(not(target_os = "linux"))]
     fn join(&self, _period: Duration) -> Result<RtMembership> {
         Ok(RtMembership::none(RtMethod::Unsupported))
+    }
+}
+
+/// The lead engine's thread (docs/processamento-antecipado.md, section 5): it works ahead of the playhead and must
+/// never get in the audio thread's way, so it is real time **below** the render threads: on Linux `SCHED_FIFO` (direct
+/// or through rtkit) at `base.priority - below`, at least 1, so a lead block that runs long never keeps the audio
+/// thread from a core; on the Mac the `UserInitiated` Quality of Service class, which is below the device's
+/// time-constraint threads. Where neither is possible it runs at the default priority and the report says so
+#[derive(Debug)]
+pub struct LeadRealtime {
+    base: SystemRealtime,
+    below: u32,
+}
+
+impl LeadRealtime {
+    /// `base` as the render threads use it, and how many priority steps lower the lead thread runs
+    pub fn new(mut base: SystemRealtime, below: u32) -> Self {
+        base.priority = base.priority.saturating_sub(below).max(1);
+        Self { base, below }
+    }
+
+    /// The priority steps below the render threads
+    pub fn below(&self) -> u32 {
+        self.below
+    }
+}
+
+impl RealtimeThreads for LeadRealtime {
+    fn join(&self, period: Duration) -> Result<RtMembership> {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = period;
+            return match lm_sys_coreaudio::set_current_thread_qos(lm_sys_coreaudio::Qos::UserInitiated) {
+                Ok(()) => Ok(RtMembership::none(RtMethod::Unsupported)),
+                Err(e) => Err(Error::new("mac.qos.refused").arg("call", e.call).arg("status", i64::from(e.status))),
+            };
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.base.join(period)
     }
 }
 
@@ -347,6 +399,19 @@ mod tests {
         assert_eq!(report.failed(), 2);
         assert_eq!(report.take_failure().map(|e| e.key()), Some("linux.realtime.denied"));
         assert!(report.take_failure().is_none());
+    }
+
+    #[test]
+    fn the_lead_thread_runs_below_the_render_threads() {
+        let base = SystemRealtime::default_for_tests();
+        let lead = LeadRealtime::new(base, 2);
+        assert_eq!(lead.below(), 2);
+        assert!(lead.base.priority < DEFAULT_PRIORITY && lead.base.priority >= 1);
+        let report = Arc::new(RtReport::default());
+        let threads = realtime_hook(Arc::new(lead), Duration::from_millis(5), report.clone());
+        let mut ran = false;
+        threads.run(ThreadKind::Worker(0), &mut || ran = true);
+        assert!(ran, "the lead thread runs whether or not the system grants priority");
     }
 
     #[test]

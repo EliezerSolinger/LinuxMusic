@@ -18,8 +18,26 @@ fn open_with_input<'a>(
     cx: &'a mut TestAppContext,
     song: &std::path::Path,
 ) -> (Entity<Workspace>, &'a mut VisualTestContext) {
+    open_session(cx, song, false)
+}
+
+/// The same with the client's card offered (two inputs, on the loopback)
+fn open_session<'a>(
+    cx: &'a mut TestAppContext,
+    song: &std::path::Path,
+    client_card: bool,
+) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let mut config = SessionConfig::headless(song.with_file_name("untitled")).expect("config");
     config.dummy_source = Some(|| Box::new(FanNoise::default()));
+    if client_card {
+        config.client_card = Some(lm_session::client_card::ClientCardConfig {
+            bind: "127.0.0.1:0".parse().expect("addr"),
+            token: "t".into(),
+            inputs: 2,
+            outputs: 2,
+            jitter_ms: 30,
+        });
+    }
     let mut session = Session::new(config).expect("a session");
     session.create(song.to_path_buf()).expect("a new project");
     let port = LocalPort::new(session);
@@ -66,6 +84,19 @@ fn click(cx: &mut VisualTestContext, selector: &str) {
 fn keys(cx: &mut VisualTestContext, k: &str) {
     cx.simulate_keystrokes(&keys_for_platform(k));
     cx.run_until_parked();
+}
+
+/// The first audio track, by the button: the click is repeated while the window settles (the first one can land
+/// before the page took its place on a busy machine)
+fn add_first_track(ws: &Entity<Workspace>, cx: &mut VisualTestContext) {
+    for _ in 0..6 {
+        click(cx, "add-audio-track");
+        run_for(cx, Duration::from_millis(300));
+        if !tracks(ws, cx).is_empty() {
+            return;
+        }
+    }
+    panic!("the add-track button did not add a track");
 }
 
 fn tracks(ws: &Entity<Workspace>, cx: &mut VisualTestContext) -> Vec<model::TrackView> {
@@ -205,8 +236,7 @@ fn the_pre_roll_and_the_count_in_take_free_values(cx: &mut TestAppContext) {
     let song = folder("rec-free-preroll");
     let (ws, cx) = open_with_input(cx, &song);
     run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
-    click(cx, "add-audio-track");
-    run_for(cx, Duration::from_millis(100));
+    add_first_track(&ws, cx);
 
     // the quick steps still work on a plain click: 0 -> 1 -> 2 -> 4
     click(cx, "preroll");
@@ -282,8 +312,7 @@ fn the_audio_arm_menu_chooses_the_record_mode_and_the_monitoring(cx: &mut TestAp
     let song = folder("rec-arm-menu");
     let (ws, cx) = open_with_input(cx, &song);
     run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
-    click(cx, "add-audio-track");
-    run_for(cx, Duration::from_millis(100));
+    add_first_track(&ws, cx);
     let t = tracks(&ws, cx).pop().expect("the track");
     assert_eq!(&*t.record_mode, "input", "a new track records its input");
     right_click(cx, &format!("arm-{}", t.index));
@@ -316,6 +345,73 @@ fn the_audio_arm_menu_chooses_the_record_mode_and_the_monitoring(cx: &mut TestAp
     right_click(cx, &format!("arm-{}", t.index));
     click(cx, "arm-menu-12");
     assert!(cx.debug_bounds("io-menu").is_some());
+    let _ = std::fs::remove_dir_all(&song);
+}
+
+fn device_name_main(devices: &[lm_port::InputDeviceView]) -> String {
+    crate::pages::composition::device_name("main", devices)
+}
+
+/// With the client's card offered, a track's header says the device as well as the channels, and the input menu lists
+/// the channels of each card under its name; picking one of the client's changes the track's device
+#[gpui::test]
+fn the_header_names_the_input_device_and_the_menu_lists_both_cards(cx: &mut TestAppContext) {
+    let song = folder("rec-input-devices");
+    let (ws, cx) = open_session(cx, &song, true);
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
+    let devices = telemetry(&ws, cx, |t| t.input_devices.clone());
+    assert_eq!(devices.iter().map(|d| &*d.id).collect::<Vec<_>>(), ["main", "client"]);
+    let main_inputs = i64::from(devices[0].channels);
+    add_first_track(&ws, cx);
+    let t = tracks(&ws, cx).pop().expect("the track");
+    assert_eq!(&*t.input_device, "main");
+    let (short, full) = crate::pages::composition::input_summary(&t, &devices);
+    assert!(short.ends_with(" · 1"), "the header says the channel after the device: {short}");
+    assert!(short.contains(" · ") && !short.starts_with("1"), "and the device: {short}");
+    assert!(
+        full.contains("Ent. 1") && full.contains(&*device_name_main(&devices)),
+        "the tooltip says it in full: {full}"
+    );
+    // the menu: None, then each card under its name: its channels and its stereo pairs
+    click(cx, &format!("input-{}", t.index));
+    assert!(cx.debug_bounds("io-menu").is_some());
+    let pairs = (1..main_inputs.min(32)).step_by(2).count() as i64;
+    let first_client_input = 2 + 1 + main_inputs.min(32) + pairs + 1;
+    click(cx, &format!("io-menu-{first_client_input}"));
+    let t = tracks(&ws, cx).pop().expect("the track");
+    assert_eq!((&*t.input_device, t.input.clone()), ("client", vec![1]));
+    let (short, _) = crate::pages::composition::input_summary(&t, &devices);
+    assert!(short.starts_with("Placa do") || short.starts_with("Client c"), "the client\'s card by its name: {short}");
+    assert!(short.ends_with(" · 1"), "{short}");
+    keys(cx, "secondary-z");
+    assert_eq!(&*tracks(&ws, cx).pop().expect("the track").input_device, "main", "one undo step");
+    let _ = std::fs::remove_dir_all(&song);
+}
+
+/// A take that is being recorded is never left out of the window: the page turns when the cursor reaches its end, even
+/// with the automatic scroll off (the default)
+#[gpui::test]
+fn the_page_turns_while_recording(cx: &mut TestAppContext) {
+    let song = folder("rec-follow");
+    let (ws, cx) = open_with_input(cx, &song);
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
+    add_first_track(&ws, cx);
+    let t = tracks(&ws, cx).pop().expect("the track");
+    click(cx, &format!("arm-{}", t.index));
+    let comp = ws.read_with(cx, |ws, _| ws.composition.clone());
+    // zoomed in: the window shows about a second
+    comp.update(cx, |c, cx| {
+        c.view.ticks_per_px = 1.0;
+        cx.notify();
+    });
+    assert_eq!(comp.read_with(cx, |c, _| c.view.scroll_ticks), 0.0);
+    keys(cx, "r");
+    run_until(cx, "recording", |cx| telemetry(&ws, cx, |t| t.position.recording));
+    run_until(cx, "the cursor is past the first window", |cx| telemetry(&ws, cx, |t| t.position.samples > 3 * 48_000));
+    run_for(cx, Duration::from_millis(200));
+    let scrolled = comp.read_with(cx, |c, _| c.view.scroll_ticks);
+    assert!(scrolled > 0.0, "the page turned: {scrolled}");
+    keys(cx, "shift-space");
     let _ = std::fs::remove_dir_all(&song);
 }
 
@@ -536,7 +632,10 @@ mod shots {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use gpui::{AnyWindowHandle, AppContext, HeadlessAppContext, px, size};
+    use gpui::{
+        AnyWindowHandle, AppContext, HeadlessAppContext, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
+        MouseUpEvent, Pixels, PlatformInput, Point, point, px, size,
+    };
     use gpui_component::Root;
     use lm_base::Label;
     use lm_port::CorePort;
@@ -599,6 +698,50 @@ mod shots {
         eprintln!("shot: {name}");
     }
 
+    fn dispatch(cx: &mut HeadlessAppContext, w: AnyWindowHandle, event: PlatformInput) {
+        cx.update_window(w, |_, window, cx| {
+            window.dispatch_event(event, cx);
+        })
+        .expect("the window takes the event");
+        cx.run_until_parked();
+    }
+
+    fn press(cx: &mut HeadlessAppContext, w: AnyWindowHandle, at: Point<Pixels>, button: MouseButton) {
+        dispatch(
+            cx,
+            w,
+            PlatformInput::MouseMove(MouseMoveEvent {
+                position: at,
+                modifiers: Modifiers::none(),
+                pressed_button: None,
+            }),
+        );
+        dispatch(
+            cx,
+            w,
+            PlatformInput::MouseDown(MouseDownEvent {
+                position: at,
+                modifiers: Modifiers::none(),
+                button,
+                click_count: 1,
+                first_mouse: false,
+            }),
+        );
+        dispatch(
+            cx,
+            w,
+            PlatformInput::MouseUp(MouseUpEvent { position: at, modifiers: Modifiers::none(), button, click_count: 1 }),
+        );
+    }
+
+    fn click_at(cx: &mut HeadlessAppContext, w: AnyWindowHandle, at: Point<Pixels>) {
+        press(cx, w, at, MouseButton::Left);
+    }
+
+    fn right_click(cx: &mut HeadlessAppContext, w: AnyWindowHandle, at: Point<Pixels>) {
+        press(cx, w, at, MouseButton::Right);
+    }
+
     fn action(cx: &mut HeadlessAppContext, w: AnyWindowHandle, a: Box<dyn gpui::Action>) {
         cx.update_window(w, |_, window, cx| window.dispatch_action(a, cx)).expect("the window takes the action");
         cx.run_until_parked();
@@ -609,7 +752,7 @@ mod shots {
         s.document_mut()
             .transact(Label::new("shots.track"), |e| {
                 let input =
-                    Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(channel)]))]);
+                    Value::object([("device", Value::text("main")), ("channels", Value::list([Value::int(channel)]))]);
                 let t = Value::object([("name", Value::text(name)), ("armed", Value::bool(armed)), ("input", input)]);
                 e.insert(ROOT, "tracks", n, t)?;
                 Ok(())
@@ -685,6 +828,55 @@ mod shots {
         action(&mut cx, w, Box::new(crate::actions::Stop));
         run_for(&mut cx, Duration::from_millis(2000));
         shot(&mut cx, w, &dir, "08-loop-takes-done");
+
+        drop(cx);
+
+        // 5. the pre-roll's popover, the chip with bars and seconds, the arm menu, the input menu with both cards
+        let mut config = SessionConfig::headless(scratch.join("c").join("untitled")).expect("config");
+        config.dummy_source = Some(|| Box::new(Burst));
+        config.client_card = Some(lm_session::client_card::ClientCardConfig {
+            bind: "127.0.0.1:0".parse().expect("addr"),
+            token: "t".into(),
+            inputs: 2,
+            outputs: 2,
+            jitter_ms: 30,
+        });
+        let mut s = Session::new(config).expect("a session");
+        s.create(scratch.join("c").join("Sessao")).expect("a project");
+        track(&mut s, "Violao", 1, true);
+        track(&mut s, "Voz", 2, false);
+        s.document_mut()
+            .transact(Label::new("shots.client"), |e| {
+                let input =
+                    Value::object([("device", Value::text("client")), ("channels", Value::list([Value::int(1)]))]);
+                let t =
+                    Value::object([("name", Value::text("Cliente")), ("armed", Value::bool(false)), ("input", input)]);
+                e.insert(ROOT, "tracks", 2, t)?;
+                Ok(())
+            })
+            .expect("track");
+        transport(&mut s, &["preRoll", "bars"], Value::int(1));
+        transport(&mut s, &["preRoll", "seconds"], Value::real(0.5).expect("real"));
+        transport(&mut s, &["metronome", "countIn"], Value::int(7));
+        let _ = s.settle(Duration::from_secs(10));
+        let mut cx = context();
+        let w = open(&mut cx, Box::new(LocalPort::new(s)));
+        run_for(&mut cx, Duration::from_millis(600));
+        shot(&mut cx, w, &dir, "10-chips-with-seconds-and-a-free-count-in");
+        right_click(&mut cx, w, point(px(841.), px(17.)));
+        shot(&mut cx, w, &dir, "11-pre-roll-popover");
+        click_at(&mut cx, w, point(px(300.), px(600.)));
+        right_click(&mut cx, w, point(px(917.), px(17.)));
+        shot(&mut cx, w, &dir, "12-count-in-popover");
+        click_at(&mut cx, w, point(px(300.), px(600.)));
+        right_click(&mut cx, w, point(px(37.), px(193.)));
+        shot(&mut cx, w, &dir, "13-arm-menu-of-an-audio-track");
+        click_at(&mut cx, w, point(px(300.), px(600.)));
+        click_at(&mut cx, w, point(px(148.), px(219.)));
+        shot(&mut cx, w, &dir, "14-input-menu-with-both-cards");
+        click_at(&mut cx, w, point(px(900.), px(600.)));
+        shot(&mut cx, w, &dir, "15-headers-with-the-devices");
+        drop(cx);
 
         let _ = std::fs::remove_dir_all(&scratch);
     }

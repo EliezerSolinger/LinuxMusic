@@ -295,7 +295,7 @@
       "solo": false,
       "volume": 1.0
     },
-    "version": 6
+    "version": 7
   },
   "mixer.device_output": {
     "defaults": {
@@ -765,7 +765,7 @@
       "solo": false,
       "volume": 1.0
     },
-    "version": 7
+    "version": 8
   },
   "track.cc": {
     "defaults": {},
@@ -777,14 +777,25 @@
     },
     "version": 1
   },
+  "track.freeze": {
+    "defaults": {
+      "channels": 2,
+      "frames": 1,
+      "hash": "",
+      "on": false,
+      "point": "pre",
+      "start": 0
+    },
+    "version": 1
+  },
   "track.input": {
     "defaults": {
       "channels": [
         1
       ],
-      "device": "in"
+      "device": "main"
     },
-    "version": 1
+    "version": 2
   },
   "track.keys": {
     "defaults": {

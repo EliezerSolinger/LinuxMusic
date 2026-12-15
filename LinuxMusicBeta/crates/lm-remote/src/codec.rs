@@ -670,6 +670,7 @@ pub fn page_key(p: BrowsePage) -> &'static str {
         BrowsePage::Projects => "projects",
         BrowsePage::ProjectFiles => "project_files",
         BrowsePage::Favorites => "favorites",
+        BrowsePage::Files => "files",
     }
 }
 
@@ -682,6 +683,7 @@ pub fn page_from(t: &str) -> Result<BrowsePage> {
         "projects" => BrowsePage::Projects,
         "project_files" => BrowsePage::ProjectFiles,
         "favorites" => BrowsePage::Favorites,
+        "files" => BrowsePage::Files,
         _ => return Err(bad("page")),
     })
 }

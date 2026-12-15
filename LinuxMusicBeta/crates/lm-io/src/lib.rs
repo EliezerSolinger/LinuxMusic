@@ -23,6 +23,7 @@ mod mididev;
 pub mod peaks;
 mod reader;
 mod record;
+pub mod remote;
 mod resources;
 pub mod reverse;
 mod rt;
@@ -67,6 +68,7 @@ pub use mididev::{
 pub use mididev::{MidiDevices, raw_devices};
 pub use peaks::{Peaks, PeaksBuilder};
 pub use reader::{DiskReader, StreamEvent};
+pub use remote::{MAX_ENGINE_INPUTS, RemoteInputs, RemoteMessage, SharedRemote};
 pub use record::{
     BlockQuality, DEFAULT_SECONDS, InputIndex, MAX_SPANS, RecordInput, RecordPlan, RecordReceiver, RecordSender, recording_channel,
 };
@@ -78,7 +80,7 @@ pub use resources::{
     state_folder, verify_located,
 };
 pub use rt::{
-    DEFAULT_PRIORITY, DEFAULT_STACK, MemoryLock, NoRealtime, RealtimeThreads, RtBuffer, RtMembership, RtMethod,
+    DEFAULT_PRIORITY, DEFAULT_STACK, LeadRealtime, MemoryLock, NoRealtime, RealtimeThreads, RtBuffer, RtMembership, RtMethod,
     RtReport, SystemRealtime, lock_memory, realtime_hook,
 };
 pub use system::{SleepGuard, device_error};

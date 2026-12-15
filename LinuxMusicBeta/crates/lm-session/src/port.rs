@@ -81,6 +81,7 @@ fn page_named(name: &str) -> Option<BrowsePage> {
         "Projects" => BrowsePage::Projects,
         "ProjectFiles" => BrowsePage::ProjectFiles,
         "Favorites" => BrowsePage::Favorites,
+        "Files" => BrowsePage::Files,
         _ => return None,
     })
 }
@@ -158,7 +159,15 @@ fn list_folder(
             continue;
         }
         let text = path.display().to_string();
-        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let meta = std::fs::metadata(&path);
+        let size = meta.as_ref().map(|m| m.len()).unwrap_or(0);
+        // when it was last written, in seconds since the epoch (the file dialog sorts by it)
+        let modified = meta
+            .as_ref()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map_or(0, |d| d.as_secs() as i64);
         out.push((
             BrowseEntry {
                 id: entry_id(page, &text),
@@ -169,7 +178,11 @@ fn list_folder(
                 hidden: is_hidden,
                 favorite: favorites.contains(&text),
                 info: {
-                    let mut info = Value::object([("path", Value::text(text)), ("bytes", Value::int(size as i64))]);
+                    let mut info = Value::object([
+                        ("path", Value::text(text)),
+                        ("bytes", Value::int(size as i64)),
+                        ("modified", Value::int(modified)),
+                    ]);
                     // the length of a sound file, from its header: the interface cannot read files (I-15)
                     if kind == EntryKind::Audio
                         && let Some(seconds) = audio_seconds(&path)
@@ -413,6 +426,37 @@ impl LocalPort {
         v
     }
 
+    /// The places of the file dialog: the projects folder, then every folder the core's library is made of (sample
+    /// folders, the factory's content, the project's audio): exactly what `library_roots` and the projects folder let a
+    /// client read, so what the dialog shows is what the server accepts. A folder inside another is not a place of
+    /// its own
+    fn file_places(&self) -> Vec<(BrowseEntry, Option<PathBuf>)> {
+        let prefs = self.session.preferences();
+        let projects = PathBuf::from(prefs.text(&["projectsFolder"]).unwrap_or("."));
+        let audio = self.session.project().folder.audio();
+        let sample_dirs: Vec<PathBuf> = self.sample_folders().into_iter().map(|(_, p)| p).collect();
+        let factory: Vec<PathBuf> = ["samples", "presets", "projects"].iter().flat_map(|p| self.factory_part(p)).collect();
+        let mut named: Vec<(String, PathBuf, bool)> = vec![("Projects".into(), projects, false)];
+        for dir in self.library_roots() {
+            let name = if dir == audio {
+                "Project audio".to_string()
+            } else {
+                dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().into_owned())
+            };
+            let is_factory = factory.contains(&dir) && !sample_dirs.contains(&dir);
+            named.push((name, dir, is_factory));
+        }
+        let mut places: Vec<(String, PathBuf, bool)> = Vec::new();
+        for (name, dir, f) in named {
+            if places.iter().any(|(_, p, _)| dir.starts_with(p)) {
+                continue;
+            }
+            places.retain(|(_, p, _)| !p.starts_with(&dir));
+            places.push((name, dir, f));
+        }
+        places.into_iter().map(|(n, p, f)| Self::folder_entry(BrowsePage::Files, &n, p, f, &[])).collect()
+    }
+
     /// The roots of a page, and the folder each lists
     fn roots(&self, page: BrowsePage) -> Vec<(BrowseEntry, Option<PathBuf>)> {
         let prefs = self.session.preferences();
@@ -443,6 +487,7 @@ impl LocalPort {
                 }
                 v
             }
+            BrowsePage::Files => self.file_places(),
             BrowsePage::Favorites => self
                 .favorites()
                 .into_iter()
@@ -1019,10 +1064,17 @@ impl CorePort for LocalPort {
         };
         let (page, extra, primary_factory) = (known.page, known.extra, known.factory);
         let favorites = self.favorites();
+        // the file dialog's listing never leaves its places: a symbolic link that points outside them is not shown
+        let confine: Option<Vec<PathBuf>> = (page == BrowsePage::Files).then(|| {
+            self.file_places().into_iter().filter_map(|(_, p)| p?.canonicalize().ok()).collect()
+        });
         Pending::Waiting(self.request(
             |e| Finished::Entries(Err(e)),
             move |_, _| {
-                let user = list_folder(page, &dir, Some(parent), show_hidden, &favorites, primary_factory);
+                let mut user = list_folder(page, &dir, Some(parent), show_hidden, &favorites, primary_factory);
+                if let Some(roots) = &confine {
+                    user.retain(|(_, p)| p.canonicalize().is_ok_and(|real| roots.iter().any(|r| real.starts_with(r))));
+                }
                 let mut factory = Vec::new();
                 for d in &extra {
                     factory.extend(list_folder(page, d, Some(parent), show_hidden, &favorites, true));
@@ -1251,6 +1303,14 @@ impl CorePort for LocalPort {
 
     fn midi_activity(&self, since: u64) -> (u64, Vec<lm_port::MidiActivity>) {
         self.session.midi_activity(since)
+    }
+
+    fn client_midi_devices(&mut self, owner: u64, devices: Vec<String>) {
+        self.session.client_midi_devices(owner, devices);
+    }
+
+    fn client_midi(&mut self, owner: u64, device: &str, bytes: [u8; 3], at: lm_port::HostTime) {
+        self.session.client_midi(owner, device, bytes, at);
     }
 
     fn set_favorite(&mut self, entry: EntryId, on: bool) -> Pending<()> {

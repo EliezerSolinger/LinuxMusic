@@ -149,6 +149,9 @@ pub struct Entry {
 pub struct Servers {
     pub list: Vec<Entry>,
     pub last: Option<String>,
+    /// What the window does with the server when it closes, once the user said "remember": `stop` or `leave`
+    /// (nothing: ask each time)
+    pub on_close: Option<String>,
 }
 
 impl Servers {
@@ -169,7 +172,11 @@ impl Servers {
                     .collect()
             })
             .unwrap_or_default();
-        Servers { list, last: v.get("last").and_then(Value::as_text).map(str::to_owned) }
+        Servers {
+            list,
+            last: v.get("last").and_then(Value::as_text).map(str::to_owned),
+            on_close: v.get("onClose").and_then(Value::as_text).map(str::to_owned),
+        }
     }
 
     /// Written with the owner alone able to read it (it holds tokens)
@@ -190,6 +197,7 @@ impl Servers {
                 })),
             ),
             ("last", self.last.as_deref().map_or(Value::NULL, Value::text)),
+            ("onClose", self.on_close.as_deref().map_or(Value::NULL, Value::text)),
         ]);
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir).map_err(io)?;
@@ -233,6 +241,7 @@ mod tests {
         s.add(Entry { name: "i7".into(), endpoint: "127.0.0.1:7401".into(), token: Some("U".into()) });
         s.add(Entry { name: "studio".into(), endpoint: "/run/lm.sock".into(), token: None });
         s.last = Some("i7".into());
+        s.on_close = Some("leave".into());
         s.save(&file).unwrap();
         let back = Servers::load(&file);
         assert_eq!(back, s);

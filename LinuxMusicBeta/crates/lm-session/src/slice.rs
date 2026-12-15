@@ -108,7 +108,7 @@ pub fn run_slice(s: &mut Session, o: &SliceOptions) -> Result<Value> {
                 e.add_note(it, note)?;
             }
         }
-        let input = Value::object([("device", Value::text("in")), ("channels", Value::list([Value::int(o.input)]))]);
+        let input = Value::object([("device", Value::text("main")), ("channels", Value::list([Value::int(o.input)]))]);
         let v = e.insert(
             ROOT,
             "tracks",

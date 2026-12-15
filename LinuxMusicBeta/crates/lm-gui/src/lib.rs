@@ -21,7 +21,9 @@ pub mod launcher;
 mod keymap;
 mod menus;
 mod model;
+mod overlay;
 mod pages;
+pub mod servers;
 mod screens;
 mod tap;
 mod tiles;
@@ -152,6 +154,16 @@ fn build_workspace(
 /// `run_with` for a core that takes time to be there (a server to find or start, then to connect to): the window opens at
 /// once, shows what is going on, and the workspace takes its place when `launch` says the port is ready (see `launcher`)
 pub fn run_launching(launch: impl launcher::Launch, options: Options) {
+    run_launching_with(launch, None, options)
+}
+
+/// `run_launching` for an application that keeps a list of servers: the window can switch to another one (the picker,
+/// reachable while the start goes and from the File menu) and asks what to do with the server when it closes
+pub fn run_launching_with(
+    launch: impl launcher::Launch,
+    book: Option<std::rc::Rc<dyn servers::ServerBook>>,
+    options: Options,
+) {
     gpui_platform::application().run(move |cx: &mut App| {
         let width = std::env::var("LM_WINDOW_W").ok().and_then(|w| w.parse::<f32>().ok()).unwrap_or(view::WINDOW_W);
         let bounds = Bounds::new(point(px(0.), px(0.)), size(px(width), px(view::WINDOW_H)));
@@ -159,18 +171,23 @@ pub fn run_launching(launch: impl launcher::Launch, options: Options) {
             options.title.clone().map(|t| gpui::TitlebarOptions { title: Some(t.into()), ..Default::default() });
         let (recents, first_run) = (options.recents, options.first_run);
         let mut launch = Some(launch);
+        let book = book.clone();
         let opened = cx.open_window(
             WindowOptions { window_bounds: Some(WindowBounds::Windowed(bounds)), titlebar, ..Default::default() },
             move |window, cx| {
                 let launch = launch.take().expect("the window is made once");
+                // (switching to another server makes the workspace again: the program-wide start is made once)
+                let started = std::cell::Cell::new(false);
                 let build = move |port: Box<dyn CorePort>, window: &mut gpui::Window, cx: &mut gpui::Context<launcher::Launcher>| {
-                    if let Some(dir) = port.config_dir() {
-                        keymap::set_user_presets(keymap::presets::load_user(&dir));
+                    if !started.replace(true) {
+                        if let Some(dir) = port.config_dir() {
+                            keymap::set_user_presets(keymap::presets::load_user(&dir));
+                        }
+                        workspace::start(cx, port.preferences());
                     }
-                    workspace::start(cx, port.preferences());
                     build_workspace(port, recents, first_run, window, cx)
                 };
-                let view = cx.new(|cx| launcher::Launcher::new(launch, build, window, cx));
+                let view = cx.new(|cx| launcher::Launcher::new(launch, book.clone(), build, window, cx));
                 cx.new(|cx| Root::new(view, window, cx))
             },
         );

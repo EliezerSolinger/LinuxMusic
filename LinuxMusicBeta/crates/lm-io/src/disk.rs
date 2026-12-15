@@ -240,6 +240,9 @@ struct OpenTake {
 
 struct OpenInput {
     index: InputIndex,
+    /// What the device said of this input's blocks: the frames it marked damaged, and its settled latency
+    gaps: Vec<TakeGap>,
+    lags: Vec<TakeLag>,
     channels: usize,
     writer: Option<Writer>,
     path: PathBuf,
@@ -487,12 +490,14 @@ impl Worker {
                 rate: plan.rate,
                 file: format!("rec-{uuid}.wav"),
                 start_sample,
-                latency: plan.latency,
+                latency: plan.latency_of(input),
                 pdc: plan.pdc,
             };
             let channels = input.channels.len();
             let mut open = OpenInput {
                 index: input.input,
+                gaps: Vec::new(),
+                lags: Vec::new(),
                 channels,
                 writer: None,
                 path: path.clone(),
@@ -534,7 +539,6 @@ impl Worker {
             spans: Vec::new(),
             cuts: Vec::new(),
             gaps: Vec::new(),
-            lags: Vec::new(),
             span_end: None,
             take_no: a.take_no,
         });
@@ -846,10 +850,15 @@ impl Worker {
                     .map(|s| TakeSpan { frames: clip(s.file_frame + s.frames) - s.file_frame, ..*s })
                     .collect(),
                 cuts: t.cuts.iter().filter(|c| c.file_frame <= frames).copied().collect(),
-                gaps: t.gaps.iter().filter(|g| g.file_frame < frames).copied().collect(),
-                lags: t.lags.iter().filter(|l| l.file_frame < frames).copied().collect(),
+                gaps: {
+                    let mut gaps: Vec<TakeGap> =
+                        t.gaps.iter().chain(&input.gaps).filter(|g| g.file_frame < frames).copied().collect();
+                    gaps.sort_by_key(|g| g.file_frame);
+                    gaps
+                },
+                lags: input.lags.iter().filter(|l| l.file_frame < frames).copied().collect(),
                 stopped: input.stopped,
-                latency: plan.latency,
+                latency: plan.latency_of(&plan.inputs[k]),
                 pdc: plan.pdc,
                 tracks: plan.inputs[k].tracks.clone(),
             };

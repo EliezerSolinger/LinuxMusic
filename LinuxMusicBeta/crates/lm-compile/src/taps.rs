@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet};
 
 use lm_state::{NodeId, Value};
 
-use crate::read::{device_channels, flag, id_of, items, ref_of, text};
+use crate::read::{flag, id_of, items, ref_of, text};
 
 /// Where on the channel the signal is taken
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,7 +73,8 @@ pub fn record_taps(root: &Value) -> Vec<RecordTap> {
             continue;
         }
         let Some(track) = id_of(t) else { continue };
-        let inputs = t.get("input").filter(|i| !i.is_null()).map_or(0, |i| device_channels(i.get("channels")).len());
+        let inputs =
+            t.get("input").filter(|i| !i.is_null()).map_or(0, |i| crate::read::input_channels(i, Some(0)).len());
         let (point, n, mono) = match text(t, "recordMode", "input") {
             "input-fx" if inputs > 0 => (TapPoint::PostInserts, inputs.min(2), false),
             "output" => (TapPoint::Output, 2, false),

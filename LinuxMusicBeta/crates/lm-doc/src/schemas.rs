@@ -92,6 +92,7 @@ pub mod types {
     pub const TRACK_CC: &str = "track.cc";
     pub const TRACK_TUNING: &str = "track.tuning";
     pub const TRACK_KEYS: &str = "track.keys";
+    pub const TRACK_FREEZE: &str = "track.freeze";
     pub const RECORD_QUANTIZE: &str = "transport.record_quantize";
     pub const MARKER: &str = "marker";
     pub const REGION: &str = "region";
@@ -132,7 +133,14 @@ pub const EQ_SERIES: &[&str] = &["g", "e"];
 pub const BUS_RATIOS: &[&str] = &["2", "4", "10"];
 pub const ITEM_KINDS: &[&str] = &["midi", "audio"];
 pub const TIMEBASES: &[&str] = &["musical", "audio"];
+/// The ids of the input devices a track can read (`track.input.device`): the main card, and the client's card
+pub const INPUT_MAIN: &str = "main";
+pub const INPUT_CLIENT: &str = "client";
+
 pub const MONITOR_MODES: &[&str] = &["auto", "on", "off"];
+/// Where a frozen track's render is taken (`track.freeze.point`): before the track's volume and mute (they stay live),
+/// or after them (baked in)
+pub const FREEZE_POINTS: &[&str] = &["pre", "post", "channel"];
 /// What an audio track records when armed (REAPER's record modes): its input as the device gives it, its input after
 /// the channel's inserts (before the fader), the channel's output after the fader and the pan (stereo, or summed to
 /// mono), or nothing (armed to monitor and meter only)
@@ -379,7 +387,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::bool("ramp", false)),
         // The timeline: items, automation, the instrument and the outputs. No pan (decision of 19/11)
         // Version 6: `noteEffects`, the note effect plugins before the instrument (optional: absent = none)
-        NodeSchema::new(ty::TRACK, 7)
+        NodeSchema::new(ty::TRACK, 8)
             .field(FieldSpec::id(KIND_TRACK))
             .field(FieldSpec::text("name", ""))
             // 0xRRGGBB; absent: the palette's colour for the track's place (F-TRK-001)
@@ -421,12 +429,15 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(list_of("automation", ty::AUTOMATION))
             // Version 4: the modulators of the track's parameters (absent = none)
             .field(list_of("modulators", ty::MODULATOR).optional())
+            // Version 8: the freeze (docs/congelar-faixas.md); absent = never frozen
+            .field(FieldSpec::new("freeze", FieldKind::Object(ty::TRACK_FREEZE)).optional().nullable())
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
             .upgrade(3, unchanged)
             .upgrade(4, track_v4)
             .upgrade(5, unchanged)
-            .upgrade(6, track_v6),
+            .upgrade(6, track_v6)
+            .upgrade(7, unchanged),
         // ports: aliases (empty = every port whose role is instrument); channel −1 = all; followSelection: the
         // keyboard plays the selected track
         NodeSchema::new(ty::TRACK_MIDI_INPUT, 2)
@@ -456,16 +467,27 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("scale", FieldKind::Resource(TUNING_KIND)).optional().nullable())
             .field(FieldSpec::new("keymap", FieldKind::Resource(TUNING_KIND)).optional().nullable())
             .field(FieldSpec::bool("importRanges", true)),
+        // A track's freeze (docs/congelar-faixas.md): `on` plays `render` (a 32-bit float file of the track's outputs side
+        // by side, `channels` of them, from timeline sample `start` for `frames`) instead of running the track; off
+        // keeps the render for a quick re-freeze and for undo; `hash` fingerprints what decided the sound
+        NodeSchema::new(ty::TRACK_FREEZE, 1)
+            .field(FieldSpec::bool("on", false))
+            .field(FieldSpec::choice("point", FREEZE_POINTS, "pre"))
+            .field(FieldSpec::new("render", FieldKind::Resource("audio")))
+            .field(FieldSpec::int("start", 0, MAX, 0))
+            .field(FieldSpec::int("frames", 1, MAX, 1))
+            .field(FieldSpec::int("channels", 1, 32, 2))
+            .field(FieldSpec::text("hash", "")),
         NodeSchema::new(ty::TRACK_KEYS, 1)
             .field(FieldSpec::int("first", 0, 127, 0))
             .field(FieldSpec::int("last", 0, 127, 127))
             .field(FieldSpec::int("base", 0, 127, 69)),
-        NodeSchema::new(ty::TRACK_INPUT, 1).field(FieldSpec::text("device", "in")).field(ints(
-            "channels",
-            1,
-            256,
-            &[1],
-        )),
+        // Version 2: `device` names the input device the channels belong to: `main` (the card the program runs on) or
+        // `client` (the client's card, streamed over the network); version 1 called the main card `in`
+        NodeSchema::new(ty::TRACK_INPUT, 2)
+            .field(FieldSpec::text("device", INPUT_MAIN))
+            .field(ints("channels", 1, 256, &[1]))
+            .upgrade(1, track_input_v1),
         // An output: a port of the instrument (or a split of an audio track's channels) to a desk channel. Removing
         // the channel sends it to the master (I-3.9)
         NodeSchema::new(ty::OUTPUT, 1)
@@ -688,7 +710,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             256,
             &[1, 2],
         )),
-        NodeSchema::new(ty::CHANNEL, 6)
+        NodeSchema::new(ty::CHANNEL, 7)
             .field(FieldSpec::id(KIND_CHANNEL))
             .field(FieldSpec::text("name", ""))
             .field(FieldSpec::int("channels", 1, 64, 2))
@@ -749,13 +771,17 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("imagePan", FieldKind::Real { min: -1.0, max: 1.0 }).optional())
             .field(FieldSpec::new("imageWide", FieldKind::Bool).optional())
             .field(FieldSpec::new("imageFilter", FieldKind::Bool).optional())
+            // Version 7: the channel's freeze (docs/congelar-faixas.md 10): the strip (rack and inserts) and the
+            // tracks that feed it, rendered to a file that plays in their place; absent = never frozen
+            .field(FieldSpec::new("freeze", FieldKind::Object(ty::TRACK_FREEZE)).optional().nullable())
             .upgrade(1, unchanged)
             .upgrade(2, unchanged)
             .upgrade(3, channel_v3)
             // (the gain stage's default model changed below it: rack.tube version 4)
             .upgrade(4, unchanged)
             // (and its PAD and +48 V: rack.tube version 5)
-            .upgrade(5, unchanged),
+            .upgrade(5, unchanged)
+            .upgrade(6, unchanged),
         // The rack of a channel: fixed sections, no ids; parameters addressed as "rack.tube.drive" (M5). Version 2:
         // the filters are a section of their own, the EQ is the 4000 G's (I-23)
         NodeSchema::new(ty::RACK, 4)
@@ -1047,6 +1073,15 @@ fn project_v3(node: Value) -> Result<Value> {
 /// `track` v4 → v5: the `microtuner` that cited slots is dropped (tuning is a file now)
 fn track_v4(node: Value) -> Result<Value> {
     Ok(node.without("microtuner"))
+}
+
+/// `track.input` v1 → v2: the main card is `main` (it was `in`)
+fn track_input_v1(node: Value) -> Result<Value> {
+    let device = match node.get("device").and_then(Value::as_text) {
+        Some(INPUT_CLIENT) => INPUT_CLIENT,
+        _ => INPUT_MAIN,
+    };
+    Ok(node.with("device", Value::text(device)))
 }
 
 /// `track` v6 → v7: `recordWet` (record after the inserts) became the record mode "input-fx"

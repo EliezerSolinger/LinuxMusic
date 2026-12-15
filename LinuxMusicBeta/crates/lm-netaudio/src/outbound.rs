@@ -435,7 +435,7 @@ pub fn spawn_sender(
     clock: crate::link::Clock,
 ) -> std::io::Result<std::thread::JoinHandle<OutPipe>> {
     let w = wake.clone();
-    let h = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
+    let h = crate::threads::spawn(name.to_owned(), move || {
         while !stop.load(Ordering::Relaxed) {
             let worked = {
                 let mut g = slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

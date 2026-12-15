@@ -202,3 +202,14 @@ weight, is a task not done.
 
 The bass is played by `lm-performer` from the track's window (and causally for a live keyboard); see "P8 as built" in
 `docs/lm-performer-architecture.md`. Schema v9; default profile studio; output headroom -6 dB.
+
+
+## Classe do filtro de perda: curvas f² íngremes (pendência registrada em 15/12)
+
+O filtro de perda do DESIGN_VERSION 2 (4 prateleiras polo+zero com cantos fixos relativos à fundamental + uma banda
+morta Butterworth de forma fechada) é contínuo (perturbação 1e-12 → < 1e-6 em todas as notas), sem sementes, 10–20 ms
+por projeto, e cumpre todos os casos de baixo (loop_t60_rate: espalhamento entre taxas 0,7 % / 1,3 % nas agudas). Nas
+curvas físicas íngremes do teste `resonators::waveguide_t60_per_partial_matches_the_target` (perda subindo ~8× com
+inclinação crescente, 82,4 e 41,2 Hz) os parciais 8–16 saem 23–50 % longos. Tentado sem sucesso: 5 prateleiras (quebra
+a continuidade), banda morta guiada pelo alvo, ponderação perceptual 1/k^p (p 0,3–1,0). O teste continua no código,
+marcado `#[ignore]` com o motivo, para ser resolvido no trabalho das cordas de guitarra/piano (que usam o mesmo motor).

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use lm_base::{Cancel, Error, Label, Progress, Result};
-use lm_compile::{CompilerConfig, CompilerCore, Environment, ResourceState, Resources};
+use lm_compile::{CompilerConfig, CompilerCore, Environment, NodeKey, ResourceState, Resources};
 use lm_plugin::Registry;
 use lm_render::{Command, Limits, NodeCore, ProcessSpec, SampleData};
 use lm_state::{Resource, SchemaRegistry, Value};
@@ -103,10 +103,10 @@ pub struct ExportJob {
 /// One pass of the renderer: where the transport starts, how much of the start is rendered and dropped (the
 /// warm-up of a range), and how much is kept
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Run {
-    locate: i64,
-    discard: usize,
-    count: usize,
+pub(crate) struct Run {
+    pub locate: i64,
+    pub discard: usize,
+    pub count: usize,
 }
 
 /// Renders `root` (a copy of the project's tree, maybe changed for a stem) and hands the kept samples, interleaved
@@ -120,6 +120,53 @@ fn render(
     progress: &Progress,
     sink: &mut dyn FnMut(&[f32]) -> Result<()>,
 ) -> Result<()> {
+    let capture = Capture { env: Environment::default(), taps: 0, latency: Latency::default() };
+    render_with(job, root, run, &capture, cancel, progress, &mut |x| sink(x).map(|()| Flow::Go)).map(|_| ())
+}
+
+/// What a render reads besides the device's two channels (the freeze, docs/congelar-faixas.md 4)
+pub(crate) struct Capture {
+    /// What the machine adds to the compilation (the freeze's tap is in it)
+    pub env: Environment,
+    /// Read this many tap channels, interleaved, instead of the device output (0: the device's two channels)
+    pub taps: usize,
+    /// The latency dropped from the start of the render (and rendered again at its end), so what is kept is on the
+    /// timeline sample for sample
+    pub latency: Latency,
+}
+
+/// Where the latency of a captured signal comes from: the longest of some nodes (the instruments that feed in
+/// parallel) plus the sum of the nodes of some owners (a channel's strip, in series)
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Latency {
+    pub max_of: Vec<NodeKey>,
+    pub sum_owned_by: Vec<lm_state::NodeId>,
+}
+
+/// Whether the render goes on after a block
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Flow {
+    Go,
+    Stop,
+}
+
+/// What a render did
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Rendered {
+    /// The latency that was dropped from the start
+    pub latency: u32,
+}
+
+/// [`render`] with a capture and a sink that can end it early
+pub(crate) fn render_with(
+    job: &ExportJob,
+    root: &Value,
+    run: Run,
+    capture: &Capture,
+    cancel: &Cancel,
+    progress: &Progress,
+    sink: &mut dyn FnMut(&[f32]) -> Result<Flow>,
+) -> Result<Rendered> {
     let ExportJob { project, plugins, schemas, limits, .. } = job;
     let limits = *limits;
     let project: &Path = project;
@@ -159,13 +206,23 @@ fn render(
     let mut core =
         CompilerCore::new(CompilerConfig { spec, limits, schemas: schemas.clone(), plugins: plugins.clone() });
     let (mut control, renderer) = lm_render::engine(spec, limits);
-    let env = Environment::default();
+    let env = &capture.env;
     let mut rounds = 0;
+    let mut dropped = 0u32;
     loop {
         cancel.check()?;
-        let compiled = core.compile(root, &resources, &env)?;
+        let compiled = core.compile(root, &resources, env)?;
         let complete = compiled.complete();
         let builds = compiled.builds.clone();
+        let lat = &capture.latency;
+        let longest = compiled.nodes.iter().filter(|n| lat.max_of.contains(&n.key)).map(|n| n.latency).max();
+        let chain: u32 = compiled
+            .nodes
+            .iter()
+            .filter(|n| n.key.owner().is_some_and(|o| lat.sum_owned_by.contains(&o)))
+            .map(|n| n.latency)
+            .sum();
+        dropped = longest.unwrap_or(0) + chain;
         control.install(compiled.install)?;
         if complete {
             break;
@@ -184,43 +241,58 @@ fn render(
             return Err(Error::new("session.export.not_ready"));
         }
     }
+    let run = Run { discard: run.discard + dropped as usize, count: run.count, ..run };
     let total = run.discard + run.count;
+    let channels = if capture.taps == 0 { 2 } else { capture.taps };
     let mut dummy = lm_render::Dummy::new(renderer, 0, 2);
     control
         .commands()
         .send(Command::Locate { sample: run.locate })
         .map_err(|_| Error::new("session.export.commands"))?;
     control.commands().send(Command::Play).map_err(|_| Error::new("session.export.commands"))?;
-    let mut interleaved = vec![0.0f32; EXPORT_BLOCK * 2];
+    let mut interleaved = vec![0.0f32; EXPORT_BLOCK * channels];
     let mut done = 0;
     progress.stage(Label::new("session.export.rendering"));
     while done < total {
         cancel.check()?;
         let n = EXPORT_BLOCK.min(total - done);
         dummy.block(n);
-        let outs = dummy.outputs();
         // The warm-up is rendered and dropped
         let skip = run.discard.saturating_sub(done).min(n);
         let m = n - skip;
-        for (frame, (l, r)) in
-            interleaved.as_chunks_mut::<2>().0.iter_mut().zip(outs[0][skip..n].iter().zip(&outs[1][skip..n]))
-        {
-            frame[0] = *l;
-            frame[1] = *r;
+        if capture.taps == 0 {
+            let outs = dummy.outputs();
+            for (frame, (l, r)) in
+                interleaved.as_chunks_mut::<2>().0.iter_mut().zip(outs[0][skip..n].iter().zip(&outs[1][skip..n]))
+            {
+                frame[0] = *l;
+                frame[1] = *r;
+            }
+        } else {
+            let taps = dummy.renderer().taps();
+            for (c, tap) in taps.iter().take(channels).enumerate() {
+                for (i, x) in tap[skip..n].iter().enumerate() {
+                    interleaved[i * channels + c] = *x;
+                }
+            }
         }
+        let mut flow = Flow::Go;
         if m > 0 {
-            sink(&interleaved[..2 * m])?;
+            flow = sink(&interleaved[..channels * m])?;
         }
         control.collect(|r| core.returned(&r));
         done += n;
         progress.set(done as f32 / total.max(1) as f32);
+        if flow == Flow::Stop {
+            break;
+        }
     }
-    Ok(())
+    Ok(Rendered { latency: dropped })
 }
 
 /// The tree an export renders: the loop of the transport off (an export plays the song through), or on over
 /// `looped` (the repeats of a loop export)
-fn export_root(root: &Value, looped: Option<(i64, i64)>) -> Value {
+pub(crate) fn export_root(root: &Value, looped: Option<(i64, i64)>) -> Value {
     let transport = root.get("transport").cloned().unwrap_or_else(Value::empty_object);
     let lp = match looped {
         Some((a, b)) => Value::object([("on", Value::bool(true)), ("from", Value::int(a)), ("to", Value::int(b))]),

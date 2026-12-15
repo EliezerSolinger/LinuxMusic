@@ -141,6 +141,7 @@ fn tee_run(
 
 #[test]
 fn the_servers_card_is_the_same_with_any_client_or_none() {
+    let _one_at_a_time = serial();
     // The reference: the engine alone, no tee, no hub
     let hashes = Arc::new(Mutex::new(Vec::new()));
     let mut engine = Gen { counter: 0, hashes: hashes.clone() };
@@ -255,12 +256,17 @@ fn the_servers_card_is_the_same_with_any_client_or_none() {
     }
 }
 
+/// The tests of this file run one at a time: each counts the threads of the crate, and another test's hub and
+/// clients are threads of the crate too
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The threads lm-netaudio itself has running: not the process's (another test in the same binary has its own)
 fn thread_count() -> usize {
-    if let Ok(d) = std::fs::read_dir("/proc/self/task") {
-        return d.count();
-    }
-    let out = std::process::Command::new("ps").args(["-M", "-p", &std::process::id().to_string()]).output().unwrap();
-    String::from_utf8_lossy(&out.stdout).lines().count().saturating_sub(1)
+    lm_netaudio::threads::running()
 }
 
 fn rss_kb() -> i64 {
@@ -274,6 +280,7 @@ fn rss_kb() -> i64 {
 
 #[test]
 fn clients_coming_and_going_leave_nothing_behind() {
+    let _one_at_a_time = serial();
     let (server, _device) = audio_hub(hub_config()).unwrap();
     let addr = server.local_addr();
     let cycle = |transport: Transport, spec: StreamSpec| {

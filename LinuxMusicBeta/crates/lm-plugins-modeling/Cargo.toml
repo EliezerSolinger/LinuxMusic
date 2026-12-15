@@ -20,5 +20,9 @@ lm-performer.workspace = true
 libm.workspace = true
 
 [dev-dependencies]
+# The anticipation benchmark (examples/lead_bench.rs) builds real plugins of three crates
+lm-plugins-analog.workspace = true
+lm-plugins-zyn.workspace = true
+lm-time.workspace = true
 lm-plugin = { workspace = true, features = ["testing"] }
 assert_no_alloc.workspace = true

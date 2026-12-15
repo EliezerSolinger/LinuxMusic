@@ -485,9 +485,7 @@ impl Hub {
             let (stop2, ended2) = (stop.clone(), ended.clone());
             let _ = reader.set_read_timeout(Some(Duration::from_millis(200)));
             ctl = Some(
-                std::thread::Builder::new()
-                    .name("lm-netaudio-ctl".into())
-                    .spawn(move || {
+                crate::threads::spawn("lm-netaudio-ctl".into(), move || {
                         let mut b = [0u8; 64];
                         while !stop2.load(Ordering::Relaxed) {
                             match reader.read(&mut b) {
@@ -821,9 +819,7 @@ pub fn audio_hub(cfg: HubConfig) -> Result<(AudioServer, ClientDevice)> {
         cfg: cfg.clone(),
     });
     let h2 = hub.clone();
-    let accept = std::thread::Builder::new()
-        .name("lm-netaudio-accept".into())
-        .spawn(move || {
+    let accept = crate::threads::spawn("lm-netaudio-accept".into(), move || {
             while !h2.stop.load(Ordering::Relaxed) {
                 match listener.accept() {
                     Ok((s, peer)) => {
@@ -832,7 +828,7 @@ pub fn audio_hub(cfg: HubConfig) -> Result<(AudioServer, ClientDevice)> {
                             continue;
                         }
                         let h3 = h2.clone();
-                        let _ = std::thread::Builder::new().name("lm-netaudio-hello".into()).spawn(move || {
+                        let _ = crate::threads::spawn("lm-netaudio-hello".into(), move || {
                             let _ = handshake(&h3, s, peer);
                             h3.handshakes.fetch_sub(1, Ordering::AcqRel);
                         });
@@ -1269,9 +1265,7 @@ impl AudioClient {
             let _ = reader.set_read_timeout(Some(Duration::from_millis(200)));
             let (stop2, ended2) = (stop.clone(), ended.clone());
             threads.push(
-                std::thread::Builder::new()
-                    .name("lm-netaudio-ctl".into())
-                    .spawn(move || {
+                crate::threads::spawn("lm-netaudio-ctl".into(), move || {
                         let mut b = [0u8; 64];
                         while !stop2.load(Ordering::Relaxed) {
                             match reader.read(&mut b) {

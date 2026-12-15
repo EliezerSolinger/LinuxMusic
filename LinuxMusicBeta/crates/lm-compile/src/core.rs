@@ -1467,23 +1467,39 @@ impl CompilerCore {
             if flag(t, "folder", false) {
                 continue;
             }
-            let width = channels(t, 2);
+            // A frozen track plays its render as the one audio item of an audio track: nothing of it is built
+            // (docs/congelar-faixas.md 3)
+            let frozen = crate::frozen::frozen_of(t);
+            // Its sound is the desk channel's frozen render: the track is not in the program at all
+            if frozen.as_ref().is_some_and(|(f, _)| f.channel) {
+                continue;
+            }
+            let width = frozen.as_ref().map_or_else(|| channels(t, 2), |(f, _)| f.channels);
             let muted = flag(t, "mute", false) || !track_audible(tid);
             let volume = real(t, "volume", 1.0) as f32;
-            let vol = |instance: u8| HPlan::Param {
-                owner: tid,
-                key: key("volume"),
-                instance,
-                value: volume,
-                complement: false,
+            let post_baked = frozen.as_ref().is_some_and(|(f, _)| f.post);
+            let vol = |instance: u8| {
+                if post_baked {
+                    // the render holds the volume
+                    return HPlan::Fixed(1.0);
+                }
+                HPlan::Param { owner: tid, key: key("volume"), instance, value: volume, complement: false }
             };
+            let frozen_item = frozen.as_ref().map(|(f, node)| {
+                let pass = self.caches.pass();
+                self.caches.frozen.item(tid, node, f, pass)
+            });
             // A bypassed instrument is not built nor run (safe mode, U21): the track plays its audio items only
-            let instrument = t.get("instrument").filter(|i| !i.is_null() && !flag(i, "bypass", false));
+            let instrument =
+                t.get("instrument").filter(|i| !i.is_null() && !flag(i, "bypass", false)).filter(|_| frozen.is_none());
             // An item played alone by an editor (`env.audition`) silences every other one
             let audible = |i: &Value| env.audition.is_none_or(|a| id_of(i) == Some(a.item));
-            let audio_items: Vec<&Value> = items(t, "items")
-                .filter(|i| text(i, "kind", "midi") == "audio" && !flag(i, "mute", false) && audible(i))
-                .collect();
+            let audio_items: Vec<&Value> = match &frozen_item {
+                Some(item) => vec![item],
+                None => items(t, "items")
+                    .filter(|i| text(i, "kind", "midi") == "audio" && !flag(i, "mute", false) && audible(i))
+                    .collect(),
+            };
 
             // The source and the gain node, and the port layout of the gain node
             let mut port_layout: Option<PluginShape> = None;
@@ -1711,6 +1727,21 @@ impl CompilerCore {
                 plan.feed(node, 0, c, to, 0, width_of(dest), false);
             }
 
+            // The capture of a freeze (docs/congelar-faixas.md 4): every output's channels, side by side, to the taps
+            if env.freeze_capture == Some(tid) {
+                let mut k = 0u16;
+                for o in items(t, "outputs") {
+                    let Some(oid) = id_of(o) else { continue };
+                    let node = plan.index[&NodeKey::Output(oid)];
+                    for j in 0..channels(o, 2) {
+                        if usize::from(k) < lm_render::MAX_TAPS {
+                            plan.outputs.push((node, j, lm_render::TAP_BASE + k));
+                        }
+                        k += 1;
+                    }
+                }
+            }
+
             // Monitoring (H5)
             let monitor = text(t, "monitor", "auto");
             let armed = flag(t, "armed", false);
@@ -1723,7 +1754,7 @@ impl CompilerCore {
                     // recorded after its effects: the input must run through the channel while it records
                     || (armed && wet_here))
             {
-                let chans = device_channels(input.get("channels"));
+                let chans = crate::read::input_channels(input, env.client_input_base);
                 if !chans.is_empty() {
                     let k = u16::try_from(chans.len().min(64)).unwrap_or(64);
                     let mut m = PNode::sum(NodeKey::Monitor(tid), k);
@@ -1770,7 +1801,11 @@ impl CompilerCore {
                             plan.outputs.push((mi, 0, lm_render::TAP_BASE + w.first));
                         } else {
                             for j in 0..w.count {
-                                plan.outputs.push((out, j.min(out_w.saturating_sub(1)), lm_render::TAP_BASE + w.first + j));
+                                plan.outputs.push((
+                                    out,
+                                    j.min(out_w.saturating_sub(1)),
+                                    lm_render::TAP_BASE + w.first + j,
+                                ));
                             }
                         }
                     }
@@ -1969,10 +2004,35 @@ impl CompilerCore {
                 }
                 Ok(())
             };
-            if wants_input {
+            // A frozen channel plays its render where its strip was: no rack stage and no insert is built
+            let strip_frozen = if c.master { None } else { crate::frozen::frozen_of(c.value) };
+            if let Some((f, node)) = &strip_frozen {
+                let pass = self.caches.pass();
+                let item = self.caches.frozen.item(c.id, node, f, pass);
+                let width = f.channels;
+                let src = plan.add(PNode::sum(NodeKey::Hop(NodeId { kind: b'z', number: c.id.number }), width));
+                if let Some(iid) = id_of(&item) {
+                    let (segments, waiting, streams, stretches) =
+                        self.caches.audio(iid, &item, &tempo, resources, s.sample_rate)?;
+                    plan.waiting_items.extend(waiting);
+                    plan.streams.extend(streams);
+                    for st in stretches {
+                        if !plan.stretches.contains(&st) {
+                            plan.stretches.push(st);
+                        }
+                    }
+                    let list: Vec<_> = segments.iter().cloned().collect();
+                    if !list.is_empty() {
+                        plan.audio.push((src, list));
+                    }
+                }
+                prev = (src, width);
+            }
+            if wants_input && strip_frozen.is_none() {
                 add_rack(self, &mut plan, vec![Stage::Input], &mut prev);
             }
-            if c.master {
+            if strip_frozen.is_some() {
+            } else if c.master {
                 add_rack(self, &mut plan, vec![Stage::MasterDrive], &mut prev);
                 for (p, _) in &inserts {
                     add_insert(self, &mut plan, p, &mut prev)?;
@@ -2011,8 +2071,17 @@ impl CompilerCore {
                 }
             }
             let pre_tap = prev;
+            // The capture of a channel freeze (docs/congelar-faixas.md 10)
+            if env.freeze_capture_channel == Some(c.id) {
+                for k in 0..w.min(lm_render::MAX_TAPS as u16) {
+                    plan.outputs.push((pre_tap.0, k.min(pre_tap.1.saturating_sub(1)), lm_render::TAP_BASE + k));
+                }
+            }
             // The tracks recorded after their effects (F-REC-011): this channel's signal to their taps
-            for w in taps.iter().filter(|w| w.own_channel && w.point == crate::taps::TapPoint::PostInserts && dest_of(w.to) == c.id) {
+            for w in taps
+                .iter()
+                .filter(|w| w.own_channel && w.point == crate::taps::TapPoint::PostInserts && dest_of(w.to) == c.id)
+            {
                 for k in 0..w.count {
                     plan.outputs.push((
                         pre_tap.0,
@@ -2111,7 +2180,10 @@ impl CompilerCore {
             }
             let last = prev.0;
             // The tracks recorded from their channel's output (`recordMode` "output"): after the fader and the pan
-            for w in taps.iter().filter(|w| w.own_channel && w.point == crate::taps::TapPoint::Output && dest_of(w.to) == c.id) {
+            for w in taps
+                .iter()
+                .filter(|w| w.own_channel && w.point == crate::taps::TapPoint::Output && dest_of(w.to) == c.id)
+            {
                 if w.mono {
                     // the two sides summed in a node of their own, so the take is one channel
                     let mut mn = PNode::sum(NodeKey::Hop(NodeId { kind: b'o', number: c.id.number }), 1);

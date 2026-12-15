@@ -10,6 +10,9 @@ use lm_state::Value;
 
 use crate::session::Session;
 
+/// The alias of the client's card's MIDI port
+pub(crate) const CLIENT_PORT: &str = "client";
+
 /// The key of a port without an alias in the session's index table (never a valid alias: it starts with a NUL)
 fn id_key(client: &str, port: &str) -> Arc<str> {
     Arc::from(format!("\u{0}{client}\u{0}{port}"))
@@ -36,22 +39,38 @@ impl Session {
     /// The ports of the instrument role (instrument or both): a track whose input names no port listens to these
     pub(crate) fn midi_instrument_ports(&self) -> Vec<PortIndex> {
         let ports = self.preferences.get(&["midi", "ports"]).cloned().unwrap_or_else(Value::empty_list);
-        ports
-            .items()
-            .filter(|p| p.get("role").and_then(Value::as_text) != Some("controller"))
-            .filter_map(|p| {
-                let alias = p.get("alias").and_then(Value::as_text).unwrap_or("");
-                let key: Arc<str> = if alias.is_empty() {
-                    id_key(
-                        p.get("client").and_then(Value::as_text).unwrap_or(""),
-                        p.get("port").and_then(Value::as_text).unwrap_or(""),
-                    )
-                } else {
-                    Arc::from(alias)
-                };
-                self.midi.aliases.get(&key).map(|(i, _)| *i)
-            })
+        // The client's card is a MIDI port of the instrument role too (its musician plays the armed instrument)
+        let client = self.client_card.as_ref().and_then(|_| self.midi.aliases.get(CLIENT_PORT)).map(|(i, _)| *i);
+        client
+            .into_iter()
+            .chain(
+                ports
+                    .items()
+                    .filter(|p| p.get("role").and_then(Value::as_text) != Some("controller"))
+                    .filter_map(|p| {
+                        let alias = p.get("alias").and_then(Value::as_text).unwrap_or("");
+                        let key: Arc<str> = if alias.is_empty() {
+                            id_key(
+                                p.get("client").and_then(Value::as_text).unwrap_or(""),
+                                p.get("port").and_then(Value::as_text).unwrap_or(""),
+                            )
+                        } else {
+                            Arc::from(alias)
+                        };
+                        self.midi.aliases.get(&key).map(|(i, _)| *i)
+                    })
+                    .collect::<Vec<_>>(),
+            )
             .collect()
+    }
+
+    /// The client's card has a MIDI port of its own, named `client`: the engine puts its musician's messages on it
+    pub(crate) fn register_client_midi(&mut self) {
+        if let Some(card) = &self.client_card {
+            let remote = card.remote.clone();
+            let index = self.port_index(Arc::from(CLIENT_PORT), false);
+            remote.set_midi_port(index.0);
+        }
     }
 
     /// Every alias with its index (for the compiler: tracks name ports by alias)
@@ -60,7 +79,7 @@ impl Session {
     }
 
     /// The index of a key in the session's table, given when first seen
-    fn port_index(&mut self, key: Arc<str>, controller: bool) -> PortIndex {
+    pub(super) fn port_index(&mut self, key: Arc<str>, controller: bool) -> PortIndex {
         let next = PortIndex(u16::try_from(self.midi.aliases.len()).unwrap_or(u16::MAX));
         self.midi.aliases.entry(key).or_insert((next, controller)).0
     }
@@ -73,7 +92,8 @@ impl Session {
         for p in ports.items() {
             let text = |k: &str| p.get(k).and_then(Value::as_text).unwrap_or("").to_owned();
             let (client, port, alias) = (text("client"), text("port"), text("alias"));
-            if client.is_empty() || port.is_empty() {
+            // a device of a client's machine is not one of this machine's: the interface forwards it (`client.rs`)
+            if client.is_empty() || port.is_empty() || client == super::client::REMOTE_CLIENT {
                 continue;
             }
             let role = match p.get("role").and_then(Value::as_text) {
@@ -442,9 +462,8 @@ impl Session {
     }
 
     /// `status.midiPorts`: every port the machine has, with its alias and whether it is connected
-    fn midi_publish_ports(&mut self) {
-        let Some(link) = self.midi.devices.link.as_ref() else { return };
-        let infos = link.ports();
+    pub(super) fn midi_publish_ports(&mut self) {
+        let infos = self.midi.devices.link.as_ref().map(|l| l.ports()).unwrap_or_default();
         let prefs = self.preferences.get(&["midi", "ports"]).cloned().unwrap_or_else(Value::empty_list);
         let list: Vec<Value> = infos
             .iter()
@@ -474,6 +493,8 @@ impl Session {
                 ])
             })
             .collect();
+        // the devices of the clients' machines, listed with this machine's
+        let list: Vec<Value> = list.into_iter().chain(self.midi_client_published()).collect();
         self.status = self.status.with("midiPorts", Value::list(list));
     }
 
