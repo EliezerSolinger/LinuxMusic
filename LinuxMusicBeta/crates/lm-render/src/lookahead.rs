@@ -2,7 +2,25 @@
 //! [`crate::Processor::lookahead`]) sees, with each block, the notes the track's MIDI items will play in the next
 //! stretch of time and the ones that started just before the block. The renderer fills the window per block from
 //! the items and the tempo map, into storage sized once from the [`LookaheadSpec`] when the program is built: no
-//! allocation on the audio side, and the work of a block is bounded (`MAX_VISITED` events at most).
+//! allocation on the audio side, and the work of a block is bounded ([`LookaheadSpec::work_cap`] events at most).
+//!
+//! # Incremental window
+//!
+//! The ahead window of one block overlaps the next one's almost wholly, so a fill that finds the previous one's
+//! window still valid (the same music: same generation, items, tempo and loop; the playhead moved forward by no more
+//! than the ahead stretch) only moves what passed from the ahead list to the behind one, drops what left the behind
+//! stretch and walks the events of the stretch that entered. Its result is the same, element for element, as a
+//! rebuild from scratch (the lists are sorted by a total order, so there is one right answer). Anything the
+//! incremental path cannot do exactly (a list that would overflow its cap, the work cap, a jump) is a rebuild.
+//!
+//! # Limits are explicit
+//!
+//! Nothing is cut silently. What a window cannot hold is flagged in [`Upcoming::cut`] (which limit: notes, messages,
+//! work, laps), the note-ons of the pass whose origin did not fit are counted in [`Upcoming::origins_lost`], and the
+//! engine reports the first of either per window generation as `Telemetry::LookaheadTruncated`. The limits come from
+//! the spec: `max_notes` bounds each list of notes and the origins of a pass (the window's notes of a pass are the
+//! first ones of the ahead list, so an origin list of `max_notes` holds them all); `max_midi` bounds each part of the
+//! messages; the work cap grows with both ([`LookaheadSpec::work_cap`]).
 //!
 //! Time in the window is **continuous**: through a loop wrap it goes on as if the playhead did (a note after the
 //! wrap has a `start` after the wrap's in the same timeline), and the wrap does not change `generation`. A note is
@@ -17,8 +35,9 @@ use lm_time::TempoMap;
 use crate::ids::NoteId;
 use crate::program::{ItemEventKind, MidiItem};
 
-/// The most events one fill looks at (bounded work per block: a pathological item cannot stall the audio thread)
-const MAX_VISITED: usize = 32_768;
+/// The least events one fill may look at, whatever the spec (bounded work per block: a pathological item cannot stall
+/// the audio thread). It is the fixed bound the window had before the limits came from the spec
+const MIN_WORK: usize = 32_768;
 /// The most loop laps one window crosses (a loop is at least 50 ms and the window at most 4 s)
 const MAX_LAPS: u32 = 96;
 /// The largest ahead window, in milliseconds
@@ -28,6 +47,15 @@ pub const MAX_BEHIND_MS: u32 = 8_000;
 /// The most notes or MIDI messages one window holds, whatever the spec asks
 pub const MAX_WINDOW: u16 = 4_096;
 
+/// The notes of the behind stretch a performer replays a seek from: it rebuilds its state from the last reset point
+/// with at most this many notes (lm-performer's `MAX_BEHIND`). A spec that asks for the behind stretch must hold at
+/// least this many notes in it (`max_notes`), or the replay starts later than the performer wants; [`LookaheadSpec::DEFAULT`] does
+/// (`LookaheadSpec::DEFAULT.max_notes` is checked against it below). The behind stretch is bounded by time
+/// (`behind_ms`) as well: it holds the notes of both bounds' intersection, the latest first when full
+pub const REPLAY_NOTES: u16 = 128;
+
+const _: () = assert!(LookaheadSpec::DEFAULT.max_notes >= REPLAY_NOTES);
+
 /// What an instrument asks the engine to show it (read once when the processor is built, like `latency`)
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LookaheadSpec {
@@ -35,7 +63,8 @@ pub struct LookaheadSpec {
     pub ahead_ms: u32,
     /// How far behind the block's start notes that began are kept
     pub behind_ms: u32,
-    /// Notes the ahead window holds (and the behind one): more than that are cut and `truncated` is set
+    /// Notes the ahead window holds (and the behind one, and the origins of a pass): more than that are cut and
+    /// `truncated` is set
     pub max_notes: u16,
     /// MIDI messages (controllers, keyswitches) the window holds
     pub max_midi: u16,
@@ -45,6 +74,14 @@ impl LookaheadSpec {
     /// 1.5 s ahead, 2 s behind, 256 notes, 64 messages
     pub const DEFAULT: LookaheadSpec =
         LookaheadSpec { ahead_ms: 1_500, behind_ms: 2_000, max_notes: 256, max_midi: 64 };
+
+    /// The most events one fill looks at. Each of the two lists of notes (ahead and behind) holds `max_notes` notes
+    /// and each note is an on and an off, and each of the two parts of messages holds `max_midi`: that is
+    /// `4 * max_notes + 2 * max_midi` events a full window needs; the cap is twice that for the events of other kinds
+    /// and the ones past a full list (which are still walked), never under [`MIN_WORK`]
+    pub fn work_cap(&self) -> usize {
+        (8 * usize::from(self.max_notes) + 4 * usize::from(self.max_midi)).max(MIN_WORK)
+    }
 
     /// The spec the engine really uses: every size inside its bounds, at least one slot
     pub(crate) fn clamped(self) -> Self {
@@ -79,6 +116,15 @@ pub const BEND_TUNING: u8 = 1;
 pub const BEND_PRESSURE: u8 = 2;
 /// `UpNote::bend` flag: the note has a `Timbre` expression
 pub const BEND_TIMBRE: u8 = 4;
+
+/// `Upcoming::cut` bit: a list of notes was full (`max_notes`)
+pub const CUT_NOTES: u8 = 1;
+/// `Upcoming::cut` bit: a part of the messages was full (`max_midi`)
+pub const CUT_MIDI: u8 = 2;
+/// `Upcoming::cut` bit: the work cap of the fill was reached (`LookaheadSpec::work_cap`)
+pub const CUT_WORK: u8 = 4;
+/// `Upcoming::cut` bit: the ahead window crossed more loop laps than the fill walks
+pub const CUT_LAPS: u8 = 8;
 
 /// A note the items will play (or just played)
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,8 +178,14 @@ pub struct Upcoming<'b> {
     pub generation: u32,
     /// The current lap (loop wraps since the last jump); the notes of the window carry their own
     pub lap: u32,
-    /// Something did not fit (`max_notes`, `max_midi`) or the work cap was hit: the tail is missing
+    /// Something did not fit (`max_notes`, `max_midi`) or the work cap was hit: the tail is missing. It is
+    /// `cut != 0`
     pub truncated: bool,
+    /// Which limits cut the window: the `CUT_*` bits (0: nothing is missing)
+    pub cut: u8,
+    /// Note-ons of this pass whose origin did not fit in the origin list (`max_notes`): they play without it, as
+    /// if the window had not been there for them
+    pub origins_lost: u32,
 }
 
 /// A window's storage and state, owned by the node's io (so it travels with the node to a worker and back)
@@ -146,13 +198,33 @@ pub(crate) struct LookStore {
     /// The note-ons of the pass, with their origin, by note id (sorted by the renderer at the end of the item events)
     pub(crate) origins: Vec<(NoteId, NoteKey)>,
     cursors: Vec<(usize, usize)>,
+    /// What the last fill left valid for the next one to move forward from
+    cache: Option<Cache>,
+    /// Fills that moved the last window forward instead of rebuilding (a diagnostic, for the tests and the benches)
+    #[cfg(test)]
+    pub(crate) advances: u64,
+    /// The generation a truncation was last reported for
+    reported: Option<u32>,
+    origins_lost: u32,
     active: bool,
     block_start: i64,
     /// Set by the renderer: one value per jump of the music (a seek, a stop and play, an edit, a loop change). Drawn
     /// from the renderer's single counter, so it never repeats for this node (see `Renderer::fill_lookahead`)
     pub(crate) generation: u32,
     lap: u32,
-    truncated: bool,
+    cut: u8,
+}
+
+/// What the next fill needs to know about the window it moves forward from
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Cache {
+    /// The music the window shows: the items, the tempo and the sample rate (see [`signature`])
+    signature: u64,
+    generation: u32,
+    /// The loop that applied to it (`None` after the playhead passed its end)
+    loop_range: Option<(i64, i64)>,
+    /// The continuous time of its block's first frame
+    start: i64,
 }
 
 impl std::fmt::Debug for LookStore {
@@ -164,20 +236,25 @@ impl std::fmt::Debug for LookStore {
 impl LookStore {
     /// Allocates everything the window will ever need. `items` is how many MIDI items feed the node. The MIDI list
     /// holds up to `max_midi` messages of each part (the behind one and the ahead one)
-    pub(crate) fn new(spec: LookaheadSpec, items: usize, pass_notes: usize) -> Self {
+    pub(crate) fn new(spec: LookaheadSpec, items: usize) -> Self {
         let spec = spec.clamped();
         Self {
             spec,
             ahead: Vec::with_capacity(usize::from(spec.max_notes)),
             behind: Vec::with_capacity(usize::from(spec.max_notes)),
             midi: Vec::with_capacity(2 * usize::from(spec.max_midi)),
-            origins: Vec::with_capacity(pass_notes.max(64)),
+            origins: Vec::with_capacity(usize::from(spec.max_notes).max(64)),
             cursors: Vec::with_capacity(items.max(1)),
+            cache: None,
+            #[cfg(test)]
+            advances: 0,
+            reported: None,
+            origins_lost: 0,
             active: false,
             block_start: 0,
             generation: 0,
             lap: 0,
-            truncated: false,
+            cut: 0,
         }
     }
 
@@ -188,14 +265,30 @@ impl LookStore {
     /// Start of a pass: nothing is known until the fill
     pub(crate) fn begin_pass(&mut self) {
         self.origins.clear();
+        self.origins_lost = 0;
         self.active = false;
     }
 
-    /// Records a note-on's origin; a full list drops it (the note then plays causally)
+    /// Records a note-on's origin; a full list drops it (the note then plays causally) and counts it
+    /// ([`Upcoming::origins_lost`])
     pub(crate) fn origin(&mut self, id: NoteId, key: NoteKey) {
         if self.origins.len() < self.origins.capacity() {
             self.origins.push((id, key));
+        } else {
+            self.origins_lost = self.origins_lost.saturating_add(1);
         }
+    }
+
+    /// What to report about this pass's window, once per generation: the `CUT_*` bits and the origins lost. `None`
+    /// when nothing is missing or this generation was reported. Call [`LookStore::reported`] once it was sent
+    pub(crate) fn pending_report(&self) -> Option<(u8, u32)> {
+        let missing = self.active && (self.cut != 0 || self.origins_lost > 0);
+        (missing && self.reported != Some(self.generation)).then_some((self.cut, self.origins_lost))
+    }
+
+    /// The report of the current generation went out
+    pub(crate) fn mark_reported(&mut self) {
+        self.reported = Some(self.generation);
     }
 
     /// Puts the pass's origins in note-id order, so a consumer can look one up by binary search. Note ids grow
@@ -217,7 +310,9 @@ impl LookStore {
             midi: &self.midi,
             generation: self.generation,
             lap: self.lap,
-            truncated: self.truncated,
+            truncated: self.cut != 0,
+            cut: self.cut,
+            origins_lost: self.origins_lost,
         })
     }
 }
@@ -252,7 +347,10 @@ struct Fill<'s, 'a> {
     /// The end of the loop the window is inside of (the timeline sample the engine releases notes at), if any
     loop_end: Option<i64>,
     visited: usize,
-    truncated: bool,
+    /// The work cap ([`LookaheadSpec::work_cap`])
+    visit_cap: usize,
+    /// The `CUT_*` bits of what did not fit
+    cut: u8,
 }
 
 /// The lap counter and the continuous-time shift after one more loop wrap. Both saturate: a loop of at least 50 ms
@@ -314,14 +412,14 @@ impl Fill<'_, '_> {
             let item = &items[k];
             let ev = item.events()[idx];
             self.visited += 1;
-            if self.visited > MAX_VISITED {
-                self.truncated = true;
+            if self.visited > self.visit_cap {
+                self.cut |= CUT_WORK;
                 return false;
             }
             match ev.kind {
                 ItemEventKind::NoteOn { n, channel, key, velocity } => {
                     if part.notes.len() >= part.note_cap {
-                        self.truncated = true;
+                        self.cut |= CUT_NOTES;
                         return false;
                     }
                     let start = tempo.sample_at(ev.tick);
@@ -347,13 +445,15 @@ impl Fill<'_, '_> {
                     });
                 }
                 ItemEventKind::Midi { bytes } => {
-                    if part.midi_used < part.midi_cap {
+                    // (the capacity check is the guard that a list never grows: the parts hold `midi_cap` each, so it
+                    // only matters when an incremental fill finds the lists fuller than a rebuild would make them)
+                    if part.midi_used < part.midi_cap && part.midi.len() < part.midi.capacity() {
                         part.midi_used += 1;
                         part.midi.push(UpMidi { at: tempo.sample_at(ev.tick).saturating_add(shift), bytes });
                     } else {
                         // (the nearest messages are kept: the behind part walks back from the block, the ahead one
                         // forward; the rest of the part is missing, and flagged)
-                        self.truncated = true;
+                        self.cut |= CUT_MIDI;
                     }
                 }
                 _ => {}
@@ -374,13 +474,174 @@ fn beat_of(tempo: &TempoMap, tick: i64) -> (f32, u32, u8) {
     (pos, beat_len as u32, sig.numerator())
 }
 
-/// Fills `store`'s window for the pass that starts at `clock.position` from the items of its source. Bounded: at
-/// most `MAX_VISITED` events and `MAX_LAPS` loop laps. The generation is not touched here (the renderer owns it)
+/// The order of the notes of a list: by start, then key, then origin (a total order: no two notes tie)
+fn note_order(x: &UpNote, y: &UpNote) -> std::cmp::Ordering {
+    (x.start, x.key, x.origin).cmp(&(y.start, y.key, y.origin))
+}
+
+/// The order of the messages of the list: by time, then bytes (a total order, so a window built by moving forward and
+/// one built from scratch are the same list)
+fn midi_order(x: &UpMidi, y: &UpMidi) -> std::cmp::Ordering {
+    (x.at, x.bytes).cmp(&(y.at, y.bytes))
+}
+
+/// What identifies the music a window shows: the items (by address), the tempo map's and the rate
+fn signature(items: &[Arc<MidiItem>], clock: &Clock<'_>) -> u64 {
+    let mut h = 0xcbf2_9ce4_8422_2325u64;
+    let mut mix = |x: u64| h = (h ^ x).wrapping_mul(0x0100_0000_01b3);
+    mix(items.len() as u64);
+    for it in items {
+        mix(Arc::as_ptr(it) as usize as u64);
+    }
+    mix(std::ptr::from_ref(clock.tempo) as usize as u64);
+    mix(u64::from(clock.tempo.sample_rate()));
+    h
+}
+
+/// Walks the ahead stretch: `ahead_samples` of continuous time from the block's start, through the loop's wraps, taking
+/// only the part from `skip` samples in (0: all of it). Returns `false` when a list or the work cap stopped it
+fn walk_ahead(
+    fill: &mut Fill<'_, '_>,
+    part: &mut Part<'_>,
+    lp: Option<(i64, i64)>,
+    ahead_samples: i64,
+    skip: i64,
+) -> bool {
+    let clock = fill.clock;
+    let mut t = clock.position;
+    let mut remaining = ahead_samples;
+    let (mut lap, mut shift) = (clock.lap, clock.shift);
+    let mut guard = 0;
+    while remaining > 0 && guard < MAX_LAPS {
+        guard += 1;
+        let end = match lp {
+            Some((_, b)) => (t + remaining).min(b),
+            None => t + remaining,
+        };
+        // (the samples of the stretch already passed when this lap begins)
+        let walked = ahead_samples - remaining;
+        let from = t + (skip - walked).max(0);
+        if from < end && !fill.segment(from, end, (lap, shift), false, part) {
+            return false;
+        }
+        remaining -= end - t;
+        match lp {
+            Some((a, b)) if remaining > 0 && end == b => {
+                (lap, shift) = next_lap(lap, shift, b - a);
+                t = a;
+            }
+            _ => break,
+        }
+    }
+    if guard == MAX_LAPS && remaining > 0 {
+        fill.cut |= CUT_LAPS;
+        return false;
+    }
+    true
+}
+
+/// Fills `store`'s window for the pass that starts at `clock.position` from the items of its source: by moving the
+/// last window forward when it is still valid, else from scratch. Bounded: at most [`LookaheadSpec::work_cap`] events
+/// and `MAX_LAPS` loop laps. The generation is not touched here (the renderer owns it)
 pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock<'_>) {
     let rate = i64::from(clock.tempo.sample_rate());
+    let ahead_samples = i64::from(store.spec.ahead_ms) * rate / 1000;
+    let behind_samples = i64::from(store.spec.behind_ms) * rate / 1000;
+    let start = clock.position.saturating_add(clock.shift);
+    // The loop matters to the window only while the playhead is before its end (the engine wraps at the end)
+    let lp = clock.loop_range.filter(|&(a, b)| b > a && clock.position < b);
+    let now = Cache { signature: signature(items, clock), generation: store.generation, loop_range: lp, start };
+    let cut = match advance(store, items, clock, &now, ahead_samples, behind_samples) {
+        Some(cut) => {
+            #[cfg(test)]
+            {
+                store.advances += 1;
+            }
+            cut
+        }
+        None => rebuild(store, items, clock, lp, ahead_samples, behind_samples),
+    };
+    store.cache = (cut == 0).then_some(now);
+    store.active = true;
+    store.block_start = start;
+    store.lap = clock.lap;
+    store.cut = cut;
+}
+
+/// Moves the last window forward to the block at `now`. `None` when it cannot do so exactly (the last window is not of
+/// this music, the playhead jumped or moved further than the ahead stretch, or a list or the work cap would cut): the
+/// caller rebuilds. The lists are left in any state then (a rebuild clears them)
+fn advance(
+    store: &mut LookStore,
+    items: &[Arc<MidiItem>],
+    clock: &Clock<'_>,
+    now: &Cache,
+    ahead_samples: i64,
+    behind_samples: i64,
+) -> Option<u8> {
+    let last = store.cache?;
+    let delta = now.start.checked_sub(last.start)?;
+    if last.signature != now.signature
+        || last.generation != now.generation
+        || last.loop_range != now.loop_range
+        || !(0..=ahead_samples).contains(&delta)
+    {
+        return None;
+    }
     let spec = store.spec;
-    let ahead_samples = i64::from(spec.ahead_ms) * rate / 1000;
-    let behind_samples = i64::from(spec.behind_ms) * rate / 1000;
+    let (note_cap, midi_cap) = (usize::from(spec.max_notes), usize::from(spec.max_midi));
+    let LookStore { ahead, behind, midi, cursors, .. } = store;
+    let cont = now.start;
+    // What passed the block's start goes from the ahead list to the end of the behind one (in order: it is all later
+    // than what the behind list holds)
+    let moved = ahead.partition_point(|u| u.start < cont);
+    if behind.len() + moved > note_cap {
+        return None;
+    }
+    behind.extend_from_slice(&ahead[..moved]);
+    ahead.drain(..moved);
+    // What left the behind stretch goes
+    let floor = cont.saturating_sub(behind_samples);
+    behind.drain(..behind.partition_point(|u| u.start < floor));
+    midi.drain(..midi.partition_point(|m| m.at < floor));
+    let ahead_midi = midi.len() - midi.partition_point(|m| m.at < cont);
+    if midi.len() - ahead_midi > midi_cap {
+        return None;
+    }
+    // What entered the ahead stretch: the last `delta` samples of it
+    if delta > 0 {
+        let (notes_before, midi_before) = (ahead.len(), midi.len());
+        let lp = now.loop_range;
+        let mut fill = Fill {
+            items,
+            cursors,
+            clock,
+            loop_end: lp.map(|(_, b)| b),
+            visited: 0,
+            visit_cap: spec.work_cap(),
+            cut: 0,
+        };
+        let mut part = Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: ahead_midi };
+        if !walk_ahead(&mut fill, &mut part, lp, ahead_samples, ahead_samples - delta) || fill.cut != 0 {
+            return None;
+        }
+        // (all later than what the lists hold: sorting the new tail sorts the list)
+        ahead[notes_before..].sort_unstable_by(note_order);
+        midi[midi_before..].sort_unstable_by(midi_order);
+    }
+    Some(0)
+}
+
+/// Builds the window of the block at `clock.position` from scratch. Returns the `CUT_*` bits
+fn rebuild(
+    store: &mut LookStore,
+    items: &[Arc<MidiItem>],
+    clock: &Clock<'_>,
+    lp: Option<(i64, i64)>,
+    ahead_samples: i64,
+    behind_samples: i64,
+) -> u8 {
+    let spec = store.spec;
     let note_cap = usize::from(spec.max_notes);
     let midi_cap = usize::from(spec.max_midi);
     let LookStore { ahead, behind, midi, cursors, .. } = store;
@@ -388,38 +649,13 @@ pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock
     behind.clear();
     midi.clear();
     let pos = clock.position;
-    // The loop matters to the window only while the playhead is before its end (the engine wraps at the end)
-    let lp = clock.loop_range.filter(|&(a, b)| b > a && pos < b);
-    let mut fill = Fill { items, cursors, clock, loop_end: lp.map(|(_, b)| b), visited: 0, truncated: false };
+    let mut fill =
+        Fill { items, cursors, clock, loop_end: lp.map(|(_, b)| b), visited: 0, visit_cap: spec.work_cap(), cut: 0 };
 
     // Ahead: from the block's start; through each wrap the notes of the loop's start carry on
     {
         let mut part = Part { notes: &mut *ahead, note_cap, midi: &mut *midi, midi_cap, midi_used: 0 };
-        let mut t = pos;
-        let mut remaining = ahead_samples;
-        let (mut lap, mut shift) = (clock.lap, clock.shift);
-        let mut guard = 0;
-        while remaining > 0 && guard < MAX_LAPS {
-            guard += 1;
-            let end = match lp {
-                Some((_, b)) => (t + remaining).min(b),
-                None => t + remaining,
-            };
-            if !fill.segment(t, end, (lap, shift), false, &mut part) {
-                break;
-            }
-            remaining -= end - t;
-            match lp {
-                Some((a, b)) if remaining > 0 && end == b => {
-                    (lap, shift) = next_lap(lap, shift, b - a);
-                    t = a;
-                }
-                _ => break,
-            }
-        }
-        if guard == MAX_LAPS && remaining > 0 {
-            fill.truncated = true;
-        }
+        walk_ahead(&mut fill, &mut part, lp, ahead_samples, 0);
     }
 
     // Behind: the stretch before the block, going back through earlier laps of a loop. Walked latest first, so the
@@ -452,16 +688,12 @@ pub(crate) fn fill(store: &mut LookStore, items: &[Arc<MidiItem>], clock: &Clock
             }
         }
     }
-    let truncated = fill.truncated;
-    // (the lists are sorted for consumers: by start then key, the messages by time)
-    let order = |x: &UpNote, y: &UpNote| (x.start, x.key, x.origin).cmp(&(y.start, y.key, y.origin));
-    ahead.sort_unstable_by(order);
-    behind.sort_unstable_by(order);
-    midi.sort_unstable_by_key(|m| m.at);
-    store.active = true;
-    store.block_start = pos.saturating_add(clock.shift);
-    store.lap = clock.lap;
-    store.truncated = truncated;
+    let cut = fill.cut;
+    // (the lists are sorted for consumers by their total orders)
+    ahead.sort_unstable_by(note_order);
+    behind.sort_unstable_by(note_order);
+    midi.sort_unstable_by(midi_order);
+    cut
 }
 
 /// The renderer's loops are at least 50 ms (`render.program.loop_too_short`): the largest window then crosses 80 laps,
@@ -501,12 +733,234 @@ mod tests {
             ItemEvent { tick: 1, kind: ItemEventKind::NoteOff { n: 0 } },
         ]);
         let spec = LookaheadSpec { ahead_ms: MAX_AHEAD_MS, behind_ms: 0, max_notes: 512, max_midi: 8 };
-        let mut store = LookStore::new(spec, 1, 64);
+        let mut store = LookStore::new(spec, 1);
         let clock = Clock { tempo: &tempo, position: 0, loop_range: Some((0, 48)), lap: 0, shift: 0 };
         fill(&mut store, &[item], &clock);
         let w = store.view().expect("a window");
         assert_eq!(w.ahead.len(), MAX_LAPS as usize);
-        assert!(w.truncated);
+        assert!(w.truncated && w.cut & CUT_LAPS != 0);
         assert_eq!(w.ahead.last().map(|u| (u.origin.lap, u.start)), Some((MAX_LAPS - 1, i64::from(MAX_LAPS - 1) * 48)));
+    }
+
+    // ---- the window moved forward is the window rebuilt ----
+
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self, below: u64) -> u64 {
+            self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (self.0 >> 33) % below
+        }
+    }
+
+    /// An item of `notes` notes and `ccs` controller messages over `span` ticks
+    fn random_item(rng: &mut Lcg, key: u64, notes: u32, ccs: u32, span: i64) -> Arc<MidiItem> {
+        let mut events = Vec::new();
+        for n in 0..notes {
+            let on = rng.next(span as u64) as i64;
+            let off = on + 1 + rng.next(1_500) as i64;
+            let channel = rng.next(2) as u8;
+            let kind = ItemEventKind::NoteOn { n, channel, key: 30 + rng.next(60) as u8, velocity: 0.5 };
+            events.push(ItemEvent { tick: on, kind });
+            if rng.next(8) != 0 {
+                events.push(ItemEvent { tick: off, kind: ItemEventKind::NoteOff { n } });
+            }
+        }
+        for _ in 0..ccs {
+            let bytes = [0xB0, rng.next(4) as u8, rng.next(128) as u8];
+            events.push(ItemEvent { tick: rng.next(span as u64) as i64, kind: ItemEventKind::Midi { bytes } });
+        }
+        Arc::new(MidiItem::new(key, events).expect("item"))
+    }
+
+    fn constant_tempo() -> TempoMap {
+        TempoMap::constant(48_000, Ppq::DEFAULT, Bpm::from_integer(120).expect("bpm"), TimeSignature::COMMON)
+            .expect("map")
+    }
+
+    fn lists(s: &LookStore) -> (Vec<UpNote>, Vec<UpNote>, Vec<UpMidi>, u8, i64, u32) {
+        (s.ahead.clone(), s.behind.clone(), s.midi.clone(), s.cut, s.block_start, s.lap)
+    }
+
+    /// Plays a random transport (blocks of random size, loop wraps, seeks, edits of the items) and, at every block,
+    /// compares the window the store moved forward with the one a store with no past builds from scratch
+    fn random_run(seed: u64, spec: LookaheadSpec, looped: bool) -> (u64, u64) {
+        let mut rng = Lcg(seed);
+        let tempo = constant_tempo();
+        let mut items = vec![random_item(&mut rng, 1, 60, 30, 20_000), random_item(&mut rng, 2, 40, 20, 20_000)];
+        let loop_range = looped.then(|| {
+            let a = 4_000 + rng.next(20_000) as i64;
+            (a, a + 24_000 + rng.next(60_000) as i64)
+        });
+        let mut store = LookStore::new(spec, 2);
+        let (mut position, mut lap, mut shift, mut generation) = (rng.next(30_000) as i64, 0u32, 0i64, 1u32);
+        let mut blocks = 0u64;
+        for step in 0..1_500 {
+            match rng.next(120) {
+                0 => {
+                    // a seek
+                    position = rng.next(900_000) as i64;
+                    (lap, shift) = (0, 0);
+                    generation += 1;
+                }
+                1 => {
+                    // an edit
+                    items[rng.next(2) as usize] = random_item(&mut rng, 3 + step, 50, 25, 20_000);
+                    generation += 1;
+                }
+                _ => {}
+            }
+            store.generation = generation;
+            let clock = Clock { tempo: &tempo, position, loop_range, lap, shift };
+            fill(&mut store, &items, &clock);
+            let mut fresh = LookStore::new(spec, 2);
+            fresh.generation = generation;
+            fill(&mut fresh, &items, &clock);
+            assert!(lists(&store) == lists(&fresh), "seed {seed}, step {step}, position {position}");
+            blocks += 1;
+            // the next block
+            let n = [32, 64, 100, 256, 441, 1024][rng.next(6) as usize];
+            let before = position;
+            position += n;
+            // (the engine wraps only a playhead that comes up to the loop's end from inside the loop)
+            if let Some((a, b)) = loop_range
+                && before < b
+                && position >= b
+            {
+                position = a + (position - b);
+                (lap, shift) = next_lap(lap, shift, b - a);
+            }
+        }
+        (store.advances, blocks)
+    }
+
+    #[test]
+    fn a_window_moved_forward_is_the_window_rebuilt_over_random_transports() {
+        let roomy = LookaheadSpec { ahead_ms: 300, behind_ms: 400, max_notes: 256, max_midi: 128 };
+        let tight = LookaheadSpec { ahead_ms: 300, behind_ms: 400, max_notes: 6, max_midi: 4 };
+        for seed in 1..=6 {
+            for looped in [false, true] {
+                let (advances, blocks) = random_run(seed, roomy, looped);
+                assert!(advances * 10 > blocks * 8, "seed {seed}: only {advances} of {blocks} fills moved forward");
+                // (a window that is cut is rebuilt every time, and says so identically)
+                random_run(seed + 100, tight, looped);
+            }
+        }
+    }
+
+    #[test]
+    fn a_jump_or_other_music_is_a_rebuild() {
+        let mut rng = Lcg(5);
+        let tempo = constant_tempo();
+        let a = random_item(&mut rng, 1, 60, 10, 20_000);
+        let spec = LookaheadSpec { ahead_ms: 300, behind_ms: 400, max_notes: 256, max_midi: 64 };
+        let mut store = LookStore::new(spec, 1);
+        store.generation = 1;
+        let at = |position| Clock { tempo: &tempo, position, loop_range: None, lap: 0, shift: 0 };
+        fill(&mut store, std::slice::from_ref(&a), &at(0));
+        fill(&mut store, std::slice::from_ref(&a), &at(256));
+        assert_eq!(store.advances, 1);
+        fill(&mut store, std::slice::from_ref(&a), &at(100_000));
+        assert_eq!(store.advances, 1, "a jump past the ahead stretch");
+        fill(&mut store, std::slice::from_ref(&a), &at(99_000));
+        assert_eq!(store.advances, 1, "backwards");
+        store.generation = 2;
+        fill(&mut store, std::slice::from_ref(&a), &at(99_256));
+        assert_eq!(store.advances, 1, "another generation");
+        let b = random_item(&mut rng, 1, 60, 10, 20_000);
+        fill(&mut store, std::slice::from_ref(&b), &at(99_512));
+        assert_eq!(store.advances, 1, "other items");
+        fill(&mut store, std::slice::from_ref(&b), &at(99_768));
+        assert_eq!(store.advances, 2);
+    }
+
+    #[test]
+    fn every_limit_names_itself_in_the_cut_bits() {
+        let tempo = constant_tempo();
+        let clock = Clock { tempo: &tempo, position: 0, loop_range: None, lap: 0, shift: 0 };
+        let mut rng = Lcg(9);
+        let spec = LookaheadSpec { ahead_ms: 1_500, behind_ms: 0, max_notes: 8, max_midi: 4 };
+        // notes
+        let notes = random_item(&mut rng, 1, 200, 0, 1_400);
+        let mut store = LookStore::new(spec, 1);
+        fill(&mut store, &[notes], &clock);
+        let w = store.view().expect("window");
+        assert_eq!((w.cut, w.truncated), (CUT_NOTES, true));
+        // messages
+        let ccs = random_item(&mut rng, 2, 0, 100, 1_400);
+        let mut store = LookStore::new(spec, 1);
+        fill(&mut store, &[ccs], &clock);
+        assert_eq!(store.view().expect("window").cut, CUT_MIDI);
+        // the work cap: more events than the spec can ever need, past a full list of messages
+        let flood = random_item(&mut rng, 3, 0, 40_000, 1_400);
+        assert!(flood.events().len() > spec.work_cap());
+        let mut store = LookStore::new(spec, 1);
+        fill(&mut store, &[flood], &clock);
+        assert_ne!(store.view().expect("window").cut & CUT_WORK, 0);
+        // nothing is missing
+        let few = random_item(&mut rng, 4, 3, 2, 1_400);
+        let mut store = LookStore::new(spec, 1);
+        fill(&mut store, &[few], &clock);
+        let w = store.view().expect("window");
+        assert_eq!((w.cut, w.truncated, w.origins_lost), (0, false, 0));
+    }
+
+    #[test]
+    fn the_limits_grow_with_the_spec_and_never_fall_under_the_floor() {
+        let small = LookaheadSpec { max_notes: 1, max_midi: 0, ..LookaheadSpec::DEFAULT };
+        let big = LookaheadSpec { max_notes: MAX_WINDOW, max_midi: MAX_WINDOW, ..LookaheadSpec::DEFAULT };
+        assert_eq!(small.work_cap(), MIN_WORK);
+        assert_eq!(big.work_cap(), 12 * usize::from(MAX_WINDOW));
+        assert!(big.work_cap() >= 4 * 2 * usize::from(MAX_WINDOW) + 2 * 2 * usize::from(MAX_WINDOW));
+    }
+
+    #[test]
+    fn origins_that_do_not_fit_are_counted_and_the_pass_resets_the_count() {
+        let spec = LookaheadSpec { max_notes: 1, ..LookaheadSpec::DEFAULT };
+        let mut store = LookStore::new(spec, 1);
+        let cap = store.origins.capacity();
+        store.begin_pass();
+        for k in 0..cap + 5 {
+            store.origin(NoteId(k as u32), NoteKey { item: 1, n: k as u32, lap: 0 });
+        }
+        assert_eq!((store.origins().len(), store.origins_lost), (cap, 5));
+        store.begin_pass();
+        assert_eq!(store.origins_lost, 0);
+    }
+
+    /// CPU of a fill moving forward against one rebuilt from scratch (what every block cost before): `cargo test -p
+    /// lm-render --lib fill_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore = "a measurement"]
+    fn fill_cost_moving_forward_against_rebuilding() {
+        let mut rng = Lcg(3);
+        let tempo = constant_tempo();
+        let items =
+            vec![random_item(&mut rng, 1, 3_000, 1_500, 400_000), random_item(&mut rng, 2, 3_000, 1_500, 400_000)];
+        let spec = LookaheadSpec { ahead_ms: 1_500, behind_ms: 2_000, max_notes: 1_024, max_midi: 512 };
+        for block in [32i64, 256, 1024] {
+            let mut times = [0.0f64; 2];
+            for (k, rebuild_every_time) in [true, false].into_iter().enumerate() {
+                let mut store = LookStore::new(spec, 2);
+                store.generation = 1;
+                let passes = 200_000 / block;
+                let started = std::time::Instant::now();
+                for i in 0..passes {
+                    let clock =
+                        Clock { tempo: &tempo, position: 100_000 + i * block, loop_range: None, lap: 0, shift: 0 };
+                    if rebuild_every_time {
+                        store.cache = None;
+                    }
+                    fill(&mut store, &items, &clock);
+                }
+                times[k] = started.elapsed().as_secs_f64() * 1e6 / passes as f64;
+            }
+            eprintln!(
+                "block {block}: rebuild {:.2} us per fill, moving forward {:.2} us per fill ({:.1}x)",
+                times[0],
+                times[1],
+                times[0] / times[1]
+            );
+        }
     }
 }

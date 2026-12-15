@@ -152,6 +152,8 @@ pub struct ElementInstrument<M: ElementSynth> {
     ranges: Box<[(f32, f32)]>,
     /// A continuous parameter glides to a new value during audio (see [`Glide`])
     glide: Glide,
+    /// The absolute frame of the event being handled (a parameter's glide begins there)
+    event_abs: u64,
     sample_rate: u32,
     /// The notes the synth heard start and not end (ids, in order)
     live: Vec<NoteId>,
@@ -189,6 +191,7 @@ impl<M: ElementSynth> ElementInstrument<M> {
             values: values.into_boxed_slice(),
             ranges,
             glide,
+            event_abs: 0,
             sample_rate: spec.sample_rate,
             live: Vec::with_capacity(MAX_LIVE),
             early_offs: Vec::with_capacity(64),
@@ -224,7 +227,7 @@ impl<M: ElementSynth> ElementInstrument<M> {
         }
         let v = value.clamp(lo, hi);
         self.values[i] = v;
-        if let Some(v) = self.glide.set(i, v) {
+        if let Some(v) = self.glide.set_at(i, v, self.event_abs) {
             self.synth.set_param(i, v);
         }
     }
@@ -316,6 +319,7 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
         }
         if cx.buffers.outputs() == 0 {
             for e in events {
+                self.event_abs = cx.transport.frame + u64::from(e.offset);
                 self.event(e.kind, origins);
             }
             return;
@@ -325,6 +329,7 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
         let (mut at, mut e) = (0usize, 0usize);
         while at < frames {
             while e < events.len() && (events[e].offset as usize) <= at {
+                self.event_abs = origin + u64::from(events[e].offset);
                 self.event(events[e].kind, origins);
                 e += 1;
             }
@@ -342,6 +347,7 @@ impl<M: ElementSynth> Processor for ElementInstrument<M> {
             self.glide.start();
         }
         for ev in &events[e..] {
+            self.event_abs = origin + u64::from(ev.offset);
             self.event(ev.kind, origins);
         }
     }

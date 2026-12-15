@@ -208,7 +208,10 @@ mod tests {
     #[test]
     fn parameter_values_are_limited_to_the_declared_range_on_push() {
         let mut l = EventList::with_capacity(8);
-        l.set_limits(vec![(0.0, 1.0, false), (-1.0, 1.0, false), (f32::NEG_INFINITY, f32::INFINITY, false), (0.0, 5.0, true)].into_boxed_slice());
+        l.set_limits(
+            vec![(0.0, 1.0, false), (-1.0, 1.0, false), (f32::NEG_INFINITY, f32::INFINITY, false), (0.0, 5.0, true)]
+                .into_boxed_slice(),
+        );
         assert!(l.push(0, EventKind::Param { index: 0, value: 7.0 }));
         assert!(l.push(1, EventKind::Param { index: 1, value: -9.0 }));
         assert!(l.push(2, EventKind::Param { index: 2, value: 123.0 }), "no limit declared for index 2");

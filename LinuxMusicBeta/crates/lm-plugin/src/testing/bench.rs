@@ -276,6 +276,8 @@ impl Bench {
                     generation: w.generation,
                     lap: 0,
                     truncated: w.truncated,
+                    cut: if w.truncated { lm_render::CUT_NOTES } else { 0 },
+                    origins_lost: 0,
                 });
                 let origins = window.as_ref().map_or(&[][..], |w| &w.origins[..]);
                 let buffers = Buffers::from_block(data, stride, n, *shape);

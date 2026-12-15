@@ -611,7 +611,8 @@ pub fn block_sizes(d: &'static Descriptor) {
         let reference = p.bench(&state, rate).render(48_000, BLOCK_SIZES[0], &events, false);
         for block in &BLOCK_SIZES[1..] {
             let out = p.bench(&state, rate).render(48_000, *block, &events, false);
-            let what = format!("{}: blocks of {block} against blocks of {}, state {}", p.id, BLOCK_SIZES[0], short(&state));
+            let what =
+                format!("{}: blocks of {block} against blocks of {}, state {}", p.id, BLOCK_SIZES[0], short(&state));
             same(&reference, &out, &what);
         }
     }
@@ -678,7 +679,11 @@ pub fn param_glide(d: &'static Descriptor) {
         if std::env::var_os("LM_GLIDE_REPORT").is_some() {
             eprintln!("GLIDE {} {key} {ratio:.2}", d.id);
         }
-        assert!(ratio <= GLIDE_BOUND, "{}: turning {key} during a held note steps the output {ratio:.2} times the tone's own", d.id);
+        assert!(
+            ratio <= GLIDE_BOUND,
+            "{}: turning {key} during a held note steps the output {ratio:.2} times the tone's own",
+            d.id
+        );
     }
 }
 

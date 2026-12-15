@@ -11,7 +11,7 @@
 //! # How a block is played
 //!
 //! The block is cut into pieces at every event and on a grid of [`GRID`] samples of the engine's frame count. Each
-//! piece starts with its events; the LFOs move on by piece. The grid makes the pieces — and so the audio — the same
+//! piece starts with its events; the LFOs move on by piece (the pitch does not). The grid makes the pieces — and so the audio — the same
 //! for any block size that is a multiple of it (V3: 32, 64, 256, 1024...).
 //!
 //! # Notes
@@ -25,8 +25,9 @@
 //! A `NoteExpression` names a base note and moves the note it sounds (and the mono or legato voice): `Tuning` adds
 //! semitones to their pitch before the bend range and glide, `Pan` is a balance (the legacy instrument track's law:
 //! the left at 1 − p for p > 0, the right at 1 + p for p < 0), after the velocity's gain. Each goes linearly from
-//! where it is to the new value over the event's `ramp` frames (a new event replaces a ramp under way); the pan moves
-//! sample by sample, the tuning by piece, as the glide (the synth renders a piece at one frequency). A base starts
+//! where it is to the new value over the event's `ramp` frames (a new event replaces a ramp under way); the pan and the
+//! tuning move sample by sample, as the glide: the pitch of each sample is a function of the frames elapsed (the synth
+//! is given a frequency per sample while it moves, [`Synth::render_pitched`]). A base starts
 //! at 0 and 0; a note released keeps the values it had.
 
 mod notes;
@@ -64,8 +65,15 @@ use notes::{ExpressionRamp, NoteCx, NoteSettings, Run, Sounder, VoiceMode};
 use shaping::ShapingKit;
 pub use stream::{Stream, StreamInstrument, add_note_functions, note_fields, note_params};
 
-/// How much of a voice's level (the peak it is stolen by) is left a sample later: half after about 35 samples
-const LEVEL_DECAY: f32 = 0.98;
+/// The half-life of a voice's level (the peak it is stolen by), ms. The level is a peak that decays sample by sample;
+/// the per-sample factor is derived from this and the sample rate ([`level_decay`]), so which voice is stolen does not
+/// depend on the rate (the 0.8 ms is the 35 samples at 44.1 kHz the constant was first tuned to)
+const LEVEL_HALF_LIFE_MS: f32 = 0.8;
+
+/// The factor a voice's level is multiplied by each sample: half after [`LEVEL_HALF_LIFE_MS`] at any rate
+fn level_decay(rate: f32) -> f32 {
+    libm::exp2f(-1000.0 / (LEVEL_HALF_LIFE_MS * rate))
+}
 
 /// The pieces of a block fall on this grid of the engine's frame count (the same as lm-render's automation grid)
 pub const GRID: usize = 32;
@@ -75,62 +83,105 @@ pub const GLIDE_GRID: usize = 16;
 /// How long a continuous synth parameter takes to reach a new value (a change during a held note must not click)
 pub const GLIDE_MS: f32 = 20.0;
 
-/// The glide of the continuous parameters (the synth's and the instrument functions'): each moves linearly from where it is to its target over
-/// [`GLIDE_MS`], one step per [`GLIDE_GRID`] frames of absolute time (so the audio is the same for any block size).
+/// The glide of the continuous parameters (the synth's and the instrument functions'): each moves linearly from where
+/// it is to its target over [`GLIDE_MS`]. The value is a pure function of the absolute frame (the line from where it
+/// was when the change came), so it is the same for any block size and can be read for every sample
+/// ([`Glide::value`]: the pitch and the bend range are, sample by sample). The synth's own parameters and the other
+/// instrument functions are handed to their owner once per [`GLIDE_GRID`] frames of absolute time ([`Glide::tick`]).
 /// Everything is sized at build: nothing allocates on the audio thread
 #[derive(Debug)]
 pub struct Glide {
+    /// The value now when not moving, else unused (the last one handed over)
     current: Box<[f32]>,
     target: Box<[f32]>,
-    step: Box<[f32]>,
-    /// Steps left, per parameter (0: at its target)
-    left: Box<[u32]>,
+    /// Where each moving parameter started, and at which absolute frame
+    from: Box<[f32]>,
+    begin: Box<[u64]>,
+    moving: Box<[bool]>,
+    /// The target has been handed to the owner (the glide's last [`Glide::tick`]); the line still runs to its end
+    handed: Box<[bool]>,
     /// Stepped parameters (whole numbers) apply at once
     stepped: Box<[bool]>,
     /// How many parameters are moving
     active: usize,
-    ticks: u32,
+    /// The frames a glide takes at this rate
+    frames: u64,
     /// Whether audio has played: before it, a parameter applies at once (state load, build)
     started: bool,
+    /// The frame of the last [`Glide::tick`]
+    seen: u64,
 }
 
 impl Glide {
     pub fn new(values: &[f32], stepped: Box<[bool]>, rate: f32) -> Self {
         let n = stepped.len();
         debug_assert_eq!(n, values.len());
-        let ticks = ((GLIDE_MS / 1000.0) * rate / GLIDE_GRID as f32).round().max(1.0) as u32;
         Self {
             current: values[..n].into(),
             target: values[..n].into(),
-            step: vec![0.0; n].into_boxed_slice(),
-            left: vec![0; n].into_boxed_slice(),
+            from: vec![0.0; n].into_boxed_slice(),
+            begin: vec![0; n].into_boxed_slice(),
+            moving: vec![false; n].into_boxed_slice(),
+            handed: vec![false; n].into_boxed_slice(),
             stepped,
             active: 0,
-            ticks,
+            frames: ((GLIDE_MS / 1000.0) * rate).round().max(1.0) as u64,
             started: false,
+            seen: 0,
         }
     }
 
-    /// `v` is the parameter `i`'s new target: the value to put in at once, if any (a stepped parameter, a value
-    /// before any audio, or no change), else the glide to it begins
-    pub fn set(&mut self, i: usize, v: f32) -> Option<f32> {
-        let was = self.left[i] > 0;
-        let now = self.started && !self.stepped[i] && v != self.current[i];
-        self.target[i] = v;
+    /// Whether parameter `i` is gliding (its value is not `kit` or the synth's yet)
+    pub fn is_moving(&self, i: usize) -> bool {
+        self.moving[i]
+    }
+
+    /// Parameter `i`'s value at the absolute frame `abs`: the line from where the glide began to its target
+    pub fn value(&self, i: usize, abs: u64) -> f32 {
+        if !self.moving[i] {
+            return self.current[i];
+        }
+        let done = abs.saturating_sub(self.begin[i]);
+        if done >= self.frames {
+            self.target[i]
+        } else {
+            self.from[i] + (self.target[i] - self.from[i]) * done as f32 / self.frames as f32
+        }
+    }
+
+    /// `v` is the parameter `i`'s new target, set at the absolute frame `abs`: the value to put in at once, if any (a
+    /// stepped parameter, a value before any audio, or no change), else the glide to it begins
+    pub fn set_at(&mut self, i: usize, v: f32, abs: u64) -> Option<f32> {
+        let was = self.moving[i];
+        let here = self.value(i, abs);
+        let now = self.started && !self.stepped[i] && v != here;
         if now {
-            self.step[i] = (v - self.current[i]) / self.ticks as f32;
-            self.left[i] = self.ticks;
+            self.from[i] = here;
+            self.target[i] = v;
+            self.begin[i] = abs;
+            self.moving[i] = true;
+            self.handed[i] = false;
             if !was {
                 self.active += 1;
             }
             return None;
         }
         if was {
-            self.left[i] = 0;
+            self.moving[i] = false;
+            self.handed[i] = false;
             self.active -= 1;
         }
+        self.target[i] = v;
         self.current[i] = v;
         Some(v)
+    }
+
+    /// [`Glide::set_at`] for a caller that does not know the event's frame: the glide begins at the last piece start
+    /// [`Glide::tick`] saw, rounded down to the grid (before the event by less than one piece: the same for any block
+    /// cut, since pieces never span a grid boundary). New code passes the frame
+    pub fn set(&mut self, i: usize, v: f32) -> Option<f32> {
+        let abs = self.seen - self.seen % GLIDE_GRID as u64;
+        self.set_at(i, v, abs)
     }
 
     /// The grid in use: the finer one while a parameter glides
@@ -145,24 +196,34 @@ impl Glide {
         cut - (abs % cut as u64) as usize
     }
 
-    /// At the absolute frame `abs`, on a [`GLIDE_GRID`] boundary, every glide under way takes a step: `put` gets
-    /// each parameter's new value
+    /// At the absolute frame `abs`, on a [`GLIDE_GRID`] boundary, every glide under way hands its value to `put`: the
+    /// line's value at the end of the stretch to the next boundary, which the owner holds meanwhile
     pub fn tick(&mut self, abs: u64, mut put: impl FnMut(usize, f32)) {
+        self.seen = abs;
         if self.active == 0 || abs % GLIDE_GRID as u64 != 0 {
             return;
         }
-        for i in 0..self.left.len() {
-            if self.left[i] == 0 {
+        for i in 0..self.moving.len() {
+            if !self.moving[i] {
                 continue;
             }
-            self.left[i] -= 1;
-            if self.left[i] == 0 {
-                self.current[i] = self.target[i];
-                self.active -= 1;
-            } else {
-                self.current[i] += self.step[i];
+            // (the value the line has at the end of the stretch the owner holds it for: the first one is a step in)
+            if self.handed[i] {
+                // (the target went out at the last tick; the line itself runs to its end for the per-sample readers)
+                if abs.saturating_sub(self.begin[i]) >= self.frames {
+                    self.moving[i] = false;
+                    self.handed[i] = false;
+                    self.active -= 1;
+                }
+                continue;
             }
-            put(i, self.current[i]);
+            let end = abs + GLIDE_GRID as u64;
+            let v = self.value(i, end);
+            self.current[i] = v;
+            if end.saturating_sub(self.begin[i]) >= self.frames {
+                self.handed[i] = true;
+            }
+            put(i, v);
         }
     }
 
@@ -171,9 +232,10 @@ impl Glide {
         if self.active == 0 {
             return;
         }
-        for i in 0..self.left.len() {
-            if self.left[i] > 0 {
-                self.left[i] = 0;
+        for i in 0..self.moving.len() {
+            if self.moving[i] {
+                self.moving[i] = false;
+                self.handed[i] = false;
                 self.current[i] = self.target[i];
                 put(i, self.current[i]);
             }
@@ -184,12 +246,14 @@ impl Glide {
     /// Takes over the glides under way of `old` (the same parameters), and whether audio has played
     pub fn adopt(&mut self, old: &Glide, mut put: impl FnMut(usize, f32)) {
         self.started = old.started;
-        for i in 0..self.left.len() {
-            if old.left[i] > 0 {
+        for i in 0..self.moving.len() {
+            if old.moving[i] {
                 self.current[i] = old.current[i];
-                self.step[i] = old.step[i];
-                self.left[i] = old.left[i];
+                self.from[i] = old.from[i];
+                self.begin[i] = old.begin[i];
                 self.target[i] = old.target[i];
+                self.moving[i] = true;
+                self.handed[i] = old.handed[i];
                 self.active += 1;
                 put(i, old.current[i]);
             }
@@ -249,6 +313,23 @@ pub trait Synth: Clone + Send + 'static {
     fn start(&self, voice: &mut Self::Voice, note: &NoteStart, rng: &mut Rng);
     /// Writes the voice's next `left.len()` samples (both slices have that length), at `freq` Hz
     fn render(&self, voice: &mut Self::Voice, freq: f32, left: &mut [f32], right: &mut [f32]);
+    /// Writes the voice's next `freqs.len()` samples (all three slices have that length) with the pitch of each
+    /// sample: what the instrument calls while the pitch moves (a glide, a tuning ramp), so that it moves sample by
+    /// sample and not in steps. The default renders each run of equal frequencies with [`Synth::render`] (a synth
+    /// must give the same audio for any cut of its calls, as the instrument cuts at events); a synth that can
+    /// follow a pitch per sample more cheaply overrides it
+    fn render_pitched(&self, voice: &mut Self::Voice, freqs: &[f32], left: &mut [f32], right: &mut [f32]) {
+        let mut i = 0;
+        while i < freqs.len() {
+            let f = freqs[i];
+            let mut j = i + 1;
+            while j < freqs.len() && freqs[j] == f {
+                j += 1;
+            }
+            self.render(voice, f, &mut left[i..j], &mut right[i..j]);
+            i = j;
+        }
+    }
     /// Whether the voice has ended on its own (a one-shot sample played to its end, a drum's decay past): checked
     /// after each piece, the voice is then freed without waiting for its note-off. Most synths sound until released
     fn finished(&self, voice: &Self::Voice) -> bool {
@@ -522,6 +603,8 @@ struct Scratch {
     ghost_left: Box<[f32]>,
     ghost_right: Box<[f32]>,
     frames: Box<[[f32; 2]]>,
+    /// The pitch of each sample of the piece while it moves
+    freqs: Box<[f32]>,
 }
 
 /// Puts a value into the synth or the instrument functions at once
@@ -557,6 +640,10 @@ pub struct Instrument<S: Synth> {
     pool: VoicePool<KitVoice<S::Voice>>,
     run: Run,
     scratch: Scratch,
+    /// The per-sample factor of the voices' stealing level ([`level_decay`])
+    level_decay: f32,
+    /// The absolute frame of the event being handled (a parameter's glide begins there)
+    event_abs: u64,
     previous_piece: usize,
     /// No piece has played since the start or a reset
     first_piece: bool,
@@ -643,7 +730,10 @@ impl<S: Synth> Instrument<S> {
                 ghost_left: vec![0.0; GRID].into_boxed_slice(),
                 ghost_right: vec![0.0; GRID].into_boxed_slice(),
                 frames: vec![[0.0; 2]; GRID].into_boxed_slice(),
+                freqs: vec![0.0; GRID].into_boxed_slice(),
             },
+            level_decay: level_decay(rate),
+            event_abs: 0,
             previous_piece: 0,
             first_piece: true,
             fading,
@@ -671,7 +761,7 @@ impl<S: Synth> Instrument<S> {
         }
         let v = value.clamp(lo, hi);
         self.values[i] = v;
-        if let Some(v) = self.glide.set(i, v) {
+        if let Some(v) = self.glide.set_at(i, v, self.event_abs) {
             self.apply_param(i, v);
         }
     }
@@ -733,15 +823,27 @@ impl<S: Synth> Instrument<S> {
 
     /// Plays every voice for `n` frames into `left`/`right` from `at`
     ///
-    /// `fresh`: the piece starts at an event or on the grid; otherwise it goes on from a piece the end of a host block
-    /// cut short, and what a piece decides at its start (the glide's pitch, the note expressions' tuning) stays as it
-    /// was, so that the audio is the same wherever the host cuts its blocks
-    fn piece(&mut self, at: usize, n: usize, fresh: bool, left: &mut [f32], right: &mut [f32], rng: &mut Rng) {
+    /// The pitch (glide, tuning) is a function of the frames elapsed, evaluated for each sample of the piece, so it
+    /// moves smoothly and is the same wherever the host cuts its blocks
+    fn piece(&mut self, at: usize, n: usize, abs: u64, left: &mut [f32], right: &mut [f32], rng: &mut Rng) {
         let rate = self.rate;
-        let pitch = self.kit.params[p::PITCH] / 100.0 + self.run.bend * self.kit.params[p::BEND_RANGE];
+        // The pitch knob and the bend range glide too: read for each sample of the piece, from the line they follow
+        let (ip, ib) = (S::PARAMS + p::PITCH, S::PARAMS + p::BEND_RANGE);
+        let pitch_moving = self.glide.is_moving(ip) || self.glide.is_moving(ib);
+        let (knob, range, bend) = (self.kit.params[p::PITCH], self.kit.params[p::BEND_RANGE], self.run.bend);
+        let glide = &self.glide;
+        let pitch_at = |i: usize| {
+            if pitch_moving {
+                let a = abs + i as u64;
+                glide.value(ip, a) / 100.0 + bend * glide.value(ib, a)
+            } else {
+                knob / 100.0 + bend * range
+            }
+        };
         let desired = (self.synth.release_ms() * rate / 1000.0).ceil() as i32;
         let (fade_left, fade_len) = (self.fade_left, self.fade_len.max(1));
-        let Self { synth, pool, shaping, settings, scratch, fading, run, .. } = self;
+        let Self { synth, pool, shaping, settings, scratch, fading, run, level_decay, .. } = self;
+        let level_decay = *level_decay;
         // A synth with envelopes of its own is shaped only when the shaping is in use (see `Synth::OWN_ENVELOPES`)
         let shaped = !S::OWN_ENVELOPES
             || settings.filter_enabled
@@ -754,12 +856,11 @@ impl<S: Synth> Instrument<S> {
             }
             // The note expressions of its base, while it has one (a released note keeps the last ones)
             let mut pan_ramp = ExpressionRamp { value: v.pan, target: v.pan, ..ExpressionRamp::default() };
+            let mut tuning_ramp = ExpressionRamp { value: v.tuning, target: v.tuning, ..ExpressionRamp::default() };
             if let Some(base) = run.sounding.iter().find(|s| s.id == v.note).map(|s| s.base)
                 && let Some(b) = run.bases.iter().find(|b| b.id == base)
             {
-                if fresh {
-                    v.tuning = b.tuning.value;
-                }
+                tuning_ramp = b.tuning;
                 pan_ramp = b.pan;
             }
             let mut releasing = false;
@@ -777,16 +878,28 @@ impl<S: Synth> Instrument<S> {
                 v.finished = true;
                 continue;
             }
-            if v.glide_left > 0 {
-                if fresh {
-                    v.glide_offset = v.glide_from * v.glide_left as f32 / v.glide_frames as f32;
+            // The glide's offset `i` frames into the piece: linear in the frames left, 0 at its end
+            let (glide_left, glide_from, glide_frames) = (v.glide_left, v.glide_from, v.glide_frames);
+            let glide_at = |i: usize| {
+                if glide_left > i as i32 {
+                    glide_from * (glide_left - i as i32) as f32 / glide_frames as f32
+                } else {
+                    0.0
                 }
-                v.glide_left = v.glide_left.saturating_sub(n as i32).max(0);
-            } else if fresh {
-                v.glide_offset = 0.0;
+            };
+            v.glide_left = glide_left.saturating_sub(n as i32).max(0);
+            let moving = glide_left > 0 || tuning_ramp.left > 0 || pitch_moving;
+            let key = f32::from(v.key) - 69.0;
+            let freq_at =
+                |i: usize| 440.0 * libm::exp2f((key + glide_at(i) + pitch_at(i) + tuning_ramp.at(i as u32)) / 12.0);
+            let freq = freq_at(0);
+            if moving {
+                for (i, f) in scratch.freqs[..m].iter_mut().enumerate() {
+                    *f = freq_at(i);
+                }
             }
-            let keys = f32::from(v.key) - 69.0 + v.glide_offset + pitch + v.tuning;
-            let freq = 440.0 * libm::exp2f(keys / 12.0);
+            v.glide_offset = glide_at(n);
+            v.tuning = tuning_ramp.at(n as u32);
             if !v.started {
                 v.started = true;
                 synth.start(&mut v.inner, &NoteStart { key: v.key, velocity: v.velocity, freq }, rng);
@@ -800,12 +913,20 @@ impl<S: Synth> Instrument<S> {
             let (l, r) = (&mut scratch.left[..m], &mut scratch.right[..m]);
             l.fill(0.0);
             r.fill(0.0);
-            synth.render(&mut v.inner, freq, l, r);
+            if moving {
+                synth.render_pitched(&mut v.inner, &scratch.freqs[..m], l, r);
+            } else {
+                synth.render(&mut v.inner, freq, l, r);
+            }
             if v.ghost_on && fade_left > 0 {
                 let (gl, gr) = (&mut scratch.ghost_left[..m], &mut scratch.ghost_right[..m]);
                 gl.fill(0.0);
                 gr.fill(0.0);
-                fading.render(&mut v.ghost, freq, gl, gr);
+                if moving {
+                    fading.render_pitched(&mut v.ghost, &scratch.freqs[..m], gl, gr);
+                } else {
+                    fading.render(&mut v.ghost, freq, gl, gr);
+                }
                 for i in 0..m {
                     let x = (1.0 - fade_left.saturating_sub(i as u32) as f32 / fade_len as f32).clamp(0.0, 1.0);
                     l[i] = gl[i] + (l[i] - gl[i]) * x;
@@ -835,6 +956,7 @@ impl<S: Synth> Instrument<S> {
             // (the level the pool steals by: a peak that decays sample by sample, so it is the same wherever the
             // host cuts its blocks; a maximum over each piece would depend on the pieces)
             let mut level = v.level;
+            let decay = level_decay;
             let panned = pan_ramp.value != 0.0 || pan_ramp.target != 0.0;
             for (i, f) in buf.iter().enumerate() {
                 let g = velocity * gain.at(i);
@@ -846,7 +968,7 @@ impl<S: Synth> Instrument<S> {
                 }
                 left[at + i] += a;
                 right[at + i] += b;
-                level = (level * LEVEL_DECAY).max(a.abs()).max(b.abs());
+                level = (level * decay).max(a.abs()).max(b.abs());
             }
             v.level = level;
             v.pan = pan_ramp.at(m as u32);
@@ -915,6 +1037,7 @@ impl<S: Synth> Processor for Instrument<S> {
         let outputs = cx.buffers.outputs();
         if outputs == 0 {
             for e in events {
+                self.event_abs = transport.frame + u64::from(e.offset);
                 self.event(e.kind);
             }
             return;
@@ -943,6 +1066,7 @@ impl<S: Synth> Processor for Instrument<S> {
             }
             let first_event = e;
             while e < events.len() && (events[e].offset as usize) <= at {
+                self.event_abs = grid_origin + u64::from(events[e].offset);
                 self.event(events[e].kind);
                 e += 1;
             }
@@ -965,17 +1089,18 @@ impl<S: Synth> Processor for Instrument<S> {
                 // Render into the scratch of a second side: the left output gets the average
                 let mut tmp_l = [0.0f32; GRID];
                 let mut tmp_r = [0.0f32; GRID];
-                self.piece(0, n, fresh, &mut tmp_l, &mut tmp_r, rng);
+                self.piece(0, n, abs, &mut tmp_l, &mut tmp_r, rng);
                 for i in 0..n {
                     left[at + i] += 0.5 * (tmp_l[i] + tmp_r[i]);
                 }
             } else {
-                self.piece(at, n, fresh, left, right, rng);
+                self.piece(at, n, abs, left, right, rng);
             }
             at += n;
             self.glide.start();
         }
         for ev in &events[e..] {
+            self.event_abs = grid_origin + u64::from(ev.offset);
             self.event(ev.kind);
         }
         if let Some(writer) = cx.display.as_mut() {

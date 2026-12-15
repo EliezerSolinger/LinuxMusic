@@ -26,6 +26,8 @@ struct Rec {
     generation: u32,
     lap: u32,
     truncated: bool,
+    cut: u8,
+    origins_lost: u32,
     behind: Range<usize>,
     ahead: Range<usize>,
     midi: Range<usize>,
@@ -96,6 +98,8 @@ impl Processor for Spy {
                     generation: u.generation,
                     lap: u.lap,
                     truncated: u.truncated,
+                    cut: u.cut,
+                    origins_lost: u.origins_lost,
                     behind: b..a,
                     ahead: a..log.notes.len(),
                     midi: m..log.midis.len(),
@@ -841,4 +845,118 @@ fn a_swap_during_play_with_the_same_spec_keeps_the_generation_and_with_a_changed
     let longest_before = log.blocks[..seen].iter().map(|r| log.ahead(r).len()).max().unwrap();
     let longest_after = after.iter().map(|r| log.ahead(r).len()).max().unwrap();
     assert!(longest_after < longest_before, "{longest_after} vs {longest_before}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Audit: explicit limits
+
+/// `count` notes, `per_tick` of them at each tick from 0, each a quarter of a beat long
+fn dense_item(item: u64, count: u32, per_tick: u32) -> Arc<MidiItem> {
+    let mut events = Vec::new();
+    for k in 0..count {
+        let on = i64::from(k / per_tick);
+        events.push(ItemEvent {
+            tick: on,
+            kind: ItemEventKind::NoteOn { n: k, channel: 0, key: 20 + (k % 100) as u8, velocity: 0.5 },
+        });
+        events.push(ItemEvent { tick: on + 240, kind: ItemEventKind::NoteOff { n: k } });
+    }
+    Arc::new(MidiItem::new(item, events).expect("item"))
+}
+
+#[test]
+fn every_note_on_of_a_pass_keeps_its_origin_at_the_largest_block_and_the_smallest() {
+    // 400 note-ons in the first 41 ticks (about 1000 samples): one pass at a block of 1024 holds them all
+    let item = dense_item(7, 400, 10);
+    let spec = LookaheadSpec { max_notes: 512, ..SPEC };
+    let mut seen = Vec::new();
+    for size in [32usize, 1024] {
+        let (mut control, mut dummy, log) = rig(&[item.clone()], tempo(120), None, Some(spec));
+        play(&mut control);
+        render(&mut dummy, 4096, size);
+        let log = log.lock().unwrap();
+        assert_eq!(log.ons.len(), 400, "block {size}");
+        assert!(log.ons.iter().all(|o| o.origin.is_some()), "block {size}: a note-on lost its origin");
+        assert!(log.blocks.iter().all(|r| r.origins_lost == 0 && !r.truncated), "block {size}");
+        let mut origins: Vec<_> = log.ons.iter().map(|o| o.origin.unwrap().n).collect();
+        origins.sort_unstable();
+        seen.push(origins);
+    }
+    assert_eq!(seen[0], seen[1]);
+}
+
+#[test]
+fn what_does_not_fit_is_counted_named_and_reported_once_per_generation() {
+    // 300 note-ons in one pass; the window holds 16 notes, the origin list as many as `max_notes` asks, at least 64
+    let item = dense_item(7, 300, 30);
+    let spec = LookaheadSpec { max_notes: 16, ..SPEC };
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(spec));
+    play(&mut control);
+    render(&mut dummy, 1024, 1024);
+    {
+        let log = log.lock().unwrap();
+        let r = &log.blocks[0];
+        assert!(r.truncated && r.cut & CUT_NOTES != 0, "cut {}", r.cut);
+        assert_eq!(r.origins_lost, 300 - 64);
+        assert_eq!(log.ons.iter().filter(|o| o.origin.is_none()).count(), 300 - 64);
+    }
+    render(&mut dummy, 4096, 256);
+    let mut reports = Vec::new();
+    control.events(|e| {
+        if let Telemetry::LookaheadTruncated { generation, node, cut, origins_lost } = e {
+            reports.push((generation, node, cut, origins_lost));
+        }
+    });
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!((reports[0].1, reports[0].2 & CUT_NOTES, reports[0].3), (n(1), CUT_NOTES, 300 - 64));
+    // another generation (a seek back) that is cut again reports again, once
+    control.commands().send(Command::Locate { sample: 0 }).expect("locate");
+    render(&mut dummy, 4096, 256);
+    let mut again = 0;
+    control.events(|e| again += usize::from(matches!(e, Telemetry::LookaheadTruncated { .. })));
+    assert_eq!(again, 1);
+}
+
+#[test]
+fn a_window_that_misses_nothing_reports_nothing_and_names_the_message_limit() {
+    let (a, _) = make_item(7, 3, 20, 240);
+    let (mut control, mut dummy, log) = rig(&[a], tempo(120), None, Some(SPEC));
+    play(&mut control);
+    render(&mut dummy, 24_000, 256);
+    let mut count = 0;
+    control.events(|e| count += usize::from(matches!(e, Telemetry::LookaheadTruncated { .. })));
+    assert_eq!(count, 0);
+    assert!(log.lock().unwrap().blocks.iter().all(|r| r.cut == 0 && r.origins_lost == 0));
+    // controllers past `max_midi`
+    let events: Vec<ItemEvent> = (0..200)
+        .map(|k| ItemEvent { tick: i64::from(k) * 5, kind: ItemEventKind::Midi { bytes: [0xB0, 1, (k % 128) as u8] } })
+        .collect();
+    let item = Arc::new(MidiItem::new(9, events).expect("item"));
+    let spec = LookaheadSpec { max_midi: 8, ..SPEC };
+    let (mut control, mut dummy, log) = rig(&[item], tempo(120), None, Some(spec));
+    play(&mut control);
+    render(&mut dummy, 1024, 256);
+    assert_eq!(log.lock().unwrap().blocks[0].cut, CUT_MIDI);
+}
+
+#[test]
+fn a_seek_deep_into_a_dense_phrase_delivers_the_notes_a_performer_replays_from() {
+    // 600 notes 5 ticks apart (125 samples): far more than 128 in the two seconds before the seek
+    let (a, notes) = make_item(7, 9, 600, 5);
+    let t = tempo(120);
+    let spec = LookaheadSpec::DEFAULT;
+    assert!(spec.max_notes >= REPLAY_NOTES);
+    let (mut control, mut dummy, log) = rig(&[a], t.clone(), None, Some(spec));
+    play(&mut control);
+    render(&mut dummy, 1024, 256);
+    control.commands().send(Command::Locate { sample: 60_000 }).expect("locate");
+    render(&mut dummy, 1024, 256);
+    let log = log.lock().unwrap();
+    let r = log.blocks.last().expect("block");
+    let behind = log.behind(r);
+    assert!(behind.len() >= usize::from(REPLAY_NOTES), "{} behind notes", behind.len());
+    // the latest ones before the block, by time
+    let want = expect(&notes, &t, 0, r.block_start, 0);
+    let latest = &want[want.len() - behind.len()..];
+    assert_eq!(summary(behind), latest);
 }

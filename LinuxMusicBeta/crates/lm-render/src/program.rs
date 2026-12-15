@@ -1666,8 +1666,8 @@ impl ProgramBuilder {
             list.set_limits(limits.into_boxed_slice());
             let look = look_specs[i].map(|spec| {
                 let items = midi.iter().find(|m: &&MidiSource| m.node == i as u32).map_or(0, |m| m.items.len());
-                // (the origins of one pass: a block can hold as many note-ons as the node's event list has room for)
-                Box::new(crate::lookahead::LookStore::new(spec, items, max_block.min(1024)))
+                // (the origins of a pass are sized from the spec: see the module doc of `lookahead`)
+                Box::new(crate::lookahead::LookStore::new(spec, items))
             });
             p.io = Some(Box::new(NodeIo {
                 layout,

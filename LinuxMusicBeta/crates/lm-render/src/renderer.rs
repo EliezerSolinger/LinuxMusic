@@ -1240,6 +1240,15 @@ impl Renderer {
                     shift: self.look_shift,
                 };
                 crate::lookahead::fill(&mut store, items, &clock);
+                // (once per generation; a full telemetry ring tries again at the next pass)
+                if let Some((cut, origins_lost)) = store.pending_report() {
+                    let node = self.program.nodes[i as usize].desc.node;
+                    let report =
+                        Telemetry::LookaheadTruncated { generation: self.program.generation, node, cut, origins_lost };
+                    if self.out.events.push(report).is_ok() {
+                        store.mark_reported();
+                    }
+                }
             }
             if let Some(io) = self.program.nodes[i as usize].io.as_mut() {
                 io.look = Some(store);

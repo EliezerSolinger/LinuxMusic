@@ -136,6 +136,15 @@ pub enum Telemetry {
         generation: ProgramGen,
         node: NodeIndex,
     },
+    /// A lookahead window could not hold everything (reported once per window generation, the first time it
+    /// happens): `cut` has the `lookahead::CUT_*` bits of the limits that cut it, `origins_lost` counts the note-ons
+    /// of that pass that played without their origin
+    LookaheadTruncated {
+        generation: ProgramGen,
+        node: NodeIndex,
+        cut: u8,
+        origins_lost: u32,
+    },
     /// A streamed item (P-32) needed frames the disk had not loaded yet: they played as silence
     StreamUnderrun {
         generation: ProgramGen,

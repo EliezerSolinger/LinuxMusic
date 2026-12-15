@@ -56,6 +56,11 @@ const RATE: u32 = 48_000;
 
 /// A bench for the defaults with these parameters and fields changed
 fn bench(params: &[(&str, f64)], fields: &[(&str, &str)]) -> Bench {
+    bench_at(RATE, params, fields)
+}
+
+/// The same at a sample rate
+fn bench_at(rate: u32, params: &[(&str, f64)], fields: &[(&str, &str)]) -> Bench {
     let registry = Registry::new(&[&PROBE]).expect("registry");
     let mut p = Value::empty_object();
     for (k, v) in params {
@@ -65,7 +70,7 @@ fn bench(params: &[(&str, f64)], fields: &[(&str, &str)]) -> Bench {
     for (k, v) in fields {
         state = state.with(k, Value::text(*v));
     }
-    let spec = ProcessSpec { sample_rate: RATE, max_block: 1024 };
+    let spec = ProcessSpec { sample_rate: rate, max_block: 1024 };
     let resources = ResourceView::new();
     let cx = BuildContext { spec, resources: &resources, channels: 0, offline: false };
     Bench::instrument(registry.build("probe", &state, &cx).expect("build"), spec, 2, 1)
@@ -409,4 +414,111 @@ fn a_parameter_set_before_any_audio_applies_at_once() {
     let ev = [Timed::new(0, EventKind::Param { index: p::PITCH as u32, value: 100.0 }), note_on(0, 1, 69, 1.0)];
     let x = left(&ev, 1000, &mut b);
     assert!(close(x[500], hz(70.0)), "{}", x[500]);
+}
+
+// ---- per-sample constants and a pitch that moves sample by sample ----
+
+const RATES: [u32; 4] = [44_100, 48_000, 96_000, 192_000];
+
+#[test]
+fn the_stealing_level_decays_with_the_same_half_life_at_every_rate() {
+    for rate in RATES {
+        let d = level_decay(rate as f32);
+        let half_ms = -std::f64::consts::LN_2 / f64::from(d).ln() / f64::from(rate) * 1000.0;
+        assert!((half_ms - f64::from(LEVEL_HALF_LIFE_MS)).abs() < 2.0e-3, "{rate}: {half_ms} ms");
+    }
+    // (at 44.1 kHz it is the 0.98 per sample the level was first tuned to)
+    assert!((level_decay(44_100.0) - 0.98).abs() < 0.001, "{}", level_decay(44_100.0));
+}
+
+/// The probe's level (its frequency) while a legato glide of `glide` ms goes from key 60 to 72, from the glide's start
+fn glide_run(rate: u32, glide: f64, block: usize) -> Vec<f32> {
+    let mut b = bench_at(rate, &[("glide", glide)], &[("voiceMode", "legato")]);
+    let start = (rate / 10) as u64;
+    let frames = (rate as usize) / 10 + (glide * f64::from(rate) / 1000.0) as usize + rate as usize / 20;
+    let ev = [note_on(0, 1, 60, 1.0), note_on(start, 2, 72, 1.0)];
+    b.render(frames, block, &ev, true).swap_remove(0).split_off(start as usize)
+}
+
+#[test]
+fn a_pitch_glide_moves_every_sample_and_the_same_in_time_at_every_rate() {
+    let glide = 100.0;
+    let mut at_half = Vec::new();
+    for rate in RATES {
+        let x = glide_run(rate, glide, 256);
+        let n = (glide * f64::from(rate) / 1000.0) as usize;
+        let (lo, hi) = (hz(60.0), hz(72.0));
+        // strictly rising across the whole glide (a staircase would repeat values), with no step larger than the
+        // curve's own steepest slope (the end of an exponential in the key, 2 ln 2 times the mean for an octave)
+        let mean = (hi - lo) / n as f32;
+        for i in 1..n - 1 {
+            let d = x[i] - x[i - 1];
+            assert!(d > 0.0, "{rate}: sample {i} did not rise ({d})");
+            assert!(d < 1.45 * mean, "{rate}: sample {i} stepped {d}, the mean is {mean}");
+        }
+        assert!(close(x[n + rate as usize / 100], hi), "{rate}: arrived");
+        at_half.push(x[n / 2]);
+    }
+    for v in &at_half {
+        assert!((v - at_half[0]).abs() < 1.0e-3 * at_half[0], "half way through the glide: {at_half:?}");
+    }
+}
+
+#[test]
+fn a_tuning_ramp_moves_every_sample_at_every_rate() {
+    use lm_render::Expression::Tuning;
+    for rate in RATES {
+        let ramp = rate / 5;
+        let mut b = bench_at(rate, &[], &[]);
+        let ev = [note_on(0, 1, 60, 1.0), expression(2000, 1, Tuning, 12.0, ramp)];
+        let x = b.render(2000 + ramp as usize + 500, 256, &ev, true).swap_remove(0);
+        for i in 2002..2000 + ramp as usize - 1 {
+            assert!(x[i] > x[i - 1], "{rate}: sample {i} did not rise");
+        }
+    }
+}
+
+#[test]
+fn the_pitch_glide_and_the_tuning_ramp_are_bit_identical_for_any_block_cut() {
+    use lm_render::Expression::Tuning;
+    let ev = [
+        note_on(0, 1, 60, 1.0),
+        note_on(1500, 2, 72, 1.0),
+        expression(777, 1, Tuning, 3.0, 2345),
+        expression(3001, 1, Tuning, -2.0, 1111),
+    ];
+    for rate in [44_100, 192_000] {
+        let render = |block: usize| {
+            let mut b = bench_at(rate, &[("glide", 80.0)], &[("voiceMode", "legato")]);
+            b.render(9000, block, &ev, true)
+        };
+        let reference = render(32);
+        for block in [64, 100, 256, 441, 1024] {
+            assert_eq!(reference, render(block), "{rate} Hz, blocks of {block}");
+        }
+    }
+}
+
+#[test]
+fn the_pitch_knob_glides_every_sample_in_twenty_milliseconds_at_every_rate_for_any_block_cut() {
+    let turn = |rate: u32, block: usize| {
+        let mut b = bench_at(rate, &[("bendRange", 2.0)], &[]);
+        let at = u64::from(rate) / 20 + 7;
+        let ev = [note_on(0, 1, 69, 1.0), Timed::new(at, EventKind::Param { index: p::PITCH as u32, value: 100.0 })];
+        (at as usize, b.render(rate as usize / 5, block, &ev, true).swap_remove(0))
+    };
+    for rate in RATES {
+        let (at, x) = turn(rate, 256);
+        let n = (f64::from(rate) * 0.02).round() as usize;
+        for i in at + 1..at + n - 1 {
+            assert!(x[i] > x[i - 1], "{rate}: sample {i} did not rise");
+        }
+        assert!(close(x[at + n + 10], hz(70.0)), "{rate}: arrived");
+        // half way after 10 ms, whatever the rate
+        let half = x[at + n / 2];
+        assert!(half > hz(69.45) && half < hz(69.55), "{rate}: {half}");
+        for block in [32, 64, 100, 441, 1024] {
+            assert_eq!(x, turn(rate, block).1, "{rate} Hz, blocks of {block}");
+        }
+    }
 }

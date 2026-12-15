@@ -432,8 +432,12 @@ mod external_tests {
         let schemas = registry.project_schemas().unwrap();
         assert!(schemas.find(&plugin_type(id)).is_some());
         let view = crate::ResourceView::new();
-        let cx =
-            BuildContext { spec: ProcessSpec { sample_rate: 48_000, max_block: 256 }, resources: &view, channels: 2, offline: false };
+        let cx = BuildContext {
+            spec: ProcessSpec { sample_rate: 48_000, max_block: 256 },
+            resources: &view,
+            channels: 2,
+            offline: false,
+        };
         assert!(registry.build(id, &Value::empty_object(), &cx).is_ok());
         // The generated checks that apply to a third-party plugin
         crate::testing::external_contract(&registry, id, true);
