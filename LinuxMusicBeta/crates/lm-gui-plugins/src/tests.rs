@@ -909,6 +909,11 @@ fn gates_sta_level(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn altec436(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::altec436::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn fairchild670(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::fairchild670::DESCRIPTOR);
 }

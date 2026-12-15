@@ -90,6 +90,8 @@ pub enum AnalogKnob {
     Neve73RingMid,
     Neve73RingHigh,
     Neve73Wing,
+    /// The Altec 436C's VOLUME (input gain): a black bakelite knob with a fluted skirt and a pointer, over its ring of dots
+    Altec436Volume,
 }
 
 impl AnalogKnob {
@@ -133,6 +135,7 @@ impl AnalogKnob {
             // the ring's box reaches beyond its disc so that the box's centre is on the ring and not under the knob inside it
             AnalogKnob::Neve73RingLow | AnalogKnob::Neve73RingMid | AnalogKnob::Neve73RingHigh => (66.0, 38.0),
             AnalogKnob::Neve73Wing => (40.0, 40.0),
+            AnalogKnob::Altec436Volume => (44.0, 44.0),
         }
     }
 }
@@ -891,6 +894,7 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
         AnalogKnob::DbxGreen => capped(c, center, 13.0, Rgba::rgb(30, 128, 84), angle as f32, enabled),
         AnalogKnob::DbxXl => capped(c, center, 8.6, Rgba::rgb(34, 34, 36), angle as f32, enabled),
         AnalogKnob::PultecLarge => fluted(c, center, 26.0, angle as f32, enabled),
+        AnalogKnob::Altec436Volume => fluted(c, center, 19.0, angle as f32, enabled),
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),

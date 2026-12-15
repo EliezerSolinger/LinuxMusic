@@ -3,6 +3,7 @@
 use crate::spec::PanelSpec;
 
 pub mod ampandir;
+pub mod altec436;
 pub mod amplifikation;
 pub mod baixo_lm;
 pub mod bitinvader;
@@ -108,6 +109,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (crossovereq::ID, || &crossovereq::PANEL),
     (delay::ID, || &delay::PANEL),
     (la2a::ID, || &la2a::PANEL),
+    (altec436::ID, || &altec436::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
     (gates_sta_level::ID, || &gates_sta_level::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
@@ -178,6 +180,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     crossovereq::ASSETS,
     delay::ASSETS,
     la2a::ASSETS,
+    altec436::ASSETS,
     fairchild670::ASSETS,
     gates_sta_level::ASSETS,
     dbx160x::ASSETS,

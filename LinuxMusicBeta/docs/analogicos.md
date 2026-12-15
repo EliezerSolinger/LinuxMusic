@@ -1108,6 +1108,10 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Controles do aparelho: INPUT GAIN, THRESHOLD e RELEASE TIME (os dois últimos por chave de fenda atrás do painel), o medidor de
   compressão (dB), o interruptor. Parâmetros: `gain` (0 a 10, 7,2), `threshold` (0 a 10, 0), `release` (0 a 10, 5). O quadro
   vivo da janela: a redução de cada canal (2 x f32).
+- Face: 2U cheio (760 x 140), `panels/altec436.rs` e `assets-src/altec436/faceplate.py`, em vetor a partir das fotos e da folha do
+  fabricante (manual AL-1401-4, sem foto de licença livre): verde escuro, VOLUME (entrada) com o anel de pontos, medidor DB
+  COMPRESSION de 0 (direita) a 30 dB (ao vivo), RELEASE TIME e THRESHOLD como potenciômetros de fenda rente ao painel com os
+  "shaft locks", fusível, lâmpada piloto e POWER. Só o texto do nome do fabricante, nunca a logo.
 - Equações: T1 e T2 como redes passivas exatas (`network.rs`), os pares 6BC8 e 6CG7 como mapas das equações dos tubos resolvidos
   no início (tabelas compartilhadas, ~0,1 s na primeira instância, nunca na thread de áudio), o grid da 6CG7 conduzindo com o
   acoplamento carregando, e o sidechain resolvido a cada amostra (trapézio e Newton: os dois diodos do 6AL5 por tabela, o

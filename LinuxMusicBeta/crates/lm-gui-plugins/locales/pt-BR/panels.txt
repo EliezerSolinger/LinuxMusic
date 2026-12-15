@@ -2009,3 +2009,7 @@ L.shelf = Prat. grave
 H.shelf = Prat. agudo
 Band width = Largura de banda
 Choose an effect to edit its parameters = Escolha um efeito para editar seus parâmetros
+
+# Altec 436C (lm-plugins-analog)
+Release time: = Tempo de liberação:
+Compression meter = Medidor de compressão
