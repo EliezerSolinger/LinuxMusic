@@ -137,3 +137,16 @@ fn the_mixer_loses_its_mode() {
         assert!(up.get("mode").is_none(), "{mode}");
     }
 }
+
+/// `recordWet` became a record mode (track v7): after the inserts is "input-fx", the rest is "input"
+#[test]
+fn a_track_recorded_after_its_effects_becomes_the_input_fx_mode() {
+    let reg = project_registry().unwrap();
+    let wet = reg.upgrade("track", 6, Value::object([("recordWet", Value::bool(true))])).unwrap();
+    assert_eq!(wet.get("recordMode").and_then(Value::as_text), Some("input-fx"));
+    assert!(wet.get("recordWet").is_none());
+    let dry = reg.upgrade("track", 6, Value::object([("recordWet", Value::bool(false))])).unwrap();
+    assert_eq!(dry.get("recordMode").and_then(Value::as_text), Some("input"));
+    let none = reg.upgrade("track", 6, Value::object([("name", Value::text("x"))])).unwrap();
+    assert_eq!(none.get("recordMode").and_then(Value::as_text), Some("input"));
+}

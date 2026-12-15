@@ -206,6 +206,12 @@ enum ArmCmd {
     Grid(i64),
     Strength(f64),
     StartsOnly(bool),
+    /// An audio track's record mode (`track.recordMode`)
+    RecordMode(&'static str),
+    /// An audio track's input monitoring (`auto`, `on`, `off`)
+    Monitoring(&'static str),
+    /// Opens the I/O menu (the input and the output)
+    ChooseInput,
 }
 
 /// The grids of the quantize on record: label and ticks (960 per quarter)
@@ -220,8 +226,6 @@ enum IoCmd {
     Output(NodeId),
     PerOutput,
     Monitor,
-    /// Records the signal after the channel's effects, not the raw input (F-REC-011)
-    Wet,
 }
 
 pub(super) struct EditState {
@@ -2072,6 +2076,7 @@ impl CompositionPage {
     }
 
     fn run_arm_cmd(&mut self, cmd: ArmCmd, cx: &mut Context<Self>) {
+        let menu = self.ed.arm_menu;
         self.ed.close_menus();
         let root = self.core.read(cx).port().root().clone();
         let quantize = model::at(&root, &["transport", "recordQuantize"]).cloned();
@@ -2094,6 +2099,24 @@ impl CompositionPage {
             ArmCmd::Grid(g) => (on, grid) = (true, g),
             ArmCmd::Strength(s) => strength = s,
             ArmCmd::StartsOnly(v) => starts_only = v,
+            ArmCmd::RecordMode(mode) => {
+                if let Some((track, _)) = menu {
+                    self.apply("Record mode", vec![EditOp::set(track, &["recordMode"], Value::text(mode))], cx);
+                }
+                return;
+            }
+            ArmCmd::Monitoring(mode) => {
+                if let Some((track, _)) = menu {
+                    self.apply("Monitoring", vec![EditOp::set(track, &["monitor"], Value::text(mode))], cx);
+                }
+                return;
+            }
+            ArmCmd::ChooseInput => {
+                if let Some((track, pos)) = menu {
+                    self.open_io_menu(track, pos, cx);
+                }
+                return;
+            }
         }
         let Ok(strength) = Value::real(strength) else { return };
         let value = Value::object([
@@ -2107,8 +2130,11 @@ impl CompositionPage {
 
     /// The arm button's menu of an instrument track: how the notes are recorded, and the quantize on record
     pub(super) fn render_arm_menu(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let (_, pos) = self.ed.arm_menu?;
+        let (track, pos) = self.ed.arm_menu?;
         let root = self.core.read(cx).port().root();
+        if let Some(t) = model::tracks(root).into_iter().find(|t| t.id == track).filter(|t| t.instrument.is_none()) {
+            return Some(self.render_audio_arm_menu(&t, pos, cx));
+        }
         let mode = model::at(root, &["transport", "recordMode"]).and_then(Value::as_text).unwrap_or("overdub");
         let q = model::at(root, &["transport", "recordQuantize"]);
         let on = q.and_then(|q| q.get("on")).and_then(Value::as_bool).unwrap_or(false);
@@ -2154,6 +2180,48 @@ impl CompositionPage {
         Some(self.menu_box("arm-menu", pos, 200.0, cx).children(list).into_any_element())
     }
 
+    /// The arm button's menu of an audio track (REAPER's record modes): what is written when it records, how the
+    /// input is monitored, and the input itself
+    fn render_audio_arm_menu(&self, t: &model::TrackView, pos: gpui::Point<Pixels>, cx: &Context<Self>) -> AnyElement {
+        let mark = |on: bool, s: &str| format!("{} {s}", if on { "✓" } else { "  " });
+        let record = [
+            ("input", "Record: input"),
+            ("input-fx", "Record: input with effects"),
+            ("output", "Record: output (stereo)"),
+            ("output-mono", "Record: output (mono)"),
+            ("off", "Record: disabled (monitor only)"),
+        ];
+        let monitor = [("auto", "Monitor: automatic"), ("on", "Monitor: always"), ("off", "Monitor: off")];
+        let mut rows: Vec<Option<(String, Option<ArmCmd>)>> = vec![Some((tr_str("Record").into(), None))];
+        for (mode, label) in record {
+            rows.push(Some((mark(&*t.record_mode == mode, tr_str(label)), Some(ArmCmd::RecordMode(mode)))));
+        }
+        rows.push(None);
+        rows.push(Some((tr_str("Monitoring").into(), None)));
+        for (mode, label) in monitor {
+            rows.push(Some((mark(&*t.monitor == mode, tr_str(label)), Some(ArmCmd::Monitoring(mode)))));
+        }
+        rows.push(None);
+        rows.push(Some((tr_str("Input and output…").into(), Some(ArmCmd::ChooseInput))));
+        let list: Vec<AnyElement> = rows
+            .into_iter()
+            .enumerate()
+            .map(|(n, row)| {
+                let Some((label, cmd)) = row else { return Self::rule() };
+                let head = cmd.is_none();
+                let row = Self::menu_row(format!("arm-menu-{n}"), label, !head)
+                    .when(head, |d| d.font_weight(FontWeight::BOLD).text_color(c(THEME.text2)));
+                match cmd {
+                    Some(cmd) => {
+                        row.on_click(cx.listener(move |p, _, _, cx| p.run_arm_cmd(cmd.clone(), cx))).into_any_element()
+                    }
+                    None => row.into_any_element(),
+                }
+            })
+            .collect();
+        self.menu_box("arm-menu", pos, 240.0, cx).children(list).into_any_element()
+    }
+
     pub(super) fn open_io_menu(&mut self, track: NodeId, pos: gpui::Point<Pixels>, cx: &mut Context<Self>) {
         self.ed.close_menus();
         self.ed.io_menu = Some((track, pos));
@@ -2197,15 +2265,6 @@ impl CompositionPage {
                 let now = t.monitor.to_string();
                 self.cycle_monitor(track, &now, cx);
             }
-            IoCmd::Wet => {
-                let root = self.core.read(cx).port().root().clone();
-                let on = model::list(&root, "tracks")
-                    .find(|x| x.get("id").and_then(Value::as_text) == Some(track.to_string().as_str()))
-                    .and_then(|x| x.get("recordWet"))
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
-                self.apply("Record after the effects", vec![EditOp::set(track, &["recordWet"], Value::bool(!on))], cx);
-            }
         }
     }
 
@@ -2243,18 +2302,6 @@ impl CompositionPage {
             }
         }
         rows.push((tr_str("Monitoring").to_string(), Some(IoCmd::Monitor), true));
-        if t.instrument.is_none() {
-            let wet = model::list(root, "tracks")
-                .find(|x| x.get("id").and_then(Value::as_text) == Some(track.to_string().as_str()))
-                .and_then(|x| x.get("recordWet"))
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            rows.push((
-                format!("{} {}", if wet { "✓" } else { "  " }, tr_str("Record after the effects")),
-                Some(IoCmd::Wet),
-                true,
-            ));
-        }
         rows.push((tr_str("Output to").to_string(), None, false));
         let to = t.outputs.first().map(|o| o.to);
         for ch in &channels {

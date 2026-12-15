@@ -170,6 +170,155 @@ fn a_musician_records_a_take_and_edits_it(cx: &mut TestAppContext) {
     let _ = std::fs::remove_dir_all(&song);
 }
 
+fn right_click_at(cx: &mut VisualTestContext, p: gpui::Point<gpui::Pixels>) {
+    cx.simulate_event(gpui::MouseDownEvent {
+        position: p,
+        modifiers: Modifiers::none(),
+        button: gpui::MouseButton::Right,
+        click_count: 1,
+        first_mouse: false,
+    });
+    cx.simulate_mouse_up(p, gpui::MouseButton::Right, Modifiers::none());
+    cx.run_until_parked();
+}
+
+fn right_click(cx: &mut VisualTestContext, selector: &str) {
+    let s: &'static str = lm_port::intern(selector);
+    let p = cx.debug_bounds(s).unwrap_or_else(|| panic!("{selector} is drawn")).center();
+    right_click_at(cx, p);
+}
+
+/// Types `text` in the field (it replaces what was there) and presses Enter
+fn type_in(cx: &mut VisualTestContext, selector: &str, text: &str) {
+    click(cx, selector);
+    keys(cx, "secondary-a");
+    cx.simulate_input(text);
+    cx.run_until_parked();
+}
+
+/// The pre-roll and the count-in take any number: a popover on the chip (right click), bars and, for the pre-roll,
+/// seconds; Enter applies in one undo step; a value out of range is not applied; a click outside closes it; the
+/// quick steps of the plain click stay; the values are in the project; and the pre-roll in seconds plays before a
+/// take that starts where the playhead was
+#[gpui::test]
+fn the_pre_roll_and_the_count_in_take_free_values(cx: &mut TestAppContext) {
+    let song = folder("rec-free-preroll");
+    let (ws, cx) = open_with_input(cx, &song);
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
+    click(cx, "add-audio-track");
+    run_for(cx, Duration::from_millis(100));
+
+    // the quick steps still work on a plain click: 0 -> 1 -> 2 -> 4
+    click(cx, "preroll");
+    click(cx, "preroll");
+    assert_eq!(model::song(&root(&ws, cx)).pre_roll, 2);
+
+    // the popover: 3 bars and 0,5 s (a comma, as typed in Brazil), Enter
+    right_click(cx, "preroll");
+    assert!(cx.debug_bounds("preroll-pop").is_some(), "the popover opens at the chip");
+    assert!(cx.debug_bounds("preroll-seconds").is_some(), "the pre-roll has a seconds field too");
+    type_in(cx, "preroll-bars", "3");
+    type_in(cx, "preroll-seconds", "0,5");
+    keys(cx, "enter");
+    assert!(cx.debug_bounds("preroll-pop").is_none(), "Enter applies and closes");
+    let song_now = model::song(&root(&ws, cx));
+    assert_eq!((song_now.pre_roll, song_now.pre_roll_seconds), (3, 0.5));
+    keys(cx, "secondary-z");
+    let song_now = model::song(&root(&ws, cx));
+    assert_eq!((song_now.pre_roll, song_now.pre_roll_seconds), (2, 0.0), "both fields are one undo step");
+    keys(cx, "secondary-shift-z");
+
+    // a value out of range is not applied and the popover stays to be corrected
+    right_click(cx, "preroll");
+    type_in(cx, "preroll-bars", "99");
+    keys(cx, "enter");
+    assert!(cx.debug_bounds("preroll-pop").is_some(), "99 bars is refused, the card stays");
+    assert_eq!(model::song(&root(&ws, cx)).pre_roll, 3);
+    // a click outside closes without applying
+    cx.simulate_click(point(px(5.0), px(400.0)), Modifiers::none());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("preroll-pop").is_none());
+    assert_eq!(model::song(&root(&ws, cx)).pre_roll, 3);
+
+    // the count-in: bars only
+    right_click(cx, "countin");
+    assert!(cx.debug_bounds("preroll-seconds").is_none(), "the count-in has no seconds field");
+    type_in(cx, "countin-bars", "7");
+    keys(cx, "enter");
+    assert_eq!(model::song(&root(&ws, cx)).count_in, 7);
+    // a plain click on a pre-roll that has seconds turns it off (the quick steps are bars only)
+    click(cx, "preroll");
+    let off = model::song(&root(&ws, cx));
+    assert_eq!((off.pre_roll, off.pre_roll_seconds), (0, 0.0));
+
+    // recording with a pre-roll of 1 s and no count-in: the pre-roll is announced, then the take starts at the
+    // playhead (bar 2 = tick 1920 = 2 s)
+    right_click(cx, "countin");
+    type_in(cx, "countin-bars", "0");
+    keys(cx, "enter");
+    right_click(cx, "preroll");
+    type_in(cx, "preroll-bars", "0");
+    type_in(cx, "preroll-seconds", "1");
+    keys(cx, "enter");
+    let t = tracks(&ws, cx).pop().expect("the track");
+    click(cx, &format!("arm-{}", t.index));
+    core(&ws, cx).update(cx, |c, _| c.port_mut().run_action("transport.locate".into(), Value::int(1920)).ok());
+    run_for(cx, Duration::from_millis(200));
+    keys(cx, "r");
+    run_until(cx, "the pre-roll is announced", |cx| telemetry(&ws, cx, |t| t.pre_roll));
+    run_until(cx, "recording", |cx| telemetry(&ws, cx, |t| t.position.recording && !t.pre_roll));
+    run_for(cx, Duration::from_millis(500));
+    keys(cx, "shift-space");
+    run_until(cx, "the take", |cx| tracks(&ws, cx)[t.index].items.len() == 1);
+    let start = tracks(&ws, cx)[t.index].items[0].start;
+    assert!((1920 - 60..=1920).contains(&start), "the take starts at the playhead, not a second earlier: {start}");
+    let _ = std::fs::remove_dir_all(&song);
+}
+
+/// The audio track's arm menu (right button): the record modes, the monitoring and the input; each choice is the
+/// track's, one undo step, and it is what the menu shows ticked afterwards
+#[gpui::test]
+fn the_audio_arm_menu_chooses_the_record_mode_and_the_monitoring(cx: &mut TestAppContext) {
+    let song = folder("rec-arm-menu");
+    let (ws, cx) = open_with_input(cx, &song);
+    run_until(cx, "the device reports its inputs", |cx| telemetry(&ws, cx, |t| !t.inputs.is_empty()));
+    click(cx, "add-audio-track");
+    run_for(cx, Duration::from_millis(100));
+    let t = tracks(&ws, cx).pop().expect("the track");
+    assert_eq!(&*t.record_mode, "input", "a new track records its input");
+    right_click(cx, &format!("arm-{}", t.index));
+    assert!(cx.debug_bounds("arm-menu").is_some(), "the arm button's menu opens");
+    click(cx, "arm-menu-3");
+    assert_eq!(&*tracks(&ws, cx)[t.index].record_mode, "output");
+    right_click(cx, &format!("arm-{}", t.index));
+    click(cx, "arm-menu-4");
+    assert_eq!(&*tracks(&ws, cx)[t.index].record_mode, "output-mono");
+    right_click(cx, &format!("arm-{}", t.index));
+    click(cx, "arm-menu-9");
+    assert_eq!(&*tracks(&ws, cx)[t.index].monitor, "on");
+    keys(cx, "secondary-z");
+    assert_eq!(&*tracks(&ws, cx)[t.index].monitor, "auto", "one undo step");
+    keys(cx, "secondary-z");
+    assert_eq!(&*tracks(&ws, cx)[t.index].record_mode, "output");
+    // "disabled": armed, listening, and Record writes no take
+    right_click(cx, &format!("arm-{}", t.index));
+    click(cx, "arm-menu-5");
+    assert_eq!(&*tracks(&ws, cx)[t.index].record_mode, "off");
+    click(cx, &format!("arm-{}", t.index));
+    run_for(cx, Duration::from_millis(300));
+    keys(cx, "r");
+    run_until(cx, "recording", |cx| telemetry(&ws, cx, |t| t.position.recording));
+    run_for(cx, Duration::from_millis(500));
+    keys(cx, "shift-space");
+    run_for(cx, Duration::from_millis(600));
+    assert!(tracks(&ws, cx)[t.index].items.is_empty(), "a disabled track records nothing");
+    // "Input and output…" opens the I/O menu
+    right_click(cx, &format!("arm-{}", t.index));
+    click(cx, "arm-menu-12");
+    assert!(cx.debug_bounds("io-menu").is_some());
+    let _ = std::fs::remove_dir_all(&song);
+}
+
 /// A musician's overdub session through the interface: a guide, loop takes on a second track (the take switch, crop),
 /// a nudge, a fade, a few more overdubs, undo of each step, save and reopen
 #[gpui::test]

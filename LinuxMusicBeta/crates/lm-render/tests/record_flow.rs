@@ -12,6 +12,10 @@ use lm_render::*;
 const BAR: i64 = 96_000; // 120 bpm, 4/4 at 48 kHz
 
 fn program(pre_roll_bars: u32, count_in: Option<CountIn>, metronome: Option<Metronome>) -> Install {
+    program_with(TransportSettings { count_in, pre_roll_bars, ..TransportSettings::default() }, metronome)
+}
+
+fn program_with(settings: TransportSettings, metronome: Option<Metronome>) -> Install {
     let mut b = ProgramBuilder::new(ProgramGen(1), spec(), &limits(0), tempo(120));
     let m = master(&mut b);
     let click = n(1);
@@ -20,7 +24,7 @@ fn program(pre_roll_bars: u32, count_in: Option<CountIn>, metronome: Option<Metr
     if let Some(metronome) = metronome {
         b.metronome(click, metronome);
     }
-    b.transport(TransportSettings { count_in, pre_roll_bars, ..TransportSettings::default() });
+    b.transport(settings);
     Install::new(b.build().expect("program"))
 }
 
@@ -118,4 +122,97 @@ fn the_input_peaks_are_published() {
     let frame = control.frame();
     assert_eq!(frame.inputs[0], 0.0);
     assert!((frame.inputs[1] - 0.25).abs() < 1e-6);
+}
+
+/// Presses Record at `at` and runs until the first recorded sample; returns where the transport started, the first
+/// recorded sample and the position the pre-roll began at
+fn record_from(control: &mut EngineControl, dummy: &mut Dummy, at: i64) -> (i64, Option<i64>) {
+    block(dummy, 64);
+    control.commands().send(Command::Locate { sample: at }).expect("locate");
+    control.commands().send(Command::Record { on: true }).expect("record");
+    control.commands().send(Command::Play).expect("play");
+    let mut started = None;
+    let mut first = None;
+    for _ in 0..(8 * BAR as usize / 512) {
+        let r = dummy.block(512);
+        started.get_or_insert(control.frame().position);
+        if let Some(s) = r.recorded().first() {
+            first = Some(s.sample);
+            break;
+        }
+    }
+    (started.expect("a block"), first)
+}
+
+#[test]
+fn a_pre_roll_in_seconds_alone_goes_back_that_long() {
+    let (mut control, mut dummy) = make(0);
+    // half a second at 48 kHz
+    install(&mut control, program_with(TransportSettings { pre_roll_ms: 500, ..Default::default() }, None));
+    let (started, first) = record_from(&mut control, &mut dummy, 2 * BAR);
+    assert_eq!(first, Some(2 * BAR), "recording still begins at the playhead");
+    assert!((started - (2 * BAR - 24_000)).abs() <= 512, "the pre-roll began half a second back: {started}");
+}
+
+#[test]
+fn bars_and_seconds_of_pre_roll_add_up_and_stop_at_zero() {
+    let (mut control, mut dummy) = make(0);
+    install(&mut control, program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None));
+    let (started, first) = record_from(&mut control, &mut dummy, 3 * BAR);
+    assert_eq!(first, Some(3 * BAR));
+    assert!((started - (2 * BAR - 12_000)).abs() <= 512, "one bar and a quarter second back: {started}");
+    // too close to the start: it goes back only as far as zero
+    let (mut control, mut dummy) = make(0);
+    install(&mut control, program_with(TransportSettings { pre_roll_bars: 1, pre_roll_ms: 250, ..Default::default() }, None));
+    let (started, first) = record_from(&mut control, &mut dummy, BAR / 2);
+    assert_eq!(first, Some(BAR / 2));
+    assert!(started <= 512, "it started from the beginning of the song: {started}");
+}
+
+#[test]
+fn a_pre_roll_works_with_the_punch_and_with_the_loop() {
+    // Punch: the pre-roll is before the playhead, the take only inside the punch range
+    let (mut control, mut dummy) = make(0);
+    install(
+        &mut control,
+        program_with(
+            TransportSettings { pre_roll_bars: 1, punch: Some((3 * BAR, 4 * BAR)), ..Default::default() },
+            None,
+        ),
+    );
+    let (started, first) = record_from(&mut control, &mut dummy, 2 * BAR);
+    assert!((started - BAR).abs() <= 512, "the pre-roll is one bar before the playhead: {started}");
+    assert_eq!(first, Some(3 * BAR), "nothing is recorded before the punch-in");
+    // Loop: the pre-roll runs into the loop's start, where recording begins
+    let (mut control, mut dummy) = make(0);
+    install(
+        &mut control,
+        program_with(
+            TransportSettings { pre_roll_ms: 1000, loop_range: Some((2 * BAR, 3 * BAR)), ..Default::default() },
+            None,
+        ),
+    );
+    let (started, first) = record_from(&mut control, &mut dummy, 2 * BAR);
+    assert!((started - (2 * BAR - 48_000)).abs() <= 512, "a second before the loop: {started}");
+    assert_eq!(first, Some(2 * BAR));
+}
+
+#[test]
+fn a_free_count_in_of_seven_bars_clicks_seven_bars_of_beats() {
+    let (mut control, mut dummy) = make(0);
+    install(&mut control, program(0, Some(CountIn { bars: 7, on_play: true }), Some(sounds(false))));
+    block(&mut dummy, 64);
+    control.commands().send(Command::Play).expect("play");
+    let mut blocks = 0;
+    while !control.frame().counting_in && blocks < 8 {
+        block(&mut dummy, 256);
+        blocks += 1;
+    }
+    assert!(control.frame().counting_in);
+    let mut frames = 0usize;
+    while control.frame().counting_in && frames < 9 * BAR as usize {
+        block(&mut dummy, 256);
+        frames += 256;
+    }
+    assert!((frames as i64 - 7 * BAR).abs() <= 1024, "seven bars of count-in: {frames} frames");
 }

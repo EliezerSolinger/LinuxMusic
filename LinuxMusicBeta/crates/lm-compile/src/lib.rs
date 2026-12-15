@@ -25,7 +25,7 @@ mod read;
 pub mod stretch;
 mod thread;
 mod types;
-mod wet;
+mod taps;
 
 pub use crate::catalog::{NoResources, PluginCatalog, PluginShape, ResourceState, Resources};
 pub use crate::core::{CompilerConfig, CompilerCore, TAIL_NET_SECONDS, Usage};
@@ -40,4 +40,4 @@ pub use crate::types::{
     Audition, Build, BuildRequest, Compiled, Environment, InstalledProcessor, InstalledTable, InstalledTail,
     MetronomeWhen, NodeInfo, NodeKey, Route, Ticket,
 };
-pub use crate::wet::{WetTap, wet_taps};
+pub use crate::taps::{RecordTap, TapPoint, record_taps};

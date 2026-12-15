@@ -2729,8 +2729,10 @@ impl Session {
         let mut refused = 0usize;
         // Armed instrument tracks with no audio input: their notes are recorded by the MIDI recorder, no audio file
         let mut midi_only = 0usize;
+        // Armed audio tracks whose record mode is "off": they listen, they do not record
+        let mut monitor_only = 0usize;
         // The tracks recorded after their channel's effects read the renderer's taps, not the device (F-REC-011)
-        let wet = lm_compile::wet_taps(self.document.root());
+        let wet = lm_compile::record_taps(self.document.root());
         for t in self.document.root().get("tracks").map(|l| l.items().cloned().collect::<Vec<_>>()).unwrap_or_default()
         {
             let Some(id) = t.get("id").and_then(Value::as_text).and_then(|x| NodeId::parse(x).ok()) else { continue };
@@ -2750,6 +2752,16 @@ impl Session {
             if instrument && channels.is_empty() {
                 // The notes are recorded by the MIDI recorder: no audio file, no microphone it never chose
                 midi_only += 1;
+                continue;
+            }
+            // `recordMode` "off": armed to monitor and meter, nothing written
+            if t.get("recordMode").and_then(Value::as_text) == Some("off") {
+                monitor_only += 1;
+                continue;
+            }
+            // Recorded from the channel's output: the take does not depend on the device's inputs
+            if let Some(w) = wet.iter().find(|w| w.track == id && w.point == lm_compile::TapPoint::Output) {
+                tracks.push((id, (w.first..w.first + w.count).map(|k| lm_render::TAP_BASE + k).collect()));
                 continue;
             }
             // F-REC-004: an audio track armed without an input, or with one the device does not have, says so
@@ -2773,7 +2785,7 @@ impl Session {
             };
             tracks.push((id, channels));
         }
-        if tracks.is_empty() && midi_only == 0 {
+        if tracks.is_empty() && midi_only == 0 && monitor_only == 0 {
             return Err(err(if refused > 0 { "session.record.no_input" } else { "session.record.no_track" }));
         }
         if tracks.is_empty() {

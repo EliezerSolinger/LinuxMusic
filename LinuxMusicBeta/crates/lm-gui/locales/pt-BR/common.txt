@@ -57,3 +57,5 @@ Transp = Transp.
 Lanes = Pistas
 CPU load = Carga da CPU
 Output level = Nível de saída
+bars = compassos
+Seconds = Segundos

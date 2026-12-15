@@ -5,7 +5,11 @@
 //! there are some), then the CPU and output LED meters and the monitor key. It is the workspace's, over both pages.
 //! Everything through the port: the song's fields as `EditOp`s on the root, the transport as actions.
 
-use gpui::{AnyElement, Context, IntoElement, MouseButton, MouseDownEvent, ScrollEvent, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, Context, Entity, IntoElement, MouseButton, MouseDownEvent, Pixels, Point, ScrollEvent, Subscription, Window,
+    anchored, deferred, div, prelude::*, px,
+};
+use gpui_component::Sizable as _;
 use gpui_component::input::{Input, InputEvent, InputState};
 use lm_gui_plugins::Gesture;
 use lm_port::{EditOp, HostTime, Label, Position, ROOT, Value};
@@ -95,6 +99,171 @@ fn next_bars(now: impl Into<i64>) -> i64 {
         2..=3 => 4,
         _ => 0,
     }
+}
+
+/// What the typed-value popover edits: the pre-roll (bars and seconds) or the count-in (bars)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BarsKind {
+    PreRoll,
+    CountIn,
+}
+
+/// The popover of a bars chip (right click): fields for any number of bars (and, for the pre-roll, of seconds)
+pub struct BarsField {
+    pub kind: BarsKind,
+    pub at: Point<Pixels>,
+    bars: Entity<InputState>,
+    seconds: Option<Entity<InputState>>,
+    _subs: Vec<Subscription>,
+}
+
+/// Bars as typed: a whole number, 0 to 64 (empty is 0)
+pub fn parse_bars(text: &str) -> Option<i64> {
+    let t = text.trim();
+    if t.is_empty() {
+        return Some(0);
+    }
+    t.parse::<i64>().ok().filter(|b| (0..=64).contains(b))
+}
+
+/// Seconds as typed: a number with a comma or a point, an optional trailing "s", 0 to 60, to the millisecond
+pub fn parse_seconds(text: &str) -> Option<f64> {
+    let t = text.trim().trim_end_matches(['s', 'S']).trim().replace(',', ".");
+    if t.is_empty() {
+        return Some(0.0);
+    }
+    let v = t.parse::<f64>().ok().filter(|v| v.is_finite() && (0.0..=60.0).contains(v))?;
+    Some((v * 1000.0).round() / 1000.0)
+}
+
+/// The chip's value: the bars, the seconds, or both
+fn pre_roll_label(bars: i64, seconds: f64) -> String {
+    let secs = format!("{seconds:.3}").trim_end_matches('0').trim_end_matches('.').to_string();
+    match (bars > 0, seconds > 0.0) {
+        (true, true) => format!("{bars}+{secs}s"),
+        (false, true) => format!("{secs}s"),
+        _ => bars.to_string(),
+    }
+}
+
+/// Opens the popover of a bars chip at `at`, with the project's values in its fields
+pub fn open_bars_field(
+    ws: &mut Workspace,
+    kind: BarsKind,
+    at: Point<Pixels>,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    let song = model::song(ws.core.read(cx).port().root());
+    let (bars_now, secs_now) = match kind {
+        BarsKind::PreRoll => (song.pre_roll, song.pre_roll_seconds),
+        BarsKind::CountIn => (song.count_in, 0.0),
+    };
+    let bars = cx.new(|cx| InputState::new(window, cx).default_value(bars_now.to_string()));
+    let seconds = (kind == BarsKind::PreRoll)
+        .then(|| cx.new(|cx| InputState::new(window, cx).default_value(pre_roll_label(0, secs_now).trim_end_matches('s').to_string())));
+    bars.update(cx, |i, cx| i.focus(window, cx));
+    let mut subs = Vec::new();
+    for input in std::iter::once(&bars).chain(seconds.iter()) {
+        subs.push(cx.subscribe(input, |ws, _, ev: &InputEvent, cx| {
+            if matches!(ev, InputEvent::PressEnter { .. }) {
+                apply_bars_field(ws, cx);
+            }
+        }));
+    }
+    ws.bars_field = Some(BarsField { kind, at, bars, seconds, _subs: subs });
+    cx.notify();
+}
+
+/// Applies the popover's fields in one undo step and closes it; a field that does not parse keeps it open
+pub fn apply_bars_field(ws: &mut Workspace, cx: &mut Context<Workspace>) {
+    let Some(f) = &ws.bars_field else { return };
+    let Some(bars) = parse_bars(f.bars.read(cx).value().as_ref()) else { return };
+    let mut ops = Vec::new();
+    match f.kind {
+        BarsKind::CountIn => ops.push(EditOp::set(ROOT, &["transport", "metronome", "countIn"], Value::int(bars))),
+        BarsKind::PreRoll => {
+            let Some(secs) = f.seconds.as_ref().map_or(Some(0.0), |s| parse_seconds(s.read(cx).value().as_ref())) else {
+                return;
+            };
+            ops.push(EditOp::set(ROOT, &["transport", "preRoll", "bars"], Value::int(bars)));
+            if let Ok(v) = Value::real(secs) {
+                ops.push(EditOp::set(ROOT, &["transport", "preRoll", "seconds"], v));
+            }
+        }
+    }
+    ws.bars_field = None;
+    ws.core.update(cx, |core, _| {
+        core.report(|pt| pt.apply(Label::new("Transport"), ops));
+    });
+    cx.notify();
+}
+
+/// The popover itself: a small card at the click, Enter or OK applies, a click outside closes
+fn bars_popover(ws: &Workspace, cx: &Context<Workspace>) -> Option<AnyElement> {
+    let f = ws.bars_field.as_ref()?;
+    let (id, title) = match f.kind {
+        BarsKind::PreRoll => ("preroll-pop", tr("Pre-roll")),
+        BarsKind::CountIn => ("countin-pop", tr("Count-in")),
+    };
+    let field = |sel: &'static str, label: &str, input: &Entity<InputState>, unit: &str| {
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.))
+            .child(div().w(px(54.)).text_size(px(11.)).child(label.to_string()))
+            .child(div().w(px(64.)).debug_selector(move || sel.into()).child(crate::ui::text_entry(Input::new(input).small())))
+            .child(div().text_size(px(11.)).child(unit.to_string()))
+    };
+    let mut card = div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .occlude()
+        .flex()
+        .flex_col()
+        .gap(px(6.))
+        .p(px(8.))
+        .rounded(px(4.))
+        .bg(crate::ui::c(crate::ui::THEME.menu_bg))
+        .border_1()
+        .border_color(crate::ui::c(crate::ui::THEME.line2))
+        .shadow_lg()
+        .text_color(crate::ui::c(crate::ui::THEME.text))
+        .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::BOLD).child(title))
+        .child(field(
+            if f.kind == BarsKind::PreRoll { "preroll-bars" } else { "countin-bars" },
+            tr("Bars"),
+            &f.bars,
+            &tr("bars"),
+        ));
+    if let Some(sec) = &f.seconds {
+        card = card.child(field("preroll-seconds", tr("Seconds"), sec, "s"));
+    }
+    let me = cx.entity().downgrade();
+    let dismiss = me.clone();
+    Some(
+        deferred(
+            anchored().position(f.at).snap_to_window_with_margin(px(8.)).child(
+                card.child(
+                    div().flex().justify_end().child(
+                        crate::ui::button("bars-ok", tr("OK"), false, 0).debug_selector(|| "bars-ok".into()).on_click(
+                            move |_, _, cx| {
+                                let _ = me.update(cx, |ws, cx| apply_bars_field(ws, cx));
+                            },
+                        ),
+                    ),
+                )
+                .on_mouse_down_out(move |_, _, cx| {
+                    let _ = dismiss.update(cx, |ws, cx| {
+                        ws.bars_field = None;
+                        cx.notify();
+                    });
+                }),
+            ),
+        )
+        .into_any_element(),
+    )
 }
 
 pub fn toggle_metronome(ws: &mut Workspace, cx: &mut Context<Workspace>) {
@@ -309,6 +478,7 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
     let sig_open = ws.sig_editor;
     let (loop_on, punch_on, metro, count_in, pre_roll, transpose) =
         (song.loop_on, song.punch_on, song.metronome, song.count_in, song.pre_roll, song.transpose);
+    let pre_roll_seconds = song.pre_roll_seconds;
     let auto =
         model::at(root, &["transport", "automationMode"]).and_then(Value::as_text).unwrap_or("lanes").to_string();
     let (auto_word, auto_help, auto_led) = match auto.as_str() {
@@ -522,12 +692,34 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
                 }),
             )
             .into_any_element(),
-        chip("preroll", tr("Pre-roll").to_uppercase(), Some(pre_roll.to_string()), pre_roll > 0, amber)
+        chip(
+            "preroll",
+            tr("Pre-roll").to_uppercase(),
+            Some(pre_roll_label(pre_roll, pre_roll_seconds)),
+            pre_roll > 0 || pre_roll_seconds > 0.0,
+            amber,
+        )
             .debug_selector(|| "preroll".into())
-            .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll])))
+            .tooltip(tip_text(trf("Pre-roll {0}", &[&pre_roll_label(pre_roll, pre_roll_seconds)])))
             .on_click(cx.listener(move |ws, _, _, cx| {
-                set_song(ws, &["transport", "preRoll", "bars"], Value::int(next_bars(pre_roll)), cx)
+                // the quick steps are bars only: a pre-roll in seconds goes off at the first click
+                if pre_roll_seconds > 0.0 {
+                    let ops = vec![
+                        EditOp::set(ROOT, &["transport", "preRoll", "bars"], Value::int(0)),
+                        EditOp::set(ROOT, &["transport", "preRoll", "seconds"], Value::real(0.0).expect("zero")),
+                    ];
+                    ws.core.update(cx, |core, _| core.report(|pt| pt.apply(Label::new("Transport"), ops)));
+                    cx.notify();
+                } else {
+                    set_song(ws, &["transport", "preRoll", "bars"], Value::int(next_bars(pre_roll)), cx)
+                }
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|ws, ev: &MouseDownEvent, window, cx| {
+                    open_bars_field(ws, BarsKind::PreRoll, ev.position, window, cx)
+                }),
+            )
             .into_any_element(),
         chip("countin", tr("Count-in").to_uppercase(), Some(count_in.to_string()), count_in > 0, amber)
             .debug_selector(|| "countin".into())
@@ -535,6 +727,12 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
             .on_click(cx.listener(move |ws, _, _, cx| {
                 set_song(ws, &["transport", "metronome", "countIn"], Value::int(next_bars(count_in)), cx)
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|ws, ev: &MouseDownEvent, window, cx| {
+                    open_bars_field(ws, BarsKind::CountIn, ev.position, window, cx)
+                }),
+            )
             .into_any_element(),
         chip("metro", tr("Metro").to_uppercase(), None, metro, pal::LED_GREEN)
             .debug_selector(|| "metro".into())
@@ -663,6 +861,7 @@ pub fn render(ws: &Workspace, position: Position, cx: &Context<Workspace>) -> im
         .child(display)
         .child(div().flex_1())
         .child(meters)
+        .children(bars_popover(ws, cx))
         .children(ws.tempo_menu.map(|at| {
             let (e1, e2) = (me.clone(), me);
             popup(

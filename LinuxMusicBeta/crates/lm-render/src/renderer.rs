@@ -1103,20 +1103,25 @@ impl Renderer {
         }
     }
 
-    /// Where the pre-roll starts: the program's bars before the playhead, by the tempo map (never before 0); `None`
-    /// when there is no pre-roll or no room for one
+    /// Where the pre-roll starts: the program's bars and milliseconds before the playhead, the bars by the tempo map
+    /// (never before 0); `None` when there is no pre-roll or no room for one
     fn pre_roll_start(&self) -> Option<i64> {
-        let bars = self.program.transport.pre_roll_bars;
-        if bars == 0 {
+        let t = &self.program.transport;
+        if t.pre_roll_bars == 0 && t.pre_roll_ms == 0 {
             return None;
         }
         let tempo = &self.program.tempo;
-        let t0 = tempo.tick_at(self.transport.position);
-        let sig = tempo.time_signature_at(t0);
-        let beat = sig.beat_ticks(tempo.ppq())?.max(1);
-        let per_bar = i64::from(sig.numerator()).max(1);
-        let back = (t0 - i64::from(bars) * per_bar * beat).max(0);
-        let start = tempo.sample_at(back);
+        let mut start = self.transport.position;
+        if t.pre_roll_bars > 0 {
+            let t0 = tempo.tick_at(start);
+            let sig = tempo.time_signature_at(t0);
+            let beat = sig.beat_ticks(tempo.ppq())?.max(1);
+            let per_bar = i64::from(sig.numerator()).max(1);
+            let back = (t0 - i64::from(t.pre_roll_bars) * per_bar * beat).max(0);
+            start = tempo.sample_at(back);
+        }
+        start -= i64::from(t.pre_roll_ms) * i64::from(self.spec.sample_rate) / 1000;
+        let start = start.max(0);
         (start < self.transport.position).then_some(start)
     }
 

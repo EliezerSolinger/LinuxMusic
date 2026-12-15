@@ -1457,7 +1457,7 @@ impl CompilerCore {
         }
 
         // The tracks recorded after their effects (F-REC-011)
-        let wet = crate::wet::wet_taps(root);
+        let taps = crate::taps::record_taps(root);
         // The notes of each MIDI track, for the inserts that follow them (`PluginShape::midi_in`): the desk channels
         // its outputs go to, its items, its live routes and key shaping
         let mut insert_notes: Vec<InsertNotes> = Vec::new();
@@ -1714,7 +1714,8 @@ impl CompilerCore {
             // Monitoring (H5)
             let monitor = text(t, "monitor", "auto");
             let armed = flag(t, "armed", false);
-            let wet_here = wet.iter().any(|w| w.track == tid);
+            let wet_here = taps.iter().any(|w| w.track == tid);
+            let mut monitor_node: Option<(usize, u16)> = None;
             if let Some(input) = t.get("input").filter(|i| !i.is_null())
                 && let Some((out, out_ch)) = main_output
                 && (monitor == "on"
@@ -1729,6 +1730,7 @@ impl CompilerCore {
                     m.gain = Some(vol(1));
                     m.muted = muted;
                     let mi = plan.add(m);
+                    monitor_node = Some((mi, k));
                     plan.inputs.push((mi, chans.into_iter().take(usize::from(k)).collect()));
                     let feed = plan.feed(mi, 0, k, out, 0, out_ch, false);
                     feed.monitor = true;
@@ -1743,6 +1745,34 @@ impl CompilerCore {
                             value: real(desk[*i].value, "monitor", 1.0) as f32,
                             complement: false,
                         });
+                    }
+                }
+            }
+
+            // The tracks recorded from their own chain (`recordMode`), when they are not alone on a channel: the
+            // monitored input, or the track's output, before it is summed into the channel it feeds
+            for w in taps.iter().filter(|w| w.track == tid && !w.own_channel) {
+                match w.point {
+                    crate::taps::TapPoint::PostInserts => {
+                        if let Some((mi, k)) = monitor_node {
+                            for j in 0..w.count {
+                                plan.outputs.push((mi, j.min(k.saturating_sub(1)), lm_render::TAP_BASE + w.first + j));
+                            }
+                        }
+                    }
+                    crate::taps::TapPoint::Output => {
+                        let Some((out, out_w)) = main_output else { continue };
+                        if w.mono {
+                            let mut mn = PNode::sum(NodeKey::Hop(NodeId { kind: b'q', number: tid.number }), 1);
+                            mn.gain = Some(HPlan::Fixed(1.0));
+                            let mi = plan.add(mn);
+                            plan.feed(out, 0, out_w, mi, 0, 1, false);
+                            plan.outputs.push((mi, 0, lm_render::TAP_BASE + w.first));
+                        } else {
+                            for j in 0..w.count {
+                                plan.outputs.push((out, j.min(out_w.saturating_sub(1)), lm_render::TAP_BASE + w.first + j));
+                            }
+                        }
                     }
                 }
             }
@@ -1982,7 +2012,7 @@ impl CompilerCore {
             }
             let pre_tap = prev;
             // The tracks recorded after their effects (F-REC-011): this channel's signal to their taps
-            for w in wet.iter().filter(|w| dest_of(w.to) == c.id) {
+            for w in taps.iter().filter(|w| w.own_channel && w.point == crate::taps::TapPoint::PostInserts && dest_of(w.to) == c.id) {
                 for k in 0..w.count {
                     plan.outputs.push((
                         pre_tap.0,
@@ -2080,6 +2110,21 @@ impl CompilerCore {
                 add_rack(self, &mut plan, vec![Stage::MasterTransformer], &mut prev);
             }
             let last = prev.0;
+            // The tracks recorded from their channel's output (`recordMode` "output"): after the fader and the pan
+            for w in taps.iter().filter(|w| w.own_channel && w.point == crate::taps::TapPoint::Output && dest_of(w.to) == c.id) {
+                if w.mono {
+                    // the two sides summed in a node of their own, so the take is one channel
+                    let mut mn = PNode::sum(NodeKey::Hop(NodeId { kind: b'o', number: c.id.number }), 1);
+                    mn.gain = Some(HPlan::Fixed(1.0));
+                    let mi = plan.add(mn);
+                    plan.feed(last, 0, prev.1, mi, 0, 1, false);
+                    plan.outputs.push((mi, 0, lm_render::TAP_BASE + w.first));
+                } else {
+                    for k in 0..w.count {
+                        plan.outputs.push((last, k.min(prev.1.saturating_sub(1)), lm_render::TAP_BASE + w.first + k));
+                    }
+                }
+            }
             // Mutes: the channel's own after its last node; the solo's before the fader (base item 2)
             let own_mute = flag(c.value, "mute", false);
             if own_mute || keyed.contains(&c.id) {
@@ -2235,7 +2280,12 @@ impl CompilerCore {
         }
         let bars = transport.get("metronome").map_or(0, |m| int(m, "countIn", 0)).clamp(0, 64) as u32;
         plan.transport.count_in = (bars > 0).then_some(CountIn { bars, on_play: env.count_in_on_play });
-        plan.transport.pre_roll_bars = transport.get("preRoll").map_or(0, |p| int(p, "bars", 0)).clamp(0, 16) as u32;
+        plan.transport.pre_roll_bars = transport.get("preRoll").map_or(0, |p| int(p, "bars", 0)).clamp(0, 64) as u32;
+        plan.transport.pre_roll_ms = transport
+            .get("preRoll")
+            .and_then(|p| p.get("seconds"))
+            .and_then(Value::as_real)
+            .map_or(0, |s| (s.clamp(0.0, 60.0) * 1000.0).round() as u32);
         self.collect_modulators(root, resources, s.seed, &mut plan);
         Ok(plan)
     }

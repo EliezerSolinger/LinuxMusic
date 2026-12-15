@@ -1170,7 +1170,6 @@ impl CompositionPage {
         let takes_on = self.show_takes.contains(&id);
         let auto_on = self.show_automation.contains(&id);
         let monitor = t.monitor.clone();
-        let has_instrument = t.instrument.is_some();
         let compact = r.h < 50.0;
         let name = self.name_label(t, icon, cx);
         let first_row = div()
@@ -1187,17 +1186,13 @@ impl CompositionPage {
                         "Arm for recording"
                     }))
                     .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, "armed", armed, cx)))
-                    // an instrument track's button has a menu on the right button (F-TRK-034); an audio track's opens
-                    // what its arming depends on: the input and recording after the effects
+                    // the right button's menu (F-TRK-034): an instrument track's recording mode and quantize, an audio
+                    // track's record mode, monitoring and input
                     .on_mouse_down(
                         MouseButton::Right,
                         cx.listener(move |p, ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                            if has_instrument {
-                                p.open_arm_menu(id, ev.position, cx)
-                            } else {
-                                p.open_io_menu(id, ev.position, cx)
-                            }
+                            p.open_arm_menu(id, ev.position, cx)
                         }),
                     ),
             )

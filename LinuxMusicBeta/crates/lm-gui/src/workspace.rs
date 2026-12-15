@@ -71,6 +71,8 @@ pub struct Workspace {
     pub tap_clock: Instant,
     /// The time signature's editor is open in the transport
     pub sig_editor: bool,
+    /// The pre-roll's or the count-in's typed value (right click on its chip)
+    pub bars_field: Option<transport::BarsField>,
     /// The tempo typed in place (double click on it), with its subscription; and the tempo's click menu (right click)
     pub tempo_input: Option<(Entity<gpui_component::input::InputState>, Subscription)>,
     /// The tempo's menu (right click), open at the click
@@ -362,6 +364,7 @@ impl Workspace {
             tap: Default::default(),
             tap_clock: Instant::now(),
             sig_editor: false,
+            bars_field: None,
             tempo_input: None,
             tempo_menu: None,
             toasts: Vec::new(),

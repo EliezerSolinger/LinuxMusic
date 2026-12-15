@@ -532,3 +532,208 @@ fn the_project_files_list_shows_the_takes_readable_name() {
     let names: Vec<&str> = entries.iter().map(|e| &*e.name).collect();
     assert_eq!(names, vec!["Guitar-1.wav"], "only the take, by its name: {names:?}");
 }
+
+fn try_transport(s: &mut Session, path: &[&str], v: Value) -> bool {
+    let mut p = vec![PathStep::key("transport")];
+    p.extend(path.iter().map(|k| PathStep::key(*k)));
+    s.document_mut().transact(Label::new("test.transport"), |e| e.set(ROOT, &p, v)).is_ok()
+}
+
+/// A pre-roll of seconds and a count-in of a free number of bars: the project accepts them (and refuses past the
+/// range), the take starts where the playhead was and not in either, and both survive save and reopen
+#[test]
+fn a_free_pre_roll_and_count_in_are_recorded_around_and_persisted() {
+    let dir = TempDir::new("rw-preroll");
+    let mut s = recording_session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let a = audio_track(&mut s, "A", &[1], true);
+    assert!(try_transport(&mut s, &["preRoll", "seconds"], Value::real(0.4).expect("real")));
+    assert!(try_transport(&mut s, &["preRoll", "bars"], Value::int(3)));
+    assert!(try_transport(&mut s, &["metronome", "countIn"], Value::int(5)));
+    assert!(!try_transport(&mut s, &["metronome", "countIn"], Value::int(65)), "64 bars is the limit");
+    assert!(!try_transport(&mut s, &["preRoll", "seconds"], Value::real(61.0).expect("real")));
+    // the playhead one second and a half in (4 bars of 120 bpm = 8 s: the pre-roll cannot go below 0)
+    settle(&mut s);
+    s.locate(72_000);
+    run_for(&mut s, Duration::from_millis(100));
+    s.record(None).expect("record");
+    wait_until(&mut s, "the count-in", |s| s.telemetry().counting_in);
+    wait_until(&mut s, "the pre-roll", |s| s.telemetry().pre_roll);
+    wait_until(&mut s, "recording", |s| s.telemetry().position.recording && !s.telemetry().pre_roll);
+    run_for(&mut s, Duration::from_millis(400));
+    s.stop();
+    wait_until(&mut s, "the take", |s| items(s, a).len() == 1);
+    let item = items(&s, a).remove(0);
+    // the playhead was 1.5 s = 3 beats of 960 ticks in; the take sits a few milliseconds earlier by the device's
+    // round-trip latency (the Dummy reports some), not a count-in (5 bars) or a pre-roll (3 bars and 0.4 s) earlier
+    let start = item.get("start").and_then(Value::as_int).expect("start");
+    assert!((2880 - 60..=2880).contains(&start), "the take is at the playhead, not in the count-in or the pre-roll: {start}");
+    s.save().expect("save");
+    drop(s);
+    let mut s = recording_session(&dir);
+    open(&mut s, dir.join("song"));
+    let t = s.document().root().get("transport").cloned().expect("transport");
+    assert_eq!(t.get("preRoll").and_then(|p| p.get("bars")).and_then(Value::as_int), Some(3));
+    assert_eq!(t.get("preRoll").and_then(|p| p.get("seconds")).and_then(Value::as_real), Some(0.4));
+    assert_eq!(t.get("metronome").and_then(|p| p.get("countIn")).and_then(Value::as_int), Some(5));
+}
+
+/// The mean absolute value, per channel, of a take's first half second after its first 0.1 s, and its channel count
+fn take_levels(s: &Session, item: &Value) -> (usize, Vec<f64>) {
+    let mut r = lm_sys_sndfile::Reader::open(&source_path(s, item)).expect("open");
+    let ch = r.info().channels as usize;
+    let mut buf = vec![0.0f32; 24_000 * ch];
+    let _ = r.read_f32(&mut buf).expect("read");
+    let from = 4_800;
+    let n = 19_200;
+    let mean = (0..ch).map(|c| (from..from + n).map(|f| f64::from(buf[f * ch + c].abs())).sum::<f64>() / n as f64).collect();
+    (ch, mean)
+}
+
+fn mode_of(s: &Session, track: NodeId) -> String {
+    let t = s.document().find(track).expect("track");
+    t.get("recordMode").and_then(Value::as_text).unwrap_or("").to_owned()
+}
+
+/// A constant 0.5 on every input channel
+#[derive(Debug, Default)]
+struct Flat;
+
+impl lm_io::DummySource for Flat {
+    fn fill(&mut self, _: u64, _: lm_base::HostTime, inputs: &mut [Vec<f32>], frames: usize) {
+        for ch in inputs.iter_mut() {
+            ch[..frames].fill(0.5);
+        }
+    }
+}
+
+/// Records 0.8 s of one armed track in `mode` with its channel's fader at 0.5, from a constant input: the channel count
+/// of the take and its level per channel (`None`: no take, nothing was written)
+fn record_in_mode(mode: &str) -> Option<(usize, Vec<f64>, String)> {
+    let dir = TempDir::new(&format!("rw-mode-{mode}"));
+    let mut c = config(&dir);
+    c.dummy_source = Some(|| Box::new(Flat));
+    let mut s = Session::new(c).expect("session");
+    s.create(dir.join("song")).expect("create");
+    let a = audio_track(&mut s, "A", &[1], true);
+    assert_eq!(mode_of(&s, a), "input", "a new track records its input");
+    set(&mut s, a, "recordMode", Value::text(mode));
+    // the track goes to a channel of its own (stereo, without the cells' sound and hiss: the arithmetic is plain)
+    // whose fader is at 0.5
+    let mut channel = None;
+    s.document_mut()
+        .transact(Label::new("test.channel"), |e| {
+            for key in ["vca", "noise"] {
+                e.set(ROOT, &[PathStep::key("mixer"), PathStep::key(key)], Value::bool(false))?;
+            }
+            let c = e.insert(
+                ROOT,
+                "mixer.channels",
+                0,
+                Value::object([("stereo", Value::bool(true)), ("volume", Value::real(0.5)?)]),
+            )?;
+            channel = Some(c);
+            let out = e.find(a).and_then(|t| t.get("outputs").and_then(|l| l.at(0)).and_then(|o| o.get("id").cloned()));
+            let out = NodeId::parse(out.and_then(|v| v.as_text().map(str::to_owned)).unwrap_or_default().as_str())?;
+            e.set(out, &[PathStep::key("to")], Value::text(c.to_string()))
+        })
+        .expect("channel");
+    assert!(channel.is_some());
+    settle(&mut s);
+    s.record(None).expect("record");
+    run_for(&mut s, Duration::from_millis(800));
+    s.stop();
+    if mode == "off" {
+        run_for(&mut s, Duration::from_millis(500));
+        assert!(items(&s, a).is_empty(), "\"off\" is armed to listen, it writes nothing");
+        return None;
+    }
+    wait_until(&mut s, "the take", |s| items(s, a).len() == 1);
+    let item = items(&s, a).remove(0);
+    let (ch, levels) = take_levels(&s, &item);
+    s.save().expect("save");
+    drop(s);
+    let mut s = Session::new({
+        let mut c = config(&dir);
+        c.dummy_source = Some(|| Box::new(Flat));
+        c
+    })
+    .expect("session");
+    open(&mut s, dir.join("song"));
+    Some((ch, levels, mode_of(&s, a)))
+}
+
+/// The record modes of an audio track: what is written is the input, the input after the channel's inserts (before
+/// the fader), the channel's output (after the fader), that output mixed down to mono (the mean of the sides, so it cannot clip where the sides do not); or nothing ("off"). The mode is
+/// the track's, in the project
+#[test]
+fn each_record_mode_captures_its_own_signal() {
+    let (c, input, mode) = record_in_mode("input").expect("a take");
+    assert_eq!((c, mode.as_str()), (1, "input"));
+    assert!((input[0] - 0.5).abs() < 0.01, "the input as the device gives it: {input:?}");
+    let (c, fx, mode) = record_in_mode("input-fx").expect("a take");
+    assert_eq!((c, mode.as_str()), (1, "input-fx"));
+    // the monitoring feed is up-mixed to the channel's two sides at -3 dB: 0.5 * 0.7071
+    assert!((fx[0] - 0.3536).abs() < 0.01, "after the inserts, before the fader: the input on the channel: {fx:?}");
+    let (c, out, mode) = record_in_mode("output").expect("a take");
+    assert_eq!((c, mode.as_str()), (2, "output"), "the output is the channel's stereo");
+    for side in &out {
+        assert!((*side - 0.1768).abs() < 0.01, "after the channel fader (0.5): half of the channel's level: {out:?}");
+    }
+    let (c, mono, mode) = record_in_mode("output-mono").expect("a take");
+    assert_eq!((c, mode.as_str()), (1, "output-mono"));
+    assert!((mono[0] - 0.1768).abs() < 0.01, "the two sides mixed down to one channel (their mean): {mono:?}");
+    assert!(record_in_mode("off").is_none());
+}
+
+/// 0.5 on the first input channel, 0.2 on the second
+#[derive(Debug, Default)]
+struct Pair;
+
+impl lm_io::DummySource for Pair {
+    fn fill(&mut self, _: u64, _: lm_base::HostTime, inputs: &mut [Vec<f32>], frames: usize) {
+        for (c, ch) in inputs.iter_mut().enumerate() {
+            ch[..frames].fill(if c == 0 { 0.5 } else { 0.2 });
+        }
+    }
+}
+
+/// Two tracks on the master (the default), each with its own input and record mode: each take is only its own
+/// track, never the master's mix of both. A mode that records the output keeps the track's own chain; the monitored
+/// input is the one input
+#[test]
+fn tracks_on_the_master_each_record_only_themselves() {
+    let dir = TempDir::new("rw-own-chain");
+    let mut c = config(&dir);
+    c.dummy_source = Some(|| Box::new(Pair));
+    let mut s = Session::new(c).expect("session");
+    s.create(dir.join("song")).expect("create");
+    let a = audio_track(&mut s, "A", &[1], true);
+    let b = audio_track(&mut s, "B", &[2], true);
+    let c = audio_track(&mut s, "C", &[1], true);
+    let d = audio_track(&mut s, "D", &[2], true);
+    set(&mut s, a, "recordMode", Value::text("output"));
+    set(&mut s, b, "recordMode", Value::text("output-mono"));
+    set(&mut s, c, "recordMode", Value::text("input-fx"));
+    set(&mut s, d, "recordMode", Value::text("input"));
+    settle(&mut s);
+    s.record(None).expect("record");
+    run_for(&mut s, Duration::from_millis(800));
+    s.stop();
+    wait_until(&mut s, "the takes", |s| [a, b, c, d].iter().all(|t| items(s, *t).len() == 1));
+    let level = |t: NodeId| take_levels(&s, &items(&s, t).remove(0));
+    // the output is the track's mono input up-mixed to its two sides at -3 dB: 0.5 * 0.7071 (A), 0.2 * 0.7071 (B)
+    let (ca, la) = level(a);
+    assert_eq!(ca, 2);
+    for side in &la {
+        assert!((*side - 0.3536).abs() < 0.01, "A is only A: {la:?}");
+    }
+    let (cb, lb) = level(b);
+    assert_eq!(cb, 1);
+    assert!((lb[0] - 0.1414).abs() < 0.01, "B is only B (the mean of its two sides): {lb:?}");
+    let (cc, lc) = level(c);
+    assert_eq!(cc, 1);
+    assert!((lc[0] - 0.5).abs() < 0.01, "the monitored input of C, not the mix: {lc:?}");
+    let (_, ld) = level(d);
+    assert!((ld[0] - 0.2).abs() < 0.01, "the raw input of D: {ld:?}");
+}

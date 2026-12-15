@@ -603,6 +603,8 @@ pub struct TransportSettings {
     /// Bars played before a recording starts (F-REC-023): the transport starts that many bars (by the tempo map)
     /// before the playhead, and recording begins when it gets back to it. 0: none
     pub pre_roll_bars: u32,
+    /// Milliseconds played before the pre-roll's bars, on top of them; 0: none
+    pub pre_roll_ms: u32,
 }
 
 // ---------------------------------------------------------------------------------------------------------------

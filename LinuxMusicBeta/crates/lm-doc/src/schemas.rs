@@ -133,6 +133,10 @@ pub const BUS_RATIOS: &[&str] = &["2", "4", "10"];
 pub const ITEM_KINDS: &[&str] = &["midi", "audio"];
 pub const TIMEBASES: &[&str] = &["musical", "audio"];
 pub const MONITOR_MODES: &[&str] = &["auto", "on", "off"];
+/// What an audio track records when armed (REAPER's record modes): its input as the device gives it, its input after
+/// the channel's inserts (before the fader), the channel's output after the fader and the pan (stereo, or summed to
+/// mono), or nothing (armed to monitor and meter only)
+pub const TRACK_RECORD_MODES: &[&str] = &["input", "input-fx", "output", "output-mono", "off"];
 /// Where an insert sits in its channel's signal path, against the rack's sections (P-20; `lm-dsp`,
 /// `InsertPoint::key`). An insert without `point` is at `"post-eq"`, the end of the rack
 pub const INSERT_POINTS: &[&str] = &["pre-gain", "post-gain", "post-filter", "post-dynamics", "post-eq", "pre-pan"];
@@ -242,7 +246,7 @@ fn ints(key: &'static str, min: i64, max: i64, default: &[i64]) -> FieldSpec {
 pub fn project_schemas() -> Vec<NodeSchema> {
     use types as ty;
     vec![
-        NodeSchema::new(PROJECT, 8)
+        NodeSchema::new(PROJECT, 9)
             .field(object("meta", ty::META))
             .field(object("project", ty::SETTINGS))
             .field(object("transport", ty::TRANSPORT))
@@ -271,7 +275,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             // (the mixer lost its `mode`: mixer version 4)
             .upgrade(6, unchanged)
             // (the gain stage grew its PAD and +48 V: rack.tube version 5)
-            .upgrade(7, unchanged),
+            .upgrade(7, unchanged)
+            // (the pre-roll starts at 0 bars and takes seconds: transport.preroll version 2)
+            .upgrade(8, unchanged),
         // A modulator (decisoes-autonomas, 26/11, item 1): lives with the owner of the parameters it moves. Its `params`
         // are automatable and MIDI-mappable like a plugin's (those `modulator_keys(kind)` names have slots). `input` is
         // what a peak follower measures (a track's or a channel's output); an envelope starts with the notes of its
@@ -331,7 +337,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::int("sampleRate", 8000, 768_000, 48000))
             .field(FieldSpec::int("ppq", 1, 100_000, 960))
             .field(FieldSpec::int("seed", 0, MAX, 0)),
-        NodeSchema::new(ty::TRANSPORT, 1)
+        NodeSchema::new(ty::TRANSPORT, 2)
             .field(object("loop", ty::RANGE))
             .field(object("punch", ty::RANGE))
             .field(object("preRoll", ty::PREROLL))
@@ -342,7 +348,9 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("automationMode", FieldKind::Choice(GLOBAL_AUTOMATION_MODES)).optional())
             // MIDI recording (I-21.4): the mode and quantize on record; absent = overdub, no quantize
             .field(FieldSpec::new("recordMode", FieldKind::Choice(RECORD_MODES)).optional())
-            .field(FieldSpec::new("recordQuantize", FieldKind::Object(ty::RECORD_QUANTIZE)).optional()),
+            .field(FieldSpec::new("recordQuantize", FieldKind::Object(ty::RECORD_QUANTIZE)).optional())
+            // (the pre-roll starts at 0 bars and takes seconds: transport.preroll version 2)
+            .upgrade(1, unchanged),
         // grid in ticks; strength 0..1 (1 = onto the grid); startsOnly keeps the lengths' ends where they were played
         NodeSchema::new(ty::RECORD_QUANTIZE, 1)
             .field(FieldSpec::bool("on", false))
@@ -353,10 +361,15 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::bool("on", false))
             .field(FieldSpec::int("from", 0, MAX, 0))
             .field(FieldSpec::int("to", 0, MAX, 0)),
-        NodeSchema::new(ty::PREROLL, 1).field(FieldSpec::int("bars", 0, 16, 0)),
+        // Bars (a free number) and, besides them, seconds before the playhead; both count, `seconds` absent = 0
+        // Version 2: new projects start at 0 bars (REAPER's pre-roll is off), any number up to 64, and `seconds`
+        NodeSchema::new(ty::PREROLL, 2)
+            .field(FieldSpec::int("bars", 0, 64, 0))
+            .field(FieldSpec::new("seconds", FieldKind::Real { min: 0.0, max: 60.0 }).optional())
+            .upgrade(1, unchanged),
         NodeSchema::new(ty::METRONOME, 1)
             .field(FieldSpec::bool("on", false))
-            .field(FieldSpec::int("countIn", 0, 8, 0))
+            .field(FieldSpec::int("countIn", 0, 64, 0))
             .field(FieldSpec::real("volume", 0.0, 1.0, 0.8)),
         // bpm: an exact decimal in text, 1 to 1000 with up to 6 decimals (lm-time, I-18)
         NodeSchema::new(ty::TEMPO_POINT, 1)
@@ -366,7 +379,7 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::bool("ramp", false)),
         // The timeline: items, automation, the instrument and the outputs. No pan (decision of 19/11)
         // Version 6: `noteEffects`, the note effect plugins before the instrument (optional: absent = none)
-        NodeSchema::new(ty::TRACK, 6)
+        NodeSchema::new(ty::TRACK, 7)
             .field(FieldSpec::id(KIND_TRACK))
             .field(FieldSpec::text("name", ""))
             // 0xRRGGBB; absent: the palette's colour for the track's place (F-TRK-001)
@@ -401,8 +414,8 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .field(FieldSpec::new("keys", FieldKind::Object(ty::TRACK_KEYS)).optional().nullable())
             .field(FieldSpec::bool("armed", false))
             .field(FieldSpec::choice("monitor", MONITOR_MODES, "auto"))
-            // Records the signal after the channel's inserts, not the raw input (F-REC-011); absent = the input
-            .field(FieldSpec::new("recordWet", FieldKind::Bool).optional())
+            // What it records when armed (F-REC-011); version 7 replaced the old `recordWet` flag
+            .field(FieldSpec::choice("recordMode", TRACK_RECORD_MODES, "input"))
             .field(list_of("outputs", ty::OUTPUT))
             .field(list_of("items", ty::ITEM))
             .field(list_of("automation", ty::AUTOMATION))
@@ -412,7 +425,8 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             .upgrade(2, unchanged)
             .upgrade(3, unchanged)
             .upgrade(4, track_v4)
-            .upgrade(5, unchanged),
+            .upgrade(5, unchanged)
+            .upgrade(6, track_v6),
         // ports: aliases (empty = every port whose role is instrument); channel −1 = all; followSelection: the
         // keyboard plays the selected track
         NodeSchema::new(ty::TRACK_MIDI_INPUT, 2)
@@ -1033,6 +1047,13 @@ fn project_v3(node: Value) -> Result<Value> {
 /// `track` v4 → v5: the `microtuner` that cited slots is dropped (tuning is a file now)
 fn track_v4(node: Value) -> Result<Value> {
     Ok(node.without("microtuner"))
+}
+
+/// `track` v6 → v7: `recordWet` (record after the inserts) became the record mode "input-fx"
+fn track_v6(node: Value) -> Result<Value> {
+    let wet = node.get("recordWet").and_then(Value::as_bool) == Some(true);
+    let node = node.without("recordWet");
+    Ok(node.with("recordMode", Value::text(if wet { "input-fx" } else { "input" })))
 }
 
 /// `track.midi_output` v1 → v2: `port` becomes `ports`, and the output is on

@@ -78,10 +78,11 @@ pub(crate) enum Marker {
     Span { file_frame: u64, sample: i64, frames: u64 },
     /// `frames` of silence go at `file_frame`: the capture lost them in an xrun (C2)
     Gap { file_frame: u64, frames: u64 },
-    /// File frames `file_frame..+frames` came from the device marked damaged (concealed or lost): kept, and marked
-    Damaged { file_frame: u64, frames: u64 },
-    /// The device's measured latency for its blocks settled at `lag` frames from `file_frame` on
-    Lag { file_frame: u64, lag: i64 },
+    /// File frames `file_frame..+frames` of input `input` came from the device marked damaged (concealed or lost):
+    /// kept, and marked
+    Damaged { input: u16, file_frame: u64, frames: u64 },
+    /// The device's measured latency for the blocks of input `input` settled at `lag` frames from `file_frame` on
+    Lag { input: u16, file_frame: u64, lag: i64 },
     /// Input `input` had no room at `file_frame`: it stops there (I-11)
     Overflow { input: u16, file_frame: u64 },
     /// The take ends at `file_frame` (its length)
@@ -104,7 +105,11 @@ pub struct RecordSender {
     span_flush: u64,
     /// What the device said of the block about to be captured ([`RecordSender::block_quality`])
     quality: BlockQuality,
-    lags: LagFilter,
+    /// The first device channel that belongs to the device that reports `quality` (a remote card's channels come
+    /// after the card's): the inputs that read it have its lag and damaged blocks; the others have none
+    remote_from: u16,
+    /// The lag in use and the ones that moved, per take, with `step`
+    lag_step: i64,
 }
 
 /// What a device says of one block it delivers: a remote input measures its own latency and knows when it concealed
@@ -119,7 +124,7 @@ pub struct BlockQuality {
 
 /// The lag the take is placed by: the median of the last blocks, moved only when it differs from the one in use by
 /// more than `step` frames (the packet size), so the take does not wander block by block. No allocation
-struct LagFilter {
+pub(crate) struct LagFilter {
     recent: [i64; LAG_WINDOW],
     count: usize,
     next: usize,
@@ -163,6 +168,9 @@ struct SenderInput {
     tx: Producer<f32>,
     channels: Box<[u16]>,
     enabled: bool,
+    /// Reads channels of the device that reports its own block quality
+    remote: bool,
+    lags: LagFilter,
 }
 
 impl fmt::Debug for RecordSender {
@@ -218,7 +226,13 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
         max_channel = max_channel.max(
             input.channels.iter().filter(|c| **c < lm_render::TAP_BASE).map(|c| usize::from(*c) + 1).max().unwrap_or(0),
         );
-        inputs.push(SenderInput { tx, channels: input.channels.clone().into_boxed_slice(), enabled: true });
+        inputs.push(SenderInput {
+            tx,
+            channels: input.channels.clone().into_boxed_slice(),
+            enabled: true,
+            remote: true,
+            lags: LagFilter::new(),
+        });
         data.push(rx);
     }
     let (mtx, mrx) = ring(marker_capacity(&plan));
@@ -235,7 +249,8 @@ pub fn recording_channel(plan: RecordPlan) -> Result<(RecordSender, RecordReceiv
         max_channel,
         span_flush: u64::from(plan.rate),
         quality: BlockQuality::default(),
-        lags: LagFilter::new(),
+        remote_from: 0,
+        lag_step: 64,
     };
     Ok((sender, RecordReceiver { plan, data, markers: mrx, failed }))
 }
@@ -259,7 +274,20 @@ impl RecordSender {
 
     /// The frames the lag in use may differ from the measured median before it moves (the packet size; default 64)
     pub fn set_lag_step(&mut self, frames: u32) {
-        self.lags.step = i64::from(frames);
+        self.lag_step = i64::from(frames);
+        for input in self.inputs.iter_mut() {
+            input.lags.step = self.lag_step;
+        }
+    }
+
+    /// The device that reports [`BlockQuality`] owns the channels from `first` on (a remote card's inputs are placed
+    /// after the card's): only the inputs that read one of them have its lag and damaged blocks. Without this call
+    /// every input has them (a recording from that one device). Not real-time: before arming
+    pub fn set_remote_from(&mut self, first: u16) {
+        self.remote_from = first;
+        for input in self.inputs.iter_mut() {
+            input.remote = input.channels.iter().any(|c| *c >= first && *c < lm_render::TAP_BASE);
+        }
     }
 
     /// One device block, after the renderer rendered it. `spans` and `gap` are the renderer's
@@ -286,7 +314,7 @@ impl RecordSender {
         }
         // Room for the worst case of this block, checked once: the markers never fill in the middle of a block
         self.marker_room = self.markers.slots();
-        if self.marker_room < MAX_SPANS + 6 + self.inputs.len() {
+        if self.marker_room < MAX_SPANS + 6 + 3 * self.inputs.len() {
             self.fail();
             return;
         }
@@ -303,7 +331,9 @@ impl RecordSender {
             for input in self.inputs.iter_mut() {
                 input.enabled = true;
             }
-            self.lags.reset();
+            for input in self.inputs.iter_mut() {
+                input.lags.reset();
+            }
         } else if let Some((_, lost)) = gap {
             let lost = u64::from(lost);
             self.push(Marker::Gap { file_frame: self.file_pos, frames: lost });
@@ -316,13 +346,18 @@ impl RecordSender {
             self.file_pos += lost;
         }
         let quality = std::mem::take(&mut self.quality);
-        if let Some(lag) = quality.lag_frames
-            && let Some(moved) = self.lags.push(lag)
-        {
-            self.push(Marker::Lag { file_frame: self.file_pos, lag: moved });
-        }
-        if quality.damaged {
-            self.push(Marker::Damaged { file_frame: self.file_pos, frames: frames as u64 });
+        for k in 0..self.inputs.len() {
+            if !self.inputs[k].remote {
+                continue;
+            }
+            if let Some(lag) = quality.lag_frames
+                && let Some(moved) = self.inputs[k].lags.push(lag)
+            {
+                self.push(Marker::Lag { input: k as u16, file_frame: self.file_pos, lag: moved });
+            }
+            if quality.damaged {
+                self.push(Marker::Damaged { input: k as u16, file_frame: self.file_pos, frames: frames as u64 });
+            }
         }
         for s in spans {
             let file_frame = self.file_pos + s.offset as u64;

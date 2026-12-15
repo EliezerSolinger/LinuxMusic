@@ -511,7 +511,7 @@
           "volume": 0.8
         },
         "preRoll": {
-          "bars": 1
+          "bars": 0
         },
         "punch": {
           "from": 0,
@@ -520,7 +520,7 @@
         }
       }
     },
-    "version": 8
+    "version": 9
   },
   "project.settings": {
     "defaults": {
@@ -761,10 +761,11 @@
       "name": "",
       "outputs": [],
       "parent": null,
+      "recordMode": "input",
       "solo": false,
       "volume": 1.0
     },
-    "version": 6
+    "version": 7
   },
   "track.cc": {
     "defaults": {},
@@ -837,7 +838,7 @@
         "volume": 0.8
       },
       "preRoll": {
-        "bars": 1
+        "bars": 0
       },
       "punch": {
         "from": 0,
@@ -845,7 +846,7 @@
         "to": 0
       }
     },
-    "version": 1
+    "version": 2
   },
   "transport.metronome": {
     "defaults": {
@@ -857,9 +858,9 @@
   },
   "transport.preroll": {
     "defaults": {
-      "bars": 1
+      "bars": 0
     },
-    "version": 1
+    "version": 2
   },
   "transport.range": {
     "defaults": {

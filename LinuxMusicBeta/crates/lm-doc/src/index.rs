@@ -633,7 +633,14 @@ impl Ctx {
             }
             FieldKind::Text => {
                 let t = v.as_text().ok_or_else(|| wrong("text"))?;
-                if t.len() > INLINE_MAX_BYTES { Err(Error::new("doc.value.text_too_large")) } else { Ok(()) }
+                // The project's notes are bounded by their own rule (`doc.notes.too_long`, which names the limit
+                // and runs on the whole edit); the generic size cap would hide it
+                let own_rule = matches!(path, [PathStep::Key(k)] if &**k == "notes");
+                if t.len() > INLINE_MAX_BYTES && !own_rule {
+                    Err(Error::new("doc.value.text_too_large"))
+                } else {
+                    Ok(())
+                }
             }
             FieldKind::Choice(choices) => {
                 let t = v.as_text().ok_or_else(|| wrong("text"))?;

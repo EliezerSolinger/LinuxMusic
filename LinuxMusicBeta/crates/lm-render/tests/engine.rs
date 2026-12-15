@@ -516,6 +516,7 @@ fn loop_and_punch_at_exact_samples() {
             midi: MidiTiming::FixedBlock,
             count_in: None,
             pre_roll_bars: 0,
+            pre_roll_ms: 0,
         });
         let mut i = Install::new(b.build().expect("program"));
         i.add(n(1), core(Position));

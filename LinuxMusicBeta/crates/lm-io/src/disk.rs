@@ -230,8 +230,9 @@ struct OpenTake {
     start_sample: i64,
     spans: Vec<TakeSpan>,
     cuts: Vec<LoopCut>,
+    /// Capture xruns: silence in every input's file
     gaps: Vec<TakeGap>,
-    lags: Vec<TakeLag>,
+    /// What a device said of its own blocks belongs to its inputs (`OpenInput`)
     /// The last span's end: (file frame, timeline sample)
     span_end: Option<(u64, i64)>,
     take_no: u32,
@@ -442,23 +443,20 @@ impl Worker {
                     }
                 }
             }
-            Marker::Damaged { file_frame, frames } => {
-                // Frames the device delivered but marked as concealed or lost: they are in the file, only marked
-                if let Some(t) = a.take.as_mut() {
+            Marker::Damaged { input, file_frame, frames } => {
+                // Frames the device delivered but marked as concealed or lost: they are in the file, only marked, and
+                // only on the inputs of that device
+                if let Some(i) = a.take.as_mut().and_then(|t| t.inputs.get_mut(usize::from(input))) {
                     let gap = TakeGap { file_frame, frames };
-                    t.gaps.push(gap);
-                    for i in t.inputs.iter_mut() {
-                        append(i, &RecordLine::Gap(gap));
-                    }
+                    i.gaps.push(gap);
+                    append(i, &RecordLine::Gap(gap));
                 }
             }
-            Marker::Lag { file_frame, lag } => {
-                if let Some(t) = a.take.as_mut() {
+            Marker::Lag { input, file_frame, lag } => {
+                if let Some(i) = a.take.as_mut().and_then(|t| t.inputs.get_mut(usize::from(input))) {
                     let change = TakeLag { file_frame, lag };
-                    t.lags.push(change);
-                    for i in t.inputs.iter_mut() {
-                        append(i, &RecordLine::Lag(change));
-                    }
+                    i.lags.push(change);
+                    append(i, &RecordLine::Lag(change));
                 }
             }
             Marker::Overflow { input, file_frame } => {

@@ -143,6 +143,8 @@ pub struct TrackView {
     pub solo: bool,
     pub armed: bool,
     pub monitor: Arc<str>,
+    /// What the track records when armed (`input`, `input-fx`, `output`, `output-mono`, `off`)
+    pub record_mode: Arc<str>,
     /// the input's channels (1-based): none, one, or a stereo pair; for the input meter and the input menu
     pub input: Vec<i64>,
     pub instrument: Option<(NodeId, Arc<str>)>,
@@ -231,6 +233,11 @@ pub fn tracks(root: &Value) -> Vec<TrackView> {
                 solo: flag(t, "solo"),
                 armed: flag(t, "armed"),
                 monitor: t.get("monitor").and_then(Value::as_shared_text).cloned().unwrap_or_else(|| Arc::from("auto")),
+                record_mode: t
+                    .get("recordMode")
+                    .and_then(Value::as_shared_text)
+                    .cloned()
+                    .unwrap_or_else(|| Arc::from("input")),
                 input: t
                     .get("input")
                     .filter(|i| !i.is_null())
@@ -447,6 +454,8 @@ pub struct Song {
     pub punch_on: bool,
     pub punch_range: (i64, i64),
     pub pre_roll: i64,
+    /// Seconds of pre-roll besides the bars
+    pub pre_roll_seconds: f64,
     pub metronome: bool,
     pub count_in: i64,
     pub transpose: i64,
@@ -460,6 +469,7 @@ pub fn song(root: &Value) -> Song {
         punch_on: tr(&["punch", "on"]).as_bool().unwrap_or(false),
         punch_range: (tr(&["punch", "from"]).as_int().unwrap_or(0), tr(&["punch", "to"]).as_int().unwrap_or(0)),
         pre_roll: tr(&["preRoll", "bars"]).as_int().unwrap_or(1),
+        pre_roll_seconds: tr(&["preRoll", "seconds"]).as_real().unwrap_or(0.0),
         metronome: tr(&["metronome", "on"]).as_bool().unwrap_or(false),
         count_in: tr(&["metronome", "countIn"]).as_int().unwrap_or(0),
         transpose: tr(&["transpose"]).as_int().unwrap_or(0),
