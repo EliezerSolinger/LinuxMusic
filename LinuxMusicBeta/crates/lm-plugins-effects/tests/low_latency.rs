@@ -380,3 +380,111 @@ mod maximizer {
         }
     }
 }
+
+mod peak_limiter {
+    use super::*;
+    use lm_plugins_effects::peak_limiter::{DESCRIPTOR, latency_in};
+
+    fn with<'a>(character: &'a str, low: &'a str) -> [(&'a str, &'a str); 2] {
+        [("character", character), ("lowLatency", low)]
+    }
+
+    /// A sine at hz, amplitude 1.5, from frame zero
+    fn tone(hz: f32) -> impl Fn(u64) -> f32 {
+        move |f| 1.5 * (std::f32::consts::TAU * hz * f as f32 / RATE as f32).sin()
+    }
+    fn t15k(f: u64, _c: usize) -> f32 {
+        tone(15_000.0)(f)
+    }
+    fn t1k(f: u64, _c: usize) -> f32 {
+        tone(1_000.0)(f)
+    }
+    fn t19k(f: u64, _c: usize) -> f32 {
+        tone(19_300.0)(f)
+    }
+
+    #[test]
+    fn off_is_the_state_without_the_field() {
+        for character in ["clean", "fet", "diode"] {
+            for params in [&[][..], &[("drive", 9.0), ("release", 80.0)][..]] {
+                let a = render(&DESCRIPTOR, params, &[("character", character)], 2, false, 48_000, programme);
+                let b = render(&DESCRIPTOR, params, &with(character, "off"), 2, false, 48_000, programme);
+                assert_eq!(a.out, b.out, "{character}");
+                assert_eq!(a.latency, 96);
+            }
+        }
+    }
+
+    #[test]
+    fn the_latency_reported_is_the_delay_of_a_click_and_is_lower() {
+        for character in ["clean", "fet", "diode"] {
+            let (d_off, l_off) = click_delay(&DESCRIPTOR, &[], &with(character, "off"), 2);
+            let (d_on, l_on) = click_delay(&DESCRIPTOR, &[], &with(character, "on"), 2);
+            println!("peaklimiter {character}: off {l_off} frames (click +{d_off}), on {l_on} (click +{d_on})");
+            assert_eq!((d_off, d_on), (i64::from(l_off), i64::from(l_on)));
+            assert_eq!((l_off, l_on), (96, latency_in(48_000.0, true)));
+            assert_eq!(l_on, 64);
+        }
+    }
+
+    #[test]
+    fn the_loss_is_measured_and_held() {
+        // the true peak against the ceiling (-1 dB), on tones near the top of the band
+        let ceiling = 10f32.powf(-1.0 / 20.0);
+        for (name, src) in [("15 kHz", t15k as Source), ("19.3 kHz", t19k as Source)] {
+            let mut over = [0.0f32; 2];
+            for (i, low) in ["off", "on"].iter().enumerate() {
+                let r = render(&DESCRIPTOR, &[("release", 100.0)], &with("clean", low), 2, false, 24_000, src);
+                over[i] = 20.0 * (true_peak(&r.out[0][6_000..]) / ceiling).log10();
+            }
+            println!("peaklimiter true peak at {name}: off {:+.3} dB over the ceiling, on {:+.3} dB", over[0], over[1]);
+            assert!(over[0] < 0.1 && over[1] < 0.5, "{name}: {over:?}");
+        }
+        // the stage's alias and distortion: the rest of a 15 kHz tone through the diodes, and a 1 kHz tone through the FET
+        for (character, name, src) in [("diode", "15 kHz", t15k as Source), ("fet", "1 kHz", t1k as Source)] {
+            let hz = if name == "15 kHz" { 15_000.0 } else { 1_000.0 };
+            let mut rest_db = [0.0f64; 2];
+            for (i, low) in ["off", "on"].iter().enumerate() {
+                let r = render(&DESCRIPTOR, &[("release", 100.0), ("ceiling", -6.0)], &with(character, low), 2, false, 48_000, src);
+                let (t, rest) = tone_and_rest(&r.out[0][24_000..], hz);
+                rest_db[i] = rest - t;
+            }
+            println!("peaklimiter {character} {name}: rest off {:.1} dB, on {:.1} dB under the tone", rest_db[0], rest_db[1]);
+            assert!(rest_db[1] < rest_db[0] + 6.0, "{character}: {rest_db:?}");
+        }
+        // the half-band's flatness: the gain of a small 18 kHz tone through the FET stage
+        fn small18k(f: u64, _c: usize) -> f32 {
+            0.05 * (std::f32::consts::TAU * 18_000.0 * f as f32 / RATE as f32).sin()
+        }
+        let mut gain = [0.0f64; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &[], &with("fet", low), 2, false, 24_000, small18k);
+            let (t, _) = tone_and_rest(&r.out[0][12_000..], 18_000.0);
+            gain[i] = t - 20.0 * (0.05f64).log10() + 3.0103;
+        }
+        println!("peaklimiter FET 18 kHz small-signal gain: off {:+.3} dB, on {:+.3} dB", gain[0], gain[1]);
+        assert!(gain[0].abs() < 0.3 && gain[1].abs() < 1.0, "{gain:?}");
+        // a hot 80 Hz note: the distortion of the faster attack
+        let mut thd = [0.0f64; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &[("ceiling", -6.0), ("release", 100.0), ("auto", 0.0)], &with("clean", low), 2, false, 48_000, bass);
+            assert!(r.out[0].iter().all(|x| x.abs() <= 0.5013 + 1e-3));
+            let (t, rest) = tone_and_rest(&r.out[0][24_000..], 80.0);
+            thd[i] = rest - t;
+        }
+        println!("peaklimiter 80 Hz hot: distortion off {:.1} dB, on {:.1} dB", thd[0], thd[1]);
+        assert!(thd[1] < thd[0] + 20.0 && thd[1] < -45.0, "{thd:?}");
+    }
+
+    #[test]
+    fn cpu() {
+        if std::env::var("LM_LL_CPU").is_err() {
+            return;
+        }
+        for character in ["clean", "fet"] {
+            let off = cpu_percent(&DESCRIPTOR, &[], &with(character, "off"), false, 2);
+            let on = cpu_percent(&DESCRIPTOR, &[], &with(character, "on"), false, 2);
+            println!("CPU peaklimiter {character}: off {off:.2} %, on {on:.2} %");
+        }
+    }
+}

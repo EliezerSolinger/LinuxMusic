@@ -60,6 +60,14 @@
 //! Under the ceiling the clean unit is a wire: 0.00 dB of gain, the residue under -100 dBFS.
 //! On a mono channel the unit is one channel (the two sides alike, the output their mean).
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the detector's interpolator has 32
+//! taps (16 samples of delay, not 32), the character stage's half-band 16 taps a side (16 samples of delay, not 24)
+//! and the look-ahead is 1 ms (48 samples at 48 kHz, not 72), so the latency is 64 samples (1.33 ms) instead of 96
+//! (2 ms), in every character. The attack's ramp is about as long as before (the box is the look-ahead less the
+//! detector's delay: 33 samples, not 41); what is lost is the accuracy of the true peak (the shorter kernel reads
+//! the peak between samples within a tenth of a dB near the top of the band, not 0.03) and the half-band's flatness
+//! and rejection in the FET and DIODE characters (see docs/analogicos.md for the numbers).
+//!
 //! State, version 1: `drive` (0 to 24 dB, 0), `ceiling` (-20 to 0 dBFS, -1), `release` (20 to 2000 ms, 200), `auto`
 //! (switch, on), `link` (0 to 100 %, 100); field `character` (`clean`, `fet`, `diode`; `clean`). The window's live
 //! frame, four little-endian `f32`: the gain reduction of each side in dB (positive, the largest since the last
@@ -68,11 +76,12 @@
 
 use lm_base::Result;
 use lm_dsp::character::{Colour, Hiss, db};
-use lm_dsp::math::{TanhTable, dot8 as dot};
+use lm_dsp::math::TanhTable;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, StateView, TestHints, Velocity};
 use lm_render::Processor;
 use lm_state::{FieldSpec, NodeSchema, ParamSpec, Scale, Value};
 
+use crate::low_latency;
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
 
 pub const ID: &str = "peaklimiter";
@@ -122,24 +131,29 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     velocity: Velocity::Ignored,
     display: Some(DisplaySpec { bytes: 16 }),
     build,
-    tests: TestHints::new(),
+    // (the low latency mode is another structure: the unit is built again and the old memory is not carried over)
+    tests: TestHints { no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
     vec![
-        NodeSchema::new("plugin:peaklimiter", 1)
+        NodeSchema::new("plugin:peaklimiter", 2)
             .param(ParamSpec::new("drive", 0.0, 24.0, 0.0).unit("dB"))
             .param(ParamSpec::new("ceiling", -20.0, 0.0, -1.0).unit("dB"))
             .param(ParamSpec::new("release", 20.0, 2000.0, 200.0).scale(Scale::Log).unit("ms"))
             .param(ParamSpec::new("auto", 0.0, 1.0, 1.0).scale(Scale::Stepped))
             .param(ParamSpec::new("link", 0.0, 100.0, 100.0).unit("%"))
-            .field(FieldSpec::choice("character", &CHARACTER_KEYS, Character::Clean.key())),
+            .field(FieldSpec::choice("character", &CHARACTER_KEYS, Character::Clean.key()))
+            .field(low_latency::field())
+            .upgrade(1, low_latency::upgrade),
     ]
 }
 
 /// The look-ahead, ms, and its least, in samples
 const LOOK_MS: f32 = 1.5;
 const LOOK_MIN: usize = 32;
+/// The low latency mode's look-ahead, ms
+const LOW_LOOK_MS: f32 = 1.0;
 /// The hold, ms
 const HOLD_MS: f32 = 16.0;
 /// How fast DRIVE and the ceiling glide, ms
@@ -154,10 +168,51 @@ const HISS: f32 = -106.0;
 const BLOCK_HZ: f32 = 2.0;
 /// The detector's interpolator: taps (a whole number of samples of delay is half of it) and the Kaiser beta
 const TAPS: usize = 64;
-const DETECTOR_DELAY: usize = TAPS / 2;
 const KAISER_BETA: f64 = 3.0;
 /// The stage's half-band: odd taps on a side, Kaiser beta; its delay is twice this, in samples
 const HB_M: usize = 12;
+/// The low latency mode's: the detector's taps and the half-band's odd taps on a side
+const LOW_TAPS: usize = 32;
+const LOW_HB_M: usize = 8;
+
+/// The sizes of one mode: the detector's taps, the half-band's odd taps on a side, the look-ahead in ms
+#[derive(Clone, Copy)]
+struct Dims {
+    taps: usize,
+    hb_m: usize,
+    look_ms: f32,
+}
+
+impl Dims {
+    const OFF: Dims = Dims { taps: TAPS, hb_m: HB_M, look_ms: LOOK_MS };
+    const LOW: Dims = Dims { taps: LOW_TAPS, hb_m: LOW_HB_M, look_ms: LOW_LOOK_MS };
+
+    fn of(low: bool) -> Dims {
+        if low { Dims::LOW } else { Dims::OFF }
+    }
+
+    /// The detector's delay, samples
+    fn detector_delay(self) -> usize {
+        self.taps / 2
+    }
+
+    fn look(self, rate: f32) -> usize {
+        ((self.look_ms * 0.001 * rate).round() as usize).max(LOOK_MIN)
+    }
+}
+
+/// A dot product of two slices (the length a multiple of 8) in eight independent partial sums, in the order of
+/// `lm_dsp::math::dot8`, so the sum is the same
+#[inline]
+fn dot(a: &[f32], b: &[f32]) -> f32 {
+    let mut acc = [0.0f32; 8];
+    for (ca, cb) in a.chunks_exact(8).zip(b[..a.len()].chunks_exact(8)) {
+        for l in 0..8 {
+            acc[l] += ca[l] * cb[l];
+        }
+    }
+    ((acc[0] + acc[4]) + (acc[1] + acc[5])) + ((acc[2] + acc[6]) + (acc[3] + acc[7]))
+}
 const HB_BETA: f64 = 7.0;
 /// The reduction of a nepers to decibels
 const NEPER_DB: f32 = 8.685_89;
@@ -185,12 +240,12 @@ fn sinc(x: f64) -> f64 {
 
 /// The detector's three interpolating kernels (the points a quarter, a half and three quarters of the way to the next
 /// sample), each indexed by the age of the sample it multiplies (0 is the newest of the window of `TAPS`)
-fn detector_kernels() -> [[f32; TAPS]; 3] {
-    let mut kernels = [[0.0f32; TAPS]; 3];
+fn detector_kernels(taps_n: usize) -> [Vec<f32>; 3] {
+    let mut kernels = [vec![0.0f32; taps_n], vec![0.0f32; taps_n], vec![0.0f32; taps_n]];
     for (phase, kernel) in kernels.iter_mut().enumerate() {
         let f = (phase + 1) as f64 / 4.0;
         // the window covers samples n-(TAPS/2-1) ..= n+TAPS/2; the sample n+j is `TAPS - 1 - (j + TAPS/2 - 1)` old
-        let half = DETECTOR_DELAY as i32;
+        let half = (taps_n / 2) as i32;
         let taps: Vec<f64> = (1 - half..=half)
             .map(|j| {
                 let t = f64::from(j) - f;
@@ -199,7 +254,7 @@ fn detector_kernels() -> [[f32; TAPS]; 3] {
             .collect();
         let sum: f64 = taps.iter().sum();
         for (idx, tap) in taps.iter().enumerate() {
-            kernel[TAPS - 1 - idx] = (tap / sum) as f32;
+            kernel[taps_n - 1 - idx] = (tap / sum) as f32;
         }
     }
     kernels
@@ -207,15 +262,15 @@ fn detector_kernels() -> [[f32; TAPS]; 3] {
 
 /// The half-band pair's taps: the odd-phase taps of the up filter (twice the half-band), indexed as `x[n - j]`; the
 /// down filter's are half of them
-fn halfband_taps() -> [f32; 2 * HB_M] {
-    let m2 = (2 * HB_M) as f64;
-    let mut c = [0.0f64; 2 * HB_M];
+fn halfband_taps(hb_m: usize) -> Vec<f32> {
+    let m2 = (2 * hb_m) as f64;
+    let mut c = vec![0.0f64; 2 * hb_m];
     for (j, v) in c.iter_mut().enumerate() {
         let s = (2 * j + 1) as f64 - m2;
         *v = 2.0 * sinc(s / 2.0) * 0.5 * kaiser(s, m2, HB_BETA);
     }
     let sum: f64 = c.iter().sum();
-    let mut out = [0.0f32; 2 * HB_M];
+    let mut out = vec![0.0f32; 2 * hb_m];
     for (o, v) in out.iter_mut().zip(c) {
         *o = (v / sum) as f32;
     }
@@ -225,41 +280,48 @@ fn halfband_taps() -> [f32; 2 * HB_M] {
 /// The character stage's oversampling, one side: up, the curve on both points, down; a delay of `2 * HB_M` samples
 #[derive(Clone)]
 struct Halfband {
-    x: [f32; 4 * HB_M],
+    /// the odd taps on a side
+    m: usize,
+    x: Vec<f32>,
     xp: usize,
-    even: [f32; 2 * HB_M],
-    odd: [f32; 4 * HB_M],
+    even: Vec<f32>,
+    odd: Vec<f32>,
     op: usize,
 }
 
 impl Halfband {
-    fn new() -> Self {
-        Self { x: [0.0; 4 * HB_M], xp: 0, even: [0.0; 2 * HB_M], odd: [0.0; 4 * HB_M], op: 0 }
+    fn new(m: usize) -> Self {
+        Self { m, x: vec![0.0; 4 * m], xp: 0, even: vec![0.0; 2 * m], odd: vec![0.0; 4 * m], op: 0 }
     }
 
     fn clear(&mut self) {
-        *self = Self::new();
+        self.x.fill(0.0);
+        self.xp = 0;
+        self.even.fill(0.0);
+        self.odd.fill(0.0);
+        self.op = 0;
     }
 
     /// `taps` are given reversed (oldest first) and `half_taps` the same halved; the histories `x` and `odd` are kept
     /// twice over (each sample at `p` and at `p + 2 * HB_M`), so that the last `2 * HB_M` are always one slice
     #[inline]
-    fn run(&mut self, input: f32, taps: &[f32; 2 * HB_M], half_taps: &[f32; 2 * HB_M], curve: impl Fn(f32) -> f32) -> f32 {
-        const N: usize = 2 * HB_M;
-        self.xp = (self.xp + 1) % N;
+    fn run(&mut self, input: f32, taps: &[f32], half_taps: &[f32], curve: impl Fn(f32) -> f32) -> f32 {
+        let n = 2 * self.m;
+        let hb_m = self.m;
+        self.xp = (self.xp + 1) % n;
         self.x[self.xp] = input;
-        self.x[self.xp + N] = input;
-        let odd = dot(taps, &self.x[self.xp + 1..self.xp + 1 + N]);
-        let even = self.x[self.xp + N - HB_M];
+        self.x[self.xp + n] = input;
+        let odd = dot(taps, &self.x[self.xp + 1..self.xp + 1 + n]);
+        let even = self.x[self.xp + n - hb_m];
         // the curve on both points; the even ones are kept for the centre tap of the down filter
         self.even[self.xp] = curve(even);
         let odd = curve(odd);
-        let mut out = 0.5 * self.even[(self.xp + N - HB_M) % N];
+        let mut out = 0.5 * self.even[(self.xp + n - hb_m) % n];
         // the odd points before this one, the newest first
-        out += dot(half_taps, &self.odd[self.op + 1..self.op + 1 + N]);
-        self.op = (self.op + 1) % N;
+        out += dot(half_taps, &self.odd[self.op + 1..self.op + 1 + n]);
+        self.op = (self.op + 1) % n;
         self.odd[self.op] = odd;
-        self.odd[self.op + N] = odd;
+        self.odd[self.op + n] = odd;
         out
     }
 }
@@ -313,10 +375,10 @@ struct Side {
     dc_y: f32,
     stage: Halfband,
     /// CLEAN's stand-in for the stage: the same delay, and nothing else
-    pad: [f32; 2 * HB_M],
+    pad: Vec<f32>,
     pp: usize,
     // detector
-    history: [f32; 2 * TAPS],
+    history: Vec<f32>,
     hp: usize,
     // the audio, delayed
     delay: Vec<f32>,
@@ -334,14 +396,14 @@ struct Side {
 }
 
 impl Side {
-    fn new(look: usize, boxed: usize, hold: usize) -> Self {
+    fn new(look: usize, boxed: usize, hold: usize, dims: Dims) -> Self {
         Self {
             dc_x: 0.0,
             dc_y: 0.0,
-            stage: Halfband::new(),
-            pad: [0.0; 2 * HB_M],
+            stage: Halfband::new(dims.hb_m),
+            pad: vec![0.0; 2 * dims.hb_m],
             pp: 0,
-            history: [0.0; 2 * TAPS],
+            history: vec![0.0; 2 * dims.taps],
             hp: 0,
             delay: vec![0.0; look],
             dp: 0,
@@ -360,8 +422,8 @@ impl Side {
         self.dc_x = 0.0;
         self.dc_y = 0.0;
         self.stage.clear();
-        self.pad = [0.0; 2 * HB_M];
-        self.history = [0.0; 2 * TAPS];
+        self.pad.fill(0.0);
+        self.history.fill(0.0);
         self.delay.fill(0.0);
         self.hold.clear();
         self.fast = 0.0;
@@ -390,9 +452,11 @@ struct PeakLimiter {
     knobs: Knobs<5>,
     character: Character,
     rate: f32,
-    kernels: [[f32; TAPS]; 3],
-    /// The half-band's taps, reversed
-    taps: [f32; 2 * HB_M],
+    dims: Dims,
+    kernels: [Vec<f32>; 3],
+    /// The half-band's taps, reversed, and the same halved
+    taps: Vec<f32>,
+    half_taps: Vec<f32>,
     sides: [Side; 2],
     drive: f32,
     ceiling: f32,
@@ -404,41 +468,55 @@ struct PeakLimiter {
 
 /// The look-ahead, in samples (the audio's delay before the gain)
 pub fn look_ahead(rate: f32) -> usize {
-    ((LOOK_MS * 0.001 * rate).round() as usize).max(LOOK_MIN)
+    Dims::OFF.look(rate)
 }
 
 /// What the unit delays the signal by, samples: the look-ahead and the stage's delay (CLEAN has the same delay, so
 /// a change of character does not change the latency)
 pub fn latency_of(rate: f32) -> u32 {
-    (look_ahead(rate) + 2 * HB_M) as u32
+    latency_in(rate, false)
+}
+
+/// The same for either mode (`low`: LOW LATENCY)
+pub fn latency_in(rate: f32, low: bool) -> u32 {
+    let dims = Dims::of(low);
+    (dims.look(rate) + 2 * dims.hb_m) as u32
 }
 
 impl PeakLimiter {
-    fn new(knobs: Knobs<5>, character: Character, rate: f32, seed: u64) -> Self {
-        let look = look_ahead(rate);
-        // (the window of the box is `look - DETECTOR_DELAY + 1`, the audio's delay is the whole look-ahead)
-        let boxed = look - DETECTOR_DELAY + 1;
+    fn new(knobs: Knobs<5>, character: Character, rate: f32, seed: u64, low: bool) -> Self {
+        let dims = Dims::of(low);
+        let look = dims.look(rate);
+        let delay = dims.detector_delay();
+        // (the window of the box is `look - detector delay + 1`, the audio's delay is the whole look-ahead)
+        let boxed = look - delay + 1;
         let hold = ((HOLD_MS * 0.001 * rate).round() as usize).max(boxed);
-        let sides = [Side::new(look, boxed, hold), Side::new(look, boxed, hold)];
+        let sides = [Side::new(look, boxed, hold, dims), Side::new(look, boxed, hold, dims)];
         let drive = db(knobs.get(0).clamp(0.0, 24.0));
         let ceiling = db(knobs.get(1).clamp(-20.0, 0.0));
         Self {
             knobs,
             character,
             rate,
-            kernels: detector_kernels().map(|mut k| {
+            dims,
+            kernels: detector_kernels(dims.taps).map(|mut k| {
                 k.reverse();
                 k
             }),
             taps: {
-                let mut t = halfband_taps();
+                let mut t = halfband_taps(dims.hb_m);
                 t.reverse();
                 t
+            },
+            half_taps: {
+                let mut t = halfband_taps(dims.hb_m);
+                t.reverse();
+                t.iter().map(|c| 0.5 * c).collect()
             },
             sides,
             drive,
             ceiling,
-            seen: vec![ceiling; look - DETECTOR_DELAY],
+            seen: vec![ceiling; look - delay],
             sp: 0,
             hiss: Hiss::new(seed),
         }
@@ -461,12 +539,12 @@ impl PeakLimiter {
     }
 }
 
-/// The true peak around the sample `DETECTOR_DELAY` old, read at 4 times the rate; `kernels` are the detector's, each
-/// reversed (oldest first), against the history written twice over (at `hp` and at `hp + TAPS`)
+/// The true peak around the sample `taps / 2` old, read at 4 times the rate; `kernels` are the detector's, each
+/// reversed (oldest first), against the history written twice over (at `hp` and at `hp + taps`)
 #[inline]
-fn true_peak(side: &Side, kernels: &[[f32; TAPS]; 3]) -> f32 {
-    let window = &side.history[side.hp + 1..side.hp + 1 + TAPS];
-    let mut peak = window[TAPS - 1 - DETECTOR_DELAY].abs();
+fn true_peak(side: &Side, kernels: &[Vec<f32>; 3], taps: usize) -> f32 {
+    let window = &side.history[side.hp + 1..side.hp + 1 + taps];
+    let mut peak = window[taps - 1 - taps / 2].abs();
     for kernel in kernels {
         peak = peak.max(dot(kernel, window).abs());
     }
@@ -476,7 +554,7 @@ fn true_peak(side: &Side, kernels: &[[f32; TAPS]; 3]) -> f32 {
 impl Effect for PeakLimiter {
     /// The look-ahead (1.5 ms, at least 16 samples) and the stage's delay
     fn latency(&self) -> u32 {
-        latency_of(self.rate)
+        (self.sides[0].delay.len() + 2 * self.dims.hb_m) as u32
     }
 
     fn set_param(&mut self, index: usize, value: f32) {
@@ -488,9 +566,8 @@ impl Effect for PeakLimiter {
         self.hiss.add(frames, HISS);
         let block = 1.0 - (-std::f32::consts::TAU * BLOCK_HZ / self.rate).exp();
         let curve = self.character.curve();
-        let kernels = self.kernels;
-        let taps = self.taps;
-        let half_taps = taps.map(|c| 0.5 * c);
+        let (kernels, taps, half_taps) = (&self.kernels, &self.taps, &self.half_taps);
+        let detector_taps = self.dims.taps;
         let tab = TanhTable::get();
         let boxed = self.sides[0].window.len();
         for frame in frames.iter_mut() {
@@ -513,7 +590,7 @@ impl Effect for PeakLimiter {
                 let mut u = side.dc_y * self.drive;
                 if let Some((colour, level)) = curve {
                     let clip = level * self.ceiling;
-                    u = side.stage.run(u, &taps, &half_taps, |v| colour.shape_fast(tab, v / clip) * clip);
+                    u = side.stage.run(u, taps, half_taps, |v| colour.shape_fast(tab, v / clip) * clip);
                 } else {
                     std::mem::swap(&mut u, &mut side.pad[side.pp]);
                     side.pp = (side.pp + 1) % side.pad.len();
@@ -522,10 +599,10 @@ impl Effect for PeakLimiter {
                 audio[ch] = side.delay[side.dp];
                 side.delay[side.dp] = u;
                 side.dp = (side.dp + 1) % side.delay.len();
-                side.hp = (side.hp + 1) % TAPS;
+                side.hp = (side.hp + 1) % detector_taps;
                 side.history[side.hp] = u;
-                side.history[side.hp + TAPS] = u;
-                let peak = true_peak(side, &kernels) * (1.0 + 1e-6) / self.ceiling;
+                side.history[side.hp + detector_taps] = u;
+                let peak = true_peak(side, kernels, detector_taps) * (1.0 + 1e-6) / self.ceiling;
                 ask[ch] = if peak > 1.0 { peak.ln() } else { 0.0 };
             }
             let larger = ask[0].max(ask[1]);
@@ -574,12 +651,15 @@ impl Effect for PeakLimiter {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
+        if old.dims.taps != self.dims.taps {
+            return false;
+        }
         std::mem::swap(&mut self.sides, &mut old.sides);
         if old.character != self.character {
             // (the stage's memory and CLEAN's delay are not each other's)
             self.sides.iter_mut().for_each(|s| {
                 s.stage.clear();
-                s.pad = [0.0; 2 * HB_M];
+                s.pad.fill(0.0);
             });
         }
         std::mem::swap(&mut self.hiss, &mut old.hiss);
@@ -603,10 +683,11 @@ impl Effect for PeakLimiter {
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let character = StateView::new(state).choice("character", Character::from_key)?;
+    let low = low_latency::read(state)?;
     let rate = cx.spec.sample_rate as f32;
     let mut seed = 0x9ea4_11b7u64;
     EffectProcessor::build(cx, || {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-        Ok(PeakLimiter::new(knobs, character, rate, seed))
+        Ok(PeakLimiter::new(knobs, character, rate, seed, low))
     })
 }

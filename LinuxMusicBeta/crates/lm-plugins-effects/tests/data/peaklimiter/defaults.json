@@ -2,6 +2,7 @@
   "plugin:peaklimiter": {
     "defaults": {
       "character": "clean",
+      "lowLatency": "off",
       "params": {
         "auto": 1.0,
         "ceiling": -1.0,
@@ -10,6 +11,6 @@
         "release": 200.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }
