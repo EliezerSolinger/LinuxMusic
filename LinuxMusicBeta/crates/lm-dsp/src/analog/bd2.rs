@@ -24,6 +24,9 @@ use crate::oversampling::{Downsampler, Upsampler};
 /// Volts of a sample of 1, at the input and the output
 pub const VOLTS_PER_UNIT: f64 = 1.0;
 const OVERSAMPLING: usize = 2;
+/// The low latency mode's factor: 2, as the exact model's. At 1x the fitted model measured -20 to -25 dB ESR against the
+/// exact one and its aliasing rose to -25 dB (against -63) for 0.08 ms less delay: not worth it (`docs/analogicos.md`)
+pub const LOW_LATENCY_OVERSAMPLING: usize = 2;
 
 // The parts (the pedal's, `spice/bd2.cir`)
 const C1: f64 = 0.1e-6;
@@ -1025,6 +1028,8 @@ pub struct Bd2 {
     q7_hint: usize,
     up: Upsampler<1>,
     down: Downsampler<1>,
+    /// The oversampling factor: 2, or 1 (no half-band filters) in the low latency mode
+    os: usize,
     engaged: f32,
     step: f32,
     settings: Bd2Settings,
@@ -1038,7 +1043,19 @@ pub struct Bd2 {
 impl Bd2 {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
-        let rate = sample_rate * OVERSAMPLING as f64;
+        Self::with_mode(sample_rate, false, OVERSAMPLING)
+    }
+
+    /// The low latency mode: the fitted model (see [`Bd2::new_fitted`]) at @p os times the rate (1 or 2; the plugin
+    /// plays [`LOW_LATENCY_OVERSAMPLING`]). Allocates like [`Bd2::new`]
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        if low_latency { Self::with_mode(sample_rate, true, LOW_LATENCY_OVERSAMPLING) } else { Self::new(sample_rate) }
+    }
+
+    /// The model (exact, or the fitted one) at @p os times the rate (1 or 2)
+    pub fn with_mode(sample_rate: f64, fitted: bool, os: usize) -> Self {
+        let os = os.clamp(1, OVERSAMPLING);
+        let rate = sample_rate * os as f64;
         let mut last = Nodal::new(rate, 9, C_IN);
         last.set(&last_elements(), [C_E, C_B, 0]);
         let mut b = Self {
@@ -1055,6 +1072,7 @@ impl Bd2 {
             q7_hint: 0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
+            os,
             engaged: 1.0,
             step: (1.0 / (0.001 * sample_rate)) as f32,
             settings: Bd2Settings { gain: -1.0, tone: -1.0, level: -1.0, engaged: true },
@@ -1063,19 +1081,29 @@ impl Bd2 {
         };
         b.set(&Bd2Settings::default());
         b.prepare_q7();
+        if fitted {
+            b.fit_on();
+        }
         b
+    }
+
+    /// The delay (host samples, at low frequencies) of the half-band filters of the oversampling: none at 1x
+    pub fn latency(&self) -> u32 {
+        if self.os == 1 { 0 } else { crate::oversampling::round_trip_latency(1) }
+    }
+
+    fn fit_on(&mut self) {
+        self.first.fit = Some(Fit::new(&bd2_fit::CURVE_A, true));
+        self.second.fit = Some(Fit::new(&bd2_fit::CURVE_B, false));
+        self.fitted = true;
+        self.first.build_fit();
+        self.second.build_fit();
     }
 
     /// The EXPERIMENTAL fitted model (`bd2_fit.rs`: the PNPs' measured static curves, tabulated scalar loops, no Newton
     /// iteration): not the plugin's; see the study in `docs/analogicos.md`. Allocates like [`Bd2::new`]
     pub fn new_fitted(sample_rate: f64) -> Self {
-        let mut b = Self::new(sample_rate);
-        b.first.fit = Some(Fit::new(&bd2_fit::CURVE_A, true));
-        b.second.fit = Some(Fit::new(&bd2_fit::CURVE_B, false));
-        b.fitted = true;
-        b.first.build_fit();
-        b.second.build_fit();
-        b
+        Self::with_mode(sample_rate, true, OVERSAMPLING)
     }
 
     /// Whether the fitted tables are usable at the current knobs (the loop's inverse is monotone)
@@ -1209,8 +1237,12 @@ impl Bd2 {
         let target = if self.settings.engaged { 1.0 } else { 0.0 };
         self.engaged += (target - self.engaged).clamp(-self.step, self.step);
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
-        for sample in buffer.iter_mut().take(OVERSAMPLING) {
+        if self.os == 1 {
+            buffer[0] = *x;
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
+        for sample in buffer.iter_mut().take(self.os) {
             let (a, ac, b, bc);
             if self.fitted {
                 (a, ac) = self.first.run_fit(f64::from(*sample) * VOLTS_PER_UNIT);
@@ -1227,7 +1259,7 @@ impl Bd2 {
             let out = clip(self.last_stage(self.second.net.node(&b, bc, B_X)), SWING, 8.0);
             *sample = (out / VOLTS_PER_UNIT) as f32;
         }
-        let wet = self.down.process(&mut buffer);
+        let wet = if self.os == 1 { buffer[0] } else { self.down.process(&mut buffer) };
         *x = dry + (wet - dry) * self.engaged;
     }
 }

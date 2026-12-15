@@ -199,6 +199,17 @@ próximo.
       alto demais em baixas frequências (+0,7 dB a 150 Hz) e acerta a 4 kHz (+0,1 dB); a saturação (junção coletor-base
       direta) só entra pela reta de carga, não pela tensão do coletor de cada amostra. Conclusão: cumpre a THD e o custo, não
       cumpre o nível em 0,5 dB (0,74 dB) nem o ESR no ganho máximo; por isso fica só como opção de estudo
+      Chave LOW LATENCY (15/12; campo `lowLatency`, "off" por padrão; a versão do estado sobe para 2): ligada, o plugin toca
+      o modelo ajustado (`Bd2::with_low_latency`), a 2x como o exato; desligada, o som é idêntico bit a bit ao de antes (hash
+      de quatro renders no teste). 1x foi medido e descartado: o ajustado a 1x ficou a -20 a -25 dB de ESR do exato e o
+      aliasing (tom de 3,3 kHz a 0,6 V) subiu de -63 dB para -25 dB, por 0,08 ms a menos. Custo por canal a 48 kHz: 406 a
+      469 ns por amostra desligada (1,9 a 2,3 % de um núcleo), 192 a 234 ns ligada (0,9 a 1,1 %): metade. Latência: o BD-2
+      anunciava 0 mas os filtros de meia banda atrasam 4 amostras (0,083 ms); agora anuncia 4 nos dois modos (impulso
+      medido). Desvio, ligada contra desligada (ESR com o atraso alinhado, frase de instrumento): ajuste padrão, 0,14 V
+      -27,8 dB e 0,4 V -23,3 dB; GAIN 0, 0,4 V -30,4 dB; GAIN no máximo, 0,14 V -18,0 dB e 0,4 V -16,3 dB (a perda é essa:
+      no ganho máximo com sinal forte o modelo ajustado se afasta); nível de um seno de 1 kHz de -40 a -12 dBFS: de -0,005
+      a +0,47 dB. A troca de modo com o som rodando faz um fade de 15 ms entre as duas cadeias (sem clique). Face: a chave
+      ainda não tem alavanca; o painel do BD-2 é `crates/lm-gui-plugins/src/panels/rack/bd2.rs` (a outra tarefa desenha).
 - [x] MXR Dyna Comp (10/12), um dos pedais. O circuito (`spice/dynacomp.cir`, do esquema e dos valores do artigo DAFx-11
       "Analysis and Simulation of an Analog Guitar Compressor", de Kroening, Dempwolf e Zoelzer, o Dyna Comp script de 1975:
       o buffer Q1, as duas entradas do OTA (uma plana, a outra atrás do trimpot de 2k e da rede R5 C1 C5, que levanta os
