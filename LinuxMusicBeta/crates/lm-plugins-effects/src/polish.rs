@@ -986,6 +986,8 @@ impl Effect for Polish {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    // The shared tables are built here, never on the audio thread (the first sample would allocate)
+    lm_dsp::math::warm_tables();
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
     let character = StateView::new(state).choice("character", Character::from_key)?;
     let low = low_latency::read(state)?;

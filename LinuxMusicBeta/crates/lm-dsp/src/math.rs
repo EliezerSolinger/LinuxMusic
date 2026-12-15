@@ -323,6 +323,13 @@ impl TanhTable {
     }
 }
 
+/// Builds the shared tables ([`TanhTable`], [`SinTable`]) now: a plugin calls it where it is built, so that the audio
+/// thread never meets the first use (the build allocates)
+pub fn warm_tables() {
+    TanhTable::get();
+    SinTable::get();
+}
+
 /// `tanhf` by the shared table ([`TanhTable`]); where it is called in a loop, hold `TanhTable::get()` outside it
 #[inline]
 pub fn fast_tanhf(x: f32) -> f32 {
