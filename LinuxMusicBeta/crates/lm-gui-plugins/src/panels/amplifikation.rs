@@ -46,6 +46,9 @@ pub(crate) const CABINET_SWITCH: (f32, f32) = (525.0, 145.0);
 pub(crate) const IR_BUTTON: (f32, f32) = (557.0, 160.0);
 /// The About hotspot: x, y, w, h
 const ABOUT_AREA: (f32, f32, f32, f32) = (562.0, 198.0, 26.0, 26.0);
+/// The LOW LAT lever's centre: on the grille's free right side, over the dark mesh (the logo is at the left of it)
+pub(crate) const LOW_LAT: (f32, f32) = (548.0, 88.0);
+pub(crate) const LOW_LAT_INK: u32 = 0xc8c8c8;
 pub(crate) const SWITCH_W: f32 = 31.0;
 pub(crate) const SWITCH_FRAME_H: f32 = 39.0;
 
@@ -184,6 +187,12 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             controls.push(third);
         }
     }
+    // LOW LAT: the unit's low-latency mode, on the grille
+    controls.extend(
+        crate::rackkit::low_latency(LOW_LAT.0, LOW_LAT.1, crate::rackkit::SwitchKind::MiniToggle, LOW_LAT_INK, false)
+            .into_iter()
+            .map(view0),
+    );
     // the load button of the external cabinet's impulse response (an audio file, imported through the port)
     let mut load = button(
         Bind::Open { field: "ir", action: None, extensions: &[] },

@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use super::super::amplifikation::{
     decoration, draw_nothing, draw_switch, leak, leak_fields, BACKGROUND, CABINETS, CABINET_SWITCH, CHANNELS,
-    CHANNEL_SWITCH, IR_BUTTON, IR_LOAD, KNOBS, SWITCH_FRAME_H, SWITCH_W,
+    CHANNEL_SWITCH, IR_BUTTON, IR_LOAD, KNOBS, LOW_LAT, LOW_LAT_INK, SWITCH_FRAME_H, SWITCH_W,
 };
 use crate::assets;
 use crate::rackkit::{self as kit, Finish, Plate};
@@ -101,6 +101,9 @@ fn build(plugin: &'static str) -> PanelSpec {
             );
         }
     }
+    // LOW LAT: the unit's low-latency mode, on the grille (both plugin ids have the field)
+    let (lx, ly) = at(LOW_LAT.0, LOW_LAT.1);
+    controls.extend(kit::low_latency(lx, ly, kit::SwitchKind::MiniToggle, LOW_LAT_INK, false));
     let (x, y) = at(IR_BUTTON.0, IR_BUTTON.1);
     let mut load = button(
         Bind::Open { field: "ir", action: None, extensions: &[] },
