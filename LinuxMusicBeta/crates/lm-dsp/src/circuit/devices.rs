@@ -122,6 +122,20 @@ pub const TRIODES: &[(&str, Triode)] = &[
             grid_to_cathode: 3.2e-12,
         },
     ),
+    // The 6CG7 (the Altec 436C's output pair), fitted to the 6FQ7's data it shares (RCA/GE: 250 V, -8 V: 9 mA, gm
+    // 2.6 mA/V, rp 7.7 k, mu 20): 8.99 mA, 2.60 mA/V, 7.62 k
+    (
+        "6CG7",
+        Triode {
+            mu: 20.0,
+            ex: 1.35,
+            kg1: 1720.0,
+            kp: 205.0,
+            kvb: 300.0,
+            grid_to_plate: 4.0e-12,
+            grid_to_cathode: 2.8e-12,
+        },
+    ),
 ];
 
 /// A remote-cutoff triode's grid sections: (mu, kg1) each
@@ -144,6 +158,24 @@ pub const REMOTE_TRIODES: &[(&str, Triode, Sections)] = &[
             grid_to_cathode: 2.0e-12,
         },
         [(32.027, 2233.9), (14.912, 11135.9), (4.9598, 306000.8)],
+    ),
+    // The 6BC8 (the Altec 436C's variable-mu pair: RCA's "medium-mu twin triode with semiremote-cutoff
+    // characteristic"): no sheet with curves was at hand, so the sections are fitted to the 436C schematic's own
+    // voltages: 3.4 mA a side at 65 V on the plate and -0.7 V (the schematic's 3.1), gm 3.9 mA/V (a 6BQ7A-like medium-mu
+    // twin's 4 to 6), and with the grids at -30 V and the plates at 285 V (its "under 20 dB of compression") 0.13 mA and
+    // the stage's gain 26 dB down. `mu` is for reading only
+    (
+        "6BC8",
+        Triode {
+            mu: 40.0,
+            ex: 1.4,
+            kg1: 481.5,
+            kp: 100.0,
+            kvb: 300.0,
+            grid_to_plate: 1.5e-12,
+            grid_to_cathode: 3.0e-12,
+        },
+        [(60.0, 481.5), (22.0, 7970.7), (6.0, 208804.1)],
     ),
 ];
 

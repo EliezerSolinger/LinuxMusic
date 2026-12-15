@@ -1075,4 +1075,51 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   modelo da 6386 corta), recuperação 2,00 s e 8,6 s (manual 2 e 9), ataque ~0,13 s a 63 % do viés final (o manual diz 25 ms
   de R23 C10: não casa), ruído -44,3 dBu na saída com os controles no máximo (-70 dB sob +25 dBm).
 - Custo: 1,5 % de um núcleo estéreo a 48 kHz (0,6 % com LOW LATENCY, equações a 2x em vez de 4x).
+- Face: 3U cheio (760 x 210, as 5 1/4 pol do livro de instruções IB-727 da Gates, 30/04/1956), `panels/gates_sta_level.rs` e
+  `assets-src/gates-sta-level/faceplate.py`, em vetor medido de fotos da unidade (blog da Telos Alliance, "The Sta-Level
+  turns 60", e historyofrecording.com; licenças não livres: usadas só para medir posições, tamanhos e legendas, nada
+  copiado nem traçado) e do livro (acabamento "medium gloss gray with white lettering", medidor 0 a 40 dB com a linha
+  pesada em 15). Frente: INPUT e OUTPUT (botões de saia preta com tampa de alumínio, mostrador 0 a 20), RECOVERY TIME
+  (SINGLE em cima, DOUBLE embaixo, ligado a `dual`), medidor DB COMPRESSION (0 à direita, 40 à esquerda; a agulha lê a
+  redução de ganho do quadro ao vivo, com a inércia de uma bobina móvel), pilot vermelho e chave POWER (a chave é o
+  bypass do rack). O que o chassi real guarda dentro fica atrás do botão do canto inferior direito, que baixa o painel
+  na dobradiça como o painel real: RATIO (R29), RECOVERY (R24), a 6AL5 no soquete (`leveling`) e a unidade de referência.
+  O nome é texto gravado, sem arte do logotipo; a placa sob o medidor diz só GATES. Fora do desenho: um botão e uma porca
+  que as fotos mostram nos cantos superiores (hardware não identificado, desenhados como tal).
+
+## Altec Lansing 436C, amplificador compressor (15/12; id `altec436`)
+
+- [x] Motor `analog::altec436` (API no topo do arquivo: `Altec436::new(taxa, canais)/set/process/reset/latency/reduction/
+  control`, `Altec436Settings { gain, threshold, release }` de 0 a 1, sem alocação no caminho do áudio; a faixa do desk pode
+  usá-lo como o 670: AMOUNT vira INPUT GAIN, o limiar vira THRESHOLD, RELEASE vira RELEASE), `Altec436Circuit` (o mesmo
+  contrato rodando o circuito, a referência), plugin `altec436` (nome `plugin.altec436.name`, fora de `ALL`), circuito
+  `spice/altec436.cir`, tubos novos em `circuit/devices.rs` (6BC8 de corte remoto parcial e 6CG7).
+- Fontes (honestas): o manual da 436C (Altec CP 1/66, AL-1401-4, barryrudolph.com/recall/manuals/altec_436c.pdf) com o esquema
+  8192-1 e a lista de peças. LIDOS: a topologia (T1 de entrada com secundário de tomada central e os potenciômetros P1A/B de 50 k
+  como INPUT GAIN, V1 6BC8 em push-pull com R8 34 ohms no catodo comum e R3 R4 47 k de placa, C2 C3 22 nF e R5 R6 1 M para a
+  6CG7 V2 com R7 220 ohms e T2 de saída, o 6AL5 V3 com C5 C6 22 nF, R10 R11 220 k, o atraso do P3 25 k e R15 270 k, o nó R12 33 k
+  C4 1 uF na linha de controle, R9 270 k e P2 1 M de RELEASE), as tensões impressas (placas da V1 65 V em repouso e 285 V sob
+  20 dB, 2,3 V em R7) e as especificações (ganho 42 dB de uma linha de 600 ohms em ponte, 30 a 15 000 Hz +-1,5 dB, ataque 50 ms,
+  release 0,3 a 1,3 s a 63 %, limiar 0 a +16 dBm, razão 2:1 a 4:1, 30 dB de compressão, THD < 1,5 % a 25 dB, ruído -74 dB sob
+  +24 dBm). O release sai do esquema (C4 por R12+R9+P2: 0,30 a 1,30 s), como o manual diz. DEDUZIDOS: os transformadores (as
+  voltas de T1 pelo ganho, T2 de 8 k placa a placa para 600 ohms, indutâncias e dispersões pela faixa), as curvas da 6BC8 (sem
+  folha: três seções de Koren ajustadas às tensões do esquema), a 6CG7 (os dados da 6FQ7 que ela divide), a resistência do 6AL5,
+  a curva do potenciômetro de ganho.
+- Controles do aparelho: INPUT GAIN, THRESHOLD e RELEASE TIME (os dois últimos por chave de fenda atrás do painel), o medidor de
+  compressão (dB), o interruptor. Parâmetros: `gain` (0 a 10, 7,2), `threshold` (0 a 10, 0), `release` (0 a 10, 5). O quadro
+  vivo da janela: a redução de cada canal (2 x f32).
+- Equações: T1 e T2 como redes passivas exatas (`network.rs`), os pares 6BC8 e 6CG7 como mapas das equações dos tubos resolvidos
+  no início (tabelas compartilhadas, ~0,1 s na primeira instância, nunca na thread de áudio), o grid da 6CG7 conduzindo com o
+  acoplamento carregando, e o sidechain resolvido a cada amostra (trapézio e Newton: os dois diodos do 6AL5 por tabela, o
+  atraso seguindo o B+ de R13 C8b). Equações a 2x.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -94 dB, sidechain comprimindo -111 dB sob o pico. Equações x circuito
+  (`tests/altec436.rs`): nível de saída dentro de 0,35 dB sobre os controles e níveis de -50 a 0 dBu de entrada (abaixo de
+  +21 dBm de saída); THD dentro de um fator 2,2 (o alvo de 15 % NÃO foi atingido: 0,57 % x 0,47 % a 1 kHz, 0,8 % x 0,35 % a
+  100 Hz); acima de +21 dBm (a saída de +24 dBm da 6CG7) o circuito satura mais forte (THD 13 % contra 3 %).
+- Contra o manual: ganho 41 dB (42), resposta 30 Hz -0,5 dB e 15 kHz -0,9 dB (+-1,5), razão 2,06:1 no limiar baixo e 3,7:1 no
+  alto (2:1 e 4:1), o joelho em ~0 dBm e em ~+16 a +20 dBm, ataque 50 ms (50), release 0,36 s e 1,6 s a 63 % (0,3 e 1,3: um
+  pouco mais longo), compressão máxima 26 dB, THD 0,57 % a 21 dB (1,5 % a 25), ruído -49 dBu (-50).
+- NÃO modelado: a saturação dos núcleos de T1 e T2, a corrente de grid da 6BC8, o desbalanceamento do par V1, as 436A/B (só a
+  C, a do esquema que se achou).
+- Custo: ~3 % de um núcleo estéreo a 48 kHz (melhor corrida de cinco, a máquina com carga 30).
 - Face: ver a entrada da face quando existir.

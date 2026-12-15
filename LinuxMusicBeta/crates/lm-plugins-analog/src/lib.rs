@@ -6,6 +6,7 @@
 
 mod api550_plugin;
 mod lowlat;
+pub mod altec436;
 pub mod api2500;
 pub mod api550a;
 pub mod api550b;

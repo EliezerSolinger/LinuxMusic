@@ -1,0 +1,118 @@
+* Altec Lansing 436C compressor amplifier (schematic 8192-1, CP 1/66 manual, Altec AL-1401-4), one channel: the signal
+* path and the control loop in one deck. READ from the schematic: the topology, R3 R4 47 k, R5 R6 1 M, R7 220 ohms,
+* R8 34 ohms, R9 270 k, R10 R11 220 k, R12 33 k, R13 10 k, R14 7 k, R15 270 k, C2 C3 C5 C6 22 nF, C4 1 uF, P1A/B 50 k
+* (INPUT GAIN, ganged), P2 1 M (RELEASE), P3 25 k (THRESHOLD), the tubes (V1 6BC8, V2 6CG7, V3 6AL5) and the voltages
+* printed (V1 plates 65 V at rest and 285 V under 20 dB of compression, 2.3 V across R7, 152 V at T2's centre tap).
+* OUR DEDUCTIONS (the transformers' data are not published): T1's turns (set so that the gain is the specification's
+* 42 dB from a 600 ohm bridged line at full INPUT GAIN), T2's 8 k plate to plate to 600 ohms, both cores' inductances
+* from the 30 Hz and 15 kHz limits, the 6AL5's resistance and the supply (272 V behind its 10 k and 7 k: the B+ node
+* under load; the printed 290 V under compression is the unloaded supply, not modelled).
+*
+* T1 (4651A): 15 k bridging primary, centre tapped secondary, each half N1 turns to the primary's 1 (the ideal
+* transformer: two gyrators in cascade, as the 670's)
+VIN in 0 0
+Rsrc in p1 600
+Rp1 p1 p1i 400
+Lp1 p1i m1 60m
+L1 m1 0 120
+Rc1 m1 0 200k
+G1a 0 m1 x1a 0 1.2m
+G2a x1a 0 m1 0 1.2m
+G3a 0 x1a sa ct 1m
+G4a sa ct x1a 0 1m
+Gx1a x1a 0 x1a 0 1e-12
+G1b 0 m1 x1b 0 1.2m
+G2b x1b 0 m1 0 1.2m
+G3b 0 x1b ct sb 1m
+G4b ct sb x1b 0 1m
+Gx1b x1b 0 x1b 0 1e-12
+Rs1a sa la 1.2k
+Ls1a la ta 40m
+Rda la ta 20k
+Rs1b sb lb 1.2k
+Ls1b lb tb 40m
+Rdb lb tb 20k
+* INPUT GAIN: P1A and P1B, 50 k, from each winding end to the centre (the control line G), the wipers the grids
+RP1a ta wa 1
+RP1b wa ct 50k
+RP1c tb wb 1
+RP1d wb ct 50k
+* V1: the 6BC8 pair, plates on R3 and R4 from the node B1, cathodes together on R8
+XV1a pa wa k 6BC8
+XV1b pb wb k 6BC8
+R3 pa b1 47k
+R4 pb b1 47k
+R8 k 0 34
+* (the meter's tap)
+Rm k 0 1e12
+C8b b1 0 10u
+R13 b1 b272 10k
+Vb272 b272 0 DC 272
+* the coupling and V2's grid leaks (to ground: Vgk is R7's 2.3 V)
+C2 pa g2a 22n
+C3 pb g2b 22n
+R5 g2a 0 1meg
+R6 g2b 0 1meg
+* V2: the 6CG7 pair, cathodes on R7, plates to T2's primary halves, its centre tap on R14 from 272 V (C8c)
+XV2a qa g2a kk 6CG7
+XV2b qb g2b kk 6CG7
+R7 kk 0 220
+R14 b272 b152 7k
+C8c b152 0 40u
+* T2 (16402): 8 k plate to plate to the 600 ohm line (3.65 : 1, each half 1.826 : 1), the primary's resistance 100
+* ohms a half, 120 H and 150 k core loss, leakage 25 mH a half; the secondary's 8 ohms and 1 mH
+Rq1 qa q1 100
+Lq1 q1 n1 25m
+Rq2 qb q2 100
+Lq2 q2 n2 25m
+R152 b152 cc 1
+L2 n1 n2 120
+Rc2 n1 n2 150k
+* ideal transformer, each half its own gyrator pair on the same secondary (the 670's T102 pattern): ratio 1/1.826
+G1c 0 n1 x2 0 0.5476m
+G5c cc 0 x2 0 0.5476m
+G2c x2 0 n1 cc 0.5476m
+G3c 0 x2 s2 0 1m
+G4c s2 0 x2 0 1m
+Gx2 x2 0 x2 0 1e-12
+G1d 0 cc x2b 0 0.5476m
+G5d n2 0 x2b 0 0.5476m
+G2d x2b 0 cc n2 0.5476m
+G3d 0 x2b s2 0 1m
+G4d s2 0 x2b 0 1m
+Gx2b x2b 0 x2b 0 1e-12
+Rs2 s2 l2 8
+Ls2 l2 out 1m
+Rload out 0 600
+* the primaries' centre: the supply side
+Rcc cc b152 1
+*
+* The control loop: the plates through C5 and C6 to the 6AL5's cathodes dA, dB; R10 and R11 to THRESHOLD's wiper w
+* (the delay: R15 from B1 and P3's 25 k), the plates (joined) the node A; R12 to G, C4 on G, R9 and P2 (RELEASE) from
+* A to ground
+C5 qa da 22n
+C6 qb db 22n
+R10 da w 220k
+R11 db w 220k
+R15 b1 p3t 270k
+RP3a p3t w 12.5k
+RP3b w 0 12.5k
+RD1 av1 ap 700
+RD2 av2 ap 700
+D1 av1 da AL5
+D2 av2 db AL5
+Rap ap a 1
+R9 a rl 270k
+RP2 rl 0 500k
+R12 a ct 33k
+C4 ct 0 1u
+.model AL5 D(IS=1n N=7)
+*@ output out out 0
+*@ output pa pa pb
+*@ output control ct 0
+*@ output plates qa qb
+*@ output cathode k 0
+*@ output b1 b1 0
+*@ output v2cathode kk 0
+*@ output v2plate qa 0
+*@ exact RP1a RP1b RP1c RP1d RP3a RP3b RP2

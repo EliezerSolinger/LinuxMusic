@@ -299,6 +299,38 @@ const CASES: &[Case] = &[
         dc: &[-52.0],
         nodeset: "",
     },
+    // The Altec 436C: the signal path at rest (the 6BC8s' grids at the control line's rest), and driven hard so that
+    // the 6AL5 conducts (its control line moving, the 6CG7s near their limit)
+    Case {
+        name: "altec436-audio",
+        netlist: "altec436.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.01,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    Case {
+        name: "altec436-compressing",
+        netlist: "altec436.cir",
+        probe: "control",
+        rate: 96000.0,
+        amplitude: 0.2,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // Its sidechain, AC THRESHOLD fully clockwise and DC THRESHOLD at the factory's, time constant 1: the 12AX7s'
     // crossover, the 6973s into T104, the bridge charging the time constants
     Case {
