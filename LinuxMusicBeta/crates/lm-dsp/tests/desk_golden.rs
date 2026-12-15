@@ -243,17 +243,23 @@ fn renders() -> Vec<(String, u64)> {
     out
 }
 
+/// 15/12: the SSL, Gates Sta-Level, Altec 436C and RCA BA-6A strip compressors are the units' engines now (`strip_units`,
+/// as the dbx, 1176, LA-2A, 670 and API 2500 before them), so these rows were re-recorded after that change, on purpose:
+/// `comp ssl`, `comp gates-sta-level`, `comp altec436`, `comp rca-ba6a`, and the nine `strip all|pre_eq|split` rows, whose
+/// compressor is the SSL (the 12ax7 ones are the exact formulas' hashes, as before). Every other row is the one recorded
+/// before the desk's optimisation, bit for bit.
+///
 /// Recorded before the desk's optimisation (commit of this file); the API 2500 entry is the strip's behavioural
 /// engine, which the real unit replaced (`comp api2500` is therefore not in the list)
 const GOLDEN: &[(&str, u64)] = &[
-    ("comp ssl", 0x4a92cd8bceea1c41),
+    ("comp ssl", 0xe319714770c84afe),
     ("comp dbx160", 0x284ccba02c738d3c),
     ("comp urei1176", 0x3930c06c18e36422),
     ("comp la2a", 0x97e0eca28663bcf9),
     ("comp fairchild670", 0xadd8b1f349ce0ba5),
-    ("comp gates-sta-level", 0x205ada13c2afbf45),
-    ("comp altec436", 0x7e9c99f579db1cf2),
-    ("comp rca-ba6a", 0xc07275d1ac329e76),
+    ("comp gates-sta-level", 0x57c2f75962c9f762),
+    ("comp altec436", 0x77a4bbfc68822913),
+    ("comp rca-ba6a", 0x5671840044a84cf4),
     ("gain flat real=false", 0xae79bc5e3a5cd26c),
     ("gain 4558 real=false", 0xdb3a9b1ea7ca7c4a),
     ("gain tl072 real=false", 0xaa10c1c7c0b0b427),
@@ -280,15 +286,15 @@ const GOLDEN: &[(&str, u64)] = &[
     ("gate vox", 0x6e16a701a5f32766),
     ("gate expander", 0x6e16a701a5f32766),
     ("gate noise", 0x6e16a701a5f32766),
-    ("strip all 5534", 0x2da164e7b73f70f4),
-    ("strip all 12ax7", 0xd7d916d83b1a3823),
-    ("strip all 4558", 0x2d3ac76a2f4cd683),
-    ("strip pre_eq 5534", 0xa099193d5a2456d3),
-    ("strip pre_eq 12ax7", 0x6bbdb71105bcaa35),
-    ("strip pre_eq 4558", 0x4e28d7350196a1d6),
-    ("strip split 5534", 0x097fc0e28ecf6b40),
-    ("strip split 12ax7", 0x7483bbbaeb91b72e),
-    ("strip split 4558", 0x5849c381bb167644),
+    ("strip all 5534", 0x6a0233a429d02b6d),
+    ("strip all 12ax7", 0x57e7aaa5bf14fb24),
+    ("strip all 4558", 0x176459a3fefbfc7e),
+    ("strip pre_eq 5534", 0xa214cdd753957645),
+    ("strip pre_eq 12ax7", 0x31dfd43ec123cd09),
+    ("strip pre_eq 4558", 0x53136fa718c92aeb),
+    ("strip split 5534", 0xeeaa1c253f1678fc),
+    ("strip split 12ax7", 0x82083b2c56ed7da3),
+    ("strip split 4558", 0x20f79e10238e3f36),
     ("master 0", 0xcd88eed5fa6c4764),
     ("master 1", 0xd3b9c6106560646f),
     ("master 2", 0x2e1cbad4c3377d3e),
@@ -323,8 +329,12 @@ fn the_desks_renders_are_bit_for_bit_the_golden_ones() {
         return;
     }
     if std::env::var("LM_GOLDEN").as_deref() == Ok("print") {
-        for (n, h) in &all {
-            eprintln!("    (\"{n}\", {h:#018x}),");
+        // (the circuit renders' golden hashes are the exact formulas' ones: see below)
+        lm_dsp::gain_stage::use_exact_tube_circuit(true);
+        let exact = renders();
+        lm_dsp::gain_stage::use_exact_tube_circuit(false);
+        for ((n, h), (_, e)) in all.iter().zip(&exact) {
+            eprintln!("    (\"{n}\", {:#018x}),", if is_circuit(n) { e } else { h });
         }
         return;
     }

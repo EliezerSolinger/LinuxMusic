@@ -103,18 +103,18 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
     ),
     (
         "comp-gates",
-        0.37,
-        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+        0.9,
+        "Since 15/12 the strip's Gates Sta-Level is the real unit by its equations (`strip_units`, the plugin's engine; COMP to INPUT, RATIO to R29, RELEASE to R24, SPEED to DUAL, make-up table), not the legacy's behavioural engine; and, as for every dynamics model, since 10/12 the dynamics hold the desk's nominal level where the gain stage does (`DBU_TO_DBFS`: a sample peak of -18 dBFS is +4 dBu). The sound differs on purpose. Measured largest difference 0.842 at frame 6007, the onset: the legacy's make-up amplifies it to 1.09 of full scale where the strip's ceiling and the unit's own INPUT/OUTPUT staging hold it at 0.25",
     ),
     (
         "comp-altec",
-        0.4,
-        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+        2.0,
+        "Since 15/12 the strip's Altec 436C is the real unit by its equations (`strip_units`, the plugin's engine; COMP to GAIN, RATIO to THRESHOLD, RELEASE to P2, make-up table), not the legacy's behavioural engine; and, as for every dynamics model, since 10/12 the dynamics hold the desk's nominal level where the gain stage does (`DBU_TO_DBFS`: a sample peak of -18 dBFS is +4 dBu). The sound differs on purpose. Measured largest difference 1.962 at frame 6074, the onset: the legacy's peaks at -1.42 where the unit's 50 ms attack and the ceiling give 0.55",
     ),
     (
         "comp-rca-dual",
-        0.15,
-        "Since 10/12 the dynamics hold the desk's nominal level where the gain stage does (+4 dBu is a sample peak of -18 dBFS, -21 dBFS RMS: `DBU_TO_DBFS`), not 3 dB hotter as the legacy's did: every threshold in dBu acts on a 3 dB quieter signal in samples, as the dBu on the panel says (the user's step-20 'coherence of levels', 10/12)",
+        1.25,
+        "Since 15/12 the strip's RCA BA-6A is the real unit by its equations (`strip_units`, the plugin's engine; COMP to INPUT, RATIO to the 6H6's bias, SPEED to the BALANCE-LIMIT switch, make-up table), not the legacy's behavioural engine; and, as for every dynamics model, since 10/12 the dynamics hold the desk's nominal level where the gain stage does (`DBU_TO_DBFS`: a sample peak of -18 dBFS is +4 dBu). The sound differs on purpose. Measured largest difference 1.178 at frame 6009, the onset: the unit's 0.6 ms single / dual attack catches a hard onset later than the legacy's detector, and the ceiling holds the output at 1 of full scale",
     ),
     (
         "comp-dbx160",
@@ -149,17 +149,17 @@ const INTENTIONAL: &[(&str, f32, &str)] = &[
     (
         "comp-ssl",
         0.6,
-        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
+        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; since 15/12 it is the `ssl_bus` engine (the `ssl_bus_comp` plugin's: log detector, THAT 2181 VCA) instead of the behavioural one; the sound differs on purpose (measured largest difference 0.456 in comp-ssl, 1.231 in comp-ssl-fast)",
     ),
     (
         "comp-ssl-fast",
         1.5,
-        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; the sound differs on purpose",
+        "Since 07/12 the strip's SSL compressor follows the SSL 4000 G channel's (the user's step-20 decisions): threshold +10 to -20 dB and the FAST ATT switch, so the same knob positions sit at another threshold and attack than the legacy's; since 15/12 it is the `ssl_bus` engine (the `ssl_bus_comp` plugin's: log detector, THAT 2181 VCA) instead of the behavioural one; the sound differs on purpose (measured largest difference 0.456 in comp-ssl, 1.231 in comp-ssl-fast)",
     ),
     (
         "comp-model-change",
-        5.0,
-        "Before the change the SSL compressor of the 4000 G channel (07/12: threshold +10 to -20, so the legacy's make-up at these knob positions lands elsewhere), after it the Fairchild 670 by its equations (10/12): both differ on purpose",
+        5.5,
+        "Before the change the SSL compressor of the 4000 G channel, now its real engine too (15/12: `ssl_bus`, threshold +10 to -20, auto make-up), after it the Fairchild 670 by its equations (10/12): both differ on purpose. Measured largest difference 5.404 at frame 27, where the legacy's SSL make-up overshoots to 6.4 of full scale and the strip's ceiling holds it at 1",
     ),
     (
         "strip-12ax7-light",

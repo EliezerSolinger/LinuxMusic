@@ -332,11 +332,16 @@ struct Lane {
 
 impl Lane {
     fn new() -> Self {
+        Self { front: Cascade::new(3), mid: Cascade::new(3), back: Cascade::new(3), r: Self::rest(), envelope: [0.0; 2] }
+    }
+
+    /// The rectifier at rest (the delay bus at its divider's voltage)
+    fn rest() -> Rectifier {
         let mut r = Rectifier::default();
         r.d = SUPPLY * R29_FACTORY / (R28 + R29_FACTORY);
         r.a = r.d;
         r.b = r.d;
-        Self { front: Cascade::new(3), mid: Cascade::new(3), back: Cascade::new(3), r, envelope: [0.0; 2] }
+        r
     }
 }
 
@@ -489,7 +494,9 @@ impl GatesStaLevel {
             l.front.reset();
             l.mid.reset();
             l.back.reset();
-            *l = Lane { front: l.front.clone(), mid: l.mid.clone(), back: l.back.clone(), ..Lane::new() };
+            // (in place: a reset happens on the audio thread, when the strip switches to this unit)
+            l.r = Lane::rest();
+            l.envelope = [0.0; 2];
         }
         self.up.iter_mut().for_each(Upsampler::reset);
         self.down.iter_mut().for_each(Downsampler::reset);
@@ -505,9 +512,10 @@ impl GatesStaLevel {
     /// The gain reduction the meter reads (dB, positive): the 6386 stage's slope at the control against at rest
     pub fn reduction(&self, c: usize) -> f64 {
         let n = self.control(c).min(0.0);
-        let rest = stage_one(0.0, 0.5);
-        let now = stage_one(n, 0.5);
-        if now <= 0.0 { 60.0 } else { (20.0 * crate::math::log10(rest / now)).max(0.0) }
+        // (the stage inverts: its tables are negative for a positive grid)
+        let rest = stage_one(0.0, 0.5).abs();
+        let now = stage_one(n, 0.5).abs();
+        if now <= 1e-9 { 60.0 } else { (20.0 * crate::math::log10(rest / now)).clamp(0.0, 60.0) }
     }
 
     /// One sample of each channel, in place

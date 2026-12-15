@@ -420,7 +420,7 @@ próximo.
       (econômico 7 %). Plugin `pultec-eqp1a`, painel 3U da foto CC0 (uma EQP-1) com os controles da 1A
 - [x] Os compressores da faixa de canal da mesa (10/12, decisão do usuário: trocar): os modelos dbx 160, 1176, LA-2A e
       Fairchild 670 do `ChannelCompressor` são os motores reais por equações (`lm-dsp/src/strip_units.rs`), no lugar dos
-      comportamentais; os outros cinco (SSL, API 2500, Gates, Altec, RCA) ficam como estavam. Os controles da faixa
+      comportamentais; os outros cinco (API 2500, SSL, Gates, Altec, RCA) entraram depois, pelo gancho (abaixo). Os controles da faixa
       (COMP, RATIO, velocidade, release) são levados aos do aparelho: 160X: THRESHOLD +12 a -38 dBu, RATIO 1:1 a infinito;
       1176: o botão do RATIO, INPUT pela atenuação que põe o limiar de 4:1 no da faixa (o motor tem o seu em -27,5 dBu, e
       OUTPUT para ganho unitário), ATTACK pela velocidade, RELEASE pela posição; LA-2A: PEAK REDUCTION pelo COMP, LIMIT na
@@ -446,6 +446,46 @@ próximo.
         (`real_of`, `set`, `process`, medidor e make-up seguem sozinhos). Testes: `strip_units.rs` (módulo `plugged`:
         mapa dos controles, redução em regime igual à equação do plugin, linhas da tabela, motor qualquer), `strip_units_alloc.rs`
         (sem alocar tocando nem ajustando).
+  - [x] SSL, Gates Sta-Level, Altec 436C e RCA BA-6A na faixa (15/12): os quatro últimos modelos pelo gancho; os NOVE modelos
+        do `ChannelCompressor` tocam agora o motor do aparelho (ids, ordem e valores salvos iguais; os motores
+        comportamentais seguem no código como reserva, sem uso hoje). Cada `Real` tem `impl StripEngine` e linha em `PLUGS`
+        (`SslEngine`, `GatesEngine`, `AltecEngine`, `RcaEngine`), dois canais por motor, os do SSL ligados (um detector, um
+        controle do VCA) e os outros três independentes (aparelhos mono: um por lado). Mapeamentos, nos termos de cada um:
+        - SSL: `ssl_bus::desk_settings` (THRESHOLD +10 a -20 dBu pelo COMP, RATIO 1 a infinito contínuo, ATTACK 1/10/30 ms
+          pela velocidade e 0,1 ms com FAST ATT, RELEASE 0,1 a 4 s, make-up AUTO do próprio motor: sem tabela).
+        - Gates Sta-Level (alisador de realimentação: a saída fica quase fixa, a redução é o quanto o INPUT passa do que ele
+          segura): COMP vira INPUT 0,05 a 0,65 (o ganho do aparelho é 60 dB: acima de 0,65 o controle sai da tabela dos
+          6386), RATIO vira o resistor R29 (0 = 12 k, cerca de 2:1; 1 = 47 k, 7:1), RELEASE vira R24 (fator 0,32 a 1,6
+          sobre a recuperação de fábrica: a mesma lei do `release_for`), velocidade vira DUAL (FAST = só o primeiro ramo de
+          tempo; NORM e SLOW = os dois, o de fábrica), OUTPUT 0,6 fixo, 6AL5 no soquete.
+        - Altec 436C: COMP vira INPUT GAIN 0,2 a 1,0, RATIO vira o THRESHOLD (o P3: ratio e limiar são o mesmo
+          potenciômetro; 0 = comprime de 0 dBm a 2:1, 1 = de +16 dBm a 4:1), RELEASE vira o P2 (0,3 a 1,3 s); a velocidade
+          não tem correspondente (o ataque do 436C é fixo, 50 ms).
+        - RCA BA-6A: COMP vira INPUT ATTEN 0,25 a 0,85, RATIO vira o bias do 6H6 (0,5 a 0: limita tarde e suave, ou desde o
+          primeiro volt; o de fábrica, 0,17, fica em 0,66), velocidade vira a chave BALANCE-LIMIT (FAST = SINGLE, ataque 0,6
+          ms e recuperação 0,33 s; NORM e SLOW = DUAL, com a de 2 s), OUTPUT 0,6; o BA-6A não tem botão de release, então o
+          RELEASE da faixa não age nele.
+        Ganho de compensação: o SSL e o API têm o automático do motor; os três variable-mu têm tabelas
+        (`strip_units_fit_plugged.rs`, feita por `tests/strip_units_fit_plugged.rs`, `LM_FIT=1`: ganho de uma senoide a +4 dBu
+        RMS em regime, RATIO a cada quarto, COMP a cada vigésimo, interpolação linear; os degraus de limiar deles são
+        íngremes e com décimos o erro passava de 1 dB). Em regime a senoide sai no mesmo ganho em FAST/NORM/SLOW (os dois
+        ramos só mudam o caminho até lá). Medidas (`strip_units.rs`, módulo `leveling`): redução em regime no nível nominal
+        monótona em COMP e abrangendo 15 a 26 dB em todo RATIO (o SSL em RATIO abaixo de 0,4 é 2:1 e menos: 12 dB no máximo,
+        pela matemática da própria curva); no nominal, em pontos fora da tabela e em outras velocidades e releases, o nível
+        sai a menos de 0,7 dB do que entrou no Gates e no Altec (0,68 dB nos dois), 0,12 dB no RCA, e 1,2 dB no SSL, em que
+        o detector do motor lê a senoide de 1 kHz 0,6 a 0,8 dB abaixo do que o make-up automático supõe no ataque NORM
+        (calibrado em 3 ms: o nível sai quente na mesma medida; fica como o motor tem). A redução do SSL no medidor é a equação
+        do plugin dentro de 0,8 dB. Dois bugs de motor achados e corrigidos no caminho: o medidor do Gates (`reduction`) dava 60 dB
+        sempre (o estágio é inversor: tabela negativa), e o `reset` do Gates clonava os `Cascade` (alocava no áudio ao trocar
+        para ele na faixa). Hashes de ouro regravados de propósito só nas linhas `comp ssl|gates-sta-level|altec436|rca-ba6a`
+        e nas nove `strip all|pre_eq|split` (o compressor delas é o SSL); as outras, iguais bit a bit. `tests/ab.rs`
+        (`INTENTIONAL`): comp-gates 0,842, comp-altec 1,962, comp-rca-dual 1,178, comp-model-change 5,404, comp-ssl 0,456,
+        comp-ssl-fast 1,231 (maior diferença com o programa antigo, no começo do caso). Custo por faixa (estéreo = dois
+        canais do motor, 48 kHz, % de um núcleo, `desk_bench`, máquina carregada, menor de quatro): SSL 0,06 para 0,67
+        (o comportamental era só uma conta), Gates 2,67 para 2,57, Altec 2,57 para 3,0, RCA 3,23 para 2,78; Gates, Altec
+        e RCA passam de 1,5 % por faixa (cerca de 1,3 a 1,5 % por canal do motor), como os comportamentais que
+        trocaram; o Gates tem `with_low_latency` (equações a 2x em vez de 4x), mais barato mas altera o som um pouco, não
+        aplicado; Altec e RCA já rodam a 2x e não têm modo mais barato.
   - [x] Custo da mesa (15/12, `tests/desk_bench.rs`, `cargo test --release -p lm-dsp --test desk_bench -- --ignored
         --nocapture`; `LM_BENCH_ONLY=texto`/`=nome exato` e `LM_BENCH_REPS` para pôr um `sample`): % de um núcleo a
         48 kHz estéreo e quantas faixas cabem em 50 %. Hashes de ouro das renderizações (`tests/desk_golden.rs`,
@@ -1033,7 +1073,7 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
     e o AUTO são os mesmos; só mudam os controles (contínuos em vez de chaves), e o motor já os aceita contínuos.
     `ssl_bus::desk_settings(&CompressorSettings)` mapeia COMP (+10 a -20 dBu), RATIO (1 a infinito), release 0,1 a 4 s,
     ataque 1/10/30 ms e FAST ATT 0,1 ms, com make-up automático (sem tabela); `SslBus::new(rate, None, 1)` por canal.
-    A ligação em `strip_units.rs` (agente da mesa) ainda precisa de `Real::Ssl`.
+    A ligação em `strip_units.rs` está feita (15/12: `Real::Ssl`, `SslEngine`, dois canais ligados).
   - Plugin: threshold -15 a +10 dBu, ratio 0 a 2 (2:1, 4:1, 10:1), attack 0 a 5, release 0 a 4 (4 = AUTO), makeup -5 a
     +15 dB, sidechainHp 0 a 300 Hz (0 = desligado), link, in; janela: GR, níveis e LED de limiar por canal (oito `f32`).
     Custo: 0,35 a 0,39 % de um núcleo (estéreo, 48 kHz).
