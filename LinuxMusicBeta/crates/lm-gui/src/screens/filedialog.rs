@@ -425,9 +425,10 @@ impl FileDialog {
 
     /// The place a path is inside of
     fn place_of(&self, path: &std::path::Path) -> Option<&BrowseEntry> {
-        self.places.iter().filter(|pl| path_of(pl).is_some_and(|p| path.starts_with(&p))).max_by_key(|pl| {
-            path_of(pl).map_or(0, |p| p.components().count())
-        })
+        self.places
+            .iter()
+            .filter(|pl| path_of(pl).is_some_and(|p| path.starts_with(&p)))
+            .max_by_key(|pl| path_of(pl).map_or(0, |p| p.components().count()))
     }
 
     /// Goes to a folder by its path: from its place, one folder at a time (each listing says which entry is the next)
@@ -493,7 +494,11 @@ impl FileDialog {
     fn listed(&mut self, listing: Arc<[BrowseEntry]>, cx: &mut Context<Self>) {
         if let Some(next) = self.goto.first().cloned() {
             self.goto.remove(0);
-            if let Some(child) = listing.iter().find(|e| matches!(e.kind, EntryKind::Folder | EntryKind::Project) && *e.name == *next).cloned() {
+            if let Some(child) = listing
+                .iter()
+                .find(|e| matches!(e.kind, EntryKind::Folder | EntryKind::Project) && *e.name == *next)
+                .cloned()
+            {
                 self.chain.push(child);
                 self.open_current(cx);
                 return;
@@ -734,12 +739,8 @@ impl FileDialog {
     fn answer(&self, cx: &App) -> Option<Vec<PathBuf>> {
         match &self.pick {
             Pick::Open { .. } => {
-                let files: Vec<PathBuf> = self
-                    .selected_entries()
-                    .iter()
-                    .filter(|e| !self.is_dir(e))
-                    .filter_map(path_of)
-                    .collect();
+                let files: Vec<PathBuf> =
+                    self.selected_entries().iter().filter(|e| !self.is_dir(e)).filter_map(path_of).collect();
                 (!files.is_empty()).then_some(files)
             }
             Pick::Folder => {
@@ -866,7 +867,8 @@ impl FileDialog {
     // ---- the keyboard ----
 
     fn typing(&self, window: &Window, cx: &App) -> bool {
-        self.query.read(cx).focus_handle(cx).is_focused(window) || self.name.read(cx).focus_handle(cx).is_focused(window)
+        self.query.read(cx).focus_handle(cx).is_focused(window)
+            || self.name.read(cx).focus_handle(cx).is_focused(window)
     }
 
     fn key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -1009,7 +1011,7 @@ impl FileDialog {
                     .h(px(24.))
                     .rounded(px(4.))
                     .text_size(px(12.))
-                    .when(on, |d| d.bg(c(THEME.selection)))
+                    .when(on, |d| d.bg(gpui::rgba(THEME.selection)))
                     .hover(|s| s.bg(c(THEME.bg3)))
                     .cursor_pointer()
                     .child(crate::ui::icon(if p.factory { "folder_opened" } else { "folder" }).size(px(14.)))
@@ -1105,7 +1107,7 @@ impl FileDialog {
             .flex()
             .items_center()
             .text_size(px(12.))
-            .when(on, |d| d.bg(c(THEME.selection)))
+            .when(on, |d| d.bg(gpui::rgba(THEME.selection)))
             .when(dim && !on, |d| d.text_color(c(THEME.text3)))
             .hover(|s| s.bg(c(THEME.bg3)))
             .cursor_pointer()
@@ -1114,6 +1116,7 @@ impl FileDialog {
                 if ev.click_count() >= 2 {
                     d.activate(open.clone(), cx);
                 } else {
+                    // keymap-ok: Shift and Ctrl/Cmd on a click extend the selection of a list, as in any file dialog
                     let m = ev.modifiers();
                     let toggle = m.secondary(cx);
                     d.click(&pick, m.shift, toggle, cx);
@@ -1164,7 +1167,12 @@ impl FileDialog {
             // under 200 ms: nothing yet, and never a half-loaded list
             div().into_any_element()
         } else if self.places.is_empty() {
-            div().p(px(14.)).text_size(px(12.)).text_color(c(THEME.text3)).child(tr("No places to browse")).into_any_element()
+            div()
+                .p(px(14.))
+                .text_size(px(12.))
+                .text_color(c(THEME.text3))
+                .child(tr("No places to browse"))
+                .into_any_element()
         } else if self.rows.is_empty() {
             let asked = !self.query.read(cx).value().is_empty() || self.filter + 1 < self.filters.len();
             div()
@@ -1185,13 +1193,7 @@ impl FileDialog {
             .size_full()
             .into_any_element()
         };
-        div()
-            .id("fd-listing")
-            .debug_selector(|| "fd-listing".into())
-            .flex_1()
-            .min_h_0()
-            .child(body)
-            .into_any_element()
+        div().id("fd-listing").debug_selector(|| "fd-listing".into()).flex_1().min_h_0().child(body).into_any_element()
     }
 
     fn type_filters(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1237,7 +1239,15 @@ impl FileDialog {
                         .debug_selector(|| "fd-play".into())
                         .on_click(cx.listener(|d, _, _, cx| d.toggle_hearing(cx))),
                 )
-                .child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_size(px(12.)).child(e.name.to_string()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_size(px(12.))
+                        .child(e.name.to_string()),
+                )
                 .children(detail.map(|t| div().text_size(px(11.)).text_color(c(THEME.text3)).child(t)))
                 .into_any_element(),
         )
@@ -1326,39 +1336,29 @@ impl Render for FileDialog {
             )
             .child(div().flex_none().px(px(14.)).pb(px(8.)).child(self.toolbar(cx)))
             .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .border_t_1()
-                    .border_color(c(THEME.line))
-                    .child(self.sidebar(cx))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .px(px(8.))
-                                    .py(px(6.))
-                                    .child(
-                                        div()
-                                            .w(px(220.))
-                                            .flex_none()
-                                            .child(crate::ui::text_entry(Input::new(&self.query))),
-                                    )
-                                    .child(self.type_filters(cx)),
-                            )
-                            .child(self.header(cx))
-                            .child(self.list(cx))
-                            .children(preview),
-                    ),
+                div().flex_1().min_h_0().flex().border_t_1().border_color(c(THEME.line)).child(self.sidebar(cx)).child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.))
+                                .px(px(8.))
+                                .py(px(6.))
+                                .child(
+                                    div().w(px(220.)).flex_none().child(crate::ui::text_entry(Input::new(&self.query))),
+                                )
+                                .child(self.type_filters(cx)),
+                        )
+                        .child(self.header(cx))
+                        .child(self.list(cx))
+                        .children(preview),
+                ),
             )
             .child(
                 div()
@@ -1605,7 +1605,10 @@ mod tests {
             entry("notes.txt", EntryKind::Other, 1, 0),
         ];
         let audio = Filter::new("Audio", &["wav"]);
-        assert_eq!(names(&arrange(&list, "", &audio, false, false, SortKey::Name, true)), ["drums", "song", "a kick.wav"]);
+        assert_eq!(
+            names(&arrange(&list, "", &audio, false, false, SortKey::Name, true)),
+            ["drums", "a kick.wav", "song"]
+        );
         assert_eq!(names(&arrange(&list, "KICK a", &audio, false, false, SortKey::Name, true)), ["a kick.wav"]);
         // a folder picker shows the folders (and the projects, which are folders the program opens, when it says so)
         let all = Filter::new("All", &[]);

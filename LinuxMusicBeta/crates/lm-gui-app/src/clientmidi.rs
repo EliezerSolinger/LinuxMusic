@@ -135,7 +135,8 @@ mod machine {
         fn devices(&mut self) -> Vec<String> {
             self.link.poll(|_| {});
             let found = self.readable();
-            let same = found.len() == self.opened.len() && found.iter().zip(&self.opened).all(|((id, _), (o, _))| id == o);
+            let same =
+                found.len() == self.opened.len() && found.iter().zip(&self.opened).all(|((id, _), (o, _))| id == o);
             if !same {
                 // the link opens what the settings name: every readable port, each with its index
                 let settings: Vec<PortSettings> = found

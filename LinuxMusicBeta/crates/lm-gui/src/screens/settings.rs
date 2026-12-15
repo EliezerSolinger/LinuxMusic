@@ -1187,7 +1187,7 @@ impl Settings {
                 .items_center()
                 .gap(px(8.))
                 .py(px(3.))
-                .child(div().w(px(200.)).text_size(px(12.)).text_color(c(THEME.text2)).child(port_title(x)))
+                .child(div().w(px(280.)).flex_none().text_size(px(12.)).text_color(c(THEME.text2)).child(port_title(x)))
                 .child(caption(if text_of(x, "backend") == "remote" { String::new() } else { text_of(x, "port") }))
                 .child(
                     button(("midi-add", k), tr("Use this port"), false, 0)

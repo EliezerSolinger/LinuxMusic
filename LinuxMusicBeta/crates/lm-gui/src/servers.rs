@@ -243,7 +243,12 @@ impl Render for ClosePrompt {
             .border_1()
             .border_color(c(THEME.line2))
             .shadow_lg()
-            .child(div().text_size(px(16.)).font_weight(FontWeight::BOLD).child(tr("Stop the server or leave it running?")))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::BOLD)
+                    .child(tr("Stop the server or leave it running?")),
+            )
             .child(div().text_size(px(12.)).text_color(c(THEME.text2)).child(trf("Server: {0}", &[&name])))
             .child(
                 div()
@@ -252,14 +257,16 @@ impl Render for ClosePrompt {
                     .child(tr("Left running, it keeps playing and recording, and the next start finds it.")),
             )
             .child(
-                button("remember", tr("Remember my choice"), self.remember, THEME.green)
-                    .h(px(24.))
-                    .px(px(8.))
-                    .debug_selector(|| "remember".into())
-                    .on_click(cx.listener(|p, _, _, cx| {
-                        p.remember = !p.remember;
-                        cx.notify();
-                    })),
+                div().flex().child(
+                    button("remember", tr("Remember my choice"), self.remember, THEME.green)
+                        .h(px(24.))
+                        .px(px(8.))
+                        .debug_selector(|| "remember".into())
+                        .on_click(cx.listener(|p, _, _, cx| {
+                            p.remember = !p.remember;
+                            cx.notify();
+                        })),
+                ),
             )
             .child(
                 div()
@@ -374,14 +381,14 @@ impl Render for Stopping {
                 div().text_size(px(12.)).text_color(c(THEME.red)).child(crate::screens::notices::error_text(e))
             }))
             .children(self.failed.as_ref().map(|_| {
-                div().flex().justify_end().child(
-                    tbutton("stopping-close", tr("Close"), true, THEME.green).on_click(cx.listener(|s, _, _, cx| {
+                div().flex().justify_end().child(tbutton("stopping-close", tr("Close"), true, THEME.green).on_click(
+                    cx.listener(|s, _, _, cx| {
                         crate::overlay::dismiss(cx);
                         if let Some(then) = s.then.take() {
                             cx.defer(move |cx| then(cx));
                         }
-                    })),
-                )
+                    }),
+                ))
             }))
     }
 }
@@ -570,7 +577,10 @@ impl ServerPicker {
             Some(e) => e.endpoint.clone(),
         };
         let (dot, status) = match self.probes.get(&key) {
-            Some((p, _)) if p.reachable => (THEME.green, format!("{:.0} ms", p.latency_ms)),
+            Some((p, _)) if p.reachable => (
+                THEME.green,
+                if p.latency_ms < 1.0 { tr("under 1 ms").to_string() } else { format!("{:.0} ms", p.latency_ms) },
+            ),
             Some((p, _)) => (
                 THEME.red,
                 match (&key, &p.error) {
@@ -808,7 +818,14 @@ impl ServerPicker {
         self.open_form(e, window, cx);
     }
 
-    pub(crate) fn t_fill(&mut self, name: &str, address: &str, token: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn t_fill(
+        &mut self,
+        name: &str,
+        address: &str,
+        token: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(f) = &self.form else { return };
         f.name.update(cx, |i, cx| i.set_value(name.to_owned(), window, cx));
         f.address.update(cx, |i, cx| i.set_value(address.to_owned(), window, cx));

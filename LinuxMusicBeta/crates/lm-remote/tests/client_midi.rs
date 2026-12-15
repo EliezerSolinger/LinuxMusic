@@ -15,7 +15,9 @@ use lm_session::{LocalPort, Session, SessionConfig};
 use lm_state::{NodeId, ROOT};
 
 fn temp(name: &str) -> PathBuf {
-    let p = std::env::temp_dir().join(format!("lmr-cmidi-{name}-{}-{}", std::process::id(), lm_io::new_uuid()));
+    // (a Unix socket path is short: the name stays short)
+    let p = std::path::PathBuf::from("/tmp").join(format!("lmc-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&p);
     std::fs::create_dir_all(&p).unwrap();
     p
 }
@@ -65,7 +67,12 @@ fn host(root: &std::path::Path, configured: bool) -> Hosted {
                     ("version", Value::int(2)),
                     ("state", Value::empty_object()),
                 ]);
-                id = Some(e.insert(ROOT, "tracks", n, Value::object([("name", Value::text("Synth")), ("instrument", instrument)]))?);
+                id = Some(e.insert(
+                    ROOT,
+                    "tracks",
+                    n,
+                    Value::object([("name", Value::text("Synth")), ("instrument", instrument)]),
+                )?);
                 Ok(())
             })
             .expect("a track");
@@ -155,7 +162,8 @@ fn the_keyboard_of_the_client_is_listed_with_the_servers_ports_and_withdrawn_whe
             .unwrap_or_default()
     };
     until(&mut a, "the devices are listed", |p| listed(p).len() == 2);
-    assert_eq!(listed(&mut a), [("Test Keys".into(), "remote".into()), ("Pad".into(), "remote".into())]);
+    // (listed by name, whatever the order the client gave them in)
+    assert_eq!(listed(&mut a), [("Pad".into(), "remote".into()), ("Test Keys".into(), "remote".into())]);
     // a second interface sees them too (they are the server's list, by owner), and when the first goes they go
     let mut b = client(&h);
     until(&mut b, "the second client sees them", |p| listed(p).len() == 2);
@@ -191,11 +199,7 @@ fn a_configured_keyboard_of_the_client_drives_a_mapping_and_learning_and_keeps_t
     // the played instants of three notes 100 ms apart, sent together a quarter second late (a slow network)
     let t0 = HostTime::now().0;
     std::thread::sleep(Duration::from_millis(250));
-    forward.events(&[
-        (0, [0x90, 60, 100], t0),
-        (0, [0x80, 60, 0], t0 + ms(100)),
-        (0, [0x90, 64, 100], t0 + ms(200)),
-    ]);
+    forward.events(&[(0, [0x90, 60, 100], t0), (0, [0x80, 60, 0], t0 + ms(100)), (0, [0x90, 64, 100], t0 + ms(200))]);
     until(&mut a, "the activity shows the notes", |p| p.midi_activity(since).1.len() >= 3);
     let (_, acts) = a.midi_activity(since);
     assert!(acts.iter().all(|x| &*x.port == "Keys"), "they came by the configured port: {acts:?}");

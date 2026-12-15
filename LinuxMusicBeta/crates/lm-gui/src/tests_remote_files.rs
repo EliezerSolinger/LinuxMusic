@@ -13,8 +13,8 @@ use lm_port::Value;
 
 use super::remote_flows::{Hosted, open_client, temp, tone, wait_for};
 use crate::model;
-use crate::screens::files;
 use crate::screens::filedialog::{FileDialog, SortKey};
+use crate::screens::files;
 
 /// What the dialog answered
 type Answer = Arc<Mutex<Option<Picked>>>;
@@ -60,7 +60,11 @@ fn rows(cx: &mut VisualTestContext, d: &Entity<FileDialog>) -> Vec<String> {
 }
 
 /// Runs a move of the dialog and waits for the folder it asks for
-fn go(cx: &mut VisualTestContext, d: &Entity<FileDialog>, f: impl FnOnce(&mut FileDialog, &mut gpui::Context<FileDialog>)) {
+fn go(
+    cx: &mut VisualTestContext,
+    d: &Entity<FileDialog>,
+    f: impl FnOnce(&mut FileDialog, &mut gpui::Context<FileDialog>),
+) {
     d.update(cx, f);
     ready(cx, d);
 }
@@ -100,9 +104,7 @@ fn the_dialog_browses_the_servers_disk_inside_its_places_and_answers_with_its_pa
     // an open dialog starting in a folder of the server: the breadcrumbs are the way from its place
     let got = answer();
     let start = projects.join("Samples/drums");
-    let req = request("Open", Pick::Open { multiple: true }, &got)
-        .start(&start)
-        .filter(Filter::new("Audio", &["wav"]));
+    let req = request("Open", Pick::Open { multiple: true }, &got).start(&start).filter(Filter::new("Audio", &["wav"]));
     let d = open(cx, req);
     assert!(d.read_with(cx, |d, _| d.t_places()).contains(&"Projects".to_string()), "the projects folder is a place");
     assert_eq!(d.read_with(cx, |d, _| d.t_crumbs()), ["Projects", "Samples", "drums"]);
@@ -164,9 +166,13 @@ fn the_dialog_browses_the_servers_disk_inside_its_places_and_answers_with_its_pa
     // the folder last used is remembered on the server, and the next dialog starts there
     let recent_now = |cx: &mut VisualTestContext| {
         cx.update(|_, cx| {
-            _core.read(cx).port().ui().get("filedialog").and_then(|f| f.get("recent")).map(|l| {
-                l.items().filter_map(Value::as_text).map(str::to_owned).collect::<Vec<_>>()
-            })
+            _core
+                .read(cx)
+                .port()
+                .ui()
+                .get("filedialog")
+                .and_then(|f| f.get("recent"))
+                .map(|l| l.items().filter_map(Value::as_text).map(str::to_owned).collect::<Vec<_>>())
         })
     };
     wait_for(cx, "the server to keep the folder", |cx| recent_now(cx).is_some());
@@ -189,9 +195,8 @@ fn the_dialog_cannot_be_walked_out_of_the_places(cx: &mut TestAppContext) {
     let (_ws, core, cx) = open_client(cx, &host);
 
     // an entry the server never listed is not a folder it will list
-    let asked = core.update(cx, |c, _| {
-        c.browse(lm_port::BrowsePage::Files, Some(lm_port::EntryId(0xdead_beef)), false)
-    });
+    let asked =
+        core.update(cx, |c, _| c.browse(lm_port::BrowsePage::Files, Some(lm_port::EntryId(0xdead_beef)), false));
     let lm_port::Pending::Waiting(req) = asked else { panic!("a remote listing answers later") };
     wait_for(cx, "the refusal", |cx| match core.update(cx, |c, _| c.take_entries(req)) {
         Some(answer) => {
@@ -288,7 +293,8 @@ fn the_keyboard_moves_in_the_dialog_and_enter_goes_into_folders_then_answers(cx:
     let got = answer();
     let d = open(cx, request("Open", Pick::Open { multiple: false }, &got).start(projects.join("Samples")));
     assert_eq!(rows(cx, &d), ["drums", "loop.mid"]);
-    let key = |cx: &mut VisualTestContext, k: &str| cx.update(|window, cx| d.update(cx, |d, cx| d.t_key(k, window, cx)));
+    let key =
+        |cx: &mut VisualTestContext, k: &str| cx.update(|window, cx| d.update(cx, |d, cx| d.t_key(k, window, cx)));
     key(cx, "down");
     assert_eq!(d.read_with(cx, |d, _| d.t_selected()), ["drums"]);
     key(cx, "enter");

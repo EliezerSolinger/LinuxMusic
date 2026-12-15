@@ -42,9 +42,7 @@ impl Filter {
     /// The file named `name` is one of this filter's kind
     pub fn matches(&self, name: &str) -> bool {
         self.extensions.is_empty()
-            || name
-                .rsplit_once('.')
-                .is_some_and(|(_, ext)| self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
+            || name.rsplit_once('.').is_some_and(|(_, ext)| self.extensions.iter().any(|e| e.eq_ignore_ascii_case(ext)))
     }
 }
 
@@ -75,14 +73,7 @@ pub struct FileRequest {
 
 impl FileRequest {
     pub fn new(title: impl Into<String>, pick: Pick, then: impl FnOnce(Picked, &mut App) + 'static) -> Self {
-        Self {
-            title: title.into(),
-            pick,
-            filters: Vec::new(),
-            start: None,
-            this_computer: true,
-            then: Box::new(then),
-        }
+        Self { title: title.into(), pick, filters: Vec::new(), start: None, this_computer: true, then: Box::new(then) }
     }
 
     pub fn filter(mut self, filter: Filter) -> Self {

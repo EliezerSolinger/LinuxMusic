@@ -103,7 +103,12 @@ fn remote_shots() {
     settle(&mut cx, 600);
     save(&mut cx, w, &dir, "dialog-open");
     // a click on "snare" (its row), then the shot: the preview bar and the selection
-    let dialog = cx.update(|cx| crate::overlay::any(cx)).expect("a dialog").downcast::<crate::screens::filedialog::FileDialog>().ok().expect("the file dialog");
+    let dialog = cx
+        .update(|cx| crate::overlay::any(cx))
+        .expect("a dialog")
+        .downcast::<crate::screens::filedialog::FileDialog>()
+        .ok()
+        .expect("the file dialog");
     cx.update(|cx| dialog.update(cx, |d, cx| d.t_select("snare.wav", cx)));
     settle(&mut cx, 200);
     save(&mut cx, w, &dir, "dialog-open-selected");
@@ -116,11 +121,17 @@ fn remote_shots() {
     cx.update(|cx| filepick::ask(cx, true, request));
     settle(&mut cx, 600);
     save(&mut cx, w, &dir, "dialog-save");
-    let dialog = cx.update(|cx| crate::overlay::any(cx)).unwrap().downcast::<crate::screens::filedialog::FileDialog>().ok().unwrap();
+    let dialog = cx
+        .update(|cx| crate::overlay::any(cx))
+        .unwrap()
+        .downcast::<crate::screens::filedialog::FileDialog>()
+        .ok()
+        .unwrap();
     cx.update(|cx| dialog.update(cx, |d, cx| d.t_cancel(cx)));
 
     // the server picker over the window, and the question at closing
-    let (_, book) = book_with(vec![entry("Estúdio i7", "studio.example.com:7400"), entry("Garagem", "192.168.1.20:7400")]);
+    let (_, book) =
+        book_with(vec![entry("Estúdio i7", "studio.example.com:7400"), entry("Garagem", "192.168.1.20:7400")]);
     cx.update(|cx| servers::install(book, cx));
     cx.update_window(w, |_, window, cx| {
         let ws = Root::read(window, cx).view().clone().downcast::<Workspace>().ok().expect("the workspace");
@@ -141,6 +152,56 @@ fn remote_shots() {
     .expect("the window takes it");
     settle(&mut cx, 300);
     save(&mut cx, w, &dir, "close-prompt");
+    cx.update(|cx| {
+        crate::overlay::dismiss(cx);
+    });
+
+    // the MIDI settings with a keyboard of this computer listed beside the server's ports
+    let (w2, forward) = window(&mut cx, &host);
+    forward.devices(vec!["KeyStation 49 MK3".into(), "Launchpad Mini".into()]);
+    settle(&mut cx, 600);
+    cx.update(|cx| cx.set_global(crate::screens::palette::ScreenArg(Some("midi"))));
+    cx.update_window(w2, |_, window, cx| window.dispatch_action(Box::new(crate::actions::OpenSettings), cx))
+        .expect("the window takes the action");
+    settle(&mut cx, 600);
+    save(&mut cx, w2, &dir, "midi-settings-client-device");
+
+    // the launcher when the server cannot be reached: the way to another server, then the picker in its place
+    let mut cx2 = context();
+    let (_, book) = book_with(vec![entry("Estúdio i7", "studio.example.com:7400")]);
+    let launcher = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let slot = launcher.clone();
+    cx2.update(|cx| workspace::start(cx, &lm_port::Value::empty_object()));
+    let w3 = cx2
+        .open_window(size(px(1280.), px(800.)), move |window, cx| {
+            struct Down;
+            impl crate::launcher::Launch for Down {
+                fn poll(&mut self) -> crate::launcher::Launched {
+                    crate::launcher::Launched::Failed(lm_port::Error::new("app.server.exited"))
+                }
+            }
+            let l = cx.new(|cx| {
+                crate::launcher::Launcher::new(
+                    Down,
+                    Some(book),
+                    |port, window, cx| cx.new(|cx| Workspace::new(port, window, cx)),
+                    window,
+                    cx,
+                )
+            });
+            *slot.borrow_mut() = Some(l.clone());
+            cx.new(|cx| Root::new(l, window, cx))
+        })
+        .expect("the window opens");
+    settle(&mut cx2, 300);
+    save(&mut cx2, w3.into(), &dir, "launcher-failed");
+    cx2.update_window(w3.into(), |_, window, cx| {
+        let l = launcher.borrow().clone().expect("the launcher");
+        l.update(cx, |l, cx| l.open_picker(window, cx));
+    })
+    .expect("the window takes it");
+    settle(&mut cx2, 900);
+    save(&mut cx2, w3.into(), &dir, "launcher-picker");
     drop(host);
     let _ = std::fs::remove_dir_all(&root);
 }

@@ -100,7 +100,8 @@ fn picker(cx: &mut VisualTestContext) -> Entity<ServerPicker> {
 #[gpui::test]
 fn the_picker_lists_this_computer_and_the_servers_with_their_status_and_latency(cx: &mut TestAppContext) {
     let (_state, book) = book_with(vec![entry("studio", "127.0.0.1:7400"), entry("away", "10.0.0.9:7400")]);
-    let fake = lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
+    let fake =
+        lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
     let prefs = fake.preferences().clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(fake));
@@ -120,7 +121,8 @@ fn the_picker_lists_this_computer_and_the_servers_with_their_status_and_latency(
 #[gpui::test]
 fn servers_are_added_edited_and_removed_and_the_book_keeps_them(cx: &mut TestAppContext) {
     let (state, book) = book_with(vec![entry("studio", "127.0.0.1:7400")]);
-    let fake = lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
+    let fake =
+        lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
     let prefs = fake.preferences().clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(fake));
@@ -174,13 +176,7 @@ fn choosing_a_server_reconnects_the_window_and_remembers_the_choice(cx: &mut Tes
     let script = Reach(Some(first));
     let b = book.clone();
     let (launcher, cx) = cx.add_window_view(move |window, cx| {
-        Launcher::new(
-            script,
-            Some(b),
-            |port, window, cx| cx.new(|cx| Workspace::new(port, window, cx)),
-            window,
-            cx,
-        )
+        Launcher::new(script, Some(b), |port, window, cx| cx.new(|cx| Workspace::new(port, window, cx)), window, cx)
     });
     wait_for(cx, "the first workspace", |cx| launcher.read_with(cx, |l, _| l.workspace().is_some()));
     let tracks_of = |cx: &mut VisualTestContext, l: &Entity<Launcher>| {
@@ -240,7 +236,14 @@ fn closing_asks_whether_to_stop_the_server_and_can_remember_the_answer(cx: &mut 
     let close = |cx: &mut VisualTestContext, ran: &Arc<AtomicUsize>| {
         let ran = ran.clone();
         cx.update(|window, cx| {
-            servers::closing(&core, window, move |_| { ran.fetch_add(1, Ordering::SeqCst); }, cx)
+            servers::closing(
+                &core,
+                window,
+                move |_| {
+                    ran.fetch_add(1, Ordering::SeqCst);
+                },
+                cx,
+            )
         });
         cx.run_until_parked();
     };
@@ -284,7 +287,8 @@ fn closing_asks_whether_to_stop_the_server_and_can_remember_the_answer(cx: &mut 
 #[gpui::test]
 fn a_window_on_a_core_in_its_own_process_closes_without_a_question(cx: &mut TestAppContext) {
     let (state, book) = book_with(Vec::new());
-    let fake = lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
+    let fake =
+        lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 1, slow_delay: None, slow_track: 0 }).unwrap();
     let prefs = fake.preferences().clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(fake));
@@ -293,7 +297,16 @@ fn a_window_on_a_core_in_its_own_process_closes_without_a_question(cx: &mut Test
     let core = ws.read_with(cx, |ws, _| ws.core.clone());
     let ran = Arc::new(AtomicUsize::new(0));
     let r = ran.clone();
-    cx.update(|window, cx| servers::closing(&core, window, move |_| { r.fetch_add(1, Ordering::SeqCst); }, cx));
+    cx.update(|window, cx| {
+        servers::closing(
+            &core,
+            window,
+            move |_| {
+                r.fetch_add(1, Ordering::SeqCst);
+            },
+            cx,
+        )
+    });
     assert_eq!(ran.load(Ordering::SeqCst), 1);
     assert!(state.borrow().stopped.is_empty());
 }

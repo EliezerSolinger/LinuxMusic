@@ -155,7 +155,7 @@ impl Launcher {
 
 impl Launcher {
     /// The server picker, in place of the start's status
-    fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(book) = self.book.clone() else { return };
         let me = cx.weak_entity();
         let done: Rc<dyn Fn(&mut gpui::App)> = Rc::new(move |cx| {

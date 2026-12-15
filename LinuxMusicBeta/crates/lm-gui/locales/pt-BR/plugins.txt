@@ -29,7 +29,6 @@ Save preset = Salvar preset
 Effects ({0}) = Efeitos ({0})
 No output = Sem saída
 → {0} = → {0}
-{0} outputs = {0} saídas
 Notes: {0} = Notas: {0}
 Keyboard = Teclado
 Plugin not available = Plugin não disponível

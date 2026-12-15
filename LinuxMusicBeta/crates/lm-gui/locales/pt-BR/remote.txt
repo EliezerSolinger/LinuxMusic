@@ -65,3 +65,4 @@ Choose another server… = Escolher outro servidor…
 on this computer = deste computador
 Forwarded by the window to the server = Enviado pela janela ao servidor
 Sound fonts = Bancos de sons
+under 1 ms = menos de 1 ms
