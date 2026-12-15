@@ -43,8 +43,8 @@ use std::sync::{Arc, Mutex};
 
 mod table_store;
 pub use table_store::{
-    DESIGN_VERSION, bundle as table_bundle, register_shipped as register_shipped_tables,
-    set_cache_dir as set_table_cache_dir,
+    DESIGN_VERSION, bundle as table_bundle, clear_shipped as clear_shipped_tables,
+    register_shipped as register_shipped_tables, set_cache_dir as set_table_cache_dir,
 };
 
 /// The pitch of every key of a project: A4, a temperament (cents from equal temperament per pitch class) and a

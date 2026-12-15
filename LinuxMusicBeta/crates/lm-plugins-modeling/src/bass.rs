@@ -683,6 +683,7 @@ static NO_SHIPPED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// without the folder of tables kept between runs (call it before the first instrument is built)
 pub fn without_shipped_tables() {
     lm_modeling::resonate::set_table_cache_dir(None);
+    lm_modeling::resonate::clear_shipped_tables();
     NO_SHIPPED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 

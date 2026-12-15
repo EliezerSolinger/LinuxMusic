@@ -5,17 +5,16 @@
 mod common;
 
 use common::*;
-use lm_port::{Loading, Target};
 use lm_base::Label;
+use lm_port::{Loading, Target};
 use lm_state::{PathStep, Value};
 use std::time::{Duration, Instant};
 
+// the design of a string set takes seconds in a release build and minutes in a debug one
 #[test]
+#[cfg_attr(debug_assertions, ignore = "designs a string set: minutes without optimisation")]
 fn a_first_build_of_a_new_string_set_shows_as_loading_and_never_blocks_the_main_thread() {
     let dir = TempDir::new("bass-loading");
-    // the factory sets come with their design tables (a first note loads them in microseconds, see
-    // `lm-plugins-modeling/tests/bass_tables.rs`): this test is about a build that takes seconds, so it plays without them
-    lm_plugins_modeling::bass::without_shipped_tables();
     let mut s = session(&dir);
     let n = s.document().root().get("tracks").map_or(0, Value::len);
     // the plugin's current schema version (a literal goes stale with every upgrade step)
@@ -30,18 +29,29 @@ fn a_first_build_of_a_new_string_set_shows_as_loading_and_never_blocks_the_main_
                 ("version", Value::int(version)),
                 ("state", Value::empty_object()),
             ]);
-            track = Some(e.insert(lm_state::ROOT, "tracks", n, Value::object([("name", Value::text("Bass")), ("instrument", instrument)]))?);
+            track = Some(e.insert(
+                lm_state::ROOT,
+                "tracks",
+                n,
+                Value::object([("name", Value::text("Bass")), ("instrument", instrument)]),
+            )?);
             Ok(())
         })
         .expect("add track");
     let track = track.expect("track");
     settle(&mut s);
     assert_eq!(s.loading(&Target::Node(track)), Loading::Ready, "the default set built");
+    // the factory sets come with their design tables (a first note loads them in microseconds, see
+    // `lm-plugins-modeling/tests/bass_tables.rs`): the default set just loaded from them. This test is about a build that
+    // takes seconds, so the next one is made without the shipped tables and without the folder of tables kept between runs
+    lm_plugins_modeling::bass::without_shipped_tables();
     // a string set no build has made yet: heavy gauge, one step down
     let state = s.document().find(track).unwrap().get("instrument").unwrap().get("state").unwrap().clone();
     let state = state.with("gauge", Value::text("heavy")).with("tuning", Value::text("one_step_down"));
     s.document_mut()
-        .transact(Label::new("test.change"), |e| e.set(track, &[PathStep::key("instrument"), PathStep::key("state")], state.clone()))
+        .transact(Label::new("test.change"), |e| {
+            e.set(track, &[PathStep::key("instrument"), PathStep::key("state")], state.clone())
+        })
         .expect("change");
     let (start, mut worst_pump, mut visible, mut building) = (Instant::now(), Duration::ZERO, None::<Duration>, false);
     loop {

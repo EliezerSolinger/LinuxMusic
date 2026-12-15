@@ -287,6 +287,11 @@ pub fn register_shipped(bytes: &'static [u8]) {
     state().shipped.push(map);
 }
 
+/// Forgets the registered bundles (for tests of a design that takes seconds).
+pub fn clear_shipped() {
+    state().shipped.clear();
+}
+
 fn default_dir() -> Option<PathBuf> {
     if let Some(v) = std::env::var_os("LM_DESIGN_CACHE") {
         return (v != "off" && !v.is_empty()).then(|| PathBuf::from(v));
