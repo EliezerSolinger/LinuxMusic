@@ -929,6 +929,11 @@ fn bad_hg2(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn bad_hg2ms(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::bad_hg2ms::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn bad_hg2_plugin(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::bad_hg2_plugin::DESCRIPTOR);
 }

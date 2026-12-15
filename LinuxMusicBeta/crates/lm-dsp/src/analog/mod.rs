@@ -52,3 +52,4 @@ pub mod altec436;
 pub mod manley_slam;
 pub mod rca_ba6a;
 pub mod bad_hg2;
+pub mod bad_hg2ms;

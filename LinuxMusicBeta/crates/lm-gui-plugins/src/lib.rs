@@ -274,6 +274,7 @@ mod rack_tests {
                 "urei1176" | "neve33609" | "ssl-bus-comp" | "altec436" => Some((2, RackWidth::Full)),
                 "bad-hg2" => Some((3, RackWidth::Full)),
                 "bad-hg2-plugin" => Some((3, RackWidth::Full)),
+                "bad-hg2ms" => Some((6, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "rca-ba6a" => Some((5, RackWidth::Full)),
                 "manley-slam" => Some((2, RackWidth::Full)),

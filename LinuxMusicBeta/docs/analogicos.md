@@ -1367,3 +1367,62 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; a cor da placa (foto licenciada); o VU select
   e o atenuador do VU (só na face); a 11ª posição de liberação que o texto menciona e a figura não imprime; a integração com a mesa (não
   registrado em `ALL`, como as demais unidades novas).
+
+## Black Box Analog Design HG-2 MS, a versão mid/side do HG-2 (id `bad-hg2ms`)
+
+- É um PLUGIN (Brainworx com a Black Box Analog Design, distribuído pela Plugin Alliance); não existe aparelho. Reusa o motor
+  do HG-2 (`analog::bad_hg2::Hg2`) em dois canais, Mid e Side (ou Left e Right com M/S desligado).
+- [x] Motor `analog::bad_hg2ms` (`Hg2Ms::new(taxa)/set/process/reset/meters`, `Hg2MsSettings`, `ChannelSettings`, `Tmt`; só estéreo;
+  nada de alocação nem libm no caminho do áudio), extensão aditiva `Hg2Ext` em `analog/bad_hg2.rs` (filtro SAT. FREQ de cinco
+  tipos, DENSITY, CALIBRATION, SOLO e as tolerâncias; `Hg2::set_ext(None)` é o HG-2 de sempre, renders idênticos), plugin
+  `bad-hg2ms` (38 parâmetros, esquema v1, nome `plugin.bad-hg2ms.name`, fora de `ALL`), face `panels/bad_hg2ms.rs` com
+  `assets-src/bad-hg2ms/faceplate.py`. Sem `spice/`: não há esquema.
+- Fontes. LIDO no manual do HG-2 MS (files.plugin-alliance.com/products/black_box_analog_design_hg-2ms/..._manual.pdf, 15 páginas),
+  na página do produto (plugin-alliance.com/en/products/black_box_analog_design_hg-2ms.html), em Rekkerd e na resenha da Tape
+  Op: por canal IN/OUT, SATURATION, SOLO (só a parte saturada; PENTODE, TRIODE, AIR, OUTPUT, MONO MAKER e STEREO WIDTH ficam sem
+  efeito), SAT. FREQ com os tipos FLAT, HIGH PASS, LOW PASS, BANDPASS e BANDSTOP (FLAT mostra OFF), o segundo botão como
+  inclinação 6/12/18/24/30 dB/oitava (passa-altas e passa-baixas) ou Q de 0,1 (mais largo) a 1 (mais estreito) (bandas),
+  PENTODE, TRIODE, ALT TUBE (segundo par de 12AX7 do paralelo), AIR e AIR AMOUNT, OUTPUT passivo, BYPASS; globais: M/S (o canal
+  esquerdo processa o Mid = soma, o direito o Side = diferença), DENSITY ("ajusta o ganho de entrada e compensa o de saída, mais
+  denso e com o mesmo volume"), CALIBRATION Dark/Normal/Bright (três passos do trim interno de agudos do aparelho, "muito
+  sutil"), MONO MAKER (20 Hz a 2 kHz: dobra para mono o processado na frequência e abaixo), STEREO WIDTH, PARALLEL MIX (100 % só o
+  processado, 0 % só o original), OUTPUT de -12 a +12 dB, SOLO M e SOLO S na barra, medidores de entrada e saída VU/PPM de -36 a
+  0 dBFS; TMT (20 canais, a instância nova começa no canal 1 "em ajuste plano", STEREO MODE: analógico usa dois canais adjacentes,
+  digital o mesmo; RANDOM CHANNEL escolhe um canal livre da sessão), PARAMETER LINK (liga os valores dos canais: da interface).
+- DEDUZIDO (o manual não diz): a faixa do SAT. FREQ (20 Hz a 20 kHz, da legenda da face), as fórmulas dos filtros (Butterworth
+  por biquads RBJ, seção de primeira ordem nas ordens ímpares; banda: passa-faixa RBJ de pico 0 dB e notch, Q = o botão de 0,1 a
+  1), DENSITY = +-12 dB de ganho antes do pentodo, desfeito depois do triodo, AIR AMOUNT = 0 a +8 dB na prateleira de 10 kHz
+  (centro +4 dB = o HG-2), CALIBRATION = prateleira de 6 kHz de -1 / 0 / +1 dB, MONO MAKER = passa-altas Linkwitz-Riley de 4a
+  ordem no Side (20 Hz = desligado), STEREO WIDTH escala o Side (0 a 400 %) antes do mono maker, a ordem global (canais,
+  decodificação, WIDTH, MONO MAKER, PARALLEL MIX contra a entrada sem processar, OUTPUT; sem latência), medidores (VU 300 ms; PPM
+  5 ms de subida e 20 dB em 1,7 s), BYPASS por canal com rampa de 10 ms, o modo padrão digital (o manual diz só canal 1 plano).
+- TMT (nosso, pois os dados de canal da Brainworx não são publicados; a patente US 10.725.727 trata do método): o canal 1 é
+  nominal; os demais sorteiam por hash inteiro do número (igual em toda plataforma e versão, como `tolerance.rs` na mesa) e
+  variam: ganho do PENTODE e do TRIODE +-0,3 dB, ganho do paralelo +-0,5 dB, trim de entrada +-0,1 dB, o drive do DENSITY +-3 %
+  e o corte do SAT. FREQ +-2 %. Em STEREO MODE analógico o segundo canal usa o número seguinte (19 e 20 como na figura; o 20
+  dá a volta para o 1). RANDOM CHANNEL na face escolhe um número pelo relógio; a sessão (números livres) é do hospedeiro.
+- Parâmetros (`m_` Mid/primeiro canal, `s_` Side/segundo): `in`, `sat` (0 a 10), `type` (0 a 4 na ordem do seletor, do canto
+  inferior esquerdo ao direito: HIGH PASS, BANDPASS, FLAT, BANDSTOP, LOW PASS; 2), `freq` (20 a 20000 Hz, log; 1000), `qs` (0 a 1),
+  `solo`, `pentode` (5), `triode` (4), `alt`, `air`, `air_amount` (5), `output` (6), `bypass`; globais `ms` (1), `analog`, `tmt`
+  (1 a 20), `link`, `density` (-100 a 100 %), `calibration` (0 a 2; 1), `mono` (20 a 2000 Hz; 20), `width` (0 a 400 %; 100), `mix`
+  (0 a 100 %; 100), `out` (-12 a 12 dB), `monitor` (0 desligado, 1 SOLO M, 2 SOLO S), `meter` (0 VU, 1 PPM). O quadro vivo:
+  entrada E, D e saída E, D em dBFS, 4 x f32. Só estéreo: outras contagens de canais passam direto.
+- Testes: `crates/lm-dsp/tests/bad_hg2ms.rs` (16: cada tipo de filtro passa o que o manual diz, os degraus de inclinação 6 a 30
+  dB/oitava dentro de 4 + 2n dB, Q largo x estreito, SOLO só a saturação e sem efeito dos tubos, M/S, o PENTODE por canal +14 dB,
+  DENSITY preserva o nível pequeno, MONO MAKER derruba o Side a 60 Hz em mais de 30 dB e não toca em 4 kHz, WIDTH +6,02 e +12,04 dB e
+  zero = mono, MIX 0 = original, OUTPUT +-12 dB exatos, BYPASS, CALIBRATION sutil (menos de 3 dB), TMT determinístico, SOLO M/S, os
+  medidores) e `crates/lm-plugins-analog/tests/bad_hg2ms.rs` (contrato com a não-alocação, defaults batidos, 10 de
+  comportamento por controle, só estéreo, TMT).
+- Custo: ~0,65 % de um núcleo estéreo a 48 kHz (melhor de 5 execuções, filtros, paralelo, mono maker e largura ligados).
+- NÃO fiel / em aberto: nenhuma medida do aparelho nem do plugin (tudo acima de "deduzido" é nosso); INPUT GAIN (digital) e as A/B/C/D,
+  desfazer e cópia/cola da barra não existem; PARAMETER LINK só guarda o estado (a ligação é da interface); a face não tem controle
+  de SOLO M / SOLO S (o parâmetro `monitor` fica no editor genérico); com M/S desligado as letras M e S da face continuam (são L e
+  R); a ordem do DENSITY (antes do pentodo, não de cada válvula) e se o SOLO mantém o nível do botão SATURATION são suposições.
+- Face: 6U cheio (760 x 420: a janela do plugin é 1,72:1, o 6U cheio 1,81:1, o mais perto da grade), `panels/bad_hg2ms.rs` e
+  `assets-src/bad-hg2ms/faceplate.py`, em vetor medido da figura da interface do plugin (Plugin Alliance; só olhada, nada
+  traçado nem embutido) e das legendas do manual: duas faixas (Mid em cima, Side embaixo) com SATURATION, SAT. FREQ, Q, o seletor
+  de cinco formas com os ícones, PENTODE, TRIODE, AIR AMOUNT, OUTPUT, lâmpadas IN/OUT, SOLO, ALT TUBE, AIR e BYPASS e a janela
+  da válvula; a faixa dos medidores (INPUT e OUTPUT, duas barras de 40 segmentos vivas do quadro do plugin, botão VU/PPM);
+  embaixo STEREO MODE (A/d em sete segmentos), os números TMT com as setas e RANDOM CHANNEL, PARAMETER LINK, M/S, DENSITY, o seletor
+  CALIBRATION e MONO MAKER, STEREO WIDTH, PARALLEL MIX e OUTPUT. Os nomes "BRAINWORX" e "BLACK BOX ANALOG DESIGN" são texto
+  gravado, nunca a logo. Imagem: `LM_RACK_FACES=<dir> cargo test -p lm-gui-plugins --lib bad_hg2ms` salva `bad-hg2ms.png` (os controles).

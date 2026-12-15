@@ -8,6 +8,7 @@ pub mod manley_slam;
 pub mod rca_ba6a;
 pub mod bad_hg2;
 pub mod bad_hg2_plugin;
+pub mod bad_hg2ms;
 pub mod amplifikation;
 pub mod baixo_lm;
 pub mod bitinvader;
@@ -118,6 +119,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (manley_slam::ID, || &manley_slam::PANEL),
     (bad_hg2::ID, || &bad_hg2::PANEL),
     (bad_hg2_plugin::ID, || &bad_hg2_plugin::PANEL),
+    (bad_hg2ms::ID, || &bad_hg2ms::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
     (gates_sta_level::ID, || &gates_sta_level::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
@@ -193,6 +195,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     manley_slam::ASSETS,
     bad_hg2::ASSETS,
     bad_hg2_plugin::ASSETS,
+    bad_hg2ms::ASSETS,
     fairchild670::ASSETS,
     gates_sta_level::ASSETS,
     dbx160x::ASSETS,

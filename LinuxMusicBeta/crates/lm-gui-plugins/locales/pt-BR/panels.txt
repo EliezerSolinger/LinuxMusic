@@ -2087,3 +2087,24 @@ Level meter = Medidor de nível
 Air amount = Quantidade de ar
 Air amount: = Quantidade de ar:
 Calibration = Calibração
+
+# HG-2 MS (bad-hg2ms)
+Q / slope = Q / inclinação
+Q / slope: = Q / inclinação:
+Filter type: = Tipo de filtro:
+Mono maker = Mono maker (graves em mono)
+Mono maker: = Mono maker (graves em mono):
+Stereo width = Largura estéreo
+Stereo width: = Largura estéreo:
+Parallel mix = Mistura paralela
+Parallel mix: = Mistura paralela:
+Solo saturation = Solo da saturação
+Bypass channel = Contornar o canal
+Previous TMT channel = Canal TMT anterior
+Next TMT channel = Próximo canal TMT
+TMT channels = Canais TMT
+Random channel = Canal aleatório
+Parameter link = Elo dos parâmetros
+M/S = M/S
+Input meter = Medidor de entrada
+Output meter = Medidor de saída

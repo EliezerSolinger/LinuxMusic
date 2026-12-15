@@ -77,6 +77,8 @@ const TRIODE_DB: f64 = 12.0;
 const OUTPUT_MIN_DB: f64 = -24.0;
 /// The alt tube's extra drive (dB)
 const ALT_DB: f64 = 6.0;
+/// The calibration shelf's corner (Hz)
+const CALIB_HZ: f64 = 6000.0;
 /// The VU's time constant (s)
 const VU_TIME: f64 = 0.3;
 
@@ -86,6 +88,37 @@ pub enum SatFreq {
     Low,
     Flat,
     High,
+}
+
+/// The HG-2 MS's SAT. FREQ filter types (the plain HG-2 does not use them)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SatShape {
+    Flat,
+    HighPass,
+    LowPass,
+    BandPass,
+    BandStop,
+}
+
+/// What the HG-2 MS adds to one channel's engine (see `bad_hg2ms`); `None` in [`Hg2::set_ext`] is the plain HG-2
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hg2Ext {
+    /// The parallel path's filter: the type, the corner or centre (Hz), the Q of the band types, the slope of the
+    /// high-pass and low-pass in 6 dB/octave steps (1 to 5)
+    pub shape: SatShape,
+    pub hz: f64,
+    pub q: f64,
+    pub order: usize,
+    /// DENSITY: gain into the pentode, undone after the triode (dB)
+    pub drive_db: f64,
+    /// CALIBRATION: the high-frequency shelf of the hardware's internal trim (dB)
+    pub calibration_db: f64,
+    /// TMT: the component tolerances of this channel number (dB on the pentode, triode and parallel path)
+    pub pentode_tol_db: f64,
+    pub triode_tol_db: f64,
+    pub sat_tol_db: f64,
+    /// SOLO: only the saturated part is heard
+    pub solo_sat: bool,
 }
 
 /// The front panel. The knobs are fractions of their sweep (0 to 1; the noon position is 0.5); the trims are dB.
@@ -107,8 +140,8 @@ pub struct Hg2Settings {
     pub triode: f64,
     /// AIR
     pub air: bool,
-    /// AIR AMOUNT: the lift above 10 kHz when AIR is in (dB, 0 to 12); the hardware's is fixed at 4 dB (`AIR_DB`), and
-    /// so is the default
+    /// AIR AMOUNT: the lift above 10 kHz when AIR is in (dB, 0 to 12); the hardware's is fixed at [`AIR_DB`] (4 dB), and
+    /// so is the default.
     pub air_amount: f64,
     /// OUTPUT attenuation (0 to 1, 1 is unity)
     pub output: f64,
@@ -234,6 +267,33 @@ impl Biquad {
         self.set([(1.0 + c) / 2.0, -(1.0 + c), (1.0 + c) / 2.0], [1.0 + al, -2.0 * c, 1.0 - al]);
     }
 
+    /// RBJ band-pass, constant 0 dB peak
+    fn bandpass(&mut self, rate: f64, hz: f64, q: f64) {
+        let w = 2.0 * std::f64::consts::PI * hz.min(0.45 * rate) / rate;
+        let (s, c) = (sin(w), cos(w));
+        let al = s / (2.0 * q);
+        self.set([al, 0.0, -al], [1.0 + al, -2.0 * c, 1.0 - al]);
+    }
+
+    /// RBJ notch
+    fn notch(&mut self, rate: f64, hz: f64, q: f64) {
+        let w = 2.0 * std::f64::consts::PI * hz.min(0.45 * rate) / rate;
+        let (s, c) = (sin(w), cos(w));
+        let al = s / (2.0 * q);
+        self.set([1.0, -2.0 * c, 1.0], [1.0 + al, -2.0 * c, 1.0 - al]);
+    }
+
+    /// A first-order section (bilinear, prewarped) in biquad form
+    fn first_order(&mut self, rate: f64, hz: f64, high: bool) {
+        let k = crate::math::tan(std::f64::consts::PI * hz.min(0.45 * rate) / rate);
+        let a0 = 1.0 + k;
+        if high {
+            self.set([1.0, -1.0, 0.0], [a0, k - 1.0, 0.0]);
+        } else {
+            self.set([k, k, 0.0], [a0, k - 1.0, 0.0]);
+        }
+    }
+
     /// RBJ high shelf, slope 1
     fn high_shelf(&mut self, rate: f64, hz: f64, db: f64) {
         let w = 2.0 * std::f64::consts::PI * hz.min(0.45 * rate) / rate;
@@ -302,9 +362,48 @@ struct Side {
     out_hp: OnePole,
     out_lf: OnePole,
     vu: f64,
+    /// The HG-2 MS's filter chain (up to 3 sections), the calibration shelf
+    chain: [Biquad; 3],
+    calib: Biquad,
 }
 
 impl Side {
+    /// The parallel path's filter for @p x: the sections used (0 for FLAT)
+    fn set_chain(&mut self, rate: f64, x: &Hg2Ext) -> usize {
+        let hz = x.hz.clamp(10.0, 20000.0);
+        match x.shape {
+            SatShape::Flat => 0,
+            SatShape::HighPass | SatShape::LowPass => {
+                let n = x.order.clamp(1, 5);
+                let hp = x.shape == SatShape::HighPass;
+                let mut used = 0;
+                // Pairs of poles are biquads, an odd order adds a first-order section (as a biquad with b2 = a2 = 0)
+                for k in 0..n / 2 {
+                    let q = 1.0 / (2.0 * sin((2.0 * k as f64 + 1.0) * std::f64::consts::PI / (2.0 * n as f64)));
+                    if hp {
+                        self.chain[used].highpass(rate, hz, q);
+                    } else {
+                        self.chain[used].lowpass(rate, hz, q);
+                    }
+                    used += 1;
+                }
+                if n % 2 == 1 {
+                    self.chain[used].first_order(rate, hz, hp);
+                    used += 1;
+                }
+                used
+            }
+            SatShape::BandPass => {
+                self.chain[0].bandpass(rate, hz, x.q.max(0.05));
+                1
+            }
+            SatShape::BandStop => {
+                self.chain[0].notch(rate, hz, x.q.max(0.05));
+                1
+            }
+        }
+    }
+
     fn new(rate: f64) -> Self {
         let mut in_lp = Biquad::bypass();
         in_lp.lowpass(rate, IN_LP_HZ, std::f64::consts::FRAC_1_SQRT_2);
@@ -322,11 +421,16 @@ impl Side {
             out_hp: OnePole::new(rate, OUT_HP_HZ),
             out_lf: OnePole::new(rate, LF_BAND_HZ),
             vu: 0.0,
+            chain: [Biquad::bypass(); 3],
+            calib: Biquad::bypass(),
         }
     }
 
     fn clear(&mut self) {
-        for b in [&mut self.in_lp, &mut self.sat_filter, &mut self.air, &mut self.out_lp] {
+        for b in [&mut self.in_lp, &mut self.sat_filter, &mut self.air, &mut self.out_lp, &mut self.calib]
+            .into_iter()
+            .chain(self.chain.iter_mut())
+        {
             b.clear();
         }
         self.in_hp.y = 0.0;
@@ -355,6 +459,12 @@ pub struct Hg2 {
     alt: bool,
     air_on: bool,
     vu_a: f64,
+    ext: Option<Hg2Ext>,
+    /// The chain's section count, DENSITY's drive and its undoing, the calibration's use
+    chain_len: usize,
+    drive: f64,
+    undrive: f64,
+    solo: bool,
 }
 
 impl Hg2 {
@@ -373,6 +483,11 @@ impl Hg2 {
             alt: false,
             air_on: false,
             vu_a: 1.0 - exp(-1.0 / (VU_TIME * sample_rate)),
+            ext: None,
+            chain_len: 0,
+            drive: 1.0,
+            undrive: 1.0,
+            solo: false,
         };
         unit.set(&Hg2Settings::default());
         unit
@@ -389,10 +504,15 @@ impl Hg2 {
         self.applied = true;
         let rate = self.rate;
         self.settings = *s;
-        self.pentode_gain = pow(10.0, PENTODE_DB * s.pentode / 20.0);
-        self.triode_gain = pow(10.0, TRIODE_DB * s.triode / 20.0);
+        let e = self.ext;
+        let tol = |f: fn(&Hg2Ext) -> f64| e.as_ref().map_or(0.0, f);
+        self.pentode_gain = pow(10.0, (PENTODE_DB * s.pentode + tol(|x| x.pentode_tol_db)) / 20.0);
+        self.triode_gain = pow(10.0, (TRIODE_DB * s.triode + tol(|x| x.triode_tol_db)) / 20.0);
         self.alt = s.alt;
-        self.sat_gain = if s.alt { pow(10.0, ALT_DB / 20.0) } else { 1.0 };
+        self.sat_gain = pow(10.0, (if s.alt { ALT_DB } else { 0.0 } + tol(|x| x.sat_tol_db)) / 20.0);
+        self.drive = pow(10.0, tol(|x| x.drive_db) / 20.0);
+        self.undrive = 1.0 / self.drive;
+        self.solo = e.is_some_and(|x| x.solo_sat);
         self.sat_amount = if s.sat_on { s.saturation * s.saturation } else { 0.0 };
         self.output_gain = pow(10.0, (OUTPUT_MIN_DB * (1.0 - s.output)) / 20.0);
         self.air_on = s.air;
@@ -408,7 +528,32 @@ impl Hg2 {
             } else {
                 side.air = Biquad::bypass();
             }
+            match e {
+                Some(x) => {
+                    self.chain_len = side.set_chain(rate, &x);
+                    if x.calibration_db == 0.0 {
+                        side.calib = Biquad::bypass();
+                    } else {
+                        side.calib.high_shelf(rate, CALIB_HZ, x.calibration_db);
+                    }
+                }
+                None => {
+                    self.chain_len = 0;
+                    side.calib = Biquad::bypass();
+                }
+            }
         }
+    }
+
+    /// The HG-2 MS's additions (or `None`: the plain HG-2); cheap when nothing changed. Allocation free.
+    pub fn set_ext(&mut self, e: Option<&Hg2Ext>) {
+        if self.applied && self.ext.as_ref() == e {
+            return;
+        }
+        self.ext = e.copied();
+        let s = self.settings;
+        self.applied = false;
+        self.set(&s);
     }
 
     pub fn reset(&mut self) {
@@ -432,7 +577,8 @@ impl Hg2 {
         let t = &self.tables;
         for (side, x) in self.sides.iter_mut().zip(frame.iter_mut()) {
             // The input transformer: a high-pass, the low-pass, the low band's iron
-            let mut v = f64::from(*x) * side.trim;
+            let dry_in = f64::from(*x);
+            let mut v = dry_in * side.trim;
             v -= side.in_hp.lowpass(v);
             v = side.in_lp.process(v);
             let lf = side.in_lf.lowpass(v);
@@ -440,17 +586,35 @@ impl Hg2 {
 
             // The parallel path, mixed into the dry signal before the pentode
             let mut m = v;
+            let mut sat_only = 0.0;
             if self.sat_amount > 0.0 {
-                let f = side.sat_filter.process(v);
+                let f = if self.chain_len > 0 {
+                    let mut f = v;
+                    for b in &mut side.chain[..self.chain_len] {
+                        f = b.process(f);
+                    }
+                    f
+                } else if matches!(self.ext, Some(Hg2Ext { shape: SatShape::Flat, .. })) {
+                    v
+                } else {
+                    side.sat_filter.process(v)
+                };
                 let shaper = if self.alt { &t.tube12_alt } else { &t.tube12 };
                 let s = RAIL_12AT7 * shaper.eval(self.sat_gain * f / RAIL_12AT7);
-                m += self.sat_amount * (s - side.sat_dc.lowpass(s));
+                sat_only = self.sat_amount * (s - side.sat_dc.lowpass(s));
+                m += sat_only;
             }
+            if self.solo {
+                side.vu += self.vu_a * (sat_only * sat_only - side.vu);
+                *x = sat_only as f32;
+                continue;
+            }
+            m *= self.drive;
 
             // The pentode, then the triode with AIR in its path, each a gain into a rail
             let p = RAIL_PENTODE * t.pentode.eval(self.pentode_gain * m / RAIL_PENTODE);
             let p = if self.air_on { side.air.process(p) } else { p };
-            let q = RAIL_TRIODE * t.triode.eval(self.triode_gain * p / RAIL_TRIODE);
+            let q = RAIL_TRIODE * t.triode.eval(self.triode_gain * p / RAIL_TRIODE) * self.undrive;
 
             // The passive output attenuation, then the output transformer
             let mut o = q * self.output_gain;
@@ -458,6 +622,9 @@ impl Hg2 {
             o -= side.out_hp.lowpass(o);
             let lf = side.out_lf.lowpass(o);
             o += KNEE_OUT * t.residual.eval(lf / KNEE_OUT);
+            if self.chain_len > 0 || self.ext.is_some() {
+                o = side.calib.process(o);
+            }
 
             side.vu += self.vu_a * (o * o - side.vu);
             *x = o as f32;

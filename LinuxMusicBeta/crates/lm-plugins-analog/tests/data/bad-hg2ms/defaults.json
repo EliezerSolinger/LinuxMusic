@@ -1,0 +1,47 @@
+{
+  "plugin:bad-hg2ms": {
+    "defaults": {
+      "params": {
+        "analog": 0.0,
+        "calibration": 1.0,
+        "density": 0.0,
+        "link": 0.0,
+        "m_air": 0.0,
+        "m_air_amount": 5.0,
+        "m_alt": 0.0,
+        "m_bypass": 0.0,
+        "m_freq": 1000.0,
+        "m_in": 0.0,
+        "m_output": 6.0,
+        "m_pentode": 5.0,
+        "m_qs": 0.5,
+        "m_sat": 0.0,
+        "m_solo": 0.0,
+        "m_triode": 4.0,
+        "m_type": 2.0,
+        "meter": 0.0,
+        "mix": 100.0,
+        "monitor": 0.0,
+        "mono": 20.0,
+        "ms": 1.0,
+        "out": 0.0,
+        "s_air": 0.0,
+        "s_air_amount": 5.0,
+        "s_alt": 0.0,
+        "s_bypass": 0.0,
+        "s_freq": 1000.0,
+        "s_in": 0.0,
+        "s_output": 6.0,
+        "s_pentode": 5.0,
+        "s_qs": 0.5,
+        "s_sat": 0.0,
+        "s_solo": 0.0,
+        "s_triode": 4.0,
+        "s_type": 2.0,
+        "tmt": 1.0,
+        "width": 100.0
+      }
+    },
+    "version": 1
+  }
+}
