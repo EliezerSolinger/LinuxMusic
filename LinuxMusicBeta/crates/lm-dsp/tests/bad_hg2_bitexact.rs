@@ -1,5 +1,10 @@
-//! The plain HG-2's renders are bit-identical to those recorded before `Hg2Settings::air_amount` was added
-//! (the default `air_amount` is the +4 dB the hardware's AIR always had).
+//! The plain HG-2's renders are bit-identical to those recorded (the default `air_amount` is the +4 dB the hardware's
+//! AIR always had).
+//!
+//! RE-RECORDED 2026-12-15, an intentional sound change: the stages' curves were `z|z|`-asymmetric (an ODD function: no
+//! even harmonics) and are now the static curves of real tube circuits (6U8A pentode, 12AX7 triode stages from
+//! `tube.rs` and `circuit/devices.rs`), with AC coupling after the stages. The hashes before (hex), for the record:
+//! 4a4178be823dd828 e831f58f82f997a6 0e5a20e54575d2c7 342dbb63e050d846 3bd17c3653002cce 23e6e29b3d88b712.
 
 use lm_dsp::analog::bad_hg2::{Hg2, Hg2Settings, SatFreq};
 
@@ -39,12 +44,12 @@ fn old_renders_are_bit_identical() {
     ];
     let got: Vec<u64> = cases.iter().map(|c| render(*c)).collect();
     let want: [u64; 6] = [
-        0x4a4178be823dd828,
-        0xe831f58f82f997a6,
-        0xe5a20e54575d2c7,
-        0x342dbb63e050d846,
-        0x3bd17c3653002cce,
-        0x23e6e29b3d88b712,
+        0x1177b02a759c6f71,
+        0x837fe142f3dd3c1f,
+        0x5f1dce29ebf69ecc,
+        0x48afe7ee6e91fecf,
+        0x846ca4c8f6e12ac5,
+        0xffafe7199568aa81,
     ];
     assert_eq!(got, want);
 }

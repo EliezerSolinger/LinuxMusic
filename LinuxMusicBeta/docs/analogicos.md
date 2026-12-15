@@ -1251,7 +1251,7 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - NÃO HÁ circuito de referência: o manual não traz esquema nem diagrama de blocos com valores, e o pedido de "circuito de
   referência" só se aplica onde existe esquema. Por isso não há A/B contra ngspice nem contra circuito. O que se testa são as
   afirmações do manual, em `crates/lm-dsp/tests/bad_hg2.rs`: harmônicos crescem com o PENTODE (THD em 1 kHz abaixo de 0,2 %
-  limpo a -20 dBFS e mais de 10 vezes com o PENTODE no máximo a -12 dBFS); a parte paralela soma nível (+5 %, no mínimo);
+  limpo a -20 dBFS, 0,57 % depois da mudança de som, e mais de 10 vezes com o PENTODE no máximo a -12 dBFS; o PENTODE gera 2o harmônico, o TRIODO é mais ímpar, o ALT tem mais 2o, sem DC, ganho de pequenos sinais igual); a parte paralela soma nível (+5 %, no mínimo);
   SAT. FREQ Low tira os agudos do caminho paralelo (mede-se o que o caminho acrescenta: menos da metade do Flat a 5 kHz);
   ALT TUBE é mais agressivo (THD 20 % acima); os graves saturam antes (60 Hz com mais que o dobro de THD do que 2 kHz, em
   ajuste quente); AIR eleva 16 kHz entre 2,5 e 4,5 dB e não mexe em 1 kHz; TRIM mexe só um lado (0,2 dB); o VU lê o nível
@@ -1261,10 +1261,41 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
 - Parâmetros do plugin: `trim_l`, `trim_r` (-0,2 a +0,2 dB), `sat_on` (IN/OUT, 0/1), `saturation` (0 a 10), `sat_freq`
   (0 LOW, 1 FLAT, 2 HIGH; 1), `alt` (0/1), `pentode` (0 a 10; 5), `triode` (0 a 10; 4), `air` (0/1), `output` (0 a 10; 6),
   `meter` (0 VU, 1 VU/PEAK, 2 CENTER; só a face). Quadro vivo: VU em dBFS de cada lado, 2 x f32.
-- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, a 12AX7/12AT7 de verdade, a
-  polarização e o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
+- NÃO modelado: o ruído (o manual não traz número), a saturação de núcleo com histerese, o envelhecimento das válvulas, o BYPASS (é o bypass do host) e o POWER (o plugin está sempre ligado), a
   carga de saída. Não há mix úmido/seco: o aparelho não tem (nenhum no manual).
-- Custo: 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
+- MUDANÇA DE SOM, 15/12/2026 (os renders antigos não valem mais; os hashes de `bad_hg2_bitexact.rs` foram regravados): as
+  curvas dos estágios eram `z|z|` dentro de um joelho, uma função ÍMPAR: só harmônicos ímpares (o 2o era zero), embora o
+  manual diga que o PENTODE gera harmônicos "de ordem par" e o TRIODO "de terceira ordem". Agora cada estágio é a curva
+  estática (tensão de grade -> tensão de placa, acoplada em AC, ganho de pequenos sinais 1) de um circuito de válvula
+  resolvido UMA vez em `new` (tabelas `Shaper`, compartilhadas pelo processo; ~115 ms na primeira unidade, fora do
+  caminho do áudio; sem libm por amostra): PENTODE = o pentodo da 6U8A, modelo novo `6U8A_P` (`circuit/devices.rs`) ajustado
+  ao ponto das folhas de dados (GE 6U8A: 125 V, tela 110 V, -1 V: 9,5 mA, gm 5,0 mA/V; TungSol 6U8: 250 V, 110 V, 68 ohm:
+  10 mA, gm 5,2; testes `tests/tube_6u8a.rs`: Ip, Is e gm a 2 %, rp +37 % e -27 %, porque as duas folhas são de tubos
+  parecidos e não iguais; sem curvas de placa publicadas: a forma é a de Koren), 250 V, tela 110 V, -0,92 V (68 ohm),
+  carga 10 k; o tubo da 6U8A é tetrodo de feixe, o expoente ficou em 1,5. TRIODO (o manual não diz qual válvula: DEDUZIDO)
+  = 12AX7 (a do manual nas cópias de 2016 e do plugin, "dois 12AX7") polarizada quente (300 V, 330 ohm: os dois lados
+  limitam parecido, mais ímpares; é o que o manual descreve: "terceira ordem, mais áspero"); caminho paralelo = 12AX7 a
+  250 V, 1,5 k e, no ALT TUBE, a mesma 12AX7 polarizada fria (2,7 k: mais assimétrica, mais 2o e mais agressiva).
+  DC: o pentodo tem um passa-altas de 3 Hz, a saída um de 2 Hz depois do ferro (o resíduo ímpar de uma onda assimétrica
+  tem DC próprio): DC na saída abaixo de -115 dBFS. O ganho de pequenos sinais não mudou (-60 dBFS: igual; -40 dBFS: 0,05 dB).
+  Medido, 1 kHz, harmônicos em dB re a fundamental (nível de entrada em dBFS; PENTODE/TRIODE em 0 a 10):
+  | ajuste | entrada | H2 | H3 | H4 |
+  | PENTODE 10, TRIODO 0 | -40 | -50,4 | -76,9 | -97 |
+  | PENTODE 10, TRIODO 0 | -30 | -42,8 | -53,9 | -64 |
+  | PENTODE 10, TRIODO 0 | -20 | -23,2 | -24,3 | -37 |
+  | PENTODE 10, TRIODO 10 | -40 | -64,5 | -46,9 | -54 |
+  | PENTODE 10, TRIODO 10 | -30 | -19,1 | -23,6 | -41 |
+  | neutro (5 / 4) | -40 | -55,4 | -83,1 | -124 |
+  | neutro (5 / 4) | -20 | -27,4 | -28,3 | -37 |
+  | SATURATION 10, normal | -30 | -45,6 | -73,5 | -92 |
+  | SATURATION 10, ALT | -30 | -38,2 | -65,5 | -79 |
+  (antes: H2 = zero em todas as linhas; H3 -55 a -35 dB no pentodo, a -40 dBFS: -55.) Em resumo: o PENTODE é par até
+  perto do limite (H2 domina H3 em 10 a 20 dB em níveis moderados) e vira ímpar ao limitar; o TRIODO polarizado quente
+  é ímpar-líder quando o pentodo o empurra (os dois no 10 a -40 dBFS: H3 17 dB acima do H2); o caminho paralelo é par
+  (H2 20 a 30 dB acima do H3), o ALT com 7 dB mais de H2. NOTA: a ideia de que o triodo é a válvula do 2o harmônico e
+  o ALT TUBE a mais ímpar foi COMPARADA com o manual e o manual manda: pentodo par, triodo terceira ordem. Custo (estéreo,
+  48 kHz): 0,38 % de um núcleo (antes ~0,3 %); o teste `cost` do plugin.
+- Custo (antes da mudança de som): 0,22 % de um núcleo estéreo a 48 kHz (melhor de três, máquina carregada; meta 3 %).
 - Face: 3U cheio (760 x 210). Legendas do manual; a cor da chapa, os botões e o medidor (30 segmentos ao vivo, sem escala)
   são escolhas do programa: NÃO medidos de foto (não houve foto usável aqui). A seletora METER é um seletor de três posições
   (o botão real cicla os mesmos três modos): um botão que cicla não passa no teste de um gesto, uma mudança. Teste de face

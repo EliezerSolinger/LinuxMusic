@@ -32,10 +32,31 @@
 //!
 //! - **Gains**: PENTODE 0 to +14 dB, TRIODE 0 to +12 dB, OUTPUT -24 to 0 dB (linear in the dial's dB). SATURATION: the
 //!   mix is the dial squared.
-//! - **Stages**: each is a gain into a shaper with a rail, `R * S(G * x / R)`, where `S` has slope 1 at zero (so the stage
-//!   is linear at small levels) and the shape is a tanh with a second-order term (even harmonics, asymmetric). The
-//!   PENTODE shape starts its harmonics early and clips gently (rail 1.2); the TRIODE saturates harder and sooner (rail
-//!   1.0). The 12AT7 path has rail 0.8; ALT doubles its drive (+6 dB) and makes its curve more asymmetric.
+//! - **Stages** (changed 2026-12-15; the earlier curves were `knee(z + a z|z|)`, an ODD function that made no even
+//!   harmonic at all, while the manual says the PENTODE makes "even order" harmonics and the TRIODE "third order"):
+//!   each is `R * S(G * x / R)`, where `S` is the STATIC TRANSFER CURVE of a real tube stage, AC coupled, scaled to unit
+//!   small-signal gain (so the levels at low drive are what they were) and with z = 1 where its slope has fallen to half.
+//!   The curve is made once per process in `Tables::new` by solving the stage's circuit (the desk's `TubeModel` with the
+//!   Koren triodes, and for the pentode the same equations in `circuit/devices.rs`) over the table's grid voltages, so the
+//!   audio path is the same table lookup as before (no libm, no allocation). The tubes:
+//!   - PENTODE: the manual names the 6U8A. Model `6U8A_P` (fitted to GE's and TungSol's operating points, see
+//!     `tests/tube_6u8a.rs`; no plate curves were published, the shape is Koren's with exponent 1.5), at 250 V, screen 110 V,
+//!     cathode 68 ohm (-0.92 V grid bias, the TungSol sheet's point), plate load 10 k with a 1 M coupling. Its curve is
+//!     asymmetric: 2nd harmonic -50 dB at -40 dBFS in, -43 dB at -30, -23 dB at -20 (H3 -77, -54, -24): even-led until it
+//!     clips.
+//!   - TRIODE: the manual does not name the tube (DEDUCED: a 12AX7, the manual's parallel-path tube, biased HOT: 300 V,
+//!     100 k, 330 ohm cathode, so it clips on both sides alike and its 3rd harmonic leads: "third order, grittier" is what the
+//!     manual says). Series with the pentode ("the pentode drive also pushes the triode harder"): both at 10, -40 dBFS in:
+//!     H2 -64, H3 -47.
+//!   - Parallel path: 12AX7 at 250 V, 100 k, 1.5 k (the 2016 manual's tube; rev 3.6 says 12AT7); ALT TUBE is the same tube
+//!     biased cold (2.7 k): more asymmetric, more 2nd harmonic (-38 against -46 dB at -30 dBFS with SATURATION 10).
+//!   Calibration: not fitted to a measurement of the unit (none is published); the numbers are the tube equations'
+//!   at those biases. They land where tube stages do: a triode stage at 0.3 of its headroom has H2 about -33 dB, H3 about
+//!   -60 dB. The rails keep the old peak levels: each table's output peaks, on average over its two sides, at the old
+//!   curves' peak (pentode 1.2, triode 0.77, parallel 0.8). A 3 Hz one-pole high-pass after the pentode and a 2 Hz one after
+//!   the output iron take out the DC an asymmetric curve makes (the stage is AC coupled; the iron's odd residual of an
+//!   asymmetric wave has a DC of its own); the other paths already had one (the output transformer's 8 Hz, the parallel
+//!   path's 20 Hz). DC at the output stays below -115 dBFS at hot levels.
 //! - **Transformers**: a 1-pole high-pass at 15 Hz (input) and 8 Hz (output), a second-order low-pass at 60 kHz (input) and
 //!   50 kHz (output). The iron is a residual on the low band only: the band below 120 Hz goes through `tanh` with a
 //!   knee (3.0 input, 1.6 output) and the residual `tanh(z) - z` is added back, so bass saturates first and the mids
@@ -47,16 +68,18 @@
 //! The sound is the same for the meter modes (the manual's modes are the display's). No wet/dry mix exists on the unit
 //! (none is in the manual, so none is in the plugin).
 
+use crate::circuit::devices::{Pentode, PENTODES};
 use crate::math::{cos, exp, pow, sin, tanh};
+use crate::tube::{Triode, TubeCircuit, TubeModel};
 
 /// The shaper tables cover z in [-DOMAIN, DOMAIN]: beyond it the curves are at their rails.
 const DOMAIN: f64 = 4.0;
 /// The table steps over the domain
 const STEPS: usize = 2048;
 /// The rails (the output's maximum in units of full scale) of the pentode, triode and 12AT7 stages
-const RAIL_PENTODE: f64 = 1.2;
-const RAIL_TRIODE: f64 = 1.0;
-const RAIL_12AT7: f64 = 0.8;
+const PEAK_PENTODE: f64 = 1.2;
+const PEAK_TRIODE: f64 = 0.77;
+const PEAK_12AX7: f64 = 0.8;
 /// The transformers' knees (the residual's `tanh` knee, full scale) and the band they saturate in (Hz)
 const KNEE_IN: f64 = 3.0;
 const KNEE_OUT: f64 = 1.6;
@@ -169,6 +192,8 @@ impl Default for Hg2Settings {
 #[derive(Debug)]
 struct Shaper {
     tab: Vec<f64>,
+    /// The rail the stage uses with this table: its nominal output peak over the table's own (mean) peak
+    rail: f64,
 }
 
 impl Shaper {
@@ -176,7 +201,16 @@ impl Shaper {
         let tab = (0..=STEPS)
             .map(|i| f(-DOMAIN + 2.0 * DOMAIN * i as f64 / STEPS as f64))
             .collect();
-        Self { tab }
+        Self { tab, rail: 1.0 }
+    }
+
+    /// A table of a tube stage's measured curve: its output peaks at @p peak (units of full scale) on average over
+    /// the two sides, whatever the tube's own swing
+    fn tube(f: impl Fn(f64) -> f64, peak: f64) -> Self {
+        let mut s = Self::new(f);
+        let mean = 0.5 * (s.tab[STEPS].abs() + s.tab[0].abs());
+        s.rail = peak / mean;
+        s
     }
 
     #[inline]
@@ -194,14 +228,76 @@ impl Shaper {
     }
 }
 
-/// The soft clip of the curves: `y / (1 + |y|^4)^(1/4)`. Slope 1 at zero and no cubic term, so a stage is clean well
-/// below its knee and saturates above it (ours: the shape, not a measured tube)
-fn knee(y: f64) -> f64 {
-    let y2 = y * y;
-    y / pow(1.0 + y2 * y2, 0.25)
+/// The stages' tube circuits (see the module header: which tubes, biases and loads, and what is deduced)
+/// The stages' coupling high-pass (Hz): the DC of an even curve out, nothing audible lost (the transformers' are at 8 and 15 Hz)
+const STAGE_HP_HZ: f64 = 3.0;
+const SUPPLY: f64 = 250.0;
+const COUPLING_LOAD: f64 = 1e6;
+
+fn bisect(f: impl Fn(f64) -> f64, mut low: f64, mut high: f64) -> f64 {
+    for _ in 0..44 {
+        let mid = 0.5 * (low + high);
+        if f(mid) < 0.0 {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    0.5 * (low + high)
 }
 
-/// The curves: slope 1 at zero, so each stage is linear at small levels; the second-order term is the tube's asymmetry
+/// The curve of a tube stage for the shaper: @p plate maps the grid's AC voltage to the plate's AC voltage (the AC
+/// coupled stage's static transfer). Normalised to unit small-signal gain, and with z = 1 at the input where the slope
+/// has fallen to half (the stage's "headroom"), so it is the same kind of axis as the old curves. The DC the even
+/// part makes is left in (the stage's output high-pass takes it out)
+fn stage_curve(plate: impl Fn(f64) -> f64) -> impl Fn(f64) -> f64 {
+    let step = 1e-3;
+    let gain = (plate(step) - plate(-step)) / (2.0 * step);
+    let clips_at = |direction: f64| {
+        let d = 0.02;
+        let mut v = d;
+        let mut here = plate(direction * v);
+        while v < 20.0 {
+            let next = plate(direction * (v + d));
+            if ((next - here) / (direction * d)).abs() < 0.5 * gain.abs() {
+                return v;
+            }
+            here = next;
+            v += d;
+        }
+        20.0
+    };
+    let vref = clips_at(1.0).min(clips_at(-1.0));
+    move |z| plate(z * vref) / (gain * vref)
+}
+
+/// A triode stage's plate AC voltage (12AT7 or 12AX7: Koren's parameters from the desk's gain stage), at the grid's
+/// AC voltage: the model's own load line, grid current and bias
+fn triode_stage(tube: Triode, supply: f64, plate_resistor: f64, cathode_resistor: f64) -> impl Fn(f64) -> f64 {
+    let model = TubeModel::new(TubeCircuit::new(tube, supply, plate_resistor, cathode_resistor, 22e-6));
+    move |v| f64::from(model.at(v as f32).plate)
+}
+
+/// A pentode stage's plate AC voltage at the grid's AC voltage: screen fixed (bypassed), cathode bypassed, the grid
+/// biased at @p bias and the plate on its load line through the coupling (the same solution as the triode's)
+fn pentode_stage(tube: Pentode, screen: f64, bias: f64, plate_resistor: f64) -> impl Fn(f64) -> f64 {
+    let load = plate_resistor * COUPLING_LOAD / (plate_resistor + COUPLING_LOAD);
+    let i0 = bisect(|i| i - tube.currents(bias, screen, SUPPLY - i * plate_resistor).plate, 0.0, SUPPLY / plate_resistor);
+    let v0 = SUPPLY - i0 * plate_resistor;
+    move |input| {
+        // A 68 k stopper with the grid's own current limits the positive swing
+        let stopper = 68e3;
+        let grid = bisect(
+            |g| g + stopper * tube.currents(g - 0.0 + bias, screen, v0).grid - (input + bias),
+            (input + bias).min(bias) - 2.0,
+            input + bias,
+        );
+        let vp = bisect(|v| v - v0 + load * (tube.currents(grid, screen, v).plate - i0), 0.0, v0 + load * i0);
+        vp - v0
+    }
+}
+
+/// The curves, as tables over z = G x / R
 #[derive(Debug)]
 struct Tables {
     pentode: Shaper,
@@ -213,16 +309,32 @@ struct Tables {
 }
 
 impl Tables {
+    /// The tables, built once for the process (they take some milliseconds: the stages' circuits are solved for them)
+    fn shared() -> &'static Tables {
+        static TABLES: std::sync::OnceLock<Tables> = std::sync::OnceLock::new();
+        TABLES.get_or_init(Tables::new)
+    }
+
     fn new() -> Self {
-        Self {
-            pentode: Shaper::new(|z| knee(z + 0.12 * z * z.abs())),
-            triode: Shaper::new(|z| knee(1.3 * z + 0.15 * z * z.abs()) / 1.3),
-            tube12: Shaper::new(|z| knee(z + 0.35 * z * z.abs())),
-            tube12_alt: Shaper::new(|z| knee(z + 0.6 * z * z.abs())),
+        let find = |name: &str| PENTODES.iter().find(|p| p.0 == name).expect("pentode").1;
+        // Each curve solves its tube's circuit over its table (the triodes' models take about 120 ms each): side by side
+        std::thread::scope(|scope| {
+            let triode = scope.spawn(|| Shaper::tube(stage_curve(triode_stage(AX7, 300.0, 100e3, 330.0)), PEAK_TRIODE));
+            let tube12 = scope.spawn(|| Shaper::tube(stage_curve(triode_stage(AX7, SUPPLY, 100e3, 1.5e3)), PEAK_12AX7));
+            let tube12_alt = scope.spawn(|| Shaper::tube(stage_curve(triode_stage(AX7, SUPPLY, 100e3, 2.7e3)), PEAK_12AX7));
+            let pentode = Shaper::tube(stage_curve(pentode_stage(find("6U8A_P"), 110.0, -0.92, 10e3)), PEAK_PENTODE);
+            Self {
+                pentode,
+                triode: triode.join().expect("the triode's curve"),
+                tube12: tube12.join().expect("the parallel path's curve"),
+                tube12_alt: tube12_alt.join().expect("the alt curve"),
             residual: Shaper::new(|z| tanh(z) - z),
-        }
+            }
+        })
     }
 }
+
+const AX7: Triode = Triode { mu: 100.0, ex: 1.4, kg1: 1060.0, kp: 600.0, kvb: 300.0, grid_to_plate: 1.7e-12, grid_to_cathode: 1.6e-12 };
 
 /// A second-order section (direct form I, normalised), in f64
 #[derive(Clone, Copy, Debug)]
@@ -357,6 +469,10 @@ struct Side {
     in_lf: OnePole,
     sat_filter: Biquad,
     sat_dc: OnePole,
+    /// The pentode stage's coupling: its even part's DC out
+    pentode_dc: OnePole,
+    /// After the output iron: its odd residual of an asymmetric wave has a DC of its own
+    out_dc: OnePole,
     air: Biquad,
     out_lp: Biquad,
     out_hp: OnePole,
@@ -416,6 +532,8 @@ impl Side {
             in_lf: OnePole::new(rate, LF_BAND_HZ),
             sat_filter: Biquad::bypass(),
             sat_dc: OnePole::new(rate, 20.0),
+            pentode_dc: OnePole::new(rate, STAGE_HP_HZ),
+            out_dc: OnePole::new(rate, 2.0),
             air: Biquad::bypass(),
             out_lp,
             out_hp: OnePole::new(rate, OUT_HP_HZ),
@@ -436,6 +554,8 @@ impl Side {
         self.in_hp.y = 0.0;
         self.in_lf.y = 0.0;
         self.sat_dc.y = 0.0;
+        self.pentode_dc.y = 0.0;
+        self.out_dc.y = 0.0;
         self.out_hp.y = 0.0;
         self.out_lf.y = 0.0;
         self.vu = 0.0;
@@ -446,7 +566,7 @@ impl Side {
 #[derive(Debug)]
 pub struct Hg2 {
     rate: f64,
-    tables: Tables,
+    tables: &'static Tables,
     sides: Vec<Side>,
     settings: Hg2Settings,
     applied: bool,
@@ -471,7 +591,7 @@ impl Hg2 {
     pub fn new(sample_rate: f64, channels: usize) -> Self {
         let mut unit = Self {
             rate: sample_rate,
-            tables: Tables::new(),
+            tables: Tables::shared(),
             sides: (0..channels.clamp(1, 2)).map(|_| Side::new(sample_rate)).collect(),
             settings: Hg2Settings::default(),
             applied: false,
@@ -574,7 +694,7 @@ impl Hg2 {
 
     /// One frame, in place: one sample per side (`frame.len()` is the channel count, 1 or 2)
     pub fn process(&mut self, frame: &mut [f32]) {
-        let t = &self.tables;
+        let t = self.tables;
         for (side, x) in self.sides.iter_mut().zip(frame.iter_mut()) {
             // The input transformer: a high-pass, the low-pass, the low band's iron
             let dry_in = f64::from(*x);
@@ -600,7 +720,7 @@ impl Hg2 {
                     side.sat_filter.process(v)
                 };
                 let shaper = if self.alt { &t.tube12_alt } else { &t.tube12 };
-                let s = RAIL_12AT7 * shaper.eval(self.sat_gain * f / RAIL_12AT7);
+                let s = shaper.rail * shaper.eval(self.sat_gain * f / shaper.rail);
                 sat_only = self.sat_amount * (s - side.sat_dc.lowpass(s));
                 m += sat_only;
             }
@@ -612,9 +732,10 @@ impl Hg2 {
             m *= self.drive;
 
             // The pentode, then the triode with AIR in its path, each a gain into a rail
-            let p = RAIL_PENTODE * t.pentode.eval(self.pentode_gain * m / RAIL_PENTODE);
+            let p = t.pentode.rail * t.pentode.eval(self.pentode_gain * m / t.pentode.rail);
+            let p = p - side.pentode_dc.lowpass(p);
             let p = if self.air_on { side.air.process(p) } else { p };
-            let q = RAIL_TRIODE * t.triode.eval(self.triode_gain * p / RAIL_TRIODE) * self.undrive;
+            let q = t.triode.rail * t.triode.eval(self.triode_gain * p / t.triode.rail) * self.undrive;
 
             // The passive output attenuation, then the output transformer
             let mut o = q * self.output_gain;
@@ -622,6 +743,7 @@ impl Hg2 {
             o -= side.out_hp.lowpass(o);
             let lf = side.out_lf.lowpass(o);
             o += KNEE_OUT * t.residual.eval(lf / KNEE_OUT);
+            o -= side.out_dc.lowpass(o);
             if self.chain_len > 0 || self.ext.is_some() {
                 o = side.calib.process(o);
             }
@@ -657,7 +779,9 @@ mod tests {
         let t = Tables::new();
         for s in [&t.pentode, &t.triode, &t.tube12, &t.tube12_alt] {
             assert!((s.eval(0.01) - 0.01).abs() < 2e-4);
-            assert!(s.eval(3.9).abs() <= 1.0 + 1e-9);
+            // The tube curves are asymmetric: the rail is their mean peak, one side swings further
+            assert!(s.rail * s.eval(3.9).abs() <= 1.4 && s.rail * s.eval(-3.9).abs() <= 1.4);
         }
     }
 }
+
