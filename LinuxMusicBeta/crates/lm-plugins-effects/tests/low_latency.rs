@@ -114,9 +114,6 @@ pub fn tone_and_rest(x: &[f32], hz: f64) -> (f64, f64) {
         im += f64::from(*v) * w.sin();
         total += f64::from(*v).powi(2);
     }
-    let tone = 2.0 * (re * re + im * im) / (n * n) * n / 2.0; // power of the fundamental times n
-    let tone_power = tone / n * 1.0;
-    let _ = tone_power;
     let fund = 2.0 * (re * re + im * im).sqrt() / n; // amplitude
     let fund_power = fund * fund / 2.0;
     let rest = (total / n - fund_power).max(1e-30);
@@ -818,5 +815,21 @@ mod pitch_family {
             let on = cpu_percent(&DESCRIPTOR, &[], &with(mode, "on"), false, 1);
             println!("CPU pitchfamily {mode} (mono): off {off:.2} %, on {on:.2} %");
         }
+    }
+}
+
+/// The vibrato's reported latency is a real fixed delay of the dry path (it is read `latency` behind the input), and
+/// the wet path swings about it: with no depth the wet comes out at the latency too (the rotary cabinet's is checked in
+/// tests/rotary_cab.rs). So the figure is the true fixed delay and is not changed.
+#[test]
+fn the_vibrato_latency_is_the_dry_paths_fixed_delay() {
+    use lm_plugins_effects::vibrato_doppler::DESCRIPTOR;
+    for (name, params) in [
+        ("dry", vec![("vibDry", 0.0), ("vibWet", -90.0), ("vibDepth", 20.0)]),
+        ("wet at no depth", vec![("vibDry", -90.0), ("vibWet", 0.0), ("vibDepth", 0.0)]),
+    ] {
+        let (delay, latency) = click_delay(&DESCRIPTOR, &params, &[("mode", "vibrato")], 2);
+        println!("vibratodoppler {name}: latency {latency}, click at +{delay}");
+        assert!((delay - i64::from(latency)).abs() <= 1, "{name}");
     }
 }
