@@ -5,6 +5,8 @@
 
 lm_plugin::contract_tests!(lm_plugins_analog::dd3::DESCRIPTOR, "dd3");
 
+mod common;
+
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -78,4 +80,100 @@ fn the_knobs_move_the_sound() {
 fn channels_do_not_mix() {
     let p = peak(state(&[]), 2, -20.0);
     assert!(p[0] > 0.01 && p[1] < 1e-4, "{p:?}");
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// LOW LATENCY: the unit at the host's rate (1x instead of 2x)
+
+fn d() -> &'static lm_plugin::Descriptor {
+    &lm_plugins_analog::dd3::DESCRIPTOR
+}
+
+/// Off is the sound the plugin made before the switch existed (hashes of two renders, kept from then)
+#[test]
+fn low_latency_off_is_the_old_sound() {
+    let st = Value::empty_object();
+    let a = common::fnv(&common::render(d(), &common::low(&st, false), common::material, 96000));
+    let b = common::fnv(&common::render(d(), &st, common::material, 96000));
+    assert_eq!(a, b);
+    assert_eq!(a, OLD_MATERIAL, "{a:016x}");
+    let p = common::fnv(&common::render(d(), &st, common::phrase, 96000));
+    assert_eq!(p, OLD_PHRASE, "{p:016x}");
+}
+const OLD_MATERIAL: u64 = 0x831d28cc7c71861e;
+const OLD_PHRASE: u64 = 0xde5b06ec6047ef00;
+
+/// The latency stays 0 in both modes: the dry signal goes straight, the wet one is an echo whose delay the half-band
+/// filters change by about a sample (the first echo's frame, measured: one sample earlier on)
+#[test]
+fn low_latency_reports_no_latency() {
+    let off = common::low(&Value::empty_object(), false);
+    let on = common::low(&Value::empty_object(), true);
+    assert_eq!(common::latency(d(), &off), 0);
+    assert_eq!(common::latency(d(), &on), 0);
+}
+
+/// What the mode costs: the sound stays within -20.0 dB (ESR, the delay aligned) of the full one, and the level
+/// of tones across the band is measured
+#[test]
+fn low_latency_deviation() {
+    let st = Value::empty_object();
+    let off = common::low(&st, false);
+    let on = common::low(&st, true);
+    for input in [common::material, common::phrase] {
+        let wet = |state: &Value| {
+            let mut out = common::render(d(), state, input, 96000);
+            for (c, ch) in out.iter_mut().enumerate() {
+                for (i, v) in ch.iter_mut().enumerate() {
+                    *v -= input(i as u64, c, 48000);
+                }
+            }
+            out
+        };
+        let (a, b) = (wet(&off), wet(&on));
+        let (esr, lag) = common::esr(&a, &b, 6);
+        eprintln!("dd3 low latency: ESR {esr:.1} dB, lag {lag}");
+        assert!(esr < -20.0 && lag == -1, "{esr} {lag}");
+    }
+    // (12 kHz, 50 dB down in the pedal's filters, is 1.5 dB lower on: the bilinear transform's warp at 2x)
+    for hz in [200.0, 1000.0, 4000.0, 8000.0] {
+        let f = tone(hz);
+        let wet = |state: &Value| -> Vec<f32> {
+            let out = common::render(d(), state, f, 96000);
+            out[0].iter().enumerate().map(|(i, v)| v - f(i as u64, 0, 48000)).collect()
+        };
+        let dev = common::bin_db(&wet(&on), f64::from(hz)) - common::bin_db(&wet(&off), f64::from(hz));
+        eprintln!("dd3 low latency: {hz} Hz: level {dev:+.2} dB");
+        assert!(dev.abs() < 1.0, "{hz}: {dev}");
+    }
+}
+
+fn tone(hz: f32) -> fn(u64, usize, u32) -> f32 {
+    static HZ: AtomicU32 = AtomicU32::new(0);
+    HZ.store(hz.to_bits(), Ordering::Relaxed);
+    fn f(x: u64, _: usize, rate: u32) -> f32 {
+        0.25 * lm_dsp::math::sinf(2.0 * std::f32::consts::PI * f32::from_bits(HZ.load(Ordering::Relaxed)) * x as f32 / rate as f32)
+    }
+    f
+}
+
+/// Changing the mode while playing: no click (the old units fade under the new ones for 15 ms)
+#[test]
+fn low_latency_switch_without_a_click() {
+    use lm_plugin::testing::Bench;
+    let st = Value::empty_object();
+    let mut bench = {
+        let (p, spec) = common::build(d(), &common::low(&st, false), 2);
+        Bench::effect(p, spec, 2, 0, common::phrase)
+    };
+    let before = bench.render(24000, 256, &[], false);
+    let (p, _) = common::build(d(), &common::low(&st, true), 2);
+    let (adopted, _old) = bench.replace(p, true);
+    assert_eq!(adopted, lm_render::Adopted::Yes);
+    let after = bench.render(24000, 256, &[], false);
+    let seam: Vec<f32> = before[0][23990..].iter().chain(&after[0][..64]).copied().collect();
+    let worst = seam.windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    let normal = before[0][12000..24000].windows(2).fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+    eprintln!("dd3 switch: seam step {worst:.4}, normal step {normal:.4}");
+    assert!(worst < 1.5 * normal + 0.01, "{worst} vs {normal}");
 }

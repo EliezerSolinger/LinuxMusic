@@ -1,6 +1,7 @@
 {
   "plugin:dd3": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "d_time": 300.0,
         "e_level": 0.5,
@@ -8,6 +9,6 @@
         "f_back": 0.3
       }
     },
-    "version": 1
+    "version": 2
   }
 }

@@ -19,7 +19,9 @@ use crate::oversampling::{Downsampler, Upsampler};
 
 /// Volts of a sample of 1, at the input and the output
 pub const VOLTS_PER_UNIT: f64 = 1.0;
+/// The oversampling of the normal mode (the low-latency mode runs at twice the host's rate)
 const OVERSAMPLING: usize = 4;
+const OVERSAMPLING_LOW: usize = 2;
 
 // The parts (`spice/dd3.cir`)
 const C_IN: f64 = 1e-6;
@@ -158,6 +160,13 @@ impl AnalogPath {
 }
 
 /// A soft clip: x / (1 + |x / v|^n)^(1/n)
+/// [`clip`] for n = 6 with one power instead of a power, a logarithm and an exponential (the low-latency mode's)
+#[inline]
+fn clip6(x: f64, v: f64) -> f64 {
+    let u2 = (x / v) * (x / v);
+    x * crate::math::pow(1.0 + u2 * u2 * u2, -1.0 / 6.0)
+}
+
 #[inline]
 fn clip(x: f64, v: f64, n: f64) -> f64 {
     x * crate::math::exp(-crate::math::log(1.0 + crate::math::pow((x / v).abs(), n)) / n)
@@ -204,6 +213,10 @@ pub struct Dd3 {
     feedback: f64,
     up: Upsampler<2>,
     down: Downsampler<2>,
+    /// The low-latency mode's pair, one stage (2x)
+    up_low: Upsampler<1>,
+    down_low: Downsampler<1>,
+    low_latency: bool,
     engaged: f32,
     step: f32,
     settings: Dd3Settings,
@@ -212,7 +225,14 @@ pub struct Dd3 {
 impl Dd3 {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
-        let rate = sample_rate * OVERSAMPLING as f64;
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode runs the unit at 2x instead of 4x: one half-band stage instead of two (a shorter delay), half
+    /// the filters, the compander and the converter's solves, and a cheaper soft clip; the aliasing of the summing
+    /// stage's clip and of the compander's gain is higher
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        let rate = sample_rate * if low_latency { OVERSAMPLING_LOW } else { OVERSAMPLING } as f64;
         let mut d = Self {
             rate,
             analog: AnalogPath::new(rate),
@@ -229,6 +249,9 @@ impl Dd3 {
             feedback: 0.0,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
+            up_low: Upsampler::new(sample_rate as f32),
+            down_low: Downsampler::new(sample_rate as f32),
+            low_latency,
             engaged: 1.0,
             step: (1.0 / (0.001 * sample_rate)) as f32,
             settings: Dd3Settings { e_level: -1.0, f_back: -1.0, d_time: -1.0, engaged: true },
@@ -266,6 +289,8 @@ impl Dd3 {
         self.clock = self.target;
         self.up.reset();
         self.down.reset();
+        self.up_low.reset();
+        self.down_low.reset();
     }
 
     /// The converter: the volts to a 12-bit code and back
@@ -279,7 +304,8 @@ impl Dd3 {
     /// One sample of the pedal at the oversampled rate: the input in volts, the delayed signal out in volts
     #[inline]
     fn wet(&mut self, x: f64) -> f64 {
-        let sum = clip(x + self.settings.f_back.clamp(0.0, 1.0) * FEEDBACK_MAX * self.feedback, SWING, 6.0);
+        let drive = x + self.settings.f_back.clamp(0.0, 1.0) * FEEDBACK_MAX * self.feedback;
+        let sum = if self.low_latency { clip6(drive, SWING) } else { clip(drive, SWING, 6.0) };
         let a = self.analog.input(sum);
         // the compressor: the gain from the envelope, half of it in dB
         let env = self.compress.run(a).max(ENV_FLOOR);
@@ -311,11 +337,16 @@ impl Dd3 {
         let target = if self.settings.engaged { 1.0 } else { 0.0 };
         self.engaged += (target - self.engaged).clamp(-self.step, self.step);
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
-        for sample in buffer.iter_mut().take(OVERSAMPLING) {
+        let os = if self.low_latency { OVERSAMPLING_LOW } else { OVERSAMPLING };
+        if self.low_latency {
+            self.up_low.process(&mut buffer, *x);
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
+        for sample in buffer.iter_mut().take(os) {
             *sample = (self.wet(f64::from(*sample) * VOLTS_PER_UNIT) / VOLTS_PER_UNIT) as f32;
         }
-        let wet = self.down.process(&mut buffer);
+        let wet = if self.low_latency { self.down_low.process(&mut buffer) } else { self.down.process(&mut buffer) };
         *x = dry + wet * self.settings.e_level.clamp(0.0, 1.0) as f32 * self.engaged;
     }
 }
