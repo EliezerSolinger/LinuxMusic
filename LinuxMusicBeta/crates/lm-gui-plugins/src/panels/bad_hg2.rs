@@ -1,12 +1,12 @@
-//! Black Box Analog Design HG-2 (lm-plugins-analog `bad-hg2`): a 3U full-width panel (the artwork:
-//! `assets-src/bad-hg2/faceplate.py`; the layout from the maker's manual, the plate's colour and the knobs not measured
-//! from a photograph). PENTODE, TRIODE, OUTPUT and SATURATION dials, SAT. FREQ (a three-position bar), the L and R TRIM,
-//! the IN/OUT, ALT TUBE and AIR keys, and the METER selector (its three modes, as the manual's METER button cycles them:
-//! a three-position selector here, since a press that cycles cannot be one gesture, one change).
+//! Black Box Analog Design HG-2 (lm-plugins-analog `bad-hg2`): a 3U full-width panel (the real unit is 3U, 19 inch; the
+//! artwork: `assets-src/bad-hg2/faceplate.py`, drawn from the maker's own front photograph, looked at only). PENTODE,
+//! TRIODE and OUTPUT dials, the SATURATION and SAT. FREQ pointer knobs (the latter's three stops), the L and R
+//! TRIM (the unit has one TRIM knob; the plugin has the two sides' trims, so two small knobs under TRIODE/OUTPUT), the blue IN/OUT, ALT TUBE
+//! and AIR lamp buttons, and the two vertical segment meters with the round METER button under them (it cycles VU,
+//! VU/PEAK and CENTER, as the manual's button does).
 //!
-//! The meter is a live bar of 30 segments with no scale, as the manual says the unit's meter has (the sound does not
-//! change with its mode: VU, VU/PEAK or CENTER only moves the lit segments). The POWER switch and BYPASS are not
-//! drawn: the plugin is always on and the host does the bypass.
+//! The twin meters are live (the frame's two VU values, 40 segments each, no scale as the manual says). POWER and BYPASS
+//! are in the artwork only: the plugin is always on and the host does the bypass.
 
 use std::sync::LazyLock;
 
@@ -24,57 +24,62 @@ static FRONT: Asset = asset!("bad-hg2/front.svg");
 pub static ASSETS: &[&Asset] = &[&FRONT];
 
 /// The places (faceplate.py's output)
-const SAT_FREQ: (f32, f32) = (112.0, 98.0);
-const PENTODE: (f32, f32) = (236.0, 98.0);
-const TRIODE: (f32, f32) = (556.0, 98.0);
-const OUTPUT: (f32, f32) = (650.0, 98.0);
-const SATURATION: (f32, f32) = (214.0, 170.0);
-const TRIM_L: (f32, f32) = (510.0, 170.0);
-const TRIM_R: (f32, f32) = (580.0, 170.0);
-const METER_SEL: (f32, f32) = (480.0, 98.0);
-/// The keys: parameter, legend, place (IN/OUT, ALT TUBE, AIR: toggles)
-const KEYS: [(&str, (f32, f32)); 3] = [("sat_on", (112.0, 170.0)), ("alt", (316.0, 170.0)), ("air", (410.0, 170.0))];
-const KEY: f32 = 18.0;
-/// The meter's window (top-left, size); the segments' count
-const WINDOW: (f32, f32) = (300.0, 36.0);
-const WINDOW_SIZE: (f32, f32) = (152.0, 70.0);
-const SEGMENTS: usize = 30;
+const SAT_FREQ: (f32, f32) = (136.0, 68.0);
+const PENTODE: (f32, f32) = (208.0, 104.0);
+const TRIODE: (f32, f32) = (552.0, 102.0);
+const OUTPUT: (f32, f32) = (671.0, 102.0);
+const SATURATION: (f32, f32) = (136.0, 152.0);
+/// The TRIM knob's place (the unit's one knob balances L and R: here the two trims are two small knobs under it)
+const TRIM_L: (f32, f32) = (596.0, 160.0);
+const TRIM_R: (f32, f32) = (624.0, 160.0);
+/// The keys: parameter, place (IN/OUT, ALT TUBE, AIR: blue lamp buttons toggling; METER: the round button cycling)
+const KEYS: [(&str, (f32, f32)); 4] =
+    [("sat_on", (86.0, 175.0)), ("alt", (190.0, 175.0)), ("air", (552.0, 175.0)), ("meter", (380.0, 166.0))];
+const KEY: f32 = 20.0;
+/// The meters (top-left, size): two bars side by side; the segments' count
+const WINDOW: (f32, f32) = (366.0, 32.0);
+const WINDOW_SIZE: (f32, f32) = (26.0, 122.0);
+const SEGMENTS: usize = 40;
 /// The level the bar's ends read (dBFS): the bottom segment at -36, the top at +6
 const BOTTOM_DB: f32 = -36.0;
 const SPAN_DB: f32 = 42.0;
 
 const SAT_FREQ_NAMES: [&str; 3] = ["(LOW)", "(FLAT)", "(HIGH)"];
-const METER_MODES: [&str; 3] = ["VU", "VU/PEAK", "CENTER"];
 
 fn sat_freq_text(v: f64) -> String {
     let i = v.round().clamp(0.0, 2.0) as usize;
     format!(" {}", SAT_FREQ_NAMES[i])
 }
 
-fn meter_text(v: f64) -> String {
-    let i = v.round().clamp(0.0, 2.0) as usize;
-    format!(" ({})", METER_MODES[i])
-}
-
 fn bounds_of(at: (f32, f32), size: f32) -> (f32, f32) {
     (at.0 - size / 2.0, at.1 - size / 2.0)
 }
 
-/// The key's lens: amber and lit when the parameter is on, a dull cream when off (the cap in the artwork)
+/// The key's lens: a blue lamp, bright when the parameter is on and a dull dark blue when off; the METER's is a plain
+/// round button with a small lamp lit in the mode's step
 fn draw_key(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let (key, _) = KEYS[cx.tag as usize];
-    let on = (cx.param)(key) >= 0.5;
     let (x, y) = (cx.w / 2.0, cx.h / 2.0);
-    let half = KEY / 2.0;
-    let lens = half - 2.4;
-    if on {
-        c.fill_rrect(x - lens - 1.2, y - lens - 1.2, 2.0 * lens + 2.4, 2.0 * lens + 2.4, 2.0, &Paint::Solid(Rgba::alpha(255, 170, 40, 70)));
-        c.fill_rrect(x - lens, y - lens, 2.0 * lens, 2.0 * lens, 1.2, &Paint::Solid(Rgba::rgb(255, 196, 92)));
-        c.fill_rrect(x - lens + 1.4, y - lens + 1.4, 2.0 * lens - 2.8, 2.0 * lens - 2.8, 1.0, &Paint::Solid(Rgba::rgb(255, 232, 170)));
-    } else {
-        c.fill_rrect(x - lens, y - lens, 2.0 * lens, 2.0 * lens, 1.2, &Paint::Solid(Rgba::rgb(196, 180, 150)));
+    if key == "meter" {
+        c.fill_circle(x, y, 6.5, &Paint::Solid(Rgba::rgb(8, 8, 10)));
+        c.fill_circle(x, y, 5.0, &Paint::Solid(Rgba::rgb(30, 30, 34)));
+        let mode = (cx.param)("meter").round().clamp(0.0, 2.0) as usize;
+        for m in 0..3 {
+            let lit = if m == mode { Rgba::rgb(90, 140, 255) } else { Rgba::rgb(20, 22, 40) };
+            c.fill_circle(x - 6.0 + 6.0 * m as f32, y + 9.5, 1.3, &Paint::Solid(lit));
+        }
+        return;
     }
-    c.fill_rect(x - half + 1.0, y - half + 0.6, KEY - 2.0, 1.0, Rgba::alpha(255, 255, 255, 120));
+    let on = (cx.param)(key) >= 0.5;
+    let r = KEY / 2.0 - 1.5;
+    if on {
+        c.fill_circle(x, y, r + 3.0, &Paint::Solid(Rgba::alpha(60, 110, 255, 50)));
+        c.fill_circle(x, y, r, &Paint::Solid(Rgba::rgb(47, 86, 238)));
+        c.fill_circle(x, y - 1.5, r * 0.55, &Paint::Solid(Rgba::rgb(159, 192, 255)));
+    } else {
+        c.fill_circle(x, y, r, &Paint::Solid(Rgba::rgb(18, 24, 60)));
+        c.fill_circle(x, y - 1.5, r * 0.45, &Paint::Solid(Rgba::rgb(34, 46, 110)));
+    }
 }
 
 fn key_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
@@ -84,14 +89,18 @@ fn key_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
 /// A press toggles the key
 fn key_press(cx: &SurfaceCx<'_>, _: usize, _: f32, _: f32) -> Vec<(&'static str, f64)> {
     let (key, _) = KEYS[cx.tag as usize];
+    if key == "meter" {
+        // the button cycles the three modes
+        return vec![(key, ((cx.base)(key).round() + 1.0) % 3.0)];
+    }
     vec![(key, if (cx.base)(key) >= 0.5 { 0.0 } else { 1.0 })]
 }
 
 fn key_surface(i: usize) -> SurfaceSpec {
     let (key, _) = KEYS[i];
     SurfaceSpec {
-        w: KEY + 4.0,
-        h: KEY + 4.0,
+        w: KEY + 6.0,
+        h: KEY + 6.0,
         primary: key,
         reads: std::slice::from_ref(&KEYS[i].0),
         field_reads: &[],
@@ -111,49 +120,47 @@ fn key_surface(i: usize) -> SurfaceSpec {
     }
 }
 
-/// The louder side's level (dBFS: the frame's VU of each side), the segments it lights (0 to 30)
-fn lit(frame: &[f32]) -> usize {
-    let level = frame.iter().copied().filter(|v| v.is_finite()).fold(BOTTOM_DB, f32::max);
+/// A side's level (dBFS: the frame's VU of that side), the segments it lights (0 to SEGMENTS)
+fn lit(frame: &[f32], side: usize) -> usize {
+    let level = frame.get(side).copied().filter(|v| v.is_finite()).unwrap_or(BOTTOM_DB).max(BOTTOM_DB);
     (((level - BOTTOM_DB) / SPAN_DB) * SEGMENTS as f32).round().clamp(0.0, SEGMENTS as f32) as usize
 }
 
-/// The segments' colour: green up to -6 dBFS, amber to 0, red above
+/// The segments' colour: blue as on the unit, the top ones brighter
 fn segment_colour(db: f32) -> Rgba {
     if db < -6.0 {
-        Rgba::rgb(70, 210, 100)
+        Rgba::rgb(48, 96, 255)
     } else if db < 0.0 {
-        Rgba::rgb(240, 180, 50)
+        Rgba::rgb(110, 160, 255)
     } else {
-        Rgba::rgb(235, 70, 60)
+        Rgba::rgb(210, 230, 255)
     }
 }
 
 fn draw_meter(c: &mut Canvas, cx: &SurfaceCx<'_>) {
-    let n = lit(cx.frame);
     let mode = (cx.param)("meter").round().clamp(0.0, 2.0) as usize;
-    let pad = 8.0;
-    let gap = 1.2;
-    let width = (cx.w - 2.0 * pad - gap * (SEGMENTS as f32 - 1.0)) / SEGMENTS as f32;
-    let (top, height) = (10.0, cx.h - 26.0);
-    for i in 0..SEGMENTS {
-        // CENTER lights outward from the middle; the others from the left
-        let on = if mode == 2 {
-            let half = SEGMENTS / 2;
-            let dist = if i < half { half - 1 - i } else { i - half };
-            dist < n / 2 + 1 && n > 0
-        } else {
-            i < n
-        };
-        let x = pad + i as f32 * (width + gap);
-        let db = BOTTOM_DB + SPAN_DB * (i as f32 + 0.5) / SEGMENTS as f32;
-        let colour = if on { segment_colour(db) } else { Rgba::alpha(255, 255, 255, 18) };
-        c.fill_rect(x, top, width, height, colour);
-    }
-    // the mode's lamps, under the bar, lit for the mode in use
-    for (m, _) in METER_MODES.iter().enumerate() {
-        let x = pad + m as f32 * 36.0;
-        let lamp = if m == mode { Rgba::rgb(255, 196, 92) } else { Rgba::alpha(255, 255, 255, 30) };
-        c.fill_rrect(x, cx.h - 8.0, 6.0, 3.0, 1.0, &Paint::Solid(lamp));
+    let bar_w = 9.0;
+    let pitch = cx.h / SEGMENTS as f32;
+    for side in 0..2 {
+        let n = lit(cx.frame, side);
+        let x = side as f32 * (cx.w - bar_w);
+        for i in 0..SEGMENTS {
+            // segment 0 is the bottom. VU/PEAK also lights the segment above the level; CENTER lights outward from
+            // the middle
+            let on = match mode {
+                2 => {
+                    let half = SEGMENTS / 2;
+                    let dist = if i < half { half - 1 - i } else { i - half };
+                    n > 0 && dist < n / 2 + 1
+                }
+                1 => i < n || (n > 0 && i == n + 1),
+                _ => i < n,
+            };
+            let y = cx.h - (i as f32 + 1.0) * pitch + 0.45;
+            let db = BOTTOM_DB + SPAN_DB * (i as f32 + 0.5) / SEGMENTS as f32;
+            let colour = if on { segment_colour(db) } else { Rgba::alpha(40, 70, 190, 40) };
+            c.fill_rect(x, y, bar_w, pitch - 0.9, colour);
+        }
     }
 }
 
@@ -198,18 +205,18 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         controls.push(k);
     };
     add("sat_freq", AnalogKnob::PultecBar, SAT_FREQ, 1.0, "Sat. freq.", "Sat. freq.:", "", Some(sat_freq_text));
-    add("pentode", AnalogKnob::Urei1176Large, PENTODE, 0.1, "Pentode", "Pentode:", "", None);
-    add("triode", AnalogKnob::Urei1176Large, TRIODE, 0.1, "Triode", "Triode:", "", None);
-    add("output", AnalogKnob::Urei1176Large, OUTPUT, 0.1, "Output", "Output:", "", None);
-    add("saturation", AnalogKnob::Urei1176Large, SATURATION, 0.1, "Saturation", "Saturation:", "", None);
-    add("meter", AnalogKnob::Urei1176Small, METER_SEL, 1.0, "Meter mode", "Meter mode:", "", Some(meter_text));
+    add("pentode", AnalogKnob::Altec436Volume, PENTODE, 0.1, "Pentode", "Pentode:", "", None);
+    add("triode", AnalogKnob::Altec436Volume, TRIODE, 0.1, "Triode", "Triode:", "", None);
+    add("output", AnalogKnob::Altec436Volume, OUTPUT, 0.1, "Output", "Output:", "", None);
+    add("saturation", AnalogKnob::PultecBar, SATURATION, 0.1, "Saturation", "Saturation:", "", None);
     add("trim_l", AnalogKnob::Urei1176Small, TRIM_L, 0.01, "Left trim", "Left trim:", "dB", None);
     add("trim_r", AnalogKnob::Urei1176Small, TRIM_R, 0.01, "Right trim", "Right trim:", "dB", None);
     for (i, (key, at)) in KEYS.iter().enumerate() {
-        let (x, y) = bounds_of(*at, KEY);
+        let (x, y) = bounds_of(*at, KEY + 6.0);
         let name = match *key {
             "sat_on" => "In/out",
             "alt" => "Alt tube",
+            "meter" => "Meter mode",
             _ => "Air",
         };
         controls.push(surface(key_surface(i), key, x, y, name));
@@ -220,7 +227,7 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         size: rack_size(3, RackWidth::Full),
         background: Some(&FRONT),
         view_backgrounds: &[],
-        fill: 0x2b2c2f,
+        fill: 0x1a1a1c,
         controls,
         labels: vec![],
         file_drop: None,
