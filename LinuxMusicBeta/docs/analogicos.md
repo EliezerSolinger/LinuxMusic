@@ -1033,3 +1033,13 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
     mesma, o transitório não); graves leem mais quentes (a ondulação do retificador, 100 Hz lê o pico, +3 dB) e ataques
     lentos leem mais baixo, como um log depois de retificador, mas a calibração é a 1 kHz e os números de um 4000 G
     medido não foram comparados; o ruído (-86 dBu) é nosso, não da folha da SSL.
+  - Face: 2U cheio (760 x 140), `panels/ssl_bus_comp.rs` e `assets-src/ssl-bus-comp/faceplate.py`, em vetor a partir da foto
+    de produto do compressor G series (XLogic) da SSL (vista, nunca copiada: cores da chapa prata ~190,191,195, capas azuis
+    ~55,110,165 sobre saias prateadas, botões de tecla âmbar, medidor preto "COMPRESSION" 0 a 20 dB, legendas em caixa alta
+    cinza-escuro) e do painel do módulo G-COMP da série 500 (legendas dos passos). O nome do fabricante é só texto gravado,
+    sem logotipo. Fotos de referência fora do repositório (scratchpad). Joias: THRESHOLD -15 a +10, ATTACK 6 passos, RATIO 3
+    passos (-50, 0, +50 graus), RELEASE 5 passos com AUTO, MAKE-UP -5 a +15, HP do sidechain 0 a 300 Hz (nosso, no lugar do
+    EXTERNAL SIDE-CHAIN e do AUTO FADE da unidade), teclas COMPRESSOR (`in`) e STEREO LINK (`link`, nossa); ao vivo: o
+    ponteiro do medidor (redução do canal mais forte, balística de VU). Não fiel: sem a chapa escovada nem o relevo da
+    moldura do medidor, a escala e as marcas dos botões menores que na foto, a seção AUTO FADE e a tecla EXTERNAL SIDE-CHAIN
+    ausentes, a face do medidor sem o "dB" gravado em relevo; sem verso (o plugin não tem o transformador do 2500).

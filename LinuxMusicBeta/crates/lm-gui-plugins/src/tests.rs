@@ -949,6 +949,11 @@ fn api550b(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn ssl_bus_comp(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::ssl_bus_comp::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn api2500(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::api2500::DESCRIPTOR);
 }

@@ -268,7 +268,7 @@ mod rack_tests {
         for id in plugins_with_panels() {
             let unit = match id {
                 "la2a" => Some((3, RackWidth::Full)),
-                "urei1176" | "neve33609" => Some((2, RackWidth::Full)),
+                "urei1176" | "neve33609" | "ssl-bus-comp" => Some((2, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" | "vx2000" | "mdx1400" | "distressor" => Some((1, RackWidth::Full)),
                 "pultec-eqp1a" | "pultec-meq5" | "fender6g15" => Some((3, RackWidth::Full)),

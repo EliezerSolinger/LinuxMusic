@@ -14,7 +14,8 @@
 use std::any::Any;
 
 use lm_base::Result;
-use lm_dsp::analog::ssl_bus::{ATTACK_MARKS, RATIO_MARKS, RELEASE_MARKS, Release, SslBus, SslBusSettings};
+pub use lm_dsp::analog::ssl_bus::{ATTACK_MARKS, RATIO_MARKS, RELEASE_MARKS};
+use lm_dsp::analog::ssl_bus::{Release, SslBus, SslBusSettings};
 use lm_plugin::instrument::GRID;
 use lm_plugin::{BuildContext, Descriptor, DisplaySpec, PluginKind, Ports, StateView, TestHints, Velocity};
 use lm_render::{Adopted, EventKind, ProcessContext, Processor};

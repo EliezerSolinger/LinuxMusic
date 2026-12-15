@@ -55,6 +55,10 @@ pub enum AnalogKnob {
     /// The API 2500+'s big knobs (ATTACK, RATIO, RELEASE, L/R LINK): a silver pointer knob with a black cap; its seven
     /// positions at -105 to +105 degrees, 35 apart (the knob snaps to them)
     Api2500Big,
+    /// The SSL G series compressor's knobs: a white-silver ribbed skirt under a blue cap, a white pointer line across
+    /// the cap; the RATIO's is the same on its three stops (-50, 0 and +50 degrees)
+    SslBlue,
+    SslBlueRatio,
     /// Its THRESH and VARIABLE release: the same, small, a grey cap (THRESH is drawn turned the other way: +20 dB
     /// at the left)
     Api2500Small,
@@ -110,6 +114,7 @@ impl AnalogKnob {
             | AnalogKnob::NeveGain
             | AnalogKnob::NeveRatio => (26.0, 26.0),
             AnalogKnob::Api2500Big => (34.0, 34.0),
+            AnalogKnob::SslBlue | AnalogKnob::SslBlueRatio => (30.0, 30.0),
             AnalogKnob::Api2500Small | AnalogKnob::Api2500Thresh | AnalogKnob::Api2500Red | AnalogKnob::Api2500Blue => {
                 (28.0, 28.0)
             }
@@ -347,6 +352,46 @@ fn api_fluted(c: &mut Canvas, center: (f32, f32), r: f32, angle: f32, cap: Rgba,
         inner,
         &Paint::Radial { cx: cx - inner * 0.35, cy: cy - inner * 0.45, radius: inner * 1.6, stops: vec![(0.0, top), (1.0, cap)] },
     );
+}
+
+/// An SSL G series compressor knob: a white-silver skirt with fine ribs, its cap blue with a white pointer line
+fn ssl_knob(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    let r = 13.5;
+    shadow(c, cx, cy, r, 0.9);
+    let dim = if enabled { 1.0 } else { 0.75 };
+    let grey = |v: f32| Rgba { r: v * dim / 255.0, g: v * dim / 255.0, b: v * dim / 255.0, a: 1.0 };
+    c.fill_circle(
+        cx,
+        cy,
+        r,
+        &Paint::Radial {
+            cx: cx - r * 0.3,
+            cy: cy - r * 0.4,
+            radius: r * 2.0,
+            stops: vec![(0.0, grey(246.0)), (0.55, grey(206.0)), (1.0, grey(140.0))],
+        },
+    );
+    for k in 0..48 {
+        let a = k as f32 * 7.5;
+        c.line(polar(center, a, r - 2.2), polar(center, a, r - 0.4), 0.45, Cap::Flat, &Paint::Solid(Rgba::alpha(90, 92, 98, 90)));
+    }
+    c.arc(cx - r + 0.5, cy - r + 0.5, 2.0 * r - 1.0, 110.0, 70.0, 0.8, Cap::Round, Rgba::alpha(255, 255, 255, 170));
+    let cap = r * 0.68;
+    c.fill_circle(cx, cy, cap + 0.7, &Paint::Solid(grey(96.0)));
+    c.fill_circle(
+        cx,
+        cy,
+        cap,
+        &Paint::Radial {
+            cx: cx - cap * 0.35,
+            cy: cy - cap * 0.45,
+            radius: cap * 1.8,
+            stops: vec![(0.0, Rgba::rgb(138, 178, 214)), (0.45, Rgba::rgb(62, 118, 172)), (1.0, Rgba::rgb(40, 84, 134))],
+        },
+    );
+    let color = Rgba { a: if enabled { 1.0 } else { 0.7 }, ..Rgba::hex(0xf6f6f2) };
+    c.line(polar(center, angle, cap * 0.1), polar(center, angle, cap * 1.0), 1.7, Cap::Round, &Paint::Solid(color));
 }
 
 /// A black pointer knob: a round hub and a tapering bar, its tip at `angle`
@@ -854,6 +899,11 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             // Seven positions: the travel's seven stops, 35 degrees apart about the top
             let stop = ((angle as f32 + 135.0) / 45.0).round().clamp(0.0, 6.0);
             api_fluted(c, center, 12.5, -105.0 + 35.0 * stop, Rgba::rgb(14, 14, 16), 0.68, enabled)
+        }
+        AnalogKnob::SslBlue => ssl_knob(c, center, angle as f32, enabled),
+        AnalogKnob::SslBlueRatio => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
+            ssl_knob(c, center, (stop - 1.0) * 50.0, enabled)
         }
         AnalogKnob::Api2500Small => api_fluted(c, center, 10.0, angle as f32, Rgba::rgb(138, 160, 200), 0.62, enabled),
         AnalogKnob::Api2500Thresh => api_fluted(c, center, 10.0, -(angle as f32), Rgba::rgb(138, 160, 200), 0.62, enabled),
