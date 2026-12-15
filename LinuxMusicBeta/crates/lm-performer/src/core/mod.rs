@@ -90,6 +90,9 @@ pub struct Performer<F: Family> {
     live_held: [Option<(ScoreNote, F::Cand)>; 128],
     /// The identity of the next live note (live notes are numbered: each has its own dice and its own gestures).
     live_seq: u64,
+    /// The start of the generation (the seek point): the notes before it are the look-behind, replayed silently; the notes
+    /// from it on are decided, whatever block the warm-up is spread over.
+    seek_from: SampleTime,
 }
 
 impl<F: Family> fmt::Debug for Performer<F> {
@@ -141,6 +144,7 @@ impl<F: Family> Performer<F> {
             counters: Counters::default(),
             live_held: [None; 128],
             live_seq: 0,
+            seek_from: 0,
         }
     }
 
@@ -224,6 +228,7 @@ impl<F: Family> Performer<F> {
     pub fn feed(&mut self, w: &Window<'_>, block_end: SampleTime, snap: &F::Snapshot) {
         if self.generation != Some(w.generation) {
             self.jump(w.generation);
+            self.seek_from = w.from;
         }
         if w.truncated {
             self.counters.truncated_blocks = self.counters.truncated_blocks.saturating_add(1);
@@ -235,7 +240,7 @@ impl<F: Family> Performer<F> {
         while let Some(idx) = notes.first_undecided(self.committed) {
             let (first, _) = notes.step_at(idx, self.chord);
             let silent = if self.warming {
-                if first.start < w.from {
+                if first.start < self.seek_from {
                     true
                 } else {
                     self.warming = false;
@@ -259,9 +264,10 @@ impl<F: Family> Performer<F> {
             let committed_at = first.notes()[first.count - 1].start;
             let committed_end = first.end;
             let Performer { setup, habits, state, queue, counters, hum, .. } = self;
-            let mut sink = ActionSink::new(queue);
-            let target = if silent { None } else { Some(&mut sink) };
-            let chosen = decide::<F>(setup, habits, state, snap, hum, &horizon[..n], target, counters);
+            // a silent decision realises too (the hand state moves as it does when the actions are kept), into a sink
+            // that discards
+            let mut sink = if silent { ActionSink::discard() } else { ActionSink::new(queue) };
+            let chosen = decide::<F>(setup, habits, state, snap, hum, &horizon[..n], &mut sink, counters);
             counters.unplayable = counters.unplayable.saturating_add(unplayable_of::<F>(chosen.as_ref()));
             counters.refused = counters.refused.saturating_add(sink.refused());
             self.committed = Some(committed_at);
@@ -311,8 +317,7 @@ impl<F: Family> Performer<F> {
         };
         let Performer { setup, habits, state, queue, counters, hum, .. } = self;
         let mut sink = ActionSink::new(queue);
-        let chosen =
-            decide::<F>(setup, habits, state, snap, hum, std::slice::from_ref(&step), Some(&mut sink), counters);
+        let chosen = decide::<F>(setup, habits, state, snap, hum, std::slice::from_ref(&step), &mut sink, counters);
         counters.refused = counters.refused.saturating_add(sink.refused());
         self.committed_end = Some(now);
         match chosen {

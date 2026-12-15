@@ -134,7 +134,7 @@ pub(crate) fn decide<F: Family>(
     snap: &F::Snapshot,
     hum: &Humaniser,
     horizon: &[Step],
-    sink: Option<&mut ActionSink<'_, F::Action>>,
+    sink: &mut ActionSink<'_, F::Action>,
     counters: &mut Counters,
 ) -> Option<F::Cand> {
     let mut cands = [[F::Cand::default(); CAND_CAP]; MAX_HORIZON];
@@ -213,10 +213,8 @@ pub(crate) fn decide<F: Family>(
     counters.record(edges);
 
     let chosen = cands[0][path[0]];
-    if let Some(sink) = sink {
-        let next = (steps > 1).then(|| (&horizon[1], &cands[1][path[1]]));
-        F::realise(setup, habits, st, &horizon[0], &chosen, next, snap, hum, sink);
-    }
+    let next = (steps > 1).then(|| (&horizon[1], &cands[1][path[1]]));
+    F::realise(setup, habits, st, &horizon[0], &chosen, next, snap, hum, sink);
     F::advance(setup, st, &horizon[0], &chosen);
     Some(chosen)
 }

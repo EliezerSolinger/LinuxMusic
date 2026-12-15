@@ -73,23 +73,31 @@ impl Step {
     }
 }
 
-/// Where a family writes its actions: the queue, with the refusals counted.
+/// Where a family writes its actions: the queue, with the refusals counted. A sink that discards (the silent replay of a
+/// seek's look-behind) takes the same calls, so the family's state moves exactly as it does when the actions are kept.
 #[derive(Debug)]
 pub struct ActionSink<'a, A: Copy + Default> {
-    queue: &'a mut ActionQueue<A, QUEUE_CAP>,
+    queue: Option<&'a mut ActionQueue<A, QUEUE_CAP>>,
     refused: u32,
 }
 
 impl<'a, A: Copy + Default> ActionSink<'a, A> {
     /// A sink over `queue`.
     pub fn new(queue: &'a mut ActionQueue<A, QUEUE_CAP>) -> Self {
-        Self { queue, refused: 0 }
+        Self { queue: Some(queue), refused: 0 }
+    }
+
+    /// A sink that keeps nothing.
+    pub fn discard() -> Self {
+        Self { queue: None, refused: 0 }
     }
 
     /// Queue one action due at `at` on `element` for `note`. A full queue refuses it and counts the refusal.
     pub fn push(&mut self, at: SampleTime, element: u8, note: Option<NoteRef>, kind: A) {
-        if self.queue.push(Action { at, element, note, kind }).is_err() {
-            self.refused = self.refused.saturating_add(1);
+        if let Some(queue) = self.queue.as_mut() {
+            if queue.push(Action { at, element, note, kind }).is_err() {
+                self.refused = self.refused.saturating_add(1);
+            }
         }
     }
 

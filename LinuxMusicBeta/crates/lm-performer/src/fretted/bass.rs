@@ -1307,17 +1307,123 @@ can sound even folded (66, 64) is dropped and counted as unplayable; the others 
         }
     }
 
+    /// The standing block sizes of the block-size invariance (section 7.2, property 6): the host's cuts, from 32 frames
+    /// to 4096, with the ones that divide nothing (100, 441).
+    const BLOCKS: [SampleTime; 7] = [32, 64, 100, 256, 441, 1024, 4096];
+
+    /// The grid piece of the body's snapshot (`lm-plugin::instrument::GRID`, 32 frames; section 2.3).
+    const GRID: SampleTime = 32;
+
+    /// A body snapshot of grid piece `piece`, generated from `seed`: each string rings at a random level or is muted, a
+    /// random set of strings is pressed at random frets, and the hand has a random window, speed and stage feedback. It
+    /// changes only at the grid, as the body's report does.
+    fn grid_snapshot(seed: u64, piece: SampleTime) -> FrettedSnap {
+        let mut st = splitmix64(seed ^ splitmix64(piece as u64));
+        let mut s = FrettedSnap { reported: true, ..FrettedSnap::default() };
+        for e in s.energy_db.iter_mut() {
+            st = splitmix64(st);
+            *e = match st % 4 {
+                0 => -120.0,
+                1 => -30.0,
+                2 => -20.0,
+                _ => -50.0,
+            };
+        }
+        st = splitmix64(st);
+        s.held = (st as u32) & ((st >> 32) as u32) & 0xF;
+        for f in s.fret.iter_mut() {
+            st = splitmix64(st);
+            *f = (st % 13) as f32;
+        }
+        for a in s.ring_age.iter_mut() {
+            st = splitmix64(st);
+            *a = (st % 5000) as u32;
+        }
+        st = splitmix64(st);
+        s.hand_anchor = (st % 13) as f32;
+        s.speed = ((st >> 8) % 7) as f32 * 0.5;
+        s.feedback_level = ((st >> 16) % 4) as f32 * 0.25;
+        s
+    }
+
+    /// Run a performer over `ahead` from `from` the way the engine does: the body reports once per grid piece and the
+    /// performer is fed one whole piece at a time with that piece's snapshot (the host cuts its blocks on the grid, section
+    /// 2.3); the host's block of `block` samples only sets when the due actions are taken. `behind` is the look-behind of
+    /// a seek (empty for a start). Returns every action in time order.
+    fn run_grid(
+        perf: &mut Performer<BassFamily>,
+        behind: &[ScoreNote],
+        ahead: &[ScoreNote],
+        from: SampleTime,
+        generation: u32,
+        block: SampleTime,
+        seed: u64,
+        moving: bool,
+    ) -> Vec<crate::action::Action<FrettedAction>> {
+        // the pieces fed are the same whatever the block: from the start to two seconds past the last note
+        let tail = ahead.iter().map(|n| n.start).max().unwrap_or(from) + SampleTime::from(2 * BEAT);
+        let mut out = Vec::new();
+        let mut t = from;
+        let mut host = from;
+        while host <= tail {
+            let end = host + block;
+            while t < end.min(tail + 1) {
+                let stop = ((t / GRID) + 1) * GRID;
+                let w = Window { from: t, behind, ahead, midi: &[], generation, lap: 0, truncated: false };
+                let piece = if moving { t / GRID } else { 0 };
+                perf.feed(&w, stop, &grid_snapshot(seed, piece));
+                t = stop;
+            }
+            while let Some(a) = perf.pop_due(end) {
+                out.push(a);
+            }
+            host = end;
+        }
+        while let Some(a) = perf.pop_due(SampleTime::MAX) {
+            out.push(a);
+        }
+        out
+    }
+
     #[test]
     fn the_plan_does_not_depend_on_the_block_size() {
         // the decisions depend on the notes and the commit rule only (section 3.2), so the blocks the host cuts change
-        // nothing (property 6, for the placements)
-        for seed in [3u64, 17, 42] {
+        // nothing (property 6, for the placements), at every standing block size
+        for seed in [3u64, 17, 42, 77] {
             let notes = seeded_phrase(seed, 48, 28, 60, BEAT);
-            let reference = run(&mut performer(ProfileId::Exato), &notes, &FrettedSnap::default(), 512);
-            for block in [32, 64, 4096] {
+            let reference = run(&mut performer(ProfileId::Exato), &notes, &FrettedSnap::default(), BLOCKS[0]);
+            assert!(!reference.is_empty(), "seed {seed}: the phrase is played");
+            for block in BLOCKS {
                 let got = run(&mut performer(ProfileId::Exato), &notes, &FrettedSnap::default(), block);
                 assert_eq!(got, reference, "seed {seed}, block {block}");
             }
+        }
+    }
+
+    #[test]
+    fn the_plan_with_a_moving_body_snapshot_does_not_depend_on_the_block_size() {
+        // property 6 with the body's report in the loop: the strings ring, are muted, are held, the hand moves and the
+        // snapshot changes at each grid piece. The plan must still be the same at every block size, for every profile
+        // (the dice are keyed by the notes), and the snapshot must be read: the plan differs from the one without it
+        for profile in [ProfileId::Exato, ProfileId::Estudio, ProfileId::AoVivo] {
+            let mut moved = 0;
+            for seed in [5u64, 9, 23, 61] {
+                let notes = seeded_phrase(seed, 48, 28, 60, BEAT);
+                let mut p0 = performer(profile);
+                let reference = run_grid(&mut p0, &[], &notes, 0, 0, BLOCKS[0], seed, true);
+                assert!(!reference.is_empty(), "{profile:?} seed {seed}: the phrase is played");
+                for block in BLOCKS {
+                    let mut p = performer(profile);
+                    let got = run_grid(&mut p, &[], &notes, 0, 0, block, seed, true);
+                    assert_eq!(got, reference, "{profile:?} seed {seed}, block {block}");
+                    assert_eq!(p.counters().dropped, p0.counters().dropped, "{profile:?} seed {seed}, block {block}");
+                }
+                let flat = run(&mut performer(profile), &notes, &FrettedSnap::default(), 512);
+                if flat != reference {
+                    moved += 1;
+                }
+            }
+            assert!(moved > 0, "{profile:?}: the body's snapshot changes the plan on some phrase");
         }
     }
 
@@ -2082,6 +2188,118 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
         assert!(acts.windows(2).all(|w| w[0].at <= w[1].at));
     }
 
+    /// A seeded phrase of `n` notes with a silence of `rest` samples before note `at` (the later notes move by it).
+    fn phrase_with_rest_before(seed: u64, n: usize, at: usize, rest: SampleTime) -> Vec<ScoreNote> {
+        let mut notes = seeded_phrase(seed, n, 30, 55, BEAT);
+        for note in notes.iter_mut().skip(at) {
+            note.start += rest;
+        }
+        notes
+    }
+
+    /// The plan of a seek to note `at` of `notes` (generation 1): the look-behind is the notes before it (at most
+    /// `MAX_BEHIND` of them, the engine's window), the window is the notes from it on, fed at `block`.
+    fn seek_plan(
+        notes: &[ScoreNote],
+        at: usize,
+        profile: ProfileId,
+        block: SampleTime,
+        seed: u64,
+        moving: bool,
+    ) -> Vec<crate::action::Action<FrettedAction>> {
+        let before = &notes[..at];
+        let behind = &before[before.len().saturating_sub(crate::core::horizon::MAX_BEHIND)..];
+        let mut p =
+            Performer::<BassFamily>::new(bass(), *Profile::system(profile), Amount::Forte, Ornaments::Nenhum, SR, 1);
+        run_grid(&mut p, behind, &notes[at..], notes[at].start, 1, block, seed, moving)
+    }
+
+    fn continuous_plan(
+        notes: &[ScoreNote],
+        profile: ProfileId,
+        block: SampleTime,
+        seed: u64,
+        moving: bool,
+    ) -> Vec<crate::action::Action<FrettedAction>> {
+        run_grid(&mut performer(profile), &[], notes, 0, 0, block, seed, moving)
+    }
+
+    #[test]
+    fn a_seek_after_a_rest_gives_the_continuous_plan_at_every_block_size() {
+        // property 10 with a rest of the look-behind right before the seek. With the body's report steady (the same at every
+        // grid piece, so the state carried through the notes is the same as the seek replays it), the plan from the seek is
+        // the continuous plan of the same notes, at every block size, with the humaniser on. With the report moving at
+        // every grid piece, the seek is still the same at every block size.
+        const AT: usize = 20;
+        let rest = 6 * SampleTime::from(BEAT); // three seconds at 120 bpm, over the two-second rest
+        for seed in [2u64, 8, 31] {
+            let notes = phrase_with_rest_before(seed, 40, AT, rest);
+            let want = of_notes(&continuous_plan(&notes, ProfileId::Estudio, 512, seed, false), |id| id > AT as u64);
+            assert!(!want.is_empty(), "seed {seed}: the notes after the rest are played");
+            for block in BLOCKS {
+                let got = seek_plan(&notes, AT, ProfileId::Estudio, block, seed, false);
+                assert_eq!(got, want, "steady body, seed {seed}, block {block}");
+            }
+            let moving = seek_plan(&notes, AT, ProfileId::Estudio, BLOCKS[0], seed, true);
+            for block in BLOCKS {
+                let got = seek_plan(&notes, AT, ProfileId::Estudio, block, seed, true);
+                assert_eq!(got, moving, "moving body, seed {seed}, block {block}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_into_a_continuous_phrase_is_block_invariant() {
+        // a seek into the middle of a phrase without a rest before it: the plan is the same at every block size, with the body
+        // moving (the replay of the look-behind is spread over the calls of the grid, not over the host's cut)
+        const AT: usize = 48;
+        for seed in 0..40u64 {
+            let notes = seeded_phrase(seed, 80, 30, 55, BEAT);
+            let reference = seek_plan(&notes, AT, ProfileId::Estudio, BLOCKS[0], seed, true);
+            assert!(!reference.is_empty(), "seed {seed}: the notes after the seek are played");
+            for block in BLOCKS {
+                let got = seek_plan(&notes, AT, ProfileId::Estudio, block, seed, true);
+                assert_eq!(got, reference, "moving body, seed {seed}, block {block}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_whose_look_behind_is_the_whole_history_gives_the_continuous_plan() {
+        // the replay is exact: with every earlier note in the look-behind (fewer than MAX_BEHIND), the silent decisions leave
+        // the hand, the fingers, the frees and the pending lifts as the continuous decisions do, so the plan from the seek is
+        // the continuous plan, for any seek point, with the body steady
+        for at in [1usize, 4, 12, 20, 31] {
+            for seed in 0..40u64 {
+                let notes = seeded_phrase(seed, 40, 30, 55, BEAT);
+                let got = of_notes(&seek_plan(&notes, at, ProfileId::Estudio, 512, seed, false), |id| id > at as u64);
+                let want =
+                    of_notes(&continuous_plan(&notes, ProfileId::Estudio, 512, seed, false), |id| id > at as u64);
+                assert_eq!(got, want, "seek at {at}, seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_seek_past_a_long_look_behind_gives_the_continuous_plan_after_the_next_rest() {
+        // property 10 after a long look-behind: the notes before the window are lost, so the plan first differs, but a rest of
+        // the look-behind length after the seek makes the next move free and the plan equal the continuous one from there on
+        const AT: usize = 48;
+        const REST_AT: usize = 60;
+        let rest = 6 * SampleTime::from(BEAT);
+        for seed in 0..20u64 {
+            let notes = phrase_with_rest_before(seed, 80, REST_AT, rest);
+            let want =
+                of_notes(&continuous_plan(&notes, ProfileId::Estudio, 512, seed, false), |id| id > REST_AT as u64);
+            assert!(!want.is_empty(), "seed {seed}: the notes after the rest are played");
+            for block in BLOCKS {
+                let got =
+                    of_notes(&seek_plan(&notes, AT, ProfileId::Estudio, block, seed, false), |id| id > REST_AT as u64);
+                assert_eq!(got, want, "seed {seed}, block {block}");
+            }
+        }
+    }
+
     /// The placement of each plucked note: (string, fret), counting the press before the pluck (legato included).
     /// A note that is hammered, pulled or slid into has its fret from that gesture.
     fn sounded(acts: &[crate::action::Action<FrettedAction>], notes: &[ScoreNote]) -> Vec<Option<(u8, u8)>> {
@@ -2218,7 +2436,7 @@ milliseconds after the new pluck, and the lifts come at the note ends.";
         for profile in [ProfileId::Estudio, ProfileId::AoVivo] {
             let notes = seeded_phrase(11, 40, 28, 60, BEAT);
             let reference = run(&mut performer(profile), &notes, &FrettedSnap::default(), 512);
-            for block in [32, 4096] {
+            for block in BLOCKS {
                 let got = run(&mut performer(profile), &notes, &FrettedSnap::default(), block);
                 assert_eq!(got, reference, "{profile:?}, block {block}");
             }
