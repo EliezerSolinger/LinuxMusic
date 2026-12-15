@@ -5,6 +5,7 @@ use crate::spec::PanelSpec;
 pub mod ampandir;
 pub mod altec436;
 pub mod rca_ba6a;
+pub mod bad_hg2;
 pub mod amplifikation;
 pub mod baixo_lm;
 pub mod bitinvader;
@@ -112,6 +113,7 @@ pub static ALL: &[(&str, SpecFn)] = &[
     (la2a::ID, || &la2a::PANEL),
     (altec436::ID, || &altec436::PANEL),
     (rca_ba6a::ID, || &rca_ba6a::PANEL),
+    (bad_hg2::ID, || &bad_hg2::PANEL),
     (fairchild670::ID, || &fairchild670::PANEL),
     (gates_sta_level::ID, || &gates_sta_level::PANEL),
     (dbx160x::ID, || &dbx160x::PANEL),
@@ -184,6 +186,7 @@ pub static ASSETS: &[&[&crate::assets::Asset]] = &[
     la2a::ASSETS,
     altec436::ASSETS,
     rca_ba6a::ASSETS,
+    bad_hg2::ASSETS,
     fairchild670::ASSETS,
     gates_sta_level::ASSETS,
     dbx160x::ASSETS,

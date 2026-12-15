@@ -271,6 +271,7 @@ mod rack_tests {
             let unit = match id {
                 "la2a" | "gates-sta-level" => Some((3, RackWidth::Full)),
                 "urei1176" | "neve33609" | "ssl-bus-comp" | "altec436" => Some((2, RackWidth::Full)),
+                "bad-hg2" => Some((3, RackWidth::Full)),
                 "fairchild670" => Some((8, RackWidth::Full)),
                 "rca-ba6a" => Some((5, RackWidth::Full)),
                 "dbx160x" | "dbx166xl" | "dbx266xl" | "vx2000" | "mdx1400" | "distressor" => Some((1, RackWidth::Full)),
