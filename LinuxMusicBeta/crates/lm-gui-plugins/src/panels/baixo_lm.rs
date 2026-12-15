@@ -15,6 +15,10 @@
 //! breve", not interactive). The model is the one dropdown (its models that do not sound yet are dimmed). A model that
 //! does not sound yet cannot be chosen.
 //!
+//! The MIDI settings (the articulation's CC number and the keyswitches' first key) are behind a gear in the header: its
+//! popover (view [`MIDI_VIEW`]) holds the two integer fields as knobs, a note name for the keyswitch, and the keys it
+//! plays with the first key moved under the strings as the plugin moves it.
+//!
 //! The pictures for the review (`lm-rack-face-dev`'s `baixo_lm_face`) come from [`picture`], which draws what the
 //! face draws without a window; the texts of the segmented buttons and of the marker come from [`surface_texts`].
 
@@ -34,6 +38,7 @@ use crate::spec::{
     Bind, ComboItem, Control, Kind, NotesFn, PanelSpec, StaticText, SurfText, SurfaceCx, SurfaceHandle, SurfaceSpec,
     Text, ToggleSpec,
 };
+use crate::widgets::{self, KnobStyle, Range as KnobRange};
 
 /// The plugin's id
 pub const ID: &str = bass::ID;
@@ -360,7 +365,6 @@ fn surface_spec(
         peaks: None,
         tag,
         markers: None,
-        field_drag: None,
     }
 }
 
@@ -660,6 +664,142 @@ fn ornaments_texts(_: &SurfaceCx<'_>) -> Vec<SurfText> {
     vec![surf_text(48.0, 16.5, 11.0, Text::new("Ornaments").show(), DIM_ON_TEXT, false)]
 }
 
+// ---- the MIDI settings (the gear and its popover) --------------------------------------------------------------------
+
+/// The view of the MIDI popover: the gear opens it (`Bind::View`), its close button shuts it. Its controls are the only
+/// ones with this view, so the face shows them only while it is open
+pub const MIDI_VIEW: u8 = 1;
+/// The gear's place (the header's right, after the model's select) and its size
+const GEAR_X: f32 = 712.0;
+const GEAR_Y: f32 = 28.0;
+const GEAR_S: f32 = 28.0;
+/// The popover's place and size: under the header, over the drawing's top right
+const POP_X: f32 = 548.0;
+const POP_Y: f32 = 64.0;
+const POP_W: f32 = 440.0;
+const POP_H: f32 = 214.0;
+/// The close button, in the popover's own coordinates
+const CLOSE_X: f32 = POP_W - 108.0;
+const CLOSE_Y: f32 = POP_H - 34.0;
+const CLOSE_W: f32 = 88.0;
+const CLOSE_H: f32 = 26.0;
+/// The fields the popover shows and binds
+const MIDI_FIELDS: &[&str] = &["articulation_cc", "keyswitch_base", "model", "tuning"];
+
+/// The range of an integer field from the schema (the knob's travel, the wheel's and the entry's)
+pub fn int_range(field: &str) -> (i64, i64) {
+    (bass::DESCRIPTOR.schemas)().first().and_then(|s| s.fields.iter().find(|f| f.key == field)).map_or((0, 127), |f| {
+        match &f.kind {
+            lm_port::FieldKind::Int { min, max } => (*min, *max),
+            _ => (0, 127),
+        }
+    })
+}
+
+/// The note name of a MIDI key, with middle C (60) the C4 (28 is the E1, the lowest string of a standard bass)
+pub fn midi_name(key: u8) -> String {
+    const NAMES: [&str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    format!("{}{}", NAMES[usize::from(key % 12)], i32::from(key / 12) - 1)
+}
+
+/// The keyswitches of a model in a tuning, as the plugin plays them: the first key is the base, moved down under the
+/// model's lowest string when it would be on top of the keys (the plugin's rule), and the five keys from there. Returns
+/// the first key that plays, the last one, and whether the base was moved
+pub fn keyswitches_of(model: &str, tuning: &str, base: i64) -> (u8, u8, bool) {
+    let cap = layout_of(model, tuning).lowest_key().saturating_sub(5);
+    let asked = base.clamp(0, 127) as u8;
+    let first = asked.min(cap);
+    (first, first + 4, first != asked)
+}
+
+/// The gear: a dark square with a cog, lit while the popover is open
+fn draw_gear(c: &mut Canvas, on: bool) {
+    let (fill, edge, ink) = if on { (ON_FILL, GREEN, ON_TEXT) } else { (OFF_FILL, OFF_EDGE, OFF_TEXT) };
+    c.fill_rrect(0.0, 0.0, GEAR_S, GEAR_S, 4.0, &Paint::Solid(Rgba::hex(fill)));
+    c.stroke_rrect(0.5, 0.5, GEAR_S - 1.0, GEAR_S - 1.0, 4.0, 1.0, &Paint::Solid(Rgba::hex(edge)));
+    let (mx, my) = (GEAR_S / 2.0, GEAR_S / 2.0);
+    for i in 0..8 {
+        let a = i as f32 * std::f32::consts::FRAC_PI_4;
+        let (dx, dy) = (a.cos(), a.sin());
+        c.line(
+            (mx + dx * 7.0, my + dy * 7.0),
+            (mx + dx * 10.0, my + dy * 10.0),
+            3.0,
+            Cap::Round,
+            &Paint::Solid(Rgba::hex(ink)),
+        );
+    }
+    c.arc(mx - 6.0, my - 6.0, 12.0, 0.0, 360.0, 2.0, Cap::Round, Rgba::hex(ink));
+}
+
+/// The popover's backdrop and its close button's look (the knobs are drawn by the window over it; its words by
+/// [`popover_texts`])
+fn draw_popover(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+    c.fill_rrect(0.0, 0.0, cx.w, cx.h, 8.0, &Paint::Solid(Rgba::hex(0x20262d)));
+    c.stroke_rrect(0.5, 0.5, cx.w - 1.0, cx.h - 1.0, 8.0, 1.0, &Paint::Solid(Rgba::hex(OFF_EDGE)));
+    c.fill_rrect(CLOSE_X, CLOSE_Y, CLOSE_W, CLOSE_H, 4.0, &Paint::Solid(Rgba::hex(OFF_FILL)));
+    c.stroke_rrect(
+        CLOSE_X + 0.5,
+        CLOSE_Y + 0.5,
+        CLOSE_W - 1.0,
+        CLOSE_H - 1.0,
+        4.0,
+        1.0,
+        &Paint::Solid(Rgba::hex(OFF_EDGE)),
+    );
+}
+
+/// The popover's words: its title, the CC number, the first keyswitch (the requested one, by name and number), the keys
+/// it plays, and when the plugin moved the first key, where it is; then the close button's word
+fn popover_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
+    let model = active_model(cx.field);
+    let tuning = (cx.field)("tuning").as_text().unwrap_or("standard").to_owned();
+    let cc = (cx.field)("articulation_cc").as_int().unwrap_or(32);
+    let base = (cx.field)("keyswitch_base").as_int().unwrap_or(22).clamp(0, 127);
+    let (first, last, moved) = keyswitches_of(model, &tuning, base);
+    let named = |k: u8| format!("{} ({k})", midi_name(k));
+    let mut out = vec![
+        surf_text(20.0, 28.0, 13.0, Text::new("Configure MIDI").show(), TITLE, false),
+        surf_text(20.0, 62.0, 11.0, Text::new("Articulation CC").show(), LABEL, false),
+        surf_text(60.0, 92.0, 15.0, format!("CC {cc}"), TITLE, false),
+        surf_text(20.0, 120.0, 11.0, Text::new("First keyswitch").show(), LABEL, false),
+        surf_text(60.0, 146.0, 15.0, named(base as u8), TITLE, false),
+        surf_text(
+            60.0,
+            165.0,
+            11.0,
+            Text::new("Keys: %1 to %2").show().replace("%1", &named(first)).replace("%2", &named(last)),
+            DIM_ON_TEXT,
+            false,
+        ),
+    ];
+    if moved {
+        let words = Text::new("Moved under the strings: %1").show().replace("%1", &named(first));
+        out.push(surf_text(60.0, 183.0, 10.0, words, LABEL, false));
+    }
+    out.push(surf_text(
+        CLOSE_X + CLOSE_W / 2.0,
+        CLOSE_Y + CLOSE_H / 2.0 + 4.0,
+        11.0,
+        Text::new("Close").show(),
+        OFF_TEXT,
+        true,
+    ));
+    out
+}
+
+/// An integer field's knob on the popover: the window turns it (drag, wheel, typing, one undo step) and writes the field
+fn int_knob(field: &'static str, x: f32, y: f32, name: &'static str) -> Control {
+    let mut c = crate::spec::knob(field, x, y, KnobStyle::Dark28, 1.0, name, "", "");
+    if let Kind::Knob(k) = &mut c.kind {
+        k.int_field = true;
+    }
+    c.id = lm_port::intern(&format!("baixo-lm-midi-{field}"));
+    c.tip = Text::new(name);
+    c.view = Some(MIDI_VIEW);
+    c
+}
+
 // ---- the panel ------------------------------------------------------------------------------------------------------
 
 /// The hot spots of one switch: one on each half, each selecting its choice (the ring is drawn on its half)
@@ -742,6 +882,16 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         cb.disabled = UNAVAILABLE.as_slice();
     }
     controls.push(model);
+    // the MIDI settings' gear, after the model's select (its popover is at the end of the panel)
+    let mut gear = control(
+        "baixo-lm-midi-open",
+        GEAR_X,
+        GEAR_Y,
+        Kind::Toggle(ToggleSpec { bind: Bind::View(MIDI_VIEW), w: GEAR_S, h: GEAR_S, draw: draw_gear }),
+        "Configure MIDI",
+    );
+    gear.tip = Text::new("Configure MIDI");
+    controls.push(gear);
 
     // the instrument's and the hand's, the room's, then the performer's: headings, and the rows of each
     let heads = [(0usize, BAND_Y, "Instrument"), (1, BAND_Y, "Hand"), (0, BAND_Y2, "Room"), (1, BAND_Y2, "Performer")];
@@ -791,6 +941,25 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         "Ornaments",
     ));
 
+    // the MIDI popover, last (drawn over the rest): its backdrop and words, the two integer fields as knobs, and the
+    // close button (view 0 again). Shown only in its view
+    let mut back = surface_spec(POP_W, POP_H, "", &[], MIDI_FIELDS, draw_popover, 0);
+    back.texts = Some(popover_texts);
+    let mut popover = control("baixo-lm-midi-popover", POP_X, POP_Y, Kind::Surface(back), "Configure MIDI");
+    popover.view = Some(MIDI_VIEW);
+    controls.push(popover);
+    controls.push(int_knob("articulation_cc", POP_X + 20.0, POP_Y + 72.0, "Articulation CC"));
+    controls.push(int_knob("keyswitch_base", POP_X + 20.0, POP_Y + 130.0, "First keyswitch"));
+    let mut close = control(
+        "baixo-lm-midi-close",
+        POP_X + CLOSE_X,
+        POP_Y + CLOSE_Y,
+        Kind::Toggle(ToggleSpec { bind: Bind::View(0), w: CLOSE_W, h: CLOSE_H, draw: draw_nothing_toggle }),
+        "Close",
+    );
+    close.view = Some(MIDI_VIEW);
+    controls.push(close);
+
     PanelSpec {
         plugin: ID,
         size: (W, H),
@@ -807,6 +976,8 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
 pub struct State<'a> {
     pub value: &'a dyn Fn(&str) -> f64,
     pub field: &'a dyn Fn(&str) -> Value,
+    /// The panel's view (the MIDI popover is [`MIDI_VIEW`]): the views' controls are drawn only in theirs
+    pub view: u8,
 }
 
 impl std::fmt::Debug for State<'_> {
@@ -817,10 +988,11 @@ impl std::fmt::Debug for State<'_> {
 
 /// Whether a control is shown for the state (its `only`, as the window decides it)
 fn shown(c: &Control, state: &State<'_>) -> bool {
-    c.only.is_none_or(|(f, k)| match c.only_by {
-        Some(key) => key(state.field) == k,
-        None => (state.field)(f).as_text() == Some(k),
-    })
+    c.view.is_none_or(|v| v == state.view)
+        && c.only.is_none_or(|(f, k)| match c.only_by {
+            Some(key) => key(state.field) == k,
+            None => (state.field)(f).as_text() == Some(k),
+        })
 }
 
 /// The surface's context for the pictures: the state's values, no live frame, no drag
@@ -868,9 +1040,23 @@ pub fn picture(scale: f32, state: &State<'_>) -> Canvas {
                 out.composite(&cv, c.x, c.y);
             }
             Kind::Toggle(t) => {
-                let on = matches!(t.bind, Bind::Choice { field, key } if (state.field)(field).as_text() == Some(key));
+                let on = match t.bind {
+                    Bind::Choice { field, key } => (state.field)(field).as_text() == Some(key),
+                    Bind::View(n) => state.view == n,
+                    _ => false,
+                };
                 let mut cv = Canvas::new(t.w, t.h, scale);
                 (t.draw)(&mut cv, on);
+                out.composite(&cv, c.x, c.y);
+            }
+            Kind::Knob(k) if k.int_field => {
+                // an integer field's knob: its pointer at the field's value over the schema's travel
+                let (lo, hi) = int_range(k.param);
+                let range = KnobRange { min: lo as f64, max: hi as f64, step: 1.0, center: lo as f64, log: false };
+                let v = (state.field)(k.param).as_int().unwrap_or(lo) as f64;
+                let (w, h) = c.size();
+                let mut cv = Canvas::new(w, h, scale);
+                widgets::draw_knob(&mut cv, &k.style, range.angle(v), range.angle(range.center), true);
                 out.composite(&cv, c.x, c.y);
             }
             _ => {}
@@ -882,15 +1068,27 @@ pub fn picture(scale: f32, state: &State<'_>) -> Canvas {
 /// The texts of the surfaces the state shows, at their places on the panel (the picture tool draws them with a font;
 /// the window draws the same from the surfaces' texts): each with its x, its baseline and its text
 pub fn surface_texts(state: &State<'_>) -> Vec<(f32, f32, SurfText)> {
+    // the shown controls in drawing order: a text under a later surface of a view (the popover's backdrop) is hidden by
+    // it, as the window draws it
+    let shown_controls: Vec<&Control> = PANEL.controls.iter().filter(|c| shown(c, state)).collect();
     let mut out = Vec::new();
-    for c in PANEL.controls.iter() {
-        if !shown(c, state) {
-            continue;
-        }
+    for (i, c) in shown_controls.iter().enumerate() {
         if let Kind::Surface(s) = &c.kind {
             if let Some(tf) = s.texts {
                 for t in with_cx(s, state, |sc| tf(sc)) {
-                    out.push((c.x, c.y, t));
+                    let (ax, ay) = (c.x + t.x, c.y + t.y);
+                    let covered = shown_controls[i + 1..].iter().any(|o| {
+                        let (w, h) = o.size();
+                        o.view.is_some()
+                            && matches!(o.kind, Kind::Surface(_))
+                            && ax >= o.x
+                            && ax <= o.x + w
+                            && ay >= o.y
+                            && ay <= o.y + h
+                    });
+                    if !covered {
+                        out.push((c.x, c.y, t));
+                    }
                 }
             }
         }
@@ -1136,13 +1334,10 @@ mod tests {
                 .expect("the marker");
             let Kind::Surface(m) = &marker.kind else { panic!("{model}: the marker is a surface") };
             assert_eq!(m.primary, "pluck_at", "{model}: the marker is the pluck_at parameter");
-            assert!(
-                m.handles.is_some() && m.drag.is_some() && m.field_drag.is_none(),
-                "{model}: a parameter drag, no field drag"
-            );
+            assert!(m.handles.is_some() && m.drag.is_some(), "{model}: a parameter drag, no field drag");
             let state_field = |k: &str| if k == "model" { Value::text(model) } else { Value::default() };
             let value = |k: &str| if k == "pluck_at" { 0.09 } else { 0.0 };
-            let state = State { value: &value, field: &state_field };
+            let state = State { value: &value, field: &state_field, view: 0 };
             let drag = m.drag.expect("a drag");
             let mut x = 0.0;
             while x <= w {
@@ -1181,13 +1376,129 @@ mod tests {
                     bound.push(*field)
                 }
                 Kind::Combo(cb) => bound.push(cb.field),
+                Kind::Knob(k) if k.int_field => bound.push(k.param),
                 Kind::Surface(sp) => bound.extend(sp.field_reads.iter().copied()),
                 _ => {}
             }
         }
         let unbound: Vec<&str> = s.fields.iter().map(|f| f.key).filter(|k| !bound.contains(k)).collect();
-        // the two MIDI integers (the articulation's controller and the keyswitches' base) are not shown on the face
-        assert_eq!(unbound, vec!["articulation_cc", "keyswitch_base"], "the fields the face does not show");
+        assert!(unbound.is_empty(), "every field of the face is bound: {unbound:?}");
+    }
+
+    /// The fields the popover reads, as the caller sets them (the value closure is the pots', unused here)
+    fn midi_state(
+        model: &'static str,
+        tuning: &'static str,
+        cc: i64,
+        base: i64,
+    ) -> (impl Fn(&str) -> f64, impl Fn(&str) -> Value) {
+        let field = move |k: &str| match k {
+            "model" => Value::text(model),
+            "tuning" => Value::text(tuning),
+            "articulation_cc" => Value::int(cc),
+            "keyswitch_base" => Value::int(base),
+            _ => Value::default(),
+        };
+        (|_: &str| 0.0, field)
+    }
+
+    #[test]
+    fn the_midi_integers_are_knobs_with_the_schema_range_behind_the_gear() {
+        for field in ["articulation_cc", "keyswitch_base"] {
+            assert_eq!(int_range(field), (0, 127), "{field}: the schema's range");
+            let k = PANEL
+                .controls
+                .iter()
+                .find(|c| matches!(&c.kind, Kind::Knob(k) if k.int_field && k.param == field))
+                .unwrap_or_else(|| panic!("{field}: a knob turns it"));
+            assert_eq!(k.view, Some(MIDI_VIEW), "{field}: on the popover only");
+        }
+        // the gear opens the popover (its view), and the close button shuts it
+        let gear = PANEL.controls.iter().find(|c| c.id == "baixo-lm-midi-open").expect("the gear");
+        assert!(
+            matches!(&gear.kind, Kind::Toggle(t) if matches!(t.bind, Bind::View(MIDI_VIEW))),
+            "the gear opens the view"
+        );
+        assert!(gear.view.is_none(), "the gear is always there");
+        let close = PANEL.controls.iter().find(|c| c.id == "baixo-lm-midi-close").expect("the close button");
+        assert!(matches!(&close.kind, Kind::Toggle(t) if matches!(t.bind, Bind::View(0))), "the close shuts the view");
+        assert_eq!(close.view, Some(MIDI_VIEW));
+        // the popover is in its view only: the stage and the bands are in every view
+        for c in PANEL.controls.iter().filter(|c| c.view.is_some()) {
+            assert_eq!(c.view, Some(MIDI_VIEW), "{}: the popover's view", c.id);
+        }
+    }
+
+    #[test]
+    fn the_popover_shows_only_when_open_and_the_knobs_fit_inside_it() {
+        let (value, field) = midi_state("precision", "standard", 32, 22);
+        let open = State { value: &value, field: &field, view: MIDI_VIEW };
+        let shut = State { value: &value, field: &field, view: 0 };
+        let texts = |s: &State<'_>| surface_texts(s).into_iter().map(|(_, _, t)| t.text).collect::<Vec<String>>();
+        assert!(texts(&open).iter().any(|t| t == "CC 32"), "the CC is written: {:?}", texts(&open));
+        assert!(!texts(&shut).iter().any(|t| t == "CC 32"), "the popover is shut in view 0");
+        // the stage's own words under the popover are hidden by it (the pluck marker's label is not drawn over it)
+        assert!(
+            !texts(&open).iter().any(|t| t.contains(" mm ")),
+            "the marker's label is under the popover: {:?}",
+            texts(&open)
+        );
+        assert!(texts(&shut).iter().any(|t| t.contains(" mm ")), "the marker's label is in view 0");
+        for c in PANEL.controls.iter().filter(|c| c.view == Some(MIDI_VIEW)) {
+            let (w, h) = c.size();
+            assert!(
+                c.x >= POP_X - 0.01 && c.x + w <= POP_X + POP_W + 0.01 && c.y + h <= POP_Y + POP_H + 0.01,
+                "{}: in the popover",
+                c.id
+            );
+        }
+    }
+
+    #[test]
+    fn the_keyswitch_names_and_their_effective_range() {
+        assert_eq!(midi_name(26), "D1");
+        assert_eq!(midi_name(28), "E1");
+        assert_eq!(midi_name(22), "A#0");
+        assert_eq!(midi_name(60), "C4");
+        // a standard precision: the lowest key is the E1, so the first key is the base (22 to 26 are under it)
+        assert_eq!(keyswitches_of("precision", "standard", 22), (22, 26, false));
+        // a drop D (the D1 open) moves the base down, to stay under the lowest string
+        let (first, last, moved) = keyswitches_of("precision", "drop_d", 26);
+        assert!(
+            moved && first < 26 && last < layout_of("precision", "drop_d").lowest_key(),
+            "drop D moves the base under the strings: {first}..{last}"
+        );
+        // on every model and tuning the keys sit under the lowest string, and an unmoved base is the one asked
+        for model in AVAILABLE_MODELS {
+            for tuning in TUNINGS {
+                let lowest = layout_of(model, tuning).lowest_key();
+                for base in [0i64, 22, 26, 40, 127] {
+                    let (first, last, moved) = keyswitches_of(model, tuning, base);
+                    assert!(last < lowest, "{model}/{tuning}: the keys are under the strings");
+                    assert_eq!(moved, first != base.clamp(0, 127) as u8, "{model}/{tuning}: moved is the shift");
+                    assert_eq!(last, first + 4, "{model}/{tuning}: five keys");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_popover_writes_the_keyswitch_name_and_the_range_it_plays() {
+        let (value, field) = midi_state("precision", "drop_d", 32, 26);
+        let open = State { value: &value, field: &field, view: MIDI_VIEW };
+        let texts: Vec<String> = surface_texts(&open).into_iter().map(|(_, _, t)| t.text).collect();
+        assert!(texts.iter().any(|t| t == "D1 (26)"), "the base by name: {texts:?}");
+        let (first, _, moved) = keyswitches_of("precision", "drop_d", 26);
+        assert!(moved, "drop D moves the base");
+        // the words are the template's own, in the language the tests run in, filled as the face fills them
+        let keys = Text::new("Keys: %1 to %2")
+            .show()
+            .replace("%1", &format!("{} ({first})", midi_name(first)))
+            .replace("%2", &format!("{} ({})", midi_name(first + 4), first + 4));
+        assert!(texts.contains(&keys), "the keys it plays: {keys} in {texts:?}");
+        let moved =
+            Text::new("Moved under the strings: %1").show().replace("%1", &format!("{} ({first})", midi_name(first)));
+        assert!(texts.contains(&moved), "the move is said: {moved} in {texts:?}");
     }
 
     #[test]

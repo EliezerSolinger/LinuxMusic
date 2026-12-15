@@ -152,7 +152,6 @@ fn meter(ch: u32) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag: ch,
     }
 }
@@ -197,7 +196,6 @@ fn push(key: &'static str, reads: &'static [&'static str], tag: u32) -> SurfaceS
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag,
     }
 }

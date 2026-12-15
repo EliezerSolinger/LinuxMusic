@@ -161,6 +161,8 @@ fn state_of(model: &str) -> (impl Fn(&str) -> f64, impl Fn(&str) -> Value) {
         "vibrato" => Value::text("none"),
         "playing_noises" => Value::text("subtle"),
         "stage_feedback" => Value::text("off"),
+        "articulation_cc" => Value::int(32),
+        "keyswitch_base" => Value::int(22),
         "pickup_select" => Value::text("rhythm"),
         "bass_switch" => Value::text("off"),
         "performer_profile" => Value::text("studio"),
@@ -180,9 +182,12 @@ fn main() {
     let reg = Face::parse(&font_reg, 0).expect("face");
     let bold = Face::parse(&font_bold, 0).expect("face");
 
-    for model in baixo_lm::DRAWINGS.iter().map(|d| d.model) {
+    // the faces of the models, then the MIDI popover open on the Precision (its own picture)
+    let pictures =
+        baixo_lm::DRAWINGS.iter().map(|d| (d.model, 0u8)).chain(std::iter::once(("precision", baixo_lm::MIDI_VIEW)));
+    for (model, view) in pictures {
         let (pots, field) = state_of(model);
-        let state = State { value: &pots, field: &field };
+        let state = State { value: &pots, field: &field, view };
         let mut c = picture(S, &state);
 
         // the labels, as the panel puts them (their top at y: the baseline a font size under it)
@@ -214,7 +219,8 @@ fn main() {
             text(&mut c, &reg, ctl.x + 5.0, ctl.y + 15.0, 12.0, &shown, TEXT, Al::L);
         }
 
-        let name = format!("{dir}/baixo-lm-face-{model}.png");
+        let tag = if view == 0 { model.to_owned() } else { "midi".to_owned() };
+        let name = format!("{dir}/baixo-lm-face-{tag}.png");
         c.save_png(&name);
         println!("saved {name}");
     }

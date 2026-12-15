@@ -179,7 +179,6 @@ fn switch(
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag: 0,
     }
 }
@@ -204,7 +203,6 @@ fn meter_spec(index: usize) -> SurfaceSpec {
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag: index as u32,
     }
 }

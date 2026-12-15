@@ -103,7 +103,6 @@ fn live(w: f32, h: f32, draw: fn(&mut Canvas, &SurfaceCx<'_>), live: bool, tag: 
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag,
     }
 }

@@ -124,7 +124,6 @@ fn switch(
         wheel_at: None,
         peaks: None,
         markers: None,
-        field_drag: None,
         tag: 0,
     }
 }
@@ -195,7 +194,6 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
                     wheel_at: None,
                     peaks: None,
                     markers: None,
-                    field_drag: None,
                     tag: 0,
                 },
                 "vu",

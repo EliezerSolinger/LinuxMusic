@@ -403,8 +403,6 @@ pub type SurfTextsFn = fn(&SurfaceCx<'_>) -> Vec<SurfText>;
 pub type SurfHandlesFn = fn(&SurfaceCx<'_>) -> Vec<SurfaceHandle>;
 /// The parameters a handle moves to when dragged to a local point
 pub type SurfDragFn = fn(&SurfaceCx<'_>, usize, f32, f32) -> Vec<(&'static str, f64)>;
-/// The choice fields a handle's drag writes: `(field, key)`, at a surface-local point, as [`SurfDragFn`] takes it
-pub type SurfFieldDragFn = fn(&SurfaceCx<'_>, usize, f32, f32) -> Vec<(&'static str, &'static str)>;
 /// The parameters the wheel over a handle moves to: the handle, the notches (up positive) and whether Ctrl is held
 /// The parameters the wheel moves to at surface-local `x`: the notches (up positive) and whether Ctrl is held
 pub type SurfWheelAtFn = fn(&SurfaceCx<'_>, f32, f64, bool) -> Vec<(&'static str, f64)>;
@@ -445,9 +443,6 @@ pub struct SurfaceSpec {
     pub tag: u32,
     /// Markers the user places on the wave view (SlicerT's slice points)
     pub markers: Option<MarkersSpec>,
-    /// A drag that writes choice fields instead of parameters (the pluck marker: the choice nearest the point, written
-    /// as the drag moves; the whole gesture is one undo step). Its handles are the ones `drag` uses
-    pub field_drag: Option<SurfFieldDragFn>,
 }
 
 /// A list field of points, fractions of the shown resource from 0 to 1 and kept sorted: a click on the wave view

@@ -47,7 +47,6 @@ fn decoration(w: f32, h: f32, draw: crate::spec::SurfDrawFn) -> SurfaceSpec {
         peaks: None,
         tag: 0,
         markers: None,
-        field_drag: None,
     }
 }
 

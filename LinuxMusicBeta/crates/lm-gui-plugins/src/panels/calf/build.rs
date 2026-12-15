@@ -185,7 +185,6 @@ impl B {
             peaks: None,
             tag,
             markers: None,
-            field_drag: None,
         };
         let id = self.id(what);
         let name: &'static str = self.unit.param(primary).map_or("", |p| p.name.as_str());
@@ -403,7 +402,6 @@ impl B {
                 peaks: None,
                 tag,
                 markers: None,
-                field_drag: None,
             };
             let id = self.id("choice-toggle");
             let c = surface(spec, id, self.fx(x), self.fy(y), "");
@@ -529,7 +527,6 @@ impl B {
             peaks: None,
             tag,
             markers: None,
-            field_drag: None,
         };
         let id = self.id("tabs");
         let c = surface(spec, id, self.fx(tabs_l.rect.0), self.fy(y), "");
@@ -617,7 +614,6 @@ pub fn build(plugin: &'static str, unit: &'static Unit, xml: &Node) -> Face {
             peaks: None,
             tag: bd_tag,
             markers: None,
-            field_drag: None,
         },
         "face",
         0.0,
@@ -648,7 +644,6 @@ pub fn build(plugin: &'static str, unit: &'static Unit, xml: &Node) -> Face {
             peaks: None,
             tag,
             markers: None,
-            field_drag: None,
         };
         let id = leak(format!("texts-{}", controls.len()));
         let c = surface(spec, id, 0.0, 0.0, "");

@@ -136,7 +136,6 @@ fn gain_surface(x: f32) -> Control {
             wheel_at: Some(gain_wheel),
             peaks: None,
             markers: None,
-            field_drag: None,
             tag: 0,
         },
         "gain",

@@ -1222,12 +1222,7 @@ impl<H: PortHost> PluginPanel<H> {
             .with_surface(ctrl, &frame, Some(handle), cx, |s, sc| s.drag.map(|f| f(sc, handle, lx, ly)))
             .flatten()
             .unwrap_or_default();
-        // the choice fields the drag writes (the same gesture: one undo step)
-        let choices = self
-            .with_surface(ctrl, &frame, Some(handle), cx, |s, sc| s.field_drag.map(|f| f(sc, handle, lx, ly)))
-            .flatten()
-            .unwrap_or_default();
-        if edits.is_empty() && choices.is_empty() {
+        if edits.is_empty() {
             return;
         }
         let mut ops = Vec::new();
@@ -1241,9 +1236,6 @@ impl<H: PortHost> PluginPanel<H> {
                 ops.push(op);
             }
             live.push((k, v));
-        }
-        for (field, key) in choices {
-            ops.push(self.field_op(field, Value::text(key)));
         }
         let node = self.node;
         let host = self.host.clone();
