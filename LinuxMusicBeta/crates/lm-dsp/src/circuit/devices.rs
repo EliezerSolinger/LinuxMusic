@@ -198,6 +198,84 @@ pub const PENTODES: &[(&str, Pentode)] = &[
             grid_to_plate: 0.35e-12,
         },
     ),
+    // The RCA BA-6A's tubes. The 6V6-GT is the 6AQ5's (its miniature twin: Koren's 6V6, with kg2 fitted)
+    (
+        "6V6GT",
+        Pentode {
+            mu: 10.7,
+            ex: 1.31,
+            kg1: 1672.0,
+            kg2: 7960.0,
+            kp: 41.16,
+            kvb: 12.7,
+            grid_to_cathode: 9.5e-12,
+            plate_to_cathode: 7.5e-12,
+            grid_to_plate: 0.7e-12,
+        },
+    ),
+    // The 6J7, fitted to RCA's sharp-cutoff pentode data (250 V, 100 V, -3 V: 2.0 mA, 0.5 mA to the screen, gm 1.225 mA/V,
+    // rp 1.5 M): 1.97 mA, 0.49 mA, 1.22 mA/V, 1.25 M
+    (
+        "6J7",
+        Pentode {
+            mu: 19.37,
+            ex: 1.341,
+            kg1: 4062.4,
+            kg2: 6520.2,
+            kp: 277.46,
+            kvb: 36.94,
+            grid_to_cathode: 7e-12,
+            plate_to_cathode: 12e-12,
+            grid_to_plate: 0.005e-12,
+        },
+    ),
+    // The 6SK7 (a remote-cutoff pentode: three sections of different mu side by side, as the netlist's three tubes
+    // 6SK7A, 6SK7B and 6SK7C in parallel), fitted to RCA's data (250 V, 100 V, -3 V: 9.2 mA, 2.6 mA to the screen, gm 2.0 mA/V,
+    // rp 0.8 M) and to the shape of its remote cutoff (gm about 0.75 mA/V at -10 V, 0.12 at -20 V; no sheet with curves
+    // was at hand: the shape is from memory of such curves, flagged in docs/analogicos.md): 9.55 mA, 2.58 mA, 1.96 mA/V,
+    // 0.68 at -10 V, 0.05 at -20 V; rp 0.24 M (the sections' plate law is Koren's)
+    (
+        "6SK7A",
+        Pentode {
+            mu: 24.0,
+            ex: 1.35,
+            kg1: 4287.1,
+            kg2: 45402.4,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.3e-12,
+            grid_to_plate: 0.001e-12,
+        },
+    ),
+    (
+        "6SK7B",
+        Pentode {
+            mu: 8.0,
+            ex: 1.35,
+            kg1: 8351.9,
+            kg2: 89562.6,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.3e-12,
+            grid_to_plate: 0.001e-12,
+        },
+    ),
+    (
+        "6SK7C",
+        Pentode {
+            mu: 2.5,
+            ex: 1.35,
+            kg1: 222936.0,
+            kg2: 101093.5,
+            kp: 250.0,
+            kvb: 40.0,
+            grid_to_cathode: 2.0e-12,
+            plate_to_cathode: 2.4e-12,
+            grid_to_plate: 0.001e-12,
+        },
+    ),
     // The 6973 (the Fairchild 670's sidechain output pair), fitted to RCA's data: class A 250 V, 250 V, -15 V: 45 mA
     // (46), gm 4.80 mA/V (4.8), rp 73.0 k (73); the push-pull tables' rest currents, 30.6 mA at 350 V, 280 V, -22 V (29)
     // and 24.1 at 400 V, 290 V, -25 V (25); 0.1 mA at -40 V (0.1); kg2 between those points' screen currents

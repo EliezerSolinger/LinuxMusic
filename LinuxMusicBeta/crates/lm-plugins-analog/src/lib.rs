@@ -24,6 +24,7 @@ pub mod gates_sta_level;
 pub mod pultec_eqh2;
 pub mod pultec_hlf3c;
 pub mod pultec_meq5;
+pub mod rca_ba6a;
 pub mod re201;
 pub mod ssl_bus_comp;
 pub mod la2a;

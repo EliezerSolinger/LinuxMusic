@@ -1135,3 +1135,43 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   C, a do esquema que se achou).
 - Custo: ~3 % de um núcleo estéreo a 48 kHz (melhor corrida de cinco, a máquina com carga 30).
 - Face: ver a entrada da face quando existir.
+
+## RCA BA-6A, amplificador limitador (15/12; id `rca-ba6a`)
+
+- [x] Motor `analog::rca_ba6a` (API no topo do arquivo: `RcaBa6a::new(taxa, canais)/set/process/reset/latency/reduction/
+  control/currents`, `RcaBa6aSettings { input, output, mode, bias }`, sem alocação no caminho do áudio; a faixa do desk pode
+  usá-lo como o 670: AMOUNT vira `input`, a velocidade vira `mode` (SINGLE, DUAL), o limiar vira `bias`), `RcaBa6aCircuit` (o
+  mesmo contrato rodando o circuito, a referência), plugin `rca-ba6a` (nome `plugin.rca-ba6a.name`, fora de `ALL`), circuito
+  `spice/rca-ba6a.cir`, tubos novos em `circuit/devices.rs` (6SK7 em três seções `6SK7A/B/C`, 6J7, 6V6-GT).
+- Fontes (honestas): o ÚNICO esquema achado é a Fig. 1 da RCA ("Circuit of the BA-6A limiting amplifier which has maximum
+  gain of 54 db", 440 x 470 pixels, historyofrecording.com/RCA_BA-6A_Limiting_Amplifier.html): pequeno demais para ler todos os
+  valores; o manual da RCA (Scribd, vintagedigital, waltzingbear) não abriu; e as válvulas NÃO são as 6BC8/6386 do pedido, são
+  2 x 6SK7 (variável-mu, pentodos de corte remoto), 2 x 6J7, 2 x 6V6-GT, 6H6, OD3 e 5R4-GY (esquema e lista da RCA). LIDOS (legíveis):
+  as válvulas e estágios, os cátodos de 170 ohms com 40 uF das 6V6, as cargas de placa de 100 k das 6J7, os acoplamentos de
+  0,01 uF, as fugas de 470 k, o 6H6 com seus 10 k, 0,25 uF e 100 k, o divisor do DIODE BIAS (33 k e 15 k da regulada de 150 V,
+  ajustável), 2,2 k com 40 uF, os atenuadores de entrada e saída, a chave BALANCE-LIMIT, o ganho de 54 dB; do texto da
+  página: o ataque de 0,6 ms de SINGLE e a recuperação de cerca de 2 s de DUAL. RECONSTRUÍDOS (nossos): as relações e
+  indutâncias dos três transformadores (ajustadas para os 54 dB), a polarização, as telas e a carga da 6SK7, as telas e
+  cátodos das 6J7 (as leituras 56 k e 1,7 k deixavam a 6J7 em dois pontos de operação: 470 k e 3,9 k), as constantes de tempo
+  da linha de controle (0,2 uF com 6,6 M dá 0,30 s em SINGLE; DUAL soma 1,2 uF: 2,0 s), a forma do corte remoto da 6SK7
+  (sem folha: de memória, três seções ajustadas a 9,2 mA e gm 2,0 mA/V em 250/100/-3 V), a 6J7 (dados da RCA), a 6V6-GT (a
+  6AQ5), a alimentação de 230 V, o ruído (-42 dBu, não publicado).
+- Controles do aparelho: INPUT ATTEN, OUTPUT ATTEN, a chave BALANCE-LIMIT (BALANCE, SINGLE, DUAL) e o seletor do medidor (redução
+  de ganho, corrente de cada tubo, balanço, filamento); por dentro o DIODE BIAS. Parâmetros: `input` (0 a 10, 6), `output`
+  (0 a 10, 10), `mode` (0 BALANCE, 1 SINGLE, 2 DUAL; 1), `meter` (0 a 4; só a face), `bias` (0 a 10; 1,7: limita a partir de
+  uns +13 dBm). O quadro vivo: redução (dB) e as correntes de catodo da 6SK7 e da 6V6 (mA), 3 x f32.
+- Equações: T1, T2 e o transformador de saída como redes passivas exatas, os pares 6SK7 (três seções), 6J7 e 6V6-GT como mapas das
+  equações dos tubos (telas e polarização resolvidas por linha de controle), a 6V6 com a grade conduzindo e o acoplamento
+  carregando, o sidechain (6H6, atraso do DIODE BIAS, constantes de tempo SINGLE e DUAL) resolvido a cada amostra a 4x (trapézio e Newton),
+  com banda de 12 kHz na entrada (o que faz uma borda limitada ler igual a 48 e 96 kHz). Equações a 2x.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -73 dB, limitando -69 dB sob o pico (tolerância -65: o pentodo e as
+  tensões de tela divergem mais que os triodos). Equações x circuito (`tests/rca_ba6a.rs`): nível de saída dentro de 1,9 dB
+  (zero em repouso; o joelho do limitador diverge: o sidechain da equação lê um pouco mais cedo); THD abaixo de 0,1 % no nível
+  testado (o circuito 1 %: NÃO casa dentro de 15 %).
+- Contra o publicado: ganho 54,3 dB (54), ataque 0,7 ms (0,6), recuperação SINGLE 0,30 s (nossa escolha, a pesquisa do programa
+  diz 0,33) e DUAL 2,0 s (cerca de 2), limitação: 10 dB a mais de entrada dão menos de 3 dB de saída acima do joelho, resposta
+  -1,7 dB a 50 Hz (o acoplamento de 0,01 uF com 470 k), plana até 15 kHz.
+- NÃO modelado: a saturação dos núcleos, a corrente de grade exceto a das 6V6, o B+ sob compressão, os ajustes BAL. A e B
+  (o par é casado), os outros pontos do medidor como circuitos (as correntes vêm das tabelas).
+- Custo: ~1,6 % de um núcleo estéreo a 48 kHz (tempo de CPU).
+- Face: ver a entrada da face quando existir.

@@ -1,0 +1,176 @@
+* RCA BA-6A limiting amplifier (RCA Broadcast News, "Fig. 1 - Circuit of the BA-6A limiting amplifier which has maximum
+* gain of 54 db", from historyofrecording.com's scan, which is too small to read every value), one channel: the signal
+* path and the control loop in one deck.
+* READ from the figure: the tubes and their stages (V1 6SK7 push-pull, V2 6J7 push-pull RC coupled, V3 6V6-GT push-pull
+* class A with 170 ohm cathode resistors bypassed by 40 uF, 100 k plate loads of the 6J7s, .01 uF couplings, 470 k grid leaks,
+* the 6H6 with its two 10 k, .25 uF couplings and 100 k, the diode bias divider (33 k and 15 k from the OD3's regulated 150 V,
+* adjustable), the 2.2 k and 40 uF decoupling, the input and output attenuators, the BALANCE-LIMIT switch (OFF, SINGLE, DUAL,
+* BALANCE), the 54 dB maximum gain, the 0.6 ms attack of SINGLE and the 2 s recovery of DUAL on sustained peaks.
+* OUR RECONSTRUCTION (not legible or not published): the transformers' ratios and inductances (T1, T2, the output
+* transformer: set so that the gain is the figure's 54 dB), the 6SK7's cathode bias, screen resistors and plate loading,
+* the 6J7's screens, the control line's time constant parts (C 0.2 uF with 6.6 M for SINGLE (0.33 s recovery of the gain), the DUAL branch
+* 1.2 uF), the 6H6's resistance, the supply (230 V on the "230V EXT" rail).
+*
+* T1: 600 ohm primary, centre tapped secondary, each half N1 turns to the primary's 1
+VIN in 0 0
+Rsrc in p1 600
+Rp1 p1 p1i 30
+Lp1 p1i m1 15m
+L1 m1 0 150
+Rc1 m1 0 200k
+G1a 0 m1 x1a 0 0.41m
+G2a x1a 0 m1 0 0.41m
+G3a 0 x1a sa ct 1m
+G4a sa ct x1a 0 1m
+Gx1a x1a 0 x1a 0 1e-12
+G1b 0 m1 x1b 0 0.41m
+G2b x1b 0 m1 0 0.41m
+G3b 0 x1b ct sb 1m
+G4b ct sb x1b 0 1m
+Gx1b x1b 0 x1b 0 1e-12
+Rs1a sa la 400
+Ls1a la ta 15m
+Rda la ta 30k
+Rs1b sb lb 400
+Ls1b lb tb 15m
+Rdb lb tb 30k
+* INPUT ATTEN: a dual pot (25 k a half) from each winding end to the centre, the wipers the grids
+RPa ta wa 1
+RPb wa ct 25k
+RPc tb wb 1
+RPd wb ct 25k
+* V1: the 6SK7 pair (each three sections, remote cutoff), plates to T2's primary, screens on 56 k (4 uF), cathodes
+* on 270 ohms bypassed
+XV1a1 pa s1 wa k 6SK7A
+XV1a2 pa s1 wa k 6SK7B
+XV1a3 pa s1 wa k 6SK7C
+XV1b1 pb s1 wb k 6SK7A
+XV1b2 pb s1 wb k 6SK7B
+XV1b3 pb s1 wb k 6SK7C
+Rs1 b230 s1 56k
+Cs1 s1 0 4u
+Rk1 k 0 270
+Ck1 k 0 100u
+* (the gyrators' ideal transformer passes DC: 10 uF in series with each secondary half keeps the 6J7s' bias their own)
+* T2: the interstage (plate to plate into the 6J7s' grids), centre tap on B+ through 2.2 k and 40 uF, 8.2 k damping
+* across each primary half; N2 turns a half to the secondary's half
+R22 b230 bc 2.2k
+C40 bc 0 40u
+Rp2a pa p2a 120
+Lp2a p2a n1 20m
+Rp2b pb p2b 120
+Lp2b p2b n2 20m
+L2 n1 n2 200
+Rc2 n1 n2 200k
+Rd2a n1 bc 8.2k
+Rd2b n2 bc 8.2k
+G1c 0 n1 x2 0 0.3m
+G5c bc 0 x2 0 0.3m
+G2c x2 0 n1 bc 0.3m
+G3c 0 x2 sc1 ctc 1m
+G4c sc1 ctc x2 0 1m
+Gx2 x2 0 x2 0 1e-12
+G1d 0 bc x2b 0 0.3m
+G5d n2 0 x2b 0 0.3m
+G2d x2b 0 bc n2 0.3m
+G3d 0 x2b ctc sc2 1m
+G4d ctc sc2 x2b 0 1m
+Gx2b x2b 0 x2b 0 1e-12
+Rs2a sc1 sc1c 150
+Cs2a sc1c g3a 10u
+Rs2b sc2 sc2c 150
+Cs2b sc2c g3b 10u
+Rg3a g3a ctc 470k
+Rg3b g3b ctc 470k
+Rctc ctc 0 1
+* V2: the 6J7 pair, plates on 100 k, screens 56 k (2 uF), cathodes 1.7 k bypassed
+XV2a q1 s2 g3a k2a 6J7
+XV2b q2 s2 g3b k2b 6J7
+R100a b230 q1 100k
+R100b b230 q2 100k
+Rs2 b230 s2 470k
+Cs2 s2 0 2u
+Rk2a k2a 0 3.9k
+Ck2a k2a 0 40u
+Rk2b k2b 0 3.9k
+Ck2b k2b 0 40u
+* the couplings (.01 uF) and the 6V6 grid leaks (470 k)
+C01a q1 g4a 10n
+C01b q2 g4b 10n
+Rg4a g4a 0 470k
+Rg4b g4b 0 470k
+* V3: the 6V6-GT pair, class A, 170 ohm cathodes bypassed by 40 uF each, screens on 1 k (10 uF), plates to the output
+* transformer's halves, its centre tap on the supply
+XV3a r1 s3 g4a k3a 6V6GT
+XV3b r2 s3 g4b k3b 6V6GT
+Rk3a k3a 0 170
+Ck3a k3a 0 40u
+Rk3b k3b 0 170
+Ck3b k3b 0 40u
+Rs3 b230 s3 1k
+Cs3 s3 0 10u
+* the output transformer: 8 k plate to plate, each half 1.826 turns to the secondary's one (the 670's pattern), 100 ohms
+* a half, 25 mH leakage, 40 H and 150 k
+Rq1 r1 o1 100
+Lq1 o1 u1 25m
+Rq2 r2 o2 100
+Lq2 o2 u2 25m
+L3 u1 u2 100
+Rc3 u1 u2 150k
+R3c b230 cc 1
+G1e 0 u1 x3 0 0.5476m
+G5e cc 0 x3 0 0.5476m
+G2e x3 0 u1 cc 0.5476m
+G3e 0 x3 s3o 0 1m
+G4e s3o 0 x3 0 1m
+Gx3 x3 0 x3 0 1e-12
+G1f 0 cc x3b 0 0.5476m
+G5f u2 0 x3b 0 0.5476m
+G2f x3b 0 cc u2 0.5476m
+G3f 0 x3b s3o 0 1m
+G4f s3o 0 x3b 0 1m
+Gx3b x3b 0 x3b 0 1e-12
+Rs3o s3o l3 8
+Ls3o l3 pre 1m
+* the output attenuator (an L pad into 600 ohms) and the line
+ROAa pre out 1
+ROAb pre 0 1e12
+Rload out 0 600
+Rcc cc b230 1
+*
+* The control loop: the 6V6 plates through .25 uF to the 6H6's cathodes dA dB; 100 k to the bias node w (33 k and 15 k
+* from the regulated 150 V: RBa and RBb); the diodes' plates (10 k each) joined at A; A through R1 to the control line
+* G (the 6SK7s' grid return, the centre tap), C 0.05 uF on G and 6.6 M to ground (SINGLE), the DUAL branch 0.25 uF
+* through 100 k, switched by RSD
+C25a r1 da 250n
+C25b r2 db 250n
+R100c da w 100k
+R100d db w 100k
+RBa b150 w 33k
+RBb w 0 15k
+RD1 av1 ap 10k
+RD2 av2 ap 10k
+D1 av1 da H6
+D2 av2 db H6
+Rap ap a 1
+Ra1 a ct 1k
+Cf ct 0 200n
+Rrel ct 0 6.6meg
+RSD ct dd 1e12
+Rsl dd ds 100k
+Cs ds 0 1.2u
+Vb150 b150 0 DC 150
+Vb230 b230 0 DC 230
+.model H6 D(IS=1n N=7)
+*@ output out out 0
+*@ output pa pa pb
+*@ output control ct 0
+*@ output plates r1 r2
+*@ output cathode k 0
+*@ output v3plate r1 0
+*@ output v1screen s1 0
+*@ output v2plate q1 0
+*@ output v2screen s2 0
+*@ output v2cathode k2a 0
+*@ output v2grid g3a 0
+*@ exact RPa RPb RPc RPd ROAa ROAb RBa RBb RSD

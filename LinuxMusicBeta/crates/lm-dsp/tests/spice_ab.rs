@@ -331,6 +331,38 @@ const CASES: &[Case] = &[
         dc: &[],
         nodeset: "",
     },
+    // The RCA BA-6A: the signal path at rest (6SK7 pair, 6J7 pair, 6V6-GT pair), and driven hard so that the 6H6
+    // conducts and the control line moves
+    Case {
+        name: "rca-ba6a-audio",
+        netlist: "rca-ba6a.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.005,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -65.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
+    Case {
+        name: "rca-ba6a-limiting",
+        netlist: "rca-ba6a.cir",
+        probe: "control",
+        rate: 96000.0,
+        amplitude: 0.2,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: -65.0,
+        options: BIG,
+        edits: &[],
+        dc: &[],
+        nodeset: "",
+    },
     // Its sidechain, AC THRESHOLD fully clockwise and DC THRESHOLD at the factory's, time constant 1: the 12AX7s'
     // crossover, the 6973s into T104, the bridge charging the time constants
     Case {
