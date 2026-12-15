@@ -2455,6 +2455,15 @@ esquerda e direita de um em um, enquanto a busca está vazia); Esc fecha.
 - **O navegador lateral** não lista mais os efeitos (nem a página Efeitos, nem o filtro `type:effects`, nem os
   efeitos achados pela busca); ele continua com arquivos, amostras, presets, projetos e instrumentos. A janela é a
   única forma de adicionar um efeito. A página `Effects` continua no núcleo: a janela lê dela as descrições.
+- **A Biblioteca (15/12):** o painel lateral chama-se Biblioteca e tem quatro abas: Amostras, Predefinições,
+  Projetos e Favoritos. Instrumentos e efeitos saíram dele (as páginas Instrumentos e Efeitos não são mais abas da
+  interface, e soltar um instrumento numa faixa ou na janela de instrumento deixou de existir: a janela do
+  instrumento, "Adicionar" e "Trocar", faz isso). O núcleo mantém `BrowsePage::Instruments` e `Effects` porque as
+  janelas dos explicadores as leem. Na aba Amostras, "Do programa" (as amostras do programa e as de pastas do usuário)
+  e "Do projeto" (a pasta de áudio do projeto, que antes era a página Arquivos do projeto, agora fundida) são uma
+  alternância de duas posições; "Do projeto" sem projeto salvo mostra um estado vazio explicativo. A busca filtra a
+  aba atual. O recolhimento (Ctrl+8, o botão da barra, Ver > Biblioteca ou o divisor com duplo clique), a aba e o
+  modo ficam no documento da interface (`library`, I-3.8).
 
 
 ### I-23.16 A barra de cima, como um aparelho (09/12)

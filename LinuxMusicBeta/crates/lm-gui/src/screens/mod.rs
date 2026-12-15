@@ -123,7 +123,7 @@ impl Screen {
             Screen::Steps => "Step editor",
             Screen::Instrument => "Instrument",
             Screen::Effect => "Effect",
-            Screen::Browser => "Browser",
+            Screen::Browser => "Library",
             Screen::Routing => "Routing",
             Screen::Settings => "Settings",
             Screen::Export => "Export",

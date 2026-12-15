@@ -1409,78 +1409,12 @@ impl MixingPage {
                             })),
                     ),
             );
-        let Some(ch) = self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).or_else(|| chs.last()).cloned()
-        else {
+        // the selected channel's controls (the transformer, STEREO, TOL, LINK, the PAN) are on its strip now
+        if self.selected.and_then(|s| chs.iter().find(|c| c.id == s)).or_else(|| chs.last()).is_none() {
             return column;
-        };
-        let id = ch.id;
-        let master = ch.kind == ChannelKind::Master;
-        let flag = |sec: &str, def: bool| model::at(&ch.rack, &[sec, "on"]).and_then(Value::as_bool).unwrap_or(def);
-        let (xfmr, tol) = (flag("transformer", false), flag("tolerance", true));
-        let linked =
-            self.core.read(cx).port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0) > 0;
-        let led_box = |key: &'static str, text: &'static str, on: bool| {
-            div()
-                .id(key)
-                .debug_selector(move || key.into())
-                .flex()
-                .items_center()
-                .gap(px(4.))
-                .cursor_pointer()
-                .child(div().size(px(9.)).rounded(px(2.)).bg(rgb(if on { col::GREEN_LED } else { col::LED_OFF })))
-                .child(div().text_size(px(10.)).text_color(c(THEME.text)).child(tr(text)))
-        };
-        // the channel's settings: Mono and the pan (MixerView), and the strip's switches the legacy did not show
-        // (the transformer and the tolerances) and the faders' link (P-18)
-        let settings = div()
-            .px(px(6.))
-            .pt(px(2.))
-            .pb(px(4.))
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.))
-            .when(!master, |d| {
-                let travel = self.travel_of(&Target::Knob(id, PAN), cx);
-                // the channel is mono or stereo (its module changes with it)
-                let stereo = ch.stereo;
-                d.child(
-                    led_box("settings-stereo", "Stereo", stereo)
-                        .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx))),
-                )
-                .child(
-                    div()
-                        .id("settings-pan")
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .cursor_ns_resize()
-                        .child(desk::plain_knob(travel, 26.0))
-                        .child(div().text_size(px(8.)).text_color(c(THEME.text2)).child(tr("PAN")))
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |p, ev, w, cx| p.press(Target::Knob(id, PAN), 160.0, id, ev, w, cx)),
-                        ),
-                )
-            })
-            .when(!master, |d| {
-                d.child(
-                    led_box("settings-xfmr", "XFMR", xfmr).on_click(
-                        cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "transformer", "on"], xfmr, cx)),
-                    ),
-                )
-                .child(
-                    led_box("settings-tol", "TOL", tol)
-                        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, &["rack", "tolerance", "on"], tol, cx))),
-                )
-            })
-            .when(!master, |d| {
-                d.child(led_box("link", "Link", linked).on_click(cx.listener(|p, _, _, cx| p.link_selected(cx))))
-            });
+        }
         // the effects' rack of the selected channel (one rack in the program: the same the effects' screen shows)
-        let _ = id;
         column
-            .child(settings)
             .children(self.ssl_config(chs, cx))
             .child(div().id("rack").flex_1().min_h(px(0.)).children(self.rack.clone()))
     }

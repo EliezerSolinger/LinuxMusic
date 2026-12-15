@@ -16,9 +16,9 @@ use lm_port::{CorePort, NodeId, PathStep, Value};
 use crate::actions::*;
 use crate::core::Core;
 use crate::pages::composition::CompositionPage;
+use crate::pages::desk::rgb as gear_rgb;
 use crate::pages::mixing::MixingPage;
 use crate::pages::ssl::{pal, panel_bg};
-use crate::pages::desk::rgb as gear_rgb;
 use crate::pages::{Page, gear, toolbar, transport};
 use crate::screens::{self, Placement, Screen, ScreenCx};
 use crate::ui::{THEME, button, c, tr};
@@ -245,10 +245,9 @@ impl Detachable {
     pub fn parse(key: &str) -> Option<Detachable> {
         let (kind, name) = key.split_once(':')?;
         match kind {
-            "page" => [Page::Composition, Page::Mixing]
-                .into_iter()
-                .find(|p| format!("{p:?}") == name)
-                .map(Detachable::Page),
+            "page" => {
+                [Page::Composition, Page::Mixing].into_iter().find(|p| format!("{p:?}") == name).map(Detachable::Page)
+            }
             "screen" => Screen::ALL
                 .iter()
                 .find(|s| format!("{s:?}") == name && s.placement() != Placement::Modal)
@@ -318,6 +317,16 @@ impl Workspace {
         ];
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
+        // the Biblioteca's fold, as the interface document kept it (`library.collapsed`)
+        let mut collapsed = [false; 3];
+        collapsed[DockEdge::Left.index()] = core
+            .read(cx)
+            .port()
+            .ui()
+            .get("library")
+            .and_then(|l| l.get("collapsed"))
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let docks = {
             let saved = core.read(cx).port().ui().get("docks").cloned().unwrap_or_default();
             let size = |e: DockEdge, d: f32| {
@@ -348,7 +357,7 @@ impl Workspace {
             _pages: pages,
             docks,
             dock_drag: None,
-            collapsed: [false; 3],
+            collapsed,
             tap: Default::default(),
             tap_clock: Instant::now(),
             sig_editor: false,
@@ -710,7 +719,29 @@ impl Workspace {
     }
 
     fn toggle_screen(&mut self, s: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        if s == Screen::Browser {
+            return self.toggle_library(window, cx);
+        }
         if self.is_open(s) { self.close(s, cx) } else { self.open(s, None, window, cx) }
+    }
+
+    /// The Biblioteca's toggle (the toolbar, the View menu, Ctrl+8): shut, it opens; open, it folds away and unfolds
+    fn toggle_library(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.is_open(Screen::Browser) {
+            self.open(Screen::Browser, None, window, cx);
+            self.set_library_folded(false, cx);
+        } else {
+            let folded = !self.is_collapsed(DockEdge::Left);
+            self.set_library_folded(folded, cx);
+        }
+    }
+
+    /// Folds the Biblioteca's dock away or back, remembered in the interface document (`library.collapsed`)
+    fn set_library_folded(&mut self, folded: bool, cx: &mut Context<Self>) {
+        self.collapsed[DockEdge::Left.index()] = folded;
+        let path = vec![PathStep::key("library"), PathStep::key("collapsed")];
+        self.core.update(cx, |core, _| core.report(|pt| pt.set_ui(path, Value::bool(folded))));
+        cx.notify();
     }
 
     fn run(&mut self, id: &str, params: Value, cx: &mut Context<Self>) {
@@ -1246,10 +1277,17 @@ impl Workspace {
                     .child(if modified { format!("{name} •") } else { name }),
             )
             .child(
-                gear::word_key("save-project", tr("Save").to_uppercase(), self.save_flash.is_some(), pal::LED_GREEN, 38., 16.)
-                    .debug_selector(|| "save-project".into())
-                    .tooltip(crate::screens::piano_roll::kit::tip("Save"))
-                    .on_click(cx.listener(|ws, _, _, cx| ws.run("project.save", Value::NULL, cx))),
+                gear::word_key(
+                    "save-project",
+                    tr("Save").to_uppercase(),
+                    self.save_flash.is_some(),
+                    pal::LED_GREEN,
+                    38.,
+                    16.,
+                )
+                .debug_selector(|| "save-project".into())
+                .tooltip(crate::screens::piano_roll::kit::tip("Save"))
+                .on_click(cx.listener(|ws, _, _, cx| ws.run("project.save", Value::NULL, cx))),
             )
             .child(div().flex_1())
             .child(div().flex().flex_row().gap(px(2.)).children(tools(toolbar::page_tools(self.page), cx)))
@@ -1345,8 +1383,13 @@ impl Workspace {
                 gpui::MouseButton::Left,
                 cx.listener(move |ws, ev: &gpui::MouseDownEvent, _, cx| {
                     if ev.click_count == 2 {
-                        // fold the area away, or bring it back
-                        ws.collapsed[edge.index()] = !ws.collapsed[edge.index()];
+                        // fold the area away, or bring it back (the Biblioteca's fold is remembered)
+                        if edge == DockEdge::Left {
+                            let folded = !ws.is_collapsed(edge);
+                            ws.set_library_folded(folded, cx);
+                        } else {
+                            ws.collapsed[edge.index()] = !ws.collapsed[edge.index()];
+                        }
                         cx.stop_propagation();
                         cx.notify();
                         return;
@@ -1416,7 +1459,8 @@ impl Workspace {
         }
         let core = self.core.clone();
         let face = lm_gui_plugins::rack_face(plugin).is_some();
-        let Some(base) = (if face { lm_gui_plugins::rack_face(plugin).map(|f| f.size) } else { lm_gui_plugins::panel_size(plugin) })
+        let Some(base) =
+            (if face { lm_gui_plugins::rack_face(plugin).map(|f| f.size) } else { lm_gui_plugins::panel_size(plugin) })
         else {
             return;
         };
@@ -1437,7 +1481,9 @@ impl Workspace {
             } else {
                 lm_gui_plugins::open_entity(&plugin, node, core.clone(), cx)
             };
-            let Some(panel) = panel else { return cx.new(|cx| gpui_component::Root::new(cx.new(|_| gpui::Empty), window, cx)) };
+            let Some(panel) = panel else {
+                return cx.new(|cx| gpui_component::Root::new(cx.new(|_| gpui::Empty), window, cx));
+            };
             let popup = cx.new(|cx| ZoomPopup {
                 panel,
                 plugin: plugin.clone(),
@@ -1532,11 +1578,9 @@ mod detach_tests {
 
     #[test]
     fn detached_keys_round_trip() {
-        for d in [
-            Detachable::Page(Page::Mixing),
-            Detachable::Screen(Screen::PianoRoll),
-            Detachable::Screen(Screen::Browser),
-        ] {
+        for d in
+            [Detachable::Page(Page::Mixing), Detachable::Screen(Screen::PianoRoll), Detachable::Screen(Screen::Browser)]
+        {
             assert_eq!(Detachable::parse(&d.key()), Some(d));
         }
     }

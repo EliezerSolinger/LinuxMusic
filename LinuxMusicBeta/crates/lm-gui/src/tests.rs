@@ -582,15 +582,15 @@ fn strip_switches(cx: &mut TestAppContext) {
     assert_eq!(rack_text(&ws, cx, id, "dynamics", "gateMode"), "kick");
     click(cx, &format!("cfg-{n}-eq-series-e"));
     assert_eq!(rack_text(&ws, cx, id, "eq", "series"), "e", "the E series");
-    // one switch for a mono or a stereo channel (the older mono switch has no control on the analog desk)
+    // one switch for a mono or a stereo channel (the older mono switch has no control on the analog desk), on the strip
     let stereo = channel(&ws, cx, id).stereo;
-    click(cx, "cfg-stereo");
+    click(cx, &format!("stereo-{n}"));
     assert_eq!(channel(&ws, cx, id).stereo, !stereo, "stereo");
     click(cx, "cfg-swap");
     assert!(channel(&ws, cx, id).swap, "swap");
-    click(cx, "cfg-xfmr");
+    click(cx, &format!("xfmr-{n}"));
     assert_eq!(model::at(&channel(&ws, cx, id).rack, &["transformer", "on"]).and_then(Value::as_bool), Some(true));
-    click(cx, "cfg-tol");
+    click(cx, &format!("tol-{n}"));
     assert_eq!(model::at(&channel(&ws, cx, id).rack, &["tolerance", "on"]).and_then(Value::as_bool), Some(false));
     let field = |cx: &mut VisualTestContext, key: &str| {
         let core = core(&ws, cx);
@@ -736,12 +736,14 @@ fn effects(cx: &mut TestAppContext) {
         "an empty slot: the window to add an effect"
     );
     assert!(!ws.read_with(cx, |ws, _| ws.is_open(Screen::Browser)), "(not the side browser)");
-    cx.update(|_, app| app.windows().into_iter().for_each(|w| {
-        // the picker's window closes; the main one stays
-        if crate::screens::effect_picker::current(app).is_some_and(|(_, h)| h == w) {
-            let _ = w.update(app, |_, window, _| window.remove_window());
-        }
-    }));
+    cx.update(|_, app| {
+        app.windows().into_iter().for_each(|w| {
+            // the picker's window closes; the main one stays
+            if crate::screens::effect_picker::current(app).is_some_and(|(_, h)| h == w) {
+                let _ = w.update(app, |_, window, _| window.remove_window());
+            }
+        })
+    });
     cx.run_until_parked();
     let insert = ch.inserts[0].id;
     // the page's rack: the effect's light bypasses it (a card's LED, or a rack unit's light on its ear)
@@ -844,13 +846,7 @@ fn an_inserts_extra_output_is_sent_to_a_channel(cx: &mut TestAppContext) {
         .collect();
     let (a, b) = (normal[0], normal[1]);
     let node = Value::object([("plugin", Value::text("crossover")), ("state", Value::empty_object())]);
-    let op = lm_port::EditOp::Insert {
-        temp: 1,
-        parent: lm_port::Ref::Id(a),
-        list: "inserts".into(),
-        index: 0,
-        node,
-    };
+    let op = lm_port::EditOp::Insert { temp: 1, parent: lm_port::Ref::Id(a), list: "inserts".into(), index: 0, node };
     core(&ws, cx).update(cx, |core, _| {
         core.report(|pt| pt.apply(lm_port::Label::new("test"), vec![op]));
     });
@@ -970,7 +966,8 @@ fn strip_menu(cx: &mut TestAppContext) {
     let n = before.len();
     keys(cx, "shift-insert");
     // (the page follows the new channel: its strip is the one on screen)
-    let new = model::channels(&root(&ws, cx)).iter().map(|c| c.id).find(|c| !before.contains(c)).expect("a new channel");
+    let new =
+        model::channels(&root(&ws, cx)).iter().map(|c| c.id).find(|c| !before.contains(c)).expect("a new channel");
     let p = center(cx, &format!("name-{}", new.number));
     button_at(cx, p, MouseButton::Right, 1);
     click(cx, "menu-remove-unused");
@@ -992,7 +989,7 @@ fn collapsing_a_group(cx: &mut TestAppContext) {
     assert!(drawn(cx, &format!("strip-{}", member.number)), "shown again");
 }
 
-/// Ctrl+click selects several strips; the Link of the settings puts them in a VCA group (I-23.7), and again takes them out
+/// Ctrl+click selects several strips; the LINK of the strip puts them in a VCA group (I-23.7), and again takes them out
 #[gpui::test]
 fn link_makes_a_vca_group(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
@@ -1011,10 +1008,10 @@ fn link_makes_a_vca_group(cx: &mut TestAppContext) {
         core(&ws, cx)
             .read_with(cx, |c, _| c.port().find(id).and_then(|n| n.get("vca").and_then(Value::as_int)).unwrap_or(0))
     };
-    click(cx, "link");
+    click(cx, &format!("link-{}", a.number));
     let (va, vb) = (vca(cx, a), vca(cx, b));
     assert!(va > 0 && va == vb, "one group: {va} {vb}");
-    click(cx, "link");
+    click(cx, &format!("link-{}", a.number));
     assert_eq!((vca(cx, a), vca(cx, b)), (0, 0), "out of the group");
 }
 
@@ -1533,7 +1530,9 @@ fn instrument_envelope_section_follows_the_samplers_format(cx: &mut TestAppConte
     // (the Swap's edit: a new node, the sampler's, in the track's instrument)
     let sampler = Value::object([("plugin", Value::text("sampler")), ("state", Value::empty_object())]);
     core.update(cx, |c, _| {
-        let _ = c.port_mut().apply(lm_port::Label::new("Swap"), vec![lm_port::EditOp::set(track, &["instrument"], sampler)]);
+        let _ = c
+            .port_mut()
+            .apply(lm_port::Label::new("Swap"), vec![lm_port::EditOp::set(track, &["instrument"], sampler)]);
     });
     settle(cx);
     let node = model::tracks(&root(&ws, cx)).into_iter().find(|t| t.id == track).unwrap().instrument.unwrap().0;
@@ -1762,17 +1761,96 @@ fn browser_preview_keys_and_send(cx: &mut TestAppContext) {
     click(cx, "br-menu-item-1");
     let fav = core.update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::Favorites, None, false).ok().unwrap());
     assert!(fav.iter().any(|e| e.id == first.id), "a favourite");
-    // Instruments: Enter sends the selected instrument to the active track
-    click(cx, "br-tab-Instruments");
-    let plugins =
-        core.update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::Instruments, None, false).ok().unwrap());
-    let sampler =
-        plugins.iter().find(|e| e.info.get("plugin").and_then(Value::as_text) == Some("sampler")).unwrap().clone();
-    let track = model::tracks(&root(&ws, cx)).into_iter().find(|t| t.instrument.is_some()).unwrap().id;
-    click(cx, &format!("br-entry-{}", sampler.id.0));
-    keys(cx, "enter");
-    let now = model::tracks(&root(&ws, cx)).into_iter().find(|t| t.id == track).unwrap().instrument.unwrap();
-    assert_eq!(&*now.1, "sampler");
+    // the instruments are not in the library: the explorers add them
+    assert!(cx.debug_bounds("br-tab-Instruments").is_none(), "no Instruments tab");
+}
+
+/// The Samples tab's two modes: "Do programa" lists the program's samples; "Do projeto" lists the project's audio
+/// folder (the fake's saved project, Demo). The mode is kept in the interface document (`library.samples`)
+#[gpui::test]
+fn browser_samples_modes(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    open_screen(&ws, cx, Screen::Browser, None);
+    let core = core(&ws, cx);
+    let ui = |cx: &mut VisualTestContext, k: &str| {
+        core.read_with(cx, |c, _| c.port().ui().get("library").and_then(|l| l.get(k)).cloned())
+    };
+    assert!(cx.debug_bounds("br-mode-programa").is_some() && cx.debug_bounds("br-mode-projeto").is_some());
+    // Do programa: the program's folders
+    click(cx, "br-mode-programa");
+    assert_eq!(ui(cx, "samples"), Some(Value::text("programa")));
+    let top = core.update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::Samples, None, false).ok().unwrap());
+    let folder = top.iter().find(|e| e.kind == lm_port::EntryKind::Folder).unwrap().clone();
+    assert!(
+        cx.debug_bounds(lm_port::intern(&format!("br-entry-{}", folder.id.0))).is_some(),
+        "the program's folders are listed"
+    );
+    assert!(cx.debug_bounds("br-empty").is_none());
+    // Do projeto: the project's audio folder is the list (its takes, not the program's samples)
+    click(cx, "br-mode-projeto");
+    assert_eq!(ui(cx, "samples"), Some(Value::text("projeto")));
+    let project =
+        core.update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::ProjectFiles, None, false).ok().unwrap());
+    let audio = project.first().unwrap().clone();
+    let takes = core
+        .update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::ProjectFiles, Some(audio.id), false).ok().unwrap());
+    assert!(!takes.is_empty());
+    assert!(
+        cx.debug_bounds(lm_port::intern(&format!("br-entry-{}", takes[0].id.0))).is_some(),
+        "the project's takes are listed"
+    );
+    assert!(
+        cx.debug_bounds(lm_port::intern(&format!("br-entry-{}", folder.id.0))).is_none(),
+        "not the program's folders"
+    );
+    assert!(cx.debug_bounds("br-empty").is_none());
+    // the search filters the project's files by name
+    click(cx, "br-search");
+    cx.simulate_input("take-2");
+    settle(cx);
+    let shown: Vec<_> =
+        takes.iter().filter(|t| cx.debug_bounds(lm_port::intern(&format!("br-entry-{}", t.id.0))).is_some()).collect();
+    assert_eq!(shown.len(), 1, "one take matches take-2");
+    // the mode survives a trip to another tab and back
+    click(cx, "br-tab-Presets");
+    click(cx, "br-tab-Samples");
+    assert_eq!(ui(cx, "samples"), Some(Value::text("projeto")));
+    assert!(cx.debug_bounds("br-mode-projeto").is_some());
+}
+
+/// The tabs are four (Samples, Presets, Projects, Favourites); the chosen one is kept in the interface document
+#[gpui::test]
+fn browser_tabs_are_kept(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    open_screen(&ws, cx, Screen::Browser, None);
+    let core = core(&ws, cx);
+    for (tab, key) in [("Presets", "presets"), ("Projects", "projects"), ("Favorites", "favorites")] {
+        click(cx, &format!("br-tab-{tab}"));
+        let kept = core.read_with(cx, |c, _| c.port().ui().get("library").and_then(|l| l.get("tab")).cloned());
+        assert_eq!(kept, Some(Value::text(key)), "{tab} is kept");
+    }
+    assert!(cx.debug_bounds("br-mode-programa").is_none(), "the modes are the Samples tab's");
+    let fav = core.update(cx, |c, _| c.port_mut().browse(lm_port::BrowsePage::Favorites, None, false).ok().unwrap());
+    assert_eq!(fav.is_empty(), cx.debug_bounds("br-empty").is_some(), "an empty favourites tab says so");
+}
+
+/// The Biblioteca folds away and unfolds with its shortcut, and the fold is kept in the interface document
+#[gpui::test]
+fn the_library_folds_and_the_fold_is_kept(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    open_screen(&ws, cx, Screen::Browser, None);
+    let core = core(&ws, cx);
+    let folded = |cx: &mut VisualTestContext| {
+        core.read_with(cx, |c, _| {
+            c.port().ui().get("library").and_then(|l| l.get("collapsed")).and_then(Value::as_bool)
+        })
+    };
+    assert_eq!(folded(cx), None, "not folded yet");
+    keys(cx, "secondary-8");
+    assert_eq!(folded(cx), Some(true), "the shortcut folds it");
+    assert!(ws.read_with(cx, |ws, _| ws.is_open(Screen::Browser)), "folded, not shut");
+    keys(cx, "secondary-8");
+    assert_eq!(folded(cx), Some(false), "and unfolds it");
 }
 
 /// The browser's search: words and "a phrase", the results replacing the tree

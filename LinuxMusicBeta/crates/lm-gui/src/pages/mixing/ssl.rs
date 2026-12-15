@@ -14,6 +14,7 @@ use super::{IMAGE_PAN, IMAGE_WIDTH, Knob, MixingPage, PAN, Scale, Target, knob, 
 use crate::model::{self, ChannelKind, ChannelView};
 use crate::pages::desk::{self, rgb};
 use crate::pages::ssl::{self, Cap, needle_step, pal};
+use crate::screens::piano_roll::kit::tip;
 use crate::ui::tr;
 use crate::view;
 
@@ -43,12 +44,18 @@ const SEND_PITCH: f32 = 17.5;
 const SENDS_H: f32 = 3.0 * SEND_PITCH + D_SMALL + 9.0;
 const SMALL_H: f32 = 40.0;
 const SOLO_H: f32 = 17.0;
+/// The row of the strip's switches under SOLO and CUT: STEREO, TOL and LINK
+const SWITCH_H: f32 = 11.0;
 const VCA_H: f32 = 13.0 + 2.0;
 const NAME_H: f32 = 14.0;
-/// What the sections of a channel take, in design units: the big fader gets the rest of `DESIGN_H` (ten sections
+/// The transformer's coil on the strip, in design units (its box)
+const COIL_W: f32 = 8.0;
+const COIL_H: f32 = 13.0;
+/// What the sections of a channel take, in design units: the big fader gets the rest of `DESIGN_H` (eleven sections
 /// with a gap of 2 between them, 3 of padding at each end)
 pub const FIXED_H: f32 = 6.0
-    + 9.0 * 2.0
+    + 10.0 * 2.0
+    + SWITCH_H
     + BRIDGE_H
     + INPUT_H
     + (TITLE_H + DYN_H)
@@ -431,6 +438,8 @@ impl MixingPage {
         s.legend(-2.0, -2.0, 16.0, "GAIN", true);
         self.s_put(&mut s, ch, TUBE_DRIVE, Cap::Solid(caps::INPUT), "", 0, 4.0, false, cx);
         s.ends(COL[0], 4.0, "-", "+");
+        // the transformer's coil, in the room between the gain and the input's switches (both kinds of channel)
+        s.put(26.5, 5.0, self.s_coil(ch, cx));
         if ch.stereo {
             // The stereo module's input section (SL 611S): the phase of each input, MONO L and MONO R, M/S; the
             // stage's label goes up to the title's line
@@ -850,6 +859,119 @@ impl MixingPage {
         self.effect_leds(ch, slots, inserts, cx)
     }
 
+    /// The transformer as a small coil (the glyph of the transformer: two coils of humps with the core between them,
+    /// the leads at the top and the foot), next to the gain: lit when the transformer is in, dim when it is out
+    fn s_coil(&self, ch: &ChannelView, cx: &Context<Self>) -> Stateful<Div> {
+        let u = self.u;
+        let id = ch.id;
+        let path: &'static [&'static str] = &["rack", "transformer", "on"];
+        let on = flag_at(ch, path).unwrap_or(false);
+        let color = if on { pal::LED_AMBER } else { pal::LEGEND_DIM };
+        let bw = COIL_W / 3.0;
+        let r = bw / 2.0;
+        let mut lines: Vec<Vec<(f32, f32)>> = Vec::new();
+        // the primary's humps go up from its line, the secondary's go down from its own
+        for (base, dir) in [(5.0_f32, -1.0_f32), (9.0, 1.0)] {
+            for k in 0..3 {
+                let cx_k = bw * k as f32 + r;
+                lines.push(
+                    (0..=8)
+                        .map(|i| {
+                            let t = std::f32::consts::PI * i as f32 / 8.0;
+                            (cx_k - r * t.cos(), base + dir * r * t.sin())
+                        })
+                        .collect(),
+                );
+            }
+        }
+        // the core, two lines across the coils, and the leads through the middle hump
+        lines.push(vec![(0.0, 6.3), (COIL_W, 6.3)]);
+        lines.push(vec![(0.0, 7.7), (COIL_W, 7.7)]);
+        lines.push(vec![(COIL_W / 2.0, 0.5), (COIL_W / 2.0, 5.0 - r)]);
+        lines.push(vec![(COIL_W / 2.0, 9.0 + r), (COIL_W / 2.0, COIL_H - 0.5)]);
+        let glyph = gpui::canvas(
+            |_, _, _| {},
+            move |b, _, window, _| {
+                for line in &lines {
+                    let mut pb = gpui::PathBuilder::stroke(px(0.9));
+                    for (i, (x, y)) in line.iter().enumerate() {
+                        let p = gpui::point(b.origin.x + px(x * u), b.origin.y + px(y * u));
+                        if i == 0 { pb.move_to(p) } else { pb.line_to(p) }
+                    }
+                    if let Ok(p) = pb.build() {
+                        window.paint_path(p, rgb(color));
+                    }
+                }
+            },
+        )
+        .size_full();
+        div()
+            .id(SharedString::from(format!("xfmr-{}", id.number)))
+            .debug_selector(move || format!("xfmr-{}", id.number))
+            .w(px(COIL_W * u))
+            .h(px(COIL_H * u))
+            .cursor_pointer()
+            .child(glyph)
+            .tooltip(tip("Transformer"))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, self.switch_menu(id, path, cx))
+            .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, path, on, cx)))
+    }
+
+    /// The strip's switches under SOLO and CUT: STEREO (the channel is a stereo one or a mono one), TOL (the
+    /// tolerances of the strip) and LINK (its fader joins or leaves the VCA group of the selection)
+    fn s_switch_row(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
+        let u = self.u;
+        let id = ch.id;
+        let stereo = ch.stereo;
+        let tol_path: &'static [&'static str] = &["rack", "tolerance", "on"];
+        let tol = flag_at(ch, tol_path).unwrap_or(true);
+        let linked =
+            self.core.read(cx).port().find(id).and_then(|n| n.get(VCA_KEY).and_then(Value::as_int)).unwrap_or(0) > 0;
+        let stereo_btn = ssl::sbutton(
+            SharedString::from(format!("stereo-{}", id.number)),
+            tr("ST"),
+            stereo,
+            pal::LED_AMBER,
+            20.0,
+            SWITCH_H,
+            u,
+        )
+        .debug_selector(move || format!("stereo-{}", id.number))
+        .tooltip(tip("Stereo"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx)));
+        let tol_btn = ssl::sbutton(
+            SharedString::from(format!("tol-{}", id.number)),
+            tr("TOL"),
+            tol,
+            pal::LED_AMBER,
+            20.0,
+            SWITCH_H,
+            u,
+        )
+        .debug_selector(move || format!("tol-{}", id.number))
+        .tooltip(tip("Tolerance"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_mouse_down(MouseButton::Right, self.switch_menu(id, tol_path, cx))
+        .on_click(cx.listener(move |p, _, _, cx| p.toggle(id, tol_path, tol, cx)));
+        // the link works on the selection: the strip's own mouse down must not select this one alone
+        let link_btn = ssl::sbutton(
+            SharedString::from(format!("link-{}", id.number)),
+            tr("LINK"),
+            linked,
+            pal::LED_AMBER,
+            22.0,
+            SWITCH_H,
+            u,
+        )
+        .debug_selector(move || format!("link-{}", id.number))
+        .tooltip(tip("Link"))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(cx.listener(|p, _, _, cx| p.link_selected(cx)));
+        self.s_row().gap(px(2.0 * u)).child(stereo_btn).child(tol_btn).child(link_btn)
+    }
+
     /// SOLO and CUT, big, side by side over the big fader as on the module
     fn s_solo_cut(&self, ch: &ChannelView, cx: &Context<Self>) -> Div {
         let u = self.u;
@@ -1139,6 +1261,7 @@ impl MixingPage {
             .child(self.s_sends(ch, cx))
             .child(if ch.stereo { self.s_image(ch, cx) } else { self.s_small_fader(ch, cx) })
             .child(self.s_solo_cut(ch, cx))
+            .child(self.s_switch_row(ch, cx))
             .child(
                 // the effects as LEDs, in the room at the right of the big fader
                 div()

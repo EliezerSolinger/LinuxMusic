@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use lm_state::{Resource, Value};
 
-/// The browser's pages
+/// The browser service's pages. The Biblioteca shows Samples (the program's, or the project's audio folder for
+/// "Do projeto"), Presets, Projects and Favourites; Instruments and Effects are read by the explorers
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BrowsePage {
     Instruments,
@@ -49,8 +50,8 @@ pub struct BrowseEntry {
     pub info: Value,
 }
 
-/// A plugin the program has (`CorePort::plugins`): the browser's Instruments and Effects pages carry the same id in
-/// an entry's `info.plugin`, the instrument window's "Swap" and the effect chain's "add" list them
+/// A plugin the program has (`CorePort::plugins`): the Instruments and Effects pages (read by the explorers) carry the
+/// same id in an entry's `info.plugin`, the instrument window's "Swap" and the effect chain's "add" list them
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginInfo {
     pub id: Arc<str>,

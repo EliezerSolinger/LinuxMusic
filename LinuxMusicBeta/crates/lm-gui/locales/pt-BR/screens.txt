@@ -3,6 +3,7 @@ Piano Roll = Piano Roll
 Automation = Automação
 Step editor = Editor de passos
 Instrument = Instrumento
+Library = Biblioteca
 Effect = Efeito
 Browser = Navegador
 Settings = Configurações

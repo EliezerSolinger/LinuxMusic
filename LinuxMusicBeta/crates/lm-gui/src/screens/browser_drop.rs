@@ -1,7 +1,7 @@
 //! What the browser's rows do when they are dropped on the arrangement or on a track (F-BRW-007): audio becomes an
 //! item (a new track, or on the track under the pointer), a MIDI file is imported at the drop, a preset loads on the
-//! track's instrument, an instrument plugin takes the track. The files are the core's: the path comes from the
-//! entry's info, the import is the core's operation.
+//! track's instrument. Instruments are not dragged from the library: the instrument explorer adds them. The files are
+//! the core's: the path comes from the entry's info, the import is the core's operation.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -29,31 +29,23 @@ pub enum Drop {
     Midi(PathBuf),
     /// A preset of the entry id on the track
     Preset(u64),
-    /// An instrument plugin on the track
-    Instrument(String),
     Nothing,
 }
 
-pub fn plan(d: &Dragged, track: Option<NodeId>, instrument_plugin: impl Fn(&str) -> bool) -> Drop {
-    match d {
-        Dragged::Plugin(id) if track.is_some() && instrument_plugin(id) => Drop::Instrument(id.to_string()),
-        Dragged::Plugin(_) => Drop::Nothing,
-        Dragged::Entry(e) => {
-            let path = e.info.get("path").and_then(Value::as_text).map(PathBuf::from);
-            match (e.kind, path) {
-                (EntryKind::Audio, Some(p)) => Drop::Audio(p),
-                (EntryKind::Midi, Some(p)) => Drop::Midi(p),
-                (EntryKind::Preset, _) if track.is_some() => Drop::Preset(e.id.0),
-                _ => Drop::Nothing,
-            }
-        }
+pub fn plan(d: &Dragged, track: Option<NodeId>) -> Drop {
+    let e = &d.0;
+    let path = e.info.get("path").and_then(Value::as_text).map(PathBuf::from);
+    match (e.kind, path) {
+        (EntryKind::Audio, Some(p)) => Drop::Audio(p),
+        (EntryKind::Midi, Some(p)) => Drop::Midi(p),
+        (EntryKind::Preset, _) if track.is_some() => Drop::Preset(e.id.0),
+        _ => Drop::Nothing,
     }
 }
 
 /// Does a drop of `d` at `tick`, on `track` when the pointer was over one
 pub fn drop_entry(core: &Entity<Core>, d: &Dragged, track: Option<NodeId>, tick: i64, cx: &mut App) {
-    let plugins = core.read(cx).port().plugins();
-    let action = plan(d, track, |id| plugins.iter().any(|p| &*p.id == id && p.instrument));
+    let action = plan(d, track);
     match action {
         Drop::Audio(path) => match track {
             Some(t) => audio_on_track(core, path, t, tick, cx),
@@ -65,15 +57,6 @@ pub fn drop_entry(core: &Entity<Core>, d: &Dragged, track: Option<NodeId>, tick:
                 let params = Value::object([("node", Value::text(t.to_string())), ("entry", Value::int(entry as i64))]);
                 core.update(cx, |c, _| {
                     c.report(|pt| pt.run_action("plugin.load_preset".into(), params));
-                });
-            }
-        }
-        Drop::Instrument(id) => {
-            if let Some(t) = track {
-                let node = Value::object([("plugin", Value::text(id)), ("state", Value::empty_object())]);
-                let ops = vec![EditOp::set(t, &["instrument"], node)];
-                core.update(cx, |c, _| {
-                    c.report(|pt| pt.apply(Label::new("Swap the instrument"), ops));
                 });
             }
         }
@@ -171,12 +154,12 @@ mod tests {
     #[test]
     fn a_drop_is_planned_from_the_entry() {
         let t = NodeId::parse("t:1").ok();
-        let none = |_: &str| false;
-        assert_eq!(plan(&Dragged::Entry(entry(EntryKind::Audio, "/a.wav")), None, none), Drop::Audio("/a.wav".into()));
-        assert_eq!(plan(&Dragged::Entry(entry(EntryKind::Midi, "/a.mid")), t, none), Drop::Midi("/a.mid".into()));
-        assert_eq!(plan(&Dragged::Entry(entry(EntryKind::Preset, "/p.json")), t, none), Drop::Preset(5));
-        assert_eq!(plan(&Dragged::Entry(entry(EntryKind::Preset, "/p.json")), None, none), Drop::Nothing);
-        assert_eq!(plan(&Dragged::Plugin("monstro".into()), t, |_| true), Drop::Instrument("monstro".into()));
-        assert_eq!(plan(&Dragged::Plugin("compressor".into()), t, |_| false), Drop::Nothing);
+        let d = Dragged;
+        assert_eq!(plan(&d(entry(EntryKind::Audio, "/a.wav")), None), Drop::Audio("/a.wav".into()));
+        assert_eq!(plan(&d(entry(EntryKind::Midi, "/a.mid")), t), Drop::Midi("/a.mid".into()));
+        assert_eq!(plan(&d(entry(EntryKind::Preset, "/p.json")), t), Drop::Preset(5));
+        assert_eq!(plan(&d(entry(EntryKind::Preset, "/p.json")), None), Drop::Nothing);
+        // an instrument is not a library drop any more: the explorer adds it
+        assert_eq!(plan(&d(entry(EntryKind::Plugin, "")), t), Drop::Nothing);
     }
 }

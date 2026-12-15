@@ -1,11 +1,11 @@
-//! Owner: agent C. The browser, as the legacy's (F-BRW-001..012; design 06 is not approved, so the layout, the
-//! density and the look follow the legacy `FileBrowser`/`PluginBrowser`, changed only where the new model forces):
-//! the pages, the page's title, one search field, and a dense tree with the user's folders and then the factory's
-//! after a "Factory files" line; a click previews (the loading line at the bottom while it is prepared), a double
-//! click or Enter sends the entry to the active instrument track or desk channel, the right button opens the entry's
-//! menu, every row drags to the windows and the timeline. Keys of the registry (context "Browser"): ↑/↓ walk and
-//! preview the samples, Enter sends, →/← open and close a folder, F5 reads again, Cmd/Ctrl+F the search; Space held
-//! previews. Everything goes through the browser service of the port (the files are the core's, I-15).
+//! Owner: agent C. The Biblioteca (library), the side panel that holds the files the program and the project have:
+//! four tabs (Samples, Presets, Projects, Favourites), the Samples tab's two modes ("Do programa": the program's
+//! samples; "Do projeto": the project's audio folder), one search field that filters the current tab, and a tree of
+//! folders (collapsible, indented) with the files. Instruments and effects are not here: they are added from the
+//! explorers (effect_picker.rs). A click previews a sample or preset; a double click or Enter sends the entry to the
+//! active track or channel; the right button opens the menu (reveal, favourite, tags, the send actions); rows drag to
+//! the arrangement and to the instrument window. The panel's state (tab, mode, hidden files) is kept in the
+//! interface document under `library`. Everything goes through the browser service of the port (I-15).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -17,7 +17,9 @@ use gpui::{
 };
 use gpui_component::Sizable;
 use gpui_component::input::{Input, InputEvent, InputState};
-use lm_port::{BrowseEntry, BrowsePage, EditOp, EntryId, EntryKind, Pending, Ref, RequestId, ScanKind, Target, Value};
+use lm_port::{
+    BrowseEntry, BrowsePage, EditOp, EntryId, EntryKind, PathStep, Pending, Ref, RequestId, ScanKind, Target, Value,
+};
 
 use super::ScreenCx;
 use super::instrument::{apply_ops, cancel_target, run_action};
@@ -28,52 +30,86 @@ use crate::actions::{
 use crate::model;
 use crate::ui::{THEME, c, loading_component, tr, tr_str, trf};
 
-/// What a row carries when dragged
+/// What a row carries when dragged: a sample, a MIDI file, a preset or a project entry
 #[derive(Clone, Debug, PartialEq)]
-pub enum Dragged {
-    Entry(BrowseEntry),
-    /// a plugin, by its id (the Instruments and Effects pages)
-    Plugin(Arc<str>),
-}
+pub struct Dragged(pub BrowseEntry);
 
 /// The instrument track the browser sends to: the instrument window's, set by it (the legacy's "active instrument
 /// track")
 pub struct ActiveTrack(pub lm_port::NodeId);
 impl Global for ActiveTrack {}
 
-/// What the browser remembers between openings: the page, the open folders, the hidden files (F-BRW-001/002)
+/// What the browser remembers between openings: the open folders, the hidden files (F-BRW-001/002). The tab and the
+/// Samples mode are in the interface document (`library`), read when the panel opens
 #[derive(Default)]
 struct BrowserState {
-    page: Option<BrowsePage>,
     open: HashSet<EntryId>,
     hidden: bool,
-    /// The index view (search over everything) instead of the folders
-    index: bool,
-    /// The type filters of the index view (`type:` words) and the favourites
-    filters: Vec<&'static str>,
-    fav: bool,
 }
 impl Global for BrowserState {}
 
-// (no Effects page: the effects are added from the "Add effect" window, effect_picker.rs)
-const PAGES: [BrowsePage; 6] = [
-    BrowsePage::Instruments,
-    BrowsePage::Samples,
-    BrowsePage::Presets,
-    BrowsePage::Projects,
-    BrowsePage::ProjectFiles,
-    BrowsePage::Favorites,
-];
+/// The panel's tabs. Instruments and effects are not among them: the explorers add those (effect_picker.rs)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Samples,
+    Presets,
+    Projects,
+    Favorites,
+}
 
-fn page_title(p: BrowsePage) -> &'static str {
-    match p {
-        BrowsePage::Instruments => "Instruments",
-        BrowsePage::Effects => "Effects",
-        BrowsePage::Samples => "Samples",
-        BrowsePage::Presets => "Presets",
-        BrowsePage::Projects => "Projects",
-        BrowsePage::ProjectFiles => "Project files",
-        BrowsePage::Favorites => "Favourites",
+const TABS: [Tab; 4] = [Tab::Samples, Tab::Presets, Tab::Projects, Tab::Favorites];
+
+impl Tab {
+    /// The tab's key in the interface document (`library.tab`)
+    fn key(self) -> &'static str {
+        match self {
+            Tab::Samples => "samples",
+            Tab::Presets => "presets",
+            Tab::Projects => "projects",
+            Tab::Favorites => "favorites",
+        }
+    }
+
+    fn from_key(k: &str) -> Option<Tab> {
+        TABS.into_iter().find(|t| t.key() == k)
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Tab::Samples => "Samples",
+            Tab::Presets => "Presets",
+            Tab::Projects => "Projects",
+            Tab::Favorites => "Favourites",
+        }
+    }
+
+    /// The word the core's search takes to keep the results to this tab (`type:` or `is:`)
+    fn search_word(self) -> &'static str {
+        match self {
+            Tab::Samples => "type:samples",
+            Tab::Presets => "type:presets",
+            Tab::Projects => "type:projects",
+            Tab::Favorites => "is:fav",
+        }
+    }
+}
+
+/// The Samples tab's two modes: the program's samples, or the current project's audio folder
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplesMode {
+    Programa,
+    Projeto,
+}
+
+impl SamplesMode {
+    fn key(self) -> &'static str {
+        match self {
+            SamplesMode::Programa => "programa",
+            SamplesMode::Projeto => "projeto",
+        }
+    }
+    fn from_key(k: &str) -> SamplesMode {
+        if k == "projeto" { SamplesMode::Projeto } else { SamplesMode::Programa }
     }
 }
 
@@ -117,28 +153,9 @@ fn kind_icon_of(k: EntryKind, open: bool, ty: Option<&str>) -> &'static str {
 
 const ROW_H: f32 = 18.0;
 
-/// The type filters of the index view: the word the search takes, and the chip's label
-const FILTERS: [(&str, &str); 5] = [
-    ("instruments", "Instruments"),
-    ("samples", "Samples"),
-    ("presets", "Presets"),
-    ("midi", "MIDI"),
-    ("projects", "Projects"),
-];
-
-/// The text the core's search gets: the filters, the favourites and what was typed
-pub fn compose_query(filters: &[&str], fav: bool, typed: &str) -> String {
-    let mut q = String::new();
-    for f in filters {
-        q.push_str("type:");
-        q.push_str(f);
-        q.push(' ');
-    }
-    if fav {
-        q.push_str("is:fav ");
-    }
-    q.push_str(typed.trim());
-    q.trim().to_owned()
+/// The text the core's search gets: the tab's word and what was typed
+pub fn compose_query(tab: Tab, typed: &str) -> String {
+    format!("{} {}", tab.search_word(), typed.trim()).trim().to_owned()
 }
 
 /// The waveform thumbnail's bars: `width` columns of (min, max) from the peak pairs, each in -1..1
@@ -158,7 +175,8 @@ pub fn thumb_columns(pairs: &[(i16, i16)], width: usize) -> Vec<(f32, f32)> {
 
 pub struct Browser {
     scx: ScreenCx,
-    page: BrowsePage,
+    tab: Tab,
+    mode: SamplesMode,
     search: Entity<InputState>,
     query: String,
     results: Option<Vec<BrowseEntry>>,
@@ -183,12 +201,33 @@ pub struct Browser {
     _subs: Vec<Subscription>,
 }
 
-/// The name an entry shows: a plugin's is its descriptor's key (rule 7), read as its name
+/// The name a row shows: a file's extension is left out (the type's icon says what it is)
 fn shown_name(e: &BrowseEntry) -> String {
     match e.kind {
-        EntryKind::Plugin => crate::ui::i18n::plugin_name_text(&e.name).to_string(),
-        _ => e.name.to_string(),
+        EntryKind::Folder | EntryKind::Other => e.name.to_string(),
+        _ => match e.name.rsplit_once('.') {
+            Some((stem, ext))
+                if !stem.is_empty()
+                    && (1..=5).contains(&ext.len())
+                    && ext.chars().all(|c| c.is_ascii_alphanumeric()) =>
+            {
+                stem.to_string()
+            }
+            _ => e.name.to_string(),
+        },
     }
+}
+
+/// The project's name says it is saved: an untitled project has no name of its own (the core's placeholder)
+pub fn is_saved_project(name: &str) -> bool {
+    !(name.is_empty() || name == "untitled" || name.starts_with("untitled-"))
+}
+
+/// A sample's length as the row shows it: `m:ss`, from the core's `seconds`
+fn duration_text(e: &BrowseEntry) -> Option<String> {
+    let secs = e.info.get("seconds").and_then(|v| v.as_real().or(v.as_int().map(|i| i as f64)))?;
+    let total = secs.round().max(0.0) as u64;
+    Some(format!("{}:{:02}", total / 60, total % 60))
 }
 
 impl Browser {
@@ -201,14 +240,15 @@ impl Browser {
             }
         });
         let observe = cx.observe(&scx.core, |_, _, cx| cx.notify());
-        let page = cx
-            .try_global::<BrowserState>()
-            .and_then(|s| s.page)
-            .filter(|p| PAGES.contains(p))
-            .unwrap_or(BrowsePage::Samples);
+        // the tab, the mode and the hidden files as the interface document kept them (`library`)
+        let lib = scx.core.read(cx).port().ui().get("library").cloned().unwrap_or(Value::NULL);
+        let tab = lib.get("tab").and_then(Value::as_text).and_then(Tab::from_key).unwrap_or(Tab::Samples);
+        let mode = SamplesMode::from_key(lib.get("samples").and_then(Value::as_text).unwrap_or(""));
+        cx.default_global::<BrowserState>().hidden = lib.get("hidden").and_then(Value::as_bool).unwrap_or(false);
         Browser {
             scx,
-            page,
+            tab,
+            mode,
             search,
             query: String::new(),
             results: None,
@@ -227,12 +267,47 @@ impl Browser {
         }
     }
 
-    fn set_page(&mut self, p: BrowsePage, cx: &mut Context<Self>) {
-        self.page = p;
+    /// Writes a key of the `library` object of the interface document
+    fn remember(&self, key: &str, v: Value, cx: &mut Context<Self>) {
+        let core = self.scx.core.clone();
+        let path = vec![PathStep::key("library"), PathStep::key(key)];
+        core.update(cx, |c, _| c.report(|pt| pt.set_ui(path, v)));
+    }
+
+    fn set_tab(&mut self, t: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        self.search.update(cx, |i, cx| i.set_value("", window, cx));
+        self.query.clear();
+        self.tab = t;
         self.children.clear();
         self.results = None;
-        cx.default_global::<BrowserState>().page = Some(p);
+        self.remember("tab", Value::text(t.key()), cx);
         cx.notify();
+    }
+
+    fn set_mode(&mut self, m: SamplesMode, cx: &mut Context<Self>) {
+        self.mode = m;
+        self.children.clear();
+        self.results = None;
+        self.remember("samples", Value::text(m.key()), cx);
+        cx.notify();
+    }
+
+    /// The core's page behind the tab: Samples in "Do projeto" is the project's audio folder
+    fn list_page(&self) -> BrowsePage {
+        match (self.tab, self.mode) {
+            (Tab::Samples, SamplesMode::Programa) => BrowsePage::Samples,
+            (Tab::Samples, SamplesMode::Projeto) => BrowsePage::ProjectFiles,
+            (Tab::Presets, _) => BrowsePage::Presets,
+            (Tab::Projects, _) => BrowsePage::Projects,
+            (Tab::Favorites, _) => BrowsePage::Favorites,
+        }
+    }
+
+    /// Whether the project has been saved (an untitled one has no folder of its own to list)
+    fn project_saved(&self, cx: &App) -> bool {
+        let name =
+            self.scx.core.read(cx).port().status().get("project").and_then(|p| p.get("name")).and_then(Value::as_text);
+        is_saved_project(name.unwrap_or(""))
     }
 
     /// A folder's children (or the page's top): asked to the port; a `Waiting` answer is taken in `poll`
@@ -243,7 +318,8 @@ impl Browser {
         if self.waiting.contains_key(&parent) {
             return Vec::new();
         }
-        let (page, hidden) = (self.page, cx.try_global::<BrowserState>().is_some_and(|s| s.hidden));
+        let page = self.list_page();
+        let hidden = cx.try_global::<BrowserState>().is_some_and(|s| s.hidden);
         match self.scx.core.update(cx, |core, _| core.browse(page, parent, hidden)) {
             Pending::Ready(Ok(v)) => {
                 self.children.insert(parent, v.clone());
@@ -305,20 +381,18 @@ impl Browser {
         })
     }
 
-    /// The search, in the background on the core: a new one replaces the last; its loading is on Scan(Library)
+    /// The search field: it filters the current tab. In "Do projeto" the project's files are filtered by name (they
+    /// are few); elsewhere the core searches the tab's kind. A new search replaces the last one, whose answer is no
+    /// longer waited for; its loading is on Scan(Library)
     fn start_search(&mut self, q: String, cx: &mut Context<Self>) {
         self.query = q;
-        let (index, filters, fav) =
-            cx.try_global::<BrowserState>().map(|s| (s.index, s.filters.clone(), s.fav)).unwrap_or_default();
-        let composed = compose_query(&filters, fav, &self.query);
-        // The folders view searches only when something is typed; the index view also with the filters alone
-        // a new search replaces the last: the old one's answer is no longer waited for
         if let Some(old) = self.search_req.take() {
             self.scx.core.update(cx, |core, _| core.forget_request(old));
         }
-        if composed.is_empty() || (!index && self.query.trim().is_empty()) {
+        if self.query.trim().is_empty() || self.local_filter() {
             self.results = None;
         } else {
+            let composed = compose_query(self.tab, &self.query);
             match self.scx.core.update(cx, |core, _| core.search(&composed)) {
                 Pending::Ready(Ok(v)) => self.results = Some(v),
                 Pending::Waiting(id) => self.search_req = Some(id),
@@ -328,25 +402,33 @@ impl Browser {
         cx.notify();
     }
 
-    /// The rows shown, in order (what the keys walk), with their depth
+    /// The Samples tab in "Do projeto" filters its listing itself
+    fn local_filter(&self) -> bool {
+        self.tab == Tab::Samples && self.mode == SamplesMode::Projeto
+    }
+
+    /// The rows shown, in order (what the keys walk), with their depth. Plugins are not listed here: instruments and
+    /// effects are added from the explorers (effect_picker.rs)
     fn rows(&mut self, cx: &mut Context<Self>) -> Vec<(BrowseEntry, usize)> {
         if let Some(r) = &self.results {
-            // (an effect found by the search is not offered here: it is added from the "Add effect" window)
-            let plugins = self.scx.core.read(cx).port().plugins();
-            let effect = |e: &BrowseEntry| {
-                e.kind == EntryKind::Plugin
-                    && e.info
-                        .get("plugin")
-                        .and_then(Value::as_shared_text)
-                        .is_some_and(|id| plugins.iter().any(|p| p.id == *id && !p.instrument))
-            };
-            return r.iter().filter(|e| !effect(e)).map(|e| (e.clone(), 0)).collect();
-        }
-        if cx.try_global::<BrowserState>().is_some_and(|s| s.index) {
-            return Vec::new();
+            return r.iter().filter(|e| e.kind != EntryKind::Plugin).map(|e| (e.clone(), 0)).collect();
         }
         let mut out = Vec::new();
+        if self.list_page() == BrowsePage::ProjectFiles {
+            // the project's audio folder is the one top folder: its files are the list
+            let top = self.children_of(None, cx);
+            match top.as_slice() {
+                [only] if only.kind == EntryKind::Folder => self.walk(Some(only.id), 0, &mut out, cx),
+                _ => out.extend(top.into_iter().map(|e| (e, 0))),
+            }
+            if self.local_filter() && !self.query.trim().is_empty() {
+                let q = self.query.trim().to_lowercase();
+                out.retain(|(e, _)| e.kind != EntryKind::Folder && shown_name(e).to_lowercase().contains(&q));
+            }
+            return out;
+        }
         self.walk(None, 0, &mut out, cx);
+        out.retain(|(e, _)| e.kind != EntryKind::Plugin);
         out
     }
 
@@ -460,23 +542,12 @@ impl Browser {
             .map(|t| (t.id, t.instrument.clone()))
     }
 
-    /// Double click / Enter (F-BRW-006): an instrument swaps the active track's instrument; a preset loads on its plugin; a project opens
+    /// Double click / Enter (F-BRW-006): a preset loads on its plugin; a project opens
     fn send(&mut self, e: &BrowseEntry, cx: &mut Context<Self>) {
         let core = self.scx.core.clone();
         let plugin = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
         let plugins = core.read(cx).port().plugins();
         match e.kind {
-            EntryKind::Plugin => {
-                let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id)) else { return };
-                if p.instrument {
-                    if let Some((track, _)) = self.active_track(cx) {
-                        // (a way to start the Sampler, a format or a kit, carries the state it starts with)
-                        let state = e.info.get("state").cloned().unwrap_or_else(Value::empty_object);
-                        let node = Value::object([("plugin", Value::text(p.id.clone())), ("state", state)]);
-                        apply_ops(&core, "Swap the instrument", vec![EditOp::set(track, &["instrument"], node)], cx);
-                    }
-                }
-            }
             EntryKind::Preset => {
                 let Some(plugin) = plugin else { return };
                 let root = core.read(cx).port().root().clone();
@@ -533,7 +604,7 @@ impl Browser {
                     }
                 }
             }
-            EntryKind::Folder => {}
+            EntryKind::Folder | EntryKind::Plugin => {}
         }
     }
 
@@ -566,7 +637,13 @@ impl Browser {
     }
 
     /// A new instrument track with `plugin`, made active; `None` when the core did not make it at once
-    fn new_track(&mut self, name: &str, plugin: &str, state: Option<Value>, cx: &mut Context<Self>) -> Option<lm_port::NodeId> {
+    fn new_track(
+        &mut self,
+        name: &str,
+        plugin: &str,
+        state: Option<Value>,
+        cx: &mut Context<Self>,
+    ) -> Option<lm_port::NodeId> {
         let core = self.scx.core.clone();
         let index = model::tracks(core.read(cx).port().root()).len();
         let mut instrument = Value::object([("plugin", Value::text(plugin))]);
@@ -589,11 +666,6 @@ impl Browser {
         let plugins = self.scx.core.read(cx).port().plugins();
         let plugin = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
         match e.kind {
-            EntryKind::Plugin => {
-                if let Some(p) = plugin.and_then(|id| plugins.into_iter().find(|x| x.id == id && x.instrument)) {
-                    self.new_track(&shown_name(e), &p.id, e.info.get("state").cloned(), cx);
-                }
-            }
             EntryKind::Preset => {
                 if let Some(plugin) = plugin
                     && plugins.iter().any(|x| x.id == plugin && x.instrument)
@@ -635,73 +707,82 @@ impl Browser {
         }
     }
 
-    /// The legacy's pages, as text tabs
-    fn page_tabs(&self, cx: &Context<Self>) -> AnyElement {
+    /// The tabs: the four pages of the panel, as compact text tabs
+    fn tabs(&self, cx: &Context<Self>) -> AnyElement {
         div()
             .flex()
-            .flex_wrap()
-            .px(px(2.))
-            .bg(c(THEME.bg2))
-            .border_b_1()
-            .border_color(c(THEME.line))
-            .children(PAGES.into_iter().map(|p| {
-                let active = self.page == p;
+            .gap(px(2.))
+            .px(px(6.))
+            .pt(px(6.))
+            .children(TABS.into_iter().map(|t| {
+                let active = self.tab == t;
                 div()
-                    .id(SharedString::from(format!("br-tab-{p:?}")))
-                    .debug_selector(move || format!("br-tab-{p:?}"))
-                    .px(px(6.))
-                    .py(px(3.))
-                    .text_size(px(11.))
+                    .id(SharedString::from(format!("br-tab-{t:?}")))
+                    .debug_selector(move || format!("br-tab-{t:?}"))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .text_size(px(12.))
                     .text_color(c(if active { THEME.text } else { THEME.text2 }))
-                    .when(active, |d| d.bg(c(THEME.bg4)))
+                    .when(active, |d| d.bg(c(THEME.bg4)).font_weight(FontWeight::SEMIBOLD))
+                    .hover(|d| d.bg(c(THEME.bg3)))
                     .cursor_pointer()
-                    .child(tr(page_title(p)))
-                    .on_click(cx.listener(move |b, _, window, cx| {
-                        b.search.update(cx, |i, cx| i.set_value("", window, cx));
-                        b.set_page(p, cx);
-                    }))
+                    .child(tr(t.label()))
+                    .on_click(cx.listener(move |b, _, window, cx| b.set_tab(t, window, cx)))
             }))
             .into_any_element()
     }
 
-    /// The type filters and the favourites of the index view
-    fn chips(&self, cx: &Context<Self>) -> AnyElement {
-        let (filters, fav) = cx.try_global::<BrowserState>().map(|s| (s.filters.clone(), s.fav)).unwrap_or_default();
+    /// The Samples tab's two modes, a two-way toggle under the tabs (the Samples tab only)
+    fn modes(&self, cx: &Context<Self>) -> AnyElement {
+        let segment = |m: SamplesMode, label: &'static str| {
+            let active = self.mode == m;
+            let key = m.key();
+            div()
+                .id(SharedString::from(format!("br-mode-{key}")))
+                .debug_selector(move || format!("br-mode-{key}"))
+                .flex_1()
+                .h(px(22.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(4.))
+                .text_size(px(11.))
+                .text_color(c(if active { THEME.text } else { THEME.text2 }))
+                .when(active, |d| d.bg(c(THEME.bg4)))
+                .cursor_pointer()
+                .child(tr(label))
+                .on_click(cx.listener(move |b, _, _, cx| b.set_mode(m, cx)))
+        };
         div()
             .flex()
-            .flex_wrap()
-            .px(px(2.))
+            .gap(px(2.))
+            .mx(px(8.))
+            .p(px(2.))
+            .rounded(px(5.))
             .bg(c(THEME.bg2))
-            .border_b_1()
-            .border_color(c(THEME.line))
-            .children(FILTERS.into_iter().map(|(word, label)| {
-                let on = filters.contains(&word);
-                div()
-                    .id(SharedString::from(format!("br-chip-{word}")))
-                    .debug_selector(move || format!("br-chip-{word}"))
-                    .px(px(6.))
-                    .py(px(3.))
-                    .text_size(px(11.))
-                    .text_color(c(if on { THEME.text } else { THEME.text2 }))
-                    .when(on, |d| d.bg(c(THEME.bg4)))
-                    .cursor_pointer()
-                    .child(tr(label))
-                    .on_click(cx.listener(move |b, _, _, cx| b.toggle_filter(word, cx)))
-            }))
-            .child(
-                div()
-                    .id("br-chip-fav")
-                    .debug_selector(|| "br-chip-fav".into())
-                    .px(px(6.))
-                    .py(px(3.))
-                    .text_size(px(11.))
-                    .text_color(c(if fav { THEME.text } else { THEME.text2 }))
-                    .when(fav, |d| d.bg(c(THEME.bg4)))
-                    .cursor_pointer()
-                    .child("★")
-                    .on_click(cx.listener(|b, _, _, cx| b.toggle_fav(cx))),
-            )
+            .child(segment(SamplesMode::Programa, "Do programa"))
+            .child(segment(SamplesMode::Projeto, "Do projeto"))
             .into_any_element()
+    }
+
+    /// The empty state of the current tab, in words the user can act on (pt-BR): its title and what to do
+    fn empty_state(&self, cx: &App) -> Option<(&'static str, &'static str)> {
+        match (self.tab, self.mode) {
+            (Tab::Samples, SamplesMode::Projeto) if !self.project_saved(cx) => Some((
+                "Save the project to see its files",
+                "The recordings and the audio you import are kept in the project's folder.",
+            )),
+            (Tab::Samples, SamplesMode::Projeto) => {
+                Some(("No project file yet", "Recordings, imported audio and renders appear here."))
+            }
+            (Tab::Samples, SamplesMode::Programa) => {
+                Some(("No sample found", "Add sample folders in the program's settings."))
+            }
+            (Tab::Presets, _) => Some(("No preset yet", "Save a preset on an instrument or an effect.")),
+            (Tab::Projects, _) => Some(("No project found", "The projects in the projects folder appear here.")),
+            (Tab::Favorites, _) => Some(("No favourite yet", "Right-click an item and choose Add to the favourites.")),
+        }
     }
 
     /// Enter in the tags field: the typed tags become the file's (`browser.set_tags`), and the search runs again
@@ -714,32 +795,6 @@ impl Browser {
         let q = self.query.clone();
         self.start_search(q, cx);
         cx.notify();
-    }
-
-    fn set_view(&mut self, index: bool, cx: &mut Context<Self>) {
-        cx.default_global::<BrowserState>().index = index;
-        self.results = None;
-        let q = self.query.clone();
-        self.start_search(q, cx);
-    }
-
-    fn toggle_filter(&mut self, word: &'static str, cx: &mut Context<Self>) {
-        let s = cx.default_global::<BrowserState>();
-        match s.filters.iter().position(|f| *f == word) {
-            Some(i) => {
-                s.filters.remove(i);
-            }
-            None => s.filters.push(word),
-        }
-        let q = self.query.clone();
-        self.start_search(q, cx);
-    }
-
-    fn toggle_fav(&mut self, cx: &mut Context<Self>) {
-        let s = cx.default_global::<BrowserState>();
-        s.fav = !s.fav;
-        let q = self.query.clone();
-        self.start_search(q, cx);
     }
 
     fn set_favorite(&mut self, e: &BrowseEntry, on: bool, cx: &mut Context<Self>) {
@@ -765,22 +820,47 @@ impl Browser {
         let (ec, ed, er) = (e.clone(), e.clone(), e.clone());
         let label: SharedString = shown_name(e).into();
         let blocked = e.info.get("blocked").and_then(Value::as_bool).unwrap_or(false);
-        let drag = match (e.kind, e.info.get("plugin").and_then(Value::as_shared_text)) {
-            (EntryKind::Plugin, Some(p)) => Dragged::Plugin(p.clone()),
-            _ => Dragged::Entry(e.clone()),
+        let drag = Dragged(e.clone());
+        let group: SharedString = format!("br-row-{}", id.0).into();
+        let playable = e.kind == EntryKind::Audio;
+        let play = {
+            let x = e.clone();
+            div()
+                .id(("br-play", id.0 as usize))
+                .debug_selector(move || format!("br-play-{}", id.0))
+                .w(px(16.))
+                .h(px(16.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(3.))
+                .text_size(px(9.))
+                .text_color(c(THEME.text2))
+                .invisible()
+                .group_hover(group.clone(), |s| s.visible())
+                .hover(|s| s.bg(c(THEME.bg4)).text_color(c(THEME.text)))
+                .cursor_pointer()
+                .child("▶")
+                .on_click(cx.listener(move |b, _, _, cx| {
+                    cx.stop_propagation();
+                    b.start_preview(x.clone(), cx);
+                }))
         };
         div()
             .id(("br-row", id.0 as usize))
+            .group(group)
             .debug_selector(move || format!("br-entry-{}", id.0))
-            .h(px(ROW_H))
-            .pl(px(4. + 14. * depth as f32))
-            .pr(px(6.))
+            .h(px(ROW_H + 6.))
+            .pl(px(8. + 16. * depth as f32))
+            .pr(px(8.))
             .flex()
             .items_center()
-            .gap(px(5.))
+            .gap(px(6.))
+            .rounded(px(3.))
             .bg(c(if selected { THEME.bg4 } else { THEME.bg1 }))
             .text_size(px(12.))
             .text_color(c(if e.hidden || blocked { THEME.text3 } else { THEME.text }))
+            .hover(|s| s.bg(c(THEME.bg3)))
             .cursor_pointer()
             .on_click(cx.listener(move |b, ev: &gpui::ClickEvent, _, cx| {
                 if ev.click_count() == 2 {
@@ -811,7 +891,7 @@ impl Browser {
                 row.tooltip(move |window, cx| row_tip(text, window, cx))
             })
             .on_drag(drag, move |_, _, _, cx| cx.new(|_| DragLabel(label.clone())))
-            .child(div().w(px(9.)).text_size(px(8.)).text_color(c(THEME.text3)).child(match e.kind {
+            .child(div().w(px(10.)).text_size(px(9.)).text_color(c(THEME.text3)).child(match e.kind {
                 EntryKind::Folder if open => "▾",
                 EntryKind::Folder => "▸",
                 _ => "",
@@ -820,32 +900,28 @@ impl Browser {
                 crate::ui::icon(kind_icon_of(e.kind, open, e.info.get("type").and_then(Value::as_text))).size(px(14.)),
             )
             .child(div().flex_1().overflow_hidden().whitespace_nowrap().child(shown_name(e)))
-            .when(e.favorite, |d| d.child(crate::ui::icon("star").size(px(12.))))
+            .when(e.favorite, |d| d.child(crate::ui::icon("star").size(px(11.))))
             .when(blocked, |d| d.child(div().text_size(px(9.5)).text_color(c(THEME.red)).child(tr("blocked"))))
+            .when(playable, |d| {
+                d.when_some(duration_text(e), |d, t| {
+                    d.child(div().text_size(px(10.)).text_color(c(THEME.text3)).child(t))
+                })
+            })
+            .when(playable, |d| d.child(play))
             .into_any_element()
     }
 
     fn menu_layer(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (e, at) = self.menu.clone()?;
         let mut items: Vec<(SharedString, bool, RowAction)> = Vec::new();
-        let is_plugin = e.kind == EntryKind::Plugin;
         let plugins = self.scx.core.read(cx).port().plugins();
         let plugin_id = e.info.get("plugin").and_then(Value::as_shared_text).cloned();
         let instrument = plugin_id.as_ref().is_some_and(|id| plugins.iter().any(|p| &p.id == id && p.instrument));
-        let blocked = e.info.get("blocked").and_then(Value::as_bool) == Some(true);
         let ty = e.info.get("type").and_then(Value::as_text).map(str::to_owned);
         let loads = opener(&e).is_some_and(|o| plugins.iter().any(|p| p.id == o.plugin && p.instrument));
         let mut add = |label: &'static str, run: RowAction| items.push((tr(label).into(), true, run));
         let x = e.clone();
         match e.kind {
-            EntryKind::Plugin if blocked => {}
-            EntryKind::Plugin => {
-                add("Send to the active track or channel", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
-                if instrument {
-                    let x = e.clone();
-                    add("New track", std::rc::Rc::new(move |b, cx| b.send_new(&x, cx)));
-                }
-            }
             EntryKind::Preset => {
                 add("Load on its plugin", std::rc::Rc::new(move |b, cx| b.send(&x, cx)));
                 if instrument {
@@ -875,7 +951,7 @@ impl Browser {
             }
             _ => {}
         }
-        if !is_plugin && e.kind != EntryKind::Folder && e.info.get("path").is_some() {
+        if e.kind != EntryKind::Folder && e.info.get("path").is_some() {
             let x = e.clone();
             add(
                 "Tags…",
@@ -885,7 +961,7 @@ impl Browser {
                 }),
             );
         }
-        if !is_plugin {
+        {
             let x = e.clone();
             let label = if e.kind == EntryKind::Folder {
                 "Open the folder in the file manager"
@@ -1102,7 +1178,6 @@ impl Render for Browser {
             self.tags = Some((path, field));
         }
         self.poll(cx);
-        let index_view = cx.try_global::<BrowserState>().is_some_and(|s| s.index);
         let rows = self.rows(cx);
         let mut list: Vec<AnyElement> = Vec::new();
         let mut factory_line = false;
@@ -1126,15 +1201,36 @@ impl Render for Browser {
             }
             list.push(self.row(e, *depth, cx));
         }
-        if searching && rows.is_empty() {
-            list.push(
-                div()
-                    .p(px(6.))
-                    .text_size(px(11.))
-                    .text_color(c(THEME.text3))
-                    .child(tr("Nothing found."))
-                    .into_any_element(),
-            );
+        if rows.is_empty() {
+            if searching {
+                list.push(
+                    div()
+                        .p(px(12.))
+                        .text_size(px(11.))
+                        .text_color(c(THEME.text3))
+                        .child(tr("Nothing found."))
+                        .into_any_element(),
+                );
+            } else if let Some((title, text)) = self.empty_state(cx) {
+                list.push(
+                    div()
+                        .id("br-empty")
+                        .debug_selector(|| "br-empty".into())
+                        .p(px(14.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c(THEME.text2))
+                                .child(tr(title)),
+                        )
+                        .child(div().text_size(px(11.)).text_color(c(THEME.text3)).child(tr(text)))
+                        .into_any_element(),
+                );
+            }
         }
         let hidden = cx.try_global::<BrowserState>().is_some_and(|s| s.hidden);
         div()
@@ -1200,59 +1296,34 @@ impl Render for Browser {
                     }
                 }),
             )
-            // the view: folders or the index
-            .child(div().flex().px(px(2.)).bg(c(THEME.bg2)).border_b_1().border_color(c(THEME.line)).children(
-                [(false, "Folders"), (true, "Index")].into_iter().map(|(v, label)| {
-                    div()
-                        .id(SharedString::from(format!("br-view-{label}")))
-                        .debug_selector(move || format!("br-view-{label}"))
-                        .px(px(6.))
-                        .py(px(3.))
-                        .text_size(px(11.))
-                        .text_color(c(if index_view == v { THEME.text } else { THEME.text2 }))
-                        .when(index_view == v, |d| d.bg(c(THEME.bg4)))
-                        .cursor_pointer()
-                        .child(tr(label))
-                        .on_click(cx.listener(move |b, _, _, cx| b.set_view(v, cx)))
-                }),
-            ))
-            .child(if index_view { self.chips(cx) } else { self.page_tabs(cx) })
-            // the page's title, as the legacy's
+            // the tabs, the Samples modes, one search field for the current tab, the hidden files
             .child(
-                div()
-                    .px(px(6.))
-                    .pt(px(4.))
-                    .flex()
-                    .items_center()
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::BOLD)
-                            .child(tr(page_title(self.page))),
-                    )
-                    .child(
-                        div()
-                            .id("br-hidden")
-                            .debug_selector(|| "br-hidden".into())
-                            .text_size(px(10.))
-                            .text_color(c(if hidden { THEME.text } else { THEME.text3 }))
-                            .cursor_pointer()
-                            .child(tr("Hidden files"))
-                            .on_click(cx.listener(|b, _, _, cx| {
-                                let s = cx.default_global::<BrowserState>();
-                                s.hidden = !s.hidden;
-                                b.children.clear();
-                                cx.notify();
-                            })),
-                    ),
+                div().flex().items_center().pr(px(6.)).child(div().flex_1().child(self.tabs(cx))).child(
+                    div()
+                        .id("br-hidden")
+                        .debug_selector(|| "br-hidden".into())
+                        .text_size(px(10.))
+                        .text_color(c(if hidden { THEME.text } else { THEME.text3 }))
+                        .cursor_pointer()
+                        .child(tr("Hidden files"))
+                        .on_click(cx.listener(|b, _, _, cx| {
+                            let s = cx.default_global::<BrowserState>();
+                            s.hidden = !s.hidden;
+                            let on = s.hidden;
+                            b.children.clear();
+                            b.remember("hidden", Value::bool(on), cx);
+                            cx.notify();
+                        })),
+                ),
             )
+            .children((self.tab == Tab::Samples).then(|| div().pt(px(6.)).child(self.modes(cx))))
             .child(
                 div()
                     .id("br-search")
                     .debug_selector(|| "br-search".into())
-                    .px(px(4.))
-                    .py(px(4.))
+                    .px(px(8.))
+                    .pt(px(6.))
+                    .pb(px(6.))
                     .child(crate::ui::text_entry(Input::new(&self.search).small().cleanable(true))),
             )
             .children(self.tags.as_ref().map(|(_, field)| {
@@ -1266,5 +1337,59 @@ impl Render for Browser {
             .child(div().id("br-list").flex_1().overflow_y_scroll().children(list))
             .children(self.status(cx))
             .children(self.menu_layer(cx))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lm_port::{BrowseEntry, EntryId};
+
+    fn entry(kind: EntryKind, name: &str, info: Value) -> BrowseEntry {
+        BrowseEntry {
+            id: EntryId(1),
+            parent: None,
+            name: name.into(),
+            kind,
+            factory: false,
+            hidden: false,
+            favorite: false,
+            info,
+        }
+    }
+
+    #[test]
+    fn an_untitled_project_is_not_saved() {
+        assert!(is_saved_project("Demo"));
+        assert!(!is_saved_project(""));
+        assert!(!is_saved_project("untitled"));
+        assert!(!is_saved_project("untitled-3f2a"));
+    }
+
+    #[test]
+    fn a_file_shows_its_name_without_the_extension() {
+        assert_eq!(shown_name(&entry(EntryKind::Audio, "take-1.rf64", Value::NULL)), "take-1");
+        assert_eq!(shown_name(&entry(EntryKind::Folder, "Bateria.v2", Value::NULL)), "Bateria.v2");
+        assert_eq!(shown_name(&entry(EntryKind::Audio, "mix.final.wav", Value::NULL)), "mix.final");
+    }
+
+    #[test]
+    fn a_sample_shows_its_length_as_minutes_and_seconds() {
+        let with =
+            |s: f64| entry(EntryKind::Audio, "a.wav", Value::object([("seconds", Value::real(s).unwrap_or_default())]));
+        assert_eq!(duration_text(&with(65.4)).as_deref(), Some("1:05"));
+        assert_eq!(duration_text(&with(9.0)).as_deref(), Some("0:09"));
+        assert_eq!(duration_text(&entry(EntryKind::Audio, "a.wav", Value::NULL)), None);
+    }
+
+    #[test]
+    fn the_tabs_and_the_search_words_are_the_four_pages() {
+        assert_eq!(TABS.map(Tab::key), ["samples", "presets", "projects", "favorites"]);
+        assert_eq!(Tab::from_key("favorites"), Some(Tab::Favorites));
+        assert_eq!(Tab::from_key("instruments"), None);
+        assert_eq!(compose_query(Tab::Presets, "  pad "), "type:presets pad");
+        assert_eq!(compose_query(Tab::Favorites, ""), "is:fav");
+        assert_eq!(SamplesMode::from_key("projeto"), SamplesMode::Projeto);
+        assert_eq!(SamplesMode::from_key(""), SamplesMode::Programa);
     }
 }

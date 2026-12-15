@@ -141,9 +141,10 @@ fn the_window_goes_with_its_channel(cx: &mut TestAppContext) {
 fn the_browser_no_longer_lists_the_effects(cx: &mut TestAppContext) {
     let (ws, cx) = open(cx);
     open_screen(&ws, cx, Screen::Browser, None);
-    assert!(cx.debug_bounds("br-tab-Instruments").is_some(), "its other pages stay");
-    assert!(cx.debug_bounds("br-tab-Samples").is_some());
-    assert!(cx.debug_bounds("br-tab-Effects").is_none(), "no Effects page");
+    assert!(cx.debug_bounds("br-tab-Samples").is_some(), "its tabs stay");
+    assert!(cx.debug_bounds("br-tab-Presets").is_some());
+    assert!(cx.debug_bounds("br-tab-Effects").is_none(), "no Effects tab");
+    assert!(cx.debug_bounds("br-tab-Instruments").is_none(), "no Instruments tab: the explorers add them");
 }
 
 /// Every effect the real session lists, added through the window to a channel of the Mixing page (which draws the
@@ -159,7 +160,10 @@ fn every_effect_of_the_real_session_can_be_added_and_drawn_in_the_rack(cx: &mut 
     cx.update(|_, app| effect_picker::open(core.clone(), ch, None, app));
     cx.run_until_parked();
     let ids = picker(cx).read_with(cx, |p, _| p.shown_ids());
-    assert!(ids.iter().any(|i| i == "vx2000") && ids.iter().any(|i| i == "mdx1400"), "the analog units are listed: {ids:?}");
+    assert!(
+        ids.iter().any(|i| i == "vx2000") && ids.iter().any(|i| i == "mdx1400"),
+        "the analog units are listed: {ids:?}"
+    );
     for id in ids {
         eprintln!("adding {id}");
         if !is_open(cx) {
@@ -198,7 +202,9 @@ fn the_two_level_tree_filters_the_grid(cx: &mut TestAppContext) {
     let cats = p.read_with(cx, |p, _| p.folder_list());
     let keys: Vec<&str> = cats.iter().map(|c| c.0.as_str()).collect();
     assert_eq!(keys[0], "classics", "the classics have a folder of their own, first: {keys:?}");
-    for k in ["dynamics", "filter", "distortion", "guitar", "modulation", "delay", "reverb", "stereo", "pitch", "utility"] {
+    for k in
+        ["dynamics", "filter", "distortion", "guitar", "modulation", "delay", "reverb", "stereo", "pitch", "utility"]
+    {
         assert!(keys.contains(&k), "{k}: {keys:?}");
     }
     assert!(!keys.contains(&"calf") && !keys.contains(&"other"), "no folder by origin, none unfiled: {keys:?}");
@@ -239,7 +245,10 @@ fn the_two_level_tree_filters_the_grid(cx: &mut TestAppContext) {
     p.update(cx, |p, cx| p.choose_folder(None, cx));
     p.update(cx, |p, cx| p.type_in_search("fuzz", cx));
     let found = p.read_with(cx, |p, _| p.shown_ids());
-    assert!(found.iter().any(|i| i == "gx-fuzzface") && found.iter().all(|i| i.contains("fuzz") || i.contains("muff") || true));
+    assert!(
+        found.iter().any(|i| i == "gx-fuzzface")
+            && found.iter().all(|i| i.contains("fuzz") || i.contains("muff") || true)
+    );
     // the classics' own folder: a classic compressor and its reverbs
     p.update(cx, |p, cx| p.type_in_search("", cx));
     p.update(cx, |p, cx| p.choose_folder(Some("classics"), cx));
@@ -247,7 +256,10 @@ fn the_two_level_tree_filters_the_grid(cx: &mut TestAppContext) {
     for id in ["la2a", "urei1176", "re201", "emt140", "pultec-eqp1a", "maletomp"] {
         assert!(classics.iter().any(|i| i == id), "{id}: {classics:?}");
     }
-    assert_eq!(p.read_with(cx, |p, _| p.place_of("la2a")), Some(("classics".into(), "compressors-and-limiters".into())));
+    assert_eq!(
+        p.read_with(cx, |p, _| p.place_of("la2a")),
+        Some(("classics".into(), "compressors-and-limiters".into()))
+    );
 }
 
 /// "+ Instrument track" opens the instrument explorer: the track is made with what is chosen; the Sampler's formats
@@ -269,8 +281,17 @@ fn the_instrument_explorer_makes_the_track_and_the_kit_is_a_sampler(cx: &mut Tes
     assert_eq!(subs.iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["samplers", "drum-synths", "drum-kits"]);
     let all = p.read_with(cx, |p, _| p.shown_ids());
     for id in [
-        "sampler/sf2", "sampler/sfz", "sampler/gig", "sampler/pat", "sampler/audio", "sampler/pads",
-        "sampler/kit/black-pearl", "sampler/kit/tr808", "slicert", "kicker", "tripleoscillator",
+        "sampler/sf2",
+        "sampler/sfz",
+        "sampler/gig",
+        "sampler/pat",
+        "sampler/audio",
+        "sampler/pads",
+        "sampler/kit/black-pearl",
+        "sampler/kit/tr808",
+        "slicert",
+        "kicker",
+        "tripleoscillator",
     ] {
         assert!(all.iter().any(|i| i == id), "{id}: {all:?}");
     }

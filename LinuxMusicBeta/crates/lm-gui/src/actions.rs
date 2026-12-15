@@ -270,7 +270,7 @@ pub const REGISTRY: &[ActionDef] = &[
     a("view.piano_roll", "lm::ShowPianoRoll", "Piano Roll", "View", &["secondary-4"], None),
     a("view.automation", "lm::ShowAutomation", "Automation", "View", &["secondary-5"], None),
     a("view.steps", "lm::ShowSteps", "Step editor", "View", &["secondary-6"], None),
-    a("view.browser", "lm::ToggleBrowser", "Browser", "View", &["secondary-8"], None),
+    a("view.browser", "lm::ToggleBrowser", "Library", "View", &["secondary-8"], None),
     a("view.fullscreen", "lm::ToggleFullscreen", "Full screen", "View", &["f11"], None),
     a("view.detach", "lm::DetachPage", "Detach the page", "View", &[], None),
     a("view.detach_all", "lm::DetachAll", "Detach all", "View", &[], None),

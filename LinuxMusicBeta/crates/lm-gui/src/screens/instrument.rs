@@ -2105,24 +2105,32 @@ impl InstrumentWindow {
     fn envelopes_body(&self, ctls: &[Ctl], cx: &Context<Self>) -> Vec<AnyElement> {
         let find = |k: &str| ctls.iter().find(|x| x.key() == k).cloned();
         // (the Sampler has the volume envelope only)
-        let present: Vec<usize> =
-            ["vol", "cut", "res"].iter().enumerate().filter(|(_, t)| find(&format!("{t}Attack")).is_some()).map(|(k, _)| k).collect();
+        let present: Vec<usize> = ["vol", "cut", "res"]
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| find(&format!("{t}Attack")).is_some())
+            .map(|(k, _)| k)
+            .collect();
         let target = if present.contains(&self.target) { self.target } else { 0 };
         let t = ["vol", "cut", "res"][target];
         let mut out = vec![
             div()
                 .flex()
                 .gap(px(4.))
-                .children(["Volume", "Cutoff", "Resonance"].into_iter().enumerate().filter(|(k, _)| present.contains(k)).map(|(k, l)| {
-                    button(SharedString::from(format!("iw-target-{k}")), tr(l), target == k, THEME.green)
-                        .h(px(22.))
-                        .px(px(10.))
-                        .debug_selector(move || format!("iw-target-{k}"))
-                        .on_click(cx.listener(move |w, _, _, cx| {
-                            w.target = k;
-                            cx.notify();
-                        }))
-                }))
+                .children(
+                    ["Volume", "Cutoff", "Resonance"].into_iter().enumerate().filter(|(k, _)| present.contains(k)).map(
+                        |(k, l)| {
+                            button(SharedString::from(format!("iw-target-{k}")), tr(l), target == k, THEME.green)
+                                .h(px(22.))
+                                .px(px(10.))
+                                .debug_selector(move || format!("iw-target-{k}"))
+                                .on_click(cx.listener(move |w, _, _, cx| {
+                                    w.target = k;
+                                    cx.notify();
+                                }))
+                        },
+                    ),
+                )
                 .into_any_element(),
         ];
         let env: Vec<Ctl> = ENV_KEYS[..7].iter().filter_map(|n| find(&format!("{t}{n}"))).collect();
@@ -2820,32 +2828,20 @@ impl InstrumentWindow {
         run_action(&core, "tuning.clear", Value::object([("track", Value::text(track.to_string()))]), cx);
     }
 
-    /// A drop from the browser (F-IJN-004): an instrument swaps the instrument; a preset of this instrument loads
+    /// A drop from the Biblioteca (F-IJN-004): a preset of this instrument loads; a sound file goes to the Sampler.
+    /// (An instrument is swapped from the instrument explorer's "Swap", not by a drop)
     fn drop_item(&mut self, d: &super::browser::Dragged, cx: &mut Context<Self>) {
         let Some(t) = self.track_view(cx) else { return };
-        match d {
-            super::browser::Dragged::Plugin(id) => {
-                let is_instrument = self.scx.core.read(cx).port().plugins().iter().any(|p| p.id == *id && p.instrument);
-                if is_instrument {
-                    if let Some(track) = self.track {
-                        super::effect_picker::swap_instrument(&self.scx.core.clone(), track, id, None, cx);
-                    }
-                }
-            }
-            super::browser::Dragged::Entry(e) => {
-                let Some((node, plugin)) = t.instrument else { return };
-                if e.kind == lm_port::EntryKind::Preset
-                    && e.info.get("plugin").and_then(Value::as_text) == Some(&*plugin)
-                {
-                    self.load_preset(node, e.id, e.name.clone(), cx);
-                    return;
-                }
-                // a sound file (SoundFont, GIG, SFZ, patch, sample): the Sampler takes it
-                let kind = e.info.get("type").and_then(Value::as_text).unwrap_or("");
-                if let Some(path) = e.info.get("path").and_then(Value::as_text) {
-                    self.open_in_sampler(kind, path, &plugin, cx);
-                }
-            }
+        let e = &d.0;
+        let Some((node, plugin)) = t.instrument else { return };
+        if e.kind == lm_port::EntryKind::Preset && e.info.get("plugin").and_then(Value::as_text) == Some(&*plugin) {
+            self.load_preset(node, e.id, e.name.clone(), cx);
+            return;
+        }
+        // a sound file (SoundFont, GIG, SFZ, patch, sample): the Sampler takes it
+        let kind = e.info.get("type").and_then(Value::as_text).unwrap_or("");
+        if let Some(path) = e.info.get("path").and_then(Value::as_text) {
+            self.open_in_sampler(kind, path, &plugin, cx);
         }
     }
 

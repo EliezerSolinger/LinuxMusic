@@ -1,8 +1,8 @@
 //! "Configure the channel": everything the channel has that a 4000 G does not, one button away on the strip: the gain
-//! stage's model and DRIVE, the tube, the compressor model, the gate's mode, the EQ series (G or E), the
-//! transformer, the tolerance, the width, the trim, mono, swap sides, the effects' insert points, the color and the
-//! output. A return also says which FX n it is. The master's own (stereo width, mono bass, air, the drive, the PRE
-//! faders) the same way.
+//! stage's model and DRIVE, the tube, the compressor model, the gate's mode, the EQ series (G or E), the width, the
+//! trim, swap sides, the effects' insert points, the color and the output. The switches that are on the strip itself
+//! (the transformer's coil, STEREO, TOL, LINK) are not repeated here. A return also says which FX n it is. The
+//! master's own (stereo width, mono bass, air, the drive, the transformer, the PRE faders) the same way.
 
 use gpui::{AnyElement, Context, Div, MouseButton, SharedString, Stateful, div, prelude::*, px};
 use lm_port::{EditOp, Value};
@@ -93,8 +93,8 @@ impl MixingPage {
         let master = ch.kind == ChannelKind::Master;
         let flag =
             |sec: &str, key: &str, def: bool| model::at(&ch.rack, &[sec, key]).and_then(Value::as_bool).unwrap_or(def);
-        let (xfmr, tol, realistic) =
-            (flag("transformer", "on", false), flag("tolerance", "on", true), flag("tube", "realistic", false));
+        // the transformer is the strip's coil for a channel; the master's is here
+        let (xfmr, realistic) = (flag("transformer", "on", false), flag("tube", "realistic", false));
         let knob = |k, cap, label, bip| self.s_knob(ch, k, cap, label, D, bip, true, cx);
         let mut body = div()
             .flex()
@@ -116,7 +116,9 @@ impl MixingPage {
                     realistic,
                     cx,
                 ))
-                .child(self.led_toggle(id, "xfmr", "Transformer", &["rack", "transformer", "on"], xfmr, cx)),
+                .when(master, |d| {
+                    d.child(self.led_toggle(id, "xfmr", "Transformer", &["rack", "transformer", "on"], xfmr, cx))
+                }),
         );
         if master {
             body = body
@@ -214,24 +216,14 @@ impl MixingPage {
                         .items_center()
                         .child(knob(TRIM, Cap::Solid(pal::GREY), "TRIM", true))
                         .child(knob(CH_WIDTH, Cap::Solid(pal::GREY), "WIDTH", false))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_wrap()
-                                .gap(px(3.0))
-                                .w(px(120.0))
-                                .child({
-                                    let stereo = ch.stereo;
-                                    self.chip(
-                                        "cfg-stereo".to_string(),
-                                        format!("{} {}", if stereo { "\u{25cf}" } else { "\u{25cb}" }, tr("Stereo")),
-                                        stereo,
-                                    )
-                                    .on_click(cx.listener(move |p, _, _, cx| p.set_stereo(id, !stereo, cx)))
-                                })
-                                .child(self.led_toggle(id, "swap", "Swap sides", &["swap"], ch.swap, cx))
-                                .child(self.led_toggle(id, "tol", "Tolerance", &["rack", "tolerance", "on"], tol, cx)),
-                        ),
+                        .child(div().flex().flex_wrap().gap(px(3.0)).w(px(120.0)).child(self.led_toggle(
+                            id,
+                            "swap",
+                            "Swap sides",
+                            &["swap"],
+                            ch.swap,
+                            cx,
+                        ))),
                 );
             if ch.kind == ChannelKind::Return {
                 // which FX n this return is: the channels' fx1..fx4 sends go to the return with the same number
