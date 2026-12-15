@@ -35,6 +35,9 @@ const PICKUPS: [(f64, f64); 2] = [(0.16, 0.22), (0.83, 0.74)];
 const TOP: f64 = 16_000.0;
 /// Over this, a share of the modes (see the module's notes)
 const THIN: f64 = 600.0;
+/// The low-latency mode's thinning: over this many Hz a share of 1 / f of the modes rings (a third of the modes the
+/// full plate keeps over 600 Hz, each louder by the root of the share's inverse so that the energy stays)
+pub const THIN_LOW: f64 = 200.0;
 /// The reverberation time's range at 500 Hz (s): the damper closest, farthest
 pub const DECAY: (f64, f64) = (1.0, 5.0);
 /// The highs' and lows' shortening
@@ -114,6 +117,17 @@ pub struct Emt140 {
 impl Emt140 {
     /// Allocates and lays out the modes: never on the audio thread
     pub fn new(sample_rate: f64) -> Self {
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode keeps a lighter share of the modes over [`THIN_LOW`] Hz (a nested subset of the full
+    /// plate's: the same hash picks them, the same decay law rings them): about a third of the modes, a third of the cost
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        Self::thinned(sample_rate, if low_latency { THIN_LOW } else { THIN })
+    }
+
+    /// A plate thinned over @p thin Hz
+    pub fn thinned(sample_rate: f64, thin: f64) -> Self {
         let top = TOP.min(0.45 * sample_rate);
         let mut modes = Vec::new();
         let k = plate_constant();
@@ -123,7 +137,7 @@ impl Emt140 {
             for n in 1..=n_max {
                 let f = mode_frequency(m, n);
                 // (the thinning: kept with probability 600 / f over 600 Hz, by a hash of the mode)
-                let keep = (THIN / f).min(1.0);
+                let keep = (thin / f).min(1.0);
                 let mut z = (m as u64) << 32 | n as u64;
                 z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
                 z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
