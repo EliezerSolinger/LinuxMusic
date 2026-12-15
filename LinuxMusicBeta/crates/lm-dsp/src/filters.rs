@@ -237,6 +237,23 @@ impl RampedBiquad {
         &self.to
     }
 
+    /// Whether the coefficients are not moving (this stretch's start is its target): then [`process`](Self::process)
+    /// at any progress is [`process_steady`](Self::process_steady), bit for bit
+    #[inline]
+    pub fn is_steady(&self) -> bool {
+        self.from == self.to
+    }
+
+    /// One sample with the target's coefficients (what `process` does when the filter is steady or at the end of its
+    /// ramp), without working out where the ramp is
+    #[inline]
+    pub fn process_steady(&mut self, x: f64, channel: usize) -> f64 {
+        let c = self.to;
+        let y = c.b0 * x + self.z1[channel];
+        self.advance(&c, x, y, channel);
+        y
+    }
+
     #[inline]
     pub fn process(&mut self, x: f64, channel: usize, progress: f64) -> f64 {
         let c = self.at(progress);

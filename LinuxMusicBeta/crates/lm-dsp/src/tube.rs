@@ -73,6 +73,33 @@ impl Triode {
         Current { value, by_grid: by_e1 * e1_by_grid, by_plate: by_e1 * e1_by_plate }
     }
 
+    /// [`plate_current`](Self::plate_current)'s value alone (bit for bit), without the derivatives' work
+    #[inline]
+    pub fn plate_current_value(&self, vgk: f64, vpk: f64) -> f64 {
+        if vpk <= 0.0 {
+            return 0.0;
+        }
+        let root = (self.kvb + vpk * vpk).sqrt();
+        let x = self.kp * (1.0 / self.mu + vgk / root);
+        let soft = softplus(x);
+        let e1 = vpk / self.kp * soft;
+        if e1 <= 1e-12 {
+            return 0.0;
+        }
+        let power = pow(e1, self.ex - 1.0);
+        2.0 * power * e1 / self.kg1
+    }
+
+    /// [`grid_current`](Self::grid_current)'s value alone (bit for bit)
+    #[inline]
+    pub fn grid_current_value(&self, vgk: f64) -> f64 {
+        let soft = softplus(GRID_SHARPNESS * vgk) / GRID_SHARPNESS;
+        if soft <= 1e-300 {
+            return 0.0;
+        }
+        GRID_CONDUCTANCE * pow(soft, GRID_EXPONENT - 1.0) * soft
+    }
+
     /// The grid current for the grid voltage to the cathode, and its derivative
     pub fn grid_current(&self, vgk: f64) -> Current {
         let x = GRID_SHARPNESS * vgk;
@@ -529,13 +556,14 @@ impl TubeStage {
                 break;
             }
         }
-        let ig = c.tube.grid_current(vgk);
-        let ip = c.tube.plate_current(vgk, vpk);
+        // (only the currents' values: no derivatives are needed past the iteration)
+        let ig = c.tube.grid_current_value(vgk);
+        let ip = c.tube.plate_current_value(vgk, vpk);
         self.vgk = vgk;
         self.vpk = vpk;
 
         for n in 0..NODES {
-            self.voltages[n] = v0[n] + self.nonlinear[n][0] * ig.value + self.nonlinear[n][1] * ip.value;
+            self.voltages[n] = v0[n] + self.nonlinear[n][0] * ig + self.nonlinear[n][1] * ip;
         }
 
         // The capacitors' histories for the next sample

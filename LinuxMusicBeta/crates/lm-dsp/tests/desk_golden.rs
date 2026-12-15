@@ -38,7 +38,12 @@ pub fn input(block: usize) -> Vec<[f32; 2]> {
         .collect()
 }
 
+thread_local! {
+    static SAMPLES: std::cell::RefCell<Vec<f32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn fnv(h: &mut u64, v: f32) {
+    SAMPLES.with(|s| s.borrow_mut().push(v));
     for b in v.to_bits().to_le_bytes() {
         *h ^= u64::from(b);
         *h = h.wrapping_mul(0x100_0000_01b3);
@@ -63,7 +68,7 @@ fn strip_hash(settings: impl Fn(usize) -> StripSettings, tolerance: ChannelToler
         fnv(&mut h, g);
         fnv(&mut h, c);
     }
-    h
+    finish(h)
 }
 
 fn comp(model: CompressorModel, b: usize) -> CompressorSettings {
@@ -122,12 +127,22 @@ fn master_hash(variant: usize) -> u64 {
         }
         fnv(&mut h, bus.reduction());
     }
+    finish(h)
+}
+
+thread_local! {
+    /// The samples of each render, in the order of `renders()`
+    static DUMPS: std::cell::RefCell<Vec<Vec<f32>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn finish(h: u64) -> u64 {
+    DUMPS.with(|d| d.borrow_mut().push(SAMPLES.with(|s| std::mem::take(&mut *s.borrow_mut()))));
     h
 }
 
 /// (name, hash) of every golden render
 fn renders() -> Vec<(String, u64)> {
-    let mut out = Vec::new();
+    let mut out: Vec<(String, u64)> = Vec::new();
     let tol = ChannelTolerance::for_channel(5);
     let none = ChannelTolerance::NONE;
     for model in CompressorModel::DISPLAY_ORDER.into_iter().filter(|m| *m != CompressorModel::Api2500) {
@@ -286,6 +301,15 @@ const GOLDEN: &[(&str, u64)] = &[
 #[test]
 fn the_desks_renders_are_bit_for_bit_the_golden_ones() {
     let all = renders();
+    if let Ok(dir) = std::env::var("LM_GOLDEN_DUMP") {
+        // The renders' samples, for measuring what a change that is meant to alter the sound alters
+        for (i, (n, _)) in all.iter().enumerate() {
+            let samples = DUMPS.with(|d| d.borrow()[i].clone());
+            let bytes: Vec<u8> = samples.iter().flat_map(|v| v.to_le_bytes()).collect();
+            std::fs::write(format!("{dir}/{}.f32", n.replace([' ', '='], "_")), bytes).unwrap();
+        }
+        return;
+    }
     if std::env::var("LM_GOLDEN").as_deref() == Ok("print") {
         for (n, h) in &all {
             eprintln!("    (\"{n}\", {h:#018x}),");

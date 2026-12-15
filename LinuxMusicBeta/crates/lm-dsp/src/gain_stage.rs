@@ -197,8 +197,12 @@ pub fn op_amp_rail(model: GainModel) -> f32 {
 /// The op-amp's transfer function: linear up to the knee, then softly towards the rail (see [`op_amp_rail`]); for
 /// the TL072, the output flips to the positive rail when the input goes past its common mode range
 pub fn op_amp(model: GainModel, sample: f32) -> f32 {
-    let spec = op_amp_spec(model);
-    let rail = op_amp_rail(model);
+    op_amp_with(&op_amp_spec(model), op_amp_rail(model), sample)
+}
+
+/// [`op_amp`] with the model's spec and rail worked out by the caller (once per block, not at each sample)
+#[inline]
+pub fn op_amp_with(spec: &OpAmpSpec, rail: f32, sample: f32) -> f32 {
     if spec.common_mode_limit != 0.0 && sample < spec.common_mode_limit {
         return rail; // phase reversal
     }
@@ -442,6 +446,7 @@ impl GainStage {
             return;
         }
 
+        let rail = op_amp_rail(model);
         // The slew rate in units per oversampled frame
         let max_step = spec.slew_rate * 1e6 / VOLTS_PER_UNIT / (self.sample_rate * OVERSAMPLING as f32);
         for frame in frames.iter_mut() {
@@ -449,7 +454,7 @@ impl GainStage {
                 // What the op-amp changes, at the oversampled rate
                 self.upsamplers[ch].process(&mut oversampled, frame[ch]);
                 for sample in &mut oversampled[..OVERSAMPLING] {
-                    let target = op_amp(model, *sample);
+                    let target = op_amp_with(&spec, rail, *sample);
                     self.slewed[ch] += (target - self.slewed[ch]).clamp(-max_step, max_step);
                     *sample = self.slewed[ch] - *sample;
                 }

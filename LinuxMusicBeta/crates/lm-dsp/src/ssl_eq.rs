@@ -203,6 +203,34 @@ impl SslEq {
         y
     }
 
+    /// Whether no active band is moving this stretch (a block of settings that did not change: the usual one)
+    pub fn is_steady(&self) -> bool {
+        self.bands.iter().all(|b| b.is_identity() || b.is_steady())
+    }
+
+    /// The stretch's frames through the bands, in place, for a steady EQ ([`is_steady`](Self::is_steady)): bit for
+    /// bit what `process` does at any progress, with the bands that are flat and the coefficients' ramp worked out
+    /// once and not at each sample
+    pub fn process_steady(&mut self, frames: &mut [[f32; 2]]) {
+        let mut active = [0usize; 4];
+        let mut count = 0;
+        for (i, band) in self.bands.iter().enumerate() {
+            if !band.is_identity() {
+                active[count] = i;
+                count += 1;
+            }
+        }
+        for frame in frames.iter_mut() {
+            for (ch, sample) in frame.iter_mut().enumerate() {
+                let mut y = f64::from(*sample);
+                for &i in &active[..count] {
+                    y = self.bands[i].process_steady(y, ch);
+                }
+                *sample = y as f32;
+            }
+        }
+    }
+
     /// Ends the stretch; a flat band starts afresh when used again
     pub fn finish(&mut self) {
         for band in &mut self.bands {
