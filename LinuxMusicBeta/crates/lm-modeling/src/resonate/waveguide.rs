@@ -31,17 +31,15 @@
 
 use super::age::{AgeLaw, BEAT_PARTIALS, BeatBank};
 use super::dead_spots::{DeadSpotTable, EndAbsorber};
+use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
+use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
 use super::polarisation::{Plane, PolarisationParams};
 use super::rail_read::{self, RailRead};
-use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
-use std::sync::{Arc, Mutex};
-use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
 use crate::numeric::flush;
 use crate::rate::SampleRate;
 use crate::stage::{MAX_TAPS, Resonator, ResonatorOut, Stage, TapReading};
-use lm_dsp::fractional_delay::{
-    FractionalDelay, allpass1_phase_delay,
-};
+use lm_dsp::fractional_delay::{FractionalDelay, allpass1_phase_delay};
+use std::sync::{Arc, Mutex};
 
 /// The pitch of every key of a project: A4, a temperament (cents from equal temperament per pitch class) and a
 /// stretch (cents added per octave from A4), as the model receives them. Plain `Copy` data.
@@ -211,7 +209,14 @@ pub fn design_loop(fs: f64, f1: f64, b: f64, sections: usize, curve: &T60Curve, 
 /// As [`design_loop`] with a second-order dispersion cascade of at most `max_sections` sections
 /// (`BIQUAD_TOL_CENTS`): the waveguide's design. Build-time work (tens of milliseconds): the waveguide makes these
 /// in a [`DesignTable`], never at note-on.
-pub fn design_loop_biquad(fs: f64, f1: f64, b: f64, max_sections: usize, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
+pub fn design_loop_biquad(
+    fs: f64,
+    f1: f64,
+    b: f64,
+    max_sections: usize,
+    curve: &T60Curve,
+    offsets: &[f64],
+) -> LoopDesign {
     design_loop_kind(fs, f1, b, Kind::Second(max_sections.min(MAX_BIQUADS)), curve, offsets)
 }
 
@@ -314,7 +319,12 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
             let want = -libm::log(gains[k]);
             let left = want - interp_nepers;
             let share = if want > 0.0 { left / want } else { 1.0 };
-            let weight = if k == 0 { FUND_WEIGHT } else { (PARTIAL_WEIGHT + RANK_WEIGHT / (k + 1) as f64) * smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE)) };
+            let weight = if k == 0 {
+                FUND_WEIGHT
+            } else {
+                (PARTIAL_WEIGHT + RANK_WEIGHT / (k + 1) as f64)
+                    * smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE))
+            };
             targets[m] = (w[k], libm::exp(-left.max(0.15 * want)));
             // a partial above where the curve ends is asked only the extension (see `extended_t60`): a soft target
             let f_k = w[k] * fs / TWO_PI;
@@ -390,7 +400,16 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
         Kind::Second(_) => bq.phase_delay(w1),
     };
     let tau_filters = loss_fit.phase_delay(w1) + tau_disp;
-    LoopDesign { dispersion: disp, biquad: bq, loss: loss_fit, tau_eff, read_delay: read, lines, period: p1, tau_filters }
+    LoopDesign {
+        dispersion: disp,
+        biquad: bq,
+        loss: loss_fit,
+        tau_eff,
+        read_delay: read,
+        lines,
+        period: p1,
+        tau_filters,
+    }
 }
 
 /// Loop designs of a waveguide string for every key it can be asked for, made once at build time: a node on every
@@ -409,6 +428,9 @@ pub struct DesignTable {
     nodes: Vec<LoopDesign>,
 }
 
+/// A cache entry: filled once, by whichever caller builds the table first.
+type Slot = Arc<std::sync::OnceLock<Arc<DesignTable>>>;
+
 /// What a table's designs depend on.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct TableKey {
@@ -424,6 +446,11 @@ struct TableKey {
 /// Distinct parameter sets whose design tables the cache keeps (round and flat sets, a few ages, tunings and rates: 16
 /// string sets of up to 6 strings).
 pub const TABLES_KEPT: usize = 96;
+
+/// Most bytes of built tables the cache keeps (the count above alone is no bound: a table of a low string at a high rate
+/// holds a hundred nodes). Past it the least recently used tables go, whether a string still holds one or not (a string
+/// that does keeps it alive through its own `Arc`; the cache only stops pinning it).
+pub const TABLES_MAX_BYTES: usize = 16 << 20;
 
 impl DesignTable {
     fn key_of(fs: f64, p: &StringParams) -> TableKey {
@@ -444,42 +471,165 @@ impl DesignTable {
     /// `min_pitch_hz` to four times `pitch_hz` (or the highest pitch a string takes). Slow (seconds for a stiff
     /// string, on all cores): build time only.
     pub fn build(fs: f64, p: &StringParams) -> DesignTable {
-        let key = Self::key_of(fs, p);
-        let t = p.tuning;
-        let lo = f64::from(p.min_pitch_hz).max(1.0);
+        Self::build_many(fs, &[*p]).pop().expect("one table")
+    }
+
+    /// The tables of several parameter sets at once. Every node of every table is one job of one queue that all the
+    /// threads draw from, so the threads stay busy to the last job (a table at a time, each cut in equal chunks,
+    /// leaves a thread idle at the end of every table, and a loaded machine stretches that tail) and the strings of a
+    /// set are designed together instead of one after the other.
+    pub fn build_many(fs: f64, ps: &[StringParams]) -> Vec<DesignTable> {
+        use std::sync::atomic::{AtomicUsize, Ordering};
         let cap = fs * MAX_PITCH_RATIO;
-        // one key below the lowest pitch and one above the highest, so the nearest node of any pitch in range exists
-        let first = t.nearest_key(lo).0 - 1;
-        let mut last = t.nearest_key(key.top_hz.max(lo)).0 + 1;
-        while t.key_hz(last) > cap && last > first {
-            last -= 1;
+        // (key, first node's key, node count) of each table
+        let shape: Vec<(TableKey, i32, usize)> = ps
+            .iter()
+            .map(|p| {
+                let key = Self::key_of(fs, p);
+                let t = p.tuning;
+                let lo = f64::from(p.min_pitch_hz).max(1.0);
+                // one key below the lowest pitch and one above the highest, so the nearest node of any pitch in
+                // range exists
+                let first = t.nearest_key(lo).0 - 1;
+                let mut last = t.nearest_key(key.top_hz.max(lo)).0 + 1;
+                while t.key_hz(last) > cap && last > first {
+                    last -= 1;
+                }
+                (key, first, (last - first + 1) as usize)
+            })
+            .collect();
+        // job `j` is node `j - starts[table]` of the table whose range holds it
+        let mut starts = Vec::with_capacity(shape.len() + 1);
+        let mut total = 0;
+        for (_, _, count) in &shape {
+            starts.push(total);
+            total += count;
         }
-        let count = (last - first + 1) as usize;
-        let design = |i: usize| {
+        starts.push(total);
+        let design = |job: usize| {
+            let table = starts.partition_point(|&s| s <= job) - 1;
+            let p = &ps[table];
+            let (_, first, _) = shape[table];
+            let i = job - starts[table];
             design_loop_biquad(
                 fs,
-                t.key_hz(first + i as i32).min(cap),
+                p.tuning.key_hz(first + i as i32).min(cap),
                 f64::from(p.inharmonicity),
                 waveguide_sections(p),
                 &p.t60,
                 &[0.0, 1.0],
             )
         };
-        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(count);
-        let mut slots: Vec<Option<LoopDesign>> = vec![None; count];
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8).min(total.max(1));
+        let next = AtomicUsize::new(0);
+        let mut done: Vec<Vec<(usize, LoopDesign)>> = Vec::new();
         std::thread::scope(|sc| {
-            let chunk = count.div_ceil(threads.max(1));
-            for (ti, part) in slots.chunks_mut(chunk).enumerate() {
-                let design = &design;
-                sc.spawn(move || {
-                    for (j, slot) in part.iter_mut().enumerate() {
-                        *slot = Some(design(ti * chunk + j));
-                    }
-                });
+            let handles: Vec<_> = (0..threads)
+                .map(|_| {
+                    let (design, next) = (&design, &next);
+                    sc.spawn(move || {
+                        let mut mine = Vec::new();
+                        loop {
+                            let job = next.fetch_add(1, Ordering::Relaxed);
+                            if job >= total {
+                                return mine;
+                            }
+                            mine.push((job, design(job)));
+                        }
+                    })
+                })
+                .collect();
+            for h in handles {
+                done.push(h.join().unwrap_or_else(|e| std::panic::resume_unwind(e)));
             }
         });
-        let nodes = slots.into_iter().map(|d| d.expect("every node designed")).collect();
-        DesignTable { fs, key, first, nodes }
+        let mut slots: Vec<Option<LoopDesign>> = vec![None; total];
+        for (job, d) in done.into_iter().flatten() {
+            slots[job] = Some(d);
+        }
+        let mut slots = slots.into_iter();
+        shape
+            .into_iter()
+            .map(|(key, first, count)| DesignTable {
+                fs,
+                key,
+                first,
+                nodes: slots.by_ref().take(count).map(|d| d.expect("every node designed")).collect(),
+            })
+            .collect()
+    }
+
+    /// Makes ready the tables of all of a string set's strings at once ([`DesignTable::build_many`]), so that the
+    /// strings' own `for_params` find them. Those already built are kept as they are. Like `for_params`, build time
+    /// only. (Two threads asking for the same new table at the same moment would both build it; the first to finish
+    /// keeps its table.)
+    pub fn prefetch(fs: f64, ps: &[StringParams]) {
+        let missing: Vec<StringParams> = {
+            let cache = Self::cache().lock().unwrap_or_else(|e| e.into_inner());
+            let mut seen: Vec<TableKey> = Vec::new();
+            ps.iter()
+                .filter(|p| {
+                    let key = Self::key_of(fs, p);
+                    let built = cache.iter().any(|(k, slot)| *k == key && slot.get().is_some());
+                    let fresh = !built && !seen.contains(&key);
+                    if fresh {
+                        seen.push(key);
+                    }
+                    fresh
+                })
+                .copied()
+                .collect()
+        };
+        if missing.len() < 2 {
+            return;
+        }
+        for table in Self::build_many(fs, &missing) {
+            let key = table.key;
+            let slot = Self::slot(key);
+            let _ = slot.set(Arc::new(table));
+        }
+        Self::trim_now();
+    }
+
+    fn cache() -> &'static Mutex<Vec<(TableKey, Slot)>> {
+        static CACHE: Mutex<Vec<(TableKey, Slot)>> = Mutex::new(Vec::new());
+        &CACHE
+    }
+
+    /// The cache's slot of `key` (made if there is none), most recently used last.
+    fn slot(key: TableKey) -> Slot {
+        let mut cache = Self::cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
+            let entry = cache.remove(i);
+            let slot = Arc::clone(&entry.1);
+            cache.push(entry);
+            slot
+        } else {
+            let slot: Slot = Arc::new(std::sync::OnceLock::new());
+            cache.push((key, Arc::clone(&slot)));
+            Self::trim(&mut cache, TABLES_KEPT, TABLES_MAX_BYTES);
+            slot
+        }
+    }
+
+    /// Bytes this table holds.
+    pub fn bytes(&self) -> usize {
+        std::mem::size_of::<Self>() + self.nodes.capacity() * std::mem::size_of::<LoopDesign>()
+    }
+
+    /// Drops the least recently used entries until there are at most `count` and the built ones hold at most `bytes`
+    /// (the newest entry always stays: it is being built or has just been).
+    fn trim(cache: &mut Vec<(TableKey, Slot)>, count: usize, bytes: usize) {
+        let held = |c: &Vec<(TableKey, Slot)>| c.iter().map(|(_, s)| s.get().map_or(0, |t| t.bytes())).sum::<usize>();
+        while cache.len() > 1 && (cache.len() > count || held(cache) > bytes) {
+            cache.remove(0);
+        }
+    }
+
+    /// Applies the bounds again once a table is built (its size was not known when its slot was made).
+    fn trim_now() {
+        let mut cache = Self::cache().lock().unwrap_or_else(|e| e.into_inner());
+        Self::trim(&mut cache, TABLES_KEPT, TABLES_MAX_BYTES);
     }
 
     /// The shared table of these parameters: the one built already (kept for the last [`TABLES_KEPT`] distinct
@@ -489,27 +639,10 @@ impl DesignTable {
     /// the same key waits for the first one's table, a caller of another key is not held up. Allocates and may build for
     /// a long time: call it at build time, never from the audio thread.
     pub fn for_params(fs: f64, p: &StringParams) -> Arc<DesignTable> {
-        type Slot = Arc<std::sync::OnceLock<Arc<DesignTable>>>;
-        static CACHE: Mutex<Vec<(TableKey, Slot)>> = Mutex::new(Vec::new());
-        let key = Self::key_of(fs, p);
-        let slot: Slot = {
-            let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(i) = cache.iter().position(|(k, _)| *k == key) {
-                // most recent last
-                let entry = cache.remove(i);
-                let slot = Arc::clone(&entry.1);
-                cache.push(entry);
-                slot
-            } else {
-                let slot: Slot = Arc::new(std::sync::OnceLock::new());
-                cache.push((key, Arc::clone(&slot)));
-                while cache.len() > TABLES_KEPT {
-                    cache.remove(0);
-                }
-                slot
-            }
-        };
-        Arc::clone(slot.get_or_init(|| Arc::new(Self::build(fs, p))))
+        let slot = Self::slot(Self::key_of(fs, p));
+        let table = Arc::clone(slot.get_or_init(|| Arc::new(Self::build(fs, p))));
+        Self::trim_now();
+        table
     }
 
     /// True when this table was built for these parameters at this rate (the designs still apply).
@@ -581,7 +714,20 @@ pub(super) struct FretEnd {
 
 impl FretEnd {
     pub(super) fn new() -> Self {
-        Self { on: false, g: 1.0, a: 0.0, buzz: 0.0, gt: 1.0, at: 0.0, buzzt: 0.0, clear: f32::INFINITY, disp: 0.0, y: 0.0, env: 0.0, delay: 0.0 }
+        Self {
+            on: false,
+            g: 1.0,
+            a: 0.0,
+            buzz: 0.0,
+            gt: 1.0,
+            at: 0.0,
+            buzzt: 0.0,
+            clear: f32::INFINITY,
+            disp: 0.0,
+            y: 0.0,
+            env: 0.0,
+            delay: 0.0,
+        }
     }
 
     /// The finger's targets (smoothed inside).
@@ -622,11 +768,7 @@ impl FretEnd {
             }
         }
         let out = self.g * v;
-        if !self.on
-            && (self.g - 1.0).abs() < 1e-6
-            && self.a < 1e-6
-            && self.buzz < 1e-4
-        {
+        if !self.on && (self.g - 1.0).abs() < 1e-6 && self.a < 1e-6 && self.buzz < 1e-4 {
             // settled back to bypass
             self.g = 1.0;
             self.a = 0.0;
@@ -765,10 +907,12 @@ fn kernel_table() -> &'static [[f32; KERNEL_TAPS]; KERNEL_PHASES + 1] {
                 let sinc = if x == 0.0 {
                     1.0
                 } else {
-                    libm::sin(core::f64::consts::PI * KERNEL_BANDWIDTH * x) / (core::f64::consts::PI * KERNEL_BANDWIDTH * x)
+                    libm::sin(core::f64::consts::PI * KERNEL_BANDWIDTH * x)
+                        / (core::f64::consts::PI * KERNEL_BANDWIDTH * x)
                 };
                 let r = (x / half).abs().min(1.0);
-                *wk = KERNEL_BANDWIDTH * sinc * bessel_i0(KERNEL_BETA * libm::sqrt(1.0 - r * r)) / bessel_i0(KERNEL_BETA);
+                *wk =
+                    KERNEL_BANDWIDTH * sinc * bessel_i0(KERNEL_BETA * libm::sqrt(1.0 - r * r)) / bessel_i0(KERNEL_BETA);
             }
             let sum: f64 = w.iter().sum();
             for (o, wk) in row.iter_mut().zip(w) {
@@ -955,7 +1099,8 @@ impl Waveguide {
         let scale = self.ref_tau[1];
         // the excitation kernel reaches three samples either side of the point and one more, and one more again for
         // the read of the next sample: the point keeps that clear of both rail ends
-        let d = (f64::from(self.p.excite_pos) * scale).clamp(EXC_MARGIN, (lr.min(ll) - EXC_MARGIN - 2.0).max(EXC_MARGIN));
+        let d =
+            (f64::from(self.p.excite_pos) * scale).clamp(EXC_MARGIN, (lr.min(ll) - EXC_MARGIN - 2.0).max(EXC_MARGIN));
         let (le, re) = (d, lr - d);
         self.exc_age_l = le;
         self.exc_age_r = re;
@@ -1014,11 +1159,7 @@ impl Waveguide {
     /// advancing one gives it (the adiabatic rule, energy following frequency).
     #[inline]
     fn doppler(&self, step: f64) -> f32 {
-        if self.ramp == 0 {
-            1.0
-        } else {
-            (1.0 - step).clamp(0.0, 2.0) as f32
-        }
+        if self.ramp == 0 { 1.0 } else { (1.0 - step).clamp(0.0, 2.0) as f32 }
     }
 
     fn apply_damp_gain(&mut self) {
@@ -1049,7 +1190,10 @@ impl Waveguide {
     pub fn plane_detune_and_coupling(&self) -> (f32, f32) {
         let g = self.p.age_law.beat_gate(self.p.age);
         let pp = &self.p.polarisation;
-        (pp.detune_cents + self.p.age_law.beat_cents * g, (pp.coupling + self.p.age_law.coupling_max * g).clamp(0.0, 0.5))
+        (
+            pp.detune_cents + self.p.age_law.beat_cents * g,
+            (pp.coupling + self.p.age_law.coupling_max * g).clamp(0.0, 0.5),
+        )
     }
 
     /// Horizontal plane: offsets of its rails against the first's for the pitch `hz` (the first's `tau`, `read`).
@@ -1173,7 +1317,8 @@ impl Waveguide {
         let hz_play = if trim == 1.0 { hz_set } else { hz_set * trim };
         // the fretted end's low-pass adds phase delay at the fundamental: the rails are shortened by it so the
         // string sounds at the pitch asked for
-        let hz = (fs / (fs / hz_play - self.fret.delay).max(4.0)).clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
+        let hz = (fs / (fs / hz_play - self.fret.delay).max(4.0))
+            .clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
         // within the bend range, in semitones
         let near = (hz / self.design_hz).log2().abs() * 12.0 <= BEND_RANGE;
         if force_design || !near {
@@ -1529,8 +1674,8 @@ impl Resonator for Waveguide {
         }
         self.mot = flush(self.mot * self.mot_pole + pick_v * self.mot_gain);
         let level = crate::chain::SLEEP_LEVEL;
-        let mut loud = beat_loud
-            || [b, d, lo, a, force_in, contact, pick_v, self.mot, bh, ah].iter().any(|v| v.abs() >= level);
+        let mut loud =
+            beat_loud || [b, d, lo, a, force_in, contact, pick_v, self.mot, bh, ah].iter().any(|v| v.abs() >= level);
         for i in 0..self.tap_count {
             let mut v = self.right.read_linear(self.tap_age_r[i]) + self.left.read_linear(self.tap_age_l[i]);
             if self.beat.is_on() {
@@ -1598,6 +1743,47 @@ impl Resonator for Waveguide {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A table of `nodes` copies of one design, made in no time (the cache's bounds do not depend on what is in it)
+    fn fake_table(key: TableKey, nodes: usize) -> DesignTable {
+        static DESIGN: std::sync::OnceLock<LoopDesign> = std::sync::OnceLock::new();
+        let d = *DESIGN
+            .get_or_init(|| design_loop_biquad(48000.0, 110.0, 1e-4, 4, &StringParams::default().t60, &[0.0, 1.0]));
+        DesignTable { fs: key.fs, key, first: 0, nodes: vec![d; nodes] }
+    }
+
+    /// Many different settings (string sets, tunings, rates: each a new key) in a row: the cache holds at most its
+    /// count and its bytes, however long it goes on, and what it drops is freed once no string holds it.
+    #[test]
+    fn the_table_cache_is_bounded_in_count_and_in_bytes() {
+        let key0 = DesignTable::key_of(48000.0, &StringParams::default());
+        let one = fake_table(key0, 100);
+        eprintln!(
+            "LoopDesign {} bytes; a 100-node table {} bytes; the cache's bound {} bytes",
+            std::mem::size_of::<LoopDesign>(),
+            one.bytes(),
+            TABLES_MAX_BYTES
+        );
+        let mut cache: Vec<(TableKey, Slot)> = Vec::new();
+        let mut weak = Vec::new();
+        let mut worst = 0;
+        for i in 0..2000u32 {
+            let key = TableKey { inharmonicity: 1e-5 * (i + 1) as f32, ..key0 };
+            let slot: Slot = Arc::new(std::sync::OnceLock::new());
+            let table = Arc::new(fake_table(key, 40 + (i as usize % 80)));
+            weak.push(Arc::downgrade(&table));
+            let _ = slot.set(table);
+            cache.push((key, slot));
+            DesignTable::trim(&mut cache, TABLES_KEPT, TABLES_MAX_BYTES);
+            let held: usize = cache.iter().map(|(_, s)| s.get().map_or(0, |t| t.bytes())).sum();
+            assert!(cache.len() <= TABLES_KEPT, "count {} after {i} settings", cache.len());
+            assert!(held <= TABLES_MAX_BYTES, "{held} bytes after {i} settings");
+            worst = worst.max(held);
+        }
+        let alive = weak.iter().filter(|w| w.strong_count() > 0).count();
+        eprintln!("worst held {worst} bytes; {alive} of {} tables alive", weak.len());
+        assert!(alive <= TABLES_KEPT, "tables dropped from the cache are freed ({alive} alive)");
+    }
 
     pub(crate) fn pluck(w: &mut Waveguide, n: usize) -> Vec<f32> {
         let mut out = Vec::with_capacity(n);
@@ -1675,7 +1861,10 @@ mod tests {
 
     /// Least and greatest sum of squares of the kernel weights over every phase of the table.
     fn kernel_power_range() -> (f32, f32) {
-        kernel_table().iter().map(|r| r.iter().map(|v| v * v).sum::<f32>()).fold((f32::MAX, 0.0), |(lo, hi), p| (lo.min(p), hi.max(p)))
+        kernel_table()
+            .iter()
+            .map(|r| r.iter().map(|v| v * v).sum::<f32>())
+            .fold((f32::MAX, 0.0), |(lo, hi), p| (lo.min(p), hi.max(p)))
     }
 
     #[test]
@@ -1715,7 +1904,11 @@ mod tests {
             }
             let ahead = step % 2;
             let r_new = k.read(&a, ahead);
-            let r_ref: f32 = k.w.iter().enumerate().map(|(j, w)| (j, w)).fold(0.0, |acc, (j, w)| acc + w * b.tap(k.base - ahead + j));
+            let r_ref: f32 =
+                k.w.iter()
+                    .enumerate()
+                    .map(|(j, w)| (j, w))
+                    .fold(0.0, |acc, (j, w)| acc + w * b.tap(k.base - ahead + j));
             assert_eq!(r_new.to_bits(), r_ref.to_bits(), "step {step}");
         }
         for n in 0..60 {
@@ -1755,7 +1948,10 @@ mod tests {
                     // the expected return is the sum of the squares of the kernel's weights, from the table: the
                     // two rails' kernels sit at ages `d` and `L - d`, so the range over every phase bounds it
                     let (lo, hi) = kernel_power_range();
-                    assert!(c >= lo - 1e-4 && c <= hi + 1e-4, "{hz} Hz at {fs}: coupling {c} outside the table's {lo}..{hi}");
+                    assert!(
+                        c >= lo - 1e-4 && c <= hi + 1e-4,
+                        "{hz} Hz at {fs}: coupling {c} outside the table's {lo}..{hi}"
+                    );
                     let k = PointKernel::at(w.exc_age_r);
                     assert!((k.w.iter().sum::<f32>() - 1.0).abs() < 1e-6);
                 }
@@ -2016,7 +2212,11 @@ mod tests {
                 design.biquad.sections, design.biquad.max_cents
             );
             assert!(design.biquad.sections > 0 && design.biquad.max_cents <= 0.3, "{:?}", design.biquad);
-            assert!(worst <= design.biquad.max_cents + 0.2, "{hz} Hz: rendered {worst} c, design {}", design.biquad.max_cents);
+            assert!(
+                worst <= design.biquad.max_cents + 0.2,
+                "{hz} Hz: rendered {worst} c, design {}",
+                design.biquad.max_cents
+            );
         }
     }
 

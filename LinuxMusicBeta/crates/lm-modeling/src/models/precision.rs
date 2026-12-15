@@ -22,33 +22,31 @@ use lm_performer::fretted::snapshot::FrettedSnapshot;
 use lm_performer::vocab::{Curve, Direction};
 
 use crate::chain::{Chain, ChainOps, ChainOut, ChainParams};
+use crate::components::PickupRig;
 use crate::components::{
-    FLATWOUND_SS, PRECISION_RIG, ROUNDWOUND_NICKEL_045_105, ROUNDWOUND_NICKEL_6_032_130, StringSet, Winding,
+    FLATWOUND_SS, PRECISION_RIG, ROUNDWOUND_NICKEL_6_032_130, ROUNDWOUND_NICKEL_045_105, StringSet, Winding,
 };
 use crate::control::{
     Articulation, ArticulationMap, ArticulationSet, Fingered, FingeringPolicy, FrettingConfig, FrettingHand,
     NoiseConfig, NoiseController, Vibrato,
 };
+use crate::couple::stage_feedback::{FeedbackMode, MAX_STRINGS as FB_STRINGS, StageFeedback, StageFeedbackParams};
 use crate::element::{GestureHint, Placement, RouteCtx};
 use crate::excite::noise::{NoiseExciter, NoiseParams};
 use crate::excite::{Pick, PickHit, PickParams, Pluck, PluckGesture, PluckParams, Slap, SlapHit, SlapParams};
-use crate::pickup::presets::{BASS_SCALE_M, PREAMP_STINGRAY_1976_2BAND};
-use crate::pickup::{
-    Load, MagneticControls, MagneticPickup, PreampControls, WiringControls, magnetic_params,
-};
-use crate::components::PickupRig;
 use crate::models::hofner_500_1::{self, HOFNER_RIG};
 use crate::models::ibanez_sr506::{PREAMP_SR506_EQ3, SR506_RIG};
 use crate::models::jazz_bass::JAZZ_RIG_60S;
 use crate::models::jazz_bass_v::JAZZ_V_RIG;
 use crate::models::stingray::STINGRAY_RIG;
-use crate::couple::stage_feedback::{FeedbackMode, MAX_STRINGS as FB_STRINGS, StageFeedback, StageFeedbackParams};
 use crate::pickup::AdaptError;
+use crate::pickup::presets::{BASS_SCALE_M, PREAMP_STINGRAY_1976_2BAND};
+use crate::pickup::{Load, MagneticControls, MagneticPickup, PreampControls, WiringControls, magnetic_params};
 use crate::preset::{PresetError, Resolve};
 use crate::resonate::{StringParams, T60Curve, TuningGrid, Waveguide};
 use crate::stage::{
-    ContinuousControl, Exciter, Feedback, NoAcoustic, NoBody, NoParams, Pickup, Resonator, Stage, SumCoupling,
-    SumParams, MAX_TAPS,
+    ContinuousControl, Exciter, Feedback, MAX_TAPS, NoAcoustic, NoBody, NoParams, Pickup, Resonator, Stage,
+    SumCoupling, SumParams,
 };
 use crate::{Controls, Family, GestureInput, MAX_BLOCK, Model, OutputSpec, SampleRate};
 
@@ -130,7 +128,15 @@ pub struct Build {
 
 impl Default for Build {
     fn default() -> Self {
-        Self { flatwound: false, stock: true, age: 0.0, gauge: Gauge::Medium, tuning: Tuning::Standard, strings: STRINGS as u8, model: BassModel::Precision }
+        Self {
+            flatwound: false,
+            stock: true,
+            age: 0.0,
+            gauge: Gauge::Medium,
+            tuning: Tuning::Standard,
+            strings: STRINGS as u8,
+            model: BassModel::Precision,
+        }
     }
 }
 
@@ -173,7 +179,9 @@ impl BassModel {
         match self {
             BassModel::Hofner => &hofner_500_1::HOFNER_FLATWOUND_30,
             BassModel::Sr506 => &ROUNDWOUND_NICKEL_6_032_130,
-            BassModel::Precision | BassModel::JazzV | BassModel::Jazz | BassModel::StingRay => &ROUNDWOUND_NICKEL_045_105,
+            BassModel::Precision | BassModel::JazzV | BassModel::Jazz | BassModel::StingRay => {
+                &ROUNDWOUND_NICKEL_045_105
+            }
         }
     }
 
@@ -814,8 +822,8 @@ impl PrecisionChain {
     pub fn try_build(rate: SampleRate, build: &Build, style: &Style) -> Result<Self, BuildError> {
         let layout = build.layout();
         let n = layout.count;
-        let mut magnetic = magnetic_params(build.model.rig(), layout.scale_m, n as u8, Load::STANDARD)
-            .map_err(BuildError::Pickup)?;
+        let mut magnetic =
+            magnetic_params(build.model.rig(), layout.scale_m, n as u8, Load::STANDARD).map_err(BuildError::Pickup)?;
         match build.model {
             BassModel::Sr506 => magnetic.preamp = Some(PREAMP_SR506_EQ3.try_resolve()?),
             BassModel::StingRay => magnetic.preamp = Some(PREAMP_STINGRAY_1976_2BAND.try_resolve()?),
@@ -845,6 +853,8 @@ impl PrecisionChain {
             params[s] = string_params(&layout, s, build, style.pluck_position)?;
             per.push((voice_params(&layout, s)?, params[s]));
         }
+        // the design tables of every string, made together (the strings' own `Waveguide::new` then finds them)
+        crate::resonate::waveguide::DesignTable::prefetch(rate.hz_f64(), &params[..n]);
         for s in n..MAX_STRINGS {
             params[s] = params[n - 1];
         }
@@ -959,12 +969,7 @@ impl PrecisionChain {
                 // master volume is the one pot after them
                 wiring.switch = 1;
                 wiring.volume = [self.volume; 4];
-                wiring.blend = [
-                    (2.0 * (1.0 - self.balance)).min(1.0),
-                    (2.0 * self.balance).min(1.0),
-                    1.0,
-                    1.0,
-                ];
+                wiring.blend = [(2.0 * (1.0 - self.balance)).min(1.0), (2.0 * self.balance).min(1.0), 1.0, 1.0];
             }
         }
         // (the StingRay's preamp has no midrange: its `mid` is held at the centre, so that knob changes nothing)
@@ -1173,9 +1178,7 @@ impl ChainOps for PrecisionChain {
         self.set_taps_for_fret(s);
         let (gesture, palm) = match g.technique {
             Technique::Muted if ghost => (Gesture::Silent, 1.0),
-            Technique::Muted => {
-                (Gesture::Finger(PluckGesture { velocity: g.velocity, position: BETA_MUTED, hz }), 1.0)
-            }
+            Technique::Muted => (Gesture::Finger(PluckGesture { velocity: g.velocity, position: BETA_MUTED, hz }), 1.0),
             Technique::Finger => {
                 (Gesture::Finger(PluckGesture { velocity: g.velocity, position: self.style.pluck_position, hz }), 0.0)
             }
@@ -1369,7 +1372,6 @@ impl ChainOps for PrecisionChain {
     }
 }
 
-
 // ---- the performer's body: what the gestures of `lm-performer` do to the strings ----
 
 /// The velocity of a pull-off's flick at flick 1: the finger plucks the string sideways, much softer than a note
@@ -1482,7 +1484,11 @@ impl PrecisionChain {
     /// firmness scaled by the press
     fn press_firmness(&self, s: usize, pressure: f32) -> f32 {
         let p = self.mpe_pressure[s];
-        if p > 0.0 { p } else { self.style.firmness * if pressure.is_finite() { pressure.clamp(0.0, 1.0) } else { 1.0 } }
+        if p > 0.0 {
+            p
+        } else {
+            self.style.firmness * if pressure.is_finite() { pressure.clamp(0.0, 1.0) } else { 1.0 }
+        }
     }
 
     /// The hand of string `s` takes the string at `fret` (a press, an open string's rest, a dead touch): the same
@@ -1617,7 +1623,11 @@ impl FrettedBody for PrecisionChain {
             ),
             Stroke::Pick { dir, angle } => {
                 let up = dir == Direction::Up;
-                (Gesture::Pick(PickHit { velocity: if up { v * UP_STROKE } else { v }, angle }, up), Technique::Pick, None)
+                (
+                    Gesture::Pick(PickHit { velocity: if up { v * UP_STROKE } else { v }, angle }, up),
+                    Technique::Pick,
+                    None,
+                )
             }
             Stroke::Slap => (Gesture::Slap(SlapHit { velocity: v, pop: false }), Technique::Slap, None),
             Stroke::Pop => (Gesture::Slap(SlapHit { velocity: v, pop: true }), Technique::Pop, None),
@@ -1791,8 +1801,11 @@ impl FrettedBody for PrecisionChain {
             } else {
                 self.chain.bank().get(s).map_or(0.0, |el| el.resonator.rail_energy())
             };
-            out.energy_db[s] =
-                if e > 0.0 { (10.0 * libm::log10(e / ENERGY_REF) as f32).max(ENERGY_FLOOR_DB) } else { ENERGY_FLOOR_DB };
+            out.energy_db[s] = if e > 0.0 {
+                (10.0 * libm::log10(e / ENERGY_REF) as f32).max(ENERGY_FLOOR_DB)
+            } else {
+                ENERGY_FLOOR_DB
+            };
             out.ring_age[s] = self.motion.since_pluck[s];
             if self.held[s] {
                 out.fret[s] = f32::from(self.fret[s]);
@@ -1858,7 +1871,8 @@ impl FingeringPolicy for StringPolicy {
         let (element, fret) = match self.choice {
             StringChoice::LowestFret => self.layout.lowest_fret(key)?,
         };
-        let hint = if ctx.articulation == Articulation::Muted.index() { GestureHint::Muted } else { GestureHint::Strike };
+        let hint =
+            if ctx.articulation == Articulation::Muted.index() { GestureHint::Muted } else { GestureHint::Strike };
         Some(Placement { element, fret: f32::from(fret), gesture_hint: hint })
     }
 }

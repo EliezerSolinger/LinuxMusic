@@ -15,12 +15,16 @@ fn a_first_build_of_a_new_string_set_shows_as_loading_and_never_blocks_the_main_
     let dir = TempDir::new("bass-loading");
     let mut s = session(&dir);
     let n = s.document().root().get("tracks").map_or(0, Value::len);
+    // the plugin's current schema version (a literal goes stale with every upgrade step)
+    let registry = s.registry().clone();
+    let id = registry.descriptors().find(|d| d.id == "baixo-lm").map(|d| d.id).expect("baixo-lm registered");
+    let version = i64::from(registry.version(id).expect("version"));
     let mut track = None;
     s.document_mut()
         .transact(Label::new("test.track"), |e| {
             let instrument = Value::object([
                 ("plugin", Value::text("baixo-lm")),
-                ("version", Value::int(7)),
+                ("version", Value::int(version)),
                 ("state", Value::empty_object()),
             ]);
             track = Some(e.insert(lm_state::ROOT, "tracks", n, Value::object([("name", Value::text("Bass")), ("instrument", instrument)]))?);
