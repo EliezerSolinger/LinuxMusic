@@ -488,3 +488,93 @@ mod peak_limiter {
         }
     }
 }
+
+mod polish {
+    use super::*;
+    use lm_plugins_effects::polish::{CEILING_DBTP, DESCRIPTOR, all_pass_tree, latency_in};
+
+    fn with<'a>(character: &'a str, low: &'a str) -> [(&'a str, &'a str); 2] {
+        [("character", character), ("lowLatency", low)]
+    }
+
+    fn t15k(f: u64, _c: usize) -> f32 {
+        1.6 * (std::f32::consts::TAU * 15_000.0 * f as f32 / RATE as f32).sin()
+    }
+
+    #[test]
+    fn off_is_the_state_without_the_field() {
+        for character in ["punch", "bright", "loud"] {
+            for params in [&[][..], &[("amount", 80.0), ("trim", -3.0)][..]] {
+                let a = render(&DESCRIPTOR, params, &[("character", character)], 2, false, 48_000, programme);
+                let b = render(&DESCRIPTOR, params, &with(character, "off"), 2, false, 48_000, programme);
+                assert_eq!(a.out, b.out, "{character}");
+                assert_eq!(a.latency, 96);
+            }
+        }
+    }
+
+    #[test]
+    fn the_latency_reported_is_exact_and_is_lower() {
+        // at 0 % the unit is the all-pass tree, `latency` late, sample for sample: the click's output proves the latency
+        let n = 6000;
+        let click: Vec<f32> = (0..n).map(|f| click(f as u64, 0)).collect();
+        let tree = all_pass_tree(&click, RATE as f32);
+        for (low, want) in [("off", 96usize), ("on", 64usize)] {
+            let r = render(&DESCRIPTOR, &[("amount", 0.0)], &with("punch", low), 2, false, n, click_src);
+            assert_eq!(r.latency as usize, want, "{low}");
+            let lat = r.latency as usize;
+            for i in 0..n - lat {
+                assert!((r.out[0][i + lat] - tree[i]).abs() < 1e-5, "{low}: sample {i}");
+            }
+            println!("polish {low}: {lat} frames, the click is the all-pass tree {lat} late");
+        }
+        assert_eq!(latency_in(48_000.0, true), 64);
+    }
+
+    fn click_src(f: u64, c: usize) -> f32 {
+        click(f, c)
+    }
+
+    #[test]
+    fn the_loss_is_measured_and_held() {
+        // the programme, off against on, each aligned at its own latency (the harmonic stage and the detector differ)
+        for character in ["punch", "bright", "loud"] {
+            let off = render(&DESCRIPTOR, &[("amount", 60.0)], &with(character, "off"), 2, false, 96_000, programme);
+            let on = render(&DESCRIPTOR, &[("amount", 60.0)], &with(character, "on"), 2, false, 96_000, programme);
+            let (lo, ln) = (off.latency as usize, on.latency as usize);
+            let n = 96_000 - lo;
+            let esr = esr_db(&off.out[0][lo + 24_000..lo + n], &on.out[0][ln + 24_000..ln + n - (lo - ln)]);
+            println!("polish {character} amount 60: ESR of on against off {esr:.1} dB");
+            assert!(esr < -20.0, "{character}: {esr}");
+        }
+        // the wall holds in both modes, on a hot HF tone
+        let wall = 10f32.powf(CEILING_DBTP / 20.0);
+        for low in ["off", "on"] {
+            let r = render(&DESCRIPTOR, &[("amount", 100.0)], &with("loud", low), 2, false, 96_000, programme);
+            let tp = true_peak(&r.out[0][12_000..]);
+            println!("polish {low}: true peak {:.3} dB over the ceiling", 20.0 * (tp / wall).log10());
+            assert!(tp <= wall * 1.01, "{low}: {tp} against {wall}");
+        }
+        // the harmonic stage's alias: a 15 kHz tone through BRIGHT at full amount, the rest under the tone
+        let mut rest = [0.0f64; 2];
+        for (i, low) in ["off", "on"].iter().enumerate() {
+            let r = render(&DESCRIPTOR, &[("amount", 100.0)], &with("bright", low), 2, false, 48_000, t15k);
+            let (t, rst) = tone_and_rest(&r.out[0][24_000..], 15_000.0);
+            rest[i] = rst - t;
+        }
+        println!("polish bright 15 kHz: rest off {:.1} dB, on {:.1} dB under the tone", rest[0], rest[1]);
+        assert!(rest[1] < rest[0] + 6.0, "{rest:?}");
+    }
+
+    #[test]
+    fn cpu() {
+        if std::env::var("LM_LL_CPU").is_err() {
+            return;
+        }
+        for character in ["punch", "bright"] {
+            let off = cpu_percent(&DESCRIPTOR, &[("amount", 60.0)], &with(character, "off"), false, 2);
+            let on = cpu_percent(&DESCRIPTOR, &[("amount", 60.0)], &with(character, "on"), false, 2);
+            println!("CPU polish {character}: off {off:.2} %, on {on:.2} %");
+        }
+    }
+}
