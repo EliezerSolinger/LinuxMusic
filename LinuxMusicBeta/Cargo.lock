@@ -3717,6 +3717,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "lm-netaudio"
+version = "0.1.0"
+dependencies = [
+ "assert_no_alloc",
+ "blake3",
+ "lm-base",
+ "lm-io",
+ "lm-render",
+ "lm-sys-opus",
+ "lm-sys-samplerate",
+]
+
+[[package]]
 name = "lm-osc"
 version = "0.1.0"
 
@@ -4219,6 +4232,13 @@ version = "0.1.0"
 dependencies = [
  "assert_no_alloc",
  "cc",
+ "lm-base",
+]
+
+[[package]]
+name = "lm-sys-opus"
+version = "0.1.0"
+dependencies = [
  "lm-base",
 ]
 

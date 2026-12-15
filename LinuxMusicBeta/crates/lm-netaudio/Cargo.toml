@@ -1,0 +1,28 @@
+[package]
+name = "lm-netaudio"
+description = "LinuxMusic: audio and MIDI streaming between the server and the client's card (docs/streaming-audio.md)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["opus"]
+# Opus (needs libopus at build time: libopus-dev, or Homebrew's opus). Without it only the PCM codecs exist and a
+# request for Opus is refused with `netaudio.opus.unavailable`
+opus = ["dep:lm-sys-opus"]
+
+[dependencies]
+lm-base.workspace = true
+lm-render.workspace = true
+lm-io.workspace = true
+lm-sys-samplerate.workspace = true
+lm-sys-opus = { path = "../lm-sys-opus", optional = true }
+blake3.workspace = true
+
+[dev-dependencies]
+assert_no_alloc.workspace = true
