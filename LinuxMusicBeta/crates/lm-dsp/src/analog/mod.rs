@@ -19,6 +19,8 @@ pub mod fender6g15;
 pub mod fender6g15_fit;
 pub mod fairchild670;
 pub mod fairchild670_fit;
+pub mod gates_sta_level;
+pub mod gates_sta_level_fit;
 pub mod pultec_eqp1a;
 pub mod pultec_eqp1a_fit;
 pub mod pultec_eqh2;

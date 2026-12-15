@@ -19,6 +19,7 @@ pub mod emt140;
 pub mod fairchild670;
 pub mod fender6g15;
 pub mod pultec_eqp1a;
+pub mod gates_sta_level;
 pub mod pultec_eqh2;
 pub mod pultec_hlf3c;
 pub mod pultec_meq5;

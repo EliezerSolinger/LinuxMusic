@@ -1043,3 +1043,36 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
     ponteiro do medidor (redução do canal mais forte, balística de VU). Não fiel: sem a chapa escovada nem o relevo da
     moldura do medidor, a escala e as marcas dos botões menores que na foto, a seção AUTO FADE e a tecla EXTERNAL SIDE-CHAIN
     ausentes, a face do medidor sem o "dB" gravado em relevo; sem verso (o plugin não tem o transformador do 2500).
+
+## Gates Sta-Level, amplificador de nivelamento (15/12; id `gates-sta-level`)
+
+- [x] Motor `analog::gates_sta_level` (API no topo do arquivo: `GatesStaLevel::new/with_low_latency/set/process/reset/latency/
+  reduction/control`, `GatesStaLevelSettings`, sem alocação; a faixa do desk pode usá-lo como o 670: COMP vira INPUT, RATIO
+  (1,6:1 a 6:1) vira R29, RELEASE (fator) vira R24, velocidade vira `dual`), plugin `gates-sta-level` (nome
+  `plugin.gates-sta-level.name`, fora de `ALL`), circuito de referência `spice/gates-sta-level.cir` e
+  `spice/gates-sta-level-sidechain.cir`.
+- Fontes (honestas): o manual e o esquema do "Auto-Level" da Harkins Radio (6/11/1959, projeto D. Harkins, desenho O. A. van
+  Rosmalen; steampoweredradio.com), um amplificador do tipo Sta-Level (6386 variável-mu, 12AT7, 12AU7 em push-pull paralelo,
+  retificador 6AL5): LIDOS dele os estágios, resistores e capacitores, a tabela de tensões, os dados técnicos (ganho 60 dB,
+  linhas de 500 ohms, 30 a 15 000 Hz +-1 dB, ruído -70 dB abaixo de +25 dBm, tabela entrada/saída/compressão/distorção, razão
+  até 6:1, 25 ms de ataque, recuperação de 2 s a 63 % e 9 s a 90 % com R de 3,3 M), a tabela do atraso R29 (15 k 2:1, 22 k 3:1,
+  27 k 5:1 de fábrica, 39 k 6:1, 47 k 7:1) e a tabela do viés contra a redução (6 dB -2,8 V ... 25 dB -36 V). Os esquemas
+  originais da Gates (manual no realoldiesradio, esquema do clone da groupdiy/xaudia) não abriram (403): a lista de válvulas de
+  um clone DIY dá 6386, 12AT7, 2 x 6AQ5, 6AL5; mantivemos as 12AU7 da Harkins, cujos valores se leem. DEDUZIDOS: os
+  transformadores T2 e T3 (relações, indutâncias), que R21 e R22 são os retornos dos cátodos 6AL5 ao barramento do atraso (a
+  ponta não é legível; o manual diz que o atraso fica nos cátodos), o bypass de 1 uF do atraso, o 6AL5 como 12AU7 ligada em
+  diodo, a alimentação de 100 V do V1 (o modelo da 6386 puxa 3 vezes a corrente do gráfico a 45 V).
+- Controles do aparelho: INPUT e OUTPUT (potenciômetros no painel), medidor de redução (uma ponte nos catodos da 6386,
+  lê para cima, 0-1 mA); por dentro R29 (RATIO), R23/R24 (RECOVERY), o ramo C11 R25 e o 6AL5 (tirá-lo deixa o amplificador
+  linear: "leveling" desligado). Parâmetros: `input`, `output` (0 a 100), `ratio`, `recovery` (0 a 1), `dual`, `leveling`.
+- Circuito x ngspice (`spice_ab.rs`): audio em repouso -97 dB, com 10 V no controle -103 dB, sidechain -82 dB sob o pico.
+  Equações x circuito (`tests/gates_sta_level.rs`): nível de saída dentro de 0,05 dB de -50 a -20 dBm, 0,3 dB a -5 dBm;
+  viés dentro de 0,1 V; sidechain isolado dentro de 0,3 V; THD por pico-mapa: fundamental dentro de 0,1 dB, mas as
+  harmônicas pequenas (< 1 %) não casam dentro de 15 %.
+- Contra o manual: ganho 61 dB, resposta plana 50 Hz a 15 kHz dentro de 0,3 dB (30 Hz -2 dB: os acoplamentos lidos têm canto em
+  21 Hz, o manual diz +-1), tabela entrada/saída dentro de 2 dB, razão de fábrica 5,5:1 (4,0; 4,7; 5,5; 6,5; 7,2 para 15 k a
+  47 k: o manual 2; 3; 5; 6; 7), viés contra redução 2 dB onde o manual dá 6 em -2,8 V e 20 dB em -24 V (acima de -30 V o
+  modelo da 6386 corta), recuperação 2,00 s e 8,6 s (manual 2 e 9), ataque ~0,13 s a 63 % do viés final (o manual diz 25 ms
+  de R23 C10: não casa), ruído -44,3 dBu na saída com os controles no máximo (-70 dB sob +25 dBm).
+- Custo: 1,5 % de um núcleo estéreo a 48 kHz (0,6 % com LOW LATENCY, equações a 2x em vez de 4x).
+- Face: ver a entrada da face quando existir.

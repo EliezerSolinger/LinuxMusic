@@ -1249,6 +1249,53 @@ fn with_sine(netlist: &str, amplitude: f64, frequency: f64, dc: &[f64]) -> Strin
 
 /// The case's netlist, edited
 fn edited(case: &Case, netlist: &str) -> String {
+    // The Gates Sta-Level's signal amplifier at rest and with 10 V on the control line (the 6386s bending), and its
+    // delayed rectifier (the 6AL5s' conduction, the bias network's charge)
+    Case {
+        name: "gates-sta-level-audio",
+        netlist: "gates-sta-level.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.002,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[0.0],
+        nodeset: "",
+    },
+    Case {
+        name: "gates-sta-level-audio-limiting",
+        netlist: "gates-sta-level.cir",
+        probe: "out",
+        rate: 96000.0,
+        amplitude: 0.05,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[-10.0],
+        nodeset: "",
+    },
+    Case {
+        name: "gates-sta-level-sidechain",
+        netlist: "gates-sta-level-sidechain.cir",
+        probe: "p",
+        rate: 96000.0,
+        amplitude: 60.0,
+        frequency: 1000.0,
+        samples: 4800,
+        from: 0,
+        tolerance_db: BIG_FLOOR,
+        options: BIG,
+        edits: &[],
+        dc: &[0.0],
+        nodeset: "",
+    },
     let mut text = netlist.to_string();
     for (from, to) in case.edits {
         assert!(text.contains(from), "{}: no {from}", case.name);
