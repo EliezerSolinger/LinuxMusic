@@ -618,6 +618,8 @@ impl Session {
         let mut notices = Notices::default();
         // a session with real preferences (the program, the headless server) keeps its errors in the data folder
         if config.preferences.file().is_some() {
+            // the design tables of the instruments that are built on this machine are kept in its cache folder
+            lm_plugins_modeling::bass::set_table_cache_dir(Some(crate::prefs::data_dir().join("cache").join("design-tables")));
             let logs = crate::prefs::data_dir().join("logs");
             notices.set_log(logs.join("errors.log"));
             if let Some(report) = crate::crashreport::take_previous(&logs) {

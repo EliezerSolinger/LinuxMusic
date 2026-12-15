@@ -687,6 +687,11 @@ pub fn without_shipped_tables() {
     NO_SHIPPED.store(true, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Where the design tables built on this machine are kept between runs (the server's cache folder); `None`: nowhere
+pub fn set_table_cache_dir(dir: Option<std::path::PathBuf>) {
+    lm_modeling::resonate::set_table_cache_dir(dir);
+}
+
 /// Registers the shipped tables once
 pub fn register_shipped_tables() {
     static ONCE: std::sync::Once = std::sync::Once::new();
