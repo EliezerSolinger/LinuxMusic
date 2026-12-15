@@ -29,6 +29,7 @@ use crate::oversampling::{Downsampler, Upsampler};
 
 /// Volts of a sample of 1, at the input and the output
 pub const VOLTS_PER_UNIT: f64 = 1.0;
+/// The oversampling of the normal mode (the low-latency mode runs at the host's rate)
 const OVERSAMPLING: usize = 2;
 
 // The supply: 9 V through the reverse-protection diode (1N5817) and R41 (33 ohms, at the pedal's 8 mA), the bias at half
@@ -471,6 +472,8 @@ pub struct Ce2 {
     clock: f64,
     up: Upsampler<1>,
     down: Downsampler<1>,
+    /// 2 normally, 1 in the low-latency mode
+    os: usize,
     engaged: f32,
     step: f32,
     static_bbd: bool,
@@ -480,7 +483,15 @@ pub struct Ce2 {
 impl Ce2 {
     /// Prepared for @p sample_rate (it allocates: never on the audio thread)
     pub fn new(sample_rate: f64) -> Self {
-        let rate = sample_rate * OVERSAMPLING as f64;
+        Self::with_low_latency(sample_rate, false)
+    }
+
+    /// The low-latency mode runs the circuit at the host's rate (1x instead of 2x): no half-band filters, half the
+    /// nodal solves; the stages' trapezoids and the BBD's clock sampling are coarser (the treble's warp, the aliasing of
+    /// the BBD's soft limit)
+    pub fn with_low_latency(sample_rate: f64, low_latency: bool) -> Self {
+        let os = if low_latency { 1 } else { OVERSAMPLING };
+        let rate = sample_rate * os as f64;
         let table: Vec<f64> = (0..TABLE).map(|k| oscillator_hz(V_E_MAX * k as f64 / (TABLE - 1) as f64)).collect();
         let mut c = Self {
             rate,
@@ -497,6 +508,7 @@ impl Ce2 {
             lfo: 0.0,
             wiper: 0.0,
             clock: 0.0,
+            os,
             up: Upsampler::new(sample_rate as f32),
             down: Downsampler::new(sample_rate as f32),
             engaged: 1.0,
@@ -506,6 +518,11 @@ impl Ce2 {
         };
         c.clock = c.clock_at(0.0);
         c
+    }
+
+    /// The delay (samples) of the half-band filters of the oversampling: none at 1x
+    pub fn latency(&self) -> u32 {
+        if self.os == 1 { 0 } else { crate::oversampling::round_trip_latency(1) }
     }
 
     pub fn set(&mut self, s: &Ce2Settings) {
@@ -552,7 +569,7 @@ impl Ce2 {
     fn modulate(&mut self) {
         let s = self.settings;
         let hz = lfo_hz(s.rate);
-        let dt = OVERSAMPLING as f64 / self.rate;
+        let dt = self.os as f64 / self.rate;
         self.lfo = (self.lfo + hz * dt).fract();
         let triangle = LFO_PEAK * (4.0 * (self.lfo - 0.5).abs() - 1.0);
         let d = s.depth.clamp(0.0, 1.0);
@@ -597,9 +614,13 @@ impl Ce2 {
         self.engaged += (target - self.engaged).clamp(-self.step, self.step);
         self.modulate();
         let mut buffer = [0.0f32; 8];
-        self.up.process(&mut buffer, *x);
+        if self.os == 1 {
+            buffer[0] = *x;
+        } else {
+            self.up.process(&mut buffer, *x);
+        }
         let mut v = [0.0f64; MAXN];
-        for sample in buffer.iter_mut().take(OVERSAMPLING) {
+        for sample in buffer.iter_mut().take(self.os) {
             self.input.step(f64::from(*sample) * VOLTS_PER_UNIT, &mut v);
             let u1 = v[INPUT_OUT];
             self.pre.step(u1, &mut v);
@@ -610,7 +631,7 @@ impl Ce2 {
             self.output.step(u1 + wet, &mut v);
             *sample = (v[OUT_OUT] / VOLTS_PER_UNIT) as f32;
         }
-        let out = self.down.process(&mut buffer);
+        let out = if self.os == 1 { buffer[0] } else { self.down.process(&mut buffer) };
         *x = dry + (out - dry) * self.engaged;
     }
 }
