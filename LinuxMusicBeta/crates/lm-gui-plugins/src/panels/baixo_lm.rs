@@ -6,8 +6,9 @@
 //! the wheel) and its own switches flip on it; only the knobs the model has are shown ([`bass::knobs_of`]). The
 //! fretboard is on the drawing: a press on a string at a fret plays that note (the plugin's track,
 //! [`crate::spec::Control::notes`]) until the release. The pluck position is a marker on the strings between the end
-//! of the neck and the bridge: a press on the strings there chooses the position it is nearest to, and the marker
-//! moves there (the choices snap; a drag would need the surface to write a choice field, which it does not).
+//! of the neck and the bridge: a press there moves the grip to that point, and a drag moves it on along the strings.
+//! The marker is the parameter `pluck_at` (a fraction of the string's length from the bridge, live), a normal
+//! parameter drag: glided, automated and MIDI-learned like the knobs. Its label gives the distance in millimetres.
 //!
 //! Under the drawing, the options are segmented buttons, one row per choice (one click chooses): the instrument's,
 //! the hand's and the room's, then the performer's, which is shown but not yet wired to the sound (dimmed, "em
@@ -24,13 +25,14 @@ use lm_plugins_modeling::bass::{self, AVAILABLE_MODELS, MODELS};
 use lm_port::Value;
 
 use crate::instruments::{
-    Board, BoardKnob, BoardSwitch, KnobLook, hofner_500_1, ibanez_sr506, jazz_bass, jazz_bass_v, precision_bass, stingray,
+    Board, BoardKnob, BoardSwitch, KnobLook, hofner_500_1, ibanez_sr506, jazz_bass, jazz_bass_v, precision_bass,
+    stingray,
 };
+use crate::rackkit_instruments::{Gloss, Layer, Mask, Metal, Path, knob_top, metal_with, plastic};
 use crate::raster::{Canvas, Cap, Paint, Rgba};
-use crate::rackkit_instruments::{Gloss, Layer, Metal, Mask, Path, knob_top, metal_with, plastic};
 use crate::spec::{
-    Bind, ComboItem, Control, Kind, NotesFn, PanelSpec, StaticText, SurfText, SurfaceCx, SurfaceHandle, SurfaceSpec, Text,
-    ToggleSpec,
+    Bind, ComboItem, Control, Kind, NotesFn, PanelSpec, StaticText, SurfText, SurfaceCx, SurfaceHandle, SurfaceSpec,
+    Text, ToggleSpec,
 };
 
 /// The plugin's id
@@ -201,6 +203,7 @@ fn choice_text(field: &str, key: &str) -> &'static str {
         ("model", "siodoni") => "Siodoni 2",
         ("model", "jazz_v") => "Jazz Bass V",
         ("model", "sr506") => "Ibanez SR506",
+        ("strings", "stock") => "Factory",
         ("strings", "roundwound") => "Roundwound",
         ("strings", "flatwound") => "Flatwound",
         ("gauge", "light") | ("hand_firmness", "light") | ("vibrato", "light") => "Light",
@@ -216,9 +219,6 @@ fn choice_text(field: &str, key: &str) -> &'static str {
         ("technique", "pick") => "Pick",
         ("technique", "slap") => "Slap",
         ("technique", "muted") => "Muted",
-        ("pluck_position", "bridge") => "Bridge",
-        ("pluck_position", "middle") => "Middle position",
-        ("pluck_position", "neck") => "Neck",
         ("hand_firmness", "normal") => "Normal",
         ("hand_firmness", "firm") => "Firm",
         ("vibrato", "none") => "None",
@@ -398,21 +398,26 @@ fn bridge_x(board: &Board) -> f32 {
     board.nut.0 + board.scale_mm * board.k
 }
 
-/// The layer x of a pluck choice: its fraction of the string from the bridge (the plugin's `pluck_position_value`)
-pub fn pluck_x(board: &Board, key: &str) -> f32 {
-    bridge_x(board) - bass::pluck_position_value(key) * board.scale_mm * board.k
+/// The layer x of a `pluck_at` value: its fraction of the string's length from the bridge, on the model's own scale
+/// and saddle
+pub fn pluck_x(board: &Board, at: f32) -> f32 {
+    bridge_x(board) - at * board.scale_mm * board.k
 }
 
-/// The choice the marker snaps to at the layer's `x`: the nearest of the three positions
-pub fn pluck_at(board: &Board, x: f32) -> &'static str {
-    let by_distance = |a: &&'static str, b: &&'static str| (pluck_x(board, a) - x).abs().total_cmp(&(pluck_x(board, b) - x).abs());
-    bass::PLUCK_POSITIONS.iter().copied().min_by(by_distance).unwrap_or(bass::PLUCK_POSITIONS[1])
+/// The `pluck_at` value at the layer's `x`: the fraction of the scale from the bridge, held in the parameter's range
+pub fn pluck_at_x(board: &Board, x: f32) -> f64 {
+    let (lo, hi) = bass::PLUCK_AT_RANGE;
+    f64::from((bridge_x(board) - x) / (board.scale_mm * board.k)).clamp(f64::from(lo), f64::from(hi))
 }
 
-/// The choice a `pluck_position` field holds (the middle when it holds none of the three)
-fn pluck_key(field: &dyn Fn(&str) -> Value) -> &'static str {
-    let held = field("pluck_position");
-    bass::PLUCK_POSITIONS.iter().copied().find(|k| held.as_text() == Some(*k)).unwrap_or(bass::PLUCK_POSITIONS[1])
+/// The plucking distance from the bridge in millimetres (the value times the model's scale length)
+pub fn pluck_mm(board: &Board, at: f32) -> u32 {
+    (at * board.scale_mm).round().max(0.0) as u32
+}
+
+/// The `pluck_at` the marker shows: the parameter's value in the surface's context
+fn pluck_value(cx: &SurfaceCx<'_>) -> f32 {
+    (cx.param)("pluck_at") as f32
 }
 
 /// The strings' band on the layer: its top and bottom (the strings' lines and a margin each side)
@@ -421,54 +426,48 @@ fn band(board: &Board) -> (f32, f32) {
     (board.nut.1 - reach, board.nut.1 + reach)
 }
 
-/// The layer x where the neck ends (the last fret's wire, where the body joins)
-fn neck_end(board: &Board, frets: u8) -> f32 {
-    board.nut.0 + fret_mm(board.scale_mm, frets) * board.k
-}
-
-/// The zones of a model's marker: each choice's span of the strings, from the neck's end to the bridge, in the
-/// layer's x, with the choices' order by x (a press in a zone chooses its choice). The zones abut: each one's edge is
-/// the midpoint between two choices
-fn pluck_zones(model: &str) -> Vec<(&'static str, f32, f32)> {
-    let board = (drawing_of(model).board)();
-    let frets = layout_of(model, "standard").frets;
-    let mut keys: Vec<(&'static str, f32)> = bass::PLUCK_POSITIONS.iter().map(|&k| (k, pluck_x(&board, k))).collect();
-    keys.sort_by(|a, b| a.1.total_cmp(&b.1));
-    (0..keys.len())
-        .map(|i| {
-            let (k, x) = keys[i];
-            let left = if i == 0 { neck_end(&board, frets) } else { (keys[i - 1].1 + x) / 2.0 };
-            let right = if i + 1 == keys.len() { bridge_x(&board) } else { (x + keys[i + 1].1) / 2.0 };
-            (k, left, right)
-        })
-        .collect()
-}
-
 /// The marker's own surface on a model's layer: its origin and size (the label above the strings, the strings' band
-/// and the bridge's end)
+/// and the bridge's end). Its left edge is the far end of the parameter's range
 fn pluck_frame(model: &str) -> (f32, f32, f32, f32) {
     let board = (drawing_of(model).board)();
     let (top, bottom) = band(&board);
-    let x0 = pluck_zones(model).first().map_or(board.nut.0, |z| z.1) - 12.0;
+    let x0 = pluck_x(&board, bass::PLUCK_AT_RANGE.1) - 12.0;
     let x1 = bridge_x(&board) + 12.0;
     let y0 = top - 44.0;
     (x0, y0, x1 - x0, bottom + 12.0 - y0)
 }
 
-/// The marker: a line across the strings at the chosen position, a grip on it, and the label above (drawn in the
+/// The marker's words: "Toque: NN mm da ponte", NN the plucking distance from the bridge
+fn pluck_label(board: &Board, at: f32) -> String {
+    Text::n("Pluck: %1 mm from the bridge", pluck_mm(board, at)).show()
+}
+
+/// A label's pill width for its words (the pixels a character takes at the label's size, and its padding)
+fn label_width(words: &str) -> f32 {
+    6.6 * words.chars().count() as f32 + 14.0
+}
+
+/// A label's centre, kept inside the surface of width `w` so its words are never cut at the frame's edge
+fn label_x(w: f32, x: f32, half: f32) -> f32 {
+    x.clamp(half + 2.0, (w - half - 2.0).max(half + 2.0))
+}
+
+/// The marker: a line across the strings at the plucking place, a grip on it, and the label above (drawn in the
 /// surface's own coordinates; the surface's `tag` is the model's number)
 fn draw_pluck(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     let model = AVAILABLE_MODELS[(cx.tag as usize).min(AVAILABLE_MODELS.len() - 1)];
     let board = (drawing_of(model).board)();
     let (x0, y0, _, _) = pluck_frame(model);
     let (top, bottom) = band(&board);
-    let x = pluck_x(&board, pluck_key(cx.field)) - x0;
+    let at = pluck_value(cx);
+    let x = pluck_x(&board, at) - x0;
     let (top, bottom) = (top - y0, bottom - y0);
     let mid = (top + bottom) / 2.0;
     // the label's backing: a dark pill under its words, so they read on the pickguards too
-    let words = pluck_label(pluck_key(cx.field));
-    let w = 6.6 * words.chars().count() as f32 + 14.0;
-    c.fill_rrect(x - w / 2.0, top - 28.0, w, 19.0, 9.5, &Paint::Solid(Rgba::alpha(20, 24, 28, 225)));
+    let words = pluck_label(&board, at);
+    let w = label_width(&words);
+    let lx = label_x(cx.w, x, w / 2.0);
+    c.fill_rrect(lx - w / 2.0, top - 28.0, w, 19.0, 9.5, &Paint::Solid(Rgba::alpha(20, 24, 28, 225)));
     c.line((x, top - 6.0), (x, bottom + 6.0), 2.0, Cap::Round, &Paint::Solid(Rgba::alpha(241, 244, 249, 190)));
     c.fill_rrect(x - 7.0, mid - 12.0, 14.0, 24.0, 5.0, &Paint::Solid(Rgba::hex(0x2b323b)));
     c.stroke_rrect(x - 6.5, mid - 11.5, 13.0, 23.0, 5.0, 1.0, &Paint::Solid(Rgba::hex(GREEN)));
@@ -477,39 +476,36 @@ fn draw_pluck(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     }
 }
 
-/// The marker's words: "Toque: <the chosen position>"
-fn pluck_label(key: &str) -> String {
-    format!("{}: {}", Text::new("Pluck").show(), Text::new(choice_text("pluck_position", key)).show())
-}
-
-/// The marker's label: "Pluck: the chosen position", above the strings
+/// The marker's label: "Toque: NN mm da ponte", above the strings
 fn pluck_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
     let model = AVAILABLE_MODELS[(cx.tag as usize).min(AVAILABLE_MODELS.len() - 1)];
     let board = (drawing_of(model).board)();
     let (x0, y0, _, _) = pluck_frame(model);
     let (top, _) = band(&board);
-    let key = pluck_key(cx.field);
-    let x = pluck_x(&board, key) - x0;
-    vec![surf_text(x, top - 16.0 - y0, 11.0, pluck_label(key), TITLE, true)]
+    let at = pluck_value(cx);
+    let words = pluck_label(&board, at);
+    let x = label_x(cx.w, pluck_x(&board, at) - x0, label_width(&words) / 2.0);
+    vec![surf_text(x, top - 16.0 - y0, 11.0, words, TITLE, true)]
 }
 
-/// The marker's handle: its grip, on the chosen position (surface-local)
+/// The marker's handle: its grip, on the plucking place (surface-local)
 fn pluck_handles(cx: &SurfaceCx<'_>) -> Vec<SurfaceHandle> {
     let model = AVAILABLE_MODELS[(cx.tag as usize).min(AVAILABLE_MODELS.len() - 1)];
     let board = (drawing_of(model).board)();
     let (x0, y0, _, _) = pluck_frame(model);
     let (top, bottom) = band(&board);
-    let x = pluck_x(&board, pluck_key(cx.field)) - x0;
+    let x = pluck_x(&board, pluck_value(cx)) - x0;
     vec![SurfaceHandle { x, y: (top + bottom) / 2.0 - y0 }]
 }
 
-/// The marker's drag: the choice nearest the point it is dragged to (snapped as it moves; the gesture is one undo
-/// step). The point is surface-local
-fn pluck_drag(cx: &SurfaceCx<'_>, _handle: usize, x: f32, _y: f32) -> Vec<(&'static str, &'static str)> {
+/// The marker's drag writes the `pluck_at` parameter, a normal parameter drag (glided, automated and MIDI-learned like
+/// the knobs): the fraction of the string from the bridge at the point the grip is dragged to, held in the range. The
+/// point is surface-local
+fn pluck_drag(cx: &SurfaceCx<'_>, _handle: usize, x: f32, _y: f32) -> Vec<(&'static str, f64)> {
     let model = AVAILABLE_MODELS[(cx.tag as usize).min(AVAILABLE_MODELS.len() - 1)];
     let board = (drawing_of(model).board)();
     let (x0, _, _, _) = pluck_frame(model);
-    vec![("pluck_position", pluck_at(&board, x + x0))]
+    vec![("pluck_at", pluck_at_x(&board, x + x0))]
 }
 
 /// Nothing is drawn by a hot spot that only takes a press (the marker and the segmented buttons draw themselves)
@@ -576,7 +572,14 @@ fn segment_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
                 (true, true) => DIM_ON_TEXT,
                 (true, false) => DIM_TEXT,
             };
-            surf_text(x + w / 2.0, cx.h / 2.0 + px * 0.36, px, Text::new(choice_text(field, keys[i])).show(), color, true)
+            surf_text(
+                x + w / 2.0,
+                cx.h / 2.0 + px * 0.36,
+                px,
+                Text::new(choice_text(field, keys[i])).show(),
+                color,
+                true,
+            )
         })
         .collect()
 }
@@ -631,7 +634,13 @@ fn draw_amount(c: &mut Canvas, cx: &SurfaceCx<'_>) {
     c.fill_circle(cx0, cy0, r, &Paint::Solid(Rgba::hex(0x252b32)));
     c.arc(cx0 - r, cy0 - r, 2.0 * r, 0.0, 360.0, 1.5, Cap::Round, Rgba::hex(0x4a5560));
     let a = knob_angle(f64::from(amount_unit(cx))).to_radians();
-    c.line((cx0, cy0), (cx0 + a.sin() * r * 0.7, cy0 - a.cos() * r * 0.7), 2.0, Cap::Round, &Paint::Solid(Rgba::hex(0x5f6b7a)));
+    c.line(
+        (cx0, cy0),
+        (cx0 + a.sin() * r * 0.7, cy0 - a.cos() * r * 0.7),
+        2.0,
+        Cap::Round,
+        &Paint::Solid(Rgba::hex(0x5f6b7a)),
+    );
 }
 
 fn amount_texts(cx: &SurfaceCx<'_>) -> Vec<SurfText> {
@@ -679,20 +688,21 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     let stage = surface_spec(W, STAGE_H, "", &[], &["model"], draw_stage, 0);
     controls.push(control("baixo-lm-stage", 0.0, STAGE_Y, Kind::Surface(stage), "Baixo LM"));
 
-    // the fretboard: a press on the drawing plays the note under it, until the release; the zones and the knobs are
+    // the fretboard: a press on the drawing plays the note under it, until the release; the marker and the knobs are
     // drawn after it (and so take the press where they are)
     let neck = surface_spec(W, STAGE_H, "", &[], &["model", "tuning"], draw_nothing, 0);
     let mut fretboard = control("baixo-lm-fretboard", 0.0, STAGE_Y, Kind::Surface(neck), "Fretboard");
     fretboard.notes = Some(notes_at as NotesFn);
     controls.push(fretboard);
 
-    // each model's own pluck marker and zones, switches and knobs, shown for that model only
+    // each model's own pluck marker, switches and knobs, shown for that model only
     for (i, &model) in AVAILABLE_MODELS.iter().enumerate() {
         let (x0, y0, w, h) = pluck_frame(model);
-        let mut marker = surface_spec(w, h, "", &[], &["pluck_position"], draw_pluck, i as u32);
+        let mut marker = surface_spec(w, h, "pluck_at", &["pluck_at"], &[], draw_pluck, i as u32);
         marker.texts = Some(pluck_texts);
         marker.handles = Some(pluck_handles);
-        marker.field_drag = Some(pluck_drag);
+        marker.drag = Some(pluck_drag);
+        marker.wheel = true;
         marker.set_on_press = true;
         let id: &'static str = lm_port::intern(&format!("baixo-lm-{model}-pluck"));
         let mut c = control(id, x0, panel_y(y0), Kind::Surface(marker), "Pluck");
@@ -708,7 +718,13 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
             spec.handles = Some(knob_handles);
             spec.drag = Some(knob_drag);
             spec.wheel = true;
-            let mut c = control(id, knob.c.0 - size / 2.0, panel_y(knob.c.1) - size / 2.0, Kind::Surface(spec), knob_text(model, knob.param));
+            let mut c = control(
+                id,
+                knob.c.0 - size / 2.0,
+                panel_y(knob.c.1) - size / 2.0,
+                Kind::Surface(spec),
+                knob_text(model, knob.param),
+            );
             c.only = Some(("model", model));
             c.only_by = Some(active_model);
             controls.push(c);
@@ -753,7 +769,13 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     let reads: &'static [&'static str] = Box::leak(Box::new(["performer_profile"]));
     let mut profile = surface_spec(COL_W - LABEL_W, 34.0, "", &[], reads, draw_segments, DIM_TAG);
     profile.texts = Some(segment_texts);
-    controls.push(control("baixo-lm-performer-profile", COL_X[1] + LABEL_W, profile_y, Kind::Surface(profile), "Profile"));
+    controls.push(control(
+        "baixo-lm-performer-profile",
+        COL_X[1] + LABEL_W,
+        profile_y,
+        Kind::Surface(profile),
+        "Profile",
+    ));
     let amount_y = profile_y + 34.0 + 10.0;
     labels.push(text(COL_X[1], amount_y + 12.0, 11.0, "Amount", LABEL));
     let mut amount = surface_spec(110.0, 40.0, "", &[], &["performer_amount"], draw_amount, DIM_TAG);
@@ -761,7 +783,13 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     controls.push(control("baixo-lm-performer-amount", COL_X[1] + LABEL_W, amount_y, Kind::Surface(amount), "Amount"));
     let mut ornaments = surface_spec(170.0, 24.0, "", &[], &["performer_ornaments"], draw_ornaments, DIM_TAG);
     ornaments.texts = Some(ornaments_texts);
-    controls.push(control("baixo-lm-performer-ornaments", COL_X[1] + LABEL_W + 124.0, amount_y + 8.0, Kind::Surface(ornaments), "Ornaments"));
+    controls.push(control(
+        "baixo-lm-performer-ornaments",
+        COL_X[1] + LABEL_W + 124.0,
+        amount_y + 8.0,
+        Kind::Surface(ornaments),
+        "Ornaments",
+    ));
 
     PanelSpec {
         plugin: ID,
@@ -880,8 +908,8 @@ mod tests {
     use super::*;
     use crate::spec::{ComboSpec, Kind};
     use lm_plugins_modeling::bass::{
-        GAUGES, HAND_FIRMNESS, PERFORMER_PROFILES, PLAYING_NOISES, PLUCK_POSITIONS, STAGE_FEEDBACK, STRING_AGES,
-        STRING_SETS, TECHNIQUES, TUNINGS, VIBRATOS, knobs_of,
+        GAUGES, HAND_FIRMNESS, PERFORMER_PROFILES, PLAYING_NOISES, STAGE_FEEDBACK, STRING_AGES, STRING_SETS,
+        TECHNIQUES, TUNINGS, VIBRATOS, knobs_of,
     };
 
     /// The one select of a field
@@ -928,6 +956,9 @@ mod tests {
             drawn.sort();
             want.sort();
             assert_eq!(drawn, want, "{model}: the drawing's knobs are the model's");
+            // the hot spots with a value are the knobs and the pluck marker (the parameter its drag writes)
+            want.push("pluck_at");
+            want.sort();
             let mut hot: Vec<&str> = PANEL
                 .controls
                 .iter()
@@ -938,7 +969,7 @@ mod tests {
                 })
                 .collect();
             hot.sort();
-            assert_eq!(hot, want, "{model}: the hot spots are the knobs");
+            assert_eq!(hot, want, "{model}: the hot spots are the knobs and the marker");
         }
     }
 
@@ -978,7 +1009,10 @@ mod tests {
         ];
         for (field, keys) in want {
             assert!(keys.len() <= 4, "{field}: a segmented row has at most four choices");
-            assert!(PANEL.controls.iter().all(|c| !matches!(&c.kind, Kind::Combo(cb) if cb.field == field)), "{field}: no dropdown");
+            assert!(
+                PANEL.controls.iter().all(|c| !matches!(&c.kind, Kind::Combo(cb) if cb.field == field)),
+                "{field}: no dropdown"
+            );
             if field == "performer_profile" {
                 // the performer is shown, not interactive: no binding (see the performer test)
                 continue;
@@ -1021,7 +1055,7 @@ mod tests {
 
     #[test]
     fn each_choice_has_a_name_in_pt_br() {
-        for (field, keys) in [("performer_profile", &PERFORMER_PROFILES[..]), ("pluck_position", &PLUCK_POSITIONS[..])] {
+        for (field, keys) in [("performer_profile", &PERFORMER_PROFILES[..]), ("strings", &STRING_SETS[..])] {
             for key in keys {
                 assert!(!choice_text(field, key).is_empty(), "{field}/{key}: a name");
             }
@@ -1032,75 +1066,128 @@ mod tests {
     }
 
     #[test]
-    fn the_pluck_marker_maps_x_to_a_choice_and_back() {
+    fn the_pluck_marker_maps_x_to_the_parameter_and_back_on_every_model() {
+        let (lo, hi) = (f64::from(bass::PLUCK_AT_RANGE.0), f64::from(bass::PLUCK_AT_RANGE.1));
         for model in AVAILABLE_MODELS {
             let board = (drawing_of(model).board)();
-            for key in PLUCK_POSITIONS {
-                assert_eq!(pluck_at(&board, pluck_x(&board, key)), key, "{model}: {key} is at its own place");
+            // the parameter's value -> the place on the strings -> the value again, across the range
+            for at in [0.02f32, 0.05, 0.09, 0.15, 0.22, 0.30] {
+                let back = pluck_at_x(&board, pluck_x(&board, at));
+                assert!((back - f64::from(at)).abs() < 1e-4, "{model}: {at} comes back as {back}");
             }
-            // every point of the strings snaps to the choice whose place is nearest, and that place is on the strings
-            let bridge = bridge_x(&board);
-            let mut x = pluck_x(&board, "neck") - 40.0;
-            while x <= bridge + 10.0 {
-                let key = pluck_at(&board, x);
-                for other in PLUCK_POSITIONS {
-                    assert!((pluck_x(&board, key) - x).abs() <= (pluck_x(&board, other) - x).abs() + 1e-3, "{model}: nearest");
-                }
-                x += 2.0;
+            // and the place -> the value -> the place, every point from the bridge to the far end of the range
+            let (far, near) = (pluck_x(&board, bass::PLUCK_AT_RANGE.1), pluck_x(&board, bass::PLUCK_AT_RANGE.0));
+            let mut x = far;
+            while x <= near {
+                let at = pluck_at_x(&board, x);
+                assert!((lo..=hi).contains(&at), "{model}: {x} is in the range ({at})");
+                assert!((pluck_x(&board, at as f32) - x).abs() < 1e-2, "{model}: {x} maps to its own place");
+                x += 1.0;
             }
-            // a choice's place is where its zone is: the zone's edges are midpoints, so the zone holds that choice's place
-            for (key, left, right) in pluck_zones(model) {
-                let place = pluck_x(&board, key);
-                assert!(left <= place && place <= right, "{model}/{key}: its place is in its zone");
-                assert_eq!(pluck_at(&board, (left + right) / 2.0), key, "{model}/{key}: the zone's middle is the choice");
+            // a larger value is farther from the bridge (a smaller x): the grip moves the way the string is plucked
+            assert!(
+                pluck_x(&board, 0.30) < pluck_x(&board, 0.09) && pluck_x(&board, 0.09) < pluck_x(&board, 0.02),
+                "{model}: order"
+            );
+            // past the bridge the value is the range's bottom, past the far end its top
+            assert_eq!(pluck_at_x(&board, bridge_x(&board) + 50.0), lo, "{model}: past the bridge");
+            assert_eq!(pluck_at_x(&board, pluck_x(&board, 0.9)), hi, "{model}: past the far end");
+        }
+    }
+
+    #[test]
+    fn the_pluck_label_gives_the_distance_from_the_bridge_in_millimetres() {
+        for model in AVAILABLE_MODELS {
+            let board = (drawing_of(model).board)();
+            for at in [0.02f32, 0.09, 0.30] {
+                let mm = pluck_mm(&board, at);
+                assert_eq!(mm, (at * board.scale_mm).round() as u32, "{model}: {at} of the scale");
+                assert!(pluck_label(&board, at).contains(&format!("{mm} mm")), "{model}: the label gives the distance");
             }
         }
     }
 
     #[test]
-    fn the_pluck_zones_cover_the_strings_from_the_neck_to_the_bridge_with_one_choice_each() {
+    fn the_marker_frame_holds_the_whole_range_and_the_label_stays_in_it() {
         for model in AVAILABLE_MODELS {
             let board = (drawing_of(model).board)();
-            let zones = pluck_zones(model);
-            let mut keys: Vec<&str> = zones.iter().map(|z| z.0).collect();
-            keys.sort();
-            let mut want = PLUCK_POSITIONS.to_vec();
-            want.sort();
-            assert_eq!(keys, want, "{model}: each position has a zone");
-            for pair in zones.windows(2) {
-                assert!((pair[0].2 - pair[1].1).abs() < 1e-3, "{model}: the zones abut");
+            let (x0, _, w, _) = pluck_frame(model);
+            for at in [bass::PLUCK_AT_RANGE.0, bass::PLUCK_AT_RANGE.1] {
+                let x = pluck_x(&board, at) - x0;
+                assert!((0.0..=w).contains(&x), "{model}: the grip at {at} is in the frame");
             }
-            assert!((zones.last().unwrap().2 - bridge_x(&board)).abs() < 1e-3, "{model}: the last zone ends at the bridge");
-            // the marker is the drag that writes the position: its handle, and the choice nearest the point it is at
-            let marker = PANEL.controls.iter().find(|c| c.id == lm_port::intern(&format!("baixo-lm-{model}-pluck"))).expect("the marker");
+            // the label at the bridge end is kept inside the frame (its half width from each side)
+            let words = pluck_label(&board, bass::PLUCK_AT_RANGE.0);
+            let half = label_width(&words) / 2.0;
+            let lx = label_x(w, pluck_x(&board, bass::PLUCK_AT_RANGE.0) - x0, half);
+            assert!(lx - half >= 0.0 && lx + half <= w, "{model}: the label fits the frame");
+        }
+    }
+
+    #[test]
+    fn the_marker_drag_writes_the_pluck_at_parameter_as_it_moves() {
+        for model in AVAILABLE_MODELS {
+            let board = (drawing_of(model).board)();
+            let (x0, _, w, _) = pluck_frame(model);
+            let marker = PANEL
+                .controls
+                .iter()
+                .find(|c| c.id == lm_port::intern(&format!("baixo-lm-{model}-pluck")))
+                .expect("the marker");
             let Kind::Surface(m) = &marker.kind else { panic!("{model}: the marker is a surface") };
-            assert!(m.handles.is_some() && m.field_drag.is_some(), "{model}: the marker drags the position");
-        }
-    }
-
-    #[test]
-    fn the_marker_drag_writes_the_nearest_position_as_it_moves() {
-        for model in AVAILABLE_MODELS {
-            let board = (drawing_of(model).board)();
-            let (x0, _, _, _) = pluck_frame(model);
-            let marker = PANEL.controls.iter().find(|c| c.id == lm_port::intern(&format!("baixo-lm-{model}-pluck"))).expect("the marker");
-            let Kind::Surface(m) = &marker.kind else { panic!("a surface") };
-            let drag = m.field_drag.expect("a field drag");
-            let state_field = |k: &str| if k == "model" { Value::text(model) } else { Value::text("middle") };
-            let value = |_: &str| 0.0;
+            assert_eq!(m.primary, "pluck_at", "{model}: the marker is the pluck_at parameter");
+            assert!(
+                m.handles.is_some() && m.drag.is_some() && m.field_drag.is_none(),
+                "{model}: a parameter drag, no field drag"
+            );
+            let state_field = |k: &str| if k == "model" { Value::text(model) } else { Value::default() };
+            let value = |k: &str| if k == "pluck_at" { 0.09 } else { 0.0 };
             let state = State { value: &value, field: &state_field };
-            let mut x = pluck_x(&board, "neck") - x0 - 30.0;
-            while x < bridge_x(&board) - x0 + 10.0 {
+            let drag = m.drag.expect("a drag");
+            let mut x = 0.0;
+            while x <= w {
                 let written = with_cx(m, &state, |sc| drag(sc, 0, x, 0.0));
-                assert_eq!(written, vec![("pluck_position", pluck_at(&board, x + x0))], "{model}: at {x}");
+                assert_eq!(written, vec![("pluck_at", pluck_at_x(&board, x + x0))], "{model}: at {x}");
                 x += 3.0;
             }
-            // and the drag's point is the marker's place again: the choice it writes is the one it is at
-            for key in PLUCK_POSITIONS {
-                let written = with_cx(m, &state, |sc| drag(sc, 0, pluck_x(&board, key) - x0, 0.0));
-                assert_eq!(written, vec![("pluck_position", key)], "{model}: {key} is where it is dropped");
+            // a grip dropped at a place writes the value of that place
+            let written = with_cx(m, &state, |sc| drag(sc, 0, pluck_x(&board, 0.12) - x0, 0.0));
+            assert!((written[0].1 - 0.12).abs() < 1e-4, "{model}: 0.12 is where it is dropped");
+        }
+    }
+
+    #[test]
+    fn every_parameter_and_field_of_schema_v7_is_bound_by_the_face() {
+        let schema = (bass::DESCRIPTOR.schemas)();
+        let s = &schema[0];
+        assert_eq!(s.version, 7, "the face is the schema v7");
+        // each parameter is the primary (the MIDI target and the drag) of a control on some model
+        let primaries: Vec<&str> = PANEL
+            .controls
+            .iter()
+            .filter_map(|c| match &c.kind {
+                Kind::Surface(s) => Some(s.primary),
+                _ => None,
+            })
+            .collect();
+        for p in &s.params {
+            assert!(primaries.contains(&p.key), "{}: a control turns it", p.key);
+        }
+        // each choice field is bound by a segment, a select, a switch, or read by a surface of the face
+        let mut bound: Vec<&str> = Vec::new();
+        for c in &PANEL.controls {
+            match &c.kind {
+                Kind::Toggle(ToggleSpec { bind: Bind::Choice { field, .. } | Bind::Flag { field }, .. }) => {
+                    bound.push(*field)
+                }
+                Kind::Combo(cb) => bound.push(cb.field),
+                Kind::Surface(sp) => bound.extend(sp.field_reads.iter().copied()),
+                _ => {}
             }
         }
+        let unbound: Vec<&str> = s.fields.iter().map(|f| f.key).filter(|k| !bound.contains(k)).collect();
+        // the two MIDI integers (the articulation's controller and the keyswitches' base) are not shown on the face
+        assert_eq!(unbound, vec!["articulation_cc", "keyswitch_base"], "the fields the face does not show");
     }
 
     #[test]
@@ -1130,12 +1217,20 @@ mod tests {
                     if !overlaps(a.2, b.2) {
                         continue;
                     }
-                    let switch = if a.1 && !b.1 && !b.0.ends_with("-pluck") { Some(b) } else if b.1 && !a.1 && !a.0.ends_with("-pluck") { Some(a) } else { None };
+                    let switch = if a.1 && !b.1 && !b.0.ends_with("-pluck") {
+                        Some(b)
+                    } else if b.1 && !a.1 && !a.0.ends_with("-pluck") {
+                        Some(a)
+                    } else {
+                        None
+                    };
                     if a.1 && b.1 {
                         continue; // two knobs: the round bodies, below
                     }
                     // the two positions of one switch (a slider's halves, 8.2 px apart on the drawing) may share a corner
-                    if a.0.rsplit_once('-').map(|x| x.0) == b.0.rsplit_once('-').map(|x| x.0) && (a.0.contains("bass_switch") || a.0.contains("pickup_select")) {
+                    if a.0.rsplit_once('-').map(|x| x.0) == b.0.rsplit_once('-').map(|x| x.0)
+                        && (a.0.contains("bass_switch") || a.0.contains("pickup_select"))
+                    {
                         continue;
                     }
                     if let Some(sw) = switch {
@@ -1179,7 +1274,9 @@ mod tests {
         }
         // no control binds a performer field, and the section is the one of the performer
         let bound = PANEL.controls.iter().any(|c| match &c.kind {
-            Kind::Toggle(t) => matches!(t.bind, Bind::Choice { field, .. } | Bind::Flag { field } if field.starts_with("performer")),
+            Kind::Toggle(t) => {
+                matches!(t.bind, Bind::Choice { field, .. } | Bind::Flag { field } if field.starts_with("performer"))
+            }
             _ => false,
         });
         assert!(!bound, "no performer field is bound");
@@ -1196,7 +1293,8 @@ mod tests {
 
     /// The layer point of the middle of `fret`'s cell on string `s` (fret 0: the open string, the headstock side)
     fn point_on(board: &Board, s: usize, fret: u8) -> (f32, f32) {
-        let xm = if fret == 0 { -10.0 } else { (fret_mm(board.scale_mm, fret - 1) + fret_mm(board.scale_mm, fret)) / 2.0 };
+        let xm =
+            if fret == 0 { -10.0 } else { (fret_mm(board.scale_mm, fret - 1) + fret_mm(board.scale_mm, fret)) / 2.0 };
         let (n, b) = board.strings[s];
         let row = n + (b - n) * xm / board.scale_mm;
         (board.nut.0 + xm * board.k, board.nut.1 + row * board.k)
@@ -1225,7 +1323,11 @@ mod tests {
             for (s, &o) in open.iter().enumerate() {
                 for fret in [0, 1, 12, top] {
                     let (x, y) = point_on(&board, s, fret);
-                    assert_eq!(key_at(&board, &layout, x, y), Some(o + fret), "{model}/{tuning}: string {s}, fret {fret}");
+                    assert_eq!(
+                        key_at(&board, &layout, x, y),
+                        Some(o + fret),
+                        "{model}/{tuning}: string {s}, fret {fret}"
+                    );
                 }
             }
         }
@@ -1252,13 +1354,18 @@ mod tests {
         let shown_knobs: Vec<&str> = PANEL
             .controls
             .iter()
-            .filter(|c| c.only.is_some_and(|(_, m)| m == "precision") && c.only_by.is_some_and(|f| f(&asked) == "precision"))
+            .filter(|c| {
+                c.only.is_some_and(|(_, m)| m == "precision") && c.only_by.is_some_and(|f| f(&asked) == "precision")
+            })
             .filter_map(|c| match &c.kind {
                 Kind::Surface(s) if s.handles.is_some() && !s.primary.is_empty() => Some(s.primary),
                 _ => None,
             })
             .collect();
-        assert_eq!(shown_knobs, knobs_of("precision").to_vec());
+        // the marker (the pluck_at hot spot, drawn first) and the Precision's knobs
+        let mut want = vec!["pluck_at"];
+        want.extend(knobs_of("precision").iter().copied());
+        assert_eq!(shown_knobs, want);
         // and a model with a drawing is its own
         let jazz = |k: &str| if k == "model" { Value::text("jazz_v") } else { Value::default() };
         assert_eq!(active_model(&jazz), "jazz_v");
@@ -1285,7 +1392,10 @@ mod tests {
                         .find(|c| c.id == lm_port::intern(&format!("baixo-lm-{model}-{}-{key}", sw.field)))
                         .expect("the switch's hot spot");
                     let (w, h) = c.size();
-                    assert!((c.x + w / 2.0 - at.0).abs() < 0.01 && (c.y + h / 2.0 - panel_y(at.1)).abs() < 0.01, "{model}/{key}");
+                    assert!(
+                        (c.x + w / 2.0 - at.0).abs() < 0.01 && (c.y + h / 2.0 - panel_y(at.1)).abs() < 0.01,
+                        "{model}/{key}"
+                    );
                 }
             }
         }

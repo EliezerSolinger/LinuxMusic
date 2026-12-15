@@ -115,14 +115,21 @@ fn text(c: &mut Canvas, face: &Face, x: f32, baseline: f32, px: f32, s: &str, co
                         let mut hit = 0;
                         for sy in 0..4 {
                             for sx2 in 0..4 {
-                                let (fx, fy) = (xx as f32 + (sx2 as f32 + 0.5) / 4.0, yy as f32 + (sy as f32 + 0.5) / 4.0);
+                                let (fx, fy) =
+                                    (xx as f32 + (sx2 as f32 + 0.5) / 4.0, yy as f32 + (sy as f32 + 0.5) / 4.0);
                                 if winding(&cs, fx, fy) != 0 {
                                     hit += 1;
                                 }
                             }
                         }
                         if hit > 0 && xx >= 0 && yy >= 0 {
-                            c.fill_rect(xx as f32 / sx, yy as f32 / sx, 1.0 / sx, 1.0 / sx, Rgba { a: hit as f32 / 16.0, ..col });
+                            c.fill_rect(
+                                xx as f32 / sx,
+                                yy as f32 / sx,
+                                1.0 / sx,
+                                1.0 / sx,
+                                Rgba { a: hit as f32 / 16.0, ..col },
+                            );
                         }
                     }
                 }
@@ -139,17 +146,17 @@ fn state_of(model: &str) -> (impl Fn(&str) -> f64, impl Fn(&str) -> Value) {
     let pots = |p: &str| match p {
         "bass" | "mid" | "treble" | "balance" => 5.0,
         "performer_amount" => 0.5,
+        "pluck_at" => 0.09,
         _ => 10.0,
     };
     let model = model.to_owned();
     let field = move |f: &str| match f {
         "model" => Value::text(model.clone()),
         "tuning" => Value::text("standard"),
-        "strings" => Value::text("roundwound"),
+        "strings" => Value::text("stock"),
         "gauge" => Value::text("medium"),
         "string_age" => Value::text("new"),
         "technique" => Value::text("finger"),
-        "pluck_position" => Value::text("middle"),
         "hand_firmness" => Value::text("normal"),
         "vibrato" => Value::text("none"),
         "playing_noises" => Value::text("subtle"),
@@ -196,7 +203,11 @@ fn main() {
             let Kind::Combo(cb) = &ctl.kind else { continue };
             let value = field(cb.field);
             let key = value.as_text().unwrap_or("");
-            let shown = cb.items.iter().find(|i| i.key == key).map_or_else(|| choice_words(cb.field, key).to_owned(), |i| i.text.show());
+            let shown = cb
+                .items
+                .iter()
+                .find(|i| i.key == key)
+                .map_or_else(|| choice_words(cb.field, key).to_owned(), |i| i.text.show());
             let mut box_ = Canvas::new(cb.w, widgets::COMBO_HEIGHT, S);
             widgets::draw_combo(&mut box_, cb.w, None, false);
             c.composite(&box_, ctl.x, ctl.y);
