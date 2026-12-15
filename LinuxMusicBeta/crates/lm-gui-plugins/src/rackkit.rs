@@ -1287,7 +1287,6 @@ pub fn low_latency(x: f32, y: f32, kind: SwitchKind, ink: u32, above: bool) -> V
             wheel_at: None,
             peaks: None,
             markers: None,
-            field_drag: None,
             tag: (kind.code() << 24) | (u32::from(above) << 28) | (ink & 0xff_ffff),
         },
         "lowlat-lever",

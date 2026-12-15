@@ -278,7 +278,6 @@ pub(crate) fn low_latency_lever(controls: &mut Vec<Control>, x: f32, y: f32, vie
             wheel_at: None,
             peaks: None,
             markers: None,
-            field_drag: None,
             tag: 0,
         },
         "lowLatency",
