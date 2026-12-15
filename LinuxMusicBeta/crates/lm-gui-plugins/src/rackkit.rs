@@ -1233,6 +1233,86 @@ pub fn hotspot_switch(param: &'static str, x: f32, y: f32, w: f32, h: f32, name:
     )
 }
 
+// ---- the LOW LAT lever -----------------------------------------------------------------------------------------
+
+/// The choice field every unit with a low-latency mode has: `off` (default) or `on`
+pub const LOW_LATENCY_FIELD: &str = "lowLatency";
+
+fn low_lat_size(kind: SwitchKind) -> (f32, f32) {
+    let (w, h) = kind.size();
+    (w.max(30.0), h + 10.0)
+}
+
+fn low_lat_draw(c: &mut Canvas, cx: &SurfaceCx<'_>) {
+    let kind = SwitchKind::of((cx.tag >> 24) & 0xf);
+    let above = cx.tag & (1 << 28) != 0;
+    let ink = cx.tag & 0xff_ffff;
+    let on = (cx.field)(LOW_LATENCY_FIELD).as_text() == Some("on");
+    let (sw, sh) = kind.size();
+    let (bw, _) = low_lat_size(kind);
+    let ly = if above { 8.0 } else { 0.0 };
+    let mut lever = Canvas::new(sw, sh, c.scale);
+    draw_switch(&mut lever, kind, ink, on);
+    c.composite(&lever, (bw - sw) / 2.0, ly);
+    let ty = if above { 5.2 } else { sh + 5.6 };
+    text_bold(c, bw / 2.0, ty, "LOW LAT", 3.6, ink, Align::Center);
+}
+
+/// The LOW LAT lever of a unit with the choice field `lowLatency`: a small toggle of `kind` (the lever's centre at
+/// `(x, y)`) in the legend's colour `ink`, up = on, with "LOW LAT" printed under it (`above`: over it). The lever
+/// and its two invisible halves (a press on the upper half is `on`, on the lower `off`) come as controls to add to
+/// the face; the legend is in the face's own typography, small and discreet
+pub fn low_latency(x: f32, y: f32, kind: SwitchKind, ink: u32, above: bool) -> Vec<Control> {
+    use crate::spec::{toggle, Bind};
+    let (sw, sh) = kind.size();
+    let (bw, bh) = low_lat_size(kind);
+    let top = if above { y - sh / 2.0 - 8.0 } else { y - sh / 2.0 };
+    let lever_y = if above { top + 8.0 } else { top };
+    let mut out = vec![surface(
+        SurfaceSpec {
+            w: bw,
+            h: bh,
+            primary: "",
+            reads: &[],
+            field_reads: &[LOW_LATENCY_FIELD],
+            draw: low_lat_draw,
+            texts: None,
+            handles: None,
+            drag: None,
+            grab: 0.0,
+            set_on_press: false,
+            live: false,
+            wheel: false,
+            wheel_edit: None,
+            wheel_at: None,
+            peaks: None,
+            markers: None,
+            field_drag: None,
+            tag: (kind.code() << 24) | (u32::from(above) << 28) | (ink & 0xff_ffff),
+        },
+        "lowlat-lever",
+        x - bw / 2.0,
+        top,
+        "Low latency",
+    )];
+    for (key, id, ty) in [("on", "lowlat-on", lever_y), ("off", "lowlat-off", lever_y + sh / 2.0)] {
+        out.push(
+            toggle(
+                Bind::Choice { field: LOW_LATENCY_FIELD, key },
+                id,
+                x - sw / 2.0,
+                ty,
+                sw,
+                sh / 2.0,
+                |_, _| {},
+                "Low latency",
+            )
+            .tip("Low latency: lower latency and CPU, a slight loss of fidelity"),
+        );
+    }
+    out
+}
+
 // ---- sliders ---------------------------------------------------------------------------------------------------
 
 /// The caps of a vertical slider
@@ -1848,6 +1928,28 @@ pub fn check(face: &PanelSpec, plugin: &str, params: &[(&'static str, f64, f64, 
         notes.push(format!("not on the face (left to the whole panel): {}", left.join(", ")));
     }
     Ok(notes)
+}
+
+/// The fields a face's controls are bound to (a choice's buttons, a flag) and read (a surface's `field_reads`) are
+/// fields of the plugin's schema: what [`check`] does for the parameters
+pub fn check_fields(face: &PanelSpec, fields: &[&str]) -> Result<(), Vec<String>> {
+    use crate::spec::Target;
+    let mut wrong = Vec::new();
+    for c in &face.controls {
+        if let Target::Field(f) = c.target() {
+            if !f.is_empty() && !fields.contains(&f) {
+                wrong.push(format!("{:?} is on the field {f:?}, which is no field of the plugin", c.id));
+            }
+        }
+        if let Kind::Surface(s) = &c.kind {
+            for f in s.field_reads {
+                if !fields.contains(f) {
+                    wrong.push(format!("{:?} reads the field {f:?}, which is no field of the plugin", c.id));
+                }
+            }
+        }
+    }
+    if wrong.is_empty() { Ok(()) } else { Err(wrong) }
 }
 
 /// Saves the face's two pictures in `dir`, at twice the size: `<plugin>.png` at rest (the defaults, no signal) and

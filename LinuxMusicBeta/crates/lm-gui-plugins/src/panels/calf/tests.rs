@@ -231,6 +231,10 @@ fn calf_faces_of_the_ports() {
         if let Err(problems) = crate::rackkit::check(face, d.id, &params) {
             panic!("{}:\n  {}", d.id, problems.join("\n  "));
         }
+        let fields: Vec<&str> = schema.fields.iter().map(|f| f.key).collect();
+        if let Err(problems) = crate::rackkit::check_fields(face, &fields) {
+            panic!("{}:\n  {}", d.id, problems.join("\n  "));
+        }
         // the combos and tabs name keys the port has
         for c in &face.controls {
             let keys: Vec<(&str, Vec<&str>)> = match &c.kind {

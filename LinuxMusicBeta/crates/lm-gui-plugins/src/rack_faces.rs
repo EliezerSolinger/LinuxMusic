@@ -5,8 +5,8 @@
 use crate::panels::rack::FACES;
 use crate::rackkit;
 
-/// The parameters of the program's effects: (key, default, min, max)
-fn params_of(plugin: &str) -> Vec<(&'static str, f64, f64, f64)> {
+/// The schema of one of the program's plugins
+fn schema_of(plugin: &str) -> lm_state::NodeSchema {
     let all = lm_plugins_effects::ALL
         .iter()
         .chain(lm_plugins_analog::ALL.iter())
@@ -15,7 +15,7 @@ fn params_of(plugin: &str) -> Vec<(&'static str, f64, f64, f64)> {
         .chain([&lm_plugins_amplifikation::KUASSA_LITE])
         .chain(lm_plugins_guitarix::ALL.iter().map(|(_, d)| *d));
     let d = all.into_iter().find(|d| d.id == plugin).unwrap_or_else(|| panic!("{plugin}: not a plugin of the program"));
-    d.schema().params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect()
+    d.schema()
 }
 
 #[test]
@@ -27,7 +27,12 @@ fn rack_faces() {
     for (plugin, face) in FACES {
         assert!(!seen.contains(plugin), "{plugin}: listed twice");
         seen.push(*plugin);
-        let params = params_of(plugin);
+        let schema = schema_of(plugin);
+        let params: Vec<(&'static str, f64, f64, f64)> = schema.params.iter().map(|p| (p.key, p.def, p.min, p.max)).collect();
+        let fields: Vec<&'static str> = schema.fields.iter().map(|f| f.key).collect();
+        if let Err(problems) = rackkit::check_fields(face(), &fields) {
+            panic!("{plugin}:\n  {}", problems.join("\n  "));
+        }
         if let Err(problems) = rackkit::check(face(), plugin, &params) {
             panic!("{plugin}:\n  {}", problems.join("\n  "));
         }

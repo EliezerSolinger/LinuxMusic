@@ -272,6 +272,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
     controls.push(kit::knob("blend", BLEND.0, BLEND.1, ALU_BIG, 1.0, "Blend", "%"));
     controls.push(kit::switch("lowTight", TIGHT_SWITCH.0, TIGHT_SWITCH.1, SwitchKind::BatToggle, AMBER, "Low tight"));
     controls.push(kit::knob("tightAmount", TIGHT_AMOUNT.0, TIGHT_AMOUNT.1, RUBBER, 1.0, "Tight amount", "%"));
+    controls.extend(kit::low_latency(132.0, 104.0, kit::SwitchKind::MiniToggle, INK, false));
     PanelSpec {
         plugin: ID,
         size: rack_size(4, RackWidth::Full),

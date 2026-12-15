@@ -80,6 +80,12 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         knob("mix", 300.0 - w / 2.0, 70.0 - h / 2.0, KnobStyle::Analog(AnalogKnob::La2aLarge), 0.01, "Mix", "Mix:", "")
             .in_view_n(1),
     );
+    // LOW LAT: the unit's low-latency mode, on the front
+    controls.extend(
+        crate::rackkit::low_latency(481.0, 62.0, crate::rackkit::SwitchKind::MiniToggle, 0xd4d8da, false)
+            .into_iter()
+            .map(|c| c.in_view_n(0)),
+    );
     controls.push(button(Bind::View(1), "rear", 728.0, 122.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0));
     controls.push(button(Bind::View(0), "front", 728.0, 122.0, &FLIP_LIT, &FLIP, "Front panel").in_view_n(1));
     PanelSpec {

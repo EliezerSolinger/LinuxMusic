@@ -257,6 +257,12 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
         led(Bind::Flag { field: "reference" }, "reference", 470.0, 202.0, LedColor::Yellow, "", "Reference unit")
             .in_view_n(1),
     );
+    // LOW LAT: the unit's low-latency mode, on the front
+    controls.extend(
+        crate::rackkit::low_latency(115.0, 312.0, crate::rackkit::SwitchKind::MiniToggle, 0xd8d8d8, false)
+            .into_iter()
+            .map(|c| c.in_view_n(0)),
+    );
     controls.push(button(Bind::View(1), "rear", 706.0, 528.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0));
     controls.push(button(Bind::View(0), "front", 706.0, 528.0, &FLIP_LIT, &FLIP, "Front panel").in_view_n(1));
     let _ = (METER_W, METER_H);

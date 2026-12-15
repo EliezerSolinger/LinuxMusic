@@ -125,6 +125,12 @@ pub static PANEL: LazyLock<PanelSpec> = LazyLock::new(|| {
     controls.push(
         surface(live(12.0, 12.0, draw_peak, true, 0), "peak", PEAK.0 - 6.0, PEAK.1 - 6.0, "Peak level").in_view_n(0),
     );
+    // LOW LAT: the unit's low-latency mode, on the front
+    controls.extend(
+        crate::rackkit::low_latency(225.0, 85.0, crate::rackkit::SwitchKind::MiniToggle, 0xd6d6d0, false)
+            .into_iter()
+            .map(|c| c.in_view_n(0)),
+    );
     controls.push(button(Bind::View(1), "rear", 728.0, 66.0, &FLIP_LIT, &FLIP, "Rear panel").in_view_n(0));
     controls.push(button(Bind::View(0), "front", 728.0, 66.0, &FLIP_LIT, &FLIP, "Front panel").in_view_n(1));
     PanelSpec {

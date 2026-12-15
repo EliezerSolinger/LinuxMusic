@@ -217,6 +217,7 @@ pub static FACE: LazyLock<PanelSpec> = LazyLock::new(|| {
     controls.push(kit::knob("link", LINK_X, LOW_Y, SMALL, 1.0, "Stereo link", "%"));
     controls.push(kit::knob("character", SELECTOR_X, LOW_Y, SELECTOR, 1.0, "Character", "").choices(&CHARACTERS));
     controls.push(kit::switch("auto", AUTO.0, AUTO.1, SwitchKind::LitButton, AMBER, "Auto release"));
+    controls.extend(kit::low_latency(192.0, 100.0, kit::SwitchKind::MiniToggle, INK, false));
     PanelSpec {
         plugin: ID,
         size: rack_size(2, RackWidth::Full),
