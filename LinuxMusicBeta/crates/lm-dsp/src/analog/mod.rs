@@ -26,6 +26,7 @@ pub mod pultec_hlf3c;
 pub mod pultec_meq5;
 pub mod re201;
 pub mod sections;
+pub mod ssl_bus;
 pub mod spring;
 pub mod klon;
 pub mod la2a;

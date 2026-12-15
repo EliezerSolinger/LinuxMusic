@@ -1,0 +1,111 @@
+* SSL 4000 G bus compressor: the sidechain's control chain, a reconstruction. SSL publishes no schematic of it; what
+* is published: a full-wave rectifier and a log stage in the sidechain, attack (a diode and a resistor charging) and
+* release (a resistor discharging) on the control, THAT 2181 VCAs (6.1 mV/dB). The values are ours, chosen so that the
+* chain does what the manual's steps say: VIN is the sidechain's signal (volts); the rectifier is the textbook
+* full-wave one (a half-wave precision rectifier summed with the input at twice its weight: out = -(2 A + e), A =
+* -max(e, 0)); the ripple filter 10 k and 25 nF (0.25 ms); the log stage an inverting amplifier with a diode in its
+* feedback (59.5 mV a decade of current), scaled to 6.1 mV/dB by the next stage, which also subtracts the threshold
+* (BIAS: the level at 0.7071 V rms is the threshold here); the control is the error of that level (at the ratio's
+* fraction, 0.75 = 4:1) against the control capacitor's voltage, passed by a precision half-wave rectifier only when
+* positive (gain 10: its loop makes the control 0.909 of the error's target, the ratio's fraction 0.75 being scaled up to
+* 0.825 for it), charging CCTL through RATT (ATTACK: 33 k / 11 = 3 ms) and discharging through RREL with RHE, RATT and the buffer's
+* leak (RELEASE: 0.3 s). Op-amps (all): a
+* transconductance of 1 S into 100 k (100 dB) with its dominant pole (3 MHz of gain-bandwidth), a 50 ohm output, its
+* output clamped about 1.5 V inside the +-12 V rails
+VIN e 0 0
+Vp vp 0 DC 12
+Vn vn 0 DC -12
+Vcp cp 0 DC 10.0
+Vcn cn 0 DC -10.0
+VBIAS bias 0 DC 0.5216
+.model DCL D(IS=1e-14 N=1)
+.model D1040 D(IS=2.52n N=1.752)
+.model DLOG D(IS=1e-14 N=1)
+* half-wave precision rectifier: hA = -max(e, 0)
+RINA e nA 10k
+GA 0 iA 0 nA 1
+RA iA 0 100k
+CA iA 0 0.53n
+DAp iA cp DCL
+DAn cn iA DCL
+GOA 0 oA iA 0 0.02
+ROA oA 0 50
+DCA oA nA D1040
+DOA hA oA D1040
+RFA nA hA 10k
+RHA hA 0 1meg
+* the full-wave sum: rect = -(2 hA + e) = |e|
+RS1 hA ns 5k
+RS2 e ns 10k
+RSF ns rect 10k
+GS 0 iS 0 ns 1
+RS iS 0 100k
+CS iS 0 0.53n
+DSp iS cp DCL
+DSn cn iS DCL
+GOS 0 rect iS 0 0.02
+ROS rect 0 50
+* the ripple filter, 0.25 ms
+RRIP rect rip 10k
+CRIP rip 0 25n
+* the log stage: lg = -(59.5 mV a decade of rip / 100 k)
+RLIN rip nL 100k
+GL 0 iL 0 nL 1
+RL iL 0 100k
+CL iL 0 0.53n
+DLp iL cp DCL
+DLn cn iL DCL
+GOL 0 lg iL 0 0.02
+ROL lg 0 50
+DLF nL lg DLOG
+* the level: 6.1 mV/dB, zero at the threshold: lvl = 20.54 k (-lg / 10 k - BIAS / 10 k)
+RV1 lg nV 10k
+RV2 bias nV 10k
+RVF nV lvl 20.54k
+GV 0 iV 0 nV 1
+RV iV 0 100k
+CV iV 0 0.53n
+DVp iV cp DCL
+DVn cn iV DCL
+GOV 0 lvl iV 0 0.02
+ROV lvl 0 50
+* the error: ratio fraction of the level less the control (ctl is negative: -reduction)
+RE1 lvl nE 12.121k
+RE2 ctlb nE 10k
+GE 0 iE 0 nE 1
+RE iE 0 100k
+CE iE 0 0.53n
+DEp iE cp DCL
+DEn cn iE DCL
+GOE 0 oE iE 0 0.02
+ROE oE 0 50
+DCE oE nE D1040
+DOE hE oE D1040
+RFE nE hE 100k
+RHE hE 0 1meg
+* attack and release on the control capacitor
+RATT hE ctl 33k
+RREL ctl 0 732k
+CCTL ctl 0 1u
+* the control's buffer (two inverters, 1 meg: it must not load the capacitor): ctlb = ctl, 50 ohms
+RB1 ctl nB1 1meg
+RBF1 nB1 b1 1meg
+GB1 0 iB1 0 nB1 1
+RB1i iB1 0 100k
+CB1 iB1 0 0.53n
+DB1p iB1 cp DCL
+DB1n cn iB1 DCL
+GOB1 0 b1 iB1 0 0.02
+ROB1 b1 0 50
+RB2 b1 nB2 10k
+RBF2 nB2 ctlb 10k
+GB2 0 iB2 0 nB2 1
+RB2i iB2 0 100k
+CB2 iB2 0 0.53n
+DB2p iB2 cp DCL
+DB2n cn iB2 DCL
+GOB2 0 ctlb iB2 0 0.02
+ROB2 ctlb 0 50
+*@ output ctl ctl 0
+*@ output lvl lvl 0
+*@ output rect rect 0

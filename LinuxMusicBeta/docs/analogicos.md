@@ -968,3 +968,38 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
     (atraso alinhado); nível a 1 kHz dentro de 0,05 dB em -30, -12 e -3 dBFS (a compressão não muda); 8 kHz +0,30 dB;
     dobras de um seno de 3,3 kHz (-3 dBFS) a -83 e -79 dBc contra -101 e -103 dBc.
   - As caras ainda precisam da chave: `crates/lm-gui-plugins/src/panels/rack/{dynacomp,ce2,dd3,re201,fender6g15,emt140,fairchild670}.rs`.
+
+## SSL 4000 G, compressor de bus estéreo (15/12; id `ssl-bus-comp`)
+
+- [x] Motor `lm-dsp/src/analog/ssl_bus.rs` (API documentada no topo do arquivo), plugin `ssl-bus-comp` (fora de `ALL`).
+      Fontes: o manual do plugin UAD "SSL 4000 G Bus Compressor" (feito com a SSL: THRESHOLD +10 a -15 dB, RATIO 2, 4, 10,
+      ATTACK 0,1, 0,3, 1, 3, 10, 30 ms, RELEASE 0,1, 0,3, 0,6, 1,2 s e AUTO "dependente do programa, em vários estágios",
+      MAKE-UP 0 a +15 dB, sidechain "dominante"), a crítica da Sound On Sound do XLogic G-series (make-up -5 a +15 dB), a
+      página e o manual do Bus Comp Classic (VCAs THAT 2181 no caminho do áudio, "um VCA no laço de realimentação do
+      sidechain", +-5 dB a mais de THRESHOLD e MAKE-UP), o Bus+ (HP do sidechain de 12 dB/oitava, 0 a 300 Hz, e o RELEASE
+      de 50 ms a 1,2 s) e a folha de dados do THAT 2181 (6,1 mV/dB). O ESQUEMA NÃO É PUBLICADO: os desenhos de clones
+      que circulam não são verificáveis. Lido de fontes publicadas: os controles, passos e faixas, o VCA e sua constante.
+      Reconstrução nossa (cada peça diz no código): retificador de onda completa, filtro de ondulação de 0,25 ms, log,
+      joelho quadrático de 4 dB, ATTACK/RELEASE como RC (um polo cada sentido) sobre a redução em dB, AUTO como um par
+      rápido (0,1 s) e lento (1,2 s, carga 0,5 s), o HP fixo de acoplamento de 20 Hz, a soma L+R no sidechain.
+  - [x] Circuito de referência `spice/ssl-bus-control.cir` (retificador, ondulação, log, nível a 6,1 mV/dB com o
+        limiar, erro por retificador de precisão, ATTACK 3 ms e RELEASE 0,3 s no capacitor de controle, com um buffer
+        para a malha) e as equações: o nível sai a 6,117 mV/dB (cabe em 0,3 %), o ataque 63 % em 3,3 ms e a redução de
+        10 dB acima a 4:1 sai 7,53 dB no circuito contra 7,50 nas equações; A/B contra o ngspice -71 e -73 dB
+        (`spice_ab.rs`, `ssl-bus-level`, `ssl-bus-control`, tolerância -68 dB).
+  - [x] Testes `lm-dsp/tests/ssl_bus.rs`: passos do manual, limiar (+10, -5, -15) e razões 2/4/10 (dentro de 0,8 dB),
+        constantes de ataque (63 % em 0,27 a 30,8 ms) e de release (0,1 a 1,2 s: dentro de 1 %), AUTO (0,10 s depois de
+        uma rajada de 50 ms, 1,3 s depois de 3 s), LINK, HP do sidechain, make-up manual e automático, mapeamento da mesa,
+        ruído -85 dBu.
+  - Desk (faixa de canal 4000 G, `CompressorModel::Ssl`): o MESMO motor, sem modo próprio. O VCA, o retificador, o log
+    e o AUTO são os mesmos; só mudam os controles (contínuos em vez de chaves), e o motor já os aceita contínuos.
+    `ssl_bus::desk_settings(&CompressorSettings)` mapeia COMP (+10 a -20 dBu), RATIO (1 a infinito), release 0,1 a 4 s,
+    ataque 1/10/30 ms e FAST ATT 0,1 ms, com make-up automático (sem tabela); `SslBus::new(rate, None, 1)` por canal.
+    A ligação em `strip_units.rs` (agente da mesa) ainda precisa de `Real::Ssl`.
+  - Plugin: threshold -15 a +10 dBu, ratio 0 a 2 (2:1, 4:1, 10:1), attack 0 a 5, release 0 a 4 (4 = AUTO), makeup -5 a
+    +15 dB, sidechainHp 0 a 300 Hz (0 = desligado), link, in; janela: GR, níveis e LED de limiar por canal (oito `f32`).
+    Custo: 0,35 a 0,39 % de um núcleo (estéreo, 48 kHz).
+  - Não igual ao hardware: o detector lê a entrada (o real tem um VCA na malha do sidechain: a inclinação em regime é a
+    mesma, o transitório não); graves leem mais quentes (a ondulação do retificador, 100 Hz lê o pico, +3 dB) e ataques
+    lentos leem mais baixo, como um log depois de retificador, mas a calibração é a 1 kHz e os números de um 4000 G
+    medido não foram comparados; o ruído (-86 dBu) é nosso, não da folha da SSL.

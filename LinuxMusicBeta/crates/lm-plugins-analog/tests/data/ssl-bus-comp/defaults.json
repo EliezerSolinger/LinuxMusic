@@ -1,0 +1,19 @@
+{
+  "plugin:ssl-bus-comp": {
+    "defaults": {
+      "params": {
+        "attack": 3.0,
+        "in": 1.0,
+        "link": 1.0,
+        "makeup": 0.0,
+        "ratio": 1.0,
+        "release": 1.0,
+        "sidechainHp": 0.0,
+        "threshold": 0.0
+      },
+      "reference": false,
+      "unit": 0
+    },
+    "version": 1
+  }
+}
