@@ -578,3 +578,58 @@ mod polish {
         }
     }
 }
+
+mod psy_clipper {
+    use super::*;
+    use lm_plugins_effects::calf::psy_clipper::DESCRIPTOR;
+
+    const LOW: [(&str, &str); 1] = [("lowLatency", "on")];
+    const OFF: [(&str, &str); 1] = [("lowLatency", "off")];
+
+    #[test]
+    fn off_is_the_state_without_the_field() {
+        for params in [&[][..], &[("clip_level", 0.5), ("iterations", 4.0)][..]] {
+            let a = render(&DESCRIPTOR, params, &[], 2, false, 48_000, programme);
+            let b = render(&DESCRIPTOR, params, &OFF, 2, false, 48_000, programme);
+            assert_eq!(a.out, b.out);
+            assert_eq!(a.latency, 256);
+        }
+    }
+
+    #[test]
+    fn the_latency_reported_is_the_delay_of_a_click_and_is_lower() {
+        // a click far under the clip level passes unchanged, `latency` late
+        let (d_off, l_off) = click_delay(&DESCRIPTOR, &[], &OFF, 2);
+        let (d_on, l_on) = click_delay(&DESCRIPTOR, &[], &LOW, 2);
+        println!("psyclipper: off {l_off} frames (click +{d_off}), on {l_on} (click +{d_on})");
+        assert_eq!((d_off, d_on), (i64::from(l_off), i64::from(l_on)));
+        assert_eq!((l_off, l_on), (256, 128));
+    }
+
+    #[test]
+    fn the_loss_is_measured_and_held() {
+        // the programme clipped at 0.5, off against on, aligned at each latency
+        let params = [("clip_level", 0.5), ("auto_level", 0.0)];
+        let off = render(&DESCRIPTOR, &params, &OFF, 2, false, 96_000, programme);
+        let on = render(&DESCRIPTOR, &params, &LOW, 2, false, 96_000, programme);
+        let (lo, ln) = (off.latency as usize, on.latency as usize);
+        let n = 96_000 - lo;
+        let esr = esr_db(&off.out[0][lo + 12_000..lo + n], &on.out[0][ln + 12_000..ln + n - (lo - ln)]);
+        // how far each goes over the clip level (the clipper reaches it by rounds)
+        let peak = |r: &Run| r.out[0][24_000..].iter().fold(0.0f32, |m, x| m.max(x.abs()));
+        let (p_off, p_on) = (peak(&off), peak(&on));
+        println!("psyclipper: ESR of on against off {esr:.1} dB; peak off {p_off:.3}, on {p_on:.3} (clip level 0.5)");
+        assert!(esr < -10.0, "{esr}");
+        assert!(p_on < 0.5 * 1.1 && p_off < 0.5 * 1.1, "{p_off} {p_on}");
+    }
+
+    #[test]
+    fn cpu() {
+        if std::env::var("LM_LL_CPU").is_err() {
+            return;
+        }
+        let off = cpu_percent(&DESCRIPTOR, &[("clip_level", 0.5)], &OFF, false, 2);
+        let on = cpu_percent(&DESCRIPTOR, &[("clip_level", 0.5)], &LOW, false, 2);
+        println!("CPU psyclipper: off {off:.2} %, on {on:.2} %");
+    }
+}

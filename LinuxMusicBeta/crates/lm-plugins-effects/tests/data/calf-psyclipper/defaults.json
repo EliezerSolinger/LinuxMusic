@@ -1,6 +1,7 @@
 {
   "plugin:calf-psyclipper": {
     "defaults": {
+      "lowLatency": "off",
       "params": {
         "adaptive_distortion": 0.5,
         "auto_level": 1.0,
@@ -19,6 +20,6 @@
         "protection8000": 15.0
       }
     },
-    "version": 1
+    "version": 2
   }
 }

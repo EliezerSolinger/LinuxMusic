@@ -24,6 +24,12 @@
 //! to 100 kHz, 1024 above, and the mask over half the bins up to 50 kHz, a quarter up to 100 kHz, an eighth above (the
 //! bins above are copies of the spectrum, Calf's shortcut for the ultrasonic).
 //!
+//! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the clipper's frame is half as
+//! long (128 samples at 48 kHz, an overlap of 32: a latency of 128 samples, 2.67 ms, not 256) and the rounds are at
+//! most `LOW_LATENCY_ITERATIONS` (8, not 10 by default: a peak reaches the Clip Level within 4 %). The mask has half the frequency resolution (a bin is 375 Hz wide at 48 kHz, not
+//! 187), so the protection under the low-mids follows the spectrum less closely, and the clipper's rounds reach the
+//! Clip Level less exactly (numbers in docs/analogicos.md).
+//!
 //! The FFT. Calf's `shaping_clipper` calls PFFFT (`pffft.c`, the real transform, ordered output: the DC and the Nyquist
 //! bin first, then the complex bins). This port computes the same real transform with its own radix-2 butterflies, in
 //! f32 as PFFFT does, and the same ordered layout and scaling (the backward transform is unnormalized, and the clipper
@@ -55,6 +61,7 @@ use lm_state::{NodeSchema, ParamSpec, Scale, Value};
 
 use crate::calf::primitives::{Vumeter, cmax, cmin};
 use crate::effect::{Effect, EffectProcessor, Knobs, no_ports, put_f32s};
+use crate::low_latency;
 
 pub const ID: &str = "calf-psyclipper";
 
@@ -68,6 +75,8 @@ const ITERATIONS: usize = 5;
 const AUTO_LEVEL: usize = 6;
 /// The first of the eight Protection points (125 Hz); they follow in order up to 16 kHz
 const PROTECTION: usize = 7;
+/// The most rounds of the clipper in the low latency mode
+pub const LOW_LATENCY_ITERATIONS: i32 = 8;
 const KEYS: [&str; 15] = [
     "level_in",
     "level_out",
@@ -119,11 +128,12 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     // The output is the input, delayed, plus the distortion, scaled by Output Gain and divided by the Clip Level when
     // Auto-level is on (down to 1/16): the largest of the inputs (Input Gain 64, full scale) reaches a few thousand
     // there, and the contract suite's sweeps give the clipper's rounds room (measured below the bound)
-    tests: TestHints { max_level: 64.0 * 64.0 * 16.0 * 4.0, ..TestHints::new() },
+    // (the low latency mode is another frame: the unit is built again and the old memory is not carried over)
+    tests: TestHints { max_level: 64.0 * 64.0 * 16.0 * 4.0, no_adopt: &["lowLatency"], ..TestHints::new() },
 };
 
 fn schemas() -> Vec<NodeSchema> {
-    let mut node = NodeSchema::new("plugin:calf-psyclipper", 1)
+    let mut node = NodeSchema::new("plugin:calf-psyclipper", 2)
         .param(ParamSpec::new(KEYS[LEVEL_IN], 0.015_625, 64.0, 1.0).scale(Scale::Log))
         .param(ParamSpec::new(KEYS[LEVEL_OUT], 0.015_625, 64.0, 1.0).scale(Scale::Log))
         .param(ParamSpec::new(KEYS[CLIP_LEVEL], 0.0625, 1.0, 1.0).scale(Scale::Log))
@@ -134,7 +144,7 @@ fn schemas() -> Vec<NodeSchema> {
     for (key, def) in KEYS[PROTECTION..].iter().zip(PROTECTION_DEFAULTS) {
         node = node.param(ParamSpec::new(key, -10.0, 20.0, f64::from(def)).scale(Scale::Stepped));
     }
-    vec![node]
+    vec![node.field(low_latency::field()).upgrade(1, low_latency::upgrade)]
 }
 
 /// The FFT of one size: the real transform in PFFFT's ordered layout (the DC bin's real part, the Nyquist bin's real
@@ -709,10 +719,12 @@ struct PsyClipper {
     last_margin_shift: f32,
     /// the Protection points the margin curve was last set for (Calf's `old_margin_curve`)
     margin_points: Option<[i32; 8]>,
+    /// LOW LATENCY: half the frame, at most `LOW_LATENCY_ITERATIONS` (8, not 10 by default: a peak reaches the Clip Level within 4 %) rounds
+    low: bool,
 }
 
 impl PsyClipper {
-    fn new(knobs: Knobs<15>, rate: u32) -> PsyClipper {
+    fn new(knobs: Knobs<15>, rate: u32, low: bool) -> PsyClipper {
         // the frame by the rate, as the module chooses it
         let fft_size = if rate > 100_000 {
             1024
@@ -721,6 +733,7 @@ impl PsyClipper {
         } else {
             256
         };
+        let fft_size = if low { fft_size / 2 } else { fft_size };
         let clip = [Shaper::new(rate, fft_size, 1.0), Shaper::new(rate, fft_size, 1.0)];
         let overlap = clip[0].overlap;
         let meter = || Vumeter::new(1.0, f64::from(rate));
@@ -734,6 +747,7 @@ impl PsyClipper {
             meters: [meter(), meter(), meter(), meter(), meter()],
             last_margin_shift: 1.0,
             margin_points: None,
+            low,
         }
     }
 
@@ -742,6 +756,7 @@ impl PsyClipper {
     fn update(&mut self) {
         let k = &self.knobs;
         let iterations = k.get(ITERATIONS) as i32;
+        let iterations = if self.low { iterations.min(LOW_LATENCY_ITERATIONS) } else { iterations };
         let clip_level = k.get(CLIP_LEVEL);
         let adaptive = k.get(ADAPTIVE);
         for c in &mut self.clip {
@@ -837,7 +852,7 @@ impl Effect for PsyClipper {
     }
 
     fn adopt(&mut self, old: &mut Self) -> bool {
-        if old.clip[0].size != self.clip[0].size {
+        if old.clip[0].size != self.clip[0].size || old.low != self.low {
             return false;
         }
         std::mem::swap(&mut self.clip, &mut old.clip);
@@ -877,6 +892,7 @@ impl Effect for PsyClipper {
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let knobs = Knobs::from_state(state, &KEYS)?.continuous(&schemas());
+    let low = low_latency::read(state)?;
     let rate = cx.spec.sample_rate;
-    EffectProcessor::build(cx, || Ok(PsyClipper::new(knobs, rate)))
+    EffectProcessor::build(cx, || Ok(PsyClipper::new(knobs, rate, low)))
 }
