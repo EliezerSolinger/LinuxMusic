@@ -239,14 +239,16 @@ mod tests {
         let mut w = string(440.0, beta);
         let mut e = Bow::new(&BowParams::default(), SampleRate::new(FS));
         e.trigger(&BowStroke { speed_mps: speed, force_n: force });
-        let mut v = 0.0;
         let (mut cv, mut bf) = (Vec::new(), Vec::new());
         let mut stuck = 0usize;
         let total = 48_000;
         for i in 0..total {
-            let f = e.force(&Feedback { contact_velocity: v, ..Default::default() });
+            // the chain's path: the friction is solved against the string's exact contact state of this sample (the
+            // plain `Exciter::force` reads the contact back one sample late, an unmodelled delay in a loop whose
+            // friction is negative-slope: it chatters at the top of the band once the string is lossless there)
+            let f = e.force_at(w.contact_state());
             let o = w.tick(f);
-            v = o.contact_velocity;
+            let v = o.contact_velocity;
             if i >= total / 2 {
                 cv.push(v);
                 bf.push(o.bridge_force);
@@ -302,10 +304,14 @@ mod tests {
         for &speed in &[0.2f32, 0.4] {
             let low = stroke(0.25 * speed, speed, 0.1).2;
             let mid = stroke(1.0 * speed, speed, 0.1).2;
-            let (cv_hi, _, _) = stroke(15.0 * speed, speed, 0.1);
+            let (cv_hi, _, stuck_hi) = stroke(15.0 * speed, speed, 0.1);
             let hi = periodicity(&cv_hi, f64::from(FS) / 440.0);
             assert!(low < 0.5 && mid > 0.6, "speed {speed}: low {low} mid {mid}");
-            assert!(hi < 0.85, "speed {speed}: high-force periodicity {hi}");
+            // above F_max the stick-slip cycle is lost: either the motion is aperiodic (raucous) or, with the friction
+            // solved exactly against the string's contact state, the bow holds the string and it never slips again
+            // (a choked note: stuck for the whole window, the velocity at the bow pinned at the bow's, no cycle at
+            // all; its autocorrelation of a constant is 1, which is not a periodic motion)
+            assert!(stuck_hi > 0.98 || hi < 0.85, "speed {speed}: high force: stuck {stuck_hi}, periodicity {hi}");
         }
     }
 

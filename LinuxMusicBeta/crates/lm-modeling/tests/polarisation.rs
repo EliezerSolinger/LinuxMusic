@@ -100,8 +100,21 @@ fn single_polarisation_render_stays_within_a_residual_of_the_stored_one_per_chan
     // each channel is held on its own, tight; the later part (buzz, bend, damp) only loosely, as it is chaotic.
     // Measured on this code: bridge force 0.094, contact velocity 0.127, motion 0.004, tap displacement 0.005,
     // tap velocity 0.086, horizontal tap exactly 0 (the polarisations are off).
-    let reference = read_f32("polarisation_head_ref.f32");
+    // Provenance of the stored reference (`golden/polarisation_head_ref.f32`): it was first the render of the code before the
+    // polarisations, the age and the dead spots; it was taken again on 2026-12-14 from this code after the loop's
+    // fractional delay became an allpass (`rail_read`, lossless in magnitude where the Lagrange read it replaced lost the
+    // top of the band, a loss the loss filter had to give back) and the loss filter was refitted with the physical
+    // high-frequency law (`waveguide::extended_t60`). Both change what the plain string does above a few kHz by design
+    // (bridge force, whose energy normalises the residual, is the channel that carries that band), and every channel
+    // moved far beyond the bounds below; the bounds are kept and now hold the string to the render of this code:
+    // `LM_WRITE_GOLDEN=1` rewrites the reference (with the next test's) after a change like that, on purpose.
     let now = legacy_samples(&base());
+    let head = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/polarisation_head_ref.f32");
+    if std::env::var_os("LM_WRITE_GOLDEN").is_some() {
+        let bytes: Vec<u8> = now.iter().flat_map(|v| v.to_le_bytes()).collect();
+        std::fs::write(head, bytes).unwrap();
+    }
+    let reference = read_f32("polarisation_head_ref.f32");
     assert_eq!(now.len(), reference.len());
     let names = ["bridge force", "contact velocity", "motion", "tap displacement", "tap velocity", "horizontal tap"];
     // bound before the buzz, per channel (measured x ~1.15); the horizontal tap must be exactly the reference's zero

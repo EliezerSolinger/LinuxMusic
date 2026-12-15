@@ -274,7 +274,7 @@ fn the_default_model_has_a_golden_render() {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 5, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, "baixo-lm.precision.default", 6, &x, 48_000.0) {
         panic!("{m}");
     }
 }
@@ -515,7 +515,7 @@ fn golden_phrase(model: &str, opens: &[u8]) {
     let x = render(&st, &ev, 96_000);
     assert!(rms(&x) > 1.0e-3);
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden"));
-    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 3 } else { 1 }, &x, 48_000.0) {
+    if let Err(m) = lm_modeling::golden::check_golden(dir, &format!("baixo-lm.{model}.default"), if model == "sr506" { 4 } else { 2 }, &x, 48_000.0) {
         panic!("{m}");
     }
 }

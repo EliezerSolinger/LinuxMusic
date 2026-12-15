@@ -83,8 +83,8 @@ pub(super) struct Plane {
     /// Read-delay offsets (samples) of the rails against the vertical's, and length offsets.
     pub read_off: [f64; 2],
     pub tau_off: [f64; 2],
-    pub wr: (usize, [f32; 4]),
-    pub wl: (usize, [f32; 4]),
+    pub wr: super::rail_read::RailRead,
+    pub wl: super::rail_read::RailRead,
     /// Bridge reflection of this plane.
     pub bridge_gain: f32,
     pub tap_disp: [f32; crate::stage::MAX_TAPS],
@@ -103,8 +103,8 @@ impl Plane {
             fret: FretEnd::new(),
             read_off: [0.0; 2],
             tau_off: [0.0; 2],
-            wr: lm_dsp::fractional_delay::read3_weights(1.0),
-            wl: lm_dsp::fractional_delay::read3_weights(1.0),
+            wr: super::rail_read::RailRead::new(0.05, 1.0),
+            wl: super::rail_read::RailRead::new(0.05, 1.0),
             bridge_gain: -1.0,
             tap_disp: [0.0; crate::stage::MAX_TAPS],
             tap_vel: [0.0; crate::stage::MAX_TAPS],
@@ -120,6 +120,8 @@ impl Plane {
         self.loss.reset();
         self.fret.y = 0.0;
         self.absorber.reset();
+        self.wr.clear();
+        self.wl.clear();
         self.tap_disp = [0.0; crate::stage::MAX_TAPS];
         self.tap_vel = [0.0; crate::stage::MAX_TAPS];
     }

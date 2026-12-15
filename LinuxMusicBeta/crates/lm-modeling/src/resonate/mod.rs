@@ -11,6 +11,7 @@ pub mod eks;
 pub mod loss;
 pub mod modal;
 pub mod polarisation;
+pub mod rail_read;
 pub mod waveguide;
 
 pub use dispersion::{Dispersion, DispersionFit};

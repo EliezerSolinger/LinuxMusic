@@ -118,7 +118,27 @@ slides, muting and ghost fills, finger alternation and pick direction. Bowed str
   scaled(), ornaments select, rng mixing, queue, chord bound, shift clamp, testkit feature, docs).
 - Audit fixes done: string tests hardened (polarisation per channel, damper T60 pinned, ring-pitch check for stale
   pitch, velocity sweeps over all keys), loop-loss weight continuous, kernel add 1/3 cheaper, library slap thumb
-  0.2–0.55 m/s. OPEN (next): the loop-loss filter (gain + two one-poles) is too simple — at high keys the fundamental's
-  T60 is ~1.7 s for 2.5 s asked (up to 37 % off the curve), residual 9 % spread across rates: needs a higher-order /
-  better-fitted loss filter. Block-size sweep running for lm-dsp + instruments and for effects (suite now tests 100
+  0.2–0.55 m/s. The loop-loss filter (gain + two one-poles) was too simple — at high keys the fundamental's
+  T60 was ~1.7 s for 2.5 s asked (up to 37 % off the curve), residual 9 % spread across rates.
+- Loop loss redone (15/12). (1) The loop's fractional delay is now lossless: the rail read is a whole-sample tap plus a
+  first-order allpass (`resonate/rail_read.rs`, delay given as the phase delay at the fundamental, so tuning is exact
+  there; the old 4-point Lagrange read lost the top of the band and the loss fit had to give it back, differently at
+  every rate). The windowed-sinc kernel stays on the contact taps only. Click test (`tests/rail_read_glide.rs`): the
+  largest step of the bridge force during a 2-semitone slide is 1.18x the string's own (motion 1.10x), in a vibrato
+  1.06x (1.07x). (2) The loss filter is a gain and three second-order sections (Schur-parametrised, minimum phase),
+  fitted by Levenberg-Marquardt with deterministic restarts at 48 kHz and carried to the loop's rate by the exact
+  bilinear map (`LossFit::at_rate`): the same problem at every rate, and a shape that lives below 300 Hz stays a
+  well-conditioned fit at 192 kHz. Passive by construction (gain from the peak, pole-angle probes), with a dense floor
+  of loss above the highest partial so no band can ring. (3) Above the curve's last point (at least 4 kHz) the asked
+  T60 follows the standard string damping law, `sigma = 6.91/T60` growing by `b2 omega^2`, `b2 = 6.25e-9 s`
+  (Chaigne and Askenfelt, JASA 95(3) 1994; Valette and Cuesta 1993; Bank and Valimaki, IEEE SPL 10(1) 2003); below
+  the fundamental the loop loses at least 0.8x the fundamental's loss (no DC mode). Numbers (keys 28-79, 44.1-192
+  kHz, 15 partials up to 5 kHz): fundamental T60 within 2.8 % of the curve in the design (0.3 % typical), partials
+  within 8 % (7 % of which is the stiff string's shorter trip, designed), spread across rates 2.6 %, key-to-key step
+  2.6 %; measured on renders (`loop_t60_rate`, targets 5 % / 10 % / 3 % / 10 %) it passes. Design 37 ms on average.
+  Kernel CPU 28.4 ns/sample (contact) and 28.9 (glides), from 33.1 and 31.7. The bow test now drives the friction with
+  the string's exact contact state, the chain's path (the one-sample-late read chattered once the string lost nothing
+  at the top of the band). Goldens re-blessed (precision 6, sr506 4, the other four 2). OPEN: `bass_rate_level`
+  (slap on the fretted high keys 54-63 differs by 1-6 dB between rates; independent of the pickup, hand firmness;
+  the raw string with the slap is rate-independent to 0.1 dB, so it is in the chain's fretted-end path). Block-size sweep running for lm-dsp + instruments and for effects (suite now tests 100
   and 441-sample blocks; many units were block-dependent).

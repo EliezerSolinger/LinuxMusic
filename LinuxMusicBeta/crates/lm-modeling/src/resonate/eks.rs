@@ -11,12 +11,13 @@
 //! The existing `lm_dsp::vibed::VibratingString` stays untouched (legacy parity).
 
 use super::dispersion::Dispersion;
-use super::loss::{LN_1000, LossFilter};
+use super::loss::{LN_1000, LossFilter, TWO_PI};
 use super::waveguide::{LoopDesign, MAX_PITCH_RATIO, StringParams, design_loop};
 use crate::numeric::flush;
 use crate::rate::SampleRate;
 use crate::stage::{Resonator, ResonatorOut, Stage};
-use lm_dsp::fractional_delay::{FractionalDelay, read3_weights};
+use super::rail_read::RailRead;
+use lm_dsp::fractional_delay::FractionalDelay;
 
 /// An extended Karplus-Strong string.
 #[derive(Debug)]
@@ -30,7 +31,7 @@ pub struct Eks {
     d: f64,
     d_step: f64,
     ramp: u32,
-    w: (usize, [f32; 4]),
+    w: RailRead,
     disp: Dispersion,
     loss: LossFilter,
     base_g: f32,
@@ -55,6 +56,7 @@ impl Eks {
         let fs = self.fs;
         let hz = hz.clamp(f64::from(self.p.min_pitch_hz), fs * MAX_PITCH_RATIO);
         self.pitch = hz;
+        self.w.set_fundamental(TWO_PI * hz / fs);
         let d = design_loop(fs, hz, f64::from(self.p.inharmonicity), self.p.sections as usize, &self.p.t60, &[1.0]);
         self.disp.set(&d.dispersion);
         self.loss.set(&d.loss, fs);
@@ -71,7 +73,7 @@ impl Eks {
         } else {
             self.ramp = 0;
             self.d = d.read_delay[0];
-            self.w = read3_weights(self.d);
+            self.w.set(self.d);
         }
     }
 }
@@ -94,7 +96,7 @@ impl Stage for Eks {
             d: 1.0,
             d_step: 0.0,
             ramp: 0,
-            w: read3_weights(1.0),
+            w: RailRead::new(TWO_PI * f64::from(p.pitch_hz) / fs, 1.0),
             disp: Dispersion::new(&design.dispersion),
             loss: LossFilter::new(&design.loss, fs),
             base_g: design.loss.g as f32,
@@ -114,6 +116,7 @@ impl Stage for Eks {
 
     fn reset(&mut self) {
         self.line.clear();
+        self.w.clear();
         self.pick.clear();
         self.disp.reset();
         self.loss.reset();
@@ -121,7 +124,7 @@ impl Stage for Eks {
         self.env = 0.0;
         self.ramp = 0;
         self.d = self.design.read_delay[0];
-        self.w = read3_weights(self.d);
+        self.w.set(self.d);
     }
 }
 
@@ -145,13 +148,13 @@ impl Resonator for Eks {
             if self.ramp == 0 {
                 self.d = self.design.read_delay[0];
             }
-            self.w = read3_weights(self.d);
+            self.w.set(self.d);
         }
         // pick-position comb on the excitation
         self.pick.write(force_in);
         let u = force_in - self.pick.read_linear(self.pick_delay) + self.drive;
         self.drive = 0.0;
-        let y = flush(self.loss.tick(self.disp.tick(self.line.read3_with(self.w.0, &self.w.1))));
+        let y = flush(self.loss.tick(self.disp.tick(self.w.read(&self.line))));
         if !y.is_finite() {
             self.reset();
             return ResonatorOut::default();

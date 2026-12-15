@@ -15,6 +15,8 @@ const HZ: f32 = 82.41;
 const LEAD: usize = 384;
 /// Frames of the strike that are measured
 const STRIKE: usize = 4_800;
+/// Share of the strike's energy that marks its arrival (see `onset`).
+const ONSET_SHARE: f64 = 0.5;
 
 fn string() -> Waveguide {
     let p = StringParams {
@@ -88,9 +90,24 @@ fn peak_and_energy(y: &[f32]) -> (f32, f64) {
     (y.iter().fold(0.0f32, |m, v| m.max(v.abs())), y.iter().map(|v| f64::from(*v) * f64::from(*v)).sum())
 }
 
-/// The first frame at which the force passes a tenth of its peak: when the strike starts to be heard.
-fn onset(y: &[f32], peak: f32) -> usize {
-    y.iter().position(|v| v.abs() > 0.1 * peak).unwrap_or(usize::MAX)
+/// The frame by which the strike has put half of its energy (over the measured window) into the bridge: when the
+/// bulk of the strike has arrived (the median of its energy in time). A threshold on the sample peak (the earlier
+/// definition, a tenth of the peak) is set by the strongest instantaneous value and so by the content at the top of the
+/// band, which a string that loses nothing in its read ("the loop's loss is the loss filter's alone") carries as a
+/// sharp leading edge a few samples ahead of the body of the strike, and an early share of the energy (1 %) sits on
+/// that edge too. The median is dominated by the partials that carry the sound and does not move with the high
+/// frequencies; a strike made on the tick of the pitch change, while the string's termination is still gliding,
+/// differs from one made after it only by the glide's few tenths of a millisecond.
+fn onset(y: &[f32], _peak: f32) -> usize {
+    let total: f64 = y.iter().map(|v| f64::from(*v) * f64::from(*v)).sum();
+    let mut acc = 0.0f64;
+    for (i, v) in y.iter().enumerate() {
+        acc += f64::from(*v) * f64::from(*v);
+        if acc >= ONSET_SHARE * total {
+            return i;
+        }
+    }
+    usize::MAX
 }
 
 /// The pitch (Hz) the strike rings at, from the second half of the window (50 to 100 ms after the strike, the glide of

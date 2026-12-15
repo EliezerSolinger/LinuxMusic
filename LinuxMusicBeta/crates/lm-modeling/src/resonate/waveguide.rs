@@ -31,6 +31,7 @@
 use super::age::{AgeLaw, BEAT_PARTIALS, BeatBank};
 use super::dead_spots::{DeadSpotTable, EndAbsorber};
 use super::polarisation::{Plane, PolarisationParams};
+use super::rail_read::{self, RailRead};
 use super::dispersion::{self, BiquadDispersion, BiquadFit, DispersionFit, MAX_BIQUADS, MAX_FIT_PARTIALS};
 use std::sync::{Arc, Mutex, Weak};
 use super::loss::{self, LN_1000, LossFilter, LossFit, T60Curve, TWO_PI};
@@ -38,7 +39,7 @@ use crate::numeric::flush;
 use crate::rate::SampleRate;
 use crate::stage::{MAX_TAPS, Resonator, ResonatorOut, Stage, TapReading};
 use lm_dsp::fractional_delay::{
-    FractionalDelay, allpass1_phase_delay, read3_delay_for_phase_delay, read3_gain, read3_phase_delay, read3_weights,
+    FractionalDelay, allpass1_phase_delay,
 };
 
 /// The pitch of every key of a project: A4, a temperament (cents from equal temperament per pitch class) and a
@@ -217,11 +218,55 @@ pub fn design_loop_biquad(fs: f64, f1: f64, b: f64, max_sections: usize, curve: 
 /// the loss fit is full, and at which it is none.
 const FIT_FADE_FULL: f64 = 0.6;
 const FIT_FADE_NONE: f64 = 0.3;
+/// Weight of the fundamental in the loss fit (the partials carry 1 each at full share): the fundamental is the decay the
+/// string is asked for, and the partials can only follow the curve when it is held.
+const FUND_WEIGHT: f64 = 8.0;
+/// The low partials weigh more: partial `k` (from 1 at the fundamental) carries `1 + RANK_WEIGHT / k`.
+const RANK_WEIGHT: f64 = 6.0;
+/// Weight every partial carries besides its rank share.
+const PARTIAL_WEIGHT: f64 = 3.0;
+/// The loss fit is made at this rate, whatever the loop's: the same problem at every rate.
+const FIT_RATE_HZ: f64 = 48_000.0;
+/// The most loss per pass the floor above the partials asks (nepers): dead is dead.
+const GUARD_MAX_NEPERS: f64 = 3.0;
+/// Share of its weight a partial above the curve's end carries (it is asked only the extension).
+const EXT_PARTIAL_WEIGHT: f64 = 0.3;
+/// Share of the fundamental's loss that the band below it must lose at least (see `design_loop_kind`).
+const LOW_FLOOR_SHARE: f64 = 0.8;
+/// The extension starts at the curve's last point or here, whichever is higher (a flat preset has its one point at 1 Hz).
+pub const HF_START_HZ: f64 = 4000.0;
+/// Visco-elastic (internal) damping of a steel string above the data: the decay rate `sigma = 6.91 / T60` (1/s) grows as
+/// `B2 * omega^2` (`omega` in rad/s), the second term of the standard damping law `sigma(omega) = b1 + b2 omega^2`
+/// (Chaigne and Askenfelt, "Numerical simulations of piano strings", JASA 95(3), 1994, eq. 5; also Valette and Cuesta,
+/// "Mecanique de la corde vibrante", 1993, and Bank and Valimaki, "Robust loss filter design for digital waveguide
+/// synthesis of string tones", IEEE SPL 10(1), 2003). `B2 = 6.25e-9 s` is Chaigne and Askenfelt's steel string value.
+/// The constant and the air (`sqrt(omega)`) terms are in the data below the curve's last point; only the growth is
+/// added here, relative to the decay at the last point. The measured bass T60 (docs/baixo-lm-reference-measurements.md
+/// section 2) are limited to the first 20 partials, so nothing above them is measured.
+pub const HF_B2: f64 = 6.25e-9;
 
 /// `0` below 0, `1` above 1, the cubic smooth step between (continuous in value and slope).
 fn smooth_step(x: f64) -> f64 {
     let x = x.clamp(0.0, 1.0);
     x * x * (3.0 - 2.0 * x)
+}
+
+/// Where the extension of the T60 above the curve begins.
+fn extension_start(curve: &T60Curve) -> f64 {
+    curve.points().last().map_or(0.0, |(hz, _)| f64::from(hz)).max(HF_START_HZ)
+}
+
+/// The T60 the loop is designed to at `f`: the curve, and above its last point (at least `HF_START_HZ`) the continued
+/// fall by the visco-elastic law (`HF_B2`): a string keeps losing more as the frequency rises, and with the loop's
+/// reads lossless a flat end of the curve would leave the top of the band a nearly lossless place.
+fn extended_t60(curve: &T60Curve, f: f64) -> f64 {
+    let last = extension_start(curve);
+    if f > last {
+        let (w, wl) = (TWO_PI * f, TWO_PI * last);
+        LN_1000 / (LN_1000 / curve.at(last) + HF_B2 * (w * w - wl * wl))
+    } else {
+        curve.at(f)
+    }
 }
 
 fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offsets: &[f64]) -> LoopDesign {
@@ -244,14 +289,13 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
         let kf = k as f64;
         let dw_dk = w1 / libm::sqrt(1.0 + b) * (1.0 + 2.0 * b * kf * kf) / libm::sqrt(1.0 + b * kf * kf);
         let trip_hz = fs * dw_dk / TWO_PI;
-        gains[k - 1] = loss::period_gain(trip_hz, curve.at(f));
+        gains[k - 1] = loss::period_gain(trip_hz, extended_t60(curve, f));
         n = k;
     }
-    let p_max = loss::max_pole_for_delay(w1, 0.125 * p1);
     let first_sections = if let Kind::First(s) = kind { s } else { 0 };
     let mut disp = DispersionFit { a: 0.0, sections: first_sections, rms_cents: 0.0, max_cents: 0.0 };
     let mut bq = BiquadFit::NONE;
-    let mut loss_fit = LossFit { g: 0.999, p: [0.0, 0.0], rms_rel_err: 0.0 };
+    let mut loss_fit = LossFit::flat(0.999);
     let mut read = [1.0f64; 2];
     let mut tau_eff = [p1 / lines as f64; 2];
     for i in 0..lines {
@@ -263,10 +307,9 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
         let mut weights = [1.0f64; MAX_FIT_PARTIALS];
         let mut m = 0;
         for k in 0..n {
-            let mut interp_nepers = 0.0;
-            for i in 0..lines {
-                interp_nepers -= libm::log(read3_gain(read[i], w[k]).max(1e-3));
-            }
+            // the rails' reads are allpasses (`rail_read`): they lose nothing, so the loss filter carries the whole
+            // asked loss (the share left is 1 at every partial)
+            let interp_nepers = 0.0;
             // what is left for the loss filter once the interpolators' own HF loss is paid. A partial the
             // interpolators alone already lose about as much as its target (a high partial at a low rate, where it
             // sits at a good fraction of the sample rate) cannot be helped by the filter, which only adds loss, and
@@ -280,18 +323,52 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
             let want = -libm::log(gains[k]);
             let left = want - interp_nepers;
             let share = if want > 0.0 { left / want } else { 1.0 };
-            let weight = if k == 0 { 1.0 } else { smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE)) };
+            let weight = if k == 0 { FUND_WEIGHT } else { (PARTIAL_WEIGHT + RANK_WEIGHT / (k + 1) as f64) * smooth_step((share - FIT_FADE_NONE) / (FIT_FADE_FULL - FIT_FADE_NONE)) };
             targets[m] = (w[k], libm::exp(-left.max(0.15 * want)));
-            weights[m] = weight;
+            // a partial above where the curve ends is asked only the extension (see `extended_t60`): a soft target
+            let f_k = w[k] * fs / TWO_PI;
+            weights[m] = if f_k > extension_start(curve) { weight * EXT_PARTIAL_WEIGHT } else { weight };
             m += 1;
         }
-        loss_fit = loss::fit_loss_weighted(&targets[..m], &weights[..m], p_max);
+        // the fit is made at `FIT_RATE_HZ` and carried to the loop's rate by the bilinear map
+        // (`LossFit::at_rate`): a loss shape that lives below a few hundred Hz is a pair of poles a hair from z = 1 at
+        // 192 kHz, which the fit finds hard and finds differently at every rate
+        let ratio = fs / FIT_RATE_HZ;
+        let mut tw = [(0.0f64, 0.0f64); MAX_FIT_PARTIALS];
+        for i in 0..m {
+            tw[i] = (loss::warp_angle(targets[i].0, ratio), targets[i].1);
+        }
+        // the band above the highest fitted partial: a dense floor of the loss on the extended curve (see
+        // `extended_t60`), at the angles of the fit's own domain (the same problem at every rate), each at the
+        // frequency it has at the loop's rate, capped at `GUARD_MAX_NEPERS` per pass: dead is dead
+        let f_top = w[n - 1] * fs / TWO_PI;
+        let mut dense = [0.0f64; loss::FLOOR_POINTS];
+        for (i, d) in dense.iter_mut().enumerate() {
+            let w_d = core::f64::consts::PI * i as f64 / (loss::FLOOR_POINTS - 1) as f64;
+            let w_real = 2.0 * libm::atan(libm::tan(0.5 * w_d) / ratio);
+            let f_real = w_real * fs / TWO_PI;
+            if f_real < 0.9 * f1 {
+                // below the fundamental the loop has no mode of the string; a component there (the DC the two
+                // reflections hand back unchanged) must not outlast the fundamental: at least what it loses
+                *d = LOW_FLOOR_SHARE * LN_1000 / (f1 * extended_t60(curve, f1));
+            } else if f_real > f_top * 1.05 {
+                let t60 = extended_t60(curve, f_real).max(LN_1000 / (f1 * GUARD_MAX_NEPERS));
+                *d = LN_1000 / (f1 * t60);
+            }
+        }
+        let m_fit = m;
+        let w1_fit = loss::warp_angle(w1, ratio);
+        // the loss targets do not depend on the other filters (the reads lose nothing), so the fit is made once
+        if pass == 0 {
+            let fit = loss::fit_loss_floored(&tw[..m_fit], &weights[..m_fit], w1_fit, 0.125 * p1 / ratio, &dense);
+            loss_fit = fit.at_rate(ratio);
+        }
         // everything but the pure delay and the dispersion, per partial
         let mut other = [0.0f64; MAX_FIT_PARTIALS];
         for k in 0..n {
             let mut t = loss_fit.phase_delay(w[k]);
             for i in 0..lines {
-                t += read3_phase_delay(read[i], w[k]);
+                t += rail_read::read_phase_delay(read[i], w1, w[k]);
             }
             other[k] = t;
         }
@@ -314,7 +391,7 @@ fn design_loop_kind(fs: f64, f1: f64, b: f64, kind: Kind, curve: &T60Curve, offs
         let l_target = (p1 - tau_loss1 - tau_ap1).max(2.0 * lines as f64 + 2.0);
         for i in 0..lines {
             tau_eff[i] = l_target / lines as f64;
-            read[i] = read3_delay_for_phase_delay((tau_eff[i] - offsets[i]).max(1.0), w1);
+            read[i] = (tau_eff[i] - offsets[i]).max(1.0);
         }
     }
     let tau_disp = match kind {
@@ -413,15 +490,32 @@ impl DesignTable {
     /// The shared table of these parameters: an existing one if another string holds it, else built now. Allocates
     /// and may take a lock and build for a long time: call it at build time, never from the audio thread.
     pub fn for_params(fs: f64, p: &StringParams) -> Arc<DesignTable> {
-        static CACHE: Mutex<Vec<(TableKey, Weak<DesignTable>)>> = Mutex::new(Vec::new());
+        /// The tables used last stay alive a while after their strings are gone: a string made again with the same
+        /// parameters (a note after a note, a voice stolen and made anew) takes the table it had instead of building it
+        /// again (tens of designs, each a fit of tens of milliseconds).
+        const RECENT: usize = 6;
+        struct Cache {
+            weak: Vec<(TableKey, Weak<DesignTable>)>,
+            recent: std::collections::VecDeque<(TableKey, Arc<DesignTable>)>,
+        }
+        static CACHE: Mutex<Cache> = Mutex::new(Cache { weak: Vec::new(), recent: std::collections::VecDeque::new() });
         let key = Self::key_of(fs, p);
         let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-        cache.retain(|(_, w)| w.strong_count() > 0);
-        if let Some(t) = cache.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
+        cache.weak.retain(|(_, w)| w.strong_count() > 0);
+        if let Some(t) = cache.weak.iter().find(|(k, _)| *k == key).and_then(|(_, w)| w.upgrade()) {
+            cache.recent.retain(|(k, _)| *k != key);
+            cache.recent.push_back((key, Arc::clone(&t)));
+            while cache.recent.len() > RECENT {
+                cache.recent.pop_front();
+            }
             return t;
         }
         let t = Arc::new(Self::build(fs, p));
-        cache.push((key, Arc::downgrade(&t)));
+        cache.weak.push((key, Arc::downgrade(&t)));
+        cache.recent.push_back((key, Arc::clone(&t)));
+        while cache.recent.len() > RECENT {
+            cache.recent.pop_front();
+        }
         t
     }
 
@@ -567,8 +661,8 @@ pub struct Waveguide {
     dr_step: f64,
     dl_step: f64,
     ramp: u32,
-    wr: (usize, [f32; 4]),
-    wl: (usize, [f32; 4]),
+    wr: RailRead,
+    wl: RailRead,
     disp: BiquadDispersion,
     loss: LossFilter,
     base_g: f32,
@@ -847,7 +941,7 @@ impl Waveguide {
         let mut read = [1.0f64; 2];
         for i in 0..2 {
             tau[i] = l_target / d.lines.max(1) as f64;
-            read[i] = read3_delay_for_phase_delay((tau[i] - offsets[i]).max(1.0), w1);
+            read[i] = (tau[i] - offsets[i]).max(1.0);
         }
         (tau, read)
     }
@@ -902,8 +996,8 @@ impl Waveguide {
             self.dl = self.read_target[1];
             self.tau_now = self.tau_target;
         }
-        self.wr = read3_weights(self.dr);
-        self.wl = read3_weights(self.dl);
+        self.wr.set(self.dr);
+        self.wl.set(self.dl);
         self.sync_plane_weights();
         self.positions();
     }
@@ -911,8 +1005,10 @@ impl Waveguide {
     /// The horizontal plane's read weights follow the vertical's by a constant offset.
     fn sync_plane_weights(&mut self) {
         if let (Some(pl), true) = (self.pol.as_deref_mut(), self.pol_on) {
-            pl.wr = read3_weights((self.dr + pl.read_off[0]).max(1.0));
-            pl.wl = read3_weights((self.dl + pl.read_off[1]).max(1.0));
+            pl.wr.set_fundamental(self.wr.fundamental());
+            pl.wl.set_fundamental(self.wl.fundamental());
+            pl.wr.set((self.dr + pl.read_off[0]).max(1.0));
+            pl.wl.set((self.dl + pl.read_off[1]).max(1.0));
         }
     }
 
@@ -1118,6 +1214,8 @@ impl Waveguide {
         let tau = [self.design.tau_eff[0] + t1[0] - t0[0], self.design.tau_eff[1] + t1[1] - t0[1]];
         let read = [self.design.read_delay[0] + r1[0] - r0[0], self.design.read_delay[1] + r1[1] - r0[1]];
         self.pitch = hz_set;
+        self.wr.set_fundamental(TWO_PI * hz / fs);
+        self.wl.set_fundamental(TWO_PI * hz / fs);
         self.mot_gain = (TWO_PI * hz / fs) as f32;
         self.mot_pole = libm::exp(-TWO_PI * hz / fs / 8.0) as f32;
         self.tap_pole = libm::exp(-TWO_PI * hz / fs / 16.0) as f32;
@@ -1141,8 +1239,8 @@ impl Waveguide {
             self.dr = read[0];
             self.dl = read[1];
             self.tau_now = tau;
-            self.wr = read3_weights(self.dr);
-            self.wl = read3_weights(self.dl);
+            self.wr.set(self.dr);
+            self.wl.set(self.dl);
         }
         self.sync_plane_weights();
         self.positions();
@@ -1184,8 +1282,8 @@ impl Stage for Waveguide {
             dr_step: 0.0,
             dl_step: 0.0,
             ramp: 0,
-            wr: read3_weights(1.0),
-            wl: read3_weights(1.0),
+            wr: RailRead::new(TWO_PI * f64::from(p.pitch_hz) / fs, 1.0),
+            wl: RailRead::new(TWO_PI * f64::from(p.pitch_hz) / fs, 1.0),
             disp: BiquadDispersion::new(&design.biquad),
             loss: LossFilter::new(&design.loss, fs),
             base_g: design.loss.g as f32,
@@ -1272,8 +1370,10 @@ impl Stage for Waveguide {
         self.dr = self.read_target[0];
         self.dl = self.read_target[1];
         self.tau_now = self.tau_target;
-        self.wr = read3_weights(self.dr);
-        self.wl = read3_weights(self.dl);
+        self.wr.set(self.dr);
+        self.wl.set(self.dl);
+        self.wr.clear();
+        self.wl.clear();
         self.sync_plane_weights();
         self.positions();
     }
@@ -1340,7 +1440,7 @@ impl Resonator for Waveguide {
         let dop_r = self.doppler(self.dr_step);
         let two = self.pol_on && self.pol.is_some();
         // nut end: left rail out -> dispersion -> loss -> reflection -> right rail in
-        let b = dop_l * self.left.read3_with(self.wl.0, &self.wl.1);
+        let b = dop_l * self.wl.read(&self.left);
         let d = self.disp.tick(b);
         let lo = self.loss.tick(d);
         let lo = if self.fret.settled_off() {
@@ -1363,7 +1463,7 @@ impl Resonator for Waveguide {
         // the second plane's nut end
         let mut bh = 0.0f32;
         if two && let Some(pl) = self.pol.as_deref_mut() {
-            bh = dop_l * pl.left.read3_with(pl.wl.0, &pl.wl.1);
+            bh = dop_l * pl.wl.read(&pl.left);
             let dh = pl.disp.tick(bh);
             let loh = pl.loss.tick(dh);
             let loh = if pl.fret.settled_off() {
@@ -1380,11 +1480,11 @@ impl Resonator for Waveguide {
             pl.right.write(if ch.is_finite() { ch } else { 0.0 });
         }
         // bridge end
-        let a = dop_r * self.right.read3_with(self.wr.0, &self.wr.1);
+        let a = dop_r * self.wr.read(&self.right);
         let mut ah = 0.0f32;
         let bridge_force;
         if two && let Some(pl) = self.pol.as_deref_mut() {
-            ah = dop_r * pl.right.read3_with(pl.wr.0, &pl.wr.1);
+            ah = dop_r * pl.wr.read(&pl.right);
             // the bridge couples the planes by a rotation (energy-preserving), then each reflects with its own gain
             let (cr, sr) = self.rot;
             let mv = cr * a + sr * ah;
@@ -1521,9 +1621,9 @@ mod tests {
             for &f1 in &[41.2, 110.0, 440.0, 1760.0] {
                 let d = design_loop(fs, f1, 3e-4, 2, &T60Curve::two_point(100.0, 4.0, 4000.0, 0.8), &[0.0, 1.0]);
                 let w1 = TWO_PI * f1 / fs;
-                let total = read3_phase_delay(d.read_delay[0], w1)
+                let total = rail_read::read_phase_delay(d.read_delay[0], w1, w1)
                     + 0.0
-                    + read3_phase_delay(d.read_delay[1], w1)
+                    + rail_read::read_phase_delay(d.read_delay[1], w1, w1)
                     + 1.0
                     + d.tau_filters;
                 assert!((total - fs / f1).abs() < 1e-8, "fs {fs} f {f1}: {total} vs {}", fs / f1);
