@@ -50,3 +50,4 @@ pub mod urei1176_fit;
 pub mod vx2000;
 pub mod altec436;
 pub mod rca_ba6a;
+pub mod bad_hg2;
