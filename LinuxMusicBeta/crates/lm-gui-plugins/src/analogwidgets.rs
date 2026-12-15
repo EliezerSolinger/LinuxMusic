@@ -97,6 +97,15 @@ pub enum AnalogKnob {
     Ba6aDial,
     Ba6aMeter,
     Ba6aLimit,
+    /// The Manley SLAM!'s threshold, INPUT and OUTPUT knobs: a black bakelite knob on its ring of ticks
+    SlamDial,
+    /// Its SC HZ (FLAT, 100, 200), ATTACK (VF, F, M) and RELEASE (10 ms to 2 s, then CLIP) selectors: small black
+    /// bakelite knobs; each draws its pointer on the figure's stops
+    SlamSc,
+    SlamAttack,
+    SlamRelease,
+    /// Its STEREO LINK (DUAL MONO, STEREO LINK, BOTH & EXT): a chrome lever with three stops
+    SlamLink,
 }
 
 impl AnalogKnob {
@@ -142,6 +151,9 @@ impl AnalogKnob {
             AnalogKnob::Neve73Wing => (40.0, 40.0),
             AnalogKnob::Altec436Volume => (44.0, 44.0),
             AnalogKnob::Ba6aDial | AnalogKnob::Ba6aMeter | AnalogKnob::Ba6aLimit => (56.0, 56.0),
+            AnalogKnob::SlamDial => (40.0, 40.0),
+            AnalogKnob::SlamSc | AnalogKnob::SlamAttack => (26.0, 26.0),
+            AnalogKnob::SlamRelease | AnalogKnob::SlamLink => (34.0, 34.0),
         }
     }
 }
@@ -910,6 +922,27 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
             let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0);
             bakelite(c, center, 25.0, 14.0, (stop - 1.0) * 50.0, enabled)
         }
+        AnalogKnob::SlamDial => bakelite(c, center, 17.0, 12.5, angle as f32, enabled),
+        AnalogKnob::SlamSc => {
+            // FLAT (at -120 degrees), 100 (60), 200 (the top): the stops as the figure has them
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            bakelite(c, center, 11.0, 8.0, [-120.0, 60.0, 0.0][stop], enabled)
+        }
+        AnalogKnob::SlamAttack => {
+            // VF (the top), F (60), M (120)
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            bakelite(c, center, 11.0, 8.0, [0.0, 60.0, 120.0][stop], enabled)
+        }
+        AnalogKnob::SlamRelease => {
+            // Eleven stops, 27 degrees apart: 10 ms at -108 up to 2 s at 135, and CLIP (the figure's DIST) at -135
+            let stop = ((angle as f32 + 135.0) / 27.0).round().clamp(0.0, 10.0) as usize;
+            let pointer = if stop >= 10 { -135.0 } else { -108.0 + 27.0 * stop as f32 };
+            bakelite(c, center, 14.0, 10.0, pointer, enabled)
+        }
+        AnalogKnob::SlamLink => {
+            let stop = ((angle as f32 + 135.0) / 135.0).round().clamp(0.0, 2.0) as usize;
+            slam_lever(c, center, [-70.0, 0.0, 160.0][stop], enabled);
+        }
         AnalogKnob::PultecBar => bar(c, center, 22.0, angle as f32, enabled),
         AnalogKnob::Re201 => aluminium(c, center, 20.0, 12.5, angle as f32, enabled),
         AnalogKnob::Re201Mode => aluminium(c, center, 30.0, 19.0, angle as f32, enabled),
@@ -1006,6 +1039,22 @@ pub fn draw_knob(c: &mut Canvas, knob: AnalogKnob, angle: i32, enabled: bool) {
 }
 
 /// A toggle switch's chrome bat lever out of its bushing at `center`, up or down
+/// A chrome lever from the centre to its tip at `angle` degrees (0 up), for the three-stop switches
+fn slam_lever(c: &mut Canvas, center: (f32, f32), angle: f32, enabled: bool) {
+    let (cx, cy) = center;
+    let tip = polar(center, angle, 12.5);
+    let alpha = if enabled { 255 } else { 150 };
+    c.line((cx + 1.4, cy + 1.8), (tip.0 + 1.6, tip.1 + 2.2), 3.6, Cap::Round, &Paint::Solid(Rgba::alpha(0, 0, 0, 70)));
+    let chrome = Paint::Radial {
+        cx: cx - 1.6,
+        cy: (cy + tip.1) / 2.0 - 3.0,
+        radius: 12.0,
+        stops: vec![(0.0, Rgba::alpha(245, 246, 246, alpha)), (0.5, Rgba::alpha(160, 164, 166, alpha)), (1.0, Rgba::alpha(90, 94, 96, alpha))],
+    };
+    c.line(center, tip, 3.0, Cap::Round, &chrome);
+    c.fill_circle(tip.0, tip.1, 2.6, &chrome);
+}
+
 pub fn draw_toggle(c: &mut Canvas, center: (f32, f32), up: bool) {
     let (cx, cy) = center;
     let tip = (cx, if up { cy - 12.5 } else { cy + 12.5 });

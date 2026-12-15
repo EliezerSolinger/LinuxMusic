@@ -1232,3 +1232,50 @@ CPU em % de um núcleo, estéreo (mono no pitchfamily), 48 kHz, o menor de 8 cor
   do gpui (a exportação de faces `LM_RACK_FACES` só percorre o rack).
 - Em aberto: A/B com esquema (não há); face contra foto (falta uma foto livre do aparelho); a cópia do manual que diz 12AT7
   ou 12AX7 (divergência, nada decidido); o "tilt selector" do texto do manual (não existe no painel: é erro de texto).
+
+## Manley SLAM!, limitador estéreo com OPTO e FET (16/12; id `manley-slam`)
+
+- [x] Motor `analog::manley_slam` (API no topo do arquivo: `ManleySlam::new(taxa, semente, canais)/set(&[esquerda, direita],
+  link)/process/reset/reduction_elop/reduction_fet/out_peak_dbu`; `ManleySlamSettings` por seção; sem alocação no áudio, a
+  biquad e os coeficientes calculados em `set`), plugin `manley-slam` (fora de `ALL`, versão 3 do esquema: 18 parâmetros, duas
+  seções como o painel), face `panels/manley_slam.rs` com `assets-src/manley-slam/faceplate.py` (2U, 760 x 140), testes em
+  `lm-dsp/tests/manley_slam.rs` (16) e `lm-plugins-analog/tests/manley_slam.rs` (19 de contrato e comportamento).
+- Escopo: a linha LINE e os limitadores (INPUT, OPTO com seu SC HZ, FET com ATTACK e RELEASE e a posição CLIP, OUTPUT,
+  estágio de saída, LIMIT esquerda e direita, STEREO LINK). FORA: o pré de microfone e a DI (60 dB, transformador de 2400
+  ohms, phantom, fase, filtro de 100 Hz), a seleção e a atenuação dos VU (a face mostra a saída), a versão Mastering (cinco
+  razões do OPTO, modos do FET, bypass de hardware).
+- Fontes (honestas): o MANUAL do proprietário (rev. 4/21/11, Manley Labs, copiado do site da Adorama; o PDF não ficou no
+  repositório) LIDO: a ordem do sinal (INPUT, OPTO, o FET que sente a saída depois do OUTPUT, o driver 6414W), os passos
+  dos controles (SC HZ FLAT/100/200; ATTACK VF 0,1 ms, F 1 ms, M 10 ms; RELEASE de 10 ms a 2 s, CLIP; STEREO LINK, DUAL MONO,
+  BOTH & EXT; LIMIT; o 'fora' em +26), a regra do link estéreo (com o jumper de fábrica, o STEREO LINK usa só os controles da
+  ESQUERDA sobre a soma), as especificações (ataque do FET cerca de 100 us; ataque do OPTO cerca de 10 ms para 6 dB; liberação
+  do OPTO 2,5 s; razão 10:1; razão do FET acima de 20:1; resposta de 5 Hz a 60 kHz; máximo +32 dBm, +30 dBm em 1 kohm; THD+N
+  abaixo de 0,05 % em 1 kHz; faixa dinâmica 115 dB; impedância de saída 200 ohms; 20 dB de ganho máximo do limitador) e o
+  CLIP ("um soft clip logo abaixo de +18 dBv"). A FIGURA do painel frontal (a página 8 do manual, desenho de linha do
+  fabricante): layout dos dois conjuntos de controles (ESQUERDA e DIREITA, cada um com SOURCE, INPUT, OUTPUT, ELOP, FET,
+  SC HZ, ATTACK, RELEASE e LIMIT LEFT/RIGHT), os dois VU, as duas escadas de LED, a placa com MANLEY e SLAM!, as chaves, e as
+  legendas: ELOP e FET 6, 12, 20, 26 (que dão a escala do limiar); RELEASE 10, 25, 50, 75 ms, .1, .2, .5, 1, 1,5 e 2 s e DIST
+  (o CLIP); ATTACK VF, F, M; SC HZ FLAT, 100, 200. Não há ESQUEMA impresso no manual, e não achamos esquema publicado: por isso
+  NÃO HÁ netlist `spice/` nem A/B contra o ngspice para esta unidade (a regra das unidades com esquema). DEDUZIDOS (nossos):
+  as constantes de tempo dos detectores (detector RMS de 5 ms; ataque de 20 ms, que dá 6 dB em 9,9 ms para um alvo de 18 dB,
+  como a especificação), a liberação como o tempo de volta a 90 % (2,5 s do OPTO; a posição lida no dial), os joelhos (6 dB no OPTO, 2 dB no
+  FET), a razão do FET 40:1, a escala entre os 6 e os 26 (interpolada entre as legendas), o ruído (-85 dBu em 20 kHz: os 115
+  dB abaixo do máximo de +30 dBu), o estágio de saída (cortado em 36 V de pico, o máximo de +30 dBu), o CLIP (clip4 em 11,2 V
+  de pico, o '+18 dBv'), o passa-alta de 5 Hz, a soma das duas metades na STEREO LINK e o maior dos dois na BOTH & EXT, e a
+  bolha de 6 kHz (+4 dB, Q 1) do SC 200. Os dBm do manual são lidos como dBu (2 dB de diferença não modelada).
+- Diferenças da face contra o manual, declaradas: o manual tem 11 posições numeradas de RELEASE, a figura imprime 10 números e
+  DIST: usamos as 10 da figura mais o CLIP (11 posições). O CLIP é a posição DIST. O acabamento (cor) da placa NÃO é verificado:
+  a única fonte é um título de anúncio de segunda mão ("purple", Reverb), e a placa roxa escura é provisória até achar uma
+  foto licenciada. As chaves SOURCE, VU select e VU atenuador são desenhadas nas posições da figura (LINE, O/P, 0 dB), não são
+  parâmetros. O LIMIT esquerda e direita são duas chaves no painel e um parâmetro cada (`limit`, `limit_r`).
+- Medições (`lm-dsp/tests/manley_slam.rs`, 16 testes): unidade a -20 dBu com erro de 0,3 dB; resposta plana de 20 Hz a 20 kHz
+  (0,3 dB) e -3 dB em 5 Hz; THD 0,0002 % em +4 dBu (o máximo do manual: 0,05 %); OPTO em 6 dB em 9,9 ms (manual: cerca de 10 ms);
+  10:1 do OPTO (9,05 dB em 16 dBu com limiar em 6, contra 9,0); liberação do OPTO 2,51 s a 90 % (manual 2,5 s); ATAQUE do FET
+  VF 20,9 dB em 1 ms contra 12,2 dB em F e 1,8 dB em M; liberação do FET (50 ms, 0,5 s e 1,5 s voltam a 90 % no tempo do
+  marco); STEREO LINK: a soma dá 16,2 dB (contra 21,6 de um lado só) e a BOTH & EXT dá o maior; DUAL MONO com seções
+  separadas; LIMIT desligado passa o sinal; ganho de entrada e saída de ±6 dB; CLIP suave (+30 dBu entram e saem em 20,1 dBu,
+  abaixo de +10 dBu sem mudança); saída máxima +29,4 dBu em +30 dBu de entrada; ruído -84,2 dBu.
+- Custo (plugin, estéreo, 48 kHz, `lm-plugins-analog/tests/manley_slam.rs::cost`): 0,18 a 0,36 % de um núcleo (meta: menos de 3 %).
+- Pendências: o pré de microfone e a DI (e o SOURCE real); a versão Mastering; a cor da placa (foto licenciada); o VU select
+  e o atenuador do VU (só na face); a 11ª posição de liberação que o texto menciona e a figura não imprime; a integração com a mesa (não
+  registrado em `ALL`, como as demais unidades novas).

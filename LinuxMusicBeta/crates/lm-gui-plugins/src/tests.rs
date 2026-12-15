@@ -919,6 +919,11 @@ fn rca_ba6a(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn manley_slam(cx: &mut TestAppContext) {
+    effect(cx, &lm_plugins_analog::manley_slam::DESCRIPTOR);
+}
+
+#[gpui::test]
 fn bad_hg2(cx: &mut TestAppContext) {
     effect(cx, &lm_plugins_analog::bad_hg2::DESCRIPTOR);
 }
