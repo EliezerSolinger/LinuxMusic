@@ -34,10 +34,16 @@
 //! major third (4 semitones, ratio 1.26), a musical start for a harmoniser (the originals' values are set explicitly in
 //! the A/B cases).
 //!
-//! Latency (reported truly, so the host keeps the dry side in step): the vocoders' n − n/overlap (1536, 3840), the
-//! AM's half ring (2^(size+4): 256 at size 4), the TAP's ring less its mean tap offset (the ring is 8013 samples at
-//! 48 kHz; the original's own report is half of that, a defect of its `latency` output that this port does not copy).
-//! The TAP's taps wander between the ring's length and length minus twice its depth, so the figure is the mean.
+//! Latency (reported truly, so the host keeps the dry side in step; measured by noise correlation at no shift and
+//! asserted equal in tests/low_latency.rs): the vocoders' whole frame (2048, 4096; the originals report n − n/overlap,
+//! 1536 and 3840, short of the delay they have), the AM's whole ring offset (2^(size+5): 512 at size 4; the original
+//! reports half), the TAP's ring less the mean tap offset and the frame of the write (the ring is 8013 samples at
+//! 48 kHz, so 8012 at no shift; the original's own report is half of the ring, a defect that this port does not copy).
+//! The TAP's taps wander between the ring's length and length minus twice its depth, so the figure is the mean, and it
+//! depends on the semitone (the rate): the latency is read when the unit is built, from the state's semitone and rate
+//! (granular at the default +4: 6971). A semitone changed afterwards does not change the number the host holds (the
+//! change of that parameter moves the mean tap offset, and so the true delay, without a rebuild): the host's dry side
+//! is exact for the built state only. The vocoders' and the AM's delay do not depend on the knobs.
 //!
 //! Parameters (the state's keys, their ranges and defaults): `mode` (choice: phase, hq, granular, am; default granular,
 //! the mode whose level holds across sample rates at the default shift: the phase vocoders' level depends on where the
@@ -52,11 +58,11 @@
 //! shift of the first voice in semitones.
 //!
 //! LOW LATENCY (`lowLatency`, off by default; off is the sound above, bit for bit): the windows are shorter, and the
-//! latency reported is the true one of the mode (granular at the default shift, 6972 samples, 145 ms, becomes 2048,
+//! latency reported is the true one of the mode, off or on (granular at the default shift, 6971 samples, 145 ms, becomes 2048,
 //! 42.7 ms; the others below):
-//! - `phase`: 1024-point frames at 4x overlap (a delay of 1024, not 2048; the off mode reports 1536): bins are twice as wide (47 Hz), so the bass
+//! - `phase`: 1024-point frames at 4x overlap (a delay of 1024, not 2048): bins are twice as wide (47 Hz), so the bass
 //!   is less resolved, which smears low notes and adds the phasiness of the vocoder below about 150 Hz;
-//! - `hq`: 2048 points at 8x (a delay of 2048, not 4096; the off mode reports 3840): the same resolution as `phase`, half the overlap, which is
+//! - `hq`: 2048 points at 8x (a delay of 2048, not 4096): the same resolution as `phase`, half the overlap, which is
 //!   half the work of the original and less of its smoothness;
 //! - `granular`: the taps read the ring nearer its write head, at a fixed mean age of 2048 samples (42.7 ms) instead of
 //!   `ring - depth` (6972 at the default +4 semitones, 4007 at the octave): the sweep, its crossfade and its rate are
@@ -65,9 +71,9 @@
 //!   semitones (the depth is at most 2045, 51 % of the rate; down to the octave is whole);
 //! - `am`: the buffer size is at most 3 (the ring offset 256, not 512 at the default 4; the knob above 3 is held there).
 //!
-//! The latency the low latency mode reports is the delay measured on a noise burst at no shift (the vocoder's whole
-//! frame, the AM's whole ring offset), which is more than the figures above that the originals report (`n - n/overlap`,
-//! half the offset): the off mode keeps reporting those. The click test of `tests/low_latency.rs` prints both.
+//! The latency reported, off or on, is the delay measured on a noise burst at no shift (the vocoder's whole frame, the
+//! AM's whole ring offset), which is more than the figures the originals report (`n - n/overlap`, half the offset).
+//! The click test of `tests/low_latency.rs` prints both.
 //!
 //! Settings: the original's LADSPA host reads its controls once per block; the port refreshes its settings on a
 //! 256-frame grid counted from the build (the renderer's blocks), so the granular mode's wandering phase is the
@@ -639,7 +645,8 @@ impl Tap {
         if self.low {
             return self.low_latency() as u32;
         }
-        (self.buflen as f32 - self.depth).max(0.0).round() as u32
+        // (a tap at offset n returns the sample written buflen - 1 - n frames ago: the mean of the sweep is offset `depth`)
+        (self.buflen as f32 - self.depth).max(1.0).round() as u32 - 1
     }
 
     /// The original's `read_buffer`: its unsigned arithmetic wraps (a read past the ring's end comes round to its start)
@@ -769,11 +776,6 @@ impl Am {
         self.last_inc = self.gain_inc;
     }
 
-    /// The latency: half the ring offset
-    fn latency(&self) -> u32 {
-        self.delay_ofs / 2
-    }
-
     #[inline]
     fn step(&mut self, x: f32) -> f32 {
         let mask = self.delay_mask;
@@ -882,17 +884,9 @@ impl Engine {
         }
     }
 
-    fn latency(&self) -> u32 {
-        match self {
-            Engine::Vocoder(v) => v.latency as u32,
-            Engine::Tap(t) => t.latency(),
-            Engine::Am(a) => a.latency(),
-        }
-    }
-
     /// The delay the engine really has, measured on a noise burst at no shift: the vocoder's whole frame, the AM's whole
     /// ring offset (the numbers the LADSPA originals report are `n - n / overlap` and half the offset: short of it), the
-    /// TAP's ring less the mean offset of its taps. The low latency mode reports these
+    /// TAP's ring less the mean offset of its taps and the one frame of the write. The unit reports these, off or on
     fn true_latency(&self) -> u32 {
         match self {
             Engine::Vocoder(v) => v.n as u32,
@@ -950,7 +944,7 @@ impl Pitch {
             low,
         };
         unit.begin_block();
-        unit.latency = if low { unit.voices[0][0].true_latency() } else { unit.voices[0][0].latency() };
+        unit.latency = unit.voices[0][0].true_latency();
         unit
     }
 

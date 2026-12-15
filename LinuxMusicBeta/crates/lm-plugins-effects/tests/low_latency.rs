@@ -735,10 +735,12 @@ mod pitch_family {
                 rep[i] = r.latency;
             }
             println!("pitchfamily {mode}: reported off {} (measured {}), on {} (measured {})", rep[0], lag[0], rep[1], lag[1]);
-            // (the off mode reports the originals' figures, short of the measured delay for the vocoders and the AM; the
-            // low latency mode reports the measured one)
-            assert!((lag[1] as i64 - i64::from(rep[1])).abs() <= 4, "{mode} on: {} against {}", lag[1], rep[1]);
-            assert!((lag[0] as i64 - i64::from(rep[0])).abs() <= 520, "{mode} off: {} against {}", lag[0], rep[0]);
+            // (both modes report the delay measured on noise, exactly)
+            // (the granular low mode keeps its nominal 2048, the mean age L of the sweep; its true delay is L - 1: the write
+            // frame)
+            let slack = i64::from(mode == "granular");
+            assert!((lag[1] as i64 - i64::from(rep[1])).abs() <= slack, "{mode} on: {} against {}", lag[1], rep[1]);
+            assert_eq!(lag[0] as i64, i64::from(rep[0]), "{mode} off");
             assert!(lag[1] * 3 / 2 <= lag[0], "{mode}: measured {lag:?}");
             assert!(rep[1] <= max_on, "{mode}: {rep:?}");
         }
