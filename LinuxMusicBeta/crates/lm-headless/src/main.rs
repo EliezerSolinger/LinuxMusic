@@ -37,6 +37,22 @@ use lm_session::folder::ProjectFolder;
 use lm_session::{DeviceSetup, Session, SessionConfig, internal_plugins};
 use lm_state::{Value, from_json, to_json};
 
+/// Reads and drops everything until the end of the input, in a buffer of its own size: whatever the input holds (an
+/// endless one, `/dev/zero`, a pipe somebody keeps writing to) takes no memory. (`read_to_end` into a `Vec` grew to the
+/// machine's memory on such an input: a server started with `< /dev/zero` took 4 GB in six seconds.)
+fn drain(input: &mut impl Read) -> std::io::Result<u64> {
+    let mut buf = [0u8; 4096];
+    let mut total = 0u64;
+    loop {
+        match input.read(&mut buf) {
+            Ok(0) => return Ok(total),
+            Ok(n) => total += n as u64,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
 fn usage() -> ! {
     eprintln!(
         "usage:\n  lm-headless render <project> <out.wav> [--from S] [--to S] [--tail SECONDS]\n  lm-headless render <project> \
@@ -316,8 +332,7 @@ fn serve(args: &[String]) -> Result<()> {
         eprintln!("serving as the machine's server; `app.shutdown` stops it");
     } else {
         std::thread::spawn(move || {
-            let mut sink = Vec::new();
-            let _ = std::io::stdin().read_to_end(&mut sink);
+            let _ = drain(&mut std::io::stdin());
             let _ = tx.send(());
         });
         eprintln!("serving; close the standard input to stop");
@@ -461,5 +476,28 @@ mod tests {
     #[test]
     fn a_bad_normalize_is_refused() {
         assert!(request_from_args(&args(&["p", "o", "--normalize", "loud"]), "o").is_err());
+    }
+}
+
+#[cfg(test)]
+mod drain_tests {
+    use super::drain;
+
+    /// An input that never holds more than a block at a time, and ends after `left` bytes
+    struct Zeros(u64);
+
+    impl std::io::Read for Zeros {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = (buf.len() as u64).min(self.0) as usize;
+            buf[..n].fill(0);
+            self.0 -= n as u64;
+            Ok(n)
+        }
+    }
+
+    #[test]
+    fn the_stdin_watch_reads_and_drops_it_all() {
+        assert_eq!(drain(&mut Zeros(300 << 20)).unwrap(), 300 << 20);
+        assert_eq!(drain(&mut Zeros(0)).unwrap(), 0);
     }
 }
