@@ -173,7 +173,7 @@ fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
     let rate = f64::from(cx.spec.sample_rate);
     let low_latency = lowlat::read(&view)?;
     let units = (0..usize::from(cx.channels).max(1)).map(|_| DynaComp::with_low_latency(rate, low_latency)).collect();
-    let fade = Fade::new(cx.spec.max_block as usize, cx.spec.sample_rate);
+    let fade = Fade::new(cx.spec.max_block, cx.spec.sample_rate);
     let mut p = DynaCompProcessor { units, knobs, low_latency, old: Vec::new(), fade };
     p.apply();
     Ok(Box::new(p))
