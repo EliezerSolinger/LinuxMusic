@@ -15,6 +15,8 @@ const HZ: f32 = 82.41;
 const LEAD: usize = 384;
 /// Frames of the strike that are measured
 const STRIKE: usize = 4_800;
+/// Frames of silence after the damper, so the string's ring is gone (see `sounding`).
+const SETTLE: usize = 24_000;
 /// Frames the onset is looked for in, and the share of the envelope's largest value that marks it (see `onset`).
 const ONSET_WINDOW: usize = 960;
 const ONSET_FRACTION: f64 = 0.25;
@@ -54,6 +56,10 @@ fn sounding() -> Waveguide {
     // damped only now: the state's envelope (which decides whether a re-termination glides) is still above the
     // threshold at the strike, the amplitude is not
     w.damp(1.0);
+    // and let the felt do its work: at its T60 of 0.08 s the ring is 375 dB down after half a second (eight milliseconds
+    // would leave it 6 dB down, at the size of the strike itself, and a contact against a moving string is a nonlinear
+    // thing: the same exciter lands differently on strings that ring differently)
+    silent_frames(&mut w, SETTLE);
     w
 }
 

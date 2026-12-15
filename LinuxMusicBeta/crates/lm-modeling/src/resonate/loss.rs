@@ -42,19 +42,23 @@ pub struct T60Curve {
     hz: [f32; T60_POINTS],
     s: [f32; T60_POINTS],
     n: u8,
-    /// The loss law above the curve's data (see [`DEFAULT_HF_B2`]).
-    hf_b2: f32,
+    /// The loss law above the curve's data (see [`DEFAULT_HF_B3`]).
+    hf_b3: f32,
 }
 
-/// Visco-elastic growth of the decay rate above the curve's data, `sigma = 6.91 / T60` (1/s) increasing by
-/// `b2 omega^2` (`omega` in rad/s), the second term of the standard string damping law `sigma(omega) = b1 + b2 omega^2`
-/// (Chaigne and Askenfelt, "Numerical simulations of piano strings. I", JASA 95(2), 1112-1118, 1994; Valette and
-/// Cuesta, "Mecanique de la corde vibrante", Hermes 1993; Bank and Valimaki, IEEE SPL 10(1), 2003). `6.25e-9 s` is the
-/// value this code has carried for a steel string, from Chaigne and Askenfelt's piano-string fit **[not re-checked
-/// against the paper; no measurement for a wound bass string exists in this repository: a `StringSet` carries its own
-/// value (`hf_b2`) and until one is measured every set carries this one: [guess]]**. The constant and air (`sqrt`)
-/// terms are in the curve's data below its last point; only the growth is added.
-pub const DEFAULT_HF_B2: f32 = 6.25e-9;
+/// Frequency-dependent growth of the decay rate above the curve's data: `sigma = 1/tau = b1 + b3 omega^2`, `sigma` in 1/s
+/// and `omega` in rad/s, the law of Chaigne and Askenfelt's damped stiff-string equation: the two odd-order time
+/// derivatives of their Eq. (1) "simulate a frequency-dependent decay rate of the form `sigma = 1/tau = b1 + b3 omega^2`"
+/// (Eq. 3; A. Chaigne and A. Askenfelt, "Numerical simulations of piano strings. I", JASA 95(2), 1112-1118, 1994, p.
+/// 1113, which also says the law is "only a fair approximation" and that the constants came from experimental values
+/// by curve fitting). The numerical `b1`, `b3` of piano strings are in their Part II (JASA 95(3), 1631-1640, 1994),
+/// which could not be fetched here. This code carries `b3 = 6.25e-9 s` from an earlier reading of it for a steel
+/// string **[not re-checked; no measurement of a wound or flat bass string was found in any source reached (the
+/// fetched part of the literature: Chaigne and Askenfelt Part I; Valette and Cuesta; Bank and Valimaki give the law and
+/// the filter design, not bass-string values): a `StringSet` carries its own value (`hf_b3`) and until one is
+/// measured every set carries this one: [guess]]**. The constant `b1` and the air terms are in the curve's data below its
+/// last point; only the growth is added.
+pub const DEFAULT_HF_B3: f32 = 6.25e-9;
 
 impl T60Curve {
     /// The same T60 at every frequency.
@@ -63,7 +67,7 @@ impl T60Curve {
         let mut s = [0.0; T60_POINTS];
         hz[0] = 1.0;
         s[0] = seconds;
-        Self { hz, s, n: 1, hf_b2: DEFAULT_HF_B2 }
+        Self { hz, s, n: 1, hf_b3: DEFAULT_HF_B3 }
     }
 
     /// Two points.
@@ -74,7 +78,7 @@ impl T60Curve {
         s[0] = s_a;
         hz[1] = hz_b;
         s[1] = s_b;
-        Self { hz, s, n: 2, hf_b2: DEFAULT_HF_B2 }
+        Self { hz, s, n: 2, hf_b3: DEFAULT_HF_B3 }
     }
 
     /// From ascending `(Hz, seconds)` points (at most 8 are kept).
@@ -87,18 +91,18 @@ impl T60Curve {
             s[i] = points[i].1;
             i += 1;
         }
-        Self { hz, s, n: i as u8, hf_b2: DEFAULT_HF_B2 }
+        Self { hz, s, n: i as u8, hf_b3: DEFAULT_HF_B3 }
     }
 
-    /// The same curve with another loss law above its data (`b2`, seconds: see [`DEFAULT_HF_B2`]).
-    pub const fn with_hf_b2(mut self, b2: f32) -> Self {
-        self.hf_b2 = b2;
+    /// The same curve with another loss law above its data (`b2`, seconds: see [`DEFAULT_HF_B3`]).
+    pub const fn with_hf_b3(mut self, b2: f32) -> Self {
+        self.hf_b3 = b2;
         self
     }
 
     /// The loss law's `b2` above the curve's data.
-    pub fn hf_b2(&self) -> f32 {
-        self.hf_b2
+    pub fn hf_b3(&self) -> f32 {
+        self.hf_b3
     }
 
     /// T60 in seconds at `hz`.
@@ -150,7 +154,7 @@ impl T60Curve {
             }
         }
         pts[..m].sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut out = Self { hz: [0.0; T60_POINTS], s: [0.0; T60_POINTS], n: m as u8, hf_b2: self.hf_b2 };
+        let mut out = Self { hz: [0.0; T60_POINTS], s: [0.0; T60_POINTS], n: m as u8, hf_b3: self.hf_b3 };
         for i in 0..m {
             let hz = pts[i].0;
             out.hz[i] = hz;

@@ -16,7 +16,7 @@ pub mod waveguide;
 
 pub use dispersion::{Dispersion, DispersionFit};
 pub use eks::Eks;
-pub use loss::{DEFAULT_HF_B2, LossFilter, LossFit, T60Curve};
+pub use loss::{DEFAULT_HF_B3, LossFilter, LossFit, T60Curve};
 pub use modal::{MAX_MODES, ModalBank, ModalParams, ModeSpec};
 pub use waveguide::{DesignTable, LoopDesign, StringParams, TuningGrid, Waveguide, design_loop, design_loop_biquad};
 pub use age::{AgeLaw, BeatBank};

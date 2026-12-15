@@ -130,7 +130,7 @@ slides, muting and ghost fills, finger alternation and pick direction. Bowed str
   bilinear map (`LossFit::at_rate`): the same problem at every rate, and a shape that lives below 300 Hz stays a
   well-conditioned fit at 192 kHz. Passive by construction (gain from the peak, pole-angle probes), with a dense floor
   of loss above the highest partial so no band can ring. (3) Above the curve's last point (at least 4 kHz) the asked
-  T60 follows the standard string damping law, `sigma = 6.91/T60` growing by `b2 omega^2`, `b2 = 6.25e-9 s`
+  T60 follows the standard string damping law, `sigma = 6.91/T60` growing by `b3 omega^2`, `b3 = 6.25e-9 s`
   (Chaigne and Askenfelt, JASA 95(2) 1112-1118, 1994; Valette and Cuesta 1993; Bank and Valimaki, IEEE SPL 10(1) 2003); below
   the fundamental the loop loses at least 0.8x the fundamental's loss (no DC mode). Numbers (keys 28-79, 44.1-192
   kHz, 15 partials up to 5 kHz): fundamental T60 within 2.8 % of the curve in the design (0.3 % typical), partials
@@ -156,12 +156,26 @@ slides, muting and ghost fills, finger alternation and pick direction. Bowed str
   position is the live parameter `pluck_at` (a fraction of the string from the bridge, 0.02 to 0.30, default 0.09), not
   a three-way choice. A project saved before keeps its sound (`upgrade_6`: roundwound where it said nothing, the choice
   becomes the value the name stood for). Open: the visual face still writes the old choice and has no label for
-  `stock` (lm-gui-plugins); per-string-type `b2` values (below) are not measured.
+  `stock` (lm-gui-plugins); per-string-type `b3` values (below) are not measured.
+- Sources searched (15/12): Chaigne and Askenfelt Part I (JASA 95(2) 1112-1118, 1994) gives the law `sigma = 1/tau =
+  b1 + b3 omega^2` (its Eq. 3, the coefficient is `b3`, not `b2`) and says the constants came from fits to
+  measurements; the numbers are in Part II (JASA 95(3) 1631-1640), which could not be fetched, so `6.25e-9 s` stays
+  `[not re-checked]` and no wound-string value was found anywhere reached. For the SR506's balance pot: the pots sold
+  for it are 250 kohm linear with a centre detent (CTS balance-blend; Goeldo and Sadowsky M/N), the wiring and track
+  curves are not published in the pages reached, so the taper in `circuit::blend_resistance` stays `[guess]`.
+- The slap onset in `exciter_pitch_change` (the 4-semitone case, 14 frames against 12) was the test's premise, not the
+  string: `sounding()` damped the string and struck it 8 ms later, claiming "its amplitude is gone", but at the felt's
+  T60 of 0.08 s the ring is only 6 dB down after 8 ms, at the size of the strike (0.4 of a 0.75 peak), and a contact
+  against a moving string is nonlinear (the slap's force rose in 100 frames on one string and 16 on the other). The
+  string now settles for 0.5 s after the damper (375 dB down): the strikes then differ by 7 frames at 4 semitones, under
+  the 9 the shorter rails of the glide give (26 % of 0.7 ms) and under the unchanged bound of 12.
+- The first build of a string set is a session operation (`session.building`), visible after 200 ms, and the main
+  thread is held 8 ms at most (`lm-session/tests/bass_loading.rs`: a 5 s build of a heavy-gauge, one-step-down set).
 
 ### The fit's numbers are numerical-method parameters, not physics
 
 The values in `waveguide.rs` and `loss.rs` that shape the loss fit steer an optimiser; none is a property of a string.
-The physics is in the curve asked (the T60 points), the visco-elastic law above them (`T60Curve::hf_b2`, with its
+The physics is in the curve asked (the T60 points), the visco-elastic law above them (`T60Curve::hf_b3`, with its
 source and its `[guess]` flag for wound strings) and the passivity bound. What each setting is for, and the measured
 sensitivity (design level, keys 28-79, 44.1-192 kHz, fundamental error / rate spread / key step):
 

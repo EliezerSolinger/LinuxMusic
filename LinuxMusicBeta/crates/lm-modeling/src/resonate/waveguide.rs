@@ -248,13 +248,13 @@ fn extension_start(curve: &T60Curve) -> f64 {
 }
 
 /// The T60 the loop is designed to at `f`: the curve, and above its last point (at least `HF_START_HZ`) the continued
-/// fall by the visco-elastic law (`T60Curve::hf_b2`): a string keeps losing more as the frequency rises, and with the loop's
+/// fall by the visco-elastic law (`T60Curve::hf_b3`): a string keeps losing more as the frequency rises, and with the loop's
 /// reads lossless a flat end of the curve would leave the top of the band a nearly lossless place.
 fn extended_t60(curve: &T60Curve, f: f64) -> f64 {
     let last = extension_start(curve);
     if f > last {
         let (w, wl) = (TWO_PI * f, TWO_PI * last);
-        LN_1000 / (LN_1000 / curve.at(last) + f64::from(curve.hf_b2()) * (w * w - wl * wl))
+        LN_1000 / (LN_1000 / curve.at(last) + f64::from(curve.hf_b3()) * (w * w - wl * wl))
     } else {
         curve.at(f)
     }

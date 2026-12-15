@@ -287,6 +287,14 @@ impl Default for WiringControls {
 /// for the M/N taper of a balance pot with a centre detent: it is nearly a short over the first part of the travel
 /// and climbs steeply after, `1 Gohm * (1 - p)^4`, so against an amplifier input of a megohm the far pickup is
 /// down 60 dB at the end of the travel and down 6 dB a third of the way in **[guess: the values of the pot]**.
+///
+/// What a search of the literature and the parts catalogues found (15/12): the balance (blend) pots sold for this are
+/// 250 kohm, linear taper, split shaft, with a centre detent (the CTS "Balance-Blend" pot, Philadelphia Luthier Tools
+/// listing; the Goeldo and Sadowsky "M/N" 250k balance pots, Thomann), and a bass forum describes a blend pot as two
+/// stacked volume pots whose result at the centre depends on the taper. No source reached gives the pot's lug wiring or the
+/// curve of its two tracks, so the stand-in stays a guess; a faithful one is two 250 kohm linear tracks, each with its
+/// share to ground (a divider per gang, which the network does not have: a shunt on the shared hot node would short
+/// it).
 pub fn blend_resistance(p: f32) -> f64 {
     let q = f64::from(1.0 - p.clamp(0.0, 1.0));
     let q2 = q * q;
