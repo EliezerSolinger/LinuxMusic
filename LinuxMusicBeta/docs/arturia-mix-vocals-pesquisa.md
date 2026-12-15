@@ -208,3 +208,16 @@ Não existe hoje (verificado por listagem de arquivos): detector de afinação, 
 
 ## Glossário
 Auto Set = calibração automática; Retune Speed = velocidade de reafinação; Formant = formante; Delta = só o que é removido; Smooth = supressão dinâmica de ressonância; Ducker = abaixa o reverb quando a voz toca; Ping Pong = ecos alternando L/R; GR = redução de ganho; A/B = dois ajustes comparáveis; Tilt = inclinação espectral.
+
+## Resposta do estágio 0 (2026-12-15)
+
+**Pergunta aberta 1, "contêiner de plugin composto?": não existe contêiner/grafo no novo core, e não precisa.** Um plugin é um
+`Descriptor` + um `Effect` (`lm-plugins-effects/src/effect.rs`) e o `EffectProcessor` o roda em pedaços de 32 amostras; os efeitos
+que juntam vários blocos (`polish`: split em 4 bandas, compressores, estágio harmônico, limitador; as pilhas de amplificador)
+simplesmente guardam os blocos de `lm-dsp` como campos de uma só struct. O `vocalchain` faz o mesmo: UM plugin, UM processador
+que possui todos os blocos (compressor `CompressorPlugin`, porta/expansor `ChannelGate`, reverb `ReverbSc`, atrasos `MonoDelay`,
+saturador `Stage`, biquads de `rbj`), tudo construído em `build()`, nada alocado no caminho de áudio, e os módulos ligam/desligam por
+fade de 10 ms. As escolhas (caráter, perfil, voz, tipo de distorção) são campos (reconstroem o processador, que adota o som do
+anterior); o resto são parâmetros com glide. Consequências para os estágios seguintes: Smooth e Pitch entram como novos campos da
+mesma struct; não há "troca de motor por módulo" em tempo de execução (a pergunta 6 foi resolvida como "curvas fixas num só motor").
+Detalhes, custo e o que falta: `docs/vocalchain.md`.
