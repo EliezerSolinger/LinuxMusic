@@ -541,6 +541,31 @@ fn a_stale_build_is_refused() {
 }
 
 #[test]
+fn a_latency_request_renews_the_processor_and_keeps_the_latency_until_the_new_one_is_ready() {
+    // What the session does for `PluginRequest::LatencyChanged`: `renew` (the request carries no number, and the
+    // processor lives on the audio thread), never `latency_changed(.., 0)`, which aligned the node's feeds to a latency of
+    // 0 while its processor kept its own
+    let plugins = plugins();
+    let mut doc = new_doc(&plugins);
+    let ch = add_channel(&mut doc);
+    let d = insert(&mut doc, ch, delay(20));
+    let key = NodeKey::Insert(d);
+    let mut h = Harness::new(&plugins);
+    let c = h.settle(doc.root());
+    assert_eq!(c.nodes.iter().find(|n| n.key == key).unwrap().latency, 20);
+    assert!(h.core.renew(key));
+    let c = h.compile(doc.root());
+    assert!(c.builds.iter().any(|b| b.node == key), "a new processor is asked for");
+    assert!(c.replacing.contains(&key));
+    assert_eq!(c.nodes.iter().find(|n| n.key == key).unwrap().latency, 20, "the old processor's latency until then");
+    // Built: the new processor's latency is the one read from it
+    h.build_all();
+    let c = h.settle(doc.root());
+    assert_eq!(c.nodes.iter().find(|n| n.key == key).unwrap().latency, 20);
+    assert!(c.builds.is_empty());
+}
+
+#[test]
 fn inserts_sit_at_their_points() {
     let plugins = plugins();
     let mut doc = new_doc(&plugins);
