@@ -52,6 +52,12 @@ fn writable(s: &Session) -> bool {
 
 pub static ACTIONS: &[ActionSpec] = &[
     ActionSpec {
+        id: "clip.slip",
+        label: "action.clip.slip",
+        run: |s, p| s.slip_items(&nodes(p, "items")?, int(p, "frames", 0)),
+        enabled: writable,
+    },
+    ActionSpec {
         id: "clip.crop_to_take",
         label: "action.clip.crop_to_take",
         run: |s, p| s.crop_to_take(node(p, "item")?),
@@ -239,6 +245,41 @@ impl Session {
             }
         }
         best.map(|(_, k)| k)
+    }
+
+    /// Slips the content of audio items by `frames` (positive: the sound moves later inside the item, the item itself
+    /// stays): every take's source offset moves back by that much. One undo step. All or nothing: a take that would
+    /// start before its file's first frame refuses (`clip.slip.outside`); items that are not audio are errors
+    /// (`clip.takes.not_audio`)
+    pub fn slip_items(&mut self, items: &[NodeId], frames: i64) -> Result<()> {
+        if frames == 0 {
+            return Ok(());
+        }
+        let mut plan: Vec<(NodeId, i64)> = Vec::new();
+        for id in items {
+            let v = self.document().find(*id).ok_or_else(|| Error::new("action.no_such_node"))?;
+            if v.get("kind").and_then(Value::as_text) != Some("audio") {
+                return Err(Error::new("clip.takes.not_audio"));
+            }
+            for lane in v.get("lanes").map(|l| l.items().collect::<Vec<_>>()).unwrap_or_default() {
+                let Some(lane_id) = lane.get("id").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok()) else {
+                    continue;
+                };
+                let now = int(lane, "sourceOffset", 0);
+                if now - frames < 0 {
+                    return Err(Error::new("clip.slip.outside"));
+                }
+                plan.push((lane_id, now - frames));
+            }
+        }
+        self.document_mut()
+            .transact(Label::new("action.clip.slip"), |e| {
+                for (lane, offset) in &plan {
+                    e.set(*lane, &[PathStep::key("sourceOffset")], Value::int(*offset))?;
+                }
+                Ok(())
+            })
+            .map(|_| ())
     }
 
     /// Keeps only the take an audio item plays and drops the others (REAPER's "crop to active take"): one undo

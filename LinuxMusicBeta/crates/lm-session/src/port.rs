@@ -134,6 +134,23 @@ fn list_folder(
         }
         let kind = kind_of(&path);
         let file_type = crate::browser::file_type(&path);
+        // The project's files are content-addressed (`<hash>.wav`): what the user sees is the name the take or the
+        // import was given, kept beside the file (`<hash>.name`); the sidecars themselves are not listed
+        let mut name = name;
+        let mut shown_for: Option<String> = None;
+        if page == BrowsePage::ProjectFiles && kind != EntryKind::Folder {
+            let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext == "name" || ext == "peaks" || name.ends_with(".recording.json") || ext == "midilog" {
+                continue;
+            }
+            if let Ok(given) = std::fs::read_to_string(path.with_extension("name")) {
+                let given = given.trim();
+                if !given.is_empty() {
+                    shown_for = Some(name.clone());
+                    name = format!("{given}.{ext}");
+                }
+            }
+        }
         if page == BrowsePage::Samples && kind != EntryKind::Folder && !file_type.is_some_and(|t| t.sample) {
             continue;
         }
@@ -159,6 +176,9 @@ fn list_folder(
                         && let Ok(v) = Value::real(seconds)
                     {
                         info = info.with("seconds", v);
+                    }
+                    if let Some(file) = &shown_for {
+                        info = info.with("file", Value::text(file.as_str()));
                     }
                     match file_type {
                         Some(t) => crate::browser::with_opener(info.with("type", Value::text(t.name)), t.name),

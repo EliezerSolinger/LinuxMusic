@@ -501,3 +501,34 @@ fn exploding_the_takes_makes_a_track_per_take() {
     assert_eq!(s.document().root().get("tracks").map_or(0, Value::len), tracks);
     assert!(s.document().find(item).is_some());
 }
+
+/// The Library's "Do projeto" lists a take by the name it was given ("Guitar-1.wav"), not by its hash, and does not
+/// list the sidecars
+#[test]
+fn the_project_files_list_shows_the_takes_readable_name() {
+    use lm_port::{BrowsePage, CorePort, Finished, Pending};
+    let dir = TempDir::new("rw-library");
+    let mut s = recording_session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let a = audio_track(&mut s, "Guitar", &[1], true);
+    settle(&mut s);
+    s.record(None).expect("record");
+    run_for(&mut s, Duration::from_millis(600));
+    s.stop();
+    wait_until(&mut s, "the take", |s| items(s, a).len() == 1);
+    let mut port = lm_session::LocalPort::new(s);
+    let Pending::Ready(Ok(roots)) = port.browse(BrowsePage::ProjectFiles, None, false) else { panic!("roots") };
+    let audio = roots.first().expect("the audio folder");
+    let Pending::Waiting(id) = port.browse(BrowsePage::ProjectFiles, Some(audio.id), false) else { panic!("waiting") };
+    let start = Instant::now();
+    let entries = loop {
+        port.pump();
+        if let Some((_, Finished::Entries(r))) = port.finished().into_iter().find(|(r, _)| *r == id) {
+            break r.expect("entries");
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "the listing");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let names: Vec<&str> = entries.iter().map(|e| &*e.name).collect();
+    assert_eq!(names, vec!["Guitar-1.wav"], "only the take, by its name: {names:?}");
+}
