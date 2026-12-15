@@ -229,9 +229,7 @@ pub(crate) const EFFECTS: &[Cat] = &[
                 ids: &[
                     "ampandir",
                     "amplifikation",
-                    "kuassa-clean",
-                    "kuassa-rhythm",
-                    "kuassa-lead",
+                    "kuassa-lite",
                     "capsamp",
                     "gx-amp-tonestack",
                     "gx-ampmodul",

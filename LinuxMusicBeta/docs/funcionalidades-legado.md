@@ -1023,6 +1023,8 @@ Regras gerais do legado que valem para quase todo plugin:
   na de baixo desce; a roda também muda); carregar uma IR (só com EXT; usa o primeiro canal); abrir o "Sobre".
 - **Comportamento:** mono (soma L+R, mesma saída nos dois lados); processa a 48 kHz por dentro; **latência ~450
   amostras, informada**.
+- **Na beta:** `amplifikation` (o modelo medido, intocado) e `kuassa-lite` (o mesmo amplificador, mesmos parâmetros e campos,
+  numa variante mais leve da CPU com pequena perda de fidelidade: `docs/amplifikation-lite.md`).
 
 #### F-FX-007 BassBooster — 1.0
 

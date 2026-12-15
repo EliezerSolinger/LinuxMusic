@@ -325,6 +325,7 @@ listed (they follow 2.2). The notable moves are collected in 3.1 right after.
 | `gx-ampstack` | Amp | Amp: pre-amp, tone stack, power stage | Guitar rack |
 | `ampandir` | Amp + IR | Guitar amp models (NAM) and impulse responses | Distortion |
 | `amplifikation` | Amplifikation Lite | Guitar amp: clean, rhythm and lead channels, after Kuassa's Amplifikation Lite | Distortion |
+| `kuassa-lite` | Kuassa Lite | Kuassa Lite: the Amplifikation Lite amp, lighter on the CPU with a slight loss of fidelity | Distortion |
 | `gx-ampmodul` | Postamp | Postamp (amp output stage) | Guitar rack |
 | `gx-poweramp` | PowerAmp | Power amp stage | Guitar rack |
 | `gx-amp-tonestack` | Tonestack | Amp tone stack (Fender/Marshall/Vox styles) | Guitar rack |

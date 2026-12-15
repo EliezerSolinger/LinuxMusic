@@ -20,15 +20,16 @@
 //! gains glide over 5 ms (the legacy stepped them), so moving a knob does not click; a changed channel or cabinet
 //! rebuilds the processor, which takes the old one's sound over (the model's memory goes on, the new settings apply).
 //!
+//! Kuassa Lite ([`KUASSA_LITE`], `kuassa-lite`) is the same amp (the same state, parameters and fields) on the lighter
+//! variant of the model ([`AmpLiteDsp::lite`]): under half the CPU at 48 kHz and at 44.1 kHz for a measured, small
+//! deviation (`tests/lite_ab.rs`, `docs/amplifikation-lite.md`). It reports the original's latency.
+//!
 //! The block is cut on a grid of [`GRID`] frames of the engine's frame count and at every parameter event (V3).
 
 #![forbid(unsafe_code)]
 
 pub mod data;
 pub mod dsp;
-pub mod pedals;
-
-pub use pedals::PEDALS;
 
 use std::any::Any;
 
@@ -43,6 +44,8 @@ use lm_sys_samplerate::{Quality, Resampler};
 use crate::dsp::{AmpLiteDsp, Settings};
 
 pub const ID: &str = "amplifikation";
+/// The Lite variant's id (see [`KUASSA_LITE`])
+pub const LITE_ID: &str = "kuassa-lite";
 
 /// The channel's keys, in the order of the model's modes
 pub const CHANNELS: &[&str] = &["clean", "rhythm", "lead"];
@@ -64,9 +67,31 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     tests: TestHints::new(),
 };
 
+/// Kuassa Lite: the same amp (the same parameters, fields and state) on the cheaper variant of the model
+/// ([`AmpLiteDsp::lite`]): about half the CPU at a small, measured deviation from the original
+pub static KUASSA_LITE: Descriptor = Descriptor {
+    id: LITE_ID,
+    name: "plugin.kuassa-lite.name",
+    kind: PluginKind::Effect,
+    schemas: lite_schemas,
+    ports,
+    velocity: Velocity::Ignored,
+    display: None,
+    build: build_lite,
+    tests: TestHints::new(),
+};
+
 fn schemas() -> Vec<NodeSchema> {
-    vec![
-        NodeSchema::new("plugin:amplifikation", 1)
+    vec![schema("plugin:amplifikation")]
+}
+
+fn lite_schemas() -> Vec<NodeSchema> {
+    vec![schema("plugin:kuassa-lite")]
+}
+
+fn schema(node: &'static str) -> NodeSchema {
+    {
+        NodeSchema::new(node, 1)
             .param(ParamSpec::new("input", 0.0, 1.0, 0.2))
             .param(ParamSpec::new("gain", 0.0, 1.0, 0.5))
             .param(ParamSpec::new("bass", 0.0, 1.0, 0.5))
@@ -76,8 +101,8 @@ fn schemas() -> Vec<NodeSchema> {
             .param(ParamSpec::new("volume", 0.0, 1.0, 0.5))
             .field(FieldSpec::choice("channel", CHANNELS, "clean"))
             .field(FieldSpec::choice("cabinet", CABINETS, "int"))
-            .field(FieldSpec::new("ir", FieldKind::Resource("audio")).nullable().default(Value::NULL)),
-    ]
+            .field(FieldSpec::new("ir", FieldKind::Resource("audio")).nullable().default(Value::NULL))
+    }
 }
 
 fn ports(_: &Value) -> Ports {
@@ -102,6 +127,8 @@ pub fn impulse(channel: &[f32]) -> Result<Vec<f32>> {
 /// The crossfade from the old channel to the new when the channel changes while it plays, seconds
 pub const CROSSFADE: f64 = 0.02;
 const CONVERTER: Quality = Quality::Medium;
+/// The Lite variant's converters, when the engine's rate is not the model's (narrower band, a shorter filter)
+const CONVERTER_LITE: Quality = Quality::Medium;
 /// Frames of silence the resampled output waits on (the converters' jitter)
 const CUSHION: usize = 256;
 /// The ratios allowed between the model's rate and the engine's
@@ -124,8 +151,8 @@ fn convert(state: &mut Resampler, mut input: &[f32], output: &mut [f32]) -> usiz
 
 /// The delay (in output frames) of a converter of this kind at `ratio`: where an impulse comes out, its peak refined
 /// between its neighbours (a parabola)
-fn converter_delay(ratio: f64) -> Result<f64> {
-    let mut state = Resampler::new(CONVERTER, 1, ratio)?;
+fn converter_delay(quality: Quality, ratio: f64) -> Result<f64> {
+    let mut state = Resampler::new(quality, 1, ratio)?;
     let frames = 4096usize;
     let mut input = vec![0.0f32; frames];
     input[0] = 1.0;
@@ -158,10 +185,10 @@ struct Resampling {
 }
 
 impl Resampling {
-    fn new(ratio: f64) -> Result<Self> {
+    fn new(quality: Quality, ratio: f64) -> Result<Self> {
         Ok(Self {
-            up: Resampler::new(CONVERTER, 1, ratio)?,
-            down: Resampler::new(CONVERTER, 1, 1.0 / ratio)?,
+            up: Resampler::new(quality, 1, ratio)?,
+            down: Resampler::new(quality, 1, 1.0 / ratio)?,
             at_model: vec![0.0; (GRID as f64 * ratio).ceil() as usize + 256],
             down_output: vec![0.0; GRID + 256],
             fifo: vec![0.0; 4 * GRID + CUSHION],
@@ -418,11 +445,15 @@ impl Processor for Amplifikation {
 }
 
 fn build(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
-    build_channel(state, cx, None)
+    build_variant(state, cx, false)
 }
 
-/// The amp built from `state`; with `forced` the channel is that one (the pedals: one channel each, no `channel` field)
-pub(crate) fn build_channel(state: &Value, cx: &BuildContext<'_>, forced: Option<usize>) -> Result<Box<dyn Processor>> {
+fn build_lite(state: &Value, cx: &BuildContext<'_>) -> Result<Box<dyn Processor>> {
+    build_variant(state, cx, true)
+}
+
+/// The amp built from `state`: the measured model, or with `lite` its cheaper variant
+fn build_variant(state: &Value, cx: &BuildContext<'_>, lite: bool) -> Result<Box<dyn Processor>> {
     let s = StateView::new(state);
     let rate = f64::from(cx.spec.sample_rate);
     let mut settings = Settings {
@@ -435,10 +466,7 @@ pub(crate) fn build_channel(state: &Value, cx: &BuildContext<'_>, forced: Option
         volume: s.param_f32("volume")?,
         ..Settings::default()
     };
-    settings.channel = match forced {
-        Some(channel) => channel,
-        None => s.choice("channel", |k| CHANNELS.iter().position(|c| *c == k))?,
-    };
+    settings.channel = s.choice("channel", |k| CHANNELS.iter().position(|c| *c == k))?;
     let cabinet = s.choice("cabinet", |k| CABINETS.iter().position(|c| *c == k))?;
     settings.internal_cabinet = cabinet == 0;
     let external = cabinet == 2;
@@ -459,18 +487,20 @@ pub(crate) fn build_channel(state: &Value, cx: &BuildContext<'_>, forced: Option
     if !(MIN_RATIO..=MAX_RATIO).contains(&ratio) {
         return Err(Error::new("plugin.amplifikation.bad_rate").arg("rate", rate));
     }
+    let quality = if lite { CONVERTER_LITE } else { CONVERTER };
     let resampled = (data::MODEL_RATE - rate).abs() > 0.5;
     let mut resample_latency = 0.0;
     if resampled {
-        resample_latency = CUSHION as f64 + converter_delay(ratio)? / ratio + converter_delay(1.0 / ratio)?;
+        resample_latency =
+            CUSHION as f64 + converter_delay(quality, ratio)? / ratio + converter_delay(quality, 1.0 / ratio)?;
     }
 
     let channels = usize::from(cx.channels).max(1);
     let mut pairs = Vec::new();
     for _ in 0..channels.div_ceil(2) {
         let chain = Chain {
-            dsp: Some(Box::new(AmpLiteDsp::new(settings))),
-            resampling: if resampled { Some(Resampling::new(ratio)?) } else { None },
+            dsp: Some(Box::new(if lite { AmpLiteDsp::lite(settings) } else { AmpLiteDsp::new(settings) })),
+            resampling: if resampled { Some(Resampling::new(quality, ratio)?) } else { None },
         };
         pairs.push(Pair { chain, fading: Chain::default(), ir: ir.clone() });
     }
