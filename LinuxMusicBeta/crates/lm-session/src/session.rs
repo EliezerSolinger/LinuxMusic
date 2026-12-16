@@ -1155,6 +1155,17 @@ impl Session {
                 cancellable: false,
                 since: Duration::from_nanos(now.since(since)),
             });
+        } else if self.engine.installs_in_flight() + self.engine.installs_queued() > 0 {
+            // compiled, and the audio threads have not taken it yet: still the project being prepared
+            out.push(OperationInfo {
+                id: lm_base::OperationId(0),
+                label: Label::new("session.compiling"),
+                target: Target::Project,
+                progress: None,
+                stage: None,
+                cancellable: false,
+                since: Duration::ZERO,
+            });
         }
         if let Some((_, _, since)) = &self.saving {
             out.push(OperationInfo {

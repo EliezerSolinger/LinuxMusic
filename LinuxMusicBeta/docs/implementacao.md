@@ -95,22 +95,35 @@ git sparse-checkout set --cone LinuxMusicBeta && git checkout
   `build/` e `incremental/` com mais de N dias (padrão 14), sem tocar nos binários do topo de cada perfil. Sem `--apply`
   só lista. Recusa rodar se houver arquivo aberto sob o `target` (um cargo ou rustc em execução). Não instala o
   `cargo-sweep`.
-- **Testes de integração (15/12):** nos pacotes que já foram consolidados, os `tests/<nome>.rs` viraram módulos de um
-  único binário, `tests/it/main.rs` (`cargo test -p <pacote> --test it <nome>`), com os helpers (`tests/common/`, dados)
-  incluídos por `#[path]` e `use crate::common;`. Continuam binários separados (um processo cada) os arquivos:
+- **Testes de integração (15/12):** nos pacotes consolidados, os `tests/<nome>.rs` viraram módulos de um
+  único binário, `tests/it/main.rs` (`cargo test -p <pacote> --test it <nome>`; o nome do teste é `módulo::nome`), com os
+  helpers (`tests/common/`, `tests/mixfix/`, dados) incluídos por `#[path]` e `use crate::common;`. Continuam binários
+  separados (um processo cada) os arquivos:
   - com `#[global_allocator]` (ou com o macro `contract_tests!`/`note_effect_tests!` do `lm-plugin`, que define um):
     lm-modeling (`acoustic_alloc`, `alloc`, `couple_body_alloc`, `excite_alloc`, `performed_body`, `pickup_alloc`,
     `polarisation`, `resonators`, `sleep`, `stage_feedback`); lm-plugins-modeling (`bass_contract`, `contract`, `path`);
     lm-plugins-ampandir, -guitarix, -sampler, -stk, -sid, -opulenz (`contract`); lm-io (`hostile_device`, `record`);
-    lm-netaudio (`memory`, `realtime`);
+    lm-netaudio (`memory`, `realtime`); lm-session (`anticipation`, `hostile_alloc`, `hostile_params`); lm-render
+    (`engine`, `lead`, `lookahead`, `midimap`, `note_chain`, `stream`);
   - que medem a memória ou as threads do próprio processo: lm-netaudio `isolation`; lm-state `notes_10k` (o próprio
-    arquivo diz que precisa do seu binário);
+    arquivo diz que precisa do seu binário); lm-remote `leaks`;
   - com `#[path]`: lm-headless `daemon`;
-  - que mudam variáveis de ambiente ou o diretório atual: lm-sys-sndfile `crash`.
+  - que mudam variáveis de ambiente, o diretório atual ou executam o próprio binário: lm-sys-sndfile `crash`;
+    lm-session `crash`, `midi_crash`, `safe_mode`.
+  - lm-session `port` (16/12): o teste espera até 20 s por um resultado (`wait_for`); no binário `it`, com os outros
+    159 testes do mesmo processo em paralelo, passou dos 20 s com `--jobs 2` em debug. Sozinho leva 17 s. Fica separado
+    por esse limite de tempo, não por uma das regras acima.
+  - `run_crashing_child` (`tests/common/mod.rs`) procura o teste pelo nome que o harness lista (com `--exact`):
+    `módulo::nome` para os testes de `tests/it/`.
   - lm-plugins-instruments não foi consolidado: os 16 arquivos usam `contract_tests!`.
   - Pacotes com um só arquivo que podia entrar (lm-plugins-freeboy, -tripleoscillator, -noteeffects) ficaram como estão.
-  - Pacotes ainda não tocados (regra do usuário, 15/12): lm-session, lm-gui, lm-gui-app, lm-gui-plugins, lm-render,
-    lm-compile, lm-remote, lm-plugins-effects, lm-port-fake, lm-dsp, lm-plugins-analog, lm-plugins-amplifikation.
+  - lm-compile: 7 arquivos em `tests/it/`, nenhum separado (`v8` mede tempo só com `--release`, como antes).
+  - lm-session: 32 arquivos em `tests/it/` (`port` separado, ver acima); 246 testes antes e depois na contagem por
+    `--list` (hoje são 247: um a mais de trabalho não commitado em `tests/it/status_events.rs`).
+  - lm-remote: 10 arquivos em `tests/it/` (o fuzz `the_decoders_never_panic` roda com `--test it`; ver o CI em `beta.yml`).
+  - lm-port-fake, lm-gui-plugins, lm-gui-app: sem `tests/`; só testes de unidade em `src/` (não mudaram).
+  - Pacotes ainda não tocados (regra do usuário, 15/12): lm-gui (testes de biblioteca), lm-plugins-effects, lm-dsp,
+    lm-plugins-analog, lm-plugins-amplifikation.
 
 ## Estado na pausa de 20/11 (integração do trabalho em andamento)
 

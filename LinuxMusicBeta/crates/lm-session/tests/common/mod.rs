@@ -30,8 +30,10 @@ impl Drop for TempDir {
 }
 
 /// Runs `test` (only that test, in this same test binary) again in a child process with `var` set to `value`, and
-/// expects the child to die by `abort`. This is how a test makes the process crash: the session is never dropped and
-/// nothing is saved, as when the program is killed, but the memory and the threads go with the process (a session
+/// expects the child to die by `abort`. `test` is the name the harness lists: `module::name` when the test is in a
+/// module of a consolidated binary (tests/it/), `name` otherwise. This is how a test makes the process crash: the session
+/// is never dropped and nothing is saved, as when the program is killed, but the memory and the threads go with the
+/// process (a session
 /// kept alive with `mem::forget` would leak them all, and keep its threads running into the rest of the test)
 #[cfg(unix)]
 pub fn run_crashing_child(test: &str, var: &str, value: &std::ffi::OsStr) {

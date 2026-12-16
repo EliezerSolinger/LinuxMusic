@@ -204,6 +204,16 @@ fn the_baixo_lm_window_shows_its_face_whole_and_is_idle(cx: &mut TestAppContext)
     let song = crate::tests_app::folder("baixo-face");
     let (ws, cx) = crate::tests_app::open_real(cx, &song);
     open_instrument(&ws, cx, "baixo-lm");
+    // the instrument is built and installed on worker threads, in real time (GPUI's clock does not move them): the
+    // window is idle only once the core shows no operation running (a late arrival redraws the window, rightly)
+    let core = core_of(&ws, cx);
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !core.read_with(cx, |c, _| c.port().activity().is_empty()) {
+        assert!(std::time::Instant::now() < end, "the Baixo LM does not finish loading");
+        std::thread::yield_now();
+        cx.executor().advance_clock(std::time::Duration::from_millis(10));
+        cx.run_until_parked();
+    }
     // (the width the dock gives is measured on a frame and the zoom follows on the next)
     for _ in 0..3 {
         cx.executor().advance_clock(std::time::Duration::from_millis(50));

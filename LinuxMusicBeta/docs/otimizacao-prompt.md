@@ -1,7 +1,7 @@
 # CPU optimization brief (effects sweep)
 
 Goal: lower the real-time cost of the plugins named in your task, with NO audible or measured change.
-Measure: `CARGO_TARGET_DIR=/private/tmp/claude-501/wt/analog-eq-target cargo test --release -q -p lm-session --test plugin_costs -- --ignored --nocapture 2>&1 | grep COST | grep -E "<ids>"`
+Measure: `CARGO_TARGET_DIR=/private/tmp/claude-501/wt/analog-eq-target cargo test --release -q -p lm-session --test it plugin_costs -- --ignored --nocapture 2>&1 | grep COST | grep -E "<ids>"`
 (% of one core, stereo, 48 kHz, default state, saw input; the machine is often loaded (load 10-19): repeat, take the best,
 and also time the DSP directly with a throwaway single-thread bench (delete it after)). The cost test uses the plugin's
 DEFAULT state: also check the plugin's heavier states (loud input, long delays, big sizes, modulation on) when the cost

@@ -367,7 +367,7 @@ jobs:
         if: steps.find.outputs.present == 'true'
         run: |
           echo "LM_FUZZ_SEED=$LM_FUZZ_SEED LM_FUZZ_SECONDS=$LM_FUZZ_SECONDS"
-          ci/run.sh cargo test --release -p lm-remote --test remote the_decoders_never_panic -- --nocapture
+          ci/run.sh cargo test --release -p lm-remote --test it the_decoders_never_panic -- --nocapture
 
   beta-ok:
     # One status for branch protection: green only when every required job is green
