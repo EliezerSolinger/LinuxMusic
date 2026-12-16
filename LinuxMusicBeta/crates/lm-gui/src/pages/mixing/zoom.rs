@@ -137,6 +137,38 @@ impl MixingPage {
         self.write_mixer("panY", Value::real(y as f64).unwrap_or_default(), cx);
     }
 
+    /// Brings a channel's strip into the view: the desk pans just far enough (the returns and the master are at the
+    /// far end). The strip may be new (not in the last layout yet): the pan is clamped when the desk is laid out
+    pub(super) fn reveal_strip(&mut self, id: lm_port::NodeId, cx: &mut Context<Self>) {
+        let chs = super::channels(self.core.read(cx));
+        let hidden = self.hidden(&chs);
+        let normal: Vec<lm_port::NodeId> = chs
+            .iter()
+            .filter(|c| matches!(c.kind, ChannelKind::Normal | ChannelKind::Group) && !hidden.contains(&c.id))
+            .map(|c| c.id)
+            .collect();
+        let (x, y) = self.pan(cx);
+        let w = self.strip_w();
+        let view = self.view_w;
+        let want = match normal.iter().position(|c| *c == id) {
+            Some(n) => {
+                let (left, right) = (n as f32 * w, (n + 1) as f32 * w);
+                if left < x {
+                    left
+                } else if right > x + view {
+                    right - view
+                } else {
+                    x
+                }
+            }
+            // a return or the master: the right end
+            None => self.max_pan.0,
+        };
+        if (want - x).abs() > 0.5 {
+            self.write_pan(want.max(0.0), y, cx);
+        }
+    }
+
     /// Pans the desk to (x, y) in pixels, within its extent
     pub fn set_pan(&mut self, x: f32, y: f32, cx: &mut Context<Self>) {
         self.write_pan(x.clamp(0.0, self.max_pan.0), y.clamp(0.0, self.max_pan.1), cx);

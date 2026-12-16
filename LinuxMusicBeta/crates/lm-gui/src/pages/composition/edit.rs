@@ -1570,13 +1570,27 @@ impl CompositionPage {
     // --- menus ---------------------------------------------------------------------------------------------------
 
     fn menu_box(&self, id: &'static str, pos: gpui::Point<Pixels>, w: f32, cx: &Context<Self>) -> Stateful<gpui::Div> {
-        let origin = self.page_bounds.borrow().origin;
+        self.menu_box_h(id, pos, w, 320.0, cx)
+    }
+
+    /// A menu at the pointer, kept inside the page: `h` is its height (an estimate for a menu that is not scrolled)
+    fn menu_box_h(
+        &self,
+        id: &'static str,
+        pos: gpui::Point<Pixels>,
+        w: f32,
+        h: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        let page = *self.page_bounds.borrow();
+        let x = (pos.x - page.origin.x).as_f32().min(page.size.width.as_f32() - w).max(0.0);
+        let y = (pos.y - page.origin.y).as_f32().min(page.size.height.as_f32() - h).max(0.0);
         div()
             .id(id)
             .debug_selector(move || id.into())
             .absolute()
-            .left(pos.x - origin.x)
-            .top(pos.y - origin.y)
+            .left(px(x))
+            .top(px(y))
             .w(px(w))
             .occlude()
             .py(px(4.))
@@ -1995,6 +2009,7 @@ impl CompositionPage {
             }
             rows.push(Some((mark(rack, tr_str("CC rack")), Some(TrackCmd::CcRack), true)));
         }
+        let n_rows = rows.len();
         let list: Vec<AnyElement> = rows
             .into_iter()
             .enumerate()
@@ -2012,7 +2027,7 @@ impl CompositionPage {
             })
             .collect();
         Some(
-            self.menu_box("track-menu", pos, 240.0, cx)
+            self.menu_box_h("track-menu", pos, 240.0, (n_rows as f32 * 22.0 + 8.0).min(560.0), cx)
                 .max_h(px(560.))
                 .overflow_y_scroll()
                 .children(list)
@@ -2024,7 +2039,7 @@ impl CompositionPage {
     pub(super) fn render_palette(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let (target, pos) = self.ed.palette.clone()?;
         Some(
-            self.menu_box("palette", pos, 8.0 * 20.0 + 16.0, cx)
+            self.menu_box_h("palette", pos, 8.0 * 20.0 + 16.0, 6.0 * 22.0 + 16.0, cx)
                 .px(px(6.))
                 .py(px(6.))
                 .child(crate::ui::color::grid("swatch", None, 18.0, 8, cx, move |p: &mut Self, color, _, cx| {

@@ -181,9 +181,13 @@ fn a_session_made_and_destroyed_while_playing_many_times() {
 }
 
 fn wav(path: &std::path::Path) {
+    wav_at(path, 48_000);
+}
+
+fn wav_at(path: &std::path::Path, rate: u32) {
     let spec = lm_sys_sndfile::WriteSpec {
         format: lm_sys_sndfile::WriteFormat::Wav(lm_sys_sndfile::Sample::Float32),
-        rate: 48_000,
+        rate,
         channels: 1,
     };
     let mut w = lm_sys_sndfile::Writer::create(path, spec, lm_sys_sndfile::Existing::Replace).expect("create");
@@ -230,4 +234,46 @@ fn wait_for(port: &mut LocalPort, id: lm_port::RequestId) -> lm_port::Finished {
         assert!(start.elapsed() < Duration::from_secs(20));
         std::thread::sleep(Duration::from_millis(2));
     }
+}
+
+/// Material at another rate than the project's is converted (the conversion is right) and the user is told once for the
+/// whole batch of imports, with both rates; material at the project's rate says nothing
+#[test]
+fn a_rate_conversion_on_import_is_announced_once_per_batch() {
+    let dir = TempDir::new("import-rate");
+    let mut port = LocalPort::new(session(&dir));
+    let folder = Value::object([("folder", Value::text(dir.join("song").display().to_string()))]);
+    assert!(port.run_action(ActionId::from("project.new"), folder).ok().is_some());
+    let rate = port.session().spec().sample_rate;
+    let other = if rate == 44_100 { 48_000 } else { 44_100 };
+    let count = |port: &mut LocalPort| {
+        port.session_mut()
+            .notices()
+            .all()
+            .into_iter()
+            .filter(|n| n.key == "session.import.converted")
+            .map(|n| (n.repeats, n.args))
+            .collect::<Vec<_>>()
+    };
+    let same = dir.join("same.wav");
+    wav_at(&same, rate);
+    let Pending::Waiting(id) = port.import(same) else { panic!("waiting") };
+    wait_for(&mut port, id);
+    assert!(count(&mut port).is_empty(), "no conversion, no notice");
+    // three files at once: one batch
+    let mut ids = Vec::new();
+    for k in 0..3 {
+        let f = dir.join(&format!("other{k}.wav"));
+        wav_at(&f, other);
+        let Pending::Waiting(id) = port.import(f) else { panic!("waiting") };
+        ids.push(id);
+    }
+    for id in ids {
+        wait_for(&mut port, id);
+    }
+    let notices = count(&mut port);
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    assert_eq!(notices[0].0, 0, "said once, not counted again: {notices:?}");
+    let get = |k: &str| notices[0].1.iter().find(|(n, _)| *n == k).and_then(|(_, v)| v.as_int());
+    assert_eq!((get("from"), get("to")), (Some(i64::from(other)), Some(i64::from(rate))));
 }

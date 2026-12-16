@@ -320,6 +320,15 @@ impl Engines {
         }
     }
 
+    /// A hand holds a parameter (or lets it go), in both engines: the renderer then lets the hand win over the curve
+    /// and reports the touched values for the automation's Touch, Latch and Write
+    pub fn param_touch(&self, slot: ParamSlot, touching: bool) {
+        self.live.params().touch(slot, touching);
+        if let Some(l) = &self.lead {
+            l.engine.control_ref().params().touch(slot, touching);
+        }
+    }
+
     /// Installs in flight in both engines
     pub fn installs_in_flight(&self) -> usize {
         self.live.installs_in_flight() + self.lead.as_ref().map_or(0, |l| l.engine.control_ref().installs_in_flight())

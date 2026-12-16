@@ -2866,3 +2866,163 @@ mod mixer_zoom;
 mod instrument_shots;
 mod remote_shots;
 mod shots;
+
+/// The value entry of a rack unit's knob is a text-entry popup: it takes the keys (they do not reach the shortcuts), its
+/// text is selected as it opens, Enter applies, Escape cancels, and it lies inside the unit
+#[gpui::test]
+fn the_value_entry_of_a_rack_knob_takes_the_keys(cx: &mut TestAppContext) {
+    use lm_gui_plugins::spec::Kind;
+    let (ws, cx) = open(cx);
+    show(&ws, cx, Page::Mixing);
+    let id = some_channel(&ws, cx);
+    let node = Value::object([("plugin", Value::text("maletomp")), ("state", Value::empty_object())]);
+    let op = lm_port::EditOp::Insert { temp: 1, parent: lm_port::Ref::Id(id), list: "inserts".into(), index: 0, node };
+    core(&ws, cx).update(cx, |core, _| {
+        core.report(|pt| pt.apply(lm_port::Label::new("test"), vec![op]));
+    });
+    settle(cx);
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(id, cx));
+    settle(cx);
+    let face = lm_gui_plugins::rack_face("maletomp").expect("the face");
+    let knob = face
+        .controls
+        .iter()
+        .find(|c| matches!(&c.kind, Kind::Knob(k) if k.choices.is_none() && !k.volume))
+        .expect("a knob over a parameter");
+    let Kind::Knob(k) = &knob.kind else { unreachable!() };
+    let key = k.param;
+    let field = |ws: &Entity<Workspace>, cx: &mut VisualTestContext| -> f64 {
+        channel(ws, cx, id).inserts[0]
+            .state
+            .get("params")
+            .and_then(|p| p.get(key))
+            .and_then(Value::as_real)
+            .unwrap_or(-1e9)
+    };
+    let volume = channel(&ws, cx, id).volume;
+    let p = center(cx, knob.id);
+    button_at(cx, p, MouseButton::Left, 2);
+    assert!(drawn(cx, "value-entry"), "the value entry opens");
+    // inside the unit that holds it
+    let entry = bounds(cx, "value-entry");
+    let unit = bounds(cx, "panel-maletomp");
+    assert!(
+        entry.left() >= unit.left()
+            && entry.right() <= unit.right()
+            && entry.top() >= unit.top()
+            && entry.bottom() <= unit.bottom(),
+        "the entry {entry:?} lies inside the unit {unit:?}"
+    );
+    // typed text replaces the selected one (select all on open); the keys are not the mixer's shortcuts
+    keys(cx, "-");
+    keys(cx, "1");
+    assert_eq!(channel(&ws, cx, id).volume, volume, "the typed keys did not move the fader");
+    keys(cx, "secondary-a");
+    keys(cx, "backspace");
+    keys(cx, "enter");
+    assert!(!drawn(cx, "value-entry"), "Enter closes the entry");
+    assert_eq!(channel(&ws, cx, id).volume, volume, "no shortcut ran");
+    // Escape cancels: the value stays
+    let before = field(&ws, cx);
+    button_at(cx, p, MouseButton::Left, 2);
+    assert!(drawn(cx, "value-entry"));
+    keys(cx, "backspace");
+    keys(cx, "9");
+    keys(cx, "escape");
+    assert!(!drawn(cx, "value-entry"), "Escape closes the entry");
+    assert_eq!(field(&ws, cx), before, "Escape applies nothing");
+    let (mut hi, mut lo) = (0.0, 0.0);
+    // Enter applies what was typed, kept within the bounds
+    for (typed, which) in [("99", "max"), ("-99", "min")] {
+        button_at(cx, p, MouseButton::Left, 2);
+        for ch in typed.chars() {
+            keys(cx, &ch.to_string());
+        }
+        keys(cx, "enter");
+        assert!(!drawn(cx, "value-entry"));
+        if which == "max" {
+            hi = field(&ws, cx);
+        } else {
+            lo = field(&ws, cx);
+        }
+    }
+    assert!(hi > lo && lo > -1e9, "99 and -99 applied: {hi} > {lo}");
+    assert_eq!(channel(&ws, cx, id).volume, volume, "no shortcut ran");
+}
+
+/// With many tracks the add buttons under the last row are still reachable: the vertical scroll covers them
+#[gpui::test]
+fn the_add_track_buttons_stay_reachable_with_many_tracks(cx: &mut TestAppContext) {
+    let p: Box<dyn CorePort> =
+        Box::new(FakePort::new(Config { tracks: 40, slow_delay: None, slow_track: usize::MAX }).expect("the demo"));
+    let prefs = p.preferences().clone();
+    cx.update(|cx| workspace::start(cx, &prefs));
+    let mut p = Some(p);
+    let (_ws, cx) = cx.add_window_view(move |window, cx| Workspace::new(p.take().unwrap(), window, cx));
+    cx.simulate_resize(gpui::size(px(1440.0), px(900.0)));
+    cx.run_until_parked();
+    let at = bounds(cx, "timeline").center();
+    for _ in 0..30 {
+        cx.simulate_event(gpui::ScrollEvent {
+            position: at,
+            delta: gpui::ScrollDelta::Pixels(point(px(0.0), px(-400.0))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    }
+    let b = bounds(cx, "add-folder-track");
+    assert!(b.bottom().as_f32() <= 900.0 && b.top().as_f32() > 0.0, "the folder button is on screen at the end: {b:?}");
+    let b = bounds(cx, "add-audio-track");
+    assert!(b.bottom().as_f32() <= 900.0, "the audio track button too: {b:?}");
+}
+
+/// The track's menu stays inside the window, also when it opens low in it
+#[gpui::test]
+fn the_track_menu_stays_inside_the_window(cx: &mut TestAppContext) {
+    let p: Box<dyn CorePort> =
+        Box::new(FakePort::new(Config { tracks: 12, slow_delay: None, slow_track: usize::MAX }).expect("the demo"));
+    let prefs = p.preferences().clone();
+    cx.update(|cx| workspace::start(cx, &prefs));
+    let mut p = Some(p);
+    let (_ws, cx) = cx.add_window_view(move |window, cx| Workspace::new(p.take().unwrap(), window, cx));
+    cx.simulate_resize(gpui::size(px(1440.0), px(800.0)));
+    cx.run_until_parked();
+    let low = (0..12)
+        .filter_map(|i| cx.debug_bounds(lm_port::intern(&format!("tname-{i}"))).map(|b| (i, b)))
+        .max_by(|a, b| a.1.origin.y.partial_cmp(&b.1.origin.y).unwrap())
+        .expect("a track name");
+    assert!(low.1.origin.y.as_f32() > 400.0, "a track low in the window: {:?}", low.1);
+    button_at(cx, low.1.center(), MouseButton::Right, 1);
+    let m = bounds(cx, "track-menu");
+    assert!(m.bottom().as_f32() <= 800.0, "the menu ends inside the window: {m:?}");
+    assert!(m.top().as_f32() >= 0.0);
+    assert!(m.right().as_f32() <= 1440.0);
+}
+
+/// Selecting a channel that is out of the view (the arrow keys, the FX button of a track) pans the desk to its strip
+#[gpui::test]
+fn selecting_a_channel_out_of_view_pans_the_desk_to_it(cx: &mut TestAppContext) {
+    let (ws, cx) = open(cx);
+    cx.simulate_resize(gpui::size(px(900.0), px(800.0)));
+    show(&ws, cx, Page::Mixing);
+    cx.run_until_parked();
+    let normal: Vec<NodeId> =
+        model::channels(&root(&ws, cx)).iter().filter(|c| c.kind == ChannelKind::Normal).map(|c| c.id).collect();
+    let (first, last) = (normal[0], *normal.last().unwrap());
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(first, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, &format!("strip-{}", first.number)));
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(last, cx));
+    cx.run_until_parked();
+    assert!(drawn(cx, &format!("strip-{}", last.number)), "the selected strip is drawn (only the strips in view are)");
+    let strip = bounds(cx, &format!("strip-{}", last.number));
+    assert!(
+        strip.left().as_f32() >= 0.0 && strip.right().as_f32() <= 900.0,
+        "the selected strip is in the view: {strip:?}"
+    );
+    // and back to the first one
+    mixing(&ws, cx).update(cx, |m, cx| m.select_channel(first, cx));
+    cx.run_until_parked();
+    let strip = bounds(cx, &format!("strip-{}", first.number));
+    assert!(strip.left().as_f32() >= 0.0, "the first strip is back in the view: {strip:?}");
+}

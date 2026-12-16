@@ -215,3 +215,5 @@ mod tests;
 mod tests_app;
 #[cfg(all(test, debug_assertions))]
 mod tests_record;
+#[cfg(all(test, debug_assertions))]
+mod tests_interactive;

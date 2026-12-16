@@ -15,8 +15,8 @@ use lm_port::Value;
 
 use super::{Screen, ScreenCx};
 use crate::actions::{
-    ActionDef, ExportMidi, ImportFiles, OpenAbout, OpenExport, OpenNewProject, OpenNotes, OpenNotices, OpenProject, OpenServers,
-    REGISTRY, SaveAs, keys_of,
+    ActionDef, CreateChannelsForTracks, ExportMidi, ImportFiles, OpenAbout, OpenExport, OpenNewProject, OpenNotes,
+    OpenNotices, OpenProject, OpenServers, REGISTRY, SaveAs, keys_of,
 };
 use crate::ui::{THEME, c, caption, tr};
 use crate::workspace::Workspace;
@@ -55,6 +55,9 @@ pub fn screen_actions(d: Div, cx: &mut Context<Workspace>) -> Div {
         .on_action(cx.listener(|ws, _: &SaveAs, window, cx| open(ws, Screen::Project, Some("save_as"), window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNewProject, window, cx| open(ws, Screen::NewProject, None, window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNotes, window, cx| open(ws, Screen::Project, Some("notes"), window, cx)))
+        .on_action(cx.listener(|ws, _: &CreateChannelsForTracks, _, cx| {
+            ws.run("mixer.create_channels_for_tracks", Value::NULL, cx)
+        }))
         .on_action(cx.listener(|ws, _: &OpenAbout, window, cx| open(ws, Screen::About, None, window, cx)))
         .on_action(cx.listener(|ws, _: &OpenServers, window, cx| crate::servers::open_picker(&ws.core.clone(), window, cx)))
         .on_action(cx.listener(|ws, _: &OpenNotices, window, cx| open(ws, Screen::Notices, None, window, cx)))

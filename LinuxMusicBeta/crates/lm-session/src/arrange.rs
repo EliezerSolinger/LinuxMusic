@@ -14,6 +14,8 @@
 //! arrange.insert_bar { tick: int }                      a bar of the meter at `tick` (F-ARR-002)
 //! arrange.remove_bar { tick: int }
 //! mixer.create_channels_for_outputs { track: text (NodeId) }
+//! mixer.create_channels_for_tracks  {}                   one channel per output of every track that still goes straight to
+//!                    the master (folders and tracks already on a channel are left alone), one undo step
 //! mixer.group        { channels: [text], name?: text }   a group channel before the first of them (P-18, one step)
 //! ```
 
@@ -120,6 +122,12 @@ pub static ACTIONS: &[ActionSpec] = &[
         id: "mixer.create_channels_for_outputs",
         label: "action.mixer.create_channels_for_outputs",
         run: |s, p| s.create_channels_for_outputs(node_param(p, "track")?).map(|_| ()),
+        enabled: writable,
+    },
+    ActionSpec {
+        id: "mixer.create_channels_for_tracks",
+        label: "action.mixer.create_channels_for_tracks",
+        run: |s, _| s.create_channels_for_tracks().map(|_| ()),
         enabled: writable,
     },
     ActionSpec {
@@ -450,6 +458,62 @@ impl Session {
 }
 
 impl Session {
+    /// "Create channels for all the tracks" (the bulk of [`Self::create_channels_for_outputs`]): every track that is
+    /// not a folder gets a channel for each of its outputs that goes straight to the master, in the order of the
+    /// arrangement; what is routed to a channel already stays. One transaction. Returns the new channels' ids; an
+    /// empty list (and no undo step) when every track is on a channel already
+    pub fn create_channels_for_tracks(&mut self) -> Result<Vec<NodeId>> {
+        // (output, name of the strip, channels) in the arrangement's order
+        let mut wanted: Vec<(NodeId, String, i64)> = Vec::new();
+        for t in
+            self.document().root().get("tracks").map(|l| l.items().cloned().collect::<Vec<_>>()).unwrap_or_default()
+        {
+            if t.get("folder").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let name = t.get("name").and_then(Value::as_text).unwrap_or("").to_owned();
+            let outs: Vec<&Value> = t.get("outputs").map(|l| l.items().collect()).unwrap_or_default();
+            let single = outs.len() == 1;
+            for o in outs {
+                let to = o.get("to").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok());
+                if to.is_some_and(|to| to != lm_doc::MASTER) {
+                    continue;
+                }
+                let (Some(id), Some(port)) = (
+                    o.get("id").and_then(Value::as_text).and_then(|t| NodeId::parse(t).ok()),
+                    o.get("port").and_then(Value::as_text),
+                ) else {
+                    continue;
+                };
+                let label = if single { name.clone() } else { format!("{name} {port}") };
+                wanted.push((id, label, int(o, "channels", 2)));
+            }
+        }
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut made = Vec::new();
+        self.document_mut().transact(Label::new("action.mixer.create_channels_for_tracks"), |e| {
+            let n = e.root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len);
+            for (i, (out, label, channels)) in wanted.iter().enumerate() {
+                let ch = e.insert(
+                    ROOT,
+                    "mixer.channels",
+                    n + i,
+                    Value::object([
+                        ("name", Value::text(label.as_str())),
+                        ("channels", Value::int(*channels)),
+                        ("stereo", Value::bool(*channels > 1)),
+                    ]),
+                )?;
+                e.set(*out, &[PathStep::key("to")], Value::text(ch.to_string()))?;
+                made.push(ch);
+            }
+            Ok(())
+        })?;
+        Ok(made)
+    }
+
     /// Groups channels (P-18): a new channel before the first of them, their outputs into it, in one undo step. A
     /// group is a channel that others output to; its own output stays the default (the master). Ids that are not
     /// channels of the desk are left out. Errors: `action.params` (none left), `mixer.group.empty`

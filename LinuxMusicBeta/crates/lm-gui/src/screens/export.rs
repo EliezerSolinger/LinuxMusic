@@ -622,8 +622,14 @@ impl Export {
             .flex()
             .flex_col()
             .gap(px(5.))
-            .child(section("Folder", crate::ui::text_entry(Input::new(&self.folder))))
-            .child(section("Name", crate::ui::text_entry(Input::new(&self.name))))
+            .child(section(
+                "Folder",
+                crate::ui::text_entry(Input::new(&self.folder)).debug_selector(|| "export-folder".into()),
+            ))
+            .child(section(
+                "Name",
+                crate::ui::text_entry(Input::new(&self.name)).debug_selector(|| "export-name".into()),
+            ))
             .when(!third.is_empty(), |d| {
                 d.child(note(trf("Not deterministic: {0}", &[&third.join(", ")]), THEME.orange))
             })

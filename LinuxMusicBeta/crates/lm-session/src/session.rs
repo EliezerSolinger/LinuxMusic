@@ -468,6 +468,10 @@ pub struct Session {
     saving: Option<(u64, Value, HostTime)>,
     last_autosave: HostTime,
     last_gesture_journal: HostTime,
+    /// The slots a hand holds by a document gesture (`apply_params`)
+    hands: std::collections::BTreeSet<u32>,
+    /// A rate conversion was already announced in this batch of imports
+    convert_noticed: bool,
     autosave_warned: bool,
     record_start: Option<RecordStart>,
     /// Where the cursor was when playing began: where Stop goes back to (F-REG-004)
@@ -850,6 +854,8 @@ impl Session {
             saving: None,
             last_autosave: now,
             last_gesture_journal: now,
+            hands: Default::default(),
+            convert_noticed: false,
             autosave_warned: false,
             record_start: None,
             play_origin: None,
@@ -1294,6 +1300,7 @@ impl Session {
                 self.notices.label(n, Severity::Warning);
             }
         }
+        self.release_hands();
         // 8. compile if the root changed shape
         if self.needs_compile {
             self.submit();
@@ -1330,13 +1337,30 @@ impl Session {
     }
 
     fn apply_params(&mut self, diff: &Diff) {
+        // A parameter changed while a document gesture is open is a hand on it (a fader being dragged on the desk or
+        // in the rack): it holds the slot, so that the automation records the movement (Touch, Latch, Write) and the
+        // curve does not take the value back. The hand lets go when the gestures are over (see `release_hands`)
+        let by_hand = self.document.open_gestures() > 0;
         for (node, key, value) in &diff.params {
             for slot in self.table.slots_of(*node, key) {
                 // A slot a MIDI control holds has a newer value than the tree (I-21.2)
                 if !self.midi_holds(*slot) {
+                    if by_hand && self.hands.insert(slot.0) {
+                        self.engine.param_touch(*slot, true);
+                    }
                     self.engine.param_write(*slot, *value as f32);
                 }
             }
+        }
+    }
+
+    /// The hands that held parameters let go once no document gesture is open any more
+    fn release_hands(&mut self) {
+        if self.hands.is_empty() || self.document.open_gestures() > 0 {
+            return;
+        }
+        for slot in std::mem::take(&mut self.hands) {
+            self.engine.param_touch(lm_render::ParamSlot(slot), false);
         }
     }
 
@@ -1888,6 +1912,18 @@ impl Session {
             ));
             match result {
                 Ok(file) => {
+                    // The file was at another rate than the project's and has been converted: said once per batch
+                    // (a drop of many files is one batch), since nothing in the track shows it
+                    if file.converted && !self.convert_noticed {
+                        self.convert_noticed = true;
+                        self.notices.info(
+                            "session.import.converted",
+                            vec![
+                                ("from", Value::int(i64::from(file.source_rate))),
+                                ("to", Value::int(i64::from(file.rate))),
+                            ],
+                        );
+                    }
                     let peaks = file.peaks.clone();
                     let path = file.path.clone();
                     match lm_io::load_file(&path, &Cancel::new(), &Progress::new()) {
@@ -1902,6 +1938,9 @@ impl Session {
                     self.activity.fail(op.target, e);
                 }
             }
+        }
+        if self.import_ops.list.is_empty() {
+            self.convert_noticed = false;
         }
         let takes_done = self.take_ops.finished(now, &mut done);
         if !takes_done.is_empty() {
@@ -3059,7 +3098,8 @@ impl Session {
             tracks.push((id, channels));
         }
         if tracks.is_empty() && midi_only == 0 && monitor_only == 0 {
-            return Err(err(if refused > 0 { "session.record.no_input" } else { "session.record.no_track" }));
+            // (each refused track already said why, by name, in its own notice: the error has no track to name)
+            return Err(err(if refused > 0 { "session.record.all_refused" } else { "session.record.no_track" }));
         }
         if tracks.is_empty() {
             self.recording_tracks.clear();

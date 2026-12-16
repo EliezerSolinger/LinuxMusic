@@ -41,6 +41,11 @@ pub enum Pending {
 pub struct Workspace {
     pub core: Entity<Core>,
     focus: FocusHandle,
+    /// The whole shell: whether the focus is inside it says that the focused element is still drawn (a handle of a
+    /// field that is no longer drawn takes every key to nothing: no shortcut works until a click)
+    shell: FocusHandle,
+    /// The focused handle that was not in the last frame at the last render (see `render`)
+    focus_unseen: Option<FocusHandle>,
     pub page: Page,
     pub composition: Entity<CompositionPage>,
     pub mixing: Entity<MixingPage>,
@@ -360,6 +365,8 @@ impl Workspace {
         let mut ws = Workspace {
             core,
             focus,
+            shell: cx.focus_handle(),
+            focus_unseen: None,
             page: if std::env::var("LM_PAGE").as_deref() == Ok("mixing") { Page::Mixing } else { Page::Composition },
             composition,
             mixing,
@@ -765,7 +772,7 @@ impl Workspace {
         cx.notify();
     }
 
-    fn run(&mut self, id: &str, params: Value, cx: &mut Context<Self>) {
+    pub(crate) fn run(&mut self, id: &str, params: Value, cx: &mut Context<Self>) {
         self.core.update(cx, |core, _| {
             core.report(|pt| pt.run_action(id.into(), params));
         });
@@ -937,6 +944,26 @@ impl Render for Workspace {
         if (std::mem::take(&mut self.refocus) && !in_a_page) || window.focused(cx).is_none() {
             window.focus(&self.focus, cx);
         }
+        // the focus on something no longer drawn (a field of a screen that changed what it shows, with the screen
+        // still open) takes every key to nothing. A field that has just opened is not in the last frame either, so
+        // the second render in a row with the same focus out of the tree is the one that takes the focus back
+        if !self.shell.contains_focused(window, cx) {
+            let now = window.focused(cx);
+            if now.is_some() && now == self.focus_unseen {
+                self.focus_unseen = None;
+                window.focus(&self.focus, cx);
+            } else if now.is_some() && now != self.focus_unseen {
+                self.focus_unseen = now;
+                let me = cx.weak_entity();
+                cx.defer(move |cx| {
+                    let _ = me.update(cx, |_, cx| cx.notify());
+                });
+            } else {
+                self.focus_unseen = None;
+            }
+        } else {
+            self.focus_unseen = None;
+        }
         // after opening a project: the arrangement in front, from its start (F-ARR-013)
         let key = {
             let st = self.core.read(cx).port().status();
@@ -1017,6 +1044,10 @@ impl Render for Workspace {
             .text_color(c(THEME.text))
             .font_family(".SystemUIFont")
             .key_context("Workspace")
+            .track_focus(&self.shell)
+            // (the shell is tracked only to know whether the focus is inside it: a click must not take the focus
+            // into it, away from the pages whose keys are the shortcuts)
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| window.prevent_default())
             .on_mouse_move(cx.listener(|ws, ev: &gpui::MouseMoveEvent, _, cx| {
                 if ws.tempo_drag.is_some() {
                     transport::drag_tempo(
@@ -1220,9 +1251,13 @@ impl Render for Workspace {
     }
 }
 
+/// The dimmed layer under a modal or a dialog. It occludes what is below: a click on a field of the modal must not
+/// also reach the page behind it (whose mouse down takes the focus for the shortcuts), or the click would leave the
+/// field without the focus and the typed letters would act as shortcuts
 fn scrim(id: &'static str) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
+        .occlude()
         .absolute()
         .top(px(0.))
         .left(px(0.))

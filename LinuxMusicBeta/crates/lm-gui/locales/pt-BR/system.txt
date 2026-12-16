@@ -624,3 +624,6 @@ the clock and the master = o relógio e a mestre
 {0} outputs = {0} saídas
 The inputs of the client's card come after the main card's: a track picks them in its input menu = As entradas da placa do cliente vêm depois das da placa principal: a faixa as escolhe no menu de entrada
 Opens the audio port that a client connects to (on this machine's loopback until the address is set) = Abre a porta de áudio a que um cliente se conecta (no loopback desta máquina até o endereço ser definido)
+
+# Import
+session.import.converted = Áudio convertido de {from} Hz para {to} Hz, a taxa do projeto

@@ -562,3 +562,43 @@ fn port_settings_keep_their_indices() {
     assert_ne!(index_of(&b, "Other"), a[0].index);
     assert_eq!(b.iter().filter(|p| p.index == index_of(&b, "Other")).count(), 1);
 }
+
+/// A fader moved by hand (a document gesture, as the desk's and the rack's faders do) while the transport plays and
+/// the automation mode is Write or Touch writes the movement into the lane: the gesture holds the parameter (touch)
+/// while it is open and lets it go at its end
+fn gesture_writes_automation(mode: &str) {
+    let dir = TempDir::new(&format!("gesture-automation-{mode}"));
+    let mut s = session(&dir);
+    let t = add_synth_track(&mut s, "Synth");
+    settle(&mut s);
+    s.run_action("automation.global", &Value::object([("mode", Value::text(mode))])).expect("mode");
+    settle(&mut s);
+    s.play();
+    wait_until(&mut s, "playing", |s| s.telemetry().position.playing);
+    let g = s.document_mut().begin_gesture(Label::new("test.fader"));
+    for v in [1.1, 1.4, 1.8, 2.2, 2.6] {
+        s.document_mut()
+            .gesture_update(&g, |e| e.set(t, &[PathStep::key("volume")], Value::real(v).unwrap()))
+            .expect("the fader moves");
+        run_for(&mut s, Duration::from_millis(40));
+    }
+    s.document_mut().gesture_commit(g).expect("released");
+    run_for(&mut s, Duration::from_millis(100));
+    s.stop();
+    run_for(&mut s, Duration::from_millis(200));
+    let lane = |s: &mut Session| s.document().find(t).and_then(|v| v.get("automation").and_then(|l| l.at(0).cloned()));
+    wait_until(&mut s, "the lane", |s| lane(s).is_some());
+    let points = lane(&mut s).unwrap().get("points").map(Value::len).unwrap_or(0);
+    assert!(points >= 2, "{mode}: {points} points written by the gesture");
+    assert!(s.hand_won().is_empty() || mode == "touch", "{mode}");
+}
+
+#[test]
+fn a_fader_gesture_in_write_mode_writes_automation() {
+    gesture_writes_automation("write");
+}
+
+#[test]
+fn a_fader_gesture_in_touch_mode_writes_automation() {
+    gesture_writes_automation("touch");
+}

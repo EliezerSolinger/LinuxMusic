@@ -213,13 +213,18 @@ pub fn kind_of_name(path: &Path) -> Kind {
 /// remote core they are uploaded (chunked, resumable, with a progress); a project folder is not a file to upload, so
 /// it is refused there with a notice (the server's projects are opened by name)
 pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
+    let batch = Batch::new(paths.iter().filter(|p| kind_of(p) == Kind::Audio).count());
+    let mut audio = 0;
     for path in paths {
         match kind_of(path) {
             Kind::Midi => core.update(cx, |c, cx| {
                 c.report(|pt| pt.send_file(path.clone(), lm_port::FileUse::Midi { at: tick }));
                 cx.notify();
             }),
-            Kind::Audio => import_audio(core, path.clone(), tick, cx),
+            Kind::Audio => {
+                import_audio_in(core, path.clone(), tick, false, Some((batch.clone(), audio)), cx);
+                audio += 1;
+            }
             Kind::Project if !local(core, cx) => core.update(cx, |c, cx| {
                 c.fail(lm_port::Error::new("remote.project.drop_local"));
                 cx.notify();
@@ -236,6 +241,8 @@ pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut 
 /// Imports files the CORE has (a Biblioteca entry's `path`) at `tick`: nothing is uploaded, the core reads its own
 /// file (in-process this is the same as `import_paths`)
 pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
+    let batch = Batch::new(paths.iter().filter(|p| kind_of_name(p) == Kind::Audio).count());
+    let mut audio = 0;
     for path in paths {
         match kind_of_name(path) {
             Kind::Midi => run(
@@ -244,7 +251,10 @@ pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx
                 Value::object([("path", Value::text(path.display().to_string())), ("at", Value::int(tick))]),
                 cx,
             ),
-            Kind::Audio => import_audio_from(core, path.clone(), tick, true, cx),
+            Kind::Audio => {
+                import_audio_in(core, path.clone(), tick, true, Some((batch.clone(), audio)), cx);
+                audio += 1;
+            }
             _ => {}
         }
     }
@@ -252,17 +262,65 @@ pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx
 
 /// An audio file of this machine into the store, then a new audio track with the item at `tick` (F-ARR-011, F-PRJ-020)
 pub fn import_audio(core: &Entity<Core>, path: PathBuf, tick: i64, cx: &mut App) {
-    import_audio_from(core, path, tick, false, cx);
+    import_audio_in(core, path, tick, false, None, cx);
+}
+
+/// The files of one import (a drop, a dialog with several files): the tracks are made in the order the files were
+/// given, whichever import finishes first, so that the arrangement does not depend on the speed of each file
+pub struct Batch {
+    /// Per file, in order: nothing yet, `Some(None)` failed, `Some(Some(..))` ready for its track
+    slots: Vec<Option<Option<(Resource, String, i64, i64)>>>,
+    next: usize,
+}
+
+type Ticket = (std::rc::Rc<std::cell::RefCell<Batch>>, usize);
+
+impl Batch {
+    fn new(n: usize) -> std::rc::Rc<std::cell::RefCell<Batch>> {
+        std::rc::Rc::new(std::cell::RefCell::new(Batch { slots: vec![None; n], next: 0 }))
+    }
+}
+
+/// A file of the batch is settled (`made`: its track's data, or none when it failed): every track that is next in
+/// line is made now
+fn settle_ticket(core: &Entity<Core>, ticket: &Ticket, made: Option<(Resource, String, i64, i64)>, cx: &mut App) {
+    let (batch, index) = ticket;
+    batch.borrow_mut().slots[*index] = Some(made);
+    loop {
+        let ready = {
+            let mut b = batch.borrow_mut();
+            let next = b.next;
+            match b.slots.get_mut(next).and_then(Option::take) {
+                Some(slot) => {
+                    b.next += 1;
+                    slot
+                }
+                None => return,
+            }
+        };
+        if let Some((res, name, tick, samples)) = ready {
+            add_audio_track(core, &res, &name, tick, samples, cx);
+        }
+    }
 }
 
 /// `server`: the file is the core's own (a library entry) and is imported where it is
 pub fn import_audio_from(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, cx: &mut App) {
+    import_audio_in(core, path, tick, server, None, cx);
+}
+
+fn import_audio_in(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, ticket: Option<Ticket>, cx: &mut App) {
     let name = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_string());
     let answer = core.update(cx, |c, _| if server { c.import_server(path) } else { c.import(path) });
     let core = core.clone();
     match answer {
-        Pending::Ready(Ok(res)) => wait_length(core, res, name, tick, cx),
-        Pending::Ready(Err(_)) => {} // `Core::import` already reported it
+        Pending::Ready(Ok(res)) => wait_length(core, res, name, tick, ticket, cx),
+        Pending::Ready(Err(_)) => {
+            // `Core::import` already reported it
+            if let Some(t) = &ticket {
+                settle_ticket(&core, t, None, cx);
+            }
+        }
         Pending::Waiting(id) => {
             cx.spawn(async move |cx| {
                 // the import is an operation: its answer comes in a later pump. An upload over a slow network takes
@@ -273,8 +331,15 @@ pub fn import_audio_from(core: &Entity<Core>, path: PathBuf, tick: i64, server: 
                     let done = cx.update(|cx| core.update(cx, |c, _| c.take_imported(id)));
                     if let Some(r) = done {
                         match r {
-                            Ok(res) => cx.update(|cx| wait_length(core.clone(), res, name.clone(), tick, cx)),
-                            Err(e) => cx.update(|cx| core.update(cx, |c, _| c.fail(e))),
+                            Ok(res) => {
+                                cx.update(|cx| wait_length(core.clone(), res, name.clone(), tick, ticket.clone(), cx))
+                            }
+                            Err(e) => cx.update(|cx| {
+                                core.update(cx, |c, _| c.fail(e));
+                                if let Some(t) = &ticket {
+                                    settle_ticket(&core, t, None, cx);
+                                }
+                            }),
                         }
                         return;
                     }
@@ -298,19 +363,26 @@ pub(super) fn length_now(c: &mut Core, res: &Resource) -> Option<Option<u64>> {
 }
 
 /// The resource's length comes with its peaks; then the track is made
-fn wait_length(core: Entity<Core>, res: Resource, name: String, tick: i64, cx: &mut App) {
+fn wait_length(core: Entity<Core>, res: Resource, name: String, tick: i64, ticket: Option<Ticket>, cx: &mut App) {
     cx.spawn(async move |cx| {
         for _ in 0..1200 {
             match cx.update(|cx| core.update(cx, |c, _| length_now(c, &res))) {
                 Some(Some(samples)) => {
-                    cx.update(|cx| add_audio_track(&core, &res, &name, tick, samples as i64, cx));
+                    cx.update(|cx| match &ticket {
+                        Some(t) => settle_ticket(&core, t, Some((res.clone(), name.clone(), tick, samples as i64)), cx),
+                        None => add_audio_track(&core, &res, &name, tick, samples as i64, cx),
+                    });
                     return;
                 }
                 // failed: the error is shown, nothing more to wait for
-                Some(None) => return,
+                Some(None) => break,
                 None => {}
             }
             cx.background_executor().timer(Duration::from_millis(50)).await;
+        }
+        // failed or given up: the files after it in the batch must not wait for it
+        if let Some(t) = &ticket {
+            cx.update(|cx| settle_ticket(&core, t, None, cx));
         }
     })
     .detach();

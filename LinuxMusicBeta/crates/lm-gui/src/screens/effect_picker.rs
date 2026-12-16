@@ -1249,9 +1249,11 @@ impl Render for EffectPicker {
                             .child(crate::ui::text_entry(Input::new(&self.search).small().cleanable(true))),
                     )
                     .children(chips)
-                    .child(
-                        div().text_size(px(11.)).text_color(c(THEME.text3)).child(trf("{0} units", &[&shown.len()])),
-                    ),
+                    .child(div().text_size(px(11.)).text_color(c(THEME.text3)).child(if shown.len() == 1 {
+                        tr("1 unit").to_string()
+                    } else {
+                        trf("{0} units", &[&shown.len()])
+                    })),
             )
             .child(
                 div()

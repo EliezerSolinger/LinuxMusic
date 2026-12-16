@@ -44,6 +44,7 @@ actions!(
         OpenNotices,
         ImportFiles,
         ExportMidi,
+        CreateChannelsForTracks,
         // the shell's menus (P3)
         SaveVersion,
         SaveTemplate,
@@ -458,6 +459,14 @@ pub const REGISTRY: &[ActionDef] = &[
         &["secondary-down"],
         Some("Mixing"),
     ),
+    a(
+        "desk.create_channels_for_tracks",
+        "lm::CreateChannelsForTracks",
+        "Create channels for all the tracks",
+        "Desk",
+        &[],
+        None,
+    ),
     a("desk.add_channel", "mixing::AddChannel", "Add a channel", "Desk", &["shift-insert"], Some("Mixing")),
     a("notes.play", "piano_roll::PrPlay", "Play/pause current clip", "Notes", &["space"], Some("PianoRoll")),
     a("notes.mode_draw", "piano_roll::PrModeDraw", "Draw mode", "Notes", &["shift-d"], Some("PianoRoll")),
@@ -743,6 +752,8 @@ pub fn bind_keys(cx: &mut App, preferences: &Value) -> Vec<&'static str> {
             }
         }
     }
+    // the plugin panels' value entry owns Escape and Select all while it is open
+    bindings.extend(lm_gui_plugins::panel::entry_bindings());
     cx.bind_keys(bindings);
     bad
 }

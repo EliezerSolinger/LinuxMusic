@@ -107,6 +107,8 @@ Fader down 3 dB = Fader −3 dB
 Fader up 0.1 dB = Fader +0,1 dB
 Fader down 0.1 dB = Fader −0,1 dB
 Add a channel = Adicionar canal
+Create channels for all the tracks = Criar canais para todas as faixas
+Channels for all the tracks = Canais para todas as faixas
 Channel {0} = Canal {0}
 # The legacy desk (20/11): the panel's names stay as on the hardware (GAIN, HPF, HI, THR, LINK...); these are the
 # words the legacy translates (its pt.ts) and the new ones

@@ -35,6 +35,10 @@ const FILES: &[&str] = &[
     include_str!("../../locales/pt-BR/keys.txt"),
     include_str!("../../locales/pt-BR/freeze.txt"),
     include_str!("../../locales/pt-BR/remote.txt"),
+    include_str!("../../locales/pt-BR/errors-session.txt"),
+    include_str!("../../locales/pt-BR/errors-doc.txt"),
+    include_str!("../../locales/pt-BR/errors-io.txt"),
+    include_str!("../../locales/pt-BR/errors-remote.txt"),
 ];
 
 static TABLE: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {

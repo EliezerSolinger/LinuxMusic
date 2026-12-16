@@ -400,3 +400,44 @@ fn reverse_writes_a_new_resource_and_mirrors_the_item() {
     let worst = before.iter().zip(&twice).map(|(a, b)| (a - b).abs()).fold(0.0f32, f32::max);
     assert!(worst < 1e-5, "reversed twice is the original, off by {worst}");
 }
+
+#[test]
+fn channels_for_all_the_tracks_in_one_undo_step() {
+    let dir = TempDir::new("all-tracks");
+    let mut s = session(&dir);
+    s.create(dir.join("song")).expect("create");
+    let a = add_synth_track(&mut s, "Kick");
+    let b = add_synth_track(&mut s, "Snare");
+    let c = add_synth_track(&mut s, "Bass");
+    let count = |s: &lm_session::Session| {
+        s.document().root().get("mixer").and_then(|m| m.get("channels")).map_or(0, Value::len)
+    };
+    // Bass is on a channel already: it stays where it is
+    s.run_action("mixer.create_channels_for_outputs", &Value::object([("track", Value::text(c.to_string()))]))
+        .expect("one channel by hand");
+    let n0 = count(&s);
+    let to_of = |s: &lm_session::Session, t| {
+        s.document()
+            .find(t)
+            .and_then(|v| v.get("outputs").and_then(|o| o.at(0).cloned()))
+            .and_then(|o| o.get("to").and_then(Value::as_text).map(str::to_owned))
+    };
+    let bass_to = to_of(&s, c);
+    s.run_action("mixer.create_channels_for_tracks", &Value::NULL).expect("the bulk action");
+    let channels = s.document().root().get("mixer").and_then(|m| m.get("channels")).cloned().expect("channels");
+    assert_eq!(channels.len(), n0 + 2, "one strip for each track that was on the master");
+    let named = |i: usize| channels.at(i).and_then(|c| c.get("name").and_then(Value::as_text).map(str::to_owned));
+    assert_eq!(named(n0).as_deref(), Some("Kick"));
+    assert_eq!(named(n0 + 1).as_deref(), Some("Snare"));
+    for (t, i) in [(a, n0), (b, n0 + 1)] {
+        let id = channels.at(i).and_then(|c| c.get("id").and_then(Value::as_text).map(str::to_owned));
+        assert_eq!(to_of(&s, t), id, "the track's output is on its strip");
+    }
+    assert_eq!(to_of(&s, c), bass_to, "a track already on a channel is left alone");
+    // nothing left to do: no new strips, no new undo step
+    s.run_action("mixer.create_channels_for_tracks", &Value::NULL).expect("again");
+    assert_eq!(count(&s), n0 + 2);
+    settle(&mut s);
+    s.document_mut().undo().expect("one undo step for the whole bulk");
+    assert_eq!(count(&s), n0);
+}

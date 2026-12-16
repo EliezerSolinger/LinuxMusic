@@ -295,8 +295,6 @@ pub struct MixingPage {
     core: Entity<Core>,
     workspace: WeakEntity<Workspace>,
     focus: FocusHandle,
-    /// horizontal scroll of the channel area, in pixels
-    pub scroll: f32,
     pub selected: Option<NodeId>,
     multi: BTreeSet<NodeId>,
     /// linked faders (P-18): the interface's state
@@ -388,7 +386,6 @@ impl MixingPage {
             core,
             workspace,
             focus: cx.focus_handle(),
-            scroll: 0.0,
             selected: master,
             multi: BTreeSet::new(),
             linked,
@@ -690,13 +687,7 @@ impl MixingPage {
         }
         self.selected = Some(id);
         self.multi.clear();
-        let order = self.order(&chs);
-        let normal =
-            chs.iter().filter(|c| order.contains(&c.id) && matches!(c.kind, ChannelKind::Normal | ChannelKind::Group));
-        if let Some(n) = normal.map(|c| c.id).position(|c| c == id) {
-            let w = self.strip_w();
-            self.scroll = (n as f32 * w - 2.0 * w).max(0.0);
-        }
+        self.reveal_strip(id, cx);
         cx.notify();
     }
 
@@ -794,6 +785,9 @@ impl MixingPage {
         let j = (i + by).clamp(0, order.len() as isize - 1) as usize;
         self.selected = order.get(j).copied();
         self.multi.clear();
+        if let Some(id) = self.selected {
+            self.reveal_strip(id, cx);
+        }
         cx.notify();
     }
 
@@ -826,7 +820,7 @@ impl MixingPage {
         let created = self.core.update(cx, |core, _| core.report(|pt| pt.apply(Label::new("Add channel"), vec![op])));
         if let Some(id) = created.and_then(|a| a.created.first().map(|(_, id)| *id)) {
             self.selected = Some(id);
-            self.scroll = 1e9;
+            self.reveal_strip(id, cx);
         }
         cx.notify();
     }
@@ -2176,7 +2170,37 @@ impl Render for MixingPage {
                                         desk::ghost("ghost")
                                             .w(px(strip_w))
                                             .debug_selector(|| "ghost".into())
-                                            .on_click(cx.listener(|p, _, _, cx| p.add_channel(cx))),
+                                            .relative()
+                                            .on_click(cx.listener(|p, _, _, cx| p.add_channel(cx)))
+                                            // every track that goes straight to the master gets its strip
+                                            .child(
+                                                div().absolute().left(px(6.)).right(px(6.)).bottom(px(10.)).child(
+                                                    crate::ui::button(
+                                                        "create-channels",
+                                                        tr("Channels for all the tracks"),
+                                                        false,
+                                                        0,
+                                                    )
+                                                    .h_auto()
+                                                    .py(px(4.))
+                                                    .text_size(px(10.))
+                                                    .debug_selector(|| "create-channels".into())
+                                                    .on_click(
+                                                        cx.listener(|p, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            p.core.update(cx, |core, _| {
+                                                                core.report(|pt| {
+                                                                    pt.run_action(
+                                                                        "mixer.create_channels_for_tracks".into(),
+                                                                        Value::NULL,
+                                                                    )
+                                                                });
+                                                            });
+                                                            cx.notify();
+                                                        }),
+                                                    ),
+                                                ),
+                                            ),
                                     )
                                 }),
                         )

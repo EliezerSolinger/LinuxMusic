@@ -71,3 +71,10 @@ Omni = Omni
 MIDI input: {0} = Entrada MIDI: {0}
 Input: {0}, {1} = Entrada: {0}, {1}
 offline = desconectada
+
+# The track's menu
+Clone this track = Clonar esta faixa
+Remove this track = Remover esta faixa
+Clear this track = Limpar esta faixa
+Enter the folder above = Entrar na pasta de cima
+Leave the folder = Sair da pasta

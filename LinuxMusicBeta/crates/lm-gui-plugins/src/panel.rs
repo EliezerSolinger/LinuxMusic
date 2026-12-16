@@ -133,6 +133,34 @@ struct Menu {
 struct Entry {
     ctrl: usize,
     text: String,
+    /// the whole text is selected: the next character replaces it, Backspace clears it
+    selected: bool,
+}
+
+gpui::actions!(
+    lm_panel,
+    [
+        /// Escape in a panel's value entry or text editor: leaves it without applying
+        EntryCancel,
+        /// Select all in a panel's value entry
+        EntrySelectAll,
+    ]
+);
+
+/// The key context of a panel while its value entry or text editor takes the typing: the interface's plain-key
+/// shortcuts are off (`!TextEntry`) and these two actions own Escape and Select all
+pub const ENTRY_CONTEXT: &str = "TextEntry PanelEntry";
+
+/// The bindings of the panel's entry (the interface binds them with its own keymap, which is rebuilt on changes)
+pub fn entry_bindings() -> Vec<gpui::KeyBinding> {
+    vec![
+        gpui::KeyBinding::new("escape", EntryCancel, Some("PanelEntry")),
+        gpui::KeyBinding::new(
+            if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" },
+            EntrySelectAll,
+            Some("PanelEntry"),
+        ),
+    ]
 }
 
 /// What a panel asks of the window that hosts it
@@ -2234,7 +2262,7 @@ impl<H: PortHost> PluginPanel<H> {
             _ => format!("{:.*}", r.digits(), r.rounded(v)),
         };
         self.float = None;
-        self.entry = Some(Entry { ctrl, text });
+        self.entry = Some(Entry { ctrl, text, selected: true });
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -2322,12 +2350,21 @@ impl<H: PortHost> PluginPanel<H> {
             "enter" => self.commit_entry(cx),
             "escape" => self.entry = None,
             "backspace" => {
-                e.text.pop();
+                if std::mem::take(&mut e.selected) {
+                    e.text.clear();
+                } else {
+                    e.text.pop();
+                }
             }
             _ => {
                 if let Some(ch) = ev.keystroke.key_char.as_deref()
+                    && !ev.keystroke.modifiers.control
+                    && !ev.keystroke.modifiers.platform
                     && ch.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ',' | '-' | '+'))
                 {
+                    if std::mem::take(&mut e.selected) {
+                        e.text.clear();
+                    }
                     e.text.push_str(ch);
                 }
             }
@@ -3296,6 +3333,18 @@ impl<H: PortHost> Render for PluginPanel<H> {
             .id(SharedString::from(format!("panel-{}", spec.plugin)))
             .debug_selector(move || format!("panel-{}", spec.plugin))
             .track_focus(&self.focus)
+            .when(self.entry.is_some() || self.editing.is_some(), |d| d.key_context(ENTRY_CONTEXT))
+            .on_action(cx.listener(|p, _: &EntryCancel, _, cx| {
+                if p.entry.take().is_some() || p.editing.take().is_some() {
+                    cx.notify();
+                }
+            }))
+            .on_action(cx.listener(|p, _: &EntrySelectAll, _, cx| {
+                if let Some(e) = &mut p.entry {
+                    e.selected = true;
+                    cx.notify();
+                }
+            }))
             .on_key_down(cx.listener(Self::key_down))
             .relative()
             .flex_none()
@@ -3362,7 +3411,7 @@ impl<H: PortHost> Render for PluginPanel<H> {
             };
         }
         if let Some(e) = &self.entry {
-            root = root.child(self.render_entry(e.ctrl, &e.text, cx));
+            root = root.child(self.render_entry(e.ctrl, &e.text, e.selected, cx));
         }
         root
     }
@@ -3482,7 +3531,7 @@ impl<H: PortHost> PluginPanel<H> {
         list.into_any_element()
     }
 
-    fn render_entry(&self, ctrl: usize, text: &str, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_entry(&self, ctrl: usize, text: &str, selected: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let (lo, hi) = self.entry_bounds(ctrl);
         let volume = self.volume_of(ctrl).is_some();
         let prompt = if volume {
@@ -3493,73 +3542,75 @@ impl<H: PortHost> PluginPanel<H> {
         .show()
         .replace("%1", &widgets::qt_number(lo))
         .replace("%2", &widgets::qt_number(hi));
-        let (w, h) = self.spec.size;
+        // the panel's own size at its zoom: the popup is centered in it and never wider than it
+        let (w, h) = (self.spec.size.0 * self.zoom, self.spec.size.1 * self.zoom);
+        let pw = 240.0f32.min((w - 8.0).max(60.0));
+        let ph = 74.0f32;
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .px(px(4.))
+            .py(px(2.))
+            .bg(rgb(theme::DIALOG_FIELD))
+            .border_1()
+            .border_color(rgb(theme::DIALOG_BORDER))
+            .debug_selector(|| "value-entry-text".into())
+            .child(if selected {
+                div().bg(rgb(theme::MENU_CAPTION)).child(text.to_owned()).into_any_element()
+            } else {
+                div().child(format!("{text}|")).into_any_element()
+            });
+        let button = |id: &'static str, label: &'static str, sel: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(move || sel.into())
+                .flex_none()
+                .px(px(8.))
+                .py(px(2.))
+                .border_1()
+                .border_color(rgb(theme::DIALOG_BORDER))
+                .child(Text::new(label).show())
+        };
         div()
             .id("value-entry")
             .debug_selector(|| "value-entry".into())
             .occlude()
             .absolute()
-            .left(px((w - 240.0).max(0.0) / 2.0))
-            .top(px((h - 96.0).max(0.0) / 2.0))
-            .w(px(240.))
-            .p(px(8.))
+            .left(px(((w - pw) / 2.0).max(0.0)))
+            .top(px(((h - ph) / 2.0).max(0.0)))
+            .w(px(pw))
+            .p(px(6.))
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(4.))
             .bg(rgb(theme::DIALOG_BG))
             .border_1()
             .border_color(rgb(theme::DIALOG_BORDER))
             .text_size(px(12.))
             .text_color(rgb(theme::DIALOG_TEXT))
             .child(div().font_weight(FontWeight::BOLD).child(Text::new("Set value").show()))
-            .child(div().child(prompt))
-            .child(
-                div()
-                    .px(px(4.))
-                    .py(px(2.))
-                    .bg(rgb(theme::DIALOG_FIELD))
-                    .border_1()
-                    .border_color(rgb(theme::DIALOG_BORDER))
-                    .debug_selector(|| "value-entry-text".into())
-                    .child(format!("{text}|")),
-            )
+            .child(div().text_size(px(11.)).child(prompt))
             .child(
                 div()
                     .flex()
-                    .justify_end()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .id("entry-cancel")
-                            .px(px(8.))
-                            .border_1()
-                            .border_color(rgb(theme::DIALOG_BORDER))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|p, _, _, cx| {
-                                    cx.stop_propagation();
-                                    p.entry = None;
-                                    cx.notify();
-                                }),
-                            )
-                            .child(Text::new("Cancel").show()),
-                    )
-                    .child(
-                        div()
-                            .id("entry-ok")
-                            .debug_selector(|| "value-entry-ok".into())
-                            .px(px(8.))
-                            .border_1()
-                            .border_color(rgb(theme::DIALOG_BORDER))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|p, _, _, cx| {
-                                    cx.stop_propagation();
-                                    p.commit_entry(cx);
-                                }),
-                            )
-                            .child(Text::new("OK").show()),
-                    ),
+                    .items_center()
+                    .gap(px(4.))
+                    .child(field)
+                    .child(button("entry-cancel", "Cancel", "value-entry-cancel").on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|p, _, _, cx| {
+                            cx.stop_propagation();
+                            p.entry = None;
+                            cx.notify();
+                        }),
+                    ))
+                    .child(button("entry-ok", "OK", "value-entry-ok").on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|p, _, _, cx| {
+                            cx.stop_propagation();
+                            p.commit_entry(cx);
+                        }),
+                    )),
             )
     }
 }
@@ -3638,7 +3689,18 @@ fn paint<H: PortHost>(
             return;
         }
         let (x, y) = local(ev.position);
-        let _ = w.update(cx, |p, cx| p.mouse_down(x, y, ev, window, cx));
+        let typing = w
+            .update(cx, |p, cx| {
+                let was = p.entry.is_some() || p.editing.is_some();
+                p.mouse_down(x, y, ev, window, cx);
+                !was && (p.entry.is_some() || p.editing.is_some())
+            })
+            .unwrap_or(false);
+        // the click opened a text entry and gave it the focus: the page around the panel must not take it back
+        // (its own mouse down focuses the page for the shortcuts)
+        if typing {
+            cx.stop_propagation();
+        }
     });
     let w = weak.clone();
     let hb = hitbox.clone();

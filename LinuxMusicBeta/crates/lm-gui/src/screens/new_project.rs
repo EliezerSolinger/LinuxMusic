@@ -29,6 +29,12 @@ pub struct NewProject {
 }
 
 impl NewProject {
+    /// What is typed in the Name field (the tests read it)
+    #[cfg(all(test, debug_assertions))]
+    pub fn name_text(&self, cx: &gpui::App) -> String {
+        self.name.read(cx).value().to_string()
+    }
+
     pub fn new(scx: ScreenCx, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let prefs = scx.core.read(cx).port().preferences();
         let dir = prefs.get("projectsFolder").and_then(Value::as_text).unwrap_or("").to_string();
@@ -153,7 +159,10 @@ impl Render for NewProject {
                         ))),
                 )
             })
-            .child(form_row(tr("Name"), crate::ui::text_entry(Input::new(&self.name))))
+            .child(form_row(
+                tr("Name"),
+                crate::ui::text_entry(Input::new(&self.name)).debug_selector(|| "np-name".into()),
+            ))
             .child(form_row(tr("In"), crate::ui::text_entry(Input::new(&self.place))))
             .child(form_row(
                 tr("Sample rate"),

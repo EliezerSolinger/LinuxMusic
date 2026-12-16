@@ -47,6 +47,8 @@ const FOLDER_H: f32 = 30.0;
 const TAKE_H: f32 = 34.0;
 const LANE_H: f32 = 48.0;
 const INDENT: f32 = 12.0;
+/// The strip of the add-track buttons under the last row, which the vertical scroll covers
+const ADD_ROW_H: f64 = 40.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum RowKind {
@@ -431,10 +433,17 @@ impl CompositionPage {
             as f64
     }
 
-    fn content_h(&self, cx: &Context<Self>) -> f64 {
+    /// The height of the tracks' rows
+    fn rows_h(&self, cx: &Context<Self>) -> f64 {
         layout(&self.tracks(cx), self.track_h, &self.track_heights, &self.show_takes, &self.show_automation)
             .last()
             .map_or(0.0, |r| (r.top + r.h) as f64)
+    }
+
+    /// What the vertical scroll covers: the rows and the add-track buttons under them, so that they stay reachable
+    /// with any number of tracks
+    fn content_h(&self, cx: &Context<Self>) -> f64 {
+        self.rows_h(cx) + ADD_ROW_H
     }
 
     /// The wheel (F-ARR-007) does what the mouse actions say (REAPER's by default: zoom, Ctrl track height, Alt or
@@ -628,7 +637,7 @@ impl Render for CompositionPage {
             }
         }
         let rows = layout(&tracks, self.track_h, &self.track_heights, &self.show_takes, &self.show_automation);
-        let content_h = rows.last().map_or(0.0, |r| (r.top + r.h) as f64);
+        let content_h = rows.last().map_or(0.0, |r| (r.top + r.h) as f64) + ADD_ROW_H;
         if let Some(v) = self.core.read(cx).bench.view(now) {
             // the measurement's script: its samples read as ticks at 120 BPM (25 samples a tick)
             self.view.scroll_ticks = v.scroll_samples / 25.0;
@@ -960,7 +969,7 @@ impl CompositionPage {
             .child(
                 div()
                     .absolute()
-                    .top(px(top0 + self.content_h(cx) as f32 - self.view.scroll_y as f32 + 4.0))
+                    .top(px(top0 + self.rows_h(cx) as f32 - self.view.scroll_y as f32 + 4.0))
                     .left(px(0.))
                     .w(px(view::HEADER_W))
                     .px(px(8.))

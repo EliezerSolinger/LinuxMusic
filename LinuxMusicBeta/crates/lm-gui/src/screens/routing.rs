@@ -4,7 +4,7 @@
 //! group and one channel per output, routed, in one undo step. Through the port: the routes are `EditOp::Set` on the
 //! outputs' `to`; the channels are inserted with temporary refs in the same list.
 
-use gpui::{Context, FontWeight, Render, SharedString, Window, div, prelude::*, px};
+use gpui::{Context, FontWeight, Render, ScrollHandle, SharedString, Window, div, prelude::*, px};
 use lm_port::{EditOp, Label, NodeId, Value};
 
 use super::ScreenCx;
@@ -16,11 +16,15 @@ pub struct Routing {
     /// the output whose destination is being chosen
     picking: Option<NodeId>,
     filter_multi: bool,
+    /// The rows' scroll: the list of channels of the output being chosen is brought into view
+    scroll: ScrollHandle,
+    /// The output the scroll was last brought to (once per opening)
+    revealed: Option<NodeId>,
 }
 
 impl Routing {
     pub fn new(scx: ScreenCx, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
-        Routing { scx, picking: None, filter_multi: false }
+        Routing { scx, picking: None, filter_multi: false, scroll: ScrollHandle::new(), revealed: None }
     }
 
     fn route(&mut self, output: NodeId, to: NodeId, cx: &mut Context<Self>) {
@@ -30,6 +34,7 @@ impl Routing {
             });
         });
         self.picking = None;
+        self.revealed = None;
         cx.notify();
     }
 
@@ -112,12 +117,17 @@ impl Render for Routing {
                                 .min_w(px(180.))
                                 .on_click(cx.listener(move |r, _, _, cx| {
                                     r.picking = if r.picking == Some(oid) { None } else { Some(oid) };
+                                    r.revealed = None;
                                     cx.notify();
                                 })),
                         )
                         .into_any_element(),
                 );
                 if open {
+                    if self.revealed != Some(oid) {
+                        self.revealed = Some(oid);
+                        self.scroll.scroll_to_item(rows.len());
+                    }
                     rows.push(
                         div()
                             .ml(px(176.))
@@ -177,6 +187,16 @@ impl Render for Routing {
                     )
                     .child(button("close", tr("Close"), false, 0).on_click(move |_, _, cx| scx.close(cx))),
             )
-            .child(div().id("routing-rows").flex().flex_col().gap(px(2.)).overflow_y_scroll().children(rows))
+            .child(
+                div()
+                    .id("routing-rows")
+                    .debug_selector(|| "routing-rows".into())
+                    .track_scroll(&self.scroll)
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
     }
 }

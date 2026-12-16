@@ -23,6 +23,7 @@ Follow the cursor while playing = Seguir o cursor ao tocar
 # The "Add effect" window (effect_picker.rs)
 Search effects = Buscar efeitos
 {0} units = {0} unidades
+1 unit = 1 unidade
 Replace effect = Trocar efeito
 No effect found = Nenhum efeito encontrado
 Filters and EQ = Filtros e EQ
