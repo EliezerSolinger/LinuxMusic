@@ -73,6 +73,9 @@ pub fn run_with(make_port: impl FnOnce() -> Box<dyn CorePort> + 'static, options
                 cx.new(|cx| Root::new(ws, window, cx))
             },
         );
+        if let Err(e) = &opened {
+            eprintln!("could not open the main window: {e:?}");
+        }
         if let Ok(main) = &opened {
             // Only the main window ends the program: a plugin's popup or the Add effect window closing (it closes
             // itself after adding) must not take the program with it
@@ -132,6 +135,24 @@ fn build_workspace(
             if std::env::var("LM_PAGE").as_deref() != Ok("mixing") {
                 ws.open(screens::Screen::Effect, Some(lm_port::NodeId { kind: b'm', number: 0 }), window, cx);
             }
+        });
+    }
+    // (LM_TRACKS=<n> adds n audio tracks and their desk channels at start, to measure a full mixer: no clip, no sound)
+    if let Some(n) = std::env::var("LM_TRACKS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        ws.update(cx, |ws, cx| {
+            let ops: Vec<lm_port::EditOp> = (0..n)
+                .map(|i| lm_port::EditOp::Insert {
+                    temp: 0,
+                    parent: lm_port::Ref::Id(lm_port::ROOT),
+                    list: "tracks".into(),
+                    index: i,
+                    node: lm_port::Value::object([("name", lm_port::Value::text(format!("Audio {}", i + 1)))]),
+                })
+                .collect();
+            ws.core.update(cx, |core, _| {
+                core.report(|pt| pt.apply(lm_port::Label::new("Add audio tracks"), ops));
+                core.report(|pt| pt.run_action("mixer.create_channels_for_tracks".into(), lm_port::Value::NULL));
+            });
         });
     }
     // (LM_PICKER=1 opens the "Add effect" window on the master at start, for screenshots)

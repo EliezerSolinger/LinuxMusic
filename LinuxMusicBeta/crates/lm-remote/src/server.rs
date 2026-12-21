@@ -156,7 +156,7 @@ struct Conn {
     displays: Vec<NodeId>,
     telemetry: Option<(Duration, Option<Vec<NodeId>>)>,
     last_telemetry: Instant,
-    /// The last telemetry sent without its host time, and when: a frame that says the same, while stopped, is not sent
+    /// The last telemetry frame sent, and when: a frame that says the same (`wire::telemetry_unchanged`), while stopped, is not sent
     sent_telemetry: Option<(Vec<u8>, Instant)>,
     last_display: Instant,
     busy: Arc<AtomicBool>,
@@ -320,8 +320,6 @@ pub struct Server {
     state: (bool, bool, bool),
     prefs: Value,
     status: Value,
-    /// The plugin list's revision last told to the clients
-    plugins_revision: u64,
     /// The interface document (I-3.8), the learn under way and the lanes the hand won (I-21), as last sent
     ui: Value,
     learning: Option<lm_port::LearnId>,
@@ -537,7 +535,6 @@ impl Server {
             state: (false, false, false),
             prefs: Value::NULL,
             status: Value::NULL,
-            plugins_revision: 0,
             ui: Value::NULL,
             learning: None,
             hand_won: Vec::new(),
@@ -732,6 +729,7 @@ impl Server {
 
     fn closed(&mut self, port: &mut dyn CorePort, conn: u64) {
         if let Some(c) = self.conns.remove(&conn) {
+            lm_base::trace::line("SRV-031", &format!("client {conn} closed"));
             // I-20.5: its open gestures are cancelled (only their paths go back, G1)
             for (_, g) in c.gestures {
                 port.gesture_cancel(g);
@@ -851,6 +849,7 @@ impl Server {
                 c.mode = mode;
                 c.role = role;
                 c.name = if name.is_empty() { format!("client {conn}") } else { name };
+                lm_base::trace::line("SRV-030", &format!("client {conn} ready mode={mode:?}"));
                 c.send_json(&Value::object([
                     ("t", Value::text("welcome")),
                     ("protocol", Value::int(PROTOCOL)),
@@ -866,11 +865,6 @@ impl Server {
         }
     }
 
-    /// The schemas of the third-party plugins the core has (the client's registry is the program's own)
-    fn externals(&self, port: &dyn CorePort) -> Value {
-        c::externals_to(&port.plugins(), &|id| port.plugin_schema(id))
-    }
-
     fn snapshot(&self, port: &mut dyn CorePort) -> Value {
         let notices = Value::list(port.notices().iter().filter_map(|n| c::notice_to(n).ok()));
         let activity = Value::list(port.activity().iter().filter_map(|o| c::operation_to(o).ok()));
@@ -881,7 +875,6 @@ impl Server {
             ("status", port.status().clone()),
             ("ui", port.ui().clone()),
             ("plugins", c::plugins_to(&port.plugins())),
-            ("externals", self.externals(port)),
             ("learning", port.learning().map_or(Value::NULL, |l| Value::int(l as i64))),
             ("hand_won", c::hand_won_to(&port.telemetry().hand_won)),
             ("modified", Value::bool(port.modified())),
@@ -932,17 +925,6 @@ impl Server {
     }
 
     fn broadcast_state(&mut self, port: &mut dyn CorePort) {
-        // the plugin list moved (a scan found third-party plugins): every client hears of it, with their schemas
-        let revision = port.plugins_revision();
-        if revision != self.plugins_revision {
-            self.plugins_revision = revision;
-            let v = Value::object([
-                ("t", Value::text("plugins")),
-                ("plugins", c::plugins_to(&port.plugins())),
-                ("externals", self.externals(port)),
-            ]);
-            self.gui().for_each(|c| c.send_json(&v));
-        }
         let state = (port.modified(), port.can_undo(), port.can_redo());
         if state != self.state {
             self.state = state;
@@ -1093,19 +1075,14 @@ impl Server {
                 // Stopped and unchanged: nothing new to say (the host time alone moved). A frame a second keeps
                 // the client sure the link is alive; moving meters or a playing transport send every frame
                 let playing = payload.get(wire::TELEMETRY_FLAGS).is_some_and(|f| f & 1 != 0);
-                let body: Vec<u8> = payload[..wire::TELEMETRY_HOST_TIME.start]
-                    .iter()
-                    .chain(&payload[wire::TELEMETRY_HOST_TIME.end..])
-                    .copied()
-                    .collect();
                 let same = !playing
                     && c.sent_telemetry
                         .as_ref()
-                        .is_some_and(|(last, at)| *last == body && at.elapsed() < Duration::from_secs(1));
+                        .is_some_and(|(last, at)| at.elapsed() < Duration::from_secs(1) && wire::telemetry_unchanged(last, &payload));
                 if same {
                     c.busy.store(false, Ordering::Release);
                 } else {
-                    c.sent_telemetry = Some((body, Instant::now()));
+                    c.sent_telemetry = Some((payload.clone(), Instant::now()));
                     c.queue(Out { kind: KIND_TELEMETRY, payload, continuous: true });
                 }
             }
@@ -1610,6 +1587,7 @@ impl Server {
             "project_open" | "project_new" | "project_save_as" => {
                 Self::need(role, Role::Admin)?;
                 let folder = files::project_folder(&projects_folder(port), text(msg, "name")?)?;
+                lm_base::trace::line("SRV-020", &format!("remote request {t}"));
                 let action = match t {
                     "project_open" => "project.open",
                     "project_new" => "project.new",
@@ -1622,6 +1600,7 @@ impl Server {
             "project_save" | "project_close" => {
                 Self::need(role, Role::Admin)?;
                 let action = if t == "project_save" { "project.save" } else { "project.close" };
+                lm_base::trace::line("SRV-020", &format!("remote request {t}"));
                 let p = port.run_action(ActionId::from(action), Value::NULL);
                 self.pending(port, conn, rid()?, p, |()| Ok(Value::NULL))
             }

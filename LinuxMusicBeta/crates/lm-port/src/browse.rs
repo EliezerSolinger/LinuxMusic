@@ -50,7 +50,7 @@ pub struct BrowseEntry {
     pub hidden: bool,
     pub favorite: bool,
     /// What the detail panel shows, as data: `"path"`, `"seconds"`, `"rate"`, `"bits"`, `"channels"`, `"bpm"`,
-    /// a plugin's `"category"`, `"third_party"`, `"blocked"` (it brought the scan down, H15)...
+    /// a plugin's `"category"`...
     pub info: Value,
 }
 
@@ -64,8 +64,6 @@ pub struct PluginInfo {
     pub instrument: bool,
     /// Its category's key (F-FX-036): `"synth"`, `"dynamics"`...
     pub category: Arc<str>,
-    /// Hosted outside the program (I-9.6)
-    pub third_party: bool,
     /// Its latency in samples at the project's rate, as the PDC counts it
     pub latency: u32,
     /// It has a sidechain input port (with its default state): a send from another channel can feed it, with

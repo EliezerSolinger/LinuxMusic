@@ -1,5 +1,7 @@
 # Varredura de qualidade: plugin-host
 
+> **Historico (19/12):** `lm-plugin-host`, `lm-plugin-proxy` e os bindings `lm-sys-{ipc,gui,vst3,clap,ladspa,lilv}` foram removidos; os achados sobre esses crates nao se aplicam mais. Restam validos so os de `lm-doc`, `lm-state`, `lm-base`, `lm-time`.
+
 Escopo: `lm-plugin-host` (helper), `lm-plugin-proxy` (lado do core), `lm-doc`, `lm-state`, `lm-base`, `lm-time`.
 Auditoria somente leitura: nenhum build, nenhum teste, nenhuma edição de código. Lidos por inteiro: todo o `lm-plugin-proxy`, todo o `lm-plugin-host` (main, backend, dual, expressions, clap, vst3, lv2, ladspa), todo o `lm-base`, todo o `lm-time`, `lm-state` (json, value, id, resource, frozen, schema na parte de validação e upgrade). Em `lm-doc`: `document.rs` (quase todo), `migrate.rs`, `tuning.rs`, `diff.rs` (parte), e `edit.rs`, `index.rs`, `rules.rs`, `refs.rs`, `ops.rs`, `schemas.rs` por busca de padrões e leitura dos trechos de laço, recursão e conversão. Os trechos não lidos linha a linha estão indicados na seção de limites.
 

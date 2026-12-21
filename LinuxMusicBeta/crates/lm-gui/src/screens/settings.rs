@@ -298,22 +298,28 @@ fn text_of(v: &Value, k: &str) -> String {
     v.get(k).and_then(Value::as_text).unwrap_or("").to_string()
 }
 
-/// The formats whose search folders the user sets, with their names on the page
-const PLUGIN_FORMATS: [(&str, &str); 4] = [("lv2", "LV2"), ("clap", "CLAP"), ("vst3", "VST3"), ("ladspa", "LADSPA")];
-
 const RATES: [i64; 5] = [44_100, 48_000, 88_200, 96_000, 192_000];
 const BLOCKS: [i64; 8] = [32, 64, 128, 256, 512, 1024, 2048, 4096];
 
+/// What the page reads from the core besides its own state. The page is a cached view (B1: `workspace.rs`), so
+/// it is drawn again only when it is told or when one of these changed (`Settings::refresh_reads`)
+#[derive(Clone, PartialEq)]
+struct Reads {
+    prefs: Value,
+    status: Value,
+    rate: i64,
+    recording: bool,
+    cards: Vec<lm_port::InputDeviceView>,
+}
+
 pub struct Settings {
+    reads: Reads,
     scx: ScreenCx,
     page: Page,
     search: Entity<InputState>,
     projects_dir: Entity<InputState>,
     soundfont: Entity<InputState>,
     new_folder: Entity<InputState>,
-    /// The Plugins page: the format whose folders show (an index of `PLUGIN_FORMATS`) and the folder being typed
-    plugin_format: usize,
-    plugin_folder: Entity<InputState>,
     /// The alias being typed, per MIDI port of the preferences (by index)
     aliases: Vec<Entity<InputState>>,
     devices: Option<Vec<DeviceInfo>>,
@@ -349,14 +355,17 @@ impl Settings {
         let projects_dir = input(text_at(&["projectsFolder"]), "", window, cx);
         let soundfont = input(text_at(&["folders", "soundfont"]), "/usr/share/sounds/sf2/FluidR3_GM.sf2", window, cx);
         let new_folder = input(String::new(), "/a/folder/to/allow", window, cx);
-        let plugin_folder = input(String::new(), "/a/folder/of/plugins", window, cx);
         let ksearch = input(String::new(), "Search shortcuts…", window, cx);
         let kname = input(String::new(), "Name", window, cx);
         let ports: Vec<Value> =
             prefs.at_path(&path(&["midi", "ports"])).map(|l| l.items().cloned().collect()).unwrap_or_default();
         let aliases: Vec<_> = ports.iter().map(|p| input(text_of(p, "alias"), "alias", window, cx)).collect();
+        let reads = Self::read_core(&scx, cx);
         let mut subs = vec![
-            cx.observe(&scx.core, |s: &mut Settings, _, cx| s.poll_devices(cx)),
+            cx.observe(&scx.core, |s: &mut Settings, _, cx| {
+                s.poll_devices(cx);
+                s.refresh_reads(cx);
+            }),
             cx.subscribe(&search, |_: &mut Settings, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     cx.notify();
@@ -384,11 +393,6 @@ impl Settings {
                     s.add_folder(cx);
                 }
             }),
-            cx.subscribe(&plugin_folder, |s: &mut Settings, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
-                    s.add_plugin_folder(cx);
-                }
-            }),
         ];
         for (i, a) in aliases.iter().enumerate() {
             subs.push(cx.subscribe(a, move |s: &mut Settings, st, ev: &InputEvent, cx| {
@@ -399,14 +403,13 @@ impl Settings {
             }));
         }
         let mut s = Settings {
+            reads,
             scx,
             page: arg.and_then(Page::from_arg).unwrap_or(Page::Audio),
             search,
             projects_dir,
             soundfont,
             new_folder,
-            plugin_format: 0,
-            plugin_folder,
             aliases,
             devices: None,
             devices_req: None,
@@ -440,6 +443,34 @@ impl Settings {
             // over the network the list comes later (`poll_devices`)
             Pending::Waiting(id) => self.devices_req = Some(id),
             Pending::Ready(Err(_)) => self.devices = None,
+        }
+    }
+
+    fn read_core(scx: &ScreenCx, cx: &App) -> Reads {
+        let port = scx.core.read(cx).port();
+        let t = port.telemetry();
+        Reads {
+            prefs: port.preferences().clone(),
+            status: port.status().clone(),
+            rate: crate::model::sample_rate(port.root()) as i64,
+            recording: t.position.recording,
+            cards: t.input_devices.clone(),
+        }
+    }
+
+    /// The core was heard from: the page is drawn again only if something it reads there changed (the core says
+    /// so 30 times a second while playing; the preferences and the status almost never)
+    fn refresh_reads(&mut self, cx: &mut Context<Self>) {
+        let now = Self::read_core(&self.scx, cx);
+        let same = |a: &Value, b: &Value| a.same_node(b) || a == b;
+        if !(same(&now.prefs, &self.reads.prefs)
+            && same(&now.status, &self.reads.status)
+            && now.rate == self.reads.rate
+            && now.recording == self.reads.recording
+            && now.cards == self.reads.cards)
+        {
+            self.reads = now;
+            cx.notify();
         }
     }
 
@@ -597,17 +628,6 @@ impl Settings {
         if (v.starts_with('/') || v.starts_with("~/")) && !all.contains(&v) {
             all.push(v);
             self.set(cx, &["folders", "allowed"], Value::list(all.into_iter().map(Value::text)));
-        }
-    }
-
-    /// A folder to search for the plugins of the format shown on the Plugins page (`plugins.folders.<format>`)
-    fn add_plugin_folder(&mut self, cx: &mut Context<Self>) {
-        let v = self.plugin_folder.read(cx).value().trim().to_string();
-        let format = PLUGIN_FORMATS[self.plugin_format.min(PLUGIN_FORMATS.len() - 1)].0;
-        let mut all = self.list_at(cx, &["plugins", "folders", format]);
-        if (v.starts_with('/') || v.starts_with("~/")) && !all.contains(&v) {
-            all.push(v);
-            self.set(cx, &["plugins", "folders", format], Value::list(all.into_iter().map(Value::text)));
         }
     }
 
@@ -1372,129 +1392,7 @@ impl Settings {
     }
 
     fn plugins(&mut self, cx: &mut Context<Self>) -> Vec<Row> {
-        // plugins that brought a scan or a probe down: (format, uri); `plugin.unblock` lifts one, the next scan tries it again
-        let blocked: Vec<(String, String)> = self
-            .get(cx, &["plugins", "blocked"])
-            .map(|l| {
-                l.items()
-                    .map(|b| {
-                        let t = |k: &str| b.get(k).and_then(Value::as_text).unwrap_or("").to_string();
-                        (t("format"), t("uri"))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let lines: Vec<_> = blocked
-            .iter()
-            .enumerate()
-            .map(|(i, (format, uri))| {
-                let (f, u) = (format.clone(), uri.clone());
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(div().w(px(60.)).text_size(px(11.)).text_color(c(THEME.text2)).child(format.to_uppercase()))
-                    .child(div().w(px(300.)).text_size(px(12.)).child(uri.clone()))
-                    .child(button(("unblock", i), tr("Unblock"), false, 0).on_click(cx.listener(move |s, _, _, cx| {
-                        port_action(
-                            &s.scx,
-                            "plugin.unblock",
-                            obj(vec![("format", Value::text(f.as_str())), ("uri", Value::text(u.as_str()))]),
-                            cx,
-                        );
-                    })))
-            })
-            .collect();
-        let (format, format_name) = PLUGIN_FORMATS[self.plugin_format.min(PLUGIN_FORMATS.len() - 1)];
-        let folders: Vec<_> = self
-            .list_at(cx, &["plugins", "folders", format])
-            .into_iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let gone = f.clone();
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(div().w(px(360.)).text_size(px(12.)).font_family("Menlo").child(f))
-                    .child(button(("plugin-folder", i), tr("Remove"), false, 0).on_click(cx.listener(
-                        move |s, _, _, cx| {
-                            let rest: Vec<Value> = s
-                                .list_at(cx, &["plugins", "folders", format])
-                                .into_iter()
-                                .filter(|x| *x != gone)
-                                .map(Value::text)
-                                .collect();
-                            s.set(cx, &["plugins", "folders", format], Value::list(rest));
-                        },
-                    )))
-            })
-            .collect();
-        vec![
-            wide(
-                "Plugin folders",
-                Some(Apply::Now),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(segmented(
-                        "plugin-format",
-                        PLUGIN_FORMATS
-                            .iter()
-                            .enumerate()
-                            .map(|(i, (_, n))| ((*n).into(), i == self.plugin_format, true))
-                            .collect(),
-                        cx,
-                        |s, i, _, cx| {
-                            s.plugin_format = i;
-                            cx.notify();
-                        },
-                    ))
-                    .children(folders)
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(6.))
-                            .child(div().w(px(360.)).child(crate::ui::text_entry(Input::new(&self.plugin_folder))))
-                            .child(
-                                button("add-plugin-folder", tr("Add"), false, 0)
-                                    .debug_selector(|| "add-plugin-folder".into())
-                                    .on_click(cx.listener(|s, _, _, cx| s.add_plugin_folder(cx))),
-                            )
-                            .child(
-                                button("scan-plugins", format!("{} {format_name}", tr("Scan")), false, 0)
-                                    .debug_selector(|| "scan-plugins".into())
-                                    .on_click(cx.listener(move |s, _, _, cx| {
-                                        port_action(
-                                            &s.scx,
-                                            "plugin.scan",
-                                            obj(vec![("format", Value::text(format))]),
-                                            cx,
-                                        );
-                                    })),
-                            ),
-                    ),
-            ),
-            self.toggle("Plugin windows on top", "plugin-top", &["plugins", "windowsOnTop"], false, cx),
-            wide(
-                "Blocked plugins",
-                Some(Apply::Now),
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(3.))
-                    .when(blocked.is_empty(), |d| d.child(caption(tr("None"))))
-                    .children(lines)
-                    .when(!blocked.is_empty(), |d| {
-                        d.child(button("unblock-all", tr("Unblock all"), false, 0).on_click(cx.listener(
-                            |s, _, _, cx| {
-                                port_action(&s.scx, "plugin.unblock", obj(vec![]), cx);
-                            },
-                        )))
-                    }),
-            ),
-        ]
+        vec![self.toggle("Plugin windows on top", "plugin-top", &["plugins", "windowsOnTop"], false, cx)]
     }
 
     fn folders(&mut self, cx: &mut Context<Self>) -> Vec<Row> {

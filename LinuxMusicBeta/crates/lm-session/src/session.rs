@@ -46,10 +46,6 @@ pub(crate) mod midi;
 #[path = "osc/mod.rs"]
 pub(crate) mod osc;
 
-/// Third-party plugins (I-9.6): the scan, the catalog growing, the helpers, their state and notices
-#[path = "external.rs"]
-pub(crate) mod external;
-
 /// The actions the interface sends that the session answers (project templates, the zip, cleaning, takes, the safe
 /// mode, the devices, locating files, presets): a child module, so it works on the session's own fields
 #[path = "core_actions.rs"]
@@ -500,7 +496,6 @@ pub struct Session {
     pub(crate) midi: midi::MidiCore,
     /// The OSC server
     pub(crate) osc: osc::OscCore,
-    pub(crate) external: external::ExternalCore,
     /// What `edit.copy` copied (H13)
     pub(crate) clipboard: Option<Clipboard>,
     /// The finished operations the headless printer has not shown
@@ -657,6 +652,23 @@ pub(crate) fn open_device_with(
     Ok((device, info))
 }
 
+/// The chosen device did not open (or would not run) and the session went on the Dummy: a warning that says which
+/// device, why (the error's key) and where to choose another, and a coded line in the flow log (CFG-010)
+fn device_fallback_notice(notices: &mut Notices, wanted: &DeviceSetup, error: &Error) {
+    let name = match wanted {
+        DeviceSetup::Dummy(_) => return,
+        DeviceSetup::Alsa { device } => device.clone(),
+        DeviceSetup::CoreAudio { output, .. } => output.clone(),
+        #[cfg(feature = "jack")]
+        DeviceSetup::Jack { device, .. } => device.clone(),
+    };
+    lm_base::trace::line("CFG-010", &format!("audio device fallback to dummy wanted={name} reason={}", error.key()));
+    notices.warn(
+        "audio.device.fallback",
+        vec![("wanted", Value::text(name)), ("used", Value::text("dummy")), ("reason", Value::text(error.key()))],
+    );
+}
+
 impl Session {
     /// A session with a new, untitled project. Opens the device (the Dummy when the chosen one fails, with a notice)
     pub fn new(config: SessionConfig) -> Result<Session> {
@@ -701,6 +713,7 @@ impl Session {
             Ok(d) => d,
             Err(e) => {
                 notices.error(&e, Some(Target::Device), None);
+                device_fallback_notice(&mut notices, &config.device, &e);
                 open_device_with(
                     &DeviceSetup::Dummy(DummyOptions::default()),
                     rate,
@@ -726,6 +739,7 @@ impl Session {
             // the session still comes up, on the Dummy, and says why
             let (error, renderer) = failed.into_parts();
             notices.error(&error, Some(Target::Device), None);
+            device_fallback_notice(&mut notices, &config.device, &error);
             let (dummy, dummy_info) = open_device_with(
                 &DeviceSetup::Dummy(DummyOptions::default()),
                 rate,
@@ -873,12 +887,10 @@ impl Session {
             displays: std::cell::RefCell::new(std::collections::BTreeMap::new()),
             midi: midi::MidiCore::new(),
             osc: osc::OscCore::default(),
-            external: external::ExternalCore::default(),
             imported: Vec::new(),
             finished: Vec::new(),
             main,
         };
-        s.external_start();
         s.register_client_midi();
         s.scan_interrupted();
         s.refresh_status();
@@ -1123,7 +1135,6 @@ impl Session {
             && self.engine.installs_queued() == 0
             && self.open_ops.is_empty()
             && self.saving.is_none()
-            && !self.external.save_waiting
             && !self.document.index().ids().any(|(id, _)| self.is_waiting(*id))
     }
 
@@ -1280,7 +1291,6 @@ impl Session {
         // 2b. MIDI (I-21): mapped fields and actions, gesture ends, learning, the map, feedback, the recordings
         changed |= self.midi_pump();
         changed |= self.osc_pump();
-        changed |= self.external_pump();
         self.poll_device();
         // 3. plugin requests (in the telemetry), and the takes
         changed |= self.poll_disk();
@@ -1836,8 +1846,6 @@ impl Session {
                         self.displays.borrow_mut().insert(node, r);
                         w
                     });
-                    let mut p = p;
-                    self.external_built(node, &mut p);
                     self.compiler.ready(ticket, NodeCore::new(p, seed, writer));
                 }
                 Err(e) if e.is_cancelled() => {}
@@ -2003,13 +2011,6 @@ impl Session {
                     self.notices.error(&e, Some(Target::Project), None);
                 }
             }
-            ("plugins.scan", Ok(report)) => {
-                if let Err(e) = self.scan_finished(&report) {
-                    self.notices.error(&e, None, None);
-                }
-            }
-            ("plugins.state" | "plugins.state.save", r) => self.states_finished(kind, r),
-            ("plugins.window", r) => self.window_finished(r),
             (
                 "locate" | "export_zip" | "save_template" | "clean_unused" | "new_from_template" | "device.calibrate"
                 | "devices.scan",
@@ -2228,7 +2229,7 @@ impl Session {
             Telemetry::LocateRefused => self.notices.warn("session.transport.locate_refused", Vec::new()),
             Telemetry::PluginRequest { node, request, .. } => {
                 if let Some(key) = table.key_of(node) {
-                    self.external_request(key, request);
+                    self.plugin_request(key, request);
                 }
             }
             _ => {}
@@ -2414,6 +2415,16 @@ impl Session {
     /// journal; the loading shows on the project while it runs. Keys `session.project.read_only`,
     /// `session.project.untitled`
     pub fn save(&mut self) -> Result<()> {
+        lm_base::trace::line("PRJ-020", "project save start");
+        let r = self.save_checked();
+        match &r {
+            Ok(()) => lm_base::trace::line("PRJ-021", "project saved"),
+            Err(e) => lm_base::trace::line("PRJ-022", &format!("project save failed key={}", e.key())),
+        }
+        r
+    }
+
+    fn save_checked(&mut self) -> Result<()> {
         if self.project.read_only {
             return Err(err("session.project.read_only"));
         }
@@ -2423,11 +2434,23 @@ impl Session {
         self.save_here()
     }
 
-    fn save_here(&mut self) -> Result<()> {
-        // Third-party plugins' own states first (an operation); the save goes on when they arrive
-        if self.external_before_save() {
-            return Ok(());
+    /// A built-in plugin's request (from the telemetry): the sampler's stream misses become a warning on its node
+    fn plugin_request(&mut self, key: NodeKey, request: lm_render::PluginRequest) {
+        let (NodeKey::Instrument(id) | NodeKey::Insert(id) | NodeKey::NoteEffect(id)) = key else { return };
+        if let lm_render::PluginRequest::Error(e) = request
+            && e.0.starts_with("sampler.")
+        {
+            self.notices.push(
+                e.0,
+                vec![("node", Value::text(id.to_string()))],
+                Severity::Warning,
+                Some(Target::Node(id)),
+                Vec::new(),
+            );
         }
+    }
+
+    fn save_here(&mut self) -> Result<()> {
         // Everything before the save goes into the file, not the journal
         if let Some(patch) = self.document.take_journal() {
             self.write_journal(&patch);
@@ -2587,6 +2610,7 @@ impl Session {
 
     /// Opens a project folder in an operation on the project (reading, the lock, the journal); the pump applies it
     pub fn open(&mut self, folder: PathBuf) -> lm_base::OperationId {
+        lm_base::trace::line("PRJ-010", &format!("project open start folder={}", lm_base::trace::base(&folder)));
         let folder = ProjectFolder::new(folder);
         let faults = self.faults.clone();
         let delay = self.delay;
@@ -2931,9 +2955,6 @@ impl Session {
             && let Some(v) = value.as_real()
         {
             self.param_write(lm_doc::MASTER, "monitor.level", v as f32);
-        }
-        if path.first() == Some(&PathStep::key("plugins")) {
-            self.refresh_plugin_folders();
         }
         if path.first() == Some(&PathStep::key("anticipation")) {
             // The engines are made again (a new compiler, every processor built again): a change of this setting is

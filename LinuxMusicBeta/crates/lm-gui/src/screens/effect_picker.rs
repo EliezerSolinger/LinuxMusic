@@ -345,7 +345,6 @@ fn fallback_label(key: &str) -> &'static str {
         "delay-reverb" | "time" => "Delay and echo",
         "stereo" => "Stereo and spatial",
         "pitch" => "Pitch",
-        "third_party" => "Third party",
         _ => "Other",
     }
 }

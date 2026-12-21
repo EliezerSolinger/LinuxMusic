@@ -213,8 +213,6 @@ pub static ACTIONS: &[ActionSpec] = &[
         },
         enabled: always,
     },
-    // Third-party plugins are F2 (H15): nothing to scan among the internal ones
-    ActionSpec { id: "plugins.rescan", label: "action.plugins.rescan", run: |_, _| Ok(()), enabled: always },
     ActionSpec {
         id: "edit.copy",
         label: "action.edit.copy",
@@ -272,9 +270,7 @@ pub fn all() -> impl Iterator<Item = &'static ActionSpec> {
         .chain(crate::clips::ACTIONS.iter())
         .chain(crate::freeze::ACTIONS.iter())
         .chain(crate::session::midi::actions::ACTIONS.iter())
-        .chain(crate::session::external::ACTIONS.iter())
         .chain(crate::session::midi::actions::ACTIONS.iter())
-        .chain(crate::session::external::ACTIONS.iter())
         .chain(crate::plugin_actions::ACTIONS.iter())
         .chain(crate::tuning_actions::ACTIONS.iter())
         .chain(crate::sampler_presets::ACTIONS.iter())

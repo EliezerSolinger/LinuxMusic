@@ -1,0 +1,16 @@
+[package]
+name = "lm-gl-core"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "Plain-Rust primitives, scene and atlas trait for the LinuxMusic GL renderer (no gpui)"
+
+# Its own workspace: the main workspace (root Cargo.toml and Cargo.lock) is not changed by this crate
+[workspace]
+
+[lib]
+name = "lm_gl_core"
+path = "src/lib.rs"
+
+[dependencies]

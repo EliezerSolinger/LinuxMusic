@@ -1,0 +1,71 @@
+# LinuxMusic fork of gpui-pre-platform 0.3.12: only Linux (X11), macOS and Windows; no wasm, ios, bench-support, screen-capture.
+# On Linux current_headless_renderer() returns the OpenGL one (lm-gl-renderer) unless LM_RENDERER=wgpu.
+[package]
+edition = "2024"
+name = "gpui-pre-platform"
+version = "0.3.12"
+build = false
+publish = false
+autolib = false
+autobins = false
+autoexamples = false
+autotests = false
+autobenches = false
+description = "Zed's `gpui_platform` crate (gpui-pre snapshot of zed@d2a4fb6), trimmed for LinuxMusic"
+readme = false
+license = "Apache-2.0"
+resolver = "2"
+
+[features]
+default = []
+font-kit = ["gpui_macos/font-kit"]
+runtime_shaders = ["gpui_macos/runtime_shaders"]
+test-support = [
+    "gpui/test-support",
+    "gpui_macos/test-support",
+    "gpui_windows/test-support",
+    "gpui_wgpu/test-support",
+    "lm-gl-renderer/headless",
+]
+x11 = ["gpui_linux/x11"]
+
+[lib]
+name = "gpui_platform"
+path = "src/gpui_platform.rs"
+doctest = false
+
+[dependencies.anyhow]
+version = "1.0.86"
+
+[dependencies.gpui]
+version = "=0.3.12"
+default-features = false
+package = "gpui-pre"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies.gpui_linux]
+version = "=0.3.12"
+default-features = false
+package = "gpui-pre-linux"
+
+[target.'cfg(target_os = "linux")'.dependencies.gpui_wgpu]
+version = "=0.3.12"
+package = "gpui-pre-wgpu"
+
+[target.'cfg(target_os = "linux")'.dependencies.lm-gl-renderer]
+path = "../lm-gl-renderer"
+
+[target.'cfg(target_os = "macos")'.dependencies.gpui_macos]
+version = "=0.3.12"
+default-features = false
+package = "gpui-pre-macos"
+
+[target.'cfg(target_os = "windows")'.dependencies.gpui]
+version = "=0.3.12"
+features = ["windows-manifest"]
+default-features = false
+package = "gpui-pre"
+
+[target.'cfg(target_os = "windows")'.dependencies.gpui_windows]
+version = "=0.3.12"
+default-features = false
+package = "gpui-pre-windows"

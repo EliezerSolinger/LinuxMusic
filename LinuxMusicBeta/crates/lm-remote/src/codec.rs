@@ -102,82 +102,11 @@ pub(crate) fn plugins_to(plugins: &[lm_port::PluginInfo]) -> Value {
             ("name", Value::text(&*p.name)),
             ("instrument", Value::bool(p.instrument)),
             ("category", Value::text(&*p.category)),
-            ("third_party", Value::bool(p.third_party)),
             ("latency", Value::int(i64::from(p.latency))),
             ("sidechain", Value::bool(p.sidechain)),
             ("outputs", Value::list(p.outputs.iter().map(|o| Value::text(&**o)))),
         ])
     }))
-}
-
-/// The schemas of the third-party plugins of the list, for the snapshot: a plugin of the program is in the client's
-/// own registry (the same program on both ends), a third-party one was scanned on the server and is known only there.
-/// Its schema is its chunk and its parameters (key, range, default, scale)
-pub(crate) fn externals_to(
-    plugins: &[lm_port::PluginInfo],
-    schema_of: &dyn Fn(&str) -> Option<lm_state::NodeSchema>,
-) -> Value {
-    Value::list(plugins.iter().filter(|p| p.third_party).filter_map(|p| {
-        let schema = schema_of(&p.id)?;
-        let params = Value::list(schema.params.iter().map(|q| {
-            Value::object([
-                ("key", Value::text(q.key)),
-                ("min", real_value(q.min)),
-                ("max", real_value(q.max)),
-                ("def", real_value(q.def)),
-                (
-                    "scale",
-                    Value::text(match q.scale {
-                        lm_state::Scale::Linear => "linear",
-                        lm_state::Scale::Log => "log",
-                        lm_state::Scale::Stepped => "stepped",
-                    }),
-                ),
-            ])
-        }));
-        Some(Value::object([("id", Value::text(&*p.id)), ("params", params)]))
-    }))
-}
-
-/// The third-party schemas of a snapshot or an update (an entry that does not read is left out)
-pub(crate) fn externals_from(v: &Value) -> Vec<lm_state::NodeSchema> {
-    use lm_state::{FieldKind, FieldSpec, NodeSchema, ParamSpec, Scale};
-    v.items()
-        .filter_map(|e| {
-            let id = e.get("id")?.as_text()?;
-            let type_name = lm_base::intern(&lm_doc::schemas::plugin_type(id));
-            let mut schema = NodeSchema::new(type_name, 1).field(FieldSpec::new("chunk", FieldKind::Text).optional());
-            for q in e.get("params")?.items() {
-                let (min, max) = (q.get("min")?.as_real()?, q.get("max")?.as_real()?);
-                let mut spec =
-                    ParamSpec::new(lm_base::intern(q.get("key")?.as_text()?), min, max, q.get("def")?.as_real()?);
-                spec = spec.scale(match q.get("scale")?.as_text()? {
-                    "log" => Scale::Log,
-                    "stepped" => Scale::Stepped,
-                    _ => Scale::Linear,
-                });
-                schema = schema.param(spec);
-            }
-            Some(schema)
-        })
-        .collect()
-}
-
-/// `schemas` with the third-party types of `externals` that it does not have yet
-pub(crate) fn widened(
-    schemas: &Arc<lm_state::SchemaRegistry>,
-    externals: &Value,
-) -> Result<Arc<lm_state::SchemaRegistry>> {
-    let new: Vec<_> = externals_from(externals).into_iter().filter(|s| schemas.find(s.type_name).is_none()).collect();
-    if new.is_empty() {
-        return Ok(Arc::clone(schemas));
-    }
-    let mut registry = (**schemas).clone();
-    for s in new {
-        registry.add(s)?;
-    }
-    registry.check_complete()?;
-    Ok(Arc::new(registry))
 }
 
 /// The plugins of a snapshot (an entry that does not read is left out)
@@ -189,7 +118,6 @@ pub(crate) fn plugins_from(v: &Value) -> Vec<lm_port::PluginInfo> {
                 name: Arc::from(p.get("name")?.as_text()?),
                 instrument: p.get("instrument")?.as_bool()?,
                 category: Arc::from(p.get("category")?.as_text()?),
-                third_party: p.get("third_party")?.as_bool()?,
                 latency: u32::try_from(p.get("latency")?.as_int()?).ok()?,
                 sidechain: p.get("sidechain")?.as_bool()?,
                 outputs: p.get("outputs")?.items().filter_map(|o| o.as_text().map(Arc::from)).collect(),

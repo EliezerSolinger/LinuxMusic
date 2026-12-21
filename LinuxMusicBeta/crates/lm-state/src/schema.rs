@@ -70,7 +70,7 @@ pub enum FieldKind {
     /// A note map (C1): an object keyed by the canonical decimal text of each note's number `n`, every value an
     /// object of the registered type with this name
     NoteMap(&'static str),
-    /// Any tree: state the program does not interpret (a third-party plugin's `chunk`, the tree of a plugin that
+    /// Any tree: state the program does not interpret (the tree of a plugin that
     /// is not available, which is kept and saved back intact). Only the size rule of U24 applies
     Any,
 }

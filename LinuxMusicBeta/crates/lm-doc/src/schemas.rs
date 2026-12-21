@@ -524,6 +524,10 @@ pub fn project_schemas() -> Vec<NodeSchema> {
             // The item's length follows its notes: after any change of the notes it ends on the whole bar after the
             // last one [off] (F-CLP-025)
             .field(FieldSpec::bool("autoLength", false).optional())
+            // An audio item whose file is still being read has no source yet (`loading`); an import that failed
+            // keeps its item with the error's code (`error`, an `io.import.*` key) [absent: neither]
+            .field(FieldSpec::new("loading", FieldKind::Bool).optional())
+            .field(FieldSpec::new("error", FieldKind::Text).optional())
             // The control lanes of a MIDI item (I-21.4): controllers, pitch bend, aftertouch and program changes
             // recorded or drawn, played back with the notes [none]
             .field(

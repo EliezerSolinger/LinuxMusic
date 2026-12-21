@@ -12,8 +12,14 @@ use std::time::{Duration, Instant};
 
 use lm_remote::MidiForward;
 
-/// How often the devices are looked at: a message waits at most this long before it is sent (its stamp is its own)
+/// How often the devices are looked at while MIDI is moving: a message waits at most this long before it is sent (its
+/// stamp is its own)
 const POLL: Duration = Duration::from_millis(1);
+/// How often they are looked at when nothing came for `ACTIVE`: the first message after a pause waits at most this
+/// long (and puts the thread back to `POLL`)
+const IDLE_POLL: Duration = Duration::from_millis(10);
+/// How long after the last message the thread keeps looking every `POLL`
+const ACTIVE: Duration = Duration::from_millis(100);
 /// How often the list of devices is looked at again (a plug or unplug)
 const RESCAN: Duration = Duration::from_secs(1);
 /// How often the clock is sent while nothing is played
@@ -32,17 +38,45 @@ pub fn device_name(client: &str, port: &str) -> String {
     if port.is_empty() || port == client { client.to_owned() } else { format!("{client} {port}") }
 }
 
+/// Where the thread sends what it reads: the connection to the server (`MidiForward`); a test puts its own
+pub trait Forward {
+    fn orphaned(&self) -> bool;
+    fn connected(&self) -> bool;
+    fn devices(&self, names: Vec<String>);
+    fn events(&self, events: &[(usize, [u8; 3], u64)]);
+    fn sync(&self, client_ns: u64);
+}
+
+impl Forward for MidiForward {
+    fn orphaned(&self) -> bool {
+        MidiForward::orphaned(self)
+    }
+    fn connected(&self) -> bool {
+        MidiForward::connected(self)
+    }
+    fn devices(&self, names: Vec<String>) {
+        MidiForward::devices(self, names)
+    }
+    fn events(&self, events: &[(usize, [u8; 3], u64)]) {
+        MidiForward::events(self, events)
+    }
+    fn sync(&self, client_ns: u64) {
+        MidiForward::sync(self, client_ns)
+    }
+}
+
 /// Starts forwarding `source` through `forward` until the connection is gone
 pub fn start(source: impl Source + 'static, forward: MidiForward) {
     let _ = std::thread::Builder::new().name("lm-client-midi".into()).spawn(move || run(source, forward));
 }
 
-pub fn run(mut source: impl Source, forward: MidiForward) {
+pub fn run(mut source: impl Source, forward: impl Forward) {
     let mut sent: Vec<String> = Vec::new();
     let mut last_scan = Instant::now() - RESCAN;
     let mut last_sync = Instant::now();
     let mut batch: Vec<(usize, [u8; 3], u64)> = Vec::new();
     let mut was_connected = false;
+    let mut last_active = Instant::now();
     loop {
         if forward.orphaned() {
             return;
@@ -65,6 +99,9 @@ pub fn run(mut source: impl Source, forward: MidiForward) {
                 batch.push((i, bytes, t));
             }
         });
+        if !batch.is_empty() {
+            last_active = Instant::now();
+        }
         if connected {
             forward.events(&batch);
             if now.duration_since(last_sync) >= SYNC {
@@ -72,7 +109,7 @@ pub fn run(mut source: impl Source, forward: MidiForward) {
                 forward.sync(lm_base::HostTime::now().0);
             }
         }
-        std::thread::sleep(POLL);
+        std::thread::sleep(if last_active.elapsed() < ACTIVE { POLL } else { IDLE_POLL });
     }
 }
 
@@ -213,5 +250,84 @@ mod tests {
         assert_eq!(device_name("KeyStation 49", "KeyStation 49"), "KeyStation 49");
         assert_eq!(device_name("USB MIDI", "Port 2"), "USB MIDI Port 2");
         assert_eq!(device_name("Pad", ""), "Pad");
+    }
+
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    /// An event is "played" by stamping `pending`; the source hands it out at its next poll and the forwarder notes how
+    /// long after the stamp it was sent
+    #[derive(Clone, Default)]
+    struct Probe {
+        pending: Arc<Mutex<Option<Instant>>>,
+        seen: Arc<Mutex<Vec<Duration>>>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl Source for Probe {
+        fn devices(&mut self) -> Vec<String> {
+            vec!["d".into()]
+        }
+        fn poll(&mut self, f: &mut dyn FnMut(&str, [u8; 3], u64)) {
+            if self.pending.lock().unwrap().is_some() {
+                f("d", [0x90, 60, 100], 1);
+            }
+        }
+    }
+
+    impl Forward for Probe {
+        fn orphaned(&self) -> bool {
+            self.stop.load(Ordering::Relaxed)
+        }
+        fn connected(&self) -> bool {
+            true
+        }
+        fn devices(&self, _: Vec<String>) {}
+        fn events(&self, events: &[(usize, [u8; 3], u64)]) {
+            if events.is_empty() {
+                return;
+            }
+            if let Some(t) = self.pending.lock().unwrap().take() {
+                self.seen.lock().unwrap().push(t.elapsed());
+            }
+        }
+        fn sync(&self, _: u64) {}
+    }
+
+    fn drive(count: usize, gap: Duration) -> Vec<Duration> {
+        let probe = Probe::default();
+        let p = probe.clone();
+        let thread = std::thread::spawn(move || run(p.clone(), p));
+        for _ in 0..count {
+            std::thread::sleep(gap);
+            let before = probe.seen.lock().unwrap().len();
+            *probe.pending.lock().unwrap() = Some(Instant::now());
+            while probe.seen.lock().unwrap().len() == before {
+                std::thread::sleep(Duration::from_micros(100));
+            }
+        }
+        probe.stop.store(true, Ordering::Relaxed);
+        thread.join().unwrap();
+        let mut seen = probe.seen.lock().unwrap().clone();
+        seen.sort();
+        seen
+    }
+
+    /// While MIDI moves (events closer than `ACTIVE`) a message is sent within about `POLL`, as before the back-off
+    #[test]
+    fn latency_while_active_stays_at_the_poll() {
+        let seen = drive(200, Duration::from_millis(7));
+        let p99 = seen[seen.len() * 99 / 100];
+        eprintln!("CLIENT_MIDI active: median {:?} p99 {:?} max {:?}", seen[seen.len() / 2], p99, seen[seen.len() - 1]);
+        assert!(p99 < Duration::from_millis(3), "p99 {p99:?}");
+    }
+
+    /// After a pause the first message waits at most `IDLE_POLL` more
+    #[test]
+    fn first_message_after_a_pause_is_bounded_by_the_idle_poll() {
+        let seen = drive(20, ACTIVE + Duration::from_millis(40));
+        let max = seen[seen.len() - 1];
+        eprintln!("CLIENT_MIDI after pause: median {:?} max {:?}", seen[seen.len() / 2], max);
+        assert!(max < IDLE_POLL + Duration::from_millis(5), "max {max:?}");
     }
 }

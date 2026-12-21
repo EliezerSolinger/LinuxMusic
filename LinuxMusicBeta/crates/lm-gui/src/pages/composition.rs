@@ -429,7 +429,7 @@ impl CompositionPage {
     // --- scroll, zoom, the ruler ---------------------------------------------------------------------------
 
     fn view_h(window: &Window) -> f64 {
-        (window.viewport_size().height.as_f32() - crate::workspace::CHROME_H - view::RULER_H - marks::MARKS_H - TEMPO_H)
+        (window.viewport_size().height.as_f32() - crate::workspace::chrome_h() - view::RULER_H - marks::MARKS_H - TEMPO_H)
             as f64
     }
 
@@ -1913,7 +1913,11 @@ impl CompositionPage {
                         } else if w > 40.0 && r.h >= 40.0 {
                             // several takes: which one plays and how many there are, with a switch (F-REC-043)
                             let takes = it.lanes.len();
-                            let label = if it.audio && takes > 1 {
+                            let label = if let Some(code) = &it.error {
+                                format!("{}: {code}", tr("Clip error"))
+                            } else if it.loading {
+                                tr("Loading clip").to_owned()
+                            } else if it.audio && takes > 1 {
                                 let now = active_take(it).map_or_else(|| tr("comp").to_owned(), |k| k.to_string());
                                 if w > 150.0 {
                                     format!("{} · take {now}/{takes}", it.name)

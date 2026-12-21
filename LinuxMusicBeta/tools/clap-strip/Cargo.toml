@@ -1,0 +1,27 @@
+[package]
+name = "lm-clap-strip"
+version = "0.1.0"
+description = "LinuxMusic channel strip as a CLAP plugin (stereo and mono), with a first GUI window (F7)"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-2.0-or-later"
+publish = false
+
+# Its own workspace: the main workspace (root Cargo.toml and Cargo.lock) is not changed by this crate
+[workspace]
+
+[lib]
+name = "lm_clap_strip"
+crate-type = ["cdylib", "rlib"]
+
+[dev-dependencies]
+# the window check (examples/window_check.rs) sends real mouse input with XTEST
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[dependencies]
+lm-dsp = { path = "../../crates/lm-dsp" }
+lm-gl-core = { path = "../../vendor/lm-gl-core" }
+lm-gl-core-gl = { path = "../../vendor/lm-gl-core-gl" }
+x11rb = "0.13"
+clap-sys = "=0.6.0"
+fontdue = "0.9"

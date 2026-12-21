@@ -8,7 +8,6 @@ mod files;
 mod freeze;
 mod isolation;
 mod measure;
-mod plugins;
 mod remote;
 mod throughput;
 mod transfers;

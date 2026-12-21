@@ -63,7 +63,6 @@ pub fn error_text(e: &lm_port::Error) -> String {
 pub fn action_label(id: &str) -> &'static str {
     match id {
         "project.open" | "project.export" | "device.reopen" | "device.calibrate" => tr("Try again"),
-        "plugin.recreate" => tr("Recreate the plugin"),
         "resource.locate" => tr("Locate the file"),
         "resource.locate_folder" => tr("Locate the folder"),
         "folder.allow" => tr("Allow this folder"),

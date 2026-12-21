@@ -9,15 +9,20 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use lm_base::HostTime;
 
 use crate::command::Command;
 use crate::engine::{EngineControl, engine_with};
+use crate::install::Install;
 use crate::lead::{LeadReader, LeadWriter, lead_link};
 use crate::renderer::{DeviceBlock, Renderer};
 use crate::spec::{Limits, ProcessSpec, RenderThreads, ThreadKind};
+
+/// How long the lead thread sleeps when it is stopped with no ring (nothing to render). Every path that gives it work
+/// unparks it (`send`, `install`, `stop`), so this only bounds the wait for what has no wake-up of its own
+const IDLE_PARK: Duration = Duration::from_millis(50);
 
 /// How the lead engine runs
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +66,8 @@ pub struct LeadEngine {
     control: EngineControl,
     status: Arc<Status>,
     handle: Option<JoinHandle<()>>,
+    /// The lead thread, to wake it when a command arrives or the engine stops
+    waker: std::thread::Thread,
     config: LeadConfig,
     spec: ProcessSpec,
 }
@@ -94,10 +101,14 @@ pub fn lead_engine(spec: ProcessSpec, limits: Limits, threads: RenderThreads, co
             });
         })
         .expect("spawning the lead thread");
-    LeadEngine { control, status, handle: Some(handle), config, spec }
+    let waker = handle.thread().clone();
+    LeadEngine { control, status, handle: Some(handle), waker, config, spec }
 }
 
 fn run(mut renderer: Renderer, config: LeadConfig, status: &Status) {
+    let block_time = Duration::from_nanos(config.block as u64 * 1_000_000_000 / u64::from(renderer.spec().sample_rate));
+    // When the next block is due while playing with no ring (see below)
+    let mut due: Option<Instant> = None;
     while !status.stop.load(Ordering::Acquire) {
         // Room for a whole block in every boundary ring, or a transport command on its way (the new epoch frees
         // the rings: the stale frames are dead)
@@ -114,8 +125,44 @@ fn run(mut renderer: Renderer, config: LeadConfig, status: &Status) {
             });
             status.primed.store(renderer.lead_primed(), Ordering::Release);
             status.epoch.store(renderer.epoch(), Ordering::Release);
-            std::thread::park_timeout(Duration::from_micros(400));
+            // Playing, the rings drain in real time and the next block must not wait. Stopped, nothing reads them and
+            // there is nothing to anticipate: sleep until a command, an install or the stop flag unparks the thread
+            let wait = if renderer.is_playing() { Duration::from_micros(400) } else { IDLE_PARK };
+            std::thread::park_timeout(wait);
             continue;
+        }
+        // No boundary ring at all (no lead output): no block is handed over, so there is nothing to render. Installs
+        // are taken only by a render (a ring may come in one), so a block of no frames takes them. While stopped the
+        // thread sleeps until a command, an install or the stop flag wakes it (`send`, `install`, `stop` unpark it),
+        // with a cap of `IDLE_PARK` in case a wake-up is missed.
+        // While playing, the playhead runs on in real time (the device's pace, the live engine's), so the lead
+        // renders one block each time it is due: a ring made later then starts within a block of the playhead
+        let mut paced = false;
+        if renderer.lead_room() == usize::MAX && status.sent.load(Ordering::Acquire) <= renderer.epoch() {
+            renderer.render(DeviceBlock {
+                frames: 0,
+                host_time: HostTime::now(),
+                inputs: &[],
+                outputs: &mut [],
+                capture_lost: 0,
+                late_by: 0,
+            });
+            status.primed.store(renderer.lead_primed(), Ordering::Release);
+            status.epoch.store(renderer.epoch(), Ordering::Release);
+            let now = Instant::now();
+            if !renderer.is_playing() {
+                due = None;
+                std::thread::park_timeout(IDLE_PARK);
+                continue;
+            }
+            let next = *due.get_or_insert(now);
+            if now < next {
+                std::thread::park_timeout(Duration::from_millis(1));
+                continue;
+            }
+            paced = true;
+        } else {
+            due = None;
         }
         // Live notes played on an anticipated track carry the real time they were sent at: the block's host time is
         // the real one too, so they sound at its start
@@ -132,6 +179,12 @@ fn run(mut renderer: Renderer, config: LeadConfig, status: &Status) {
         status.queued.store(renderer.lead_queued() as u64, Ordering::Relaxed);
         status.epoch.store(renderer.epoch(), Ordering::Release);
         status.blocks.fetch_add(1, Ordering::Relaxed);
+        // Without a ring, the next block is due one block-time after this one's due time (or after now, when a
+        // command made this block): the playhead's real time reaches it then
+        if renderer.lead_room() == usize::MAX {
+            let base = if paced { due.unwrap_or_else(Instant::now) } else { Instant::now() };
+            due = Some(base + block_time);
+        }
     }
 }
 
@@ -160,6 +213,14 @@ impl LeadEngine {
         lead_link(channels, self.config.capacity())
     }
 
+    /// Installs into the lead engine, and wakes its thread: an idle lead thread sleeps up to [`IDLE_PARK`], so an
+    /// install (a new ring, the frames of a moved node) must not wait for that
+    pub fn install(&mut self, install: Install) -> lm_base::Result<()> {
+        let sent = self.control.install(install);
+        self.waker.unpark();
+        sent
+    }
+
     /// Sends a command to the lead engine. A transport command must reach it before it reaches the live engine
     /// (priming, `primed`)
     pub fn send(&mut self, command: Command) -> Result<(), Command> {
@@ -167,6 +228,9 @@ impl LeadEngine {
         let sent = self.control.commands().send(command);
         if sent.is_ok() && transport {
             self.status.sent.fetch_add(1, Ordering::Release);
+        }
+        if sent.is_ok() {
+            self.waker.unpark();
         }
         sent
     }
@@ -191,6 +255,7 @@ impl LeadEngine {
     /// Stops the thread and waits for it
     pub fn stop(&mut self) {
         self.status.stop.store(true, Ordering::Release);
+        self.waker.unpark();
         if let Some(h) = self.handle.take() {
             let _ = h.join();
         }

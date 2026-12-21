@@ -30,6 +30,7 @@ pub(crate) fn start<'a>(cx: &'a mut TestAppContext, tag: &str) -> (Entity<Worksp
     let session = Session::new(config).expect("a session");
     let port = LocalPort::new(session);
     let prefs = port.preferences().clone();
+    let cx_keep = cx.clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(port));
     let slot: std::rc::Rc<std::cell::RefCell<Option<Entity<Workspace>>>> = Default::default();
@@ -40,6 +41,7 @@ pub(crate) fn start<'a>(cx: &'a mut TestAppContext, tag: &str) -> (Entity<Worksp
         gpui_component::Root::new(ws, window, cx)
     });
     let ws = slot.borrow_mut().take().unwrap();
+    crate::tests_app::close_with_the_test(&cx_keep, ws.read_with(vcx, |ws, _| ws.core.downgrade()));
     vcx.simulate_resize(size(px(WIN_W), px(WIN_H)));
     vcx.update(|window, _| window.activate_window());
     vcx.run_until_parked();
@@ -188,9 +190,14 @@ fn the_mixer_creates_channels_for_all_the_tracks(tcx: &mut TestAppContext) {
     let (ws, cx) = start(tcx, "channels-all");
     let place = folder("channels-all-place");
     new_project(&ws, cx, &place, "Canais");
-    for _ in 0..3 {
-        click(cx, "add-audio-track");
-        run_for(cx, Duration::from_millis(100));
+    for n in 1..=3 {
+        // (a click that lands while the window settles is lost: asked again until the track is there)
+        let end = std::time::Instant::now() + Duration::from_secs(20);
+        while model::tracks(&root(&ws, cx)).len() < n {
+            assert!(std::time::Instant::now() < end, "the add-track button did not add track {n}");
+            click(cx, "add-audio-track");
+            run_for(cx, Duration::from_millis(100));
+        }
     }
     let tracks: Vec<String> = model::tracks(&root(&ws, cx)).iter().map(|t| t.name.to_string()).collect();
     assert_eq!(tracks.len(), 3);

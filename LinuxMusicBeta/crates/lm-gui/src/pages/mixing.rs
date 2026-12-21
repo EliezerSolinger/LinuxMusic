@@ -30,6 +30,7 @@ mod ssl;
 mod ssl_config;
 mod ssl_master;
 mod ssl_models;
+mod strip_cache;
 pub(crate) mod zoom;
 
 use super::desk::{self, Slot, col, rgb};
@@ -351,6 +352,9 @@ pub struct MixingPage {
     needles: HashMap<NodeId, (f32, f32)>,
     gr_needle: f32,
     last_frame: Option<std::time::Instant>,
+    /// the channels as this frame's render read them (the cached strips build from them), and the strips' views
+    frame: std::rc::Rc<Vec<ChannelView>>,
+    strips: HashMap<NodeId, Entity<strip_cache::StripView>>,
 }
 
 fn channels(core: &Core) -> Vec<ChannelView> {
@@ -422,6 +426,8 @@ impl MixingPage {
             needles: HashMap::new(),
             gr_needle: 0.0,
             last_frame: None,
+            frame: Default::default(),
+            strips: HashMap::new(),
         }
     }
 
@@ -1996,6 +2002,7 @@ impl Render for MixingPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let chs = channels(self.core.read(cx));
+        self.frame = std::rc::Rc::new(chs.clone());
         if self.selected.is_none_or(|s| !chs.iter().any(|c| c.id == s)) {
             self.selected = chs.iter().find(|c| c.kind == ChannelKind::Master).map(|c| c.id);
         }
@@ -2018,7 +2025,7 @@ impl Render for MixingPage {
         // the 4000 G: the whole channel is as tall as the page and the desk scales to it, no vertical scroll
         // the full screen has the window's height: no transport bar and tabs, but its own header
         let fullscreen = self.fullscreen(cx);
-        let chrome = if fullscreen { zoom::FS_HEAD_H } else { crate::workspace::CHROME_H };
+        let chrome = if fullscreen { zoom::FS_HEAD_H } else { crate::workspace::chrome_h() };
         let page_h = viewport.height.as_f32() - chrome - 4.0;
         let inner_h = page_h - 4.0;
         // the natural size fits the height; the zoom scales the desk from it
@@ -2059,11 +2066,20 @@ impl Render for MixingPage {
         let offset = first as f32 * strip_w - pan_x;
         let content_h = lay.content_h;
         let rm_left = (normal.len() + 1) as f32 * strip_w + lay.spacer - pan_x;
-        let strips: Vec<AnyElement> =
-            normal.iter().skip(first).take(fit).map(|(n, c)| self.strip(c, *n, &chs, cx)).collect();
+        let cached = strip_cache::enabled();
+        self.strips.retain(|id, _| chs.iter().any(|c| c.id == *id));
+        let strips: Vec<AnyElement> = normal
+            .iter()
+            .skip(first)
+            .take(fit)
+            .map(|(n, c)| if cached { self.cached_strip(c, *n, window, cx) } else { self.strip(c, *n, &chs, cx) })
+            .collect();
         let show_ghost = first + fit > normal.len();
-        let returns: Vec<AnyElement> =
-            chs.iter().filter(|c| c.kind == ChannelKind::Return).map(|c| self.strip(c, None, &chs, cx)).collect();
+        let returns: Vec<AnyElement> = chs
+            .iter()
+            .filter(|c| c.kind == ChannelKind::Return)
+            .map(|c| if cached { self.cached_strip(c, None, window, cx) } else { self.strip(c, None, &chs, cx) })
+            .collect();
         let master: Vec<AnyElement> =
             chs.iter().filter(|c| c.kind == ChannelKind::Master).map(|c| self.strip(c, None, &chs, cx)).collect();
         let area = self.area.clone();

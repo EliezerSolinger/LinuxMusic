@@ -68,13 +68,9 @@ new `classic: bool` next to the description (a static list of the 18 ids plus Ma
 
 ### 2.2 Third-party plugins
 
-Keep a top-level **Third party** with the format subfolders **CLAP / VST3 / LV2 / LADSPA** (already what
-`third_party_category` does: it is the second level, so the two-level rule holds). Inside a format, plugins that declare a
-category (CLAP `features`, LV2 class, VST3 subcategories, LADSPA has none) are shown grouped by that declared
-category as a header inside the grid (not a third folder level), so each format list stays browsable without us
-guessing; plugins with no declaration go under "Uncategorised". The same Third party top level appears in both the
-effect and the instrument explorer, filtered by whether the plugin is an instrument.
-Search and the "All" view cross every folder; third-party items carry a format badge.
+Removed (19/12): the program no longer hosts external plugins (CLAP, VST3, LV2, LADSPA), so there is no Third party
+category.
+Search and the "All" view cross every folder.
 
 ### 2.3 Cross-cutting facets (chips, not folders)
 
@@ -647,8 +643,8 @@ Sound-effect generators in the instrument explorer.
   browser entry `info` carries both keys; the picker's left column becomes a tree (category with its count, subcategory
   rows under it, "All" on top), the existing `ORDER` becomes the category order below.
 - Category order: Dynamics, EQ and filters, Saturation and distortion, Guitar and bass, Modulation, Delay and echo,
-  Reverb, Stereo and spatial, Pitch, Utility and analysis, Third party (CLAP, VST3, LV2, LADSPA). Instruments: Synths,
-  Samplers and drums, Chip and retro, Physical models, MIDI effects, Third party.
+  Reverb, Stereo and spatial, Pitch, Utility and analysis. Instruments: Synths,
+  Samplers and drums, Chip and retro, Physical models, MIDI effects.
 - `Classic` and `Origin` come from id (prefix `calf-`, `gx-`, and the static classics list); add the 97 missing
   Guitarix descriptions and the 18 classics' descriptions to `plugin_description` (the table above has drafts).
 - Remove dead keys `eq` and `delay-reverb` from `ORDER`.

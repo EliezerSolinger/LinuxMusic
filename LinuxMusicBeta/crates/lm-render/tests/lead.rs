@@ -427,6 +427,13 @@ fn a_parameter_edit_on_an_anticipated_node_is_heard_within_the_anticipation() {
         }
         v
     };
+    // Wait until the lead thread has read the install and rendered at least one block.
+    // Before that, primed() is true trivially and the ring is still empty.
+    let until = Instant::now() + PATIENCE;
+    while lead.blocks() == 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_micros(200));
+    }
+    assert!(lead.blocks() > 0, "the lead engine never rendered after the install");
     // The lead engine is already ahead: the ring holds about the anticipation
     let before = heard(&lead, &mut dummy, 4_800);
     assert!(before.iter().all(|x| *x == 1.0));

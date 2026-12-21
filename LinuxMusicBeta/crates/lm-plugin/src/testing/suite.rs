@@ -51,21 +51,6 @@ impl Plugin {
         }
     }
 
-    /// An entry of a registry: an external plugin is tested with the default hints (velocity unchecked)
-    fn of(registry: &Arc<Registry>, id: &str) -> Self {
-        let kind = registry.kind(id).unwrap_or_else(|| panic!("{id}: not in the registry"));
-        let schema = registry.schema(id).unwrap_or_else(|| panic!("{id}: no schema")).clone();
-        Self {
-            id: id.to_owned(),
-            kind,
-            tests: TestHints::new(),
-            velocity: Velocity::Timbre,
-            schema,
-            registry: Arc::clone(registry),
-            type_name: crate::plugin_type(id),
-        }
-    }
-
     fn defaults(&self) -> Value {
         self.registry.defaults(&self.id).unwrap_or_else(|e| panic!("defaults: {e}"))
     }
@@ -746,24 +731,6 @@ pub fn ports_follow_the_state(d: &'static Descriptor) {
         let out = p.bench(&state, 48_000).render(2048, 256, &chord(0, 1, 3, 0, None), true);
         assert_eq!(out.len(), channels);
         finite(&out, p.tests.max_level, "ports");
-    }
-}
-
-// ---------------------------------------------------------------------------------------------------------------
-// External plugins (I-9.6)
-
-/// The checks that apply to an external plugin (a third-party plugin, out of process) of a registry: the defaults
-/// and random states round trip, every parameter swept under the allocation trap (of the core's side: the proxy),
-/// and, when `deterministic` (an instrument or effect the test controls), the same state twice gives the same audio.
-/// The frozen defaults, the upgrades and the tuning probe are the program's own plugins' business, not a third
-/// party's
-pub fn external_contract(registry: &Arc<Registry>, id: &str, deterministic: bool) {
-    let p = Plugin::of(registry, id);
-    defaults_round_trip_of(&p);
-    random_states_round_trip_of(&p);
-    param_sweep_of(&p);
-    if deterministic {
-        no_hidden_state_of(&p);
     }
 }
 

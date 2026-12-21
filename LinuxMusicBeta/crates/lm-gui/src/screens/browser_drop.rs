@@ -95,11 +95,11 @@ fn wait_length(core: Entity<Core>, res: Resource, name: String, track: NodeId, t
     cx.spawn(async move |cx| {
         for _ in 0..1200 {
             match cx.update(|cx| core.update(cx, |c, _| files::length_now(c, &res))) {
-                Some(Some(samples)) => {
+                Some(Ok(samples)) => {
                     cx.update(|cx| add_item(&core, &res, &name, track, tick, samples as i64, cx));
                     return;
                 }
-                Some(None) => return,
+                Some(Err(_)) => return,
                 None => {}
             }
             cx.background_executor().timer(Duration::from_millis(50)).await;

@@ -1,0 +1,42 @@
+[package]
+name = "lm-clap-master"
+version = "0.1.0"
+description = "LinuxMusic mastering effects as CLAP plugins (SSL bus compressor, Pultec EQP-1A, peak limiter, maximiser, master stereo), with window GUIs"
+edition = "2024"
+rust-version = "1.99"
+license = "GPL-2.0-or-later"
+publish = false
+
+# Its own workspace: the main workspace (root Cargo.toml and Cargo.lock) is not changed by this crate
+[workspace]
+
+# One plugin per file: build with `--no-default-features --features <name>` to get that plugin's .so alone
+[features]
+default = ["ssl", "pultec", "limiter", "maximizer", "master-stereo"]
+ssl = []
+pultec = []
+limiter = []
+maximizer = []
+master-stereo = []
+
+[dev-dependencies]
+# the window check (examples/window_check.rs) sends real mouse input with XTEST
+x11rb = { version = "0.13", features = ["xtest"] }
+
+[lib]
+name = "lm_clap_master"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+lm-dsp = { path = "../../crates/lm-dsp" }
+lm-plugin = { path = "../../crates/lm-plugin" }
+lm-plugins-effects = { path = "../../crates/lm-plugins-effects" }
+lm-render = { path = "../../crates/lm-render" }
+lm-state = { path = "../../crates/lm-state" }
+lm-time = { path = "../../crates/lm-time" }
+lm-base = { path = "../../crates/lm-base" }
+clap-sys = "=0.6.0"
+lm-gl-core = { path = "../../vendor/lm-gl-core" }
+lm-gl-core-gl = { path = "../../vendor/lm-gl-core-gl" }
+x11rb = "0.13"
+fontdue = "0.9"

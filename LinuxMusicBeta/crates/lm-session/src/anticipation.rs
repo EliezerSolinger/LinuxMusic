@@ -301,7 +301,7 @@ impl Engines {
         }
         let both = has_program && lead_i.has_program();
         if !lead_i.is_empty() {
-            lead.engine.control().install(lead_i)?;
+            lead.engine.install(lead_i)?;
         }
         if both {
             lead.both.insert(generation, None);
@@ -389,7 +389,7 @@ impl Engines {
         for (node, core, to_lead) in arrivals {
             let mut install = Install::producers_only(lm_render::ProgramGen(lead.last_generation));
             install.add_moved(node, core);
-            let sent = if to_lead { lead.engine.control().install(install) } else { self.live.install(install) };
+            let sent = if to_lead { lead.engine.install(install) } else { self.live.install(install) };
             let _ = sent;
         }
         n

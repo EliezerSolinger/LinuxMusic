@@ -8,6 +8,7 @@ mod client_record;
 mod common;
 mod core_actions;
 mod desk;
+mod device_fallback;
 mod export;
 mod export_request;
 mod extra_outputs;

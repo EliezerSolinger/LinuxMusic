@@ -26,6 +26,11 @@ use crate::ui::{THEME, button, c, tr};
 pub const TABS_H: f32 = 30.0;
 /// Height of what is above the page: the transport bar and the tabs
 pub const CHROME_H: f32 = crate::view::TRANSPORT_H + TABS_H;
+/// What is above the page in the window: the transport bar and the tabs, and the window's own menu bar when it draws
+/// one (every platform but macOS): the pages size themselves to what is left
+pub const fn chrome_h() -> f32 {
+    CHROME_H + if crate::menus::in_window() { crate::menus::BAR_H } else { 0.0 }
+}
 const BOTTOM_DOCK_H: f32 = 300.0;
 const SIDE_DOCK_W: f32 = 380.0;
 
@@ -747,6 +752,7 @@ impl Workspace {
     }
 
     fn toggle_screen(&mut self, s: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        lm_base::trace::line("UI-030", &format!("screen toggle {s:?}"));
         if s == Screen::Browser {
             return self.toggle_library(window, cx);
         }
@@ -1027,6 +1033,7 @@ impl Render for Workspace {
         };
         let prefs = self.core.read(cx).port().preferences().clone();
         let modal = self.docked(Placement::Modal);
+        let settings_modal = self.open.iter().any(|(s, _)| *s == Screen::Settings && s.placement() == Placement::Modal);
         if let Some((id, params)) = self.core.update(cx, |core, _| core.ask_first.take()) {
             self.confirm = Some(Pending::Run(id, params));
         }
@@ -1223,7 +1230,18 @@ impl Render for Workspace {
             .children(self.dock_drag.is_some().then(|| {
                 crate::screens::piano_roll::kit::capture(cx.weak_entity(), Self::splitter_move, Self::splitter_up)
             }))
-            .children(modal.map(|v| scrim("modal-scrim").child(v)))
+            .children(modal.map(|v| {
+                // B1: the settings page keeps its painted primitives while it is not told to change (it tells
+                // itself when the core's preferences, status, rate, recording or input cards change, and on its
+                // own events); `LM_CACHE_SETTINGS=0` draws it as before
+                if settings_modal && cached_settings() {
+                    let (w, h) = screens::settings::modal_size(window, 1040.0, 720.0);
+                    let style = gpui::StyleRefinement::default().w(px(w)).h(px(h));
+                    scrim("modal-scrim").child(v.cached(style))
+                } else {
+                    scrim("modal-scrim").child(v)
+                }
+            }))
             .children(crate::overlay::current(window, cx).map(|v| scrim("file-scrim").child(v)))
             .children(confirm.map(|what| self.render_confirm(what, cx)))
             .children(self.learning_banner(cx))
@@ -1249,6 +1267,12 @@ impl Render for Workspace {
                 canvas(|_, _, _| {}, move |_, _, _, _| probe(started)).absolute().size(px(0.))
             }))
     }
+}
+
+/// B1: whether the settings page is a cached view (`LM_CACHE_SETTINGS=0` turns it off, to compare)
+fn cached_settings() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("LM_CACHE_SETTINGS").is_none_or(|v| v != "0"))
 }
 
 /// The dimmed layer under a modal or a dialog. It occludes what is below: a click on a field of the modal must not

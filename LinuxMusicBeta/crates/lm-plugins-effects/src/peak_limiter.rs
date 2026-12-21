@@ -574,9 +574,15 @@ impl Effect for PeakLimiter {
             self.drive += (set.drive - self.drive) * set.glide;
             self.ceiling += (set.ceiling - self.ceiling) * set.glide;
             // the ceiling the peaks now leaving the delay were read against
-            let read_against = self.seen[self.sp];
-            self.seen[self.sp] = self.ceiling;
-            self.sp = (self.sp + 1) % self.seen.len();
+            // (with no history, the look-ahead is the detector's delay alone and the peak is read against this moment's)
+            let read_against = if self.seen.is_empty() {
+                self.ceiling
+            } else {
+                let read = self.seen[self.sp];
+                self.seen[self.sp] = self.ceiling;
+                self.sp = (self.sp + 1) % self.seen.len();
+                read
+            };
             let follow = (self.ceiling / read_against).min(1.0);
             let mut audio = [0.0f32; 2];
             let mut ask = [0.0f32; 2];

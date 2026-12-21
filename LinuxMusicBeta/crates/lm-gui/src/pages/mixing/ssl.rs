@@ -19,7 +19,7 @@ use crate::ui::tr;
 use crate::view;
 
 /// The channel's height in design units: what the page has in a 1920x1080 window. The window's own title bar takes
-/// about 28 px (a native one) and the page's top padding 8, the transport bar and the tabs `CHROME_H` (90): 954 px
+/// about 28 px (a native one) and the page's top padding 8, the transport bar, the tabs and the menu bar `chrome_h` (106): 954 px
 /// on macOS, about 920 on a Linux desktop with its top panel; 940 is the design height, and the big fader takes
 /// the rest (`FIXED_H` is what the other sections take)
 pub const DESIGN_H: f32 = 940.0;

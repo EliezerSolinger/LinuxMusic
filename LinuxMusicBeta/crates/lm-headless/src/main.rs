@@ -395,8 +395,10 @@ fn slice(args: &[String]) -> Result<()> {
 
 fn main() {
     lm_session::crashreport::install(lm_session::prefs::data_dir().join("logs"));
+    lm_base::trace::set_file(lm_session::prefs::data_dir().join("logs").join("flow.log"));
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(command) = args.first() else { usage() };
+    lm_base::trace::line("SRV-001", &format!("headless start cmd={command}"));
     let rest = &args[1..];
     let result = match command.as_str() {
         "render" | "info" => {

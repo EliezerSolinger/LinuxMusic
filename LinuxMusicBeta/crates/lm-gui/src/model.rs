@@ -91,6 +91,10 @@ pub struct ItemView {
     /// 0xRRGGBB, or none: the track's (F-CLP-001)
     pub color: Option<u32>,
     pub audio: bool,
+    /// The file is still being read: the item has no source yet (`loading`)
+    pub loading: bool,
+    /// The import failed: the error's code (`io.import.*`) shows on the clip
+    pub error: Option<Arc<str>>,
     pub name: Arc<str>,
     pub start: i64,
     pub length: i64,
@@ -212,6 +216,8 @@ fn item_view(v: &Value) -> Option<ItemView> {
         id: id_of(v)?,
         color: int_color_of(v),
         audio: v.get("kind").and_then(Value::as_text) == Some("audio"),
+        loading: flag(v, "loading"),
+        error: v.get("error").and_then(Value::as_text).map(Arc::from),
         name: text(v, "name"),
         start: int(v, "start", 0),
         length: int(v, "length", 3840),

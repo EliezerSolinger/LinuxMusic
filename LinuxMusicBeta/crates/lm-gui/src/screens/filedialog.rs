@@ -41,8 +41,12 @@ const LOADING_AFTER: Duration = Duration::from_millis(200);
 /// overlay of this workspace. Called by the workspace when it is made
 pub fn install(workspace: WeakEntity<Workspace>, core: Entity<Core>, window: &mut Window, cx: &mut App) {
     let main = window.window_handle();
+    // weak: the global outlives the window, and a strong core here kept the whole session (its engine, lead and audio
+    // threads) alive after the workspace was gone
+    let core = core.downgrade();
     cx.set_global(lm_gui_plugins::filepick::FileDialogHook(std::rc::Rc::new(move |request, cx| {
-        let (ws, core) = (workspace.clone(), core.clone());
+        let Some(core) = core.upgrade() else { return };
+        let ws = workspace.clone();
         // in the window the user is working in (a detached editor asks in its own window), else the main one
         let handle = cx.active_window().unwrap_or(main);
         // after the update that asked (a click's handler): the window is not borrowed then

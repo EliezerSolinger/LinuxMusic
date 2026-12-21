@@ -219,13 +219,26 @@ fn the_dialog_cannot_be_walked_out_of_the_places(cx: &mut TestAppContext) {
     let secret = outside.join("secret.wav");
     d.update(cx, |d, cx| d.t_cancel(cx));
     cx.update(|_, cx| files::import_server_paths(&core, std::slice::from_ref(&secret), 0, cx));
-    for _ in 0..40 {
+    // an import makes its track at once, in a loading state, and keeps it marked with the error when the file is
+    // refused (IMP-013/016: "the track stays in every case"): the refusal is the item's `error`, never audio
+    let items = |cx: &mut VisualTestContext| {
+        core.read_with(cx, |c, _| {
+            model::list(c.port().root(), "tracks")
+                .flat_map(|t| model::list(t, "items"))
+                .map(|i| (i.get("error").and_then(Value::as_text).map(str::to_owned), model::flag(i, "loading")))
+                .collect::<Vec<_>>()
+        })
+    };
+    let end = std::time::Instant::now() + Duration::from_secs(20);
+    while items(cx).iter().all(|(e, _)| e.is_none()) {
+        assert!(std::time::Instant::now() < end, "the server never answered the import: {:?}", items(cx));
         std::thread::sleep(Duration::from_millis(10));
         cx.executor().advance_clock(Duration::from_millis(10));
         cx.run_until_parked();
     }
-    let tracks = core.read_with(cx, |c, _| model::tracks(c.port().root()).len());
-    assert_eq!(tracks, 0, "the server refused a path outside its places");
+    let items = items(cx);
+    assert_eq!(items.len(), 1, "one loading track, made before the answer: {items:?}");
+    assert!(items[0].0.is_some() && !items[0].1, "the server refused a path outside its places: {items:?}");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -387,6 +400,13 @@ fn this_computer_is_the_second_source_for_opening_and_for_saving_a_copy(cx: &mut
     cx.update(|_, cx| files::import_server_paths(&core, std::slice::from_ref(&theirs), 0, cx));
     wait_for(cx, "the track of the server's file", |cx| {
         core.read_with(cx, |c, _| model::tracks(c.port().root()).len() > before)
+    });
+    // the import really ran on the server (regression: on a remote core the loading track stayed loading for ever,
+    // since the edit's answer, which has the item, comes later and the import was never asked)
+    wait_for(cx, "the server's file to be imported into its track", |cx| {
+        core.read_with(cx, |c, _| {
+            model::list(c.port().root(), "tracks").flat_map(|t| model::list(t, "items")).all(|i| !model::flag(i, "loading"))
+        })
     });
     assert!(
         !root.join("uploads").exists() || std::fs::read_dir(root.join("uploads")).unwrap().next().is_none(),

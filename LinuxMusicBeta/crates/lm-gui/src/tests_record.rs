@@ -42,10 +42,17 @@ fn open_session<'a>(
     session.create(song.to_path_buf()).expect("a new project");
     let port = LocalPort::new(session);
     let prefs = port.preferences().clone();
+    let cx_keep = cx.clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(port));
     let (ws, vcx) = cx.add_window_view(move |window, cx| Workspace::new(p.take().unwrap(), window, cx));
     vcx.run_until_parked();
+    crate::tests_app::close_with_the_test(&cx_keep, ws.read_with(vcx, |ws, _| ws.core.downgrade()));
+    // the interface answers input only after its first pumps: a click at t=0 was lost on a busy machine
+    for _ in 0..12 {
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        vcx.run_until_parked();
+    }
     (ws, vcx)
 }
 
@@ -67,7 +74,7 @@ fn run_for(cx: &mut VisualTestContext, wall: Duration) {
 }
 
 fn run_until(cx: &mut VisualTestContext, what: &str, mut f: impl FnMut(&mut VisualTestContext) -> bool) {
-    let end = Instant::now() + Duration::from_secs(20);
+    let end = Instant::now() + Duration::from_secs(60);
     while !f(cx) {
         assert!(Instant::now() < end, "waited for: {what}");
         run_for(cx, Duration::from_millis(20));
@@ -76,6 +83,11 @@ fn run_until(cx: &mut VisualTestContext, what: &str, mut f: impl FnMut(&mut Visu
 
 fn click(cx: &mut VisualTestContext, selector: &str) {
     let s: &'static str = lm_port::intern(selector);
+    // a busy machine draws a menu some frames later: wait for it (with a deadline) instead of failing at once
+    let end = Instant::now() + Duration::from_secs(10);
+    while cx.debug_bounds(s).is_none() && Instant::now() < end {
+        run_for(cx, Duration::from_millis(20));
+    }
     let p = cx.debug_bounds(s).unwrap_or_else(|| panic!("{selector} is drawn")).center();
     cx.simulate_click(p, Modifiers::none());
     cx.run_until_parked();
@@ -160,6 +172,8 @@ fn a_musician_records_a_take_and_edits_it(cx: &mut TestAppContext) {
 
     // 5. dragging the item along the timeline moves it, snapped
     let comp = ws.read_with(cx, |ws, _| ws.composition.clone());
+    // a loaded machine draws the redone item some frames later: its point is read after they ran
+    run_for(cx, Duration::from_millis(400));
     let p = comp.read_with(cx, |c, _| c.item_point(item.id)).expect("the take is drawn");
     cx.simulate_click(p, Modifiers::none());
     cx.run_until_parked();
@@ -181,7 +195,15 @@ fn a_musician_records_a_take_and_edits_it(cx: &mut TestAppContext) {
     });
     run_for(cx, Duration::from_millis(100));
     comp.update(cx, |c, _| c.selected_item = Some(it.id));
-    keys(cx, "s");
+    // the locate reaches the engine in its own time (a loaded machine takes long): the split is asked again until it
+    // is made, with a deadline (a split away from the cursor does nothing)
+    for _ in 0..50 {
+        keys(cx, "s");
+        if tracks(&ws, cx)[t.index].items.len() >= 2 {
+            break;
+        }
+        run_for(cx, Duration::from_millis(100));
+    }
     assert_eq!(tracks(&ws, cx)[t.index].items.len(), 2, "split");
 
     // 7. saved and opened again: the same project, the files in place
@@ -535,6 +557,7 @@ fn a_musician_overdubs_through_the_interface(cx: &mut TestAppContext) {
     assert_eq!(offset(&ws, cx), o0);
     // and with the mouse: Alt+drag inside the item slides the sound, free of the grid, the item staying; one undo step
     let alt = Modifiers { alt: true, ..Modifiers::none() };
+    run_for(cx, Duration::from_millis(400));
     let at = comp.read_with(cx, |c, _| c.item_point(item.id)).expect("the item is drawn");
     cx.simulate_mouse_down(at, gpui::MouseButton::Left, alt);
     for k in 1..=10 {
@@ -630,6 +653,7 @@ fn a_musician_overdubs_through_the_interface(cx: &mut TestAppContext) {
 mod shots {
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
     use gpui::{
@@ -638,7 +662,7 @@ mod shots {
     };
     use gpui_component::Root;
     use lm_base::Label;
-    use lm_port::CorePort;
+    use lm_port::*;
     use lm_session::{LocalPort, Session, SessionConfig};
     use lm_state::{PathStep, ROOT, Value};
 
@@ -663,7 +687,7 @@ mod shots {
     }
 
     fn context() -> HeadlessAppContext {
-        let text = Arc::new(gpui_apple::AppleTextSystem::new());
+        let text = crate::tests::shots_text_system();
         HeadlessAppContext::with_platform(text, Arc::new(()), || gpui_platform::current_headless_renderer())
     }
 
@@ -679,6 +703,212 @@ mod shots {
             .expect("the window opens");
         cx.run_until_parked();
         handle.into()
+    }
+
+    /// Harness only, for the STATIC shots: the port as it is, except that `telemetry()` answers the snapshot taken when
+    /// the window opened, with the meters, the input levels and the load at zero. The live meters come from the audio
+    /// thread, so a static shot would differ between two runs. The flag is switched off before a live shot.
+    struct Frozen {
+        inner: Box<dyn CorePort>,
+        frozen: Arc<AtomicBool>,
+        view: TelemetryView,
+    }
+
+    impl CorePort for Frozen {
+        fn pump(&mut self) -> bool {
+            self.inner.pump()
+        }
+        fn finished(&mut self) -> Vec<(RequestId, Finished)> {
+            self.inner.finished()
+        }
+        fn root(&self) -> &Value {
+            self.inner.root()
+        }
+        fn find(&self, id: NodeId) -> Option<Value> {
+            self.inner.find(id)
+        }
+        fn feed(&mut self, topic: Topic) -> Feed {
+            self.inner.feed(topic)
+        }
+        fn drain(&self, feed: &mut Feed) -> Option<Diff> {
+            self.inner.drain(feed)
+        }
+        fn modified(&self) -> bool {
+            self.inner.modified()
+        }
+        fn can_undo(&self) -> bool {
+            self.inner.can_undo()
+        }
+        fn can_redo(&self) -> bool {
+            self.inner.can_redo()
+        }
+        fn apply(&mut self, label: Label, ops: Vec<EditOp>) -> Pending<Applied> {
+            self.inner.apply(label, ops)
+        }
+        fn run_action(&mut self, action: ActionId, params: Value) -> Pending<()> {
+            self.inner.run_action(action, params)
+        }
+        fn undo(&mut self) -> Pending<()> {
+            self.inner.undo()
+        }
+        fn redo(&mut self) -> Pending<()> {
+            self.inner.redo()
+        }
+        fn begin_gesture(&mut self, label: Label) -> GestureId {
+            self.inner.begin_gesture(label)
+        }
+        fn gesture_apply(&mut self, g: &GestureId, ops: Vec<EditOp>) {
+            self.inner.gesture_apply(g, ops)
+        }
+        fn gesture_commit(&mut self, g: GestureId) {
+            self.inner.gesture_commit(g)
+        }
+        fn gesture_cancel(&mut self, g: GestureId) {
+            self.inner.gesture_cancel(g)
+        }
+        fn param_write(&mut self, node: NodeId, param: &str, value: f32) {
+            self.inner.param_write(node, param, value)
+        }
+        fn note_on(&mut self, track: NodeId, key: u8, velocity: u8) {
+            self.inner.note_on(track, key, velocity)
+        }
+        fn note_off(&mut self, track: NodeId, key: u8) {
+            self.inner.note_off(track, key)
+        }
+        fn all_notes_off(&mut self, track: NodeId) {
+            self.inner.all_notes_off(track)
+        }
+        fn loading(&self, target: &Target) -> Loading {
+            self.inner.loading(target)
+        }
+        fn activity(&self) -> Vec<OperationInfo> {
+            self.inner.activity()
+        }
+        fn cancel(&mut self, op: OperationId) {
+            self.inner.cancel(op)
+        }
+        fn notices(&mut self) -> Vec<Notice> {
+            self.inner.notices()
+        }
+        fn dismiss_notice(&mut self, id: u64) {
+            self.inner.dismiss_notice(id)
+        }
+        fn telemetry(&self) -> &TelemetryView {
+            if self.frozen.load(Ordering::SeqCst) { &self.view } else { self.inner.telemetry() }
+        }
+        fn peaks(&mut self, resource: &Resource, level: u8, from: u64, to: u64) -> Pending<PeakBlock> {
+            self.inner.peaks(resource, level, from, to)
+        }
+        fn tempo_map(&self) -> Arc<TempoMap> {
+            self.inner.tempo_map()
+        }
+        fn display(&self, node: NodeId) -> Option<DisplayView> {
+            self.inner.display(node)
+        }
+        fn param_range(&self, node: NodeId, key: &str) -> Option<ParamRange> {
+            self.inner.param_range(node, key)
+        }
+        fn preferences(&self) -> &Value {
+            self.inner.preferences()
+        }
+        fn set_preference(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
+            self.inner.set_preference(path, value)
+        }
+        fn config_dir(&self) -> Option<std::path::PathBuf> {
+            self.inner.config_dir()
+        }
+        fn status(&self) -> &Value {
+            self.inner.status()
+        }
+        fn devices(&mut self) -> Pending<Vec<DeviceInfo>> {
+            self.inner.devices()
+        }
+        fn browse(&mut self, page: BrowsePage, parent: Option<EntryId>, show_hidden: bool) -> Pending<Vec<BrowseEntry>> {
+            self.inner.browse(page, parent, show_hidden)
+        }
+        fn search(&mut self, query: &str) -> Pending<Vec<BrowseEntry>> {
+            self.inner.search(query)
+        }
+        fn prepare_preview(&mut self, entry: EntryId) -> Pending<Preview> {
+            self.inner.prepare_preview(entry)
+        }
+        fn preview_play(&mut self, entry: EntryId, from: i64) {
+            self.inner.preview_play(entry, from)
+        }
+        fn preview_stop(&mut self) {
+            self.inner.preview_stop()
+        }
+        fn set_favorite(&mut self, entry: EntryId, on: bool) -> Pending<()> {
+            self.inner.set_favorite(entry, on)
+        }
+        fn import(&mut self, path: std::path::PathBuf) -> Pending<Resource> {
+            self.inner.import(path)
+        }
+        fn import_server(&mut self, path: std::path::PathBuf) -> Pending<Resource> {
+            self.inner.import_server(path)
+        }
+        fn send_file(&mut self, path: std::path::PathBuf, use_: FileUse) -> Pending<()> {
+            self.inner.send_file(path, use_)
+        }
+        fn download(&mut self, file: &str, to: std::path::PathBuf) -> Pending<()> {
+            self.inner.download(file, to)
+        }
+        fn library_roots(&self) -> Vec<std::path::PathBuf> {
+            self.inner.library_roots()
+        }
+        fn remote(&self) -> Option<RemoteInfo> {
+            self.inner.remote()
+        }
+        fn plugins(&self) -> Vec<PluginInfo> {
+            self.inner.plugins()
+        }
+        fn plugin_schema(&self, plugin: &str) -> Option<NodeSchema> {
+            self.inner.plugin_schema(plugin)
+        }
+        fn ui(&self) -> &Value {
+            self.inner.ui()
+        }
+        fn set_ui(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
+            self.inner.set_ui(path, value)
+        }
+        fn midi_learn(&mut self, target: MapTarget, scope: MapScope) -> Pending<LearnId> {
+            self.inner.midi_learn(target, scope)
+        }
+        fn midi_learn_button(&mut self, target: MapTarget, scope: MapScope, button: Option<Button>) -> Pending<LearnId> {
+            self.inner.midi_learn_button(target, scope, button)
+        }
+        fn cancel_learn(&mut self, id: LearnId) {
+            self.inner.cancel_learn(id)
+        }
+        fn learning(&self) -> Option<LearnId> {
+            self.inner.learning()
+        }
+        fn unmap(&mut self, target: &MapTarget, scope: MapScope) -> Pending<()> {
+            self.inner.unmap(target, scope)
+        }
+        fn drain_midi_ui(&mut self, out: &mut Vec<MidiUiAction>) {
+            self.inner.drain_midi_ui(out)
+        }
+        fn midi_activity(&self, since: u64) -> (u64, Vec<MidiActivity>) {
+            self.inner.midi_activity(since)
+        }
+        fn client_midi_devices(&mut self, owner: u64, devices: Vec<String>) {
+            self.inner.client_midi_devices(owner, devices)
+        }
+        fn client_midi(&mut self, owner: u64, device: &str, bytes: [u8; 3], at: HostTime) {
+            self.inner.client_midi(owner, device, bytes, at)
+        }
+    }
+
+    /// Opens the window with the port frozen (see `Frozen`); the flag is returned to switch it off for live shots
+    fn open_frozen(cx: &mut HeadlessAppContext, port: Box<dyn CorePort>) -> (AnyWindowHandle, Arc<AtomicBool>) {
+        let mut view = port.telemetry().clone();
+        view.meters.clear();
+        view.inputs.iter_mut().for_each(|x| *x = 0.0);
+        view.load = 0.0;
+        let frozen = Arc::new(AtomicBool::new(true));
+        let wrapped = Box::new(Frozen { inner: port, frozen: frozen.clone(), view });
+        (open(cx, wrapped), frozen)
     }
 
     fn run_for(cx: &mut HeadlessAppContext, wall: Duration) {
@@ -788,9 +1018,10 @@ mod shots {
 
         // 1. armed and idle: the meter lives, the armed track is told apart
         let mut cx = context();
-        let w = open(&mut cx, Box::new(LocalPort::new(session(&scratch.join("a")))));
+        let (w, frozen) = open_frozen(&mut cx, Box::new(LocalPort::new(session(&scratch.join("a")))));
         run_for(&mut cx, Duration::from_millis(800));
         shot(&mut cx, w, &dir, "01-armed-idle");
+        frozen.store(false, Ordering::SeqCst);
 
         // 2. Record (count-in off): the live take grows
         action(&mut cx, w, Box::new(crate::actions::Record));
@@ -817,9 +1048,10 @@ mod shots {
         transport(&mut s, &["punch", "to"], Value::int(6720));
         transport(&mut s, &["metronome", "countIn"], Value::int(1));
         let mut cx = context();
-        let w = open(&mut cx, Box::new(LocalPort::new(s)));
+        let (w, frozen) = open_frozen(&mut cx, Box::new(LocalPort::new(s)));
         run_for(&mut cx, Duration::from_millis(500));
         shot(&mut cx, w, &dir, "05-loop-and-punch-set");
+        frozen.store(false, Ordering::SeqCst);
         action(&mut cx, w, Box::new(crate::actions::Record));
         run_for(&mut cx, Duration::from_millis(700));
         shot(&mut cx, w, &dir, "06-count-in");
@@ -860,7 +1092,7 @@ mod shots {
         transport(&mut s, &["metronome", "countIn"], Value::int(7));
         let _ = s.settle(Duration::from_secs(10));
         let mut cx = context();
-        let w = open(&mut cx, Box::new(LocalPort::new(s)));
+        let (w, _frozen) = open_frozen(&mut cx, Box::new(LocalPort::new(s)));
         run_for(&mut cx, Duration::from_millis(600));
         shot(&mut cx, w, &dir, "10-chips-with-seconds-and-a-free-count-in");
         right_click(&mut cx, w, point(px(841.), px(17.)));

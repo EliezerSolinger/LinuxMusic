@@ -33,9 +33,21 @@ fn seed(port: &mut dyn CorePort, path: &[&str], value: Value) {
     let _ = port.set_ui(steps, value);
 }
 
+/// The text system of the screenshots: Apple's on macOS, the platform's own (cosmic-text) elsewhere
+pub(crate) fn text_system() -> Arc<dyn gpui::PlatformTextSystem> {
+    #[cfg(target_os = "macos")]
+    {
+        Arc::new(gpui_apple::AppleTextSystem::new())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        gpui_platform::current_platform(true).text_system()
+    }
+}
+
 /// A headless app context on the real text system and the headless Metal renderer
 pub(crate) fn context() -> HeadlessAppContext {
-    let text = Arc::new(gpui_apple::AppleTextSystem::new());
+    let text = text_system();
     HeadlessAppContext::with_platform(text, Arc::new(()), || gpui_platform::current_headless_renderer())
 }
 

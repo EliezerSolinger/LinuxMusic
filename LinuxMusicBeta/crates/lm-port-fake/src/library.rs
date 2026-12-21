@@ -53,28 +53,9 @@ impl Library {
                 info(&[
                     ("plugin", Value::text(*id)),
                     ("category", Value::text(demo::category(id))),
-                    ("third_party", Value::bool(false)),
                 ]),
             );
         }
-        add(
-            BrowsePage::Effects,
-            None,
-            "Old Tape (LV2)",
-            EntryKind::Plugin,
-            false,
-            false,
-            info(&[("third_party", Value::bool(true))]),
-        );
-        add(
-            BrowsePage::Effects,
-            None,
-            "Crashy Verb (LV2)",
-            EntryKind::Plugin,
-            false,
-            false,
-            info(&[("third_party", Value::bool(true)), ("blocked", Value::bool(true))]),
-        );
         // samples: the user's folder, then the factory's
         let user =
             add(BrowsePage::Samples, None, "Minhas amostras", EntryKind::Folder, false, false, Value::empty_object());

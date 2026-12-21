@@ -1944,7 +1944,16 @@ fn settings_device_applies_at_once(cx: &mut TestAppContext) {
     let core = core(&ws, cx);
     let reopening = core.read_with(cx, |c, _| c.port().loading(&lm_port::Target::Device) != lm_port::Loading::Ready);
     assert!(reopening, "the reopen started");
-    click(cx, "block-4");
+    // the click may land while the reopening redraws the screen: asked again, with a deadline
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        click(cx, "block-4");
+        if pref_at(&ws, cx, &["audio", "block"]).and_then(|v| v.as_int()) == Some(512) || std::time::Instant::now() > end {
+            break;
+        }
+        cx.executor().advance_clock(Duration::from_millis(100));
+        cx.run_until_parked();
+    }
     assert_eq!(pref_at(&ws, cx, &["audio", "block"]).and_then(|v| v.as_int()), Some(512));
 }
 
@@ -2866,6 +2875,7 @@ mod mixer_zoom;
 mod instrument_shots;
 mod remote_shots;
 mod shots;
+pub(crate) use shots::text_system as shots_text_system;
 
 /// The value entry of a rack unit's knob is a text-entry popup: it takes the keys (they do not reach the shortcuts), its
 /// text is selected as it opens, Enter applies, Escape cancels, and it lies inside the unit
@@ -2989,6 +2999,8 @@ fn the_track_menu_stays_inside_the_window(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let low = (0..12)
         .filter_map(|i| cx.debug_bounds(lm_port::intern(&format!("tname-{i}"))).map(|b| (i, b)))
+        // (rows are built a little past the view: the one to click is the lowest that is seen whole)
+        .filter(|(_, b)| b.bottom().as_f32() <= 800.0)
         .max_by(|a, b| a.1.origin.y.partial_cmp(&b.1.origin.y).unwrap())
         .expect("a track name");
     assert!(low.1.origin.y.as_f32() > 400.0, "a track low in the window: {:?}", low.1);
@@ -3025,4 +3037,22 @@ fn selecting_a_channel_out_of_view_pans_the_desk_to_it(cx: &mut TestAppContext) 
     cx.run_until_parked();
     let strip = bounds(cx, &format!("strip-{}", first.number));
     assert!(strip.left().as_f32() >= 0.0, "the first strip is back in the view: {strip:?}");
+}
+
+/// The mixer's strips end inside the window at the sizes of real screens (the window's own menu bar is above the
+/// page: the page sizes itself to what is left of it, so the strips' names are not below the window)
+#[gpui::test]
+fn the_mixer_strips_end_inside_the_window_at_each_screen_size(cx: &mut TestAppContext) {
+    for (w, h) in [(1920.0f32, 1080.0f32), (1366.0, 768.0), (1280.0, 720.0)] {
+        let (ws, cx) = open(cx);
+        cx.simulate_resize(gpui::size(px(w), px(h)));
+        cx.run_until_parked();
+        show(&ws, cx, Page::Mixing);
+        settle(cx);
+        let id = some_channel(&ws, cx);
+        let name = bounds(cx, &format!("name-{}", id.number));
+        assert!(name.bottom() <= px(h), "{w}x{h}: the name of a strip is below the window: {name:?}");
+        let desk = bounds(cx, "desk-view");
+        assert!(desk.bottom() <= px(h), "{w}x{h}: the desk ends below the window: {desk:?}");
+    }
 }

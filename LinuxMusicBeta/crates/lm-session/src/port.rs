@@ -540,31 +540,14 @@ impl LocalPort {
             if !wanted {
                 continue;
             }
-            let place = if d.third_party {
-                let (c, cn, s, sn) = crate::browser::third_party_category(d.id);
-                let sub_order = ["third_party_clap", "third_party_vst3", "third_party_lv2", "third_party_ladspa"]
-                    .iter()
-                    .position(|k| *k == s)
-                    .unwrap_or(4) as u16;
-                crate::browser::Place {
-                    category: c,
-                    category_name: cn,
-                    sub: s,
-                    sub_name: sn,
-                    category_order: 100,
-                    sub_order,
-                }
-            } else {
-                place_of(d.id)
-            };
+            let place = place_of(d.id);
             if place.category == "hidden" {
                 continue;
             }
-            // the browser's folders: a third-party plugin's is its format's, the program's own is its category
-            let (key, label) =
-                if d.third_party { (place.sub, place.sub_name) } else { (place.category, place.category_name) };
+            // the browser's folders: the plugin's category
+            let (key, label) = (place.category, place.category_name);
             put(
-                if d.third_party { 100 + place.sub_order } else { place.category_order },
+                place.category_order,
                 key,
                 label,
                 BrowseEntry {
@@ -577,9 +560,9 @@ impl LocalPort {
                     favorite: false,
                     info: plugin_info(
                         place_info(
-                            Value::object([("plugin", Value::text(d.id)), ("third_party", Value::bool(d.third_party))]),
+                            Value::object([("plugin", Value::text(d.id))]),
                             &place,
-                            if d.third_party { None } else { origin_of(d.id) },
+                            origin_of(d.id),
                         ),
                         d.id,
                     ),
@@ -604,7 +587,6 @@ impl LocalPort {
                         info: place_info(
                             Value::object([
                                 ("plugin", Value::text(lm_plugins_sampler::ID)),
-                                ("third_party", Value::bool(false)),
                                 ("variant", Value::text(v.id.as_str())),
                                 ("state", v.state.clone()),
                                 ("description", Value::text(v.description)),
@@ -891,6 +873,7 @@ impl CorePort for LocalPort {
     }
 
     fn run_action(&mut self, action: ActionId, params: Value) -> Pending<()> {
+        lm_base::trace::line("UI-010", &format!("action id={}", action.as_str()));
         // A browser entry is the port's: the session's actions take the file
         let params = match self.entry_params(action.as_str(), params) {
             Ok(p) => p,
@@ -1020,6 +1003,7 @@ impl CorePort for LocalPort {
     }
 
     fn set_preference(&mut self, path: Vec<PathStep>, value: Value) -> Pending<()> {
+        lm_base::trace::line("CFG-001", &format!("preference set path={path:?}"));
         Pending::Ready(self.session.set_preference(&path, value))
     }
 
@@ -1112,7 +1096,6 @@ impl CorePort for LocalPort {
                     id: d.id.to_owned(),
                     name: d.name.to_owned(),
                     instrument: d.kind == lm_plugin::PluginKind::Instrument,
-                    third_party: d.third_party,
                 })
                 .collect(),
             favorites: self.favorites(),
@@ -1249,7 +1232,6 @@ impl CorePort for LocalPort {
                         lm_plugin::PluginKind::Effect => "effect",
                         lm_plugin::PluginKind::NoteEffect => "note",
                     }),
-                    third_party: d.third_party,
                     latency: 0,
                     sidechain: ports.as_ref().is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
                     outputs: ports
@@ -1261,10 +1243,6 @@ impl CorePort for LocalPort {
                 }
             })
             .collect()
-    }
-
-    fn plugins_revision(&self) -> u64 {
-        self.session.registry_revision()
     }
 
     fn plugin_schema(&self, plugin: &str) -> Option<lm_state::NodeSchema> {

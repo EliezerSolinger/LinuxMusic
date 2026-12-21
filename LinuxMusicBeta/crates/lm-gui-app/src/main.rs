@@ -232,6 +232,8 @@ fn manage(mode: &Mode) -> Option<i32> {
 
 fn main() {
     lm_session::crashreport::install(lm_session::prefs::data_dir().join("logs"));
+    lm_base::trace::set_file(lm_session::prefs::data_dir().join("logs").join("flow.log"));
+    lm_base::trace::line("UI-001", "app start");
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mode = match parse(&args) {
         Ok(m) => m,
@@ -312,8 +314,10 @@ fn spawn_server(replace: bool, project: Option<PathBuf>) -> std::sync::mpsc::Rec
                 server::stop(&lm_remote::Endpoint::Unix(socket.clone()), &socket)?;
             }
             let began = std::time::Instant::now();
+            lm_base::trace::line("SRV-040", &format!("server ensure replace={replace}"));
             let found = server::ensure(&server::server_program(), &socket, project.as_deref(), &log)?;
             eprintln!("LinuxMusicBeta: this computer's server: {found:?} ({} ms)", began.elapsed().as_millis());
+            lm_base::trace::line("SRV-041", &format!("server ready in {} ms", began.elapsed().as_millis()));
             Ok(())
         })();
         #[cfg(not(unix))]

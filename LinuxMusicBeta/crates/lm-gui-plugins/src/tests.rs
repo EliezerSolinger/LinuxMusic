@@ -1406,3 +1406,24 @@ fn the_picture_cache_holds_the_working_set_of_big_faces(cx: &mut TestAppContext)
     }
     eprintln!("working sets:\n{}", report.join("\n"));
 }
+
+/// B3: a `Styled` knob turned through its range draws one picture, not one per degree (`LM_KNOB_SPRITE=0` brings the
+/// per-degree pictures back; run with `--nocapture` to see the counts)
+#[gpui::test]
+fn a_styled_knob_turns_without_new_images(cx: &mut TestAppContext) {
+    let mut o = open(cx, &[(&lm_plugins_instruments::kicker::DESCRIPTOR, true)], "kicker");
+    o.cx.update(|window, _| window.refresh());
+    o.settle();
+    let before = crate::panel::IMAGES_RASTERIZED.with(|n| n.get());
+    let t = std::time::Instant::now();
+    for i in 0..=150 {
+        set_param(&mut o, "gain", 0.1 + 4.9 * i as f64 / 150.0);
+    }
+    let made = crate::panel::IMAGES_RASTERIZED.with(|n| n.get()) - before;
+    eprintln!("KNOB-SWEEP: 151 values of one knob, {made} images rasterized, {:?}", t.elapsed());
+    if std::env::var("LM_KNOB_SPRITE").map_or(true, |v| v != "0") {
+        assert!(made <= 2, "{made} images for a turning knob");
+    } else {
+        assert!(made >= 100, "{made} images");
+    }
+}

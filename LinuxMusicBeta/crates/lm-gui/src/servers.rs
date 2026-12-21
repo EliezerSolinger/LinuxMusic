@@ -198,7 +198,9 @@ impl ClosePrompt {
         if self.remember {
             let mut list = self.book.load();
             list.on_close = choice;
-            let _ = self.book.save(&list);
+            if let Err(e) = self.book.save(&list) {
+                lm_base::trace::line("ERR-002", &format!("server list not saved key={}", e.key()));
+            }
         }
         let Some(then) = self.then.take() else { return };
         crate::overlay::dismiss(cx);
@@ -491,7 +493,10 @@ impl ServerPicker {
     fn connect(&mut self, server: Option<String>, cx: &mut Context<Self>) {
         let mut list = self.book.load();
         list.last = server.clone();
-        let _ = self.book.save(&list);
+        lm_base::trace::line("SRV-002", &format!("server chosen name={}", server.as_deref().unwrap_or("local")));
+        if let Err(e) = self.book.save(&list) {
+            lm_base::trace::line("ERR-002", &format!("server list not saved key={}", e.key()));
+        }
         let done = self.done.clone();
         done(cx);
         switch_to(server, cx);

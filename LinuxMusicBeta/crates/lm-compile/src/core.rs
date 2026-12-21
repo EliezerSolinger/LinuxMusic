@@ -137,8 +137,8 @@ struct Proc {
     installed: Option<InstalledProcessor>,
     requested: Option<(u64, Build, PluginShape)>,
     ready: Option<ReadyCore>,
-    /// The installed processor must be built again though its state did not change (a third-party plugin whose
-    /// helper crashed or hung: "recreate"); it plays until the new one is ready
+    /// The installed processor must be built again though its state did not change (a new latency, or a plugin
+    /// that must be recreated); it plays until the new one is ready
     renew: bool,
 }
 
@@ -571,8 +571,8 @@ impl CompilerCore {
         }
     }
 
-    /// Builds the node's processor again at the next compilation, with the same state ("recreate" after a
-    /// third-party plugin crashed or hung); the old one stays until the new one is ready. `false` if the node has no
+    /// Builds the node's processor again at the next compilation, with the same state (a new latency, a plugin that
+    /// must be recreated); the old one stays until the new one is ready. `false` if the node has no
     /// processor
     pub fn renew(&mut self, node: NodeKey) -> bool {
         match self.procs.get_mut(&node) {
@@ -582,15 +582,6 @@ impl CompilerCore {
             }
             _ => false,
         }
-    }
-
-    /// The plugins and schemas grew (a plugin scan, I-9.6): what compiled before compiles the same. Only additions:
-    /// a plugin of the project never leaves the catalog while the session runs
-    pub fn set_catalog(&mut self, plugins: Arc<dyn PluginCatalog>, schemas: Arc<SchemaRegistry>) {
-        self.rack_channel = rack_params(&schemas, false);
-        self.rack_master = rack_params(&schemas, true);
-        self.config.plugins = plugins;
-        self.config.schemas = schemas;
     }
 
     /// The renderer reported the end of a tail (`Telemetry::TailEnded`): the next compilation removes it

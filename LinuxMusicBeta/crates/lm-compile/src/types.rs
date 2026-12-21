@@ -114,7 +114,7 @@ impl Build {
                     && pa == pb
                     && va == vb
                     && ca == cb
-                    && same_except(sa, sb, &[lm_state::PARAMS_KEY, lm_plugin::CHUNK_KEY])
+                    && same_except(sa, sb, &[lm_state::PARAMS_KEY])
             }
             (
                 Build::Rack { channel: a, master: ma, stages: sa, rack: ra, channels: ca },

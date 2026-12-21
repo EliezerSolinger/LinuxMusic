@@ -434,7 +434,6 @@ pub struct PluginItem {
     pub id: String,
     pub name: String,
     pub instrument: bool,
-    pub third_party: bool,
 }
 
 /// What a search needs besides the index
@@ -549,12 +548,7 @@ impl Index {
         if !q.fav {
             for p in &cx.plugins {
                 let group = if p.instrument { "instrument" } else { "effect" };
-                // (the folder's key: a third-party plugin's is its format's, the program's own is its category)
-                let cat = if p.third_party {
-                    crate::browser::third_party_category(&p.id).2
-                } else {
-                    plugin_category(&p.id, p.instrument).0
-                };
+                let cat = plugin_category(&p.id, p.instrument).0;
                 let tags = vec![cat.to_owned()];
                 if !q.wants_group(group) || !q.wants_tags(&tags) {
                     continue;
@@ -572,7 +566,7 @@ impl Index {
                         parent: None,
                         name: Arc::from(p.name.as_str()),
                         kind: EntryKind::Plugin,
-                        factory: !p.third_party,
+                        factory: true,
                         hidden: false,
                         favorite: false,
                         info: {
@@ -581,7 +575,6 @@ impl Index {
                                 ("category", Value::text(cat)),
                                 ("group", Value::text(group)),
                                 ("page", Value::text(format!("{page:?}"))),
-                                ("third_party", Value::bool(p.third_party)),
                             ]);
                             match crate::browser::plugin_description(&p.id) {
                                 Some(d) => info.with("description", Value::text(d)),
@@ -660,13 +653,8 @@ mod tests {
         let ix = Index::default();
         let cx = Context {
             plugins: vec![
-                PluginItem {
-                    id: "compressor".into(),
-                    name: "Compressor".into(),
-                    instrument: false,
-                    third_party: false,
-                },
-                PluginItem { id: "monstro".into(), name: "Monstro".into(), instrument: true, third_party: false },
+                PluginItem { id: "compressor".into(), name: "Compressor".into(), instrument: false },
+                PluginItem { id: "monstro".into(), name: "Monstro".into(), instrument: true },
             ],
             ..Context::default()
         };

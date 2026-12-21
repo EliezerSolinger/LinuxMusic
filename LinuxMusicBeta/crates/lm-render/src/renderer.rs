@@ -736,7 +736,11 @@ impl Renderer {
         self.watch.periods.fetch_add(1, Ordering::Relaxed);
         let elapsed = HostTime::now().since(started) as f64;
         let budget = frames.max(1) as f64 * 1e9 / f64::from(self.spec.sample_rate);
-        self.load = self.load.max((elapsed / budget) as f32);
+        // (a block of no frames, which the lead engine runs to take installs, has a budget of one sample: its few
+        // microseconds would read as an overload of 120 % in the telemetry of an idle engine)
+        if frames > 0 {
+            self.load = self.load.max((elapsed / budget) as f32);
+        }
         self.since_publish += frames as u64;
         // So is a block in which the transport started or stopped (a recording's start, a pre-roll's end)
         let changed = state0 != (self.transport.playing, self.transport.recording);

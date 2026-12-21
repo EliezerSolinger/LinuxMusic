@@ -16,7 +16,7 @@ fn shots_dir() -> Option<PathBuf> {
 }
 
 fn context() -> HeadlessAppContext {
-    let text = Arc::new(gpui_apple::AppleTextSystem::new());
+    let text = crate::tests::shots_text_system();
     HeadlessAppContext::with_platform(text, Arc::new(()), || gpui_platform::current_headless_renderer())
 }
 

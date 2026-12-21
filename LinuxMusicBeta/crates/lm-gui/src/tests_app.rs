@@ -34,6 +34,44 @@ pub(crate) fn folder(name: &str) -> PathBuf {
     d
 }
 
+/// A real session (engine, lead and audio threads, 100 to 500 MB) must end with its test. The test App is never freed
+/// after the test (`quit` is a no-op on the test platform and the macro does not shut the App down), so the
+/// entities, the Core and its session stayed alive for the rest of the run: 24 sessions with 4 tests running, 6.3 GB.
+/// Each opener registers its core here: the session is dropped when the thread of the test ends, or when the next test
+/// of the same thread opens one (the harness runs a single-threaded run on the main thread)
+pub(crate) fn close_with_the_test(cx: &TestAppContext, core: gpui::WeakEntity<Core>) {
+    OPEN.with(|o| {
+        o.borrow_mut().close_all();
+        o.borrow_mut().0.push((cx.clone(), core));
+    });
+}
+
+#[derive(Default)]
+struct Open(Vec<(TestAppContext, gpui::WeakEntity<Core>)>);
+
+impl Open {
+    fn close_all(&mut self) {
+        for (cx, core) in self.0.drain(..) {
+            // the port is dropped inside the update: its threads are joined by the time this returns
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                cx.update(|app| {
+                    let _ = core.update(app, |c, _| c.close_port());
+                })
+            }));
+        }
+    }
+}
+
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.close_all();
+    }
+}
+
+thread_local! {
+    static OPEN: std::cell::RefCell<Open> = std::cell::RefCell::new(Open::default());
+}
+
 /// The interface on a real session, with a project made in `song`
 pub(crate) fn open_real<'a>(cx: &'a mut TestAppContext, song: &std::path::Path) -> (Entity<Workspace>, &'a mut VisualTestContext) {
     let config = SessionConfig::headless(song.with_file_name("untitled")).expect("config");
@@ -41,10 +79,18 @@ pub(crate) fn open_real<'a>(cx: &'a mut TestAppContext, song: &std::path::Path) 
     session.create(song.to_path_buf()).expect("a new project");
     let port = LocalPort::new(session);
     let prefs = port.preferences().clone();
+    let cx_keep = cx.clone();
     cx.update(|cx| workspace::start(cx, &prefs));
     let mut p: Option<Box<dyn CorePort>> = Some(Box::new(port));
     let (ws, vcx) = cx.add_window_view(move |window, cx| Workspace::new(p.take().unwrap(), window, cx));
     vcx.run_until_parked();
+    close_with_the_test(&cx_keep, ws.read_with(vcx, |ws, _| ws.core.downgrade()));
+    // The interface answers input only after its first pumps (the clock of the test runs them): a click made at t=0
+    // was lost (the "+ Instrument track" button drawn but not hit), which depended on the thread's scheduling
+    for _ in 0..12 {
+        vcx.executor().advance_clock(Duration::from_millis(50));
+        vcx.run_until_parked();
+    }
     (ws, vcx)
 }
 
@@ -202,8 +248,17 @@ fn the_interface_redraws_on_change_and_at_the_pace(cx: &mut TestAppContext) {
     let song = folder("pace").join("song");
     let (ws, cx) = open_real(cx, &song);
     let core = core(&ws, cx);
-    // let the project settle, then stand still for 10 s of GPUI's clock
-    run_for(cx, Duration::from_millis(500));
+    // let the project settle (what finishes after the opening, as a preview or a scan, tells the interface once; on a
+    // loaded machine that lands later), then stand still for 10 s of GPUI's clock
+    let mut quiet = 0;
+    let mut last = core.read_with(cx, |c, _| c.notified);
+    let end = Instant::now() + Duration::from_secs(60);
+    while quiet < 3 && Instant::now() < end {
+        run_for(cx, Duration::from_millis(500));
+        let now = core.read_with(cx, |c, _| c.notified);
+        quiet = if now == last { quiet + 1 } else { 0 };
+        last = now;
+    }
     let (pumps, told) = core.read_with(cx, |c, _| (c.pumps, c.notified));
     cx.executor().advance_clock(Duration::from_secs(10));
     cx.run_until_parked();

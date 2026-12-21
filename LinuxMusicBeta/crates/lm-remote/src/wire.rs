@@ -187,12 +187,26 @@ impl<'a> In<'a> {
 const DB_FLOOR: f32 = -120.0;
 const DB_RANGE: f32 = 144.0;
 
-/// A linear peak as quantized dB (I-20.4): 0 is silence, then −120 dB to +24 dB in 65535 steps
+/// What a meter shows at its lowest: a level below this is sent as this level. The noise of an idle project (−98 to
+/// −118 dB, finer than the 0,0022 dB step) made every frame differ from the last, so a stopped session kept sending
+/// 30 to 176 KB/s; nothing is drawn below it
+pub const METER_FLOOR_DB: f32 = -90.0;
+
+/// The step of the `load` the frame carries: 1 % of a core's block time (the CPU gauge shows whole percents)
+const LOAD_STEPS: f32 = 100.0;
+
+/// `load` in whole percents: the raw `f32` of the engine never repeated, so no frame was ever equal to the last
+pub fn quantize_load(load: f32) -> f32 {
+    if load.is_finite() { (load * LOAD_STEPS).round() / LOAD_STEPS } else { 0.0 }
+}
+
+/// A linear peak as quantized dB (I-20.4): 0 is silence, then −90 dB (a lower level is sent as −90 dB, see
+/// [`METER_FLOOR_DB`]) to +24 dB in steps of 144/65534 dB
 pub fn quantize(peak: f32) -> u16 {
     if peak.is_nan() || peak <= 0.0 || !peak.is_finite() {
         return 0;
     }
-    let db = (20.0 * peak.log10()).clamp(DB_FLOOR, DB_FLOOR + DB_RANGE);
+    let db = (20.0 * peak.log10()).clamp(METER_FLOOR_DB, DB_FLOOR + DB_RANGE);
     ((db - DB_FLOOR) / DB_RANGE * 65534.0).round() as u16 + 1
 }
 
@@ -202,6 +216,48 @@ pub fn dequantize(q: u16) -> f32 {
     }
     let db = f32::from(q - 1) / 65534.0 * DB_RANGE + DB_FLOOR;
     10f32.powf(db / 20.0)
+}
+
+/// How far the `load` of a frame may drift from the last one sent before a stopped project sends it again: the
+/// 1 % steps of the frame still flip between neighbours while the load jitters around a step
+pub const LOAD_HYSTERESIS: f32 = 0.08;
+
+/// Where the `load` of a telemetry frame is (its 4 bytes), walking the variable parts before it
+fn telemetry_load_at(b: &[u8]) -> Option<usize> {
+    let u32_at = |at: usize| b.get(at..at + 4).map(|x| u32::from_le_bytes([x[0], x[1], x[2], x[3]]) as usize);
+    // samples, host time, rate, flags, xruns, then the count of xrun marks
+    let marks = u32_at(25)?;
+    let mut at = 29usize.checked_add(marks.checked_mul(8)?)?;
+    let inputs = u32_at(at)?;
+    at = at.checked_add(4)?.checked_add(inputs.checked_mul(4)?)?;
+    let devices = usize::from(*b.get(at)?);
+    at += 1;
+    for _ in 0..devices {
+        for _ in 0..2 {
+            at = at.checked_add(1 + usize::from(*b.get(at)?))?;
+        }
+        at = at.checked_add(7)?; // first, channels, outputs (u16 each) and connected (u8)
+    }
+    (b.len() >= at + 4).then_some(at)
+}
+
+/// Whether a telemetry frame says what the last one SENT said, for a stopped project: the host time is not compared,
+/// and the `load` may move by [`LOAD_HYSTERESIS`] (the meters and the rest must be equal)
+pub fn telemetry_unchanged(last: &[u8], new: &[u8]) -> bool {
+    if last.len() != new.len() || last.len() < TELEMETRY_HOST_TIME.end {
+        return false;
+    }
+    let (Some(la), Some(lb)) = (telemetry_load_at(last), telemetry_load_at(new)) else { return last == new };
+    if la != lb {
+        return false;
+    }
+    let load = |b: &[u8]| f32::from_le_bytes([b[la], b[la + 1], b[la + 2], b[la + 3]]);
+    let (x, y) = (&last[..], &new[..]);
+    let host = TELEMETRY_HOST_TIME;
+    x[..host.start] == y[..host.start]
+        && x[host.end..la] == y[host.end..la]
+        && x[la + 4..] == y[la + 4..]
+        && (load(last) - load(new)).abs() <= LOAD_HYSTERESIS + 1e-6
 }
 
 /// The telemetry frame (only the meters of the nodes asked for; all when `only` is `None`)
@@ -234,7 +290,7 @@ pub fn telemetry_to(t: &TelemetryView, only: Option<&[NodeId]>) -> Vec<u8> {
         o.u16(d.outputs);
         o.u8(u8::from(d.connected));
     }
-    o.f32(t.load);
+    o.f32(quantize_load(t.load));
     let mut meters: Vec<(&NodeId, &Meter)> = match only {
         Some(ids) => ids.iter().filter_map(|id| t.meters.get_key_value(id)).collect(),
         None => t.meters.iter().collect(),
@@ -406,14 +462,124 @@ mod tests {
         assert_eq!(f, Frame { kind: 0, payload: b"{}".to_vec() });
         assert_eq!(read_frame(&mut buf.as_slice(), 1).unwrap_err().key(), "remote.frame_too_big");
         assert_eq!(read_frame(&mut &buf[..3], 10).unwrap_err().key(), "remote.disconnected");
-        for p in [0.0, 1e-9, 0.001, 0.5, 1.0, 8.0] {
+        let floor = 10f32.powf(METER_FLOOR_DB / 20.0);
+        for p in [0.0, 1e-9, 1e-6, 1e-4, 0.001, 0.5, 1.0, 8.0] {
             let q = dequantize(quantize(p));
-            if p < 1e-6 {
-                assert!(q <= 1.001e-6, "below the floor: at most −120 dB");
+            if p == 0.0 {
+                assert_eq!(q, 0.0, "silence stays silence");
+            } else if p < floor {
+                assert!((20.0 * (q / floor).log10()).abs() < 0.01, "below the floor: sent as −90 dB ({p} -> {q})");
             } else {
                 assert!((20.0 * (q / p).log10()).abs() < 0.01, "{p} -> {q}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod telemetry_volume_tests {
+    use super::*;
+
+    fn empty(load: f32) -> TelemetryView {
+        TelemetryView {
+            position: Position { samples: 0, host_time: HostTime(0), sample_rate: 48_000, playing: false, recording: false },
+            meters: std::collections::HashMap::new(),
+            inputs: Vec::new(),
+            input_devices: Vec::new(),
+            recording: Vec::new(),
+            counting_in: false,
+            pre_roll: false,
+            xruns: 0,
+            xrun_marks: Vec::new(),
+            load,
+            hand_won: Vec::new(),
+        }
+    }
+
+    fn view(load: f32, peak: f32) -> TelemetryView {
+        let mut t = empty(load);
+        let mut m = Meter { channels: 2, ..Meter::default() };
+        m.peak[0] = peak;
+        m.peak[1] = peak * 0.9;
+        m.rms[0] = peak * 0.5;
+        m.rms[1] = peak * 0.4;
+        t.meters.insert(NodeId::new(b't', 1).unwrap(), m);
+        t
+    }
+
+    #[test]
+    fn levels_below_the_floor_are_all_the_same_code() {
+        let floor = quantize(10f32.powf(METER_FLOOR_DB / 20.0));
+        for db in [-90.5f32, -98.6, -110.8, -118.0, -119.9, -140.0, -200.0] {
+            assert_eq!(quantize(10f32.powf(db / 20.0)), floor, "{db} dB");
+        }
+        // above the floor nothing changes: −89 dB and −60 dB keep their own, finer codes
+        assert!(quantize(10f32.powf(-89.0 / 20.0)) > floor);
+        assert!(quantize(10f32.powf(-60.0 / 20.0)) > quantize(10f32.powf(-89.0 / 20.0)));
+        let q = dequantize(quantize(10f32.powf(-60.0 / 20.0)));
+        assert!((20.0 * (q / 10f32.powf(-60.0 / 20.0)).log10()).abs() < 0.01);
+    }
+
+    #[test]
+    fn load_moves_in_whole_percents() {
+        assert_eq!(quantize_load(0.0), 0.0);
+        assert_eq!(quantize_load(0.0449), 0.04);
+        assert_eq!(quantize_load(0.0451), 0.05);
+        assert_eq!(quantize_load(f32::NAN), 0.0);
+        assert!((quantize_load(1.0) - 1.0).abs() < 1e-6);
+        // 144 distinct raw values within a percent make one
+        let a = telemetry_to(&view(0.0421, 1e-5), None);
+        let b = telemetry_to(&view(0.0449, 1e-5), None);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn a_stopped_frame_with_a_load_that_jitters_is_not_sent_again() {
+        let base = telemetry_to(&view(0.04, 10f32.powf(-60.0 / 20.0)), None);
+        // the host time alone moves
+        let mut later = base.clone();
+        later[8] ^= 0xff;
+        assert!(telemetry_unchanged(&base, &later));
+        // the load moves by a step or two
+        assert!(telemetry_unchanged(&base, &telemetry_to(&view(0.05, 10f32.powf(-60.0 / 20.0)), None)));
+        assert!(telemetry_unchanged(&base, &telemetry_to(&view(0.02, 10f32.powf(-60.0 / 20.0)), None)));
+        // the load moves far, or a meter moves, or the transport state does
+        assert!(!telemetry_unchanged(&base, &telemetry_to(&view(0.15, 10f32.powf(-60.0 / 20.0)), None)));
+        assert!(!telemetry_unchanged(&base, &telemetry_to(&view(0.04, 10f32.powf(-50.0 / 20.0)), None)));
+        let mut playing = base.clone();
+        playing[TELEMETRY_FLAGS] |= 1;
+        assert!(!telemetry_unchanged(&base, &playing));
+        // a frame that does not parse is never "unchanged"
+        assert!(!telemetry_unchanged(&base[..10], &base[..10]));
+        // with devices: the load is found after them
+        let mut t = view(0.04, 10f32.powf(-60.0 / 20.0));
+        t.input_devices.push(lm_port::InputDeviceView {
+            id: Arc::from("hw:0"),
+            name: "Card".into(),
+            first: 0,
+            channels: 2,
+            outputs: 2,
+            connected: true,
+        });
+        let a = telemetry_to(&t, None);
+        t.load = 0.05;
+        assert!(telemetry_unchanged(&a, &telemetry_to(&t, None)));
+        t.load = 0.5;
+        assert!(!telemetry_unchanged(&a, &telemetry_to(&t, None)));
+    }
+
+    #[test]
+    fn an_idle_frame_with_noise_below_the_floor_is_the_same_frame() {
+        let a = telemetry_to(&view(0.0412, 10f32.powf(-98.6 / 20.0)), None);
+        let b = telemetry_to(&view(0.0437, 10f32.powf(-110.8 / 20.0)), None);
+        assert_eq!(a, b, "the idle noise and the load jitter do not make a new frame");
+        // a real level does
+        let c = telemetry_to(&view(0.0437, 10f32.powf(-60.0 / 20.0)), None);
+        assert_ne!(a, c);
+        // and the decoded load is the quantized one
+        let mut back = empty(0.0);
+        telemetry_from(&a, &mut back).unwrap();
+        assert_eq!(back.load, 0.04);
     }
 }
 

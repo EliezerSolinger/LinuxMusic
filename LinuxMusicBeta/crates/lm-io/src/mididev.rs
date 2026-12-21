@@ -211,7 +211,7 @@ mod linux {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::thread::JoinHandle;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use lm_base::ring::{Consumer, Producer, ring};
     use lm_base::{Error, HostTime, Result};
@@ -220,6 +220,13 @@ mod linux {
 
     use super::*;
     use crate::midi::{MidiInput as RawInput, MidiSink};
+
+    /// The sequencer thread looks at the output rings every millisecond while MIDI moved in the last `MIDI_ACTIVE`
+    const MIDI_ACTIVE: Duration = Duration::from_millis(100);
+    /// ... and every `MIDI_IDLE_POLL` ms when it has not (the first event after a pause waits at most that long)
+    const MIDI_IDLE_POLL: u64 = 10;
+    /// The raw output thread sleeps at most this long with nothing due (a push wakes it)
+    pub(crate) const RAW_IDLE: Duration = Duration::from_millis(50);
 
     enum Control {
         Settings(Arc<Vec<PortSettings>>),
@@ -296,6 +303,7 @@ mod linux {
         outputs: Vec<Consumer<MidiOutEvent>>,
         sysex_outputs: Vec<Consumer<SysexOut>>,
         raw_out: Producer<RawOut>,
+        raw_waker: std::thread::Thread,
         raw_out_indices: Arc<std::sync::Mutex<Vec<PortIndex>>>,
         events: Producer<MidiDeviceEvent>,
         pending: VecDeque<MidiDeviceEvent>,
@@ -443,14 +451,19 @@ mod linux {
         }
 
         /// Sends what the output rings hold, scheduled on the queue at each event's time minus the port's latency
-        fn drain_outputs(&mut self) {
+        /// Returns whether it found any event to send
+        fn drain_outputs(&mut self) -> bool {
+            let mut any = false;
             for k in 0..self.outputs.len() {
                 while let Ok(e) = self.outputs[k].pop() {
+                    any = true;
                     let raw = self.raw_out_indices.lock().map(|r| r.contains(&e.port)).unwrap_or(false);
                     if raw {
                         if self.raw_out.push(RawOut::Short(e)).is_err() {
                             self.dropped_out += 1;
                         }
+                        // The raw output thread sleeps until its next event is due: a new one may be due sooner
+                        self.raw_waker.unpark();
                         continue;
                     }
                     let Some(&(_, dest, latency)) = self.dests.iter().find(|(i, _, _)| *i == e.port) else {
@@ -469,6 +482,7 @@ mod linux {
             }
             for k in 0..self.sysex_outputs.len() {
                 while let Ok(e) = self.sysex_outputs[k].pop() {
+                    any = true;
                     let Some(&(_, dest, latency)) = self.dests.iter().find(|(i, _, _)| *i == e.port) else {
                         self.dropped_out += 1;
                         continue;
@@ -480,6 +494,7 @@ mod linux {
                     }
                 }
             }
+            any
         }
 
         fn take_control(&mut self) -> bool {
@@ -500,11 +515,15 @@ mod linux {
         fn run(&mut self) {
             self.reconcile();
             self.flush();
+            // Back-off of the read timeout (see `timeout` below): the last time anything moved
+            let mut last_active = Instant::now();
             loop {
                 if self.take_control() {
                     self.reconcile();
                 }
-                self.drain_outputs();
+                if self.drain_outputs() {
+                    last_active = Instant::now();
+                }
                 let routes = &self.routes;
                 let settings = &self.settings;
                 let feed = &mut self.feed;
@@ -515,16 +534,28 @@ mod linux {
                     .map(|s| (s.index, s.input_latency_ns));
                 let route_of =
                     |source: Addr| routes.iter().find(|(a, _, _)| *a == source).map(|(_, i, l)| (*i, *l)).or(own_index);
-                // With output sources, the rings are looked at every millisecond even if nobody wakes the thread
-                let timeout = if self.outputs.is_empty() && self.sysex_outputs.is_empty() { 50 } else { 1 };
+                // With output sources, the rings are looked at even if nobody wakes the thread: every millisecond
+                // while MIDI moved in the last `MIDI_ACTIVE`, every `MIDI_IDLE_POLL` when it has not (the first event
+                // after a pause waits at most that long for its ring to be looked at; input events wake the read at
+                // once and put the thread back to 1 ms)
+                let timeout = if self.outputs.is_empty() && self.sysex_outputs.is_empty() {
+                    50
+                } else if last_active.elapsed() < MIDI_ACTIVE {
+                    1
+                } else {
+                    MIDI_IDLE_POLL
+                };
+                let mut got_input = false;
                 let r = self.client.read(Some(Duration::from_millis(timeout)), &mut |item| match item {
                     SeqEvent::Midi(ev) => {
+                        got_input = true;
                         if let Some((index, latency)) = route_of(ev.source) {
                             let at = HostTime(ev.time.0.saturating_add_signed(-latency));
                             feed.deliver(index, at, ev.message.bytes, ev.message.len);
                         }
                     }
                     SeqEvent::Sysex(sx) => {
+                        got_input = true;
                         if let Some((index, latency)) = route_of(sx.source) {
                             let at = HostTime(sx.time.0.saturating_add_signed(-latency));
                             if feed.sysex.push(SysexIn { port: index, at, data: sx.data.to_vec() }).is_err() {
@@ -542,6 +573,9 @@ mod linux {
                         self.flush();
                         break;
                     }
+                }
+                if got_input {
+                    last_active = Instant::now();
                 }
                 if ports_changed {
                     self.reconcile();
@@ -577,6 +611,11 @@ mod linux {
                 .spawn(move || raw_output(events, settings_rx, &l))
                 .map_err(|e| Error::new("io.midi.thread_failed").arg("detail", e.to_string()))?;
             Ok(RawOutput { settings, lost, thread: Some(thread) })
+        }
+
+        /// The thread, to wake it when an event or a setting is pushed (it sleeps until its next event is due)
+        fn waker(&self) -> std::thread::Thread {
+            self.thread.as_ref().expect("the raw output thread").thread().clone()
         }
 
         fn stop(&mut self) {
@@ -631,10 +670,49 @@ mod linux {
                     }
                 }
             }
-            let wait = queue.front().map_or(Duration::from_millis(1), |(t, ..)| {
-                Duration::from_nanos(t.since(HostTime::now()).min(1_000_000))
+            // Every push (event or setting) unparks the thread: it sleeps until the first event is due, or `RAW_IDLE`
+            let wait = queue.front().map_or(RAW_IDLE, |(t, ..)| {
+                Duration::from_nanos(t.since(HostTime::now())).min(RAW_IDLE)
             });
             std::thread::park_timeout(wait.max(Duration::from_micros(50)));
+        }
+    }
+
+    #[cfg(test)]
+    mod raw_latency {
+        use super::*;
+
+        /// An event pushed to the raw output ring and woken is written to the device file within about a millisecond:
+        /// measured on a plain file as the "device" (the thread writes what is due as soon as it wakes)
+        #[test]
+        fn raw_event_is_written_promptly() {
+            let dir = std::env::temp_dir().join(format!("lm-raw-out-{}", std::process::id()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("dev");
+            std::fs::write(&path, b"").unwrap();
+            let (mut tx, rx) = ring::<RawOut>(4096);
+            let mut out = RawOutput::start(rx).unwrap();
+            let waker = out.waker();
+            out.settings.push(RawOut::Settings(vec![(PortIndex(0), path.clone(), 0)])).ok().unwrap();
+            waker.unpark();
+            std::thread::sleep(Duration::from_millis(100));
+            let mut lat = Vec::new();
+            for i in 0..200usize {
+                std::thread::sleep(Duration::from_millis(3));
+                let t = Instant::now();
+                let ev = MidiOutEvent { port: PortIndex(0), at: HostTime::now(), len: 3, bytes: [0x90, 60, 100] };
+                tx.push(RawOut::Short(ev)).ok().unwrap();
+                waker.unpark();
+                while std::fs::metadata(&path).unwrap().len() < 3 * (i as u64 + 1) {
+                    std::hint::spin_loop();
+                }
+                lat.push(t.elapsed());
+            }
+            out.stop();
+            let _ = std::fs::remove_dir_all(&dir);
+            lat.sort();
+            eprintln!("RAW_OUT median {:?} p99 {:?} max {:?}", lat[100], lat[198], lat[199]);
+            assert!(lat[198] < Duration::from_millis(2), "p99 {:?}", lat[198]);
         }
     }
 
@@ -678,6 +756,7 @@ mod linux {
                 outputs: Vec::new(),
                 sysex_outputs: Vec::new(),
                 raw_out: raw_tx,
+                raw_waker: raw_out.waker(),
                 raw_out_indices,
                 events: events_tx,
                 pending: VecDeque::new(),
@@ -879,6 +958,7 @@ mod linux {
                 })
                 .collect();
             let _ = self.raw_out.settings.push(RawOut::Settings(outputs));
+            self.raw_out.waker().unpark();
         }
     }
 

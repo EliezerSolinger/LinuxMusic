@@ -32,7 +32,7 @@ use lm_doc::{Document, Feed, GestureId, Topic};
 use lm_port::{
     ActionId, Applied, BrowseEntry, BrowsePage, CorePort, DeviceInfo, DisplayView, EditOp, EntryId, EntryKind,
     LOADING_THRESHOLD, Loading, Meter, NoteRef, Notice, OperationInfo, PeakBlock, Pending, Position, Preview,
-    RecordingTake, Ref, ScanKind, Severity, Target, TelemetryView,
+    RecordingTake, Ref, Severity, Target, TelemetryView,
 };
 use lm_state::{NodeId, NodeSchema, PathStep, Resource, Value};
 
@@ -1107,16 +1107,6 @@ impl CorePort for FakePort {
             "browser.reveal" => self.reveal(&params),
             // a project of the browser opened (F-BRW-006): an operation on the project
             "project.open_entry" => self.open_entry(&params),
-            "plugins.rescan" => {
-                self.start(
-                    Label::new("Scanning plugins"),
-                    Target::Scan(ScanKind::Plugins),
-                    true,
-                    Duration::from_secs(2),
-                    |_| {},
-                );
-                Ok(())
-            }
             other if let Some(r) = services::run(self, other, &params) => r,
             other => {
                 self.push_notice(
@@ -1341,7 +1331,6 @@ impl CorePort for FakePort {
             name: Arc::from(*id),
             instrument: *instrument,
             category: Arc::from(demo::category(id)),
-            third_party: false,
             latency: demo::latency(id),
             sidechain: demo::ports(id, &Value::empty_object()).is_some_and(|p| p.sidechains.iter().any(|p| !p.midi)),
             outputs: if *instrument {
@@ -1357,7 +1346,6 @@ impl CorePort for FakePort {
             name: Arc::clone(id),
             instrument: *instrument,
             category: Arc::from(demo::category(id)),
-            third_party: false,
             latency: 0,
             // the real plugins' ports are the core's (the LocalPort answers them); the fake does not run them
             sidechain: false,

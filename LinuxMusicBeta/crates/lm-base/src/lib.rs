@@ -18,6 +18,7 @@ pub mod range;
 pub mod ring;
 mod symbol;
 mod sync;
+pub mod trace;
 mod time;
 
 pub use error::{Arg, Error, Label, Result};

@@ -134,10 +134,6 @@ pub fn file_type(path: &Path) -> Option<FileType> {
         "nam" => t(EntryKind::Other, "nam", true),
         "ds" => t(EntryKind::Other, "drumsynth", true),
         "voc" => t(EntryKind::Other, "voc", true),
-        "lv2" => t(EntryKind::Other, "lv2", false),
-        "vst3" => t(EntryKind::Other, "vst3", false),
-        "clap" => t(EntryKind::Other, "clap", false),
-        "dll" | "vst" => t(EntryKind::Other, "vst", false),
         _ => None,
     }
 }
@@ -179,22 +175,6 @@ pub use crate::categories::{Place, origin_name, origin_of, place_of};
 pub fn plugin_category(id: &str, _instrument: bool) -> (&'static str, &'static str, &'static str, &'static str) {
     let p = place_of(id);
     (p.category, p.category_name, p.sub, p.sub_name)
-}
-
-/// The category of a third-party plugin without a known format
-pub const THIRD_PARTY_CATEGORY: (&str, &str, &str, &str) = ("third_party", "Third party", "third_party", "Third party");
-
-/// The category of a third-party plugin by its id's format prefix (`clap-…`, `vst3-…`, `lv2-…`, `ladspa-…`): the
-/// top level "Third party", one subcategory per format (F-BRW-009)
-pub fn third_party_category(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
-    let (key, name) = match id.split('-').next() {
-        Some("clap") => ("third_party_clap", "CLAP"),
-        Some("vst3") => ("third_party_vst3", "VST3"),
-        Some("lv2") => ("third_party_lv2", "LV2"),
-        Some("ladspa") => ("third_party_ladspa", "LADSPA"),
-        _ => return THIRD_PARTY_CATEGORY,
-    };
-    ("third_party", "Third party", key, name)
 }
 
 /// One line about a plugin of the program (an English key, translated by the screen), shown as the tooltip of its row
@@ -663,7 +643,7 @@ mod tests {
         assert_eq!(t("/x/a.nam"), Some((EntryKind::Other, "nam")));
         assert_eq!(t("/x/a.txt"), None);
         assert_eq!(t("/x/noext"), None);
-        assert!(!file_type(Path::new("a.lv2")).unwrap().sample);
+        assert!(file_type(Path::new("a.lv2")).is_none());
     }
 
     #[test]
@@ -674,11 +654,7 @@ mod tests {
     }
 
     #[test]
-    fn third_party_plugins_group_by_format_and_the_program_ones_have_a_line() {
-        assert_eq!(third_party_category("clap-abc").3, "CLAP");
-        assert_eq!(third_party_category("clap-abc").0, "third_party");
-        assert_eq!(third_party_category("lv2-0123").2, "third_party_lv2");
-        assert_eq!(third_party_category("weird"), THIRD_PARTY_CATEGORY);
+    fn the_program_plugins_have_a_line() {
         assert!(plugin_description("sampler").is_some());
         assert!(plugin_description("clap-abc").is_none());
     }
@@ -706,7 +682,6 @@ mod tests {
         // two levels, with the user's decisions: the pedals under the guitar, the classics in a folder of their own
         assert_eq!(plugin_category("gx-ts9sim", false), ("guitar", "Guitar and bass", "pedals", "Pedals"));
         assert_eq!(plugin_category("la2a", false).0, "classics");
-        assert_eq!(third_party_category("clap-x"), ("third_party", "Third party", "third_party_clap", "CLAP"));
         assert_eq!(origin_of("gx-ts9sim"), Some("guitarix"));
         assert_eq!(origin_of("wavefolder"), Some("ladspa"));
         assert_eq!(origin_of("polish"), None);

@@ -1,0 +1,24 @@
+[package]
+name = "perf-probe"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+lm-base = { path = "../../crates/lm-base" }
+lm-state = { path = "../../crates/lm-state" }
+lm-render = { path = "../../crates/lm-render" }
+lm-plugin = { path = "../../crates/lm-plugin", features = ["testing"] }
+lm-session = { path = "../../crates/lm-session" }
+lm-remote = { path = "../../crates/lm-remote" }
+lm-port = { path = "../../crates/lm-port" }
+lm-plugins-ampandir = { path = "../../crates/lm-plugins-ampandir" }
+lm-sys-nam = { path = "../../crates/lm-sys-nam" }
+lm-sys-memtrap = { path = "../../crates/lm-sys-memtrap" }
+
+[profile.release]
+debug = 0
+panic = "unwind"
+lto = "thin"

@@ -3127,7 +3127,7 @@ mod tests {
 
     fn out_dir() -> std::path::PathBuf {
         let d = std::env::var("LM_RACK_FACES").map_or_else(
-            |_| std::path::PathBuf::from("/private/tmp/claude-501/s/854307269177/scratchpad/instkit/pics"),
+            |_| std::env::temp_dir().join("lm-instkit-pics"),
             std::path::PathBuf::from,
         );
         std::fs::create_dir_all(&d).unwrap();

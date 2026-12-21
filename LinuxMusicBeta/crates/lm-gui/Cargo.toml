@@ -21,6 +21,8 @@ lm-port.workspace = true
 # The keymap presets are JSON, read with the state's own reader
 lm-state.workspace = true
 lm-time.workspace = true
+# The flow log's trace lines (lm_base::trace); a workspace crate, not an outside one
+lm-base.workspace = true
 # The legacy plugins' own panels (I-22), hosted in the instrument and effect windows
 lm-gui-plugins.workspace = true
 gpui.workspace = true
@@ -43,7 +45,6 @@ lm-session.workspace = true
 lm-remote.workspace = true
 # The input of the recording screenshots (src/tests_record.rs): a source for the Dummy device
 lm-io.workspace = true
-lm-base.workspace = true
 
 # The screenshots of the visual checks (src/tests/shots.rs), on macOS
 [target.'cfg(target_os = "macos")'.dev-dependencies]

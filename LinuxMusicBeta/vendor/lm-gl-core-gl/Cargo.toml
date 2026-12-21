@@ -1,0 +1,21 @@
+[package]
+name = "lm-gl-core-gl"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-2.0-or-later"
+publish = false
+description = "GL 3.3 offscreen backend for lm-gl-core (EGL surfaceless, etagere atlas, no gpui)"
+
+# Its own workspace: the root Cargo.toml and Cargo.lock are not changed by this crate
+[workspace]
+
+[lib]
+name = "lm_gl_core_gl"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+etagere = "0.2"
+glow = { version = "0.17", default-features = false }
+khronos-egl = { version = "6", features = ["dynamic", "1_5"] }
+lm-gl-core = { path = "../lm-gl-core" }

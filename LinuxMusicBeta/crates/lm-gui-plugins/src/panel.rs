@@ -2665,6 +2665,12 @@ impl<H: PortHost> PluginPanel<H> {
                 let angle = r.angle(self.param(k.param, cx));
                 let center = r.angle(r.center);
                 let style = k.style.clone();
+                if rotates_as_sprite(&k.style) {
+                    // B3: the line is drawn once, pointing up (angle 0), and `paint` turns the picture by the
+                    // angle with a sprite transformation: no new image per degree
+                    let key = k.style.cache_key() ^ 0x5eed_0b3;
+                    return self.cache_image(ctrl, key, scale, Box::new(move |cv| widgets::draw_knob(cv, &style, 0, center, true)));
+                }
                 let key =
                     k.style.cache_key() ^ ((angle as i64 + 1000) as u64) << 20 ^ ((center as i64 + 1000) as u64) << 40;
                 (key, Box::new(move |cv| widgets::draw_knob(cv, &style, angle, center, true)))
@@ -2958,10 +2964,18 @@ impl<H: PortHost> PluginPanel<H> {
                 )
             }
         };
+        self.cache_image(ctrl, state_key, scale, draw)
+    }
+
+    /// The cached image of `ctrl` for `state_key` at `scale`; `draw` rasterizes it when it is not there
+    fn cache_image(&mut self, ctrl: usize, state_key: u64, scale: f32, draw: Draw) -> Arc<RenderImage> {
+        let c = &self.spec.controls[ctrl];
+        let (w, h) = c.size();
         let key = (ctrl, state_key ^ (scale.to_bits() as u64).rotate_left(7));
         if let Some(i) = self.images.get(&key) {
             return i;
         }
+        IMAGES_RASTERIZED.with(|n| n.set(n.get() + 1));
         let mut canvas = Canvas::new(w, h, scale);
         draw(&mut canvas);
         let image = canvas.into_image();
@@ -3316,13 +3330,19 @@ impl<H: PortHost> Render for PluginPanel<H> {
             crate::pace::again(window, cx);
         }
         self.images.begin_frame();
-        let images: Vec<(Bounds<Pixels>, Arc<RenderImage>)> = (0..spec.controls.len())
+        let images: Vec<(Bounds<Pixels>, Arc<RenderImage>, Option<f32>)> = (0..spec.controls.len())
             .filter(|i| shown[*i] && !matches!(spec.controls[*i].kind, Kind::Readout(_)))
             .map(|i| {
                 let c = &spec.controls[i];
                 let (cw, ch) = c.size();
                 let at = Bounds::new(point(px(c.x * z), px(c.y * z)), size(px(cw * z), px(ch * z)));
-                (at, self.control_image(i, scale, cx))
+                let turn = match &c.kind {
+                    Kind::Knob(k) if rotates_as_sprite(&k.style) => {
+                        Some((self.range(i).angle(self.param(k.param, cx)) as f32).to_radians())
+                    }
+                    _ => None,
+                };
+                (at, self.control_image(i, scale, cx), turn)
             })
             .collect();
         let stale = self.images.take_stale();
@@ -3373,18 +3393,22 @@ impl<H: PortHost> Render for PluginPanel<H> {
         root = root.child(crate::host::release_guard(self.host.downgrade()));
         root = root.child(note_guard(cx.entity().downgrade()));
         // the controls' places, for the tests and the accessibility tree (no paint, no hitbox)
-        for c in spec.controls.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c) {
-            let (cw, ch) = c.size();
-            let id = c.id;
-            root = root.child(
-                div()
-                    .absolute()
-                    .left(px(c.x * z))
-                    .top(px(c.y * z))
-                    .w(px(cw * z))
-                    .h(px(ch * z))
-                    .debug_selector(move || id.to_string()),
-            );
+        // G2: these empty boxes exist only to carry a debug selector (test builds); in release they are layout nodes
+        // with no paint and no handler, so they are not built
+        if cfg!(any(test, debug_assertions)) {
+            for c in spec.controls.iter().zip(&shown).filter(|(_, s)| **s).map(|(c, _)| c) {
+                let (cw, ch) = c.size();
+                let id = c.id;
+                root = root.child(
+                    div()
+                        .absolute()
+                        .left(px(c.x * z))
+                        .top(px(c.y * z))
+                        .w(px(cw * z))
+                        .h(px(ch * z))
+                        .debug_selector(move || id.to_string()),
+                );
+            }
         }
         if let Some(f) = &self.float {
             let c = &spec.controls[f.ctrl];
@@ -3449,9 +3473,10 @@ impl<H: PortHost> PluginPanel<H> {
             );
         for (i, (item, enabled)) in items.into_iter().enumerate() {
             let label = self.menu_label(ctrl, item, cx);
-            let sel = format!("menu-{}", menu_name(item));
+            // G2: the selector's text is built only when a debug selector is compiled in (it is not in release)
+            let name = menu_name(item);
             let mut row =
-                div().id(("menu-item", i)).debug_selector(move || sel.clone()).px(px(8.)).py(px(3.)).child(label);
+                div().id(("menu-item", i)).debug_selector(move || format!("menu-{name}")).px(px(8.)).py(px(3.)).child(label);
             if enabled {
                 row = row.hover(|s| s.bg(rgb(theme::MENU_HOVER))).on_mouse_down(
                     MouseButton::Left,
@@ -3492,11 +3517,10 @@ impl<H: PortHost> PluginPanel<H> {
             }));
         for (i, item) in cb.items.iter().enumerate() {
             let key = item.key;
-            let sel = format!("choice-{key}");
             let on = current.as_text() == Some(key);
             let mut row = div()
                 .id(("combo-item", i))
-                .debug_selector(move || sel.clone())
+                .debug_selector(move || format!("choice-{key}"))
                 .flex()
                 .items_center()
                 .gap(px(4.))
@@ -3634,6 +3658,21 @@ fn menu_name(item: MenuItem) -> &'static str {
     }
 }
 
+/// How many control images this thread rasterized on the CPU since the start (B3: a turning `Styled` knob adds none).
+/// Per thread, so the tests that run side by side do not count each other's pictures
+thread_local! {
+    pub static IMAGES_RASTERIZED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// Whether a knob's indicator is turned by a sprite transformation (B3) instead of a new image per degree: only
+/// the `Styled` knobs (a line over the plugin's own artwork, square, drawn about its centre). `LM_KNOB_SPRITE=0`
+/// brings the old per-degree images back (for comparing).
+fn rotates_as_sprite(style: &widgets::KnobStyle) -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let on = *ON.get_or_init(|| std::env::var_os("LM_KNOB_SPRITE").is_none_or(|v| v != "0"));
+    on && matches!(style, widgets::KnobStyle::Styled(s) if s.w == s.h && s.center == (s.w / 2.0, s.h / 2.0))
+}
+
 /// How a control's image is drawn for its present state
 type Draw = Box<dyn Fn(&mut Canvas)>;
 
@@ -3641,7 +3680,7 @@ type Draw = Box<dyn Fn(&mut Canvas)>;
 fn paint<H: PortHost>(
     bounds: Bounds<Pixels>,
     hitbox: Hitbox,
-    images: Vec<(Bounds<Pixels>, Arc<RenderImage>)>,
+    images: Vec<(Bounds<Pixels>, Arc<RenderImage>, Option<f32>)>,
     stale: Vec<Arc<RenderImage>>,
     texts: Vec<Txt>,
     weak: WeakEntity<PluginPanel<H>>,
@@ -3650,9 +3689,16 @@ fn paint<H: PortHost>(
     cx: &mut App,
 ) {
     let o = bounds.origin;
-    for (b, image) in images {
+    for (b, image, turn) in images {
         let at = Bounds::new(o + b.origin, b.size);
-        let _ = window.paint_image(at, at, Default::default(), image, 0, false);
+        match turn {
+            Some(radians) => {
+                let _ = window.paint_image_rotated(at, at, image, 0, radians);
+            }
+            None => {
+                let _ = window.paint_image(at, at, Default::default(), image, 0, false);
+            }
+        }
     }
     // the pictures that left the cache, and those of panels that closed, leave the window's atlas too
     for image in stale {

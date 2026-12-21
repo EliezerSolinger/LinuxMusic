@@ -672,6 +672,8 @@ pub struct RemotePort {
     /// When the idle watches were last swept
     swept: Instant,
     display_new: RefCell<Vec<NodeId>>,
+    /// A display frame that differed visibly from the shown one arrived (taken by `pump`)
+    display_moved: bool,
     next_request: u64,
     requests: HashMap<RequestId, Kind>,
     finished: Vec<(RequestId, Finished)>,
@@ -756,14 +758,16 @@ impl RemotePort {
 
     /// Connects, shakes hands and loads the snapshot (blocking, bounded by the timeout)
     pub fn connect(cfg: ClientConfig) -> Result<RemotePort> {
-        Self::start(cfg).wait()
+        lm_base::trace::line("SRV-010", "connect start");
+        let r = Self::start(cfg).wait();
+        match &r {
+            Ok(_) => lm_base::trace::line("SRV-011", "connect ok"),
+            Err(e) => lm_base::trace::line("SRV-012", &format!("connect failed key={}", e.key())),
+        }
+        r
     }
 
-    fn from_welcome(mut cfg: ClientConfig, w: Welcome) -> Result<RemotePort> {
-        // (the project may hold third-party plugins: their types are known before the tree is read)
-        if let Some(ext) = w.snapshot.get("externals") {
-            cfg.schemas = c::widened(&cfg.schemas, ext)?;
-        }
+    fn from_welcome(cfg: ClientConfig, w: Welcome) -> Result<RemotePort> {
         let root = get(&w.snapshot, "root")?.clone();
         let doc = Document::from_root(Arc::clone(&cfg.schemas), lm_doc::PROJECT, root, mirror_options())?.document;
         let telemetry = TelemetryView {
@@ -814,6 +818,7 @@ impl RemotePort {
             watch_new: RefCell::new(Vec::new()),
             displays: RefCell::new(HashMap::new()),
             display_new: RefCell::new(Vec::new()),
+            display_moved: false,
             next_request: 1,
             requests: HashMap::new(),
             finished: Vec::new(),
@@ -866,6 +871,7 @@ impl RemotePort {
 
     /// Cuts the connection (tests; it reconnects at the next pumps)
     pub fn disconnect(&mut self) {
+        lm_base::trace::line("SRV-013", "disconnect requested");
         if let Some(l) = &self.live {
             l.stream.shutdown();
         }
@@ -877,24 +883,11 @@ impl RemotePort {
         // the additions of 20/11 (absent from an older server)
         self.ui = s.get("ui").cloned().unwrap_or(Value::NULL);
         self.plugins = s.get("plugins").map(c::plugins_from).unwrap_or_default();
-        self.adopt_externals(s)?;
         self.learning = s.get("learning").and_then(Value::as_int).map(|l| l as u64);
         self.telemetry.hand_won = s.get("hand_won").map(c::hand_won_from).transpose()?.unwrap_or_default();
         self.flags(s)?;
         self.notices = c::list(s, "notices")?.map(c::notice_from).collect::<Result<_>>()?;
         self.activity = c::list(s, "activity")?.map(c::operation_from).collect::<Result<_>>()?;
-        Ok(())
-    }
-
-    /// The third-party plugins' schemas of the server (a snapshot, or an update after a scan): the types the mirror
-    /// of the project did not know are added to it, so that nodes of those plugins read and show
-    fn adopt_externals(&mut self, v: &Value) -> Result<()> {
-        let Some(ext) = v.get("externals") else { return Ok(()) };
-        let widened = c::widened(&self.cfg.schemas, ext)?;
-        if !Arc::ptr_eq(&widened, &self.cfg.schemas) {
-            self.doc.widen(Arc::clone(&widened), None)?;
-            self.cfg.schemas = widened;
-        }
         Ok(())
     }
 
@@ -1052,8 +1045,6 @@ impl RemotePort {
 
     fn resync(&mut self, w: Welcome) -> Result<()> {
         self.traffic.snapshots += w.bytes;
-        // (plugins scanned since the last connection: their types first, then the tree that may hold them)
-        self.adopt_externals(&w.snapshot)?;
         let root = get(&w.snapshot, "root")?.clone();
         self.doc.mirror(root, None)?;
         self.session_state(&w.snapshot)?;
@@ -1354,11 +1345,19 @@ impl RemotePort {
             }
             KIND_DISPLAY => {
                 let (node, view) = wire::display_from(&f.payload)?;
-                let mut d = self.displays.borrow_mut();
-                // a frame for a watch that was dropped meanwhile is not kept
-                if let Some(w) = d.get_mut(&node) {
-                    w.value = Some(view);
+                let mut moved = false;
+                {
+                    let mut d = self.displays.borrow_mut();
+                    // a frame for a watch that was dropped meanwhile is not kept
+                    if let Some(w) = d.get_mut(&node) {
+                        // Noise below what the interface can show is not a frame: the last shown one stays
+                        if !w.value.as_ref().is_some_and(|old| display_same(old, &view)) {
+                            w.value = Some(view);
+                            moved = true;
+                        }
+                    }
                 }
+                self.display_moved |= moved;
                 Ok(())
             }
             wire::KIND_DOWNLOAD => {
@@ -1395,10 +1394,6 @@ impl RemotePort {
                 self.updates += 1;
             }
             "state" => self.flags(m)?,
-            "plugins" => {
-                self.plugins = c::plugins_from(get(m, "plugins")?);
-                self.adopt_externals(m)?;
-            }
             "prefs" => self.prefs = get(m, "value")?.clone(),
             "status" => self.status = get(m, "value")?.clone(),
             "ui" => self.ui = get(m, "value")?.clone(),
@@ -1609,22 +1604,94 @@ fn link_args(e: &Error) -> Vec<(&'static str, Value)> {
 
 /// Whether two telemetry frames show the same thing. The host time of the frame only matters while playing (the
 /// position is interpolated from it)
+/// A display frame that differs from the shown one by less than what the interface can show in every value (a
+/// goniometer or a correlation that only carries its noise floor in silence, a decaying tail) is the same to the eye: the interface is not redrawn
+/// for it. NaN and infinities count as the same when both are
+fn display_same(a: &DisplayView, b: &DisplayView) -> bool {
+    display_first_diff(a, b).is_none()
+}
+
+/// The first value of a frame that moved visibly (`Some(usize::MAX)` when the shape differs)
+fn display_first_diff(a: &DisplayView, b: &DisplayView) -> Option<usize> {
+    use lm_port::trees::rack_display as d;
+    if a.kind != b.kind || a.frame.len() != b.frame.len() {
+        return Some(usize::MAX);
+    }
+    let rack = &*a.kind == d::KIND;
+    // the smallest change each reading shows: the rack's goniometer points (a scope of about a hundred pixels) and
+    // its correlation (which is noise while nothing plays), its loudness (a tenth of a dB on screen) and the rest
+    let eps = |i: usize| {
+        if !rack {
+            1e-3
+        } else if i == d::CORRELATION {
+            5e-2
+        } else if (d::GONIO..d::LUFS_M).contains(&i) {
+            2e-3
+        } else if i >= d::LUFS_M {
+            0.05
+        } else {
+            1e-2
+        }
+    };
+    a.frame.iter().zip(b.frame.iter()).enumerate().find_map(|(i, (x, y))| {
+        // (a loudness under the absolute gate, -70 LUFS, is silence whatever its noise reads)
+        let silent = rack && i >= d::LUFS_M && *x < -70.0 && *y < -70.0;
+        let same = silent
+            || x.to_bits() == y.to_bits()
+            || (x.is_nan() && y.is_nan())
+            || (x.is_finite() && y.is_finite() && (x - y).abs() < eps(i));
+        (!same).then_some(i)
+    })
+}
+
+/// The load of an engine whose transport does nothing is the noise of a scheduler (a stopped project renders blocks that
+/// cost a few microseconds, and a core taken away for a moment reads as an overload): the interface does not redraw for it
+fn idle_load(t: &TelemetryView) -> bool {
+    !t.position.playing && !t.position.recording && !t.counting_in
+}
+
 fn same_telemetry(a: &TelemetryView, b: &TelemetryView) -> bool {
     let (pa, mut pb) = (a.position, b.position);
     if !pa.playing && !pb.playing {
         pb.host_time = pa.host_time;
     }
     pa == pb
-        && a.meters == b.meters
-        && a.inputs == b.inputs
+        && meters_same(&a.meters, &b.meters)
+        && levels_same(&a.inputs, &b.inputs)
         && a.input_devices == b.input_devices
         && a.recording == b.recording
         && a.counting_in == b.counting_in
         && a.pre_roll == b.pre_roll
         && a.xruns == b.xruns
         && a.xrun_marks == b.xrun_marks
-        && a.load == b.load
+        // the load is a ratio that moves every frame: a change of five percent is the smallest one the interface shows
+        && ((idle_load(a) && idle_load(b)) || (a.load * 20.0).round() == (b.load * 20.0).round())
         && a.hand_won == b.hand_won
+}
+
+/// Levels (the input meters) that differ by less than -60 dB are the same to the eye: an input that only carries its
+/// noise floor would otherwise redraw the interface at every frame
+fn levels_same(a: &[f32], b: &[f32]) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(x, y)| (x - y).abs() < 1e-3)
+}
+
+/// Meters that differ by less than -60 dB (and the same channels, generation and state) are the same to the eye:
+/// a meter's peak and RMS are measured over every frame, so without this an idle project would redraw at every frame
+fn meters_same(
+    a: &std::collections::HashMap<lm_port::NodeId, lm_port::Meter>,
+    b: &std::collections::HashMap<lm_port::NodeId, lm_port::Meter>,
+) -> bool {
+    const EPS: f32 = 1e-3;
+    a.len() == b.len()
+        && a.iter().all(|(k, m)| {
+            b.get(k).is_some_and(|n| {
+                m.generation == n.generation
+                    && m.channels == n.channels
+                    && m.dead == n.dead
+                    && m.peak.iter().zip(n.peak.iter()).all(|(x, y)| (x - y).abs() < EPS)
+                    && m.rms.iter().zip(n.rms.iter()).all(|(x, y)| (x - y).abs() < EPS)
+            })
+        })
 }
 
 fn failed(kind: Kind, e: Error) -> Finished {
@@ -1687,8 +1754,14 @@ impl CorePort for RemotePort {
                 // A telemetry frame that says what the last one said is not a change: an idle project does not
                 // redraw the interface for it
                 let before = (f.kind == KIND_TELEMETRY).then(|| self.telemetry.clone());
+                let fk = f.kind;
                 let result = self.incoming(f);
-                changed |= before.is_none_or(|b| !same_telemetry(&b, &self.telemetry));
+                let ch1 = match fk {
+                    // A display frame is a change only when it moved something the interface can show
+                    KIND_DISPLAY => std::mem::take(&mut self.display_moved),
+                    _ => before.as_ref().is_none_or(|b| !same_telemetry(b, &self.telemetry)),
+                };
+                changed |= ch1;
                 if let Err(e) = result {
                     // A message that does not decode means the two ends disagree: start over from a snapshot
                     closed = Some(e);
@@ -2182,5 +2255,94 @@ mod upload_generation_tests {
         let new = job.generation.load(Ordering::Acquire);
         assert!(job.stopped(old));
         assert!(!job.stopped(new));
+    }
+}
+
+#[cfg(test)]
+mod display_noise_tests {
+    use super::*;
+
+    fn view(f: Vec<f32>) -> DisplayView {
+        DisplayView { kind: Arc::from("rack"), frame: Arc::from(f) }
+    }
+
+    /// Frames of a silent rack (a goniometer and a correlation that only carry noise) never count as a change; a
+    /// real level change does, and so do NaN appearing and a counter moving
+    #[test]
+    fn silence_is_not_a_change() {
+        let base = {
+            let mut f = vec![0.0f32; 140];
+            f[5] = 0.019;
+            f[134] = f32::NAN;
+            f
+        };
+        let mut shown = view(base.clone());
+        let mut moved = 0;
+        for i in 0..100 {
+            let mut f = base.clone();
+            f[5] += ((i % 5) as f32 - 2.0) * 2e-3;
+            for k in 6..20 {
+                f[k] = ((i * k) % 11) as f32 * 1e-7 - 5e-7;
+            }
+            let v = view(f);
+            if !display_same(&shown, &v) {
+                shown = v;
+                moved += 1;
+            }
+        }
+        assert_eq!(moved, 0, "silence for 100 frames");
+        let mut loud = base.clone();
+        loud[2] = 6.0;
+        assert!(!display_same(&shown, &view(loud)), "a gain reduction of 6 dB moves");
+        let mut clip = base.clone();
+        clip[1] = 1.0;
+        assert!(!display_same(&shown, &view(clip)), "the clip counter moves");
+        let mut quiet = base.clone();
+        quiet[134] = -103.4;
+        let mut quieter = base.clone();
+        quieter[134] = -102.9;
+        assert!(display_same(&view(quiet), &view(quieter)), "the noise under the gate is the same");
+        let mut nan = base.clone();
+        nan[134] = -23.0;
+        assert!(!display_same(&shown, &view(nan)), "a loudness that appears moves");
+        assert!(!display_same(&shown, &view(vec![0.0; 3])), "another length moves");
+    }
+
+    fn idle(load: f32, playing: bool) -> TelemetryView {
+        TelemetryView {
+            position: lm_port::Position {
+                samples: 0,
+                host_time: lm_port::HostTime(0),
+                sample_rate: 48_000,
+                playing,
+                recording: false,
+            },
+            meters: Default::default(),
+            inputs: Vec::new(),
+            input_devices: Vec::new(),
+            recording: Vec::new(),
+            counting_in: false,
+            pre_roll: false,
+            xruns: 0,
+            xrun_marks: Vec::new(),
+            load,
+            hand_won: Vec::new(),
+        }
+    }
+
+    /// The load of a stopped engine flipping between 0.08 and 1.2 for 100 frames is no change; while playing it is
+    #[test]
+    fn a_stopped_engines_load_is_not_a_change() {
+        let mut moved = 0;
+        let mut shown = idle(0.08, false);
+        for i in 0..100 {
+            let next = idle(if i % 2 == 0 { 1.2 } else { 0.08 }, false);
+            if !same_telemetry(&shown, &next) {
+                moved += 1;
+            }
+            shown = next;
+        }
+        assert_eq!(moved, 0);
+        assert!(!same_telemetry(&idle(0.08, true), &idle(1.2, true)), "playing, an overload is shown");
     }
 }

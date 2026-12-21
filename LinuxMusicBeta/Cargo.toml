@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+exclude = ["vendor"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,8 +42,6 @@ blake3 = "1"
 rustix = { version = "1", default-features = false, features = ["std", "time"] }
 # lm-sys-alsa and lm-sys-linux (Linux only): the C types and calls of the system (poll, eventfd, sched, mlock, rlimit)
 libc = "0.2"
-# VST3 bindings generated from the SDK headers (MIT OR Apache-2.0), for the plugin host (I-9.6)
-vst3 = "0.3"
 # lm-sys-linux (Linux only): D-Bus for rtkit, logind and ReserveDevice1, pure Rust (decisoes-autonomas.md). zbus 6 has
 # no `blocking` module any more: the crate drives it with `zbus::block_on` on its own thread, which is the blocking
 # mode of the decision. `service` serves the ReserveDevice1 object; no proxies (the calls are written by hand).
@@ -58,7 +57,7 @@ loom = "0.7"
 # a weekly snapshot of Zed's main (this one: zed@d2a4fb6), the version gpui-component 0.10 requires; the official
 # `gpui` crate on crates.io is a year old (docs/prototipo-interface.md, section 4)
 gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit"] }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.12", features = ["font-kit", "x11"] }
 gpui-component = "=0.10.0"
 # The waveform tiles are RenderImages, built from image::Frame (the image crate GPUI uses)
 image = { version = "0.25", default-features = false }
@@ -98,17 +97,8 @@ lm-sys-alsa = { path = "crates/lm-sys-alsa" }
 lm-sys-linux = { path = "crates/lm-sys-linux" }
 lm-sys-coreaudio = { path = "crates/lm-sys-coreaudio" }
 lm-sys-rubberband = { path = "crates/lm-sys-rubberband" }
-lm-sys-lilv = { path = "crates/lm-sys-lilv" }
-lm-sys-ipc = { path = "crates/lm-sys-ipc" }
-lm-sys-gui = { path = "crates/lm-sys-gui" }
-lm-sys-clap = { path = "crates/lm-sys-clap" }
-lm-sys-ladspa = { path = "crates/lm-sys-ladspa" }
-lm-sys-vst3 = { path = "crates/lm-sys-vst3" }
-lm-sys-vst3-test = { path = "crates/lm-sys-vst3-test" }
 lm-sys-nam = { path = "crates/lm-sys-nam" }
 lm-sys-resid = { path = "crates/lm-sys-resid" }
-lm-plugin-proxy = { path = "crates/lm-plugin-proxy" }
-lm-plugin-host = { path = "crates/lm-plugin-host" }
 lm-io = { path = "crates/lm-io" }
 lm-netaudio = { path = "crates/lm-netaudio" }
 lm-compile = { path = "crates/lm-compile" }
@@ -156,3 +146,11 @@ debug = false
 # than a core in a debug build of the program
 [profile.dev.package.lm-dsp]
 opt-level = 3
+
+# LinuxMusic: gpui's wgpu renderer with the storage-free instance path on the native GL backend (vendor/gpui-pre-wgpu)
+[patch.crates-io]
+gpui-pre-wgpu = { path = "vendor/gpui-pre-wgpu" }
+# LinuxMusic: Linux platform of gpui with the OpenGL 3.3 renderer (vendor/lm-gl-renderer) selectable by LM_RENDERER
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui-pre-platform = { path = "vendor/gpui-pre-platform" }
+gpui-pre = { path = "vendor/gpui-pre" }

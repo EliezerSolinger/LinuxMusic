@@ -104,28 +104,8 @@ pub fn defaults() -> Value {
         // Anticipative processing (docs/processamento-antecipado.md): the tracks that are not armed, monitored or
         // played live are rendered ahead of the playhead by a second engine; `milliseconds` is how far ahead
         ("anticipation", o(vec![("on", Value::bool(true)), ("milliseconds", Value::int(200))])),
-        // Third-party plugins (I-9.6): search folders added by the user, the last scans, the plugins blocked (they
-        // crashed or hung their probe)
-        (
-            "plugins",
-            o(vec![
-                ("paths", Value::empty_list()),
-                // The folders searched for one format's plugins, besides the system's
-                (
-                    "folders",
-                    o(vec![
-                        ("lv2", Value::empty_list()),
-                        ("clap", Value::empty_list()),
-                        ("vst3", Value::empty_list()),
-                        ("ladspa", Value::empty_list()),
-                    ]),
-                ),
-                ("scanned", Value::empty_list()),
-                ("blocked", Value::empty_list()),
-                ("grouped", Value::empty_list()),
-                ("windowsOnTop", Value::bool(false)),
-            ]),
-        ),
+        // The windows of the program's instruments and effects float over the others
+        ("plugins", o(vec![("windowsOnTop", Value::bool(false))])),
     ])
 }
 

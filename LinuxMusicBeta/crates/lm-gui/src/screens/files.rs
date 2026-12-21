@@ -1,7 +1,7 @@
 //! Owner: agent D. Files from outside into the project, and the system's file dialogs:
 //! - importing (F-ARR-011, F-PRJ-019, F-PRJ-020): a MIDI file goes to the session's `midi.import` at a tick; an
 //!   audio file goes through the resource store (`CorePort::import`, an operation) and becomes a new audio track
-//!   with its item at the tick; a project folder (or `.zip`) opens; several files at once go one after the other;
+//!   with its item at the tick; a project folder (or `.zip`) opens; several files at once come in the order given;
 //! - the native dialogs (GPUI's `prompt_for_paths` and `prompt_for_new_path`) when the files are this machine's;
 //!   with a remote core (`status().connection`, I-15) the files are the server's, and the screens keep their path
 //!   fields instead.
@@ -15,7 +15,7 @@ use std::time::Duration;
 use gpui::{App, Entity, PathPromptOptions, SharedString};
 use lm_gui_plugins::PortHost;
 use lm_gui_plugins::filepick::{self, FileRequest, Filter, Pick, Picked};
-use lm_port::{EditOp, Label, Pending, ROOT, Ref, Resource, Value};
+use lm_port::{EditOp, Label, NodeId, Pending, ROOT, Ref, Resource, Value};
 
 use crate::core::Core;
 use crate::model;
@@ -213,18 +213,21 @@ pub fn kind_of_name(path: &Path) -> Kind {
 /// remote core they are uploaded (chunked, resumable, with a progress); a project folder is not a file to upload, so
 /// it is refused there with a notice (the server's projects are opened by name)
 pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
-    let batch = Batch::new(paths.iter().filter(|p| kind_of(p) == Kind::Audio).count());
-    let mut audio = 0;
+    lm_base::trace::line("IMP-020", &format!("import batch n={} from=client", paths.len()));
+    let mut noticed = 0;
     for path in paths {
+        if let Some(key) = refused(path) {
+            reject(core, path, key, cx);
+            noticed += 1;
+            continue;
+        }
         match kind_of(path) {
             Kind::Midi => core.update(cx, |c, cx| {
+                lm_base::trace::line("IMP-022", &format!("import midi file={}", lm_base::trace::base(path)));
                 c.report(|pt| pt.send_file(path.clone(), lm_port::FileUse::Midi { at: tick }));
                 cx.notify();
             }),
-            Kind::Audio => {
-                import_audio_in(core, path.clone(), tick, false, Some((batch.clone(), audio)), cx);
-                audio += 1;
-            }
+            Kind::Audio => import_audio_in(core, path.clone(), tick, false, cx),
             Kind::Project if !local(core, cx) => core.update(cx, |c, cx| {
                 c.fail(lm_port::Error::new("remote.project.drop_local"));
                 cx.notify();
@@ -233,16 +236,42 @@ pub fn import_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut 
                 c.run_guarded("project.open", Value::object([("folder", Value::text(path.display().to_string()))]));
                 cx.notify();
             }),
-            Kind::Other => {}
+            Kind::Other => {
+                reject(core, path, "io.import.unsupported", cx);
+                noticed += 1;
+            }
         }
     }
+    lm_base::trace::line("IMP-023", &format!("import batch end n={} noticed={noticed}", paths.len()));
+}
+
+/// Why a path of this machine cannot be imported at all (checked before anything is asked of the core): it is not
+/// there, or it is a folder that is not a project (a folder is not opened by Enter in the system's dialog, it is
+/// the path that came back)
+fn refused(path: &Path) -> Option<&'static str> {
+    if !path.exists() {
+        Some("io.import.missing")
+    } else if path.is_dir() && !path.join("projeto.json").exists() {
+        Some("io.import.is_folder")
+    } else {
+        None
+    }
+}
+
+/// A file of the batch that is not imported is never dropped in silence: a notice with a coded key and a log line
+fn reject(core: &Entity<Core>, path: &Path, key: &'static str, cx: &mut App) {
+    let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().to_string());
+    lm_base::trace::line("IMP-024", &format!("import refused file={} key={key}", lm_base::trace::base(path)));
+    core.update(cx, |c, cx| {
+        c.fail(lm_port::Error::new(key).arg("name", name));
+        cx.notify();
+    });
 }
 
 /// Imports files the CORE has (a Biblioteca entry's `path`) at `tick`: nothing is uploaded, the core reads its own
 /// file (in-process this is the same as `import_paths`)
 pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx: &mut App) {
-    let batch = Batch::new(paths.iter().filter(|p| kind_of_name(p) == Kind::Audio).count());
-    let mut audio = 0;
+    lm_base::trace::line("IMP-021", &format!("import batch n={} from=server", paths.len()));
     for path in paths {
         match kind_of_name(path) {
             Kind::Midi => run(
@@ -251,75 +280,70 @@ pub fn import_server_paths(core: &Entity<Core>, paths: &[PathBuf], tick: i64, cx
                 Value::object([("path", Value::text(path.display().to_string())), ("at", Value::int(tick))]),
                 cx,
             ),
-            Kind::Audio => {
-                import_audio_in(core, path.clone(), tick, true, Some((batch.clone(), audio)), cx);
-                audio += 1;
-            }
-            _ => {}
+            Kind::Audio => import_audio_in(core, path.clone(), tick, true, cx),
+            _ => reject(core, path, "io.import.unsupported", cx),
         }
     }
 }
 
 /// An audio file of this machine into the store, then a new audio track with the item at `tick` (F-ARR-011, F-PRJ-020)
 pub fn import_audio(core: &Entity<Core>, path: PathBuf, tick: i64, cx: &mut App) {
-    import_audio_in(core, path, tick, false, None, cx);
-}
-
-/// The files of one import (a drop, a dialog with several files): the tracks are made in the order the files were
-/// given, whichever import finishes first, so that the arrangement does not depend on the speed of each file
-pub struct Batch {
-    /// Per file, in order: nothing yet, `Some(None)` failed, `Some(Some(..))` ready for its track
-    slots: Vec<Option<Option<(Resource, String, i64, i64)>>>,
-    next: usize,
-}
-
-type Ticket = (std::rc::Rc<std::cell::RefCell<Batch>>, usize);
-
-impl Batch {
-    fn new(n: usize) -> std::rc::Rc<std::cell::RefCell<Batch>> {
-        std::rc::Rc::new(std::cell::RefCell::new(Batch { slots: vec![None; n], next: 0 }))
-    }
-}
-
-/// A file of the batch is settled (`made`: its track's data, or none when it failed): every track that is next in
-/// line is made now
-fn settle_ticket(core: &Entity<Core>, ticket: &Ticket, made: Option<(Resource, String, i64, i64)>, cx: &mut App) {
-    let (batch, index) = ticket;
-    batch.borrow_mut().slots[*index] = Some(made);
-    loop {
-        let ready = {
-            let mut b = batch.borrow_mut();
-            let next = b.next;
-            match b.slots.get_mut(next).and_then(Option::take) {
-                Some(slot) => {
-                    b.next += 1;
-                    slot
-                }
-                None => return,
-            }
-        };
-        if let Some((res, name, tick, samples)) = ready {
-            add_audio_track(core, &res, &name, tick, samples, cx);
-        }
-    }
+    import_audio_in(core, path, tick, false, cx);
 }
 
 /// `server`: the file is the core's own (a library entry) and is imported where it is
 pub fn import_audio_from(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, cx: &mut App) {
-    import_audio_in(core, path, tick, server, None, cx);
+    import_audio_in(core, path, tick, server, cx);
 }
 
-fn import_audio_in(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, ticket: Option<Ticket>, cx: &mut App) {
+/// The track and its item come at once, in a loading state (`add_loading_track`); the file is imported, and the item
+/// is filled in when its length is known, or marked with the error's code. The track stays in every case. The files
+/// of one drop are added in the order they are given, since each track is made here, before its file is read
+fn import_audio_in(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, cx: &mut App) {
     let name = path.file_stem().map_or_else(String::new, |s| s.to_string_lossy().to_string());
+    lm_base::trace::line("IMP-010", &format!("import start file={} kind=audio server={server}", lm_base::trace::base(&path)));
+    let Some(made) = add_loading_track(core, &name, tick, cx) else { return };
     let answer = core.update(cx, |c, _| if server { c.import_server(path) } else { c.import(path) });
-    let core = core.clone();
+    match made {
+        Made::Item(item) => finish_import(core.clone(), item, answer, name, tick, cx),
+        // a remote core answers the edit later: the import is already asked (the requests keep their order); the
+        // item is known when the edit's answer comes
+        Made::Waiting(id) => {
+            let core = core.clone();
+            cx.spawn(async move |cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_millis(50)).await;
+                    let got = cx.update(|cx| core.update(cx, |c, _| c.take_applied(id)));
+                    if let Some(r) = &got {
+                        cx.update(|cx| core.update(cx, |c, _| c.track_settled(r.is_ok())));
+                    }
+                    match got {
+                        Some(Ok(a)) => {
+                            let item = a.created.iter().find(|(t, _)| *t == 2).map(|(_, id)| *id);
+                            if let Some(item) = item {
+                                cx.update(|cx| finish_import(core.clone(), item, answer, name, tick, cx));
+                            }
+                            return;
+                        }
+                        // the error was shown; no track, so nothing to mark
+                        Some(Err(_)) => return,
+                        None => {}
+                    }
+                }
+            })
+            .detach();
+        }
+    }
+}
+
+/// The import's answer goes to the loading item: its length is waited for, or it is marked with the error
+fn finish_import(core: Entity<Core>, item: NodeId, answer: Pending<Resource>, name: String, tick: i64, cx: &mut App) {
     match answer {
-        Pending::Ready(Ok(res)) => wait_length(core, res, name, tick, ticket, cx),
-        Pending::Ready(Err(_)) => {
+        Pending::Ready(Ok(res)) => wait_length(core, res, name, tick, item, cx),
+        Pending::Ready(Err(e)) => {
             // `Core::import` already reported it
-            if let Some(t) = &ticket {
-                settle_ticket(&core, t, None, cx);
-            }
+            lm_base::trace::line("IMP-013", &format!("import refused file={name}"));
+            mark_failed(&core, item, e.key(), cx);
         }
         Pending::Waiting(id) => {
             cx.spawn(async move |cx| {
@@ -331,14 +355,12 @@ fn import_audio_in(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, 
                     let done = cx.update(|cx| core.update(cx, |c, _| c.take_imported(id)));
                     if let Some(r) = done {
                         match r {
-                            Ok(res) => {
-                                cx.update(|cx| wait_length(core.clone(), res, name.clone(), tick, ticket.clone(), cx))
-                            }
+                            Ok(res) => cx.update(|cx| wait_length(core.clone(), res, name.clone(), tick, item, cx)),
                             Err(e) => cx.update(|cx| {
+                                lm_base::trace::line("IMP-016", &format!("import failed file={name}"));
+                                let code = e.key();
                                 core.update(cx, |c, _| c.fail(e));
-                                if let Some(t) = &ticket {
-                                    settle_ticket(&core, t, None, cx);
-                                }
+                                mark_failed(&core, item, code, cx);
                             }),
                         }
                         return;
@@ -350,65 +372,148 @@ fn import_audio_in(core: &Entity<Core>, path: PathBuf, tick: i64, server: bool, 
     }
 }
 
-/// One look at a resource's length (it comes with its peaks): `Some(Some(n))` known, `Some(None)` failed (the error
+/// One look at a resource's length (it comes with its peaks): `Some(Ok(n))` known, `Some(Err(e))` failed (the error
 /// is shown), `None` not there yet
-pub(super) fn length_now(c: &mut Core, res: &Resource) -> Option<Option<u64>> {
+pub(super) fn length_now(c: &mut Core, res: &Resource) -> Option<Result<u64, lm_port::Error>> {
     // the call goes through the Core: an error is shown by `settle`, a request that waits is polled again
     let asked = c.port_mut().peaks(res, 12, 0, 1);
     match c.settle(asked) {
-        Pending::Ready(Ok(b)) => Some(Some(b.length)),
-        Pending::Ready(Err(_)) => Some(None),
+        Pending::Ready(Ok(b)) => Some(Ok(b.length)),
+        Pending::Ready(Err(e)) => Some(Err(e)),
         Pending::Waiting(_) => None,
     }
 }
 
-/// The resource's length comes with its peaks; then the track is made
-fn wait_length(core: Entity<Core>, res: Resource, name: String, tick: i64, ticket: Option<Ticket>, cx: &mut App) {
+/// The resource's length comes with its peaks; then the item is filled in (or marked failed)
+fn wait_length(core: Entity<Core>, res: Resource, name: String, tick: i64, item: NodeId, cx: &mut App) {
     cx.spawn(async move |cx| {
         for _ in 0..1200 {
             match cx.update(|cx| core.update(cx, |c, _| length_now(c, &res))) {
-                Some(Some(samples)) => {
-                    cx.update(|cx| match &ticket {
-                        Some(t) => settle_ticket(&core, t, Some((res.clone(), name.clone(), tick, samples as i64)), cx),
-                        None => add_audio_track(&core, &res, &name, tick, samples as i64, cx),
-                    });
+                Some(Ok(samples)) => {
+                    lm_base::trace::line("IMP-012", &format!("import length ok file={name} samples={samples}"));
+                    cx.update(|cx| fill_item(&core, item, &res, &name, tick, samples as i64, cx));
                     return;
                 }
-                // failed: the error is shown, nothing more to wait for
-                Some(None) => break,
+                // failed: the error is shown on the clip, nothing more to wait for
+                Some(Err(e)) => {
+                    lm_base::trace::line("IMP-015", &format!("import length failed file={name}"));
+                    let code = e.key();
+                    cx.update(|cx| mark_failed(&core, item, code, cx));
+                    return;
+                }
                 None => {}
             }
             cx.background_executor().timer(Duration::from_millis(50)).await;
         }
-        // failed or given up: the files after it in the batch must not wait for it
-        if let Some(t) = &ticket {
-            cx.update(|cx| settle_ticket(&core, t, None, cx));
-        }
+        // given up after the wait: say so (the clip shows it), the files after it do not wait for it
+        lm_base::trace::line("IMP-014", &format!("import length timeout file={name}"));
+        cx.update(|cx| {
+            if !item_exists(&core, item, cx) {
+                dropped(&name, "io.import.length_timeout");
+                return;
+            }
+            core.update(cx, |c, _| c.fail(lm_port::Error::new("io.import.length_timeout").arg("name", name.clone())));
+            mark_failed(&core, item, "io.import.length_timeout", cx);
+        });
     })
     .detach();
 }
 
-/// A new audio track with one item that plays the whole file from `tick`: one undo step
-pub fn add_audio_track(core: &Entity<Core>, res: &Resource, name: &str, tick: i64, samples: i64, cx: &mut App) {
+/// A new audio track with one item at `tick` that has no source yet and is loading: it shows at once, one bar long
+/// until `fill_item` gives it its length. Its item's id, or the request whose answer has it (a remote core); none when the port refused the edit (it has said why)
+fn add_loading_track(core: &Entity<Core>, name: &str, tick: i64, cx: &mut App) -> Option<Made> {
     let root = core.read(cx).port().root().clone();
     let map = model::tempo_map(&root);
-    let length = (map.tick_at(map.sample_at(tick) + samples) - tick).max(1);
-    let index = model::list(&root, "tracks").count();
-    let lane = Value::object([("source", Value::resource(res.clone())), ("name", Value::text(name))]);
+    let bar = map.bar_beat_tick(tick).bar;
+    let length = (map.bar_start(bar + 1).unwrap_or(tick + i64::from(model::ppq(&root)) * 4) - tick).max(1);
+    let shown = model::list(&root, "tracks").count();
+    let index = core.update(cx, |c, _| c.end_track_index(shown));
     let item = Value::object([
         ("kind", Value::text("audio")),
         ("name", Value::text(name)),
         ("start", Value::int(tick)),
         ("length", Value::int(length)),
         ("timebase", Value::text("audio")),
-        ("lanes", Value::list([lane])),
+        ("loading", Value::bool(true)),
     ]);
-    let track = Value::object([("name", Value::text(name)), ("items", Value::list([item]))]);
+    let track = Value::object([("name", Value::text(name))]);
+    lm_base::trace::line("TRK-001", &format!("track added name={name} index={index} loading=true"));
+    let made = core.update(cx, |c, cx| {
+        let made = c.apply_kept(
+            Label::new("Import audio"),
+            vec![
+                EditOp::Insert { temp: 1, parent: Ref::Id(ROOT), list: "tracks".into(), index, node: track },
+                EditOp::Insert { temp: 2, parent: Ref::Temp(1), list: "items".into(), index: 0, node: item },
+            ],
+        );
+        match &made {
+            Pending::Waiting(_) => c.track_in_flight(),
+            Pending::Ready(Err(_)) => c.track_settled(false),
+            Pending::Ready(Ok(_)) => {}
+        }
+        cx.notify();
+        made
+    });
+    match made {
+        Pending::Ready(Ok(a)) => a.created.iter().find(|(t, _)| *t == 2).map(|(_, id)| Made::Item(*id)),
+        Pending::Ready(Err(_)) => None,
+        Pending::Waiting(id) => Some(Made::Waiting(id)),
+    }
+}
+
+/// What `add_loading_track` has of the new item
+enum Made {
+    Item(NodeId),
+    Waiting(lm_port::RequestId),
+}
+
+/// Whether the loading item is still in the project: an undo of the track's insert (before the import finished)
+/// takes it away, and then the late result is dropped (no error, no new track)
+fn item_exists(core: &Entity<Core>, item: NodeId, cx: &App) -> bool {
+    model::tracks(core.read(cx).port().root()).iter().any(|t| t.items.iter().any(|i| i.id == item))
+}
+
+/// Logs that a late import result found its item gone (IMP-030)
+fn dropped(name: &str, what: &str) {
+    lm_base::trace::line("IMP-030", &format!("import result dropped: item gone file={name} result={what}"));
+}
+
+/// The loading item gets its source (a lane with the file), its length from the samples, and stops loading
+fn fill_item(core: &Entity<Core>, item: NodeId, res: &Resource, name: &str, tick: i64, samples: i64, cx: &mut App) {
+    if !item_exists(core, item, cx) {
+        dropped(name, "filled");
+        return;
+    }
+    let root = core.read(cx).port().root().clone();
+    let map = model::tempo_map(&root);
+    let length = (map.tick_at(map.sample_at(tick) + samples) - tick).max(1);
+    let lane = Value::object([("source", Value::resource(res.clone())), ("name", Value::text(name))]);
     core.update(cx, |c, cx| {
         c.report(|pt| {
             pt.apply(
                 Label::new("Import audio"),
-                vec![EditOp::Insert { temp: 1, parent: Ref::Id(ROOT), list: "tracks".into(), index, node: track }],
+                vec![
+                    EditOp::Insert { temp: 1, parent: Ref::Id(item), list: "lanes".into(), index: 0, node: lane },
+                    EditOp::set(item, &["length"], Value::int(length)),
+                    EditOp::set(item, &["loading"], Value::bool(false)),
+                ],
+            )
+        });
+        cx.notify();
+    });
+}
+
+/// The item of a file that failed stops loading and shows the error's code (its track stays)
+fn mark_failed(core: &Entity<Core>, item: NodeId, code: &str, cx: &mut App) {
+    if !item_exists(core, item, cx) {
+        dropped("", code);
+        return;
+    }
+    core.update(cx, |c, cx| {
+        c.report(|pt| {
+            pt.apply(
+                Label::new("Import audio"),
+                vec![EditOp::set(item, &["error"], Value::text(code)), EditOp::set(item, &["loading"], Value::bool(false))],
             )
         });
         cx.notify();

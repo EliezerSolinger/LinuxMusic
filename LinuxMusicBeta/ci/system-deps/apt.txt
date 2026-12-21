@@ -10,9 +10,7 @@ libopus-dev           # lm-sys-opus: Opus for the remote audio stream (lm-netaud
 librubberband-dev     # lm-sys-rubberband (>= 3.0.0; 24.04 has 3.3.0)
 libjack-jackd2-dev    # lm-sys-jack: JACK2's libjack (PipeWire's pipewire-jack works the same at run time)
 jackd2                # lm-sys-jack tests: they start a jackd of their own with the dummy driver
-liblilv-dev           # lm-sys-lilv
 libfftw3-dev          # lm-sys-guitarix: the Detune's and zita-convolver's FFT (fftw3f and fftw3f_threads)
-lv2-dev               # lm-sys-lilv: the LV2 headers of its test bundle
-gcc                   # lm-sys-lilv: its tests compile a test LV2 bundle (the runners have it; listed to be explicit)
+gcc                   # the build scripts of the C/C++ lm-sys-* crates (cc crate; the runners have it, listed to be explicit)
 dbus                  # lm-sys-linux tests: dbus-daemon for the ReserveDevice1 test
 # lm-sys-linux builds with nothing here: libc, and zbus is pure Rust (no libdbus-1-dev; decisoes-autonomas.md)

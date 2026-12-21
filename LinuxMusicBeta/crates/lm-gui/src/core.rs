@@ -40,6 +40,12 @@ pub struct Core {
     waiting: HashMap<RequestId, u64>,
     /// The answers of imports that waited (the RemotePort's), until a plugin panel takes them by request
     imported: HashMap<RequestId, lm_port::Result<lm_port::Resource>>,
+    /// The answers of edits that waited (the RemotePort's), for the callers that need the ids the edit created
+    applied: HashMap<RequestId, lm_port::Result<lm_port::Applied>>,
+    /// Loading tracks whose insert a remote core has not answered yet, and the index the next one takes: the local
+    /// project does not show them yet, so the count of its tracks is stale while they are in flight
+    tracks_in_flight: usize,
+    next_track: usize,
     /// The answers of the browser's listings, searches and previews that waited, until the browser takes them
     entries: HashMap<RequestId, lm_port::Result<Vec<lm_port::BrowseEntry>>>,
     devices: HashMap<RequestId, lm_port::Result<Vec<lm_port::DeviceInfo>>>,
@@ -70,6 +76,8 @@ pub struct Core {
     /// Which of the four (project, preferences, status, UI state) was another node, how many times
     pub state_hits: [u64; 4],
     _pump: Task<()>,
+    /// `LM_BENCH_DRAG`: the knob the bench drag moves (read once)
+    bench_drag_key: String,
 }
 
 impl Core {
@@ -103,6 +111,9 @@ impl Core {
             gestures: Gestures::default(),
             waiting: HashMap::new(),
             imported: HashMap::new(),
+            applied: HashMap::new(),
+            tracks_in_flight: 0,
+            next_track: 0,
             entries: HashMap::new(),
             devices: HashMap::new(),
             previews: HashMap::new(),
@@ -121,11 +132,22 @@ impl Core {
             told_state: 0,
             state_hits: [0; 4],
             _pump: pump,
+            // G2: read once here, not on every pump (the bench drag is the only user; `bench_drag` returns before it otherwise)
+            bench_drag_key: std::env::var("LM_BENCH_DRAG").unwrap_or_else(|_| "threshold".into()),
         };
         if core.bench.wants_play() {
             core.report(|port| port.run_action("transport.play".into(), lm_port::Value::NULL));
         }
         core
+    }
+
+    /// Tests: drops the session (or the connection) now, leaving an empty demo project in its place (see
+    /// `tests_app::close_with_the_test`)
+    #[cfg(test)]
+    pub(crate) fn close_port(&mut self) {
+        if let Ok(empty) = lm_port_fake::FakePort::new(lm_port_fake::Config { tracks: 0, slow_delay: None, slow_track: usize::MAX }) {
+            drop(std::mem::replace(&mut self.port, Box::new(empty)));
+        }
     }
 
     /// The core as the interface may use it: data in, data out, no closures (I-15)
@@ -153,6 +175,10 @@ impl Core {
                 lm_port::Finished::Imported(r) if wanted => {
                     self.imported.insert(id, r);
                     // whoever waits for it looks at it in its next frame
+                    redraw = true;
+                }
+                lm_port::Finished::Applied(r) if wanted => {
+                    self.applied.insert(id, r);
                     redraw = true;
                 }
                 lm_port::Finished::Entries(r) if wanted => {
@@ -227,7 +253,7 @@ impl Core {
         if self.bench.mode != crate::bench::Mode::Drag {
             return;
         }
-        let key = std::env::var("LM_BENCH_DRAG").unwrap_or_else(|_| "threshold".into());
+        let key = self.bench_drag_key.clone();
         let Some(node) = self
             .port
             .find(NodeId { kind: b'm', number: 0 })
@@ -300,6 +326,7 @@ impl Core {
         self.waiting.retain(|_, at| now.saturating_sub(*at) < Self::REQUEST_LIFE);
         let waiting = &self.waiting;
         self.imported.retain(|id, _| waiting.contains_key(id));
+        self.applied.retain(|id, _| waiting.contains_key(id));
         self.entries.retain(|id, _| waiting.contains_key(id));
         self.devices.retain(|id, _| waiting.contains_key(id));
         self.previews.retain(|id, _| waiting.contains_key(id));
@@ -323,6 +350,44 @@ impl Core {
             self.expect(*id);
         }
         self.settle(pending)
+    }
+
+    /// An edit through the port whose created ids the caller needs: a `Waiting` answer (a remote core) is kept for
+    /// `take_applied`, and an error is shown when it is taken
+    pub fn apply_kept(&mut self, label: Label, ops: Vec<EditOp>) -> Pending<lm_port::Applied> {
+        let p = self.port.apply(label, ops);
+        self.expecting(p)
+    }
+
+    /// The index of the next track an import adds at the end: the tracks the project shows, or one past the last still
+    /// in flight (a batch to a remote core keeps its order)
+    pub fn end_track_index(&mut self, shown: usize) -> usize {
+        let index = if self.tracks_in_flight > 0 { shown.max(self.next_track) } else { shown };
+        self.next_track = index + 1;
+        index
+    }
+
+    /// The insert of the track just given an index will be answered later
+    pub fn track_in_flight(&mut self) {
+        self.tracks_in_flight += 1;
+    }
+
+    /// A loading track's insert was answered (made or refused)
+    pub fn track_settled(&mut self, made: bool) {
+        self.tracks_in_flight = self.tracks_in_flight.saturating_sub(1);
+        if !made {
+            self.next_track = self.next_track.saturating_sub(1);
+        }
+    }
+
+    /// The answer of an `apply_kept` that waited (once)
+    pub fn take_applied(&mut self, id: RequestId) -> Option<lm_port::Result<lm_port::Applied>> {
+        let a = self.applied.remove(&id)?;
+        self.waiting.remove(&id);
+        if let Err(e) = &a {
+            self.fail(e.clone());
+        }
+        Some(a)
     }
 
     /// An import through the port; its `Waiting` answer is kept for `take_imported`
@@ -393,6 +458,7 @@ impl Core {
     pub fn forget_request(&mut self, id: RequestId) {
         self.waiting.remove(&id);
         self.imported.remove(&id);
+        self.applied.remove(&id);
         self.entries.remove(&id);
         self.devices.remove(&id);
         self.previews.remove(&id);
@@ -407,6 +473,9 @@ impl Core {
 
     /// An error to show the user (a cancelled operation is not one)
     pub fn fail(&mut self, e: Error) {
+        if !e.is_cancelled() {
+            lm_base::trace::line("ERR-001", &format!("error key={}", e.key()));
+        }
         if !e.is_cancelled() && self.errors.len() < ERRORS_MAX {
             self.errors.push(e);
         }
@@ -428,6 +497,7 @@ impl Core {
     pub fn run_guarded(&mut self, id: &str, params: lm_port::Value) {
         let ask = self.port.preferences().get("askBeforeClosing").and_then(lm_port::Value::as_bool).unwrap_or(true);
         if ask && self.port.modified() {
+            lm_base::trace::line("UI-020", &format!("action held for ask id={id}"));
             self.ask_first = Some((id.to_owned(), params));
         } else {
             self.report(|pt| pt.run_action(id.into(), params));
@@ -443,6 +513,7 @@ impl Core {
     // --- gestures
 
     pub fn begin_gesture(&mut self, label: Label) -> Gesture {
+        lm_base::trace::line("TRK-010", &format!("gesture begin label={}", label.key));
         PortHost::gesture_begin(self, label)
     }
 
@@ -452,10 +523,12 @@ impl Core {
     }
 
     pub fn gesture_commit(&mut self, g: Gesture) -> bool {
+        lm_base::trace::line("TRK-011", "gesture commit");
         PortHost::gesture_commit(self, g)
     }
 
     pub fn gesture_cancel(&mut self, g: Gesture) -> bool {
+        lm_base::trace::line("TRK-012", "gesture cancel");
         PortHost::gesture_cancel(self, g)
     }
 

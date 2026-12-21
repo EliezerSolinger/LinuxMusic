@@ -850,6 +850,8 @@ O `lm-remote` leva o quadro como está (`KIND_DISPLAY`, só enquanto a janela as
 
 ### I-9.6 Plugins de terceiros fora do processo (F2) ⏳
 
+> **Removido (19/12):** o programa nao hospeda mais plugins externos (VST3, CLAP, LADSPA, LV2) nem o processo auxiliar; esta secao e historica.
+
 - Um processo auxiliar, memória compartilhada (buffers, eventos, pedidos) e um semáforo do sistema por bloco. O objeto
   de memória é anônimo e é o PROCESSO PRINCIPAL que o cria e o dimensiona (Linux: `memfd` com selos contra encolher e
   crescer; macOS: `shm_open` com o nome removido na hora); o auxiliar o recebe por descritor (`SCM_RIGHTS`, descritor 3)

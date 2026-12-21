@@ -415,9 +415,9 @@ a ação contam como parcial.
 
 | Id | Funcionalidade | Estado | O que falta | Onde |
 |---|---|---|---|---|
-| F-HOST-001 | VeSTige (instrumentos VST2) | feito | atendido pelo desenho novo: VST2 está cortado (decisão do dono); instrumentos de terceiros entram por CLAP, VST3, LV2 e LADSPA no processo auxiliar | lm-plugin-host/src/main.rs,lm-plugin-proxy/src/scan.rs |
-| F-HOST-002 | Carla Rack e Carla Patchbay | feito | atendido pelo processo auxiliar (P-02): hospeda LV2, CLAP, VST3 e LADSPA fora do processo; VST2 cortado | lm-plugin-host/src/main.rs,lm-session/src/external.rs,lm-plugin-proxy/src/hosted.rs |
-| F-HOST-003 | Instrumentos LV2 | feito |  | lm-plugin-host/src/lv2.rs,lm-sys-lilv/src/instance.rs,lm-session/src/external.rs |
+| F-HOST-001 | VeSTige (instrumentos VST2) | removido (19/12) | o programa nao hospeda mais plugins externos (decisao do dono) | |
+| F-HOST-002 | Carla Rack e Carla Patchbay | removido (19/12) | o programa nao hospeda mais plugins externos (decisao do dono) | |
+| F-HOST-003 | Instrumentos LV2 | removido (19/12) | o programa nao hospeda mais plugins externos (decisao do dono) | |
 
 ## F-FX: Efeitos e ferramentas
 
@@ -524,7 +524,7 @@ a ação contam como parcial.
 |---|---|---|---|---|
 | F-BRW-001 | Páginas do navegador | feito | Biblioteca: abas Amostras (Do programa / Do projeto), Predefinições, Projetos e Favoritos; estado no documento da interface | lm-port/src/browse.rs,lm-session/src/port.rs,lm-gui/src/screens/browser.rs |
 | F-BRW-002 | Pastas do usuário e de fábrica juntas | feito | pastas de fábrica (`LINUXMUSIC_FACTORY`, `factory` ao lado do programa, `../share/linuxmusic/factory`) juntam-se às do usuário pelo nome (amostras, projetos, presets); `tools/factory.sh` empacota | lm-session/src/port.rs,lm-session/src/browser.rs |
-| F-BRW-003 | Tipos reconhecidos | feito | `browser::file_type`: áudio, MIDI, sf2/sf3, sfz, pat, gig, nam, scl, kbm, ds, voc, lv2, vst3, clap, presets JSON (pastas de presets); `info.type`; a tabela `LOADS` liga tipo, plugin, fonte e campo | lm-session/src/browser.rs |
+| F-BRW-003 | Tipos reconhecidos | feito | `browser::file_type`: áudio, MIDI, sf2/sf3, sfz, pat, gig, nam, scl, kbm, ds, voc, presets JSON (pastas de presets); `info.type`; a tabela `LOADS` liga tipo, plugin, fonte e campo | lm-session/src/browser.rs |
 | F-BRW-004 | Busca | feito | índice em segundo plano (Operation, incremental por mtime, `browser-index.json`), progresso por pasta lida no estado de carregando de `Scan(Library)` com cancelar, busca instantânea: palavras, frases entre aspas, `type:`, `tag:`/`#`, `is:fav`; vista Índice com filtros; tags do usuário editadas pelo menu do arquivo ("Etiquetas…", ação `browser.set_tags`) | lm-session/src/index.rs,lm-gui/src/screens/browser.rs |
 | F-BRW-005 | Prévia | feito | áudio, SoundFont, preset (instrumento ou efeito), MIDI (num SoundFont, o arquivo todo até 2 min: "tocar até o fim") e plugin das páginas Instrumentos/Efeitos (uma nota; um efeito processa um sinal de teste de 4 s mais a cauda), renderizados num worker e tocados pelo motor de prévia | lm-session/src/preview.rs,lm-session/src/port.rs |
 | F-BRW-006 | Enter e duplo clique | feito | Enter e duplo clique: preset, projeto, amostra/MIDI (faixa nova no cursor), banco/SFZ/patch/GIG (o Sampler, com a fonte certa, e o arquivo por `plugin.load_into_field`), .nam (Amp & IR), .scl/.kbm (afinação da faixa ativa); Shift+Enter (`browser.send_new`) usa uma faixa nova. Instrumentos saíram da Biblioteca (as janelas dos explicadores os adicionam) | lm-gui/src/screens/browser.rs |

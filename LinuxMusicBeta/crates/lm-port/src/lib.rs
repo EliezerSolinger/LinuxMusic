@@ -560,11 +560,6 @@ pub trait CorePort {
     fn plugins(&self) -> Vec<PluginInfo> {
         Vec::new()
     }
-    /// A number that changes whenever the plugin list does (a scan adds third-party plugins while the core runs): a
-    /// network server tells its clients when it moves. A core whose list never changes keeps the default
-    fn plugins_revision(&self) -> u64 {
-        0
-    }
     /// A plugin's main schema (`plugin:<id>`): its parameters (range, scale, unit, automatable) and its fields
     /// (choices by key, U30). The default is for the transition only, as for `plugins`
     fn plugin_schema(&self, _plugin: &str) -> Option<NodeSchema> {

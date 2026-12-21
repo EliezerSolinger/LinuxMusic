@@ -1,0 +1,16 @@
+[package]
+name = "lm-gui-bench"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "CPU microbenchmarks of the plugin panels' software drawing (F6g); not part of the program"
+
+[dependencies]
+lm-gui-plugins = { path = "../../crates/lm-gui-plugins" }
+
+[workspace]
+
+[profile.release]
+debug = 1
+panic = "unwind"
+lto = "thin"

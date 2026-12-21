@@ -604,20 +604,9 @@ impl Export {
             .into_any_element()
     }
 
-    /// The destination, and the third-party plugins that do not promise the same result twice (H18)
+    /// The destination
     fn where_section(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let port = self.scx.core.read(cx).port();
-        let outside: Vec<(String, String)> =
-            port.plugins().into_iter().filter(|p| p.third_party).map(|p| (p.id.to_string(), tr_dyn(&p.name))).collect();
-        let mut third: Vec<String> = Vec::new();
-        port.root().walk(&mut |_, v| {
-            if let Some(id) = v.get("plugin").and_then(Value::as_text)
-                && let Some((_, name)) = outside.iter().find(|(pid, _)| pid == id)
-                && !third.contains(name)
-            {
-                third.push(name.clone());
-            }
-        });
         div()
             .flex()
             .flex_col()
@@ -630,9 +619,6 @@ impl Export {
                 "Name",
                 crate::ui::text_entry(Input::new(&self.name)).debug_selector(|| "export-name".into()),
             ))
-            .when(!third.is_empty(), |d| {
-                d.child(note(trf("Not deterministic: {0}", &[&third.join(", ")]), THEME.orange))
-            })
             .into_any_element()
     }
 

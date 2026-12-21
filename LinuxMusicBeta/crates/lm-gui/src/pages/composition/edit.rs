@@ -1606,13 +1606,19 @@ impl CompositionPage {
             }))
     }
 
+    const ROW_H: f32 = 22.0;
+
     fn menu_row(id: String, label: String, enabled: bool) -> Stateful<gpui::Div> {
         let sel = id.clone();
         div()
             .id(SharedString::from(id))
             .debug_selector(move || sel.clone())
             .px(px(10.))
-            .py(px(3.))
+            // a row is as high as the menus' size estimates count it (`ROW_H`): the menu is placed inside the window
+            // from that estimate, before it is laid out
+            .h(px(Self::ROW_H))
+            .flex()
+            .items_center()
             .text_size(px(12.))
             .when(enabled, |d| d.cursor_pointer().hover(|d| d.bg(c(THEME.bg4))))
             .when(!enabled, |d| d.text_color(c(THEME.text3)))
@@ -2027,7 +2033,7 @@ impl CompositionPage {
             })
             .collect();
         Some(
-            self.menu_box_h("track-menu", pos, 240.0, (n_rows as f32 * 22.0 + 8.0).min(560.0), cx)
+            self.menu_box_h("track-menu", pos, 240.0, (n_rows as f32 * Self::ROW_H + 10.0).min(560.0), cx)
                 .max_h(px(560.))
                 .overflow_y_scroll()
                 .children(list)
